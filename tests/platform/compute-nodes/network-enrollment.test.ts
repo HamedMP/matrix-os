@@ -1,4 +1,6 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { sql } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
 import { ComputeNodeEnrollPollResponseSchema, computeNodeSigningMessage } from "@matrix-os/contracts/compute-nodes";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
@@ -9,12 +11,34 @@ import { createManagedEnrollmentApp } from "../../../packages/platform/src/compu
 import { migrateComputeEnrollment } from "../../../packages/platform/src/compute-nodes/enrollment-migration.js";
 import { migrateComputeNetwork } from "../../../packages/platform/src/compute-nodes/network-migration.js";
 import { HeadscaleController } from "../../../packages/platform/src/compute-nodes/headscale-controller.js";
+import { createComputeNetworkRuntime } from "../../../packages/platform/src/compute-nodes/network-runtime.js";
 
 let db: PlatformDB | undefined;
 let activeApp: ReturnType<typeof createApp> | undefined;
 afterEach(async () => {
   await activeApp?.shutdownStore();
   await destroyTestPlatformDb(db);
+});
+it("serves ordinary enrollment without managed networking installed", async () => {
+  ({ db } = await createTestPlatformDb());
+  const runtime = await createComputeNetworkRuntime({ db, env: { MATRIX_COMPUTE_ENROLLMENT_ORIGIN: "https://matrix.example" },
+    canIssue: async () => true, backgroundWorkersEnabled: false });
+  expect(runtime).not.toBeNull();
+  try {
+    const request = {
+      publicKey: generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x,
+      footprint: "lightweight", transport: "ssh",
+      host: { hostname: "test-node", arch: "arm64", os: "linux", ramBytes: 2e9, diskFreeBytes: 8e9,
+        uid: 1000, agentVersion: "0.1.0", wsl: false },
+    };
+    const start = (data: object) => runtime!.routes.request("/api/compute-nodes/enroll/start", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
+    });
+    expect((await start(request)).status).toBe(200);
+    expect((await start({ ...request, transport: "tailscale", networkMode: "matrix_headscale" })).status).toBe(503);
+  } finally {
+    await runtime?.shutdown();
+  }
 });
 it("delivers a single-use key only after human approval and node signature, then fences removal", async () => {
   ({ db } = await createTestPlatformDb());
@@ -29,14 +53,20 @@ it("delivers a single-use key only after human approval and node signature, then
     if (url.endsWith("/preauthkey")) return Response.json({ preAuthKey: { id: "31", key: "fake-private-marker", user: { id: "17" }, expiration: body.expiration } });
     throw new Error("unexpected fixture request");
   });
-  const routes = createManagedEnrollmentApp({ db, loginServer: "https://login.example", publicOrigin: "https://matrix.example",
-    controller: new HeadscaleController("https://control.example", "fake-admin", upstream), canIssue: async () => true,
-    humanOwner: async request => request.headers.get("authorization") === "Bearer fake-human" ? "test_owner" : null });
+  const routes = createManagedEnrollmentApp({ db, publicOrigin: "https://matrix.example",
+    managed: { controller: new HeadscaleController("https://control.example", "fake-admin", upstream), loginServer: "https://login.example" },
+    canIssue: async () => true,
+    humanOwner: async request => {
+      const auth = request.headers.get("authorization");
+      return auth === "Bearer fake-human" ? "test_owner" : auth === "Bearer fake-other" ? "other_owner" : null;
+    } });
   const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: "test-only", computeNetworkRoutes: routes });
   activeApp = app;
   const post = (path: string, data: object, headers: Record<string,string> = {}) => app.request(path, {
     method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(data),
   });
+  const human = { authorization: "Bearer fake-human" };
+  const other = { authorization: "Bearer fake-other" };
   const start = await post("/api/compute-nodes/enroll/start", { publicKey: publicKey.export({format:"jwk"}).x,
     footprint: "lightweight", transport: "tailscale", networkMode: "matrix_headscale",
     host: { hostname: "test-node", arch: "arm64", os: "linux", ramBytes: 2e9, diskFreeBytes: 8e9, uid: 1000, agentVersion: "0.1.0", wsl: false } });
@@ -44,7 +74,6 @@ it("delivers a single-use key only after human approval and node signature, then
   const { userCode, deviceCode } = await start.json();
   const approval = { userCode, networkMode: "matrix_headscale" };
   expect((await post("/api/auth/compute-enrollments/approve", approval)).status).toBe(401);
-  const human = { authorization: "Bearer fake-human" };
   const lookup = await post("/api/auth/compute-enrollments/lookup", { userCode }, human);
   expect(lookup.status).toBe(200);
   const details = await lookup.json();
@@ -60,10 +89,10 @@ it("delivers a single-use key only after human approval and node signature, then
   expect(JSON.stringify(ready)).not.toContain("fake-private-marker");
   const path = "/api/compute-nodes/network/key";
   expect((await post(path, {}, human)).status).toBe(403);
-  const headers = () => {
-    const timestampMs = Date.now(), nonce = randomBytes(16).toString("base64url");
+  const headers = (signedPath = path, payload = "{}", timestampMs = Date.now()) => {
+    const nonce = randomBytes(16).toString("base64url");
     const bytes = computeNodeSigningMessage({ ownerId: "test_owner", nodeId: ready.nodeId, revision: ready.revision,
-      nonce, timestampMs, method: "POST", path, bodySha256: createHash("sha256").update("{}").digest("hex") });
+      nonce, timestampMs, method: "POST", path: signedPath, bodySha256: createHash("sha256").update(payload).digest("hex") });
     return { "x-matrix-node-id": ready.nodeId, "x-matrix-node-timestamp": String(timestampMs), "x-matrix-node-nonce": nonce,
       "x-matrix-node-signature": sign(null, Buffer.from(bytes), privateKey).toString("base64url") };
   };
@@ -72,8 +101,44 @@ it("delivers a single-use key only after human approval and node signature, then
   expect(first.headers.get("cache-control")).toContain("no-store");
   expect(await first.json()).toMatchObject({ authKey: "fake-private-marker", loginServer: "https://login.example" });
   expect((await post(path, {}, proof)).status).toBe(403);
+  const beatPath = "/api/compute-nodes/heartbeat";
+  const fixture = JSON.parse(await readFile(new URL("../../../crates/matrix-node/tests/fixtures/heartbeat-request.json", import.meta.url), "utf8"));
+  const encoded = JSON.stringify(fixture);
+  const at = Date.now();
+  const signedBeat = headers(beatPath, encoded, at);
+  expect((await post(beatPath, fixture, human)).status).toBe(403);
+  const skew = await post(beatPath, fixture, headers(beatPath, encoded, at - 600_000));
+  expect(skew.status).toBe(403);
+  expect(await skew.json()).toMatchObject({ error: "clock_skew", serverTimeMs: expect.any(Number) });
+  const beat = await post(beatPath, fixture, signedBeat);
+  expect(await beat.json()).toEqual({ status: "ok", displayName: "test-node" });
+  expect((await post(beatPath, fixture, signedBeat)).status).toBe(403);
+  const older = { ...fixture, agentVersion: "0.0.1" };
+  expect((await post(beatPath, older, headers(beatPath, JSON.stringify(older), at - 1000))).status).toBe(429);
+  const snapshot = await sql<{ agent_version: string; last_seen_at: Date; capacity: unknown }>`
+    SELECT agent_version, last_seen_at, capacity FROM compute_nodes WHERE id=${ready.nodeId}
+  `.execute(db.executor);
+  expect(snapshot.rows[0]).toMatchObject({ agent_version: fixture.agentVersion, capacity: fixture.capacity });
+  expect(snapshot.rows[0]?.last_seen_at).toBeInstanceOf(Date);
+  const ownerList = (headers: Record<string, string>) => app.request("/api/auth/compute-nodes", { headers });
+  expect(await (await ownerList(human)).json()).toMatchObject({ nodes: [{
+    id: ready.nodeId, displayName: "test-node", capacity: fixture.capacity, agentVersion: fixture.agentVersion,
+  }] });
+  expect(await (await ownerList(other)).json()).toEqual({ nodes: [] });
+  const readiness = (headers: Record<string, string>) => app.request("/api/auth/compute-nodes/" + ready.nodeId + "/readiness", { headers });
+  expect((await readiness(other)).status).toBe(404);
+  const checks = await (await readiness(human)).json();
+  expect(checks.nodeId).toBe(ready.nodeId);
+  expect(checks.checks).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "capacity", state: "ok" }),
+    expect.objectContaining({ id: "identity", state: "ok" }),
+    expect.objectContaining({ id: "engine", state: "running" }),
+  ]));
   const removed = await app.request("/api/auth/compute-nodes/" + ready.nodeId, { method: "DELETE", headers: human, body: JSON.stringify({ confirmName: "test-node" }) });
   expect(removed.ok).toBe(true);
   expect((await post(path, {}, headers())).status).toBe(403);
+  const revoked = await post(beatPath, fixture, headers(beatPath, encoded));
+  expect(revoked.status).toBe(403);
+  expect(await revoked.json()).toEqual({ error: "revoked" });
   expect(upstream.mock.calls.filter(([url]) => url.endsWith("/preauthkey"))).toHaveLength(1);
 });

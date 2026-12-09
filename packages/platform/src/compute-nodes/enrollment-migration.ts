@@ -17,6 +17,12 @@ export async function migrateComputeEnrollment(db: PlatformMigrationExecutor) {
     paired_at timestamptz NOT NULL, revoked_at timestamptz
   )`.execute(db);
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS compute_nodes_live_key ON compute_nodes (ed25519_pubkey) WHERE revoked_at IS NULL`.execute(db);
+  await sql`ALTER TABLE compute_nodes
+    ADD COLUMN IF NOT EXISTS last_seen_at timestamptz,
+    ADD COLUMN IF NOT EXISTS last_heartbeat_ms bigint,
+    ADD COLUMN IF NOT EXISTS agent_version text,
+    ADD COLUMN IF NOT EXISTS capacity jsonb,
+    ADD COLUMN IF NOT EXISTS reach jsonb`.execute(db);
   await sql`CREATE TABLE IF NOT EXISTS compute_node_nonces (
     node_id uuid NOT NULL REFERENCES compute_nodes, nonce text NOT NULL, valid_until timestamptz NOT NULL,
     PRIMARY KEY (node_id, nonce)

@@ -10,6 +10,8 @@ import { createBoundedRateLimiter, runtimeSelectionSourceKey } from "../request-
 import { AccountDeletionAdmissionError } from "../account-deletion/admission.js";
 import type { HeadscaleController } from "./headscale-controller.js";
 import { createComputeNetworkRoutes } from "./network-routes.js";
+import { createComputeHeartbeatRoutes } from "./heartbeat.js";
+import { listOwnerComputeNodes, readOwnerComputeReadiness } from "./owner-readiness.js";
 import { approveComputeEnrollment, pendingComputeEnrollment, pollComputeEnrollment, revokeComputeNode,
   startComputeEnrollment, startSchema, userCodeSchema, verifyComputeRequest } from "./compute-enrollment.js";
 
@@ -34,7 +36,7 @@ function coarsePrefix(source: string) {
 }
 
 export function createManagedEnrollmentApp(deps: {
-  db: PlatformDB; controller: HeadscaleController; loginServer: string; publicOrigin: string;
+  db: PlatformDB; managed?: { controller: HeadscaleController; loginServer: string }; publicOrigin: string;
   /** Resolved by the host using an explicit verified Clerk browser-session bearer. */
   humanOwner(request: Request): Promise<string | null>;
   canIssue(): Promise<boolean>; edgeSecret?: string;
@@ -61,12 +63,29 @@ export function createManagedEnrollmentApp(deps: {
     if (!mutationLimit.check(identity)) return c.json({error:"limited"},429);
     return identity;
   };
+  app.use("/api/auth/compute-nodes", privateResponse);
+  app.get("/api/auth/compute-nodes", async c => {
+    const who = await owner(c);
+    if (typeof who !== "string") return who;
+    if (!await deps.canIssue()) return c.json({ error: "unavailable" }, 503);
+    return c.json(await listOwnerComputeNodes(deps.db, who));
+  });
+  app.get("/api/auth/compute-nodes/:nodeId/readiness", async c => {
+    const who = await owner(c);
+    if (typeof who !== "string") return who;
+    if (!await deps.canIssue()) return c.json({ error: "unavailable" }, 503);
+    const id = ComputeNodeIdSchema.safeParse(c.req.param("nodeId"));
+    if (!id.success) return c.json({ error: "invalid_request" }, 400);
+    const result = await readOwnerComputeReadiness(deps.db, who, id.data);
+    return result ? c.json(result) : c.json({ error: "not_found" }, 404);
+  });
   app.post("/api/compute-nodes/enroll/start", limit(8192), async c => {
     const source = runtimeSelectionSourceKey(c, deps.edgeSecret);
     if (!startLimit.check(source)) return c.json({error:"limited"},429);
     if (!(await deps.canIssue())) return c.json({error:"unavailable"},503);
     const request = startSchema.safeParse(await json(c));
     if (!request.success) return c.json({error:"invalid_request"},400);
+    if (request.data.networkMode && !deps.managed) return c.json({ error: "unavailable" }, 503);
     const result = await startComputeEnrollment(deps.db, request.data, coarsePrefix(source), deps.publicOrigin);
     return result ? c.json(result) : c.json({error:"invalid_request"},400);
   });
@@ -95,6 +114,7 @@ export function createManagedEnrollmentApp(deps: {
     if (!(await deps.canIssue())) return c.json({error:"unavailable"},503);
     const input = approve.safeParse(await json(c));
     if (!input.success) return c.json({error:"invalid_request"},400);
+    if (input.data.networkMode && !deps.managed) return c.json({ error: "unavailable" }, 503);
     const result = await approveComputeEnrollment(deps.db, who, input.data.userCode, !!input.data.networkMode);
     if (result === "approved") return c.json({status: result});
     return c.json({error: result}, result === "not_found" ? 404 : 409);
@@ -125,6 +145,9 @@ export function createManagedEnrollmentApp(deps: {
     return await revokeComputeNode(deps.db,signed.nodeId,signed.owner,signed.displayName)
       ? c.json({status:"revoked"},200) : c.json({error:"denied"},403);
   });
-  app.route("/", createComputeNetworkRoutes({ ...deps, verifySignedRequest: (req,body) => verifyComputeRequest(deps.db,req,body) }));
+  app.route("/", createComputeHeartbeatRoutes(deps.db, deps.canIssue));
+  if (deps.managed) app.route("/", createComputeNetworkRoutes({
+    ...deps, ...deps.managed, verifySignedRequest: (req,body) => verifyComputeRequest(deps.db,req,body),
+  }));
   return app;
 }

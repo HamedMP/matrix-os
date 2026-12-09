@@ -17,12 +17,12 @@ it("binds the signed request to the enrolled public key, raw body, purpose, revi
     "x-matrix-node-timestamp": String(now), "x-matrix-node-id": binding.nodeId, "x-matrix-node-nonce": nonce,
     "x-matrix-node-signature": sign(null, Buffer.from(bytes), privateKey).toString("base64url"),
   } });
-  expect(signedNetworkProof(binding, request, body, now)).toEqual({ nonce, validUntil: new Date(now + 300_000) });
+  expect(signedNetworkProof(binding, request, body, now)).toEqual({ nonce, timestampMs: now, validUntil: new Date(now + 300_000) });
   for (const altered of [{ ...binding, owner: "owner_B" }, { ...binding, nodeId: randomUUID() }, { ...binding, revision: 4 }]) {
     expect(signedNetworkProof(altered, request, body, now)).toBeNull();
   }
   expect(signedNetworkProof(binding, request, Buffer.from("{ }"), now)).toBeNull();
-  expect(signedNetworkProof(binding, request, body, now + 300_001)).toBeNull();
+  expect(signedNetworkProof(binding, request, body, now + 300_001)).toEqual({ error: "clock_skew", serverTimeMs: now + 300_001 });
   const wrongPath = new Request("https://platform.example/api/compute-nodes/heartbeat", request);
   expect(signedNetworkProof(binding, wrongPath, body, now)).toBeNull();
 });

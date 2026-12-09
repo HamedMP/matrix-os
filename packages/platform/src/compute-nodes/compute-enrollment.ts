@@ -78,22 +78,33 @@ export async function pollComputeEnrollment(db: PlatformDB, deviceCode: string) 
   return { status: "ready", nodeId: row.nodeId, ownerId: row.ownerId, displayName: row.displayName, revision: row.revision };
 }
 
-export async function verifyComputeRequest(db: PlatformDB, request: Request, body: Uint8Array) {
+type ComputeAdmission = { node: NetworkNode } | { error: "denied" | "revoked" } | { error: "clock_skew"; serverTimeMs: number };
+
+export async function admitComputeRequest(db: PlatformDB, request: Request, body: Uint8Array,
+  onVerified?: (trx: PlatformDB, node: NetworkNode, timestampMs: number) => Promise<void>): Promise<ComputeAdmission> {
   const id = ComputeNodeIdSchema.safeParse(request.headers.get("x-matrix-node-id"));
-  if (!id.success) return null;
+  if (!id.success) return { error: "denied" };
   return db.transaction(async trx => {
-    const row = (await sql<NetworkNode>`SELECT ${nodeFields} FROM compute_nodes WHERE id=${id.data}
-      AND revoked_at IS NULL FOR SHARE`.execute(trx.executor)).rows[0];
-    if (!row) return null;
+    const row = (await sql<NetworkNode & { revoked: boolean }>`SELECT ${nodeFields}, revoked_at IS NOT NULL AS revoked
+      FROM compute_nodes WHERE id=${id.data} FOR UPDATE`.execute(trx.executor)).rows[0];
+    if (!row) return { error: "denied" };
     const proof = signedNetworkProof(row, request, body, Date.now());
-    if (!proof) return null;
+    if (!proof) return { error: "denied" };
+    if (proof.error === "clock_skew") return proof;
+    if (row.revoked) return { error: "revoked" };
     const stored = await sql`INSERT INTO compute_node_nonces (node_id,nonce,valid_until)
       VALUES (${row.nodeId},${proof.nonce},${proof.validUntil}) ON CONFLICT DO NOTHING RETURNING nonce`.execute(trx.executor);
-    if (!stored.rows.length) return null;
+    if (!stored.rows.length) return { error: "denied" };
+    if (onVerified) await onVerified(trx, row, proof.timestampMs);
     await sql`UPDATE compute_node_enrollments SET status='delivered',delivered_at=now()
       WHERE id=${row.enrollmentId} AND status='approved'`.execute(trx.executor);
-    return row;
+    return { node: row };
   });
+}
+
+export async function verifyComputeRequest(db: PlatformDB, request: Request, body: Uint8Array) {
+  const result = await admitComputeRequest(db, request, body);
+  return "node" in result ? result.node : null;
 }
 
 export async function revokeComputeNode(db: PlatformDB, nodeId: string, owner: string, confirmName: string) {

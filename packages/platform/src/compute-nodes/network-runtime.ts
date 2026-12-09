@@ -16,16 +16,18 @@ export async function createComputeNetworkRuntime(deps: {
   const { MATRIX_HEADSCALE_ADMIN_ORIGIN: admin, MATRIX_HEADSCALE_ADMIN_TOKEN: token,
     MATRIX_HEADSCALE_LOGIN_ORIGIN: login, MATRIX_COMPUTE_ENROLLMENT_ORIGIN: origin } = deps.env;
   if (![admin, token, login, origin].some(Boolean)) return null;
-  if (!admin || !token || !login || !origin) throw new Error("Incomplete compute network configuration");
-  const controller = new HeadscaleController(admin, token);
+  if (!origin || ([admin, token, login].some(Boolean) && !(admin && token && login))) {
+    throw new Error("Incomplete compute network configuration");
+  }
+  const managed = admin && token && login ? { controller: new HeadscaleController(admin, token), loginServer: login } : undefined;
   // Check again on each issue so corrected policy can recover without a restart.
   try {
-    await controller.checkPolicy();
+    await managed?.controller.checkPolicy();
   } catch (error) {
     console.warn("[compute-network] controller policy unavailable", error instanceof Error ? "error" : "failure");
   }
   const routes = createManagedEnrollmentApp({
-    db: deps.db, controller, loginServer: login, publicOrigin: origin, canIssue: deps.canIssue,
+    db: deps.db, managed, publicOrigin: origin, canIssue: deps.canIssue,
     edgeSecret: deps.env.EDGE_ROUTER_SECRET,
     async humanOwner(request) {
       const bearer = /^Bearer ([^\s,]{1,8192})$/.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -38,7 +40,7 @@ export async function createComputeNetworkRuntime(deps: {
   await runPlatformMigration(deps.db.kysely, async trx => {
     await migrateComputeEnrollment(trx);
     await migrateComputeNetwork(trx);
-  }, { scope: "compute-node-network", revision: { generation: 1, fingerprint: "compute-node-network-v1" }, deadlockAttempts: 12 });
+  }, { scope: "compute-node-network", revision: { generation: 2, fingerprint: "compute-node-network-heartbeat-v2" }, deadlockAttempts: 12 });
 
   let inFlight: Promise<void> | undefined;
   async function maintain() {
@@ -50,8 +52,8 @@ export async function createComputeNetworkRuntime(deps: {
       await sql`DELETE FROM compute_network_grants WHERE attempt_id IN (SELECT attempt_id FROM compute_network_grants
         WHERE provider_key_id IS NULL AND expires_at < now() - INTERVAL '1 day' ORDER BY expires_at LIMIT 500)`.execute(trx.executor);
     });
-    for (let count = 0; count < 10; count++) {
-      if (!(await cleanNetworkGrant(deps.db,controller))) break;
+    for (let count = 0; managed && count < 10; count++) {
+      if (!(await cleanNetworkGrant(deps.db,managed.controller))) break;
     }
   }
   function tick() {
