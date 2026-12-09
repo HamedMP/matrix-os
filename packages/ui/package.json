@@ -92,6 +92,8 @@
     "./billing.css": "./src/billing/billing.css",
     "./discovery": "./src/discovery/index.ts",
     "./discovery.css": "./src/discovery/discovery.css",
+    "./simple-mode": "./src/simple-mode/index.ts",
+    "./simple-mode.css": "./src/simple-mode/simple-mode.css",
     "./studio/model": "./src/studio/model/index.ts",
     "./settings": "./src/settings/index.ts",
     "./ai-accounts": "./src/ai-accounts/index.ts",
