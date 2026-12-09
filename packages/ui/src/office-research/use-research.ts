@@ -27,7 +27,8 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
     run.current = null;
   }, []);
 
-  const ask = useCallback((raw: string) => {
+  /** `onAnswer` runs once, when this request's answer is accepted (never for an aborted or late reply). */
+  const ask = useCallback((raw: string, onAnswer?: (answer: ResearchAnswer, query: string) => void) => {
     const query = raw.trim().slice(0, RESEARCH_LIMITS.queryChars);
     if (!query) return;
     stop();
@@ -44,12 +45,16 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
       (reply) => {
         if (run.current?.id !== id) return;
         stop();
+        let answer: ResearchAnswer;
         try {
-          setState({ phase: "answered", query, answer: parseResearchAnswer(reply) });
+          answer = parseResearchAnswer(reply);
         } catch (error) {
           console.warn("[research] answer rejected", error instanceof ResearchError ? error.code : "UnknownError");
           setState({ phase: "failed", query });
+          return;
         }
+        setState({ phase: "answered", query, answer });
+        onAnswer?.(answer, query);
       },
       (error: unknown) => {
         if (run.current?.id !== id) return;

@@ -97,17 +97,15 @@ export function ResearchView({ client, initialQuery, deadlineMs, onTitleChange }
   const answer = state.phase === "answered" ? state.answer : null;
   const highlighted = highlight && highlight.answer === answer ? highlight.sourceId : null;
 
-  useEffect(() => { if (initialQuery) ask(initialQuery); }, [ask, initialQuery]);
-
-  const reportTitle = useEffectEvent((title: string) => onTitleChange?.(title));
-  useEffect(() => {
-    if (state.phase === "answered") reportTitle(researchTabTitle(researchTopic(state.answer, state.query)));
-  }, [state]);
+  /** Asks, then names the host tab after the answer's topic. */
+  const research = (query: string) => ask(query, (reply, asked) => onTitleChange?.(researchTabTitle(researchTopic(reply, asked))));
+  const askInitial = useEffectEvent(research);
+  useEffect(() => { if (initialQuery) askInitial(initialQuery); }, [initialQuery]);
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!draft.trim()) return;
-    ask(draft);
+    research(draft);
     setDraft("");
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -145,13 +143,13 @@ export function ResearchView({ client, initialQuery, deadlineMs, onTitleChange }
             {state.phase === "failed" ? (
               <p className="mxr-alert" role="alert">
                 Couldn't research that. Try again.
-                <button type="button" className="st-btn" data-size="sm" data-variant="outline" onClick={() => ask(state.query)}>Retry</button>
+                <button type="button" className="st-btn" data-size="sm" data-variant="outline" onClick={() => research(state.query)}>Retry</button>
               </p>
             ) : null}
             {state.phase === "timed_out" ? (
               <p className="mxr-alert" role="alert">
                 No answer —
-                <button type="button" className="st-btn" data-size="sm" data-variant="outline" onClick={() => ask(state.query)}>Retry</button>
+                <button type="button" className="st-btn" data-size="sm" data-variant="outline" onClick={() => research(state.query)}>Retry</button>
               </p>
             ) : null}
           </div>
