@@ -68,23 +68,21 @@ export function desktopLinkApproval(computerName: string, request: DesktopLinkCo
 }
 
 /**
- * One activity entry while the link to the paired computer is on: running,
- * then stopped, revoked (pairing removed) or failed when it ends. Reconnecting
- * after a drop keeps the same entry.
+ * One device activity entry while any paired computer can use the link.
+ * Keep Stop visible when one computer disconnects and another can reconnect.
  */
 export function bridgeDesktopLinkActivity(
-  service: Pick<DesktopLinkService, "onStatus">,
+  service: Pick<DesktopLinkService, "onStatus" | "statuses">,
   begin: (kind: "desktop-link") => MacActivityHandle | undefined,
 ): () => void {
   let entry: MacActivityHandle | undefined;
   return service.onStatus((status) => {
-    if (status.slot !== "primary") return;
     if (status.state === "on") {
       entry ??= begin("desktop-link");
       entry?.update("running");
       return;
     }
-    if (status.state === "connecting" || status.state === "offline") return;
+    if (service.statuses().some(({ state }) => state === "on" || state === "connecting" || state === "offline")) return;
     entry?.finish(status.state === "removed" ? "revoked" : status.state === "error" ? "failed" : "stopped");
     entry = undefined;
   });

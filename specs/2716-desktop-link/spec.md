@@ -160,11 +160,12 @@ keeps the affected grant blocked and offers a retry.
 - A declined screenshot answers `capture-failed` with reason `declined`
   (`denied` to API, CLI and Chat); a declined start or terminal call gets the
   guard's `denied` JSON-RPC error and never reaches the core.
-- Activity: on macOS, where 2698's Mac Activity indicator runs, the link is one
-  entry (kind `desktop-link`, no worktree) while it is on, recorded as stopped,
-  revoked or failed when it ends; the indicator's Stop closes the link and keeps
-  the pairing. On Windows and Linux, Stop is the File menu's **Stop Computers
-  Using This Device** and the pairing dialog; a tray indicator there is a follow-up.
+- Activity: on macOS, the native Mac Activity indicator shows a device-wide
+  entry (kind `desktop-link`, no worktree) while any of the signed-in owner's
+  links are active, including while switching between computers. Stop closes
+  those links and keeps the pairings. The entry ends when the last link stops.
+  On supported Linux builds, use **Stop Computers Using This Device** in the
+  File menu. A tray indicator there is a follow-up.
 
 ### Pairing on Linux and Windows
 
