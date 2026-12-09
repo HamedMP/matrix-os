@@ -32,7 +32,7 @@ vi.mock("@/hooks/useGlobalShortcuts", () => ({ useGlobalShortcuts: vi.fn() }));
 vi.mock("@/stores/commands", () => ({
   useCommandStore: (selector: (state: typeof commands) => unknown) => selector(commands),
 }));
-vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
+vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn(), getShellFeatureFlagSource: () => undefined }));
 vi.mock("@matrix-os/observability/events", () => ({
   MATRIX_TELEMETRY_EVENTS: { SHELL_LOADED: "shell_loaded" },
 }));

@@ -19,7 +19,6 @@ import {
   osViewFixedAppAppearanceForPath,
   normalizeOsViewDesktopAppPath,
   normalizeOsViewDesktopIcons,
-  otherOsViewMode,
   rebaseOsViewStatePatch,
 } from "@matrix-os/contracts";
 
@@ -144,8 +143,6 @@ describe("shared OS-view contract", () => {
     expect(normalizeOsViewMode("canvas")).toBe("canvas");
     expect(normalizeOsViewMode("desktop")).toBe("desktop");
     expect(normalizeOsViewMode("removed-mode")).toBe("desktop");
-    expect(otherOsViewMode("desktop")).toBe("canvas");
-    expect(otherOsViewMode("canvas")).toBe("desktop");
   });
 
   it("shares fixed launcher appearance across Web and Electron paths", () => {

@@ -10,6 +10,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useCommandStore } from "@/stores/commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useVocalStore } from "@/stores/vocal";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
 import { useDesktopConfigStore } from "@/stores/desktop-config";
@@ -53,10 +54,7 @@ import {
   webGalleryLauncherIconUrl,
   resolveWebDesktopBuiltInLaunch,
 } from "@/lib/web-desktop-app-launch";
-import {
-  createOsViewLayoutMemory,
-  transitionOsViewLayout,
-} from "@/lib/os-view-layout-memory";
+import { useOsViewLayoutTransition } from "@/hooks/useOsViewLayoutTransition";
 import { useCanvasTransformPersistence } from "@/hooks/useOsViewStatePersistence";
 import { isMainSectionApp, applyOrder } from "@/lib/dock-sections";
 import { MatrixLoadingScreen } from "./MatrixLoadingScreen";
@@ -564,7 +562,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const setDesktopMode = useDesktopMode((s) => s.setMode);
   const visibleModes = useDesktopMode((s) => s.visibleModes);
   const themeStyle = useThemeStyle();
-  const osViewLayoutsRef = useRef(createOsViewLayoutMemory());
   // Windows designs replace the mac menu bar + dock with a bottom taskbar.
   const isWindowsDesign = themeStyle === "winxp" || themeStyle === "win11";
 
@@ -582,24 +579,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     designStyleRef.current = themeStyle;
     void refetchApps();
   }, [refetchApps, themeStyle]);
-  // Geometry belongs to the presentation namespace. Switching OS views keeps
-  // canonical windows and sessions alive while restoring each view's last
-  // in-memory geometry. Durable namespaced geometry follows in the persistence
-  // slice; viewport reconciliation remains a renderer concern.
-  useEffect(() => {
-    if (!previousMode || previousMode === desktopMode) return;
-    const currentWindows = useWindowManager.getState().windows;
-    const transition = transitionOsViewLayout(
-      osViewLayoutsRef.current,
-      previousMode,
-      desktopMode,
-      currentWindows,
-      { width: window.innerWidth, height: window.innerHeight },
-    );
-    osViewLayoutsRef.current = transition.memory;
-    useWindowManager.setState({ windows: transition.windows });
-    if (desktopMode === "desktop") wmReconcileWindowsToViewport();
-  }, [desktopMode, previousMode, wmReconcileWindowsToViewport]);
+  useOsViewLayoutTransition(desktopMode, previousMode, wmReconcileWindowsToViewport);
 
   // Aoede is orthogonal to mode now — a pointer-events-none overlay that
   // can ride on top of any mode. The dock button toggles it.
@@ -847,9 +827,10 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     />
   ) : null;
 
+  const studioLauncherAvailable = useWebStudioShell((s) => s.available);
   const launcherApps = useMemo(
-    () => buildWebDesktopLauncherApps(installedApps, desktopMode),
-    [installedApps, desktopMode],
+    () => buildWebDesktopLauncherApps(installedApps, desktopMode, studioLauncherAvailable),
+    [installedApps, desktopMode, studioLauncherAvailable],
   );
 
   const openLauncherDestination = useCallback((name: string, path: string) => {
