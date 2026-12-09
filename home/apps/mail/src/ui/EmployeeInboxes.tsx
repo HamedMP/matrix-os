@@ -11,6 +11,7 @@ export function EmployeeInboxes({ bridge, children }: { bridge?: Pick<MatrixOSBr
   const [selected, select] = useState("");
   const [attempt, retry] = useState(0);
   const [messages, setMessages] = useState<{ key: string; data: Messages | null }>();
+  const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState(false);
   useEffect(() => {
     let live = true;
@@ -23,24 +24,25 @@ export function EmployeeInboxes({ bridge, children }: { bridge?: Pick<MatrixOSBr
     return () => { live = false; window.removeEventListener("focus", refresh); };
   }, [bridge, attempt]);
   const box = boxes.find(row => row.rabbitId === selected);
-  const key = box ? [box.rabbitId, box.revision, attempt].join("/") : "";
+  const key = box ? [box.rabbitId, box.revision].join("/") : "";
   useEffect(() => {
     let live = true;
     if (!box || !bridge?.employeeInbox) return;
+    setLoading(true);
     void bridge.employeeInbox(box.rabbitId, box.revision).then(data => {
       if (live) setMessages({ key, data });
-    }, () => { if (live) setMessages({ key, data: null }); });
+    }, () => { if (live) setMessages({ key, data: null }); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [box?.rabbitId, box?.revision, bridge, key]);
+  }, [box?.rabbitId, box?.revision, bridge, key, attempt]);
   if (!boxes.length && !listError) return <>{children}</>;
-  return <div className="mail-employee-inboxes">
+  return <div className="mail-employee-inboxes ph-no-capture">
     <nav aria-label="Mailboxes">
       <button type="button" className="oui-button" aria-pressed={!box} onClick={() => select("")}>My mail</button>
       {boxes.map(b => <button key={b.rabbitId} type="button" className="oui-button" aria-pressed={b.rabbitId === selected}
-        onClick={() => select(b.rabbitId)}>{b.name} · {b.address}</button>)}
+        title={b.address} onClick={() => select(b.rabbitId)}>{b.name}</button>)}
       {listError ? <button className="oui-button" onClick={() => retry(n => n + 1)}>Retry employee mailboxes</button> : null}
     </nav>
-    <div>{box ? <AppFrame title={box.address} titleIcon={<Mail size={18} />} titleActions={<button type="button" className="oui-button" onClick={() => retry(n => n + 1)}>Refresh</button>}>
+    <div>{box ? <AppFrame title={box.address} titleIcon={<Mail size={18} />} titleActions={<button type="button" className="oui-button" disabled={loading} onClick={() => retry(n => n + 1)}>Refresh</button>}>
       {messages?.key !== key ? <Spinner label="Loading employee mail" /> : messages.data === null
         ? <p role="alert">Couldn’t load this mailbox. Check its connection and refresh.</p>
         : messages.data.length === 0 ? <EmptyState headline="No recent mail for this address" /> :

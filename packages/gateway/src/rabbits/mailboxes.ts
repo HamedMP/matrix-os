@@ -68,7 +68,7 @@ export class EmployeeMailboxes {
   async update(owner: string, id: string, base: number, selection: MailboxSelection | null, signal?: AbortSignal) {
     if (selection) {
       const account = await this.account(owner, selection.key, signal);
-      if (account.service !== selection.service || !(await mailIdentities(this.client, owner, account, signal)).includes(selection.address)) {
+      if (account.service !== selection.service || !(await mailIdentities(this.client, owner, account, signal)).addresses.includes(selection.address)) {
         throw new RabbitError("forbidden");
       }
     }
@@ -89,7 +89,7 @@ export class EmployeeMailboxes {
     };
     const binding = await check();
     const a = await this.account(owner, binding.key, signal);
-    if (!(await mailIdentities(this.client, owner, a, signal)).includes(binding.address)) throw new BotBrokerActionError("not_granted");
+    if (!(await mailIdentities(this.client, owner, a, signal)).addresses.includes(binding.address)) throw new BotBrokerActionError("not_granted");
     if (send === null) {
       const messages = await readEmployeeInbox(this.client, owner, a, binding.address, signal);
       await check();

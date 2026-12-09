@@ -30,7 +30,7 @@ export function registerEmployeeMailboxes(routes: Hono, mail: EmployeeMailboxes 
     const a = await access(c);
     const q = MailIdentities.extend(MailboxScope.shape).safeParse(c.req.query());
     if (!q.success) throw new RabbitError("invalid_request");
-    return c.json({ addresses: await a.mail.identities(a.owner, q.data.key, a.signal) });
+    return c.json(await a.mail.identities(a.owner, q.data.key, a.signal));
   });
   routes.get(path + "/inbox", async c => {
     const a = await access(c);

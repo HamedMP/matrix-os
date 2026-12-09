@@ -22,13 +22,20 @@ const graphIdentity = z.object({ mail: z.string().nullable(), proxyAddresses: z.
 
 export async function mailIdentities(client: MailClient, owner: string, a: MailAccount, signal?: AbortSignal) {
   const { data } = await client.call(owner, { ...a, action: "mailbox_identities", read: true, params: {} }, signal);
-  const addresses = a.service === "gmail"
-    ? identityList.parse(data).sendAs.filter(row => row.isPrimary || row.verificationStatus === "accepted").map(row => row.sendAsEmail)
-    : (() => {
-      const row = graphIdentity.parse(data);
-      return [row.mail, ...(row.proxyAddresses ?? []).filter(v => /^smtp:/i.test(v)).map(v => v.slice(5))];
-    })();
-  return [...new Set(addresses.flatMap(v => MailAddress.safeParse(v).success ? [v!.toLowerCase()] : []))].slice(0, 100);
+  let primary: string | null;
+  let candidates: (string | null)[];
+  if (a.service === "gmail") {
+    const rows = identityList.parse(data).sendAs;
+    primary = rows.find(row => row.isPrimary)?.sendAsEmail ?? null;
+    candidates = rows.filter(row => row.isPrimary || row.verificationStatus === "accepted").map(row => row.sendAsEmail);
+  } else {
+    const row = graphIdentity.parse(data);
+    const proxies = row.proxyAddresses ?? [];
+    primary = proxies.find(v => v.startsWith("SMTP:"))?.slice(5) ?? row.mail;
+    candidates = [row.mail, ...proxies.filter(v => /^smtp:/i.test(v)).map(v => v.slice(5))];
+  }
+  const addresses = [...new Set([primary, ...candidates].flatMap(v => v && MailAddress.safeParse(v).success ? [v.toLowerCase()] : []))].slice(0, 100);
+  return { primary: primary && addresses.includes(primary.toLowerCase()) ? primary.toLowerCase() : null, addresses };
 }
 
 const gmailList = z.object({ messages: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) })).max(10).optional() });

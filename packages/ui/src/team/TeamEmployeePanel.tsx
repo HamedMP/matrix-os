@@ -69,7 +69,7 @@ function EmployeeRead({ employees, mailbox, organizationId, cursor, rabbitId, on
         {profile.workIdentity?.email && <><dt>Work email</dt><dd>{profile.workIdentity.email}</dd></>}
         {profile.workIdentity?.slack && <><dt>Slack</dt><dd>{profile.workIdentity.slack}</dd></>}
       </dl>
-      {mailbox && <EmployeeMailbox api={mailbox} rabbitId={profile.rabbitId} organizationId={organizationId} />}
+      {mailbox && <EmployeeMailbox name={profile.name} api={mailbox} rabbitId={profile.rabbitId} organizationId={organizationId} />}
     </article>;
   }
   return <>

@@ -56,7 +56,7 @@ export const OPERATIONS = {
   "rabbits.get": call("rabbits.read", RabbitRef, RabbitGetResponseSchema),
   "rabbits.mailbox.state": call("rabbits.approve", MailboxRef, EmployeeMailboxState),
   "rabbits.mailbox.accounts": call("rabbits.approve", MailboxRef, z.strictObject({ accounts: z.array(MailboxChoice).max(50) })),
-  "rabbits.mailbox.identities": call("rabbits.approve", MailboxRef.extend(MailIdentities.shape), z.strictObject({ addresses: z.array(MailAddress).max(100) })),
+  "rabbits.mailbox.identities": call("rabbits.approve", MailboxRef.extend(MailIdentities.shape), z.strictObject({ primary: MailAddress.nullable(), addresses: z.array(MailAddress).max(100) })),
   "rabbits.mailbox.update": call("rabbits.approve", MailboxRef.extend(MailboxUpdate.shape), EmployeeMailboxState),
   "rabbits.mailbox.inbox": call("rabbits.approve", MailboxRef, MailboxInbox),
   "rabbits.profile": call("rabbits.read", RabbitRef, RabbitProfileResponseSchema),
