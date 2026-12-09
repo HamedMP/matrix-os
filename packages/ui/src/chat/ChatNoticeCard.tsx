@@ -34,18 +34,18 @@ export function ChatNoticeCard({ label, failed, children, actions = [], onAction
   // One DOM, two layouts (packages/ui/src/studio/primitives/chat-transcript.css): the classic card, or Studio's
   // Figma 3b.5 Error banner (one tinted row: icon, sentence, actions on the right; the title stays the label).
   return (
-    <div role="status" aria-label={label} className="st-notice" data-failed={failed ? "true" : undefined}>
-      {failed ? <HugeiconsIcon icon={CircleAlert} size={16} strokeWidth={1.5} aria-hidden className="st-notice-icon" /> : null}
-      <div className="st-notice-body">
-        <p className="st-notice-title">{label}</p>
-        <div className="st-notice-message">{children}</div>
-        {actionFailed ? <p role="alert" className="st-notice-alert">The action failed. Try again.</p> : null}
+    <div role="status" aria-label={label} className="st-chat-notice" data-failed={failed ? "true" : undefined}>
+      {failed ? <HugeiconsIcon icon={CircleAlert} size={16} strokeWidth={1.5} aria-hidden className="st-chat-notice-icon" /> : null}
+      <div className="st-chat-notice-body">
+        <p className="st-chat-notice-title">{label}</p>
+        <div className="st-chat-notice-message">{children}</div>
+        {actionFailed ? <p role="alert" className="st-chat-notice-alert">The action failed. Try again.</p> : null}
       </div>
       {visibleActions.length > 0 ? (
-        <div className="st-notice-actions">
+        <div className="st-chat-notice-actions">
           {visibleActions.map((action) => (
             <button key={action.key} type="button" aria-label={`${action.label} ${label}`} disabled={pendingAction !== null}
-              className="st-notice-btn" onClick={() => void perform(action.key)}>
+              className="st-chat-notice-btn" onClick={() => void perform(action.key)}>
               {action.label}
             </button>
           ))}

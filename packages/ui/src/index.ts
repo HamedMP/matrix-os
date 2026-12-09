@@ -413,6 +413,7 @@ export { ChatComposerOptionControls, ChatComposerAttachButton, type ChatComposer
 export { chatPermissionModeLabel } from "./chat/composer/permission-mode-label.js";
 export { ChatModelPicker } from "./chat/composer/ChatModelPicker.js";
 export { StudioModelPickerContent, type StudioModelPickerContentProps, type StudioModelPickerEffort } from "./chat/composer/StudioModelPicker.js";
+export { ChatDiffCard, chatDiffDisplayPath, type ChatDiffCardProps } from "./chat/ChatDiffCard.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
 export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";

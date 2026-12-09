@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
 import { ChatNoticeCard } from "../../chat/ChatNoticeCard.js";
+import { ChatDiffCard } from "../../chat/ChatDiffCard.js";
 import { StudioModelPickerContent } from "../../chat/composer/StudioModelPicker.js";
 import { STUDIO_PICKER_FIXTURE } from "./studio-picker-fixture.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
@@ -29,6 +30,14 @@ export function ChatWorkGallery() {
         </div>
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+        <ChatDiffCard path="packages/gateway/src/terminal/reconnect.ts" additions={2} deletions={1} onOpen={() => undefined} hunks={[{ header: "@@ -41,4 +41,5 @@", lines: [
+          { kind: "context", oldLine: 41, newLine: 41, text: "  const socket = connect(url);" },
+          { kind: "del", oldLine: 42, newLine: null, text: "  setTimeout(reconnect, 2000);" },
+          { kind: "add", oldLine: null, newLine: 42, text: "  const timer = deps.timer ?? setTimeout;" },
+          { kind: "add", oldLine: null, newLine: 43, text: "  socket.once(\"close\", () => timer(reconnect, 2000));" },
+          { kind: "context", oldLine: 43, newLine: 44, text: "  return socket;" },
+        ] }]} />
+        <ChatDiffCard path="packages/gateway/src/terminal/retry.ts" state="loading" />
         <ChatNoticeCard label="Agent work failed" failed actions={[{ key: "retry", label: "Retry" }]} onAction={() => undefined}>
           The model stopped before finishing. Your message is saved.
         </ChatNoticeCard>

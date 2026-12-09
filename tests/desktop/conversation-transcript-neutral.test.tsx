@@ -426,7 +426,7 @@ describe("provider-neutral conversation transcript", () => {
     expect(progress?.getAttribute("class")).not.toContain("status-pulse");
     // The notice is the shared class-based card: compact classic card, Figma 3b.5 banner in Studio.
     const failure = screen.getByRole("status", { name: "Agent work failed" });
-    expect(failure.className).toContain("st-notice");
+    expect(failure.className).toContain("st-chat-notice");
     expect(failure.getAttribute("data-failed")).toBe("true");
     expect(failure.getAttribute("style") ?? "").not.toContain("background:");
   });

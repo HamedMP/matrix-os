@@ -398,7 +398,7 @@ describe("ChatTab", () => {
     expect(failureNotice.textContent).toContain("Agent work failed");
     expect(failureNotice.textContent).toContain("The command failed.");
     // One notice for every host: classic card outside Studio, Figma 3b.5 Error banner inside (chat-transcript.css).
-    expect(failureNotice.className).toContain("st-notice");
+    expect(failureNotice.className).toContain("st-chat-notice");
     expect(failureNotice.getAttribute("data-failed")).toBe("true");
     expect(failureNotice.style.background).toBe("");
     expect(screen.queryByRole("button", { name: "Running command: bun run test" })).toBeNull();
