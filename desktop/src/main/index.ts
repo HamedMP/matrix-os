@@ -72,6 +72,7 @@ import {
 import { createNativeChatImportService } from "./files/local-chat-import";
 import { discoverLocalChats } from "./files/local-chat-discovery";
 import {registerAiUsageIpc} from "./ipc/ai-usage";
+import { registerLocalSimulatorIpc } from "./ipc/local-simulator";
 import {createUsageSyncService} from "./usage-sync/service";
 import { registerLocalChatImportIpc } from "./ipc/local-chat-import";
 import { registerIpcHandlers } from "./ipc/handlers";
@@ -768,6 +769,7 @@ if (!gotLock) {
         terminalUrl: terminalRendererUrl,
       };
       const authorizeSender = createSenderPolicy(windowSenders);
+      registerLocalSimulatorIpc(ipcMain, { scope: event => !previewContext && mainWindow?.isVisible() && senderRole(windowSenders, event) === "main" ? auth.getStatus().authGeneration : null });
       const macVerificationAllowed = process.platform === "darwin" && !previewContext;
       const macDeveloperBuild = macVerificationAllowed && !app.isPackaged;
       const previewCheckout = process.env.MATRIX_ELECTRON_PREVIEW_CHECKOUT;
