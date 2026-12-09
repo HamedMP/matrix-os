@@ -208,6 +208,8 @@ describe("Claude canonical Chat Provider adapter", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_recall",
+        "mcp__matrix-integrations__memory_remember",
       ]);
       expect(args.includes("--resume")).toBe(index === 1);
     }
@@ -222,6 +224,9 @@ describe("Claude canonical Chat Provider adapter", () => {
       expect(registry.resolve(token, "GET", "/api/mcp-servers")).toBe(baseInput.owner.ownerId);
       expect(registry.resolve(token, "POST", "/api/mcp-servers/123e4567-e89b-42d3-a456-426614174000/call"))
         .toBeNull();
+      // Plan mode reads memories but can never write one.
+      expect(registry.resolve(token, "POST", "/api/memory/recall")).toBe(baseInput.owner.ownerId);
+      expect(registry.resolve(token, "POST", "/api/memory/remember")).toBeNull();
       return child([JSON.stringify({ type: "result", subtype: "success", result: "reviewed", session_id: "review_session" })]);
     });
     const adapter = createClaudeChatProviderAdapter({
@@ -253,6 +258,7 @@ describe("Claude canonical Chat Provider adapter", () => {
         "mcp__matrix-integrations__list_services",
         "mcp__matrix-integrations__search_tools",
         "mcp__matrix-integrations__describe_tool",
+        "mcp__matrix-integrations__memory_recall",
       ]);
       expect(settings.permissions.deny).toEqual(["Edit", "Write", "NotebookEdit"]);
       expect(registry.resolve(token, "GET", "/api/mcp-servers")).toBeNull();

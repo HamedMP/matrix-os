@@ -35,6 +35,7 @@ import { createAssistantTextStreamProjector, sanitizeAssistantText } from "./saf
 import { createAssistantCredentialEmitter } from "./assistant-credential-emitter.js";
 import { CodingChatStateSchema, recoveryState, recoverCodingRun, type CodingChatState } from "./coding-run-recovery.js";
 import { recordCodexRunnerLink } from "./send-timing.js";
+import { withMatrixMcpChatRun } from "./matrix-mcp-launch.js";
 import {
   CanonicalProviderRunEventSchema,
   parseCanonicalProviderRunInput,
@@ -548,7 +549,9 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       let releaseSteerRun: (() => void) | undefined;
       const browserAttempt = browsers.open(input);
       const { routine, endRoutineSource } = openRoutineSource(input, inbox);
-      const withSource = <T>(work: () => T) => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work);
+      // A Core MCP grant issued while this run launches is bound to this chat (memory switch, sharing).
+      const withSource = <T>(work: () => T) => withMatrixMcpChatRun({ ownerId: input.owner.ownerId, chatId: input.chatId },
+        () => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work));
       let sink: { dispose(): void } | undefined;
       try {
         sink = options.threads.registerEventSink((published) => {
@@ -632,7 +635,9 @@ export function createCanonicalCodingChatProviderAdapter(options: {
       let restartFresh = false;
       const browserAttempt = browsers.open(input);
       const { routine, endRoutineSource } = openRoutineSource(input, inbox);
-      const withSource = <T>(work: () => T) => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work);
+      // A Core MCP grant issued while this run launches is bound to this chat (memory switch, sharing).
+      const withSource = <T>(work: () => T) => withMatrixMcpChatRun({ ownerId: input.owner.ownerId, chatId: input.chatId },
+        () => routine ? routine.withContext(() => browserAttempt.withContext(work)) : browserAttempt.withContext(work));
       let sink: { dispose(): void } | undefined;
       try {
         sink = options.threads.registerEventSink((published) => {
