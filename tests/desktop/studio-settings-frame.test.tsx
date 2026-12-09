@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // drifting from Web, an old deep link landing nowhere, Installed apps listed
 // where this computer cannot install.
 vi.mock("../../desktop/src/renderer/src/features/settings/AgentsProvidersAdapter", () => ({
-  default: () => <p>Electron agents page</p>,
+  default: ({ studioRoutes }: { studioRoutes?: boolean }) => <p data-routes={String(studioRoutes)}>Electron agents page</p>,
 }));
 vi.mock("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage", () => ({
   default: () => <p>Electron usage page</p>,
@@ -32,7 +32,7 @@ describe("Electron Settings with the Studio v2 frame", () => {
     vi.stubEnv("VITE_MATRIX_FLAGS", "all");
     const { default: SettingsView } = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
     render(<SettingsView />);
-    expect(await screen.findByText("Electron agents page")).toBeTruthy();
+    expect((await screen.findByText("Electron agents page")).dataset.routes).toBe("true");
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).queryByRole("button", { name: "Installed apps" })).toBeNull();
     fireEvent.click(within(nav).getByRole("button", { name: "AI usage" }));

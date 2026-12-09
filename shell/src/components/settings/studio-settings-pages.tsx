@@ -15,6 +15,7 @@ import {
   UsersIcon,
 } from "@/lib/hugeicons";
 import type { ComputerSetupSelection } from "./sections/BillingPanel";
+import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 
 /**
  * Web Settings pages for the Studio v2 frame (spec 2792 LC-11, D1). Today's
@@ -31,7 +32,7 @@ export interface ShellSettingsContext {
   onBillingCheckoutNavigate?: (url: string) => void;
   billingCheckoutReturnPath?: string;
   billingCheckoutRuntimeSlot?: string;
-  onOpenProviderTerminalSession?: (sessionId: string) => void;
+  onOpenProviderTerminalSession?: OpenSettingsTerminal;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   onOpenImportedChat?: (chatId: string) => void;
 }
@@ -46,16 +47,15 @@ const PAGES: SettingsPage[] = [
     id: "agents-providers", group: "ai", order: 0, label: "Agents & providers", icon: SparklesIcon,
     keywords: ["harness", "model", "provider", "claude", "codex"],
     load: async () => {
-      const [{ AgentSection }, { AccountPoolSection }] = await Promise.all([
-        import("./sections/AgentSection"), import("./sections/AccountPoolSection"),
+      const [{ AgentSection }, { AccountPoolSection }, { SettingsComputerBoundary }] = await Promise.all([
+        import("./sections/AgentSection"), import("./sections/AccountPoolSection"), import("./sections/SettingsComputerBoundary"),
       ]);
       return function AgentsPage({ context }) {
         const host = ctx(context);
         return (
-          <>
-            <AgentSection automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
-            <AccountPoolSection />
-          </>
+          <SettingsComputerBoundary>
+            <AgentSection studioRoutes studioAccounts={<AccountPoolSection />} automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
+          </SettingsComputerBoundary>
         );
       };
     },

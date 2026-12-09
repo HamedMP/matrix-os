@@ -190,6 +190,8 @@ export function createGoogleActivityCopyAdapter(db: Kysely<ChatDatabase>, option
       if (row.redacted_hash || row.hash !== input.expectedHash) return { status: 'modified' as const };
       const changed = await sql`UPDATE chat_run_events SET event=${JSON.stringify(tombstone)}::jsonb,google_redacted_hash=${input.expectedHash}
         WHERE id=${id} AND chat_id=${source.chat_id} AND run_id=${source.run_id} AND xmin::text=${row.token} RETURNING id`.execute(tx);
+      // States kept for a rewind cut are earlier copies of the same content; they go with it.
+      if (changed.rows.length) await sql`DELETE FROM chat_run_event_versions WHERE event_id=${id}`.execute(tx);
       check(input.signal); return { status: changed.rows.length ? 'deleted' as const : 'modified' as const };
     });
     check(input.signal); return result;

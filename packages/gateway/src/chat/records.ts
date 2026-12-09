@@ -128,14 +128,101 @@ export function visibleChatMessageRef(messageIdColumn: string): RawBuilder<boole
     WHERE owning_message.id = ${sql.ref(messageIdColumn)} AND ${visibleChatMessagePredicate("owning_message")})`;
 }
 
-/** A Run, and the activity it recorded, stays hidden while its reply or its Turn's input is rewound. */
-export function notRewoundRunRef(chatId: string, runIdColumn: string): RawBuilder<boolean> {
+/**
+ * A Run, and the activity it recorded, stays hidden while its reply or its Turn's input is rewound. A Run the rewind
+ * cut between two of its replies stays: its retained reply is visible and `notAfterRewindCut` hides the rest.
+ */
+export function notRewoundRunRef(chatId: string | RawBuilder<unknown>, runIdColumn: string): RawBuilder<boolean> {
   const runId = sql.ref(runIdColumn);
   return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_messages AS rewound_message
     WHERE rewound_message.chat_id = ${chatId} AND rewound_message.rewound_by IS NOT NULL
-      AND (rewound_message.run_id = ${runId} OR rewound_message.id = (
+      AND ((rewound_message.run_id = ${runId} AND NOT EXISTS (SELECT 1 FROM chat_rewinds AS retaining_rewind
+          WHERE retaining_rewind.id = rewound_message.rewound_by AND retaining_rewind.retained_run_id = ${runId}))
+        OR rewound_message.id = (
         SELECT rewound_turn.input_message_id FROM chat_turns AS rewound_turn
         JOIN chat_runs AS rewound_run ON rewound_run.turn_id = rewound_turn.id WHERE rewound_run.id = ${runId})))`;
+}
+
+/** Attempts of an applied rewind's anchor Turn that ran after its cut (spec 2783 R2). Undo brings them back. */
+export function notRewoundAttempt(runAlias = "chat_runs"): RawBuilder<boolean> {
+  const ref = (column: string) => sql.ref(`${runAlias}.${column}`);
+  return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_rewinds AS attempt_cut
+    WHERE attempt_cut.chat_id = ${ref("chat_id")} AND attempt_cut.status = 'applied'
+      AND attempt_cut.anchor_turn_id = ${ref("turn_id")}
+      AND ${ref("attempt")} > attempt_cut.hidden_after_attempt AND ${ref("attempt")} <= attempt_cut.hidden_through_attempt)`;
+}
+
+/** The activity row's current state was written at or before every applied cut that retains its Run. */
+function currentStateBeforeRewindCut(eventAlias: string): RawBuilder<boolean> {
+  const ref = (column: string) => sql.ref(`${eventAlias}.${column}`);
+  return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_rewinds AS activity_cut
+    WHERE activity_cut.chat_id = ${ref("chat_id")} AND activity_cut.status = 'applied'
+      AND activity_cut.retained_run_id = ${ref("run_id")} AND ${runEventWritePosition(eventAlias)} > activity_cut.retained_run_seq)`;
+}
+
+/** The newest kept state of an activity at or before the tightest applied cut retaining its Run. */
+function keptStateAtRewindCut(eventAlias: string, column: "event" | "write_seq"): RawBuilder<unknown> {
+  const ref = (name: string) => sql.ref(`${eventAlias}.${name}`);
+  return sql`(SELECT ${sql.ref(`cut_version.${column}`)} FROM chat_run_event_versions AS cut_version
+    WHERE cut_version.event_id = ${ref("id")} AND cut_version.write_seq <= (SELECT min(activity_cut.retained_run_seq)
+      FROM chat_rewinds AS activity_cut WHERE activity_cut.chat_id = ${ref("chat_id")} AND activity_cut.status = 'applied'
+        AND activity_cut.retained_run_id = ${ref("run_id")})
+    ORDER BY cut_version.write_seq DESC LIMIT 1)`;
+}
+
+/**
+ * Activity a retained Run recorded after the reply an applied rewind cut to. An activity rewritten after the cut stays
+ * when it existed at the cut (`runEventAtRewindCut` shows that state). Undo brings the rest back.
+ */
+export function notAfterRewindCut(eventAlias = "chat_run_events"): RawBuilder<boolean> {
+  return sql<boolean>`(${currentStateBeforeRewindCut(eventAlias)} OR ${keptStateAtRewindCut(eventAlias, "write_seq")} IS NOT NULL)`;
+}
+
+/** The activity payload a reader shows: its state at an applied cut that retains its Run, else its current state. */
+export function runEventAtRewindCut(eventAlias = "chat_run_events"): RawBuilder<Selectable<ChatRunEventsTable>["event"]> {
+  return sql<Selectable<ChatRunEventsTable>["event"]>`CASE WHEN ${currentStateBeforeRewindCut(eventAlias)} THEN ${sql.ref(`${eventAlias}.event`)}
+    ELSE ${keptStateAtRewindCut(eventAlias, "event")} END`;
+}
+
+/** `chat_run_events` columns for a reader that applies rewind cuts; `event` is the state at the cut. */
+export function visibleRunEventColumns(eventAlias = "chat_run_events") {
+  const column = <C extends "id" | "chat_id" | "run_id" | "run_seq" | "write_seq" | "occurred_at">(name: C) =>
+    sql.ref<Selectable<ChatRunEventsTable>[C]>(`${eventAlias}.${name}`).as(name);
+  return [column("id"), column("chat_id"), column("run_id"), column("run_seq"), column("write_seq"), column("occurred_at"),
+    runEventAtRewindCut(eventAlias).as("event")] as const;
+}
+
+/**
+ * Where an activity row last changed in its Run's write order. A rewrite in place (a tool finishing) keeps its display
+ * `run_seq` but moves this position, so a cut taken before the rewrite hides the rewritten row. Rows written before
+ * `write_seq` existed fall back to `run_seq`, which was the same counter.
+ */
+function runEventWritePosition(alias: string): RawBuilder<number> {
+  return sql<number>`COALESCE(${sql.ref(`${alias}.write_seq`)}, ${sql.ref(`${alias}.run_seq`)})`;
+}
+
+/** Which Runs a reader sees after a rewind. Detail and export both apply this one rule, so they never disagree. */
+export function visibleRunPredicate(runAlias = "chat_runs"): RawBuilder<boolean> {
+  return sql<boolean>`(${notRewoundRunRef(sql.ref(`${runAlias}.chat_id`), `${runAlias}.id`)} AND ${notRewoundAttempt(runAlias)})`;
+}
+
+/** Activity of a visible Run, up to the cut of an applied rewind that retained the Run. */
+export function visibleRunActivityPredicate(eventAlias = "chat_run_events"): RawBuilder<boolean> {
+  return sql<boolean>`(${notAfterRewindCut(eventAlias)} AND EXISTS (SELECT 1 FROM chat_runs AS activity_run
+    WHERE activity_run.id = ${sql.ref(`${eventAlias}.run_id`)} AND ${visibleRunPredicate("activity_run")}))`;
+}
+
+/**
+ * The Run's latest activity write position, stamped on a reply it writes. Every writer holds the Chat lock that
+ * activity writes take, so this is exactly the activity recorded, or last rewritten, before the reply's text.
+ */
+export function currentRunActivitySeq(runId: string): RawBuilder<number> {
+  return sql<number>`(SELECT COALESCE(max(${runEventWritePosition("chat_run_events")}), 0) FROM chat_run_events WHERE run_id = ${runId})`;
+}
+
+/** The write position for the next activity insert or rewrite of a Run, under the Chat lock. */
+export function nextRunActivityWriteSeq(runId: string): RawBuilder<number> {
+  return sql<number>`(${currentRunActivitySeq(runId)} + 1)`;
 }
 
 /** Stored server receipts count as incoming; user text/metadata never does. */

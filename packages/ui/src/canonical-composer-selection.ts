@@ -78,6 +78,57 @@ export function canonicalComposerSelectionIsAvailable(
     && instance.models.some((model) => model.id === selection?.model && model.availability === "available");
 }
 
+function optionValueIsValid(
+  instance: CanonicalProviderInstanceDescriptor,
+  option: { id: string; value: string | boolean },
+): boolean {
+  const descriptor = instance.options.find((candidate) => candidate.id === option.id);
+  if (!descriptor) return false;
+  if (descriptor.kind === "boolean") return typeof option.value === "boolean";
+  return typeof option.value === "string" && descriptor.values?.some((candidate) => candidate.value === option.value) === true;
+}
+
+/**
+ * The composer can send this selection now: the route and model are available and the harness offers its modes and
+ * every option value. Shared by the Electron composer and new-Chat default resolution on Web and Electron.
+ */
+export function canonicalComposerSelectionIsRunnable(
+  catalog: CanonicalProviderCatalog,
+  selection: CanonicalComposerSelection | null,
+): boolean {
+  const instance = catalog.instances.find((candidate) => candidate.id === selection?.instanceId);
+  return Boolean(selection && instance && canonicalComposerSelectionIsAvailable(catalog, selection)
+    && instance.supports.interactionModes.includes(selection.interactionMode)
+    && instance.supports.permissionModes.includes(selection.permissionMode)
+    && selection.options.every((option) => optionValueIsValid(instance, option)));
+}
+
+/**
+ * A stored selection (owner default or device choice) completed with the harness's defaults for omitted options and
+ * modes. Null when the harness is gone or the selection names an option the harness does not offer.
+ */
+export function completeCanonicalComposerSelection(
+  catalog: CanonicalProviderCatalog,
+  stored: {
+    instanceId: string;
+    model: string;
+    options?: ReadonlyArray<{ id: string; value: string | boolean }>;
+    interactionMode?: string;
+    permissionMode?: string;
+  },
+): CanonicalComposerSelection | null {
+  const instance = catalog.instances.find((candidate) => candidate.id === stored.instanceId);
+  const supplied = stored.options ?? [];
+  if (!instance || supplied.some((option) => !instance.options.some((descriptor) => descriptor.id === option.id))) return null;
+  return {
+    instanceId: instance.id,
+    model: stored.model,
+    options: optionsForInstance(instance, supplied),
+    interactionMode: stored.interactionMode ?? instance.supports.interactionModes[0] ?? "default",
+    permissionMode: stored.permissionMode ?? instance.supports.permissionModes[0] ?? "supervised",
+  };
+}
+
 export function createCanonicalComposerSelection(
   catalog: CanonicalProviderCatalog,
   preferredInstanceId?: string,
@@ -112,12 +163,7 @@ export function updateCanonicalComposerOption(
   value: string | boolean,
 ): CanonicalComposerSelection {
   const instance = catalog.instances.find((candidate) => candidate.id === current.instanceId);
-  const descriptor = instance?.options.find((option) => option.id === optionId);
-  if (!descriptor) return current;
-  const valid = descriptor.kind === "boolean"
-    ? typeof value === "boolean"
-    : typeof value === "string" && descriptor.values?.some((candidate) => candidate.value === value);
-  if (!valid) return current;
+  if (!instance || !optionValueIsValid(instance, { id: optionId, value })) return current;
   return {
     ...current,
     options: current.options.map((option) => (

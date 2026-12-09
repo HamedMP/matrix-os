@@ -137,6 +137,7 @@
     "#chat-master": "./src/chat-master.ts",
     "#chat-branching": "./src/chat-branching.ts",
     "#memory": "./src/memory.ts",
+    "#chat-defaults": "./src/chat-defaults.ts",
     "#canonical-chat-inputs": "./src/canonical-chat-inputs.ts",
     "#canonical-chat-content": "./src/canonical-chat-content.ts",
     "#supervised-tool-approval": "./src/supervised-tool-approval.ts",

@@ -2,6 +2,7 @@ import { boundedProvenanceTransaction } from "../google-data/provenance/transact
 import { hasGoogleContextMarker, lockGoogleContexts } from "../google-data/runtime/contexts-schema.js";
 import { isRoutineDirectChatId } from "../bots/routine-direct-chat-identity.js";
 import { hasCompanyDriveMaterial } from "../chat/drive-sharing-guard.js";
+import { invalidatePrivateMemorySessions } from "../memory/chat-sharing.js";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod/v4";
 import { sql, type Kysely, type Transaction } from "kysely";
@@ -180,6 +181,8 @@ export class CollaborationChatScopeService {
       if (await hasActiveWork(trx, input.chatId)) {
         throw new CollaborationChatScopeError("active_work", "Private Chat activity must settle first");
       }
+      // No run of the shared Chat may resume a native session that holds the owner's private memory.
+      await invalidatePrivateMemorySessions(trx as unknown as Transaction<unknown>, input.chatId);
 
       const scopeId = this.createScopeId();
       await trx.insertInto("collaboration_scopes").values({

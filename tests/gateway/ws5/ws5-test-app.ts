@@ -6,9 +6,18 @@ import { createCanonicalChatService } from "../../../packages/gateway/src/chat/s
 import { createCanonicalChatRoutes } from "../../../packages/gateway/src/chat/routes.js";
 import { registerWs5ChatRoutes, type Ws5ChatRouteOptions } from "../../../packages/gateway/src/chat/ws5-chat-routes.js";
 import { createCollaborationTestDatabase } from "../collaboration-test-support.js";
+import { chatDefaultsCatalog } from "../../ui/chat/chat-defaults-fixtures.js";
 
 /** Dev-build flags: every Studio v2 flag on, as `MATRIX_FLAGS=all` sets it. */
 export const WS5_TEST_ENV = { MATRIX_FLAGS: "all" } as const;
+
+/** The Provider V3 catalog the test gateway offers: the defaults fixtures plus their `*_default` twins. */
+function ws5TestProviderCatalog() {
+  const catalog = chatDefaultsCatalog();
+  const twins = catalog.instances.map((instance) => ({ ...instance, id: instance.id.replace("_fixture", "_default"),
+    ...(instance.defaultSelection ? { defaultSelection: { ...instance.defaultSelection, instanceId: instance.id.replace("_fixture", "_default") } } : {}) }));
+  return { ...catalog, instances: [...catalog.instances, ...twins] };
+}
 
 /** The real WS-5 and canonical chat routes over a PGlite database, mounted in production order. */
 export async function createWs5TestApp(
@@ -25,7 +34,9 @@ export async function createWs5TestApp(
   let currentUser = userId;
   const getPrincipal = () => ({ source: "jwt" as const, userId: currentUser });
   const app = new Hono();
-  registerWs5ChatRoutes({ app, chatRepository: chats, orchestrator: options.orchestrator?.(chats) ?? null, getPrincipal, env: WS5_TEST_ENV });
+  const providerCatalog = ws5TestProviderCatalog();
+  registerWs5ChatRoutes({ app, chatRepository: chats, orchestrator: options.orchestrator?.(chats) ?? null, getPrincipal, env: WS5_TEST_ENV,
+    providerCatalog: { getCatalog: async () => providerCatalog } });
   app.route("/", createCanonicalChatRoutes({ service: createCanonicalChatService(chats), getPrincipal }));
   const request = async (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => {
     const response = await app.request(path, {

@@ -845,7 +845,7 @@ describe("AgentsProvidersView", () => {
       asOf: null,
     };
     await act(async () => { rerender(<AgentsProvidersView {...setupProps(unavailable)} />); });
-    expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+    expect(screen.getByText("Credit unavailable")).toBeVisible();
     vi.useRealTimers();
     expect(screen.queryByText("$0.00 remaining")).toBeNull();
   });

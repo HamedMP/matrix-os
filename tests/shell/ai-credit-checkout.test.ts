@@ -13,6 +13,19 @@ afterEach(() => {
 });
 
 describe("web AI credit checkout", () => {
+  it("binds hosted checkout to the displayed owner and machine and checks them again before navigation", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ url: "https://checkout.stripe.com/c/pay/cs_fixture" }));
+    const navigate = vi.fn();
+    const hosted = { ownerId: "user_a", machineId: "machine_a", token: async () => "fixture-token",
+      verify: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Computer changed")) };
+    const requestId = crypto.randomUUID();
+    await expect(openWebAiCreditCheckout({ hosted, packageId: "usd_5", runtimeSlot: "review", requestId, fetcher, navigate })).rejects.toThrow();
+    const init = fetcher.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-token");
+    expect(JSON.parse(String(init?.body))).toEqual({ packageId: "usd_5", runtimeSlot: "review", requestId,
+      expectedTarget: { ownerId: "user_a", machineId: "machine_a" } });
+    expect(navigate).not.toHaveBeenCalled();
+  });
   it("waits for cold readiness and a bounded payment-session response without retrying", async () => {
     vi.useFakeTimers();
     vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {

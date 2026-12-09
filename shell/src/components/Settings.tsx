@@ -1,6 +1,7 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
+import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import Image from "next/image";
 import {
@@ -187,7 +188,7 @@ interface SettingsProps {
     freePlan?: boolean;
   };
   onOpenAgentTerminal?: (action: TerminalLaunchAction) => void;
-  onOpenProviderTerminalSession?: (sessionId: string) => void;
+  onOpenProviderTerminalSession?: OpenSettingsTerminal;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   onOpenImportedChat?: (chatId: string) => void;
 }

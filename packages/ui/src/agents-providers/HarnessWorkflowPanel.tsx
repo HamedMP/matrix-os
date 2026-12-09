@@ -40,7 +40,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
   const changeAccountAction =
     harness.harness !== "codex" && connected &&
     canChangeAccount ? (
-      <button
+      <button data-studio-connection-action
         type="button"
         className="matrix-ap-button"
         disabled={disabled || pending || connecting || reconciling}
@@ -56,7 +56,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
     || (operationId !== null && operation?.id !== operationId));
   // Codex has one primary action per state: Reconnect only while its saved login needs sign-in.
   const savedConnectionAction = onConnectSaved && !connected && (!recoveringCodexSignIn || reconnectExistingCodex) ? <button type="button"
-    className={harness.harness === "codex" ? "matrix-ap-button matrix-ap-button-primary" : "matrix-ap-button"}
+    data-studio-connection-action className={harness.harness === "codex" ? "matrix-ap-button matrix-ap-button-primary" : "matrix-ap-button"}
     disabled={disabled || connectSavedDisabled || pending || connecting || reconciling || (harness.harness === "codex" && operationId !== null && operation?.id !== operationId)}
     onClick={() => reconnectOption ? void start("login", reconnectOption.method === "terminal", reconnectOption) : void run(onConnectSaved)}>{reconnectExistingCodex ? "Use existing Codex account" : harness.harness === "codex" ? "Reconnect" : "Connect saved connection"}</button> : null;
   const refreshExistingCodexAccount = !onConnectSaved ? <button type="button" className="matrix-ap-button"
@@ -74,7 +74,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
         <p className="matrix-ap-help">Use your signed-in Claude account for this agent. Uses your Claude subscription; Matrix AI credit is separate.</p>
         <button type="button" className="matrix-ap-button" disabled={disabled || pending || connecting || reconciling
           || (operationId !== null && operation?.id !== operationId)}
-          onClick={() => void start("login", adoptOption.method === "terminal", adoptOption)}>Use connected Claude account</button>
+          data-studio-connection-action onClick={() => void start("login", adoptOption.method === "terminal", adoptOption)}>Use connected Claude account</button>
       </> : null}
       {harness.harness === "codex" && (savedConnectionAction || accountActions)
         ? <div className="matrix-ap-workflow-actions" role="group" aria-label="Codex connection actions">{savedConnectionAction}{accountActions}</div>
@@ -88,7 +88,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
       {terminalOnly && harness.installState === "installed" && (showConnectionChoices || connecting) ? (
         <div className="matrix-ap-workflow-actions">
             <button type="button" className="matrix-ap-button" disabled={disabled || pending || connecting || reconciling}
-              onClick={() => void start("login", true)}>Log in in Terminal</button>
+              data-studio-connection-action onClick={() => void start("login", true)}>Log in in Terminal</button>
           {(harness.harness === "codex" ? state.canContinueInTerminal : connecting && !failure) && operation?.kind === "login" && operation.terminalSessionId ? (
             <button type="button" className="matrix-ap-button" disabled={disabled || pending}
               onClick={() => void run(async () => { onOpenTerminal(operation.terminalSessionId!); })}>

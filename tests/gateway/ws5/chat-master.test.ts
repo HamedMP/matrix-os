@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { sql } from "kysely";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
@@ -68,6 +69,22 @@ it("rejects a second chat with the same master scope at the database", async () 
   const other = await chats.create(owner, { id: "chat_not_master", clientRequestId: "req_not_master", title: "Other" });
   await expect(sql`UPDATE chats SET master_scope='computer:build-server' WHERE id=${other.chat.id}`.execute(fixture.db)).rejects.toThrow();
   expect((await masters.ensure(owner, "computer:build-server")).record.chat.id).toBe(first.record.chat.id);
+});
+
+// Fault: an ordinary create that used the request key Ensure derives is adopted as the master, in the wrong project.
+it("never adopts an ordinary chat created with a master-looking request key", async () => {
+  const derivedKey = createHash("sha256").update(`${owner.type}\0${owner.ownerId}\0project:matrix-os`).digest("hex").slice(0, 40);
+  const ordinary = await chats.create(owner, {
+    id: "chat_ordinary_master_key", clientRequestId: `req_master_${derivedKey}`, title: "Unrelated", projectId: "other-project",
+  });
+  const master = await masters.ensure(owner, "project:matrix-os");
+  expect(master.record.chat.id).not.toBe(ordinary.chat.id);
+  expect(master.record.projectId).toBe("matrix-os");
+  expect((await masters.ensure(owner, "project:matrix-os")).record.chat.id).toBe(master.record.chat.id);
+  const scopes = await sql<{ id: string; master_scope: string | null }>`SELECT id, master_scope FROM chats ORDER BY id`.execute(fixture.db);
+  expect(scopes.rows).toEqual([
+    { id: master.record.chat.id, master_scope: "project:matrix-os" }, { id: ordinary.chat.id, master_scope: null },
+  ].sort((a, b) => a.id.localeCompare(b.id)));
 });
 
 // Fault: one owner's ensure returns or reuses another owner's master chat.

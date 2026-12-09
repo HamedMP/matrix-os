@@ -2,12 +2,22 @@
 import { useMemo } from "react";
 import { AccountPoolCard, createAccountPoolClient } from "@matrix-os/ui/ai-accounts";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useChatContext } from "@/stores/chat-context";
+import { useSettingsComputer } from "./SettingsComputerBoundary";
 
 /** The account pool card under Agents & providers on Web (spec 2792 LC-18, LC-25). */
 export function AccountPoolSection() {
+  const computer = useSettingsComputer();
+  const chat = useChatContext();
+  const base = computer?.gatewayUrl ?? chat?.gatewayUrl ?? getGatewayUrl();
+  const isCurrent = chat?.isCurrentAuthority;
   const client = useMemo(() => {
-    const base = getGatewayUrl();
-    return createAccountPoolClient((path, init) => fetch(`${base}${path}`, { ...init, credentials: "include", cache: "no-store" }));
-  }, []);
-  return <div className="px-4 pb-6"><AccountPoolCard client={client} /></div>;
+    return createAccountPoolClient(async (path, init) => {
+      if (isCurrent && !isCurrent()) throw new Error("Settings computer changed");
+      const send = computer?.fetch ?? fetch;
+      return send(`${base}${path}`, { ...init, credentials: "same-origin", redirect: "error", cache: "no-store",
+        signal: init.signal ?? AbortSignal.timeout(10_000) });
+    });
+  }, [computer, base, isCurrent]);
+  return <div className="px-4 pb-6"><AccountPoolCard key={JSON.stringify([base, chat?.authorityKey])} client={client} /></div>;
 }

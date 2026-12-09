@@ -6,6 +6,9 @@ import { createDesktopAccountPoolClient } from "./account-pool-client";
 /** The account pool card under Agents & providers on Electron Desktop (spec 2792 LC-18, LC-25). */
 export function DesktopAccountPool() {
   const api = useConnection((state) => state.api);
-  const client = useMemo(() => (api ? createDesktopAccountPoolClient(api) : null), [api]);
-  return client ? <div className="px-5 pb-6"><AccountPoolCard client={client} /></div> : null;
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const authGeneration = useConnection((state) => state.authGeneration);
+  const client = useMemo(() => api && createDesktopAccountPoolClient(api.forSession({ runtimeSlot, authGeneration })),
+    [api, runtimeSlot, authGeneration]);
+  return client ? <div className="px-5 pb-6"><AccountPoolCard key={JSON.stringify([runtimeSlot, authGeneration])} client={client} /></div> : null;
 }
