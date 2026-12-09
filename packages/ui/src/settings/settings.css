@@ -142,6 +142,10 @@
 .mx-connect__row[data-expired] { background: color-mix(in srgb, var(--studio-status-failed, #d92d20) 7%, transparent); }
 .mx-connect__row[data-expired] .mx-connect__text small { color: var(--studio-status-failed, #b42318); }
 .mx-connect__none { margin: 0; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
+/* AI usage first run (Figma L6.6 3185:130225) */
+.mx-usage-empty-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mx-usage-empty-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-usage-empty { margin: -12px 0 0; min-height: 240px; justify-content: center; }
 .mx-usage { display: flex; flex-direction: column; gap: 20px; }
 .mx-usage-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .mx-usage-controls { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }

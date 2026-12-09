@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { mergeFleetUsage, type FleetUsage } from "@matrix-os/contracts/ai-usage";
 import { agentName, money, number } from "../../ai-usage/format.js";
 import { USAGE_RANGES, usageNotes, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
@@ -88,10 +88,14 @@ function Daily({ usage, view }: { usage: FleetUsage; view: View }) {
  * 3185:130225). Opens on Cost and 30 days. Before any run it shows the empty
  * card, never "$0.00".
  */
-export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone }: {
+export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, onStartTask, children }: {
   computers: readonly FleetComputer[];
   load(computer: FleetComputer, signal: AbortSignal): Promise<UsageSnapshot>;
   timeZone?: string;
+  /** L6.6 empty state's one action. */
+  onStartTask?: () => void;
+  /** Shown once there is usage (budgets, chat usage); the first-run page is only its empty card (L6.6). */
+  children?: ReactNode;
 }) {
   const [range, setRange] = useState<UsageRange>("30");
   const [view, setView] = useState<View>("cost");
@@ -106,6 +110,25 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
   const { sessionsUnknown, dayZoneNote, rangeNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
   const stale = usage.computers.filter((row) => row.stale);
   const noneAnswered = usage.computers.length > 0 && usage.computers.every((row) => !row.answered);
+  // Figma L6.6: on the default view with nothing recorded, the page is its heading and one empty card. Another range
+  // or measure keeps its filters, so the owner can always switch back.
+  const firstRun = usage.empty && !usage.incomplete && !rangeNote && !noneAnswered && range === "30" && view === "cost" && computer === ALL;
+  if (firstRun) {
+    return (
+      <div className="mx-usage">
+        <header className="mx-usage-empty-head">
+          <h3>AI usage</h3>
+          <p>{computers.length > 1 ? "All computers" : computers[0]?.label ?? "This computer"} · all harnesses</p>
+        </header>
+        <section className="mx-settings-card mx-settings-empty mx-usage-empty">
+          <UsageIcon className="mx-settings-empty__icon" />
+          <p className="mx-settings-empty__headline">No usage yet</p>
+          <p className="mx-settings-empty__description">Cost and tokens appear after your first run.</p>
+          {onStartTask ? <Button tone="studio" size="sm" onClick={onStartTask}>Start a task</Button> : null}
+        </section>
+      </div>
+    );
+  }
   return (
     <div className="mx-usage">
       <div className="mx-usage-filters">
@@ -143,7 +166,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
         <SettingsEmptyCard
           title="AI usage"
           icon={UsageIcon}
-          headline="No AI usage yet"
+          headline="No usage yet"
           description="Run an agent on any of your computers. Its cost and tokens show up here, per harness and per computer."
         />
       ) : (
@@ -176,6 +199,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
           ) : null}
         </>
       )}
+      {children}
     </div>
   );
 }
