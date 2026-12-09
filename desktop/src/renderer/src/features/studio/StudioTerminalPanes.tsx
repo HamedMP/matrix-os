@@ -8,6 +8,7 @@ import {
 } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
+import { ContextMenu, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
@@ -255,7 +256,14 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
             className={splitTab ? "st-pane-card" : undefined} style={style}
             onPointerDownCapture={() => { if (!focused) focusLeaf(leaf.id); }}
             onFocusCapture={() => { if (!focused) focusLeaf(leaf.id); }}>
-            <div className="relative flex min-h-0 min-w-0 flex-1">{renderTerminal(leaf, focused)}</div>
+            {/* Figma 19.5 pane menu on right-click (and Shift+F10), acting on this pane. */}
+            <ContextMenu label="Pane" sections={terminalPaneMenuSections({
+              splitRight: () => onPaneAction(leaf.terminal, { type: "split", direction: "right" }),
+              splitDown: () => onPaneAction(leaf.terminal, { type: "split", direction: "down" }),
+              close: splitTab ? () => onPaneAction(leaf.terminal, { type: "close" }) : undefined,
+            })}>
+              <div className="relative flex min-h-0 min-w-0 flex-1">{renderTerminal(leaf, focused)}</div>
+            </ContextMenu>
           </section>
         );
       })}

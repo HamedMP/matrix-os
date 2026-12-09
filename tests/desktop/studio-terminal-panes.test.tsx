@@ -5,7 +5,7 @@
 // (or were disabled for This Mac / Herdr terminals) and nothing happened.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 
@@ -110,6 +110,16 @@ describe("Studio terminal panes", () => {
     expect(terminals()[1]).toHaveAttribute("data-controls", "header");
     expect(terminals()[0]).toHaveAttribute("data-manager", "shared");
     expect(terminals()[1]).toHaveAttribute("data-manager", "own");
+  });
+
+  // Figma 19.5: right-click a pane opens its menu; Split right splits that pane like ⌘D.
+  it("right-click opens the Figma pane menu; Split right splits that pane", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    fireEvent.contextMenu(terminals()[0]!);
+    const menu = await screen.findByRole("menu", { name: "Pane" });
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent?.replace(/[⌘⇧]|Ctrl\+|Shift\+|[A-Z]$/g, ""))).toEqual(["Split right", "Split down"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(2)]));
   });
 
   it("⌘⇧D splits down: the new pane sits below", async () => {
