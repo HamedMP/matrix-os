@@ -79,6 +79,7 @@ export default defineConfig({
       "@matrix-os/contracts/discovery": path.resolve(__dirname, "packages/contracts/src/discovery/index.ts"),
       "@matrix-os/contracts/simple-mode": path.resolve(__dirname, "packages/contracts/src/simple-mode.ts"),
       "@matrix-os/contracts/schedules": path.resolve(__dirname, "packages/contracts/src/schedules.ts"),
+      "@matrix-os/contracts/tasks": path.resolve(__dirname, "packages/contracts/src/tasks.ts"),
       "@matrix-os/contracts/notifications": path.resolve(__dirname, "packages/contracts/src/notifications.ts"),
       "@matrix-os/contracts/lifecycle": path.resolve(__dirname, "packages/contracts/src/lifecycle/index.ts"),
       "@matrix-os/contracts/mobile": path.resolve(__dirname, "packages/contracts/src/mobile.ts"),

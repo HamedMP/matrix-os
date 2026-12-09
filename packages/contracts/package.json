@@ -30,6 +30,7 @@
     "./discovery": "./src/discovery/index.ts",
     "./simple-mode": "./src/simple-mode.ts",
     "./schedules": "./src/schedules.ts",
+    "./tasks": "./src/tasks.ts",
     "./mac-verification-terminal": "./src/mac-verification-terminal.ts",
     "./routine-cli": "./src/routine-cli.ts",
     "./app-gallery": "./src/app-gallery.ts",

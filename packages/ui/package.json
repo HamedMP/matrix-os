@@ -96,6 +96,8 @@
     "./simple-mode.css": "./src/simple-mode/simple-mode.css",
     "./schedules": "./src/schedules/index.ts",
     "./schedules.css": "./src/schedules/schedules.css",
+    "./tasks": "./src/tasks/index.ts",
+    "./tasks.css": "./src/tasks/tasks.css",
     "./studio/model": "./src/studio/model/index.ts",
     "./settings": "./src/settings/index.ts",
     "./ai-accounts": "./src/ai-accounts/index.ts",
