@@ -194,3 +194,17 @@
 [data-studio-v2] [data-search-result-name] { font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
 [data-studio-v2] [data-search-result-path] { margin-top: 2px; font: var(--studio-text-caption); color: var(--studio-text-muted); opacity: 1; }
 [data-studio-v2] [data-search-result-snippet] { margin-top: 2px; font: var(--studio-text-small); color: var(--studio-text-primary); opacity: 1; }
+
+/* Previews 36.7: code on a sunken mono card, CSV in a hairline table, media with rounded corners. */
+[data-studio-v2] pre[data-preview-kind] {
+  padding: 10px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken);
+  font: var(--studio-text-mono); color: var(--studio-text-primary);
+}
+[data-studio-v2] [data-preview-kind="csv"] > div:first-child { border-color: var(--studio-border-default); border-radius: var(--studio-radius-sm); }
+[data-studio-v2] [data-preview-kind="csv"] table { width: 100%; border-collapse: collapse; font: var(--studio-text-small); }
+[data-studio-v2] [data-preview-kind="csv"] tr:first-child { font: var(--studio-text-small-medium); background: var(--studio-surface-sunken); }
+[data-studio-v2] [data-preview-kind="csv"] td { padding: 4px 8px; border-color: var(--studio-border-default); }
+[data-studio-v2] [data-preview-kind="csv"] tr:last-child td { border-bottom: 0; }
+[data-studio-v2] :is([data-files-preview], [data-quick-look-panel], [data-files-column-preview], [data-files-view="gallery"]) :is(img, video, iframe) {
+  border-radius: var(--studio-radius-sm);
+}
