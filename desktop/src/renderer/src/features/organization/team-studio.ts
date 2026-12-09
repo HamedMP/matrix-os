@@ -43,6 +43,7 @@ function focusEvents(organizationId: string): OrgMembershipEventSource {
 
 export function registerTeamStudio(host: StudioHost): () => void {
   return registerTeamStudioWith(host, {
+    developmentPreviews: import.meta.env.DEV,
     client,
     useActiveOrganization,
     getActiveOrganization: () => activeFrom(useConnection.getState().organizationId, undefined),
