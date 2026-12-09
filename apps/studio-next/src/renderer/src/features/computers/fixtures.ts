@@ -1,4 +1,6 @@
+import { fixtureActive } from "@/platform/launch";
 import type { ComputeIssue, ComputeNode, InstallCommand, PendingEnrollment, Readiness } from "./api";
+import type { ComputerCard } from "./model";
 
 /**
  * DESIGN FIXTURE (dev builds only, `?fixture=figma` / `?fixture=figma-nodes`): the sample data drawn
@@ -84,3 +86,12 @@ export const FIXTURE_ISSUES: Array<{ node: string; tag: string; tagTone: "failed
   { node: "pi5-homelab", tag: "Low RAM (2 GB)", tagTone: "info", title: "Browser off on pi5-homelab", issue: { kind: "low_ram", message: "2 GB RAM limits node to 1 terminal agent.", fixCommand: null }, actions: ["Use Main", "Keep off"] },
   { node: "old-thinkpad", tag: "Laptop asleep / lid closed", tagTone: "needs-you", title: "old-thinkpad is asleep", issue: { kind: "asleep", message: "Lid closed 14 m ago. 2 queued jobs held.", fixCommand: "matrix node power --keep-awake-ac on" }, actions: ["Move jobs", "Copy fix"] },
 ];
+
+/** Applies the 3f.2 sample columns under `?fixture=figma`; live cards pass through unchanged. */
+export function withCardFixture(cards: ComputerCard[]): ComputerCard[] {
+  if (!fixtureActive("figma")) return cards;
+  return cards.map((card) => {
+    const fixture = card.slot ? FIXTURE_CARD_COLUMNS[card.slot] : undefined;
+    return fixture ? { ...card, columns: fixture.columns, action: fixture.action } : card;
+  });
+}

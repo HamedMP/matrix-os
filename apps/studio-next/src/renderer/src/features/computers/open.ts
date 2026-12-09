@@ -1,6 +1,7 @@
 import { useEffect, useId } from "react";
 import { create } from "zustand";
 import { useWorkspace } from "@/platform/workspace";
+import { useComputerFilter } from "@/shell/computer-filter";
 import type { ComputerCard } from "./model";
 
 /** Tab kinds this feature renders. */
@@ -18,6 +19,8 @@ export function openAddComputer(step: AddStep = "add", userCode?: string): void 
 
 /** 3b.17: a computer in its own tab. */
 export function openComputerTab(card: Pick<ComputerCard, "id" | "name" | "slot" | "node">): void {
+  // Figma 3b.17: the sidebar follows the computer the tab shows.
+  if (card.slot) useComputerFilter.getState().set(card.slot);
   useWorkspace.getState().openTab({
     id: `computer:${card.id}`,
     kind: SURFACE.computer,

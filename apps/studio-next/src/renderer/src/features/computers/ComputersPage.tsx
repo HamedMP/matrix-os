@@ -10,9 +10,9 @@ import { useRunCommand } from "@/shell/commands";
 import { useComputerFilter } from "@/shell/computer-filter";
 import { Button, ConfirmDialog, cx, Icon, IconButton, Menu, MenuItem, MenuSeparator, Pill } from "@matrix-os/studio-ui";
 import { errorCopy } from "./api";
-import { FIXTURE_CARD_COLUMNS, FIXTURE_SSH_HOSTS } from "./fixtures";
+import { FIXTURE_SSH_HOSTS, withCardFixture } from "./fixtures";
 import { computerCards, type ComputerCard } from "./model";
-import { openAddComputer, openComputerTab, openSshDialog } from "./open";
+import { openAddComputer, openComputerSettings, openComputerTab, openSshDialog } from "./open";
 import { ComputerTile, StateChip } from "./parts";
 import { computeApi, useComputeNodes, useNodesStore } from "./store";
 
@@ -22,10 +22,7 @@ export function ComputersPage() {
   const { nodes, status: nodeStatus } = useComputeNodes();
   const rows = useAllSessionRows();
   const figma = fixtureActive("figma");
-  const cards = computerCards(computers, nodes, rows, Date.now()).map((card) => {
-    const fixture = figma && card.slot ? FIXTURE_CARD_COLUMNS[card.slot] : undefined;
-    return fixture ? { ...card, columns: fixture.columns, action: fixture.action } : card;
-  });
+  const cards = withCardFixture(computerCards(computers, nodes, rows, Date.now()));
   const sshHosts = figma ? FIXTURE_SSH_HOSTS.slice(0, 2) : [];
 
   return (
@@ -140,6 +137,7 @@ function ComputerCardView({ card }: { card: ComputerCard }) {
         <MenuItem onSelect={() => { setMenu(false); openComputerTab(card); }}>Open in tab</MenuItem>
         <MenuItem disabled={card.state === "offline" || !card.slot} onSelect={() => { setMenu(false); newTerminal(); }}>New terminal here</MenuItem>
         <MenuItem onSelect={() => { setMenu(false); void retry(); }}>Check again</MenuItem>
+        <MenuItem onSelect={() => { setMenu(false); openComputerSettings(); }}>Computer settings…</MenuItem>
         <MenuSeparator />
         <MenuItem destructive disabled={card.slot === "primary"} onSelect={() => { setMenu(false); setRemoving(true); }}>Remove…</MenuItem>
       </Menu>
