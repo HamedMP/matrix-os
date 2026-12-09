@@ -118,7 +118,7 @@ export function ImportProgressView({ run, busy, onUndo, onControl, onBackground,
         <span className="cx-spacer" />
         {active ? <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => onControl("cancel")}>Cancel</Button> : null}
         {active && onBackground ? <Button tone="studio" variant="secondary" size="sm" onClick={onBackground}>Background</Button> : null}
-        {!active ? <Button tone="studio" size="sm" onClick={onReport}>Welcome report</Button> : null}
+        {!active && run.counts.imported > 0 ? <Button tone="studio" size="sm" onClick={onReport}>Welcome report</Button> : null}
         <DetailsToggle open={details} onToggle={() => setDetails((value) => !value)} />
       </div>
     </>

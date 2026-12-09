@@ -36,7 +36,7 @@ export function ComputeOnboardingFlow({ client, initial = "add", showCrumbs = tr
 
   if (view.step === "pair") {
     return <PairingPanel client={client} pending={view.pending} crumbs={crumbs} embedded={embedded} loadImportHint={loadImportHint}
-      onBack={() => go("add")} onDone={() => go("computers")} />;
+      onBack={() => go("add")} onDone={() => go("computers")} onFixes={() => go("issues")} />;
   }
   if (view.step === "computers") return <ComputeNodesList client={client} crumbs={crumbs} embedded={embedded} onAdd={() => go("add")} onFix={() => go("issues")} />;
   if (view.step === "issues") return <FixIssuesView client={client} crumbs={crumbs} embedded={embedded} onHostAction={onHostAction} onBack={() => go("computers")} />;
