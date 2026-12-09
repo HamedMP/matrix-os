@@ -1287,6 +1287,109 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     });
   });
 
+  /**
+   * Outcome: an install whose app was published, and whose database commit could not be confirmed
+   * right then, ends as what really happened: "installed" (and counted for the listing) when the
+   * commit is confirmed, "didn't install" when it is not. Fault (ENG-764 Codex r7 new P1-4): the
+   * installer kept its checkpoint, but the job was saved as failed / publish_failed at once. A
+   * later start confirmed the commit and kept the app, while the job stayed failed for good and
+   * the install was never reported.
+   */
+  describe("an install whose commit result is not known yet (Codex r7 new P1-4)", () => {
+    const start = async (app: Hono) => {
+      const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+      return StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json());
+    };
+    const readJob = async (app: Hono, id: string) => StoreInstallJobSchema.parse(await (await app.request(`/api/store/installs/${id}`)).json());
+    const waitFor = async (app: Hono, id: string, state: StoreInstallJob["state"]) => {
+      for (let i = 0; i < 300; i += 1) {
+        const job = await readJob(app, id);
+        if (job.state === state) return job;
+        await new Promise(r => setTimeout(r, 10));
+      }
+      throw new Error(`install never reached ${state}: ${JSON.stringify(await readJob(app, id))}`);
+    };
+    const savedJob = async (id: string) => (JSON.parse(await readFile(join(homePath, "data/store-staging/jobs/state.json"), "utf8")) as { job: StoreInstallJob }[]).find(entry => entry.job.id === id)?.job;
+    const checkpoints = async () => readdir(join(homePath, "data/store-staging/checkpoints")).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; });
+    /**
+     * PostgreSQL finishes the registration and the acknowledgement is lost with the connection.
+     * `answer.committed` is what the database says when it is asked afterwards (null: unreachable).
+     */
+    function lostAcknowledgement(answer: { committed: boolean | null }): NonNullable<typeof appRegistry> {
+      return {
+        register: async (app, beforeCommit) => { await beforeCommit?.(); throw new Error("Connection terminated unexpectedly"); },
+        hasCommit: async () => { if (answer.committed === null) throw new Error("connect ECONNREFUSED 10.0.0.5:5432"); return answer.committed; },
+      };
+    }
+    /** Starts the install and leaves it where the app is published and nobody can say whether it committed. */
+    async function publishedWithoutAnAnswer(answer: { committed: boolean | null }) {
+      appRegistry = lostAcknowledgement(answer);
+      const app = build(signed(WITH_TABLES), undefined, { retryMs: 20, shutdownMs: 50 });
+      const { id } = await start(app);
+      await vi.waitFor(async () => expect(await checkpoints()).toEqual(["garden.json"]));
+      await new Promise(r => setTimeout(r, 100));
+      // Not a failure: the app is there, and the job says it is still being published.
+      expect(await readJob(app, id)).toMatchObject({ state: "publishing", errorCode: null, failedStep: null });
+      expect(await savedJob(id)).toMatchObject({ state: "publishing", errorCode: null });
+      expect(await readdir(join(homePath, "apps"))).toEqual(["garden"]);
+      expect(installReports).toEqual([]);
+      return { app, id };
+    }
+    beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => undefined); });
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it("stays in publication while the database cannot answer, then is installed and reported once the commit is confirmed", async () => {
+      const answer: { committed: boolean | null } = { committed: null };
+      const { app, id } = await publishedWithoutAnAnswer(answer);
+      answer.committed = true;
+      expect(await waitFor(app, id, "installed")).toMatchObject({ launchPath: "apps/garden", errorCode: null, failedStep: null, stepsDone: 5 });
+      expect(await savedJob(id)).toMatchObject({ state: "installed", launchPath: "apps/garden" });
+      expect(await checkpoints()).toEqual([]);
+      await vi.waitFor(() => expect(installReports).toEqual([`installed ${LISTING_ID}`]));
+    });
+
+    it("is settled at the next start from the checkpoint's outcome: installed, and reported", async () => {
+      const answer: { committed: boolean | null } = { committed: null };
+      const { id } = await publishedWithoutAnAnswer(answer);
+      await runtime.close();
+      expect(await savedJob(id)).toMatchObject({ state: "publishing", errorCode: null });
+      // The next gateway finds the commit marker: the app stays, and the job says so.
+      answer.committed = true;
+      appRegistry = lostAcknowledgement(answer);
+      const restarted = build(signed(WITH_TABLES), undefined, { retryMs: 20, shutdownMs: 50 });
+      expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden", errorCode: null, stepsDone: 5 });
+      expect(await checkpoints()).toEqual([]);
+      await vi.waitFor(() => expect(installReports).toEqual([`installed ${LISTING_ID}`]));
+    });
+
+    it("a next start that still cannot ask the database neither fails the job nor runs the install again", async () => {
+      const answer: { committed: boolean | null } = { committed: null };
+      const { id } = await publishedWithoutAnAnswer(answer);
+      await runtime.close();
+      appRegistry = lostAcknowledgement(answer);
+      const artifact = vi.fn(() => signed(WITH_TABLES));
+      const restarted = build(artifact, undefined, { retryMs: 20, shutdownMs: 50 });
+      await runtime.ready;
+      await new Promise(r => setTimeout(r, 150));
+      expect(await readJob(restarted, id)).toMatchObject({ state: "publishing", errorCode: null });
+      expect(artifact).not.toHaveBeenCalled();
+      expect(await checkpoints()).toEqual(["garden.json"]);
+      answer.committed = true;
+      expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden" });
+    });
+
+    it("is failed, with the app taken back and nothing reported, when the database says it never committed", async () => {
+      const answer: { committed: boolean | null } = { committed: null };
+      const { app, id } = await publishedWithoutAnAnswer(answer);
+      answer.committed = false;
+      expect(await waitFor(app, id, "failed")).toMatchObject({ errorCode: "publish_failed", failedStep: 4, launchPath: null });
+      expect(await readdir(join(homePath, "apps"))).toEqual([]);
+      expect(await checkpoints()).toEqual([]);
+      expect(await gardenGrant()).toBeUndefined();
+      expect(installReports).toEqual([]);
+    });
+  });
+
   it("My apps shows when an explicit grant no longer covers every declared action", async () => {
     const capabilities = [{ id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events", "create_event"] }];
     const app = build(signed(GOOD, { capabilities }));

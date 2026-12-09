@@ -17,7 +17,7 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
-import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreCommitLookup, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 import { storeComputerName } from "./computer-name.js";
 
@@ -184,7 +184,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   };
   // Restore interrupted app mutations before resuming job polling or accepting new installs.
   // The commit lookup uses the injected env, like namespaceExists; without a database it has no answer (pending).
-  const recovered = reconcileInterruptedInstalls(options.homePath, { committed: env.DATABASE_URL ? createStoreCommitLookup(env.DATABASE_URL) : null }).then(result => {
+  // The registry answers on the gateway's own pool when it can; otherwise a connection of its own.
+  const registryCommit = options.appRegistry?.hasCommit?.bind(options.appRegistry);
+  const commitLookup: StoreCommitLookup | null = registryCommit ? (slug, token) => registryCommit(slug, token)
+    : env.DATABASE_URL ? createStoreCommitLookup(env.DATABASE_URL) : null;
+  const recovered = reconcileInterruptedInstalls(options.homePath, { committed: commitLookup }).then(result => {
     if (result.restored.length > 0 || result.pending.length > 0) console.warn("[store] interrupted installs", `restored=${result.restored.length}`, `pending=${result.pending.length}`);
   }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
   const reports = platform && (platform.recordInstall || platform.recordUninstall)
@@ -219,7 +223,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     tables: options.appRegistry ?? null,
     namespaceExists,
     recovered, timing: options.installJobTiming, mutateApp,
-    canResumeQueued: () => switches.enabled("install"),
+    // No switch answer yet (a platform outage at the start) is "unknown", not "paused": saved
+    // installs wait for the answer instead of being failed.
+    canResumeQueued: async () => { const state = await switches.state("install"); return state === "unknown" ? "unknown" : state === "on"; },
+    // An install whose commit result was unknown is settled while the gateway runs, too.
+    decideCommit: async slug => { await reconcileInterruptedInstalls(options.homePath, { committed: commitLookup, onlyAwaitingCommit: slug }); },
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return notingPause(switches, "install", () => platform.artifact!(listingId, signal)); }, authorize: signed => approval.require(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
     onInstalled: job => report(job.listingId, true),
   });

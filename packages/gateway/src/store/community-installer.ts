@@ -54,6 +54,15 @@ export async function pathExists(path: string): Promise<boolean> {
  */
 export type StoreAppRegistry = Pick<AppRegistry, "register"> & Partial<Pick<AppRegistry, "hasCommit">>;
 
+/**
+ * The app is published and its checkpoint is kept, and the owner database did not say whether the
+ * tables committed. Not a failed install: the outcome is whatever the checkpoint is decided to be
+ * (reconcileInterruptedInstalls). To a caller that does not look, it is `unavailable`.
+ */
+export class StoreCommitPendingError extends StoreError {
+  constructor(cause?: unknown) { super("unavailable", cause); }
+}
+
 /** How long a rejected registration waits for the database to say whether it committed. */
 const COMMIT_LOOKUP_TIMEOUT_MS = 5_000;
 
@@ -667,7 +676,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         // moves: the checkpoint stays, the install is reported as not done, another publication of
         // this app is refused, and the next start asks the database again.
         console.warn("[store] commit result unknown; the install waits for recovery");
-        throw new StoreError("unavailable", error);
+        throw new StoreCommitPendingError(error);
       }
       if (!committed) {
         // The tables did not commit: the previous state comes back. If that cannot finish, its
@@ -739,12 +748,21 @@ export async function reconcileInterruptedInstalls(
    * `committed` asks the owner database for a commit marker. Left out, it is the database of
    * DATABASE_URL (the one the gateway's app registry writes to); null means there is none.
    */
-  options: { committed?: StoreCommitLookup | null } = {},
+  options: {
+    committed?: StoreCommitLookup | null;
+    /**
+     * A running gateway decides one app's checkpoint that waits for its commit result, and no
+     * other: every other checkpoint may belong to an install that is running right now. The
+     * caller makes sure nothing else is changing this app.
+     */
+    onlyAwaitingCommit?: string;
+  } = {},
 ): Promise<{ restored: string[]; cleared: string[]; pending: string[] }> {
   const result = { restored: [] as string[], cleared: [] as string[], pending: [] as string[] };
   const lookup = options.committed !== undefined ? options.committed
     : process.env.DATABASE_URL ? createStoreCommitLookup(process.env.DATABASE_URL) : null;
   for (const { slug, checkpoint } of await readInstallCheckpoints(homePath)) {
+    if (options.onlyAwaitingCommit !== undefined && (slug !== options.onlyAwaitingCommit || !checkpoint?.commit)) continue;
     try {
       // Asked before the owner-file lock is taken (a database round trip). null: no answer.
       let committed: boolean | null = null;
@@ -754,6 +772,8 @@ export async function reconcileInterruptedInstalls(
           return null;
         });
       }
+      // A running gateway only acts on the database's answer; without one the checkpoint waits.
+      if (options.onlyAwaitingCommit !== undefined && committed === null) { result.pending.push(slug); continue; }
       const outcome = await withOwnerFileMutation(homePath, async (): Promise<"restored" | "cleared" | "pending"> => {
         // Not a checkpoint this Store wrote: nothing can be put back from it.
         if (!checkpoint) { await removeInstallCheckpoint(homePath, slug); return "cleared"; }
