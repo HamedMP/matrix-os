@@ -1,8 +1,9 @@
+import { REQUEST_TIMEOUT_MS } from "./agents-client.js";
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { WifiOff } from "lucide-react";
 import { Button } from "../Button.js";
 import { Status } from "../studio/primitives/Status.js";
-import { inboxComputerUnavailable, inboxLastSeen, type ComputerInboxState } from "./inbox-model.js";
+import { formatAge, inboxComputerUnavailable, inboxLastSeen, type ComputerInboxState } from "./inbox-model.js";
 import { border, muted } from "./agent-styles.js";
 import { DOT, PILL_STYLE } from "./inbox-presentation.js";
 import { useNow } from "./use-agents-inbox.js";
@@ -25,6 +26,9 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
     failed.length > 0 && `${failed.map(c => c.name).join(", ")} unreachable`,
     pending.length > 0 && `Waiting for ${pending.map(c => c.name).join(", ")}`,
   ].filter(Boolean).join(" · ");
+  const failureReason = failed.map(computer => computer.errorCode === "timeout"
+    ? `${computer.name} didn’t answer (${REQUEST_TIMEOUT_MS / 1000}s timeout).`
+    : `${computer.name} is unreachable.`).join(" ");
   const retryFailed = () => failed.forEach(c => onRetry(c.computerId));
   return <section aria-label="Activity availability" className={heading ? "flex h-full w-full min-w-0 flex-col gap-3 p-3" : "p-2"}>
     <div role="status" className="flex flex-wrap items-center gap-2 rounded-[10px] border px-3.5 py-2.5 text-[13px]"
@@ -37,8 +41,7 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
       {failed.length > 0 && <img src={offlineRabbit} alt="" width={96} height={96} />}
       <div className="space-y-1">
         <h2 className="text-lg font-semibold">{heading}</h2>
-        <p className="text-[13px]" style={muted}>{failed.length > 0
-          ? `${failed.map(c => c.name).join(", ")} ${failed.length === 1 ? "is" : "are"} unreachable.` : detail}</p>
+        <p className="text-[13px]" style={muted}>{failureReason || detail}</p>
       </div>
       <div className="flex flex-wrap justify-center gap-2">
         {failed.length > 0 && <Button tone="studio" size="sm" onClick={retryFailed}>
@@ -52,12 +55,15 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
           const ready = computer.status === "ready" && !down;
           const state = down ? "Unreachable" : ready ? `${computer.counts?.open ?? 0} open` : "Waiting";
           const lastSeen = down && computer.answeredAt !== null ? inboxLastSeen(computer.answeredAt, now) : null;
+          const outageAge = down && !lastSeen && computer.unavailableSince !== undefined
+            ? formatAge(new Date(computer.unavailableSince).toISOString(), now) : null;
           return <li key={computer.computerId} className="flex items-center gap-2.5 rounded-[10px] border px-3.5 py-2.5 text-left" style={down ? { ...PILL_STYLE.needs_you, borderColor: DOT.needs_you } : { ...border, background: "var(--studio-surface-raised, var(--card))" }}>
             {ready ? <span role="img" aria-label="Available" className="size-2 rounded-full" style={{ background: DOT.done }} /> : <Status status={down ? "offline" : "working"} />}
             <div><p className="text-xs font-semibold" style={{ color: "var(--studio-text-primary, var(--foreground))" }}>{computer.name}</p>
               <p className="text-[11px]" style={down ? undefined : muted}>{state}
                 {ready && computer.latencyMs != null && ` · ${computer.latencyMs} ms`}
                 {lastSeen && ` · ${lastSeen}`}
+                {outageAge && outageAge !== "now" && ` for ${outageAge}`}
               </p></div>
             {down && <Button tone="studio" variant="ghost" size="sm" aria-label={`Retry ${computer.name} connection`}
               onClick={() => onRetry(computer.computerId)}>Retry</Button>}
