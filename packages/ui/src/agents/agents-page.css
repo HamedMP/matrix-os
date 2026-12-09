@@ -132,7 +132,7 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-ci-alert { margin: 4px 0; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
 .agents-ci-failures { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 4px; padding: 10px 11px; list-style: none; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-mono); color: var(--studio-text-primary); }
 .agents-ci-failure { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.agents-ci-failure p { margin: 0; overflow-wrap: anywhere; }
+.agents-ci-failures li, .agents-ci-failure p { margin: 0; overflow-wrap: anywhere; font: var(--studio-text-mono); letter-spacing: 0; }
 .agents-ci-fail { color: var(--studio-tint-text-failed); }
 .agents-ci-dim { color: var(--studio-text-muted); }
 .agents-ci-at { align-self: flex-start; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--studio-text-faint); text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 2px; }
