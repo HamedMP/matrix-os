@@ -11,32 +11,40 @@ import { age, BOARD_VISIBLE_ROWS, GOAL_STATE_STATUS, GOAL_STATE_TONE, hiddenGoal
 
 const SPEC_TEXT = { ok: "spec ✓", changed: "spec · change", missing: "—" } as const;
 
-function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void; now: Date }) {
-  const tone = goal.state === "stalled" || goal.state === "failed" ? goal.state : undefined;
+const ALERT_STATES: ReadonlySet<GoalSummary["state"]> = new Set(["stalled", "failed"]);
+const QA_TONE = { pass: "done", fail: "failed", not_reported: "neutral" } as const;
+const QA_TEXT = { pass: "QA pass", fail: "QA fail", not_reported: "QA —" } as const;
+
+function LayersCell({ goal }: { goal: GoalSummary }) {
   const ratio = goal.layersPlanned === 0 ? 0 : (goal.layersDone / goal.layersPlanned) * 100;
+  return (
+    <div className="mc-layers">
+      <span className="sx-meter" data-level={ALERT_STATES.has(goal.state) ? goal.state : undefined}><span style={{ width: `${ratio}%` }} /></span>
+      <span className="sx-meta">{goal.layersDone} of {goal.layersPlanned} layers</span>
+    </div>
+  );
+}
+
+function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void; now: Date }) {
+  const tone = ALERT_STATES.has(goal.state) ? goal.state : undefined;
   const stale = goal.stamp.stale;
   return (
-    <tr data-tone={tone} data-testid="board-row" data-clickable="true" onClick={onOpen}>
+    <tr data-tone={tone} data-testid="board-row">
       <td>
-        <button type="button" className="mc-goal-button" onClick={(event) => { event.stopPropagation(); onOpen(); }}>
+        <button type="button" className="mc-goal-button" onClick={onOpen}>
           <Status status={GOAL_STATE_STATUS[goal.state]} stale={stale} />
           <span>{goal.title}</span>
         </button>
         <div className="sx-meta">{goal.subtitle}</div>
       </td>
       <td><span className="mc-inline sx-meta"><FileText aria-hidden />{SPEC_TEXT[goal.specState]}</span></td>
-      <td>
-        <div className="mc-layers">
-          <span className="sx-meter" data-level={goal.state === "failed" ? "failed" : goal.state === "stalled" ? "stalled" : undefined}><span style={{ width: `${ratio}%` }} /></span>
-          <span className="sx-meta">{goal.layersDone} of {goal.layersPlanned} layers</span>
-        </div>
-      </td>
+      <td><LayersCell goal={goal} /></td>
       <td className={stale ? "mc-dim" : undefined}>
         <span className="mc-inline"><GitPullRequest aria-hidden />{goal.prLine ?? "—"}</span>
         {stale ? <div className="sx-meta">GitHub · {age(goal.stamp.observedAt, now)} ago</div> : null}
       </td>
       <td className={goal.state === "failed" && goal.findingsLine ? "mc-alert-text" : undefined}>{goal.findingsLine ?? "0 open"}</td>
-      <td><Pill tone={goal.qa === "pass" ? "done" : goal.qa === "fail" ? "failed" : "neutral"}>{goal.qa === "not_reported" ? "QA —" : `QA ${goal.qa}`}</Pill></td>
+      <td><Pill tone={QA_TONE[goal.qa]}>{QA_TEXT[goal.qa]}</Pill></td>
       <td className="mc-last">{goal.lastActivity}</td>
       <td>{goal.needsYouCount > 0 ? <Pill tone="needs-you">{goal.needsYouCount} needs you</Pill> : null}</td>
       <td aria-hidden><ChevronRight size={14} /></td>

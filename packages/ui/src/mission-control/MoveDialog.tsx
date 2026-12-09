@@ -23,6 +23,71 @@ function Mark({ harness }: { harness: string }) {
   return isAgentMarkKind(harness) ? <AgentMark agent={harness} /> : null;
 }
 
+function NowCard({ current }: { current: MoveOptionsResponse["current"] }) {
+  const out = current.level === "out";
+  return (
+    <div className="mc-now">
+      <Mark harness={current.harness} />
+      <span className="mc-stack"><span className="mc-title">Now: {current.label}</span><span className="sx-meta">{current.detail}</span></span>
+      <span className="sx-spacer" />
+      {out || current.level === "critical" ? <Pill tone="failed">{out ? "Out" : "Almost out"}</Pill> : null}
+    </div>
+  );
+}
+
+function TargetButton({ option, selected, onPick }: { option: MoveOption; selected: boolean; onPick: (key: string) => void }) {
+  return (
+    <button type="button" role="radio" className="mc-target" aria-checked={selected} disabled={option.disabledReason !== null} onClick={() => onPick(keyOf(option))}>
+      <span className="mc-radio" aria-hidden />
+      <Mark harness={option.target.harness} />
+      <span className="mc-stack"><span className="mc-title">{option.label}</span><span className="sx-meta">{option.disabledReason ?? option.detail}</span></span>
+      <span className="sx-spacer" />
+      {option.recommended ? <Pill tone="info">Recommended</Pill> : null}
+    </button>
+  );
+}
+
+function MoveBody({ data, choiceKey, onPick }: { data: MoveOptionsResponse; choiceKey: string | null; onPick: (key: string) => void }) {
+  return (
+    <>
+      <NowCard current={data.current} />
+      <span className="sx-meta">Move to</span>
+      <div role="radiogroup" aria-label="Targets" className="sx-list">
+        {data.options.map((option) => <TargetButton key={keyOf(option)} option={option} selected={choiceKey === keyOf(option)} onPick={onPick} />)}
+      </div>
+      {data.carries.length > 0 ? <span className="sx-meta">What moves</span> : null}
+      <ul className="sx-list">
+        {data.carries.map((carry) => {
+          const Icon = CARRY_ICON[carry.kind];
+          return <li key={carry.kind} className="mc-row"><Icon aria-hidden />{carry.text}</li>;
+        })}
+      </ul>
+      <div className="mc-row mc-option" style={{ flexDirection: "row" }}>
+        <Info aria-hidden size={14} />
+        <span className="sx-meta">Old session stops last · resumable 7d.</span>
+        <span className="sx-spacer" />
+        <InfoTip label="Nothing moves halfway: if the new harness can't start, the old one resumes and nothing changes." />
+      </div>
+    </>
+  );
+}
+
+/** The picked target if it is movable, else the recommended one; exhausted targets are never chosen. */
+function pickChoice(options: readonly MoveOption[], picked: string | null): MoveOption | null {
+  const movable = options.filter((option) => !option.disabledReason);
+  return movable.find((option) => keyOf(option) === picked) ?? movable.find((option) => option.recommended) ?? null;
+}
+
+function dialogTitle(nodeIds: string[] | null, agentLabel: string): string {
+  if (nodeIds && nodeIds.length > 1) return `Move ${nodeIds.length} agents`;
+  return `Move ${agentLabel || nodeIds?.[0] || ""}`;
+}
+
+function moveLabel(state: "idle" | "moving" | "failed", choice: MoveOption | null): string {
+  if (state === "moving") return "Moving…";
+  return choice ? `Move to ${harnessName(choice.target.harness)}` : "Move";
+}
+
 export interface MoveDialogProps {
   client: AgentsMissionClient;
   /** One agent, or up to 10 from the Fleet drawer; null closes the dialog. */
@@ -39,8 +104,7 @@ export function MoveDialog({ client, nodeIds, onClose, onMoved }: MoveDialogProp
   const [handOff, setHandOff] = useState(false);
   const [state, setState] = useState<"idle" | "moving" | "failed">("idle");
   const data = options.data ?? NONE;
-  const choice = data.options.find((option) => keyOf(option) === picked && !option.disabledReason) ?? data.options.find((option) => option.recommended && !option.disabledReason) ?? null;
-  const many = (nodeIds?.length ?? 0) > 1;
+  const choice = pickChoice(data.options, picked);
 
   const move = () => {
     if (!nodeIds || !choice) return;
@@ -55,63 +119,19 @@ export function MoveDialog({ client, nodeIds, onClose, onMoved }: MoveDialogProp
   };
 
   return (
-    <StudioDialog open={nodeIds !== null} onClose={onClose} title={many ? `Move ${nodeIds!.length} agents` : `Move ${data.agentLabel || first || ""}`}
+    <StudioDialog open={nodeIds !== null} onClose={onClose} title={dialogTitle(nodeIds, data.agentLabel)}
       footer={<>
         <label className="mc-checkbox"><input type="checkbox" checked={handOff} onChange={(event) => setHandOff(event.target.checked)} />Auto-move at limit (Hand off)</label>
         <span className="sx-spacer" />
         <Button tone="studio" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
         <Button tone="studio" size="sm" disabled={!choice || state === "moving"} onClick={move}>
-          {state === "moving" ? "Moving…" : choice ? `Move to ${harnessName(choice.target.harness)}` : "Move"}
+          {moveLabel(state, choice)}
         </Button>
       </>}>
       <div className="mc-dialog-wide sx-body">
         {options.status === "loading" && !options.data ? <SectionLoading slow={options.slow} label="Loading targets" /> : null}
         {!options.data && options.status === "error" ? <SectionError title="Targets unavailable" onRetry={options.reload} /> : null}
-        {options.data ? (
-          <>
-            <div className="mc-now">
-              <Mark harness={data.current.harness} />
-              <span className="mc-stack"><span className="mc-title">Now: {data.current.label}</span><span className="sx-meta">{data.current.detail}</span></span>
-              <span className="sx-spacer" />
-              {data.current.level === "critical" || data.current.level === "out" ? <Pill tone="failed">{data.current.level === "out" ? "Out" : "Almost out"}</Pill> : null}
-            </div>
-            <span className="sx-meta">Move to</span>
-            <div role="radiogroup" aria-label="Targets" className="sx-list">
-              {data.options.map((option) => {
-                const selected = choice !== null && keyOf(choice) === keyOf(option);
-                return (
-                  <button key={keyOf(option)} type="button" role="radio" className="mc-target" aria-checked={selected} disabled={option.disabledReason !== null} onClick={() => setPicked(keyOf(option))}>
-                    <span className="mc-radio" aria-hidden />
-                    <Mark harness={option.target.harness} />
-                    <span className="mc-stack">
-                      <span className="mc-title">{option.label}</span>
-                      <span className="sx-meta">{option.disabledReason ?? option.detail}</span>
-                    </span>
-                    <span className="sx-spacer" />
-                    {option.recommended ? <Pill tone="info">Recommended</Pill> : null}
-                  </button>
-                );
-              })}
-            </div>
-            {data.carries.length > 0 ? (
-              <>
-                <span className="sx-meta">What moves</span>
-                <ul className="sx-list">
-                  {data.carries.map((carry) => {
-                    const Icon = CARRY_ICON[carry.kind];
-                    return <li key={carry.kind} className="mc-row"><Icon aria-hidden />{carry.text}</li>;
-                  })}
-                </ul>
-              </>
-            ) : null}
-            <div className="mc-row mc-option" style={{ flexDirection: "row" }}>
-              <Info aria-hidden size={14} />
-              <span className="sx-meta">Old session stops last · resumable 7d.</span>
-              <span className="sx-spacer" />
-              <InfoTip label="Nothing moves halfway: if the new harness can't start, the old one resumes and nothing changes." />
-            </div>
-          </>
-        ) : null}
+        {options.data ? <MoveBody data={data} choiceKey={choice ? keyOf(choice) : null} onPick={setPicked} /> : null}
         {state === "failed" ? <p role="alert" className="sx-meta">Nothing moved. Try another target.</p> : null}
       </div>
     </StudioDialog>

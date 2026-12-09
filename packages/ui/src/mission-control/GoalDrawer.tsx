@@ -69,78 +69,97 @@ function ArchiveBlock({ client, archive, onDone }: { client: AgentsMissionClient
   );
 }
 
-function DrawerBody({ client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; onOpenAgent: (id: string) => void; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
-  const { goal, stall, layers, findings, qa, children, sources, archive } = detail;
+type OpenAgent = (id: string) => void;
+
+function StallCallout({ client, stall, child, now, onOpenAgent, onMove }: {
+  client: AgentsMissionClient; stall: NonNullable<GoalDetail["stall"]>; child: GoalDetail["children"][number]; now: Date; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void;
+}) {
   const nudge = useMissionAction();
-  const stalledChild = stall ? children.find((child) => child.label === stall.reason) ?? children[0] : undefined;
-  const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
-  const severities = findings.reduce<Record<string, number>>((acc, finding) => ({ ...acc, [finding.severity]: (acc[finding.severity] ?? 0) + 1 }), {});
+  return (
+    <div className="mc-callout" role="status">
+      <span className="mc-callout-title">Stalled {age(stall.since, now)} · {stall.reason}</span>
+      <span>{stall.detail}</span>
+      <div className="sx-row-actions">
+        <Button tone="studio" size="sm" disabled={nudge.busy !== null}
+          onClick={() => nudge.run("nudge", () => client.pages.send({ lineageId: child.nodeId, text: "Are you blocked? Report your status or what you need.", refs: [], clientRequestId: randomUUID() }), "Couldn't nudge the agent.")}>
+          Nudge
+        </Button>
+        {stall.moveToLabel ? <Button tone="studio" variant="secondary" size="sm" onClick={() => onMove([child.nodeId])}>Move to {stall.moveToLabel}…</Button> : null}
+        <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpenAgent(child.nodeId)}>Open pane</Button>
+      </div>
+      {nudge.error ? <span role="alert">{nudge.error}</span> : null}
+    </div>
+  );
+}
+
+function findingText(finding: GoalDetail["findings"][number]): string {
+  const where = finding.path ? ` · ${finding.path.split("/").at(-1)}${finding.line ? `:${finding.line}` : ""}` : "";
+  return `${finding.title}${where}${finding.prNumber ? ` · #${finding.prNumber}` : ""}`;
+}
+
+function FindingsBlock({ findings, source }: { findings: GoalDetail["findings"]; source: string }) {
+  const severities = new Map<string, number>();
+  for (const finding of findings) severities.set(finding.severity, (severities.get(finding.severity) ?? 0) + 1);
+  const summary = [...severities].map(([sev, n]) => `${n} ${sev}`).join(" · ");
   return (
     <>
-      {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
-      {stall && stalledChild ? (
-        <div className="mc-callout" role="status">
-          <span className="mc-callout-title">Stalled {age(stall.since, now)} · {stall.reason}</span>
-          <span>{stall.detail}</span>
-          <div className="sx-row-actions">
-            <Button tone="studio" size="sm" disabled={nudge.busy !== null}
-              onClick={() => nudge.run("nudge", () => client.pages.send({ lineageId: stalledChild.nodeId, text: "Are you blocked? Report your status or what you need.", refs: [], clientRequestId: randomUUID() }), "Couldn't nudge the agent.")}>
-              Nudge
-            </Button>
-            {stall.moveToLabel ? <Button tone="studio" variant="secondary" size="sm" onClick={() => onMove([stalledChild.nodeId])}>Move to {stall.moveToLabel}…</Button> : null}
-            <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpenAgent(stalledChild.nodeId)}>Open pane</Button>
-          </div>
-          {nudge.error ? <span role="alert">{nudge.error}</span> : null}
-        </div>
-      ) : null}
-      <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${age(goal.specChangedAt, now)} ago` : "—"}</span></div>
-      <div className="mc-row"><FileText aria-hidden /><span className="mc-truncate sx-mono">{goal.specPath ?? "No spec linked"}</span></div>
-      <div className="mc-block-head">
-        <span>Layers · {goal.layersDone} of {goal.layersPlanned} merged</span>
-        <span>{sources.layers.source === "github" ? "from GitHub" : "reported by agents"} · {age(sources.layers.observedAt, now)} ago</span>
-      </div>
-      {layers.length === 0 ? <span className="sx-meta">No layers yet</span> : <ul className="sx-list">{layers.map((layer) => <LayerRow key={layer.ordinal} layer={layer} findings={findingsByPr(layer.prNumber)} />)}</ul>}
-      <div className="mc-block-head">
-        <span>Open findings{findings.length ? ` · ${Object.entries(severities).map(([sev, n]) => `${n} ${sev}`).join(" · ")}` : ""}</span>
-        <span>{sources.findings}</span>
-      </div>
+      <div className="mc-block-head"><span>Open findings{summary ? ` · ${summary}` : ""}</span><span>{source}</span></div>
       {findings.length === 0 ? <span className="sx-meta">No findings</span> : (
         <ul className="sx-list">
           {findings.map((finding) => (
             <li key={`${finding.severity}:${finding.path ?? ""}:${finding.line ?? ""}:${finding.title}`} className="mc-row">
               <Pill tone={finding.severity === "P0" || finding.severity === "P1" ? "failed" : "needs-you"}>{finding.severity}</Pill>
-              <span className="mc-truncate">
-                {finding.title}{finding.path ? ` · ${finding.path.split("/").at(-1)}${finding.line ? `:${finding.line}` : ""}` : ""}{finding.prNumber ? ` · #${finding.prNumber}` : ""}
-              </span>
+              <span className="mc-truncate">{findingText(finding)}</span>
             </li>
           ))}
         </ul>
       )}
-      <div className="mc-block-head"><span>Visual QA</span><span>{sources.qa ? `${sources.qa.label} · ${age(sources.qa.at, now)} ago` : "not reported"}</span></div>
-      <div className="mc-chips">
-        {qa.map((entry) => (
-          <Pill key={entry.surface} tone={entry.result === "pass" ? "done" : entry.result === "fail" ? "failed" : "neutral"}>
-            {QA_LABEL[entry.surface]} {entry.result === "pass" ? "✓" : entry.result === "fail" ? "✗" : "—"}
-          </Pill>
-        ))}
+    </>
+  );
+}
+
+const QA_TONE = { pass: "done", fail: "failed", not_reported: "neutral" } as const;
+const QA_MARK = { pass: "✓", fail: "✗", not_reported: "—" } as const;
+
+function ChildRow({ child, onOpenAgent }: { child: GoalDetail["children"][number]; onOpenAgent: OpenAgent }) {
+  return (
+    <li>
+      <button type="button" className="mc-child" style={{ width: "100%" }} data-state={child.state} onClick={() => onOpenAgent(child.nodeId)}>
+        <span className="mc-row"><Status status={CHILD_STATUS[child.state]} /><span className="mc-title">{child.label}</span><span className="mc-row-end">{CHILD_STATE_TEXT[child.state]}</span></span>
+        <span className="mc-row sx-meta">
+          {isAgentMarkKind(child.harness) ? <AgentMark agent={child.harness} /> : null}
+          {[child.harness, child.placement, child.computerName].filter(Boolean).join(" · ")}
+        </span>
+        {child.lastLine ? <span className="mc-child-last">… {child.lastLine}</span> : null}
+      </button>
+    </li>
+  );
+}
+
+function sinceText(prefix: string, at: string | null, now: Date): string {
+  return at ? `${prefix} · ${age(at, now)} ago` : "—";
+}
+
+function DrawerBody({ client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
+  const { goal, stall, layers, findings, qa, children, sources, archive } = detail;
+  const stalledChild = stall ? children.find((child) => child.label === stall.reason) ?? children[0] : undefined;
+  const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
+  return (
+    <>
+      {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
+      {stall && stalledChild ? <StallCallout client={client} stall={stall} child={stalledChild} now={now} onOpenAgent={onOpenAgent} onMove={onMove} /> : null}
+      <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${age(goal.specChangedAt, now)} ago` : "—"}</span></div>
+      <div className="mc-row"><FileText aria-hidden /><span className="mc-truncate sx-mono">{goal.specPath ?? "No spec linked"}</span></div>
+      <div className="mc-block-head">
+        <span>Layers · {goal.layersDone} of {goal.layersPlanned} merged</span>
+        <span>{sinceText(sources.layers.source === "github" ? "from GitHub" : "reported by agents", sources.layers.observedAt, now)}</span>
       </div>
-      <div className="mc-block-head"><span>Agents · {goal.agentCount}</span><span>{sources.agentsAt ? `reported by agents · ${age(sources.agentsAt, now)} ago` : "—"}</span></div>
-      {children.length === 0 ? <span className="sx-meta">Nothing spawned yet</span> : (
-        <ul className="sx-list">
-          {children.map((child) => (
-            <li key={child.nodeId}>
-              <button type="button" className="mc-child" style={{ width: "100%" }} data-state={child.state} onClick={() => onOpenAgent(child.nodeId)}>
-                <span className="mc-row"><Status status={CHILD_STATUS[child.state]} /><span className="mc-title">{child.label}</span><span className="mc-row-end">{CHILD_STATE_TEXT[child.state]}</span></span>
-                <span className="mc-row sx-meta">
-                  {isAgentMarkKind(child.harness) ? <AgentMark agent={child.harness} /> : null}
-                  {[child.harness, child.placement, child.computerName].filter(Boolean).join(" · ")}
-                </span>
-                {child.lastLine ? <span className="mc-child-last">… {child.lastLine}</span> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {layers.length === 0 ? <span className="sx-meta">No layers yet</span> : <ul className="sx-list">{layers.map((layer) => <LayerRow key={layer.ordinal} layer={layer} findings={findingsByPr(layer.prNumber)} />)}</ul>}
+      <FindingsBlock findings={findings} source={sources.findings} />
+      <div className="mc-block-head"><span>Visual QA</span><span>{sources.qa ? sinceText(sources.qa.label, sources.qa.at, now) : "not reported"}</span></div>
+      <div className="mc-chips">{qa.map((entry) => <Pill key={entry.surface} tone={QA_TONE[entry.result]}>{QA_LABEL[entry.surface]} {QA_MARK[entry.result]}</Pill>)}</div>
+      <div className="mc-block-head"><span>Agents · {goal.agentCount}</span><span>{sinceText("reported by agents", sources.agentsAt, now)}</span></div>
+      {children.length === 0 ? <span className="sx-meta">Nothing spawned yet</span> : <ul className="sx-list">{children.map((child) => <ChildRow key={child.nodeId} child={child} onOpenAgent={onOpenAgent} />)}</ul>}
     </>
   );
 }

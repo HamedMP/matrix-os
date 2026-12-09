@@ -25,7 +25,7 @@ export interface PermissionCardProps {
 export function PermissionCard({ client, approval, onChanged }: PermissionCardProps) {
   const action = useMissionAction();
   const [editing, setEditing] = useState(false);
-  const [prefix, setPrefix] = useState(approval.suggestedPrefix.join(" "));
+  const [prefix, setPrefix] = useState(() => approval.suggestedPrefix.join(" "));
   const kind = approval.commandKind ? COMMAND_KIND_LABEL[approval.commandKind] : approval.hardDeny ? HARD_DENY_TEXT[approval.hardDeny] ?? "Locked command" : "Command";
   const decide = (decision: "allow_once" | "allow_session" | "deny") =>
     action.run(decision, () => client.activity.decide({ approvalId: approval.approvalId, decision }), "Couldn't send your answer. The prompt is still waiting.", onChanged);
@@ -129,7 +129,8 @@ export function ActivityPanels({ client, activity, onChanged, onMove, onOpenRule
   const suggestedApproval = suggestion ? activity.approvals.find((entry) => entry.approvalId === suggestion.approvalId) : undefined;
   const create = useMissionAction();
   const structured = activity.needsYou.filter((item) => item.kind !== "maybe_input" && item.kind !== "permission");
-  const guesses = activity.needsYou.filter((item) => item.kind === "maybe_input" && !dismissed.includes(item.id));
+  const dismissedIds = new Set(dismissed);
+  const guesses = activity.needsYou.filter((item) => item.kind === "maybe_input" && !dismissedIds.has(item.id));
   return (
     <>
       {suggestion ? (

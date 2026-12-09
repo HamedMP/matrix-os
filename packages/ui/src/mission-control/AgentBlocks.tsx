@@ -37,10 +37,35 @@ export function ChildAgentCard({ block, onOpenAgent }: { block: BlockOf<"child_a
 }
 
 /** Figma `Agents/Result block` `3335:220832`: summary, test run with a pass bar, or PR with review and CI. */
+type TestRunFacts = NonNullable<BlockOf<"result">["testRun"]>;
+type PrFacts = NonNullable<BlockOf<"result">["pr"]>;
+const CI_TONE = { pass: "done", fail: "failed", running: "neutral", unknown: "neutral" } as const;
+const CI_MARK = { pass: "✓", fail: "✗", running: "running", unknown: "—" } as const;
+
+function TestRunRow({ run }: { run: TestRunFacts }) {
+  const total = run.passed + run.failed;
+  const facts = [`${run.passed} passed`, `${run.failed} failed`, run.durationSec === null ? null : `${run.durationSec} s`, run.runner].filter(Boolean).join(" · ");
+  return (
+    <span className="mc-row">
+      <span className="sx-meter"><span style={{ width: `${total === 0 ? 0 : (run.passed / total) * 100}%` }} /></span>
+      <span>{facts}</span>
+    </span>
+  );
+}
+
+function PrRow({ pr }: { pr: PrFacts }) {
+  return (
+    <span className="mc-row">
+      <span>#{pr.number} · {pr.head} → {pr.base}</span>
+      {pr.reviewScore !== null ? <Pill tone={pr.reviewScore === 5 ? "done" : "needs-you"}>Greptile {pr.reviewScore}/5</Pill> : null}
+      <Pill tone={CI_TONE[pr.ci]}>CI {CI_MARK[pr.ci]}</Pill>
+      <span className="sx-meta">+{pr.additions} −{pr.deletions} · {pr.files} files</span>
+    </span>
+  );
+}
+
 export function ResultBlock({ block }: { block: BlockOf<"result"> }) {
   const Icon = RESULT_ICON[block.resultKind];
-  const run = block.testRun;
-  const pr = block.pr;
   return (
     <article className="mc-result" aria-label={`${RESULT_KIND[block.resultKind]}: ${block.title}`}>
       <div className="mc-result-head">
@@ -51,20 +76,8 @@ export function ResultBlock({ block }: { block: BlockOf<"result"> }) {
         <ExternalLink aria-hidden size={14} />
       </div>
       {block.body ? <span>{block.body}</span> : null}
-      {run ? (
-        <span className="mc-row">
-          <span className="sx-meter"><span style={{ width: `${run.passed + run.failed === 0 ? 0 : (run.passed / (run.passed + run.failed)) * 100}%` }} /></span>
-          <span>{run.passed} passed · {run.failed} failed{run.durationSec === null ? "" : ` · ${run.durationSec} s`}{run.runner ? ` · ${run.runner}` : ""}</span>
-        </span>
-      ) : null}
-      {pr ? (
-        <span className="mc-row">
-          <span>#{pr.number} · {pr.head} → {pr.base}</span>
-          {pr.reviewScore !== null ? <Pill tone={pr.reviewScore === 5 ? "done" : "needs-you"}>Greptile {pr.reviewScore}/5</Pill> : null}
-          <Pill tone={pr.ci === "pass" ? "done" : pr.ci === "fail" ? "failed" : "neutral"}>CI {pr.ci === "pass" ? "✓" : pr.ci === "fail" ? "✗" : "—"}</Pill>
-          <span className="sx-meta">+{pr.additions} −{pr.deletions} · {pr.files} files</span>
-        </span>
-      ) : null}
+      {block.testRun ? <TestRunRow run={block.testRun} /> : null}
+      {block.pr ? <PrRow pr={block.pr} /> : null}
     </article>
   );
 }

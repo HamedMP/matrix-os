@@ -114,7 +114,8 @@ export interface MovesSectionProps {
 /** Running › Moving (Figma 85.7): progress per step, a failed move with nothing moved, and the auto hand-off result. */
 export function MovesSection({ client, moves, onMove, onChanged, now = new Date() }: MovesSectionProps) {
   const [hidden, setHidden] = useState<string[]>([]);
-  const visible = moves.filter((move) => !hidden.includes(move.id) && (ACTIVE.has(move.state) || move.state === "failed" || (move.state === "done" && move.initiator === "pool_policy")));
+  const hiddenIds = new Set(hidden);
+  const visible = moves.filter((move) => !hiddenIds.has(move.id) && (ACTIVE.has(move.state) || move.state === "failed" || (move.state === "done" && move.initiator === "pool_policy")));
   if (visible.length === 0) return null;
   const hide = (id: string) => setHidden((prev) => [...prev, id]);
   return (

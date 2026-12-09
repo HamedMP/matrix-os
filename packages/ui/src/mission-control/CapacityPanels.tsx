@@ -18,7 +18,8 @@ export function ReclaimPanel({ client, proposal, onChanged }: { client: AgentsMi
   const action = useMissionAction();
   const [chosen, setChosen] = useState<string[]>(() => proposal.items.map((item) => item.id));
   const [choosing, setChoosing] = useState(false);
-  const total = proposal.items.filter((item) => chosen.includes(item.id)).reduce((sum, item) => sum + item.bytes, 0);
+  const picked = new Set(chosen);
+  const total = proposal.items.filter((item) => picked.has(item.id)).reduce((sum, item) => sum + item.bytes, 0);
   const toggle = (id: string) => setChosen((prev) => (prev.includes(id) ? prev.filter((entry) => entry !== id) : [...prev, id]));
   return (
     <>
@@ -34,7 +35,7 @@ export function ReclaimPanel({ client, proposal, onChanged }: { client: AgentsMi
               const Icon = RECLAIM_ICON[item.kind];
               return (
                 <label key={item.id} className="mc-reclaim-item">
-                  <input type="checkbox" checked={chosen.includes(item.id)} disabled={!choosing} onChange={() => toggle(item.id)} aria-label={item.label} />
+                  <input type="checkbox" checked={picked.has(item.id)} disabled={!choosing} onChange={() => toggle(item.id)} aria-label={item.label} />
                   <Icon aria-hidden />
                   <span className="mc-stack"><span className="mc-title">{item.label}</span><span className="sx-meta">{gb(item.bytes)} · {item.undo}</span></span>
                 </label>
