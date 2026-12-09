@@ -11,7 +11,7 @@ import {
   RabbitActivityQuerySchema, RabbitActivityResponseSchema, RabbitAutonomyRequestSchema, RabbitGetResponseSchema,
   RabbitIdSchema, RabbitLifeEventSchema, RabbitListQuerySchema, RabbitListResponseSchema, RabbitMemoryEditRequestSchema,
   RabbitMemoryItemIdSchema, RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitMemoryPinRequestSchema,
-  RabbitNeedsYouResponseSchema, RabbitPatchRequestSchema, RabbitPauseRequestSchema, RabbitProfileResponseSchema,
+  RabbitNeedGrantResponseSchema, RabbitNeedItemIdSchema, RabbitNeedSnoozeResponseSchema, RabbitNeedsYouResponseSchema, RabbitPatchRequestSchema, RabbitPauseRequestSchema, RabbitProfileResponseSchema,
   RabbitRelationshipCreateRequestSchema, RabbitRelationshipIdSchema, RabbitRelationshipListResponseSchema, RabbitRelationshipSchema,
   RabbitRevisionRequestSchema, RabbitRoutineDayQuerySchema, RabbitRoutineDayResponseSchema, RabbitRunDetailSchema,
   RabbitSkillsResponseSchema, RabbitTaskIdSchema, RabbitTemplateListResponseSchema,
@@ -91,6 +91,15 @@ export const OPERATIONS = {
     z.strictObject({ chatId: CanonicalChatIdSchema, interactionId: BotInteractionIdSchema, baseRevision: BotBaseRevisionSchema }),
     ResolveBotInteractionResponseSchema,
   ),
+  // R.10 Grant and continue: saves the standing Allow the gateway derives from this pending approval, at the profile
+  // revision. It never approves the call (rabbits.needs.approve does) and never takes a class from the caller.
+  "rabbits.needs.grant": call(
+    "rabbits.approve",
+    z.strictObject({ ...RabbitRef.shape, itemId: RabbitNeedItemIdSchema, ...RabbitRevisionRequestSchema.shape }),
+    RabbitNeedGrantResponseSchema,
+  ),
+  // R.10 Ask me later: hides the item for a fixed hour; what it stands for stays pending.
+  "rabbits.needs.snooze": call("rabbits.write", z.strictObject({ ...RabbitRef.shape, itemId: RabbitNeedItemIdSchema }), RabbitNeedSnoozeResponseSchema),
   "rabbits.skills.list": call("rabbits.read", RabbitRef, RabbitSkillsResponseSchema),
   "rabbits.activity.list": call("rabbits.read", z.strictObject({ ...RabbitRef.shape, ...RabbitActivityQuerySchema.shape }), RabbitActivityResponseSchema),
   "rabbits.activity.get": call("rabbits.read", z.strictObject({ ...RabbitRef.shape, taskId: RabbitTaskIdSchema }), RabbitRunDetailSchema),
@@ -145,6 +154,8 @@ export const BINDINGS = {
   "rabbits.templates.list": binding("List rabbit templates", read),
   "rabbits.needs.items": binding("List items that need your attention", read),
   "rabbits.needs.approve": binding("Approve a rabbit action", owner),
+  "rabbits.needs.grant": binding("Allow a rabbit action from now on", owner),
+  "rabbits.needs.snooze": binding("Ask about an item later", write),
   "rabbits.skills.list": binding("List rabbit skills", read),
   "rabbits.activity.list": binding("List a rabbit's runs", read),
   "rabbits.activity.get": binding("Show a rabbit run", read),

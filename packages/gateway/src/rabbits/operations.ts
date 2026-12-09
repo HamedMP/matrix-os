@@ -54,6 +54,9 @@ const nativeRoutes: NativeRoutes = {
   "rabbits.templates.list": () => read("/templates"),
 
   "rabbits.needs.items": ({ rabbitId }) => read(`/${id(rabbitId)}/needs/items`),
+  // The R.10 routes re-check the interactive owner, derive the class from the pending approval and own the 409.
+  "rabbits.needs.grant": ({ rabbitId, itemId, baseRevision }) => write("POST", `/${id(rabbitId)}/needs/items/${id(itemId)}/grant`, { baseRevision }),
+  "rabbits.needs.snooze": ({ rabbitId, itemId }) => write("POST", `/${id(rabbitId)}/needs/items/${id(itemId)}/snooze`, {}),
   "rabbits.skills.list": ({ rabbitId }) => read(`/${id(rabbitId)}/skills`),
   "rabbits.activity.list": ({ rabbitId, ...query }) => read(`/${id(rabbitId)}/activity`, query),
   "rabbits.activity.get": ({ rabbitId, taskId }) => read(`/${id(rabbitId)}/activity/${id(taskId)}`),

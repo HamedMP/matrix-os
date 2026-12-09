@@ -13,7 +13,7 @@ describe("Rabbits public API domain", () => {
     expect(Object.keys(OPERATIONS).sort()).toEqual([
       "activity.get", "activity.list", "archive", "autonomy.set", "drafts.create", "drafts.discard", "drafts.get",
       "drafts.hatch", "drafts.list", "drafts.update", "get", "handle.resolve", "life_events.list", "list", "memory.edit", "memory.list",
-      "memory.pin", "memory.unpin", "needs.approve", "needs.items", "pause", "profile", "relationships.add",
+      "memory.pin", "memory.unpin", "needs.approve", "needs.grant", "needs.items", "needs.snooze", "pause", "profile", "relationships.add",
       "relationships.list", "relationships.remove", "resume", "routine.day", "skills.list",
       "templates.list", "unarchive", "update", "warrens.cards.add", "warrens.cards.move", "warrens.cards.remove",
       "warrens.create", "warrens.get", "warrens.list", "warrens.members.add", "warrens.members.remove",
@@ -30,7 +30,7 @@ describe("Rabbits public API domain", () => {
   });
 
   it("keeps autonomy and approvals bound to the interactive owner and scopes ordinary calls", () => {
-    for (const name of ["rabbits.autonomy.set", "rabbits.needs.approve"] as const) {
+    for (const name of ["rabbits.autonomy.set", "rabbits.needs.approve", "rabbits.needs.grant"] as const) {
       expect(SCOPES[OPERATIONS[name].scope]).toMatchObject({ tier: "risky", humanOnly: true });
       expect(BINDINGS[name].grantableTo).toEqual([]);
     }
@@ -41,6 +41,20 @@ describe("Rabbits public API domain", () => {
     expect(OPERATIONS["rabbits.needs.approve"].input.safeParse({
       chatId: "chat_1234567890abcdef", interactionId: "in_1234567890abcdef", baseRevision: 1, decision: "deny",
     }).success).toBe(false);
+  });
+
+  it("binds R.10 grant to the interactive owner at a profile revision, and snooze to an ordinary write", () => {
+    const grant = OPERATIONS["rabbits.needs.grant"];
+    expect(grant.input.safeParse({ rabbitId, itemId: "in_1234567890abcdef", baseRevision: 3 }).success).toBe(true);
+    // The class is derived on the server from the pending approval; a caller can never name one.
+    expect(grant.input.safeParse({ rabbitId, itemId: "in_1234567890abcdef", baseRevision: 3, actionClasses: ["send_message"] }).success).toBe(false);
+    expect(grant.input.safeParse({ rabbitId, itemId: "../profile", baseRevision: 3 }).success).toBe(false);
+    expect(grant.output.safeParse({ added: ["push_code"] }).success).toBe(false);
+    const snooze = OPERATIONS["rabbits.needs.snooze"];
+    expect(snooze.scope).toBe("rabbits.write");
+    expect(BINDINGS["rabbits.needs.snooze"].grantableTo).toEqual(["token"]);
+    expect(snooze.input.safeParse({ rabbitId, itemId: "task_1234567890abcdef" }).success).toBe(true);
+    expect(snooze.input.safeParse({ rabbitId, itemId: "task_1234567890abcdef", until: "2099-01-01T00:00:00Z" }).success).toBe(false);
   });
 
   it("preserves strict revision-checked edits and the employee and template filters", () => {

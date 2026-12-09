@@ -58,6 +58,13 @@ export interface RabbitsClient {
   };
   /** One-click approve (FR-15) through the canonical interaction resolver. */
   approve(item: { chatId: string; interactionId: string; baseRevision: number }): Promise<void>;
+  /**
+   * R.10 "Grant and continue": saves the standing Allow the server derives from this pending approval, on the rabbit's
+   * profile at `baseRevision`. It does not approve the call; the caller approves next. A stale revision is a conflict.
+   */
+  grantNeed(rabbitId: string, itemId: string, baseRevision: number): Promise<RabbitMutation>;
+  /** R.10 "Ask me later": hides the item for an hour; what it stands for stays pending. */
+  snoozeNeed(rabbitId: string, itemId: string): Promise<{ itemId: string; snoozedUntil: string }>;
   activity(rabbitId: string, cursor?: string, signal?: AbortSignal): Promise<{ runs: RabbitRun[]; nextCursor: string | null }>;
   /** FR-19 selected run: tool steps and any pending approval. */
   runDetail(rabbitId: string, taskId: string, signal?: AbortSignal): Promise<RabbitRunDetail>;
@@ -154,6 +161,8 @@ export function createRabbitsClient(rabbits: ComputerClient["rabbits"], timeoutM
     templates: async (signal) => (await call(rabbits.templates.list, {}, signal)).templates,
     needsYou: async (rabbitId, signal) => (await call(rabbits.needs.items, { rabbitId }, signal)).items,
     async approve({ chatId, interactionId, baseRevision }) { await call(rabbits.needs.approve, { chatId, interactionId, baseRevision }); },
+    grantNeed: (rabbitId, itemId, baseRevision) => mutate(rabbitId, () => call(rabbits.needs.grant, { rabbitId, itemId, baseRevision })),
+    snoozeNeed: (rabbitId, itemId) => call(rabbits.needs.snooze, { rabbitId, itemId }),
     skills: async (rabbitId, signal) => (await call(rabbits.skills.list, { rabbitId }, signal)).skills,
     activity: (rabbitId, cursor, signal) => call(rabbits.activity.list, { rabbitId, cursor }, signal),
     runDetail: (rabbitId, taskId, signal) => call(rabbits.activity.get, { rabbitId, taskId }, signal),

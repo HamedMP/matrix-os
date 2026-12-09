@@ -148,7 +148,7 @@ describe("registered Rabbits operations", () => {
 
   it("registers every published operation and runs profile, draft and warren writes through the SDK", async () => {
     const names = Object.keys(APP_OS_OPERATIONS).filter((name) => name.startsWith("rabbits.")) as AppOsCallName[];
-    expect(names).toHaveLength(42);
+    expect(names).toHaveLength(44);
     for (const name of names) expect(lookup(name), name).toBeDefined();
     const { profile } = await selected.rabbits.profile({ rabbitId: ownRabbitId });
     const patch = { baseRevision: profile.revision, role: "Builder", workIdentity: { email: "pixel@example.test" } };
@@ -184,6 +184,11 @@ describe("registered Rabbits operations", () => {
     const approve = { chatId: "chat_1234567890abcdef", interactionId: "in_1234567890abcdef", baseRevision: 1 };
     expect((await post("rabbits.needs.approve", approve, token)).status).toBe(403);
     expect((await post("rabbits.needs.approve", approve, { "x-fixture-delegated": "true" })).status).toBe(403);
+    // R.10 Grant and continue saves a standing rule: only the interactive owner, never a token or a delegated run.
+    const grant = { rabbitId: ownRabbitId, itemId: "in_1234567890abcdef", baseRevision: profile.revision };
+    expect((await post("rabbits.needs.grant", grant, token)).status).toBe(403);
+    expect((await post("rabbits.needs.grant", grant, { "x-fixture-delegated": "true" })).status).toBe(403);
+    expect((await post("rabbits.needs.snooze", { rabbitId: ownRabbitId, itemId: "in_1234567890abcdef" }, { "x-fixture-scopes": "rabbits.read" })).status).toBe(403);
     expect((await post("rabbits.drafts.hatch", {
       draftId: "hdr_1234567890abcdef", baseRevision: 1, clientRequestId: "req_public_hatch", confirmSettings: true,
     }, token)).status).toBe(403);
