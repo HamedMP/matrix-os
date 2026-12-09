@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem, OfficeHomeListReply } from "../../matrix-os";
 import { withPendingPins, type PendingPin } from "./home-model";
-import { HOME_PAGE_CAP, HOME_PAGE_SIZE, cacheHomeLists, cacheHomePage, clearHomeMemory, commitHomeMutation, homeGeneration, mergeById, readHomeMemory, rememberRemoval, stillRemoved, subscribeHome, type HomeListView } from "./office-home-memory";
+import { HOME_PAGE_SIZE, HOME_ROW_CAP, cacheHomeLists, cacheHomePage, clearHomeMemory, commitHomeMutation, homeGeneration, mergeById, nextHomeCursor, readHomeMemory, rememberRemoval, stillRemoved, subscribeHome, type HomeListView } from "./office-home-memory";
 import { clearHomeThumbnails } from "./office-home-thumbnails";
 
 export { useThumbnails } from "./office-home-thumbnails";
@@ -131,33 +131,38 @@ export const UNDO_MAX = 5;
 const PIN_RECOVERY_MAX = 64;
 type PinFailure = { id: string; message: string } & ({ kind: "write"; pinned: boolean } | { kind: "lookup" });
 
-/** Pages the server reads at most to find one row: the whole 500-row home at 50 a page, per view. */
-const FIND_ROW_MAX_PAGES = Math.ceil(500 / 50);
-
 /** The row's current server state from Pinned, then Recent, or null when it is not on the home. */
 async function findCurrentRow(officeHome: MatrixOSOfficeHome, id: string): Promise<OfficeHomeItem | null> {
   for (const view of ["pinned", "recent"] as const) {
-    let cursor: string | undefined;
-    for (let page = 0; page < FIND_ROW_MAX_PAGES; page++) {
-      const reply = await officeHome.list({ view, limit: 50, ...(cursor ? { cursor } : {}) });
+    let cursor: string | null = null;
+    const seen = new Set<string>();
+    let rows = 0;
+    do {
+      const reply: OfficeHomeListReply = await officeHome.list({ view, limit: 50, ...(cursor ? { cursor } : {}) });
       const found = reply.items.find((entry) => entry.id === id);
       if (found) return found;
-      if (!reply.nextCursor) break;
-      cursor = reply.nextCursor;
-    }
+      if (cursor) seen.add(cursor);
+      rows += reply.items.length;
+      cursor = nextHomeCursor(seen, reply.nextCursor, rows);
+    } while (cursor && seen.size < HOME_ROW_CAP);
   }
   return null;
 }
 
 /** Use fresh cursors, and stop if a new request replaces this one during pagination. */
 async function readHomePages(officeHome: MatrixOSOfficeHome, view: HomeListView, pages: number, active: () => boolean): Promise<OfficeHomeListReply | null> {
-  let reply = await officeHome.list({ view, limit: HOME_PAGE_SIZE });
+  const first = await officeHome.list({ view, limit: HOME_PAGE_SIZE });
+  const seen = new Set<string>();
+  let reply = { ...first, nextCursor: nextHomeCursor(seen, first.nextCursor, first.items.length) };
   for (let page = 1; page < pages && reply.nextCursor && active(); page++) {
-    const next = await officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor: reply.nextCursor });
+    const cursor: string = reply.nextCursor;
+    seen.add(cursor);
+    const next = await officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor });
     if (next.pinsVersion !== reply.pinsVersion || (view === "pinned" && next.counts.pinned !== reply.counts.pinned)) return null;
-    reply = { ...reply, items: mergeById(next.items, reply.items), nextCursor: next.nextCursor };
+    const items = mergeById(next.items, reply.items);
+    reply = { ...reply, items, nextCursor: nextHomeCursor(seen, next.nextCursor, items.length) };
   }
-  return pages === HOME_PAGE_CAP ? { ...reply, nextCursor: null } : reply;
+  return reply;
 }
 
 export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheKey: string, now: () => Date = () => new Date()): OfficeHomeState {

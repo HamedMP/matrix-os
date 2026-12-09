@@ -2,7 +2,13 @@ import type { OfficeHomeCounts, OfficeHomeItem, OfficeHomeListReply } from "../.
 
 export type HomeListView = "recent" | "pinned";
 export const HOME_PAGE_SIZE = 24;
-export const HOME_PAGE_CAP = Math.ceil(500 / HOME_PAGE_SIZE);
+/** The gateway keeps 500 rows per app (`OFFICE_HOME_MAX_ROWS`). Its byte limit can return fewer rows than asked. */
+export const HOME_ROW_CAP = 500;
+
+/** The cursor to follow next: none once the server ends, repeats a cursor already read, or the row cap is reached. */
+export function nextHomeCursor(seen: ReadonlySet<string>, next: string | null, rows: number): string | null {
+  return next && !seen.has(next) && rows < HOME_ROW_CAP ? next : null;
+}
 type HomeSnapshot = {
   items: OfficeHomeItem[];
   pinned: OfficeHomeItem[];
@@ -110,10 +116,10 @@ export function cacheHomePage(key: string, view: HomeListView, cursor: string, r
   const snapshot = entry?.snapshot;
   if (!entry || !snapshot || entry.generation !== generation || snapshot.cursors[view] !== cursor) return true;
   const rows = reply.items.filter((item) => !stillRemoved(entry.removed, item));
-  const pages = { ...snapshot.pages, [view]: Math.min(HOME_PAGE_CAP, snapshot.pages[view] + 1) };
-  const nextCursor = pages[view] < HOME_PAGE_CAP ? reply.nextCursor : null;
+  const pages = { ...snapshot.pages, [view]: Math.min(HOME_ROW_CAP, snapshot.pages[view] + 1) };
   let items = view === "recent" ? mergeById(rows, snapshot.items) : snapshot.items;
   let pinned = view === "pinned" ? mergeById(rows, snapshot.pinned) : snapshot.pinned;
+  const nextCursor = nextHomeCursor(new Set([cursor]), reply.nextCursor, (view === "recent" ? items : pinned).length);
   let disagrees = false;
   const pinnedComplete = (view === "pinned" ? nextCursor : snapshot.cursors.pinned) === null;
   for (const row of rows) {
