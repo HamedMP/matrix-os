@@ -69,6 +69,8 @@ impl Programs {
         // run for anything, a status question included.
         match bundle::Bundle::load(paths).filter(|bundle| bundle.verify().is_ok()) {
             Some(bundle) => {
+                // From here on every run of either program checks it again.
+                bundle::remember(Some(&bundle));
                 Programs { cli: Some(bundle.cli()), daemon: Some(bundle.daemon()), bundle: Some(bundle) }
             }
             _ => system,
@@ -85,26 +87,30 @@ impl Programs {
         #[cfg(not(debug_assertions))]
         let _ = env;
         let find = |name: &str| {
-            BIN_DIRS.iter().map(|dir| Path::new(dir).join(name)).find(|path| installed_by_root_or_owner(path))
+            BIN_DIRS.iter().find_map(|dir| installed_by_root_or_owner(&Path::new(dir).join(name)))
         };
         // The macOS app carries its own command-line program.
-        let app = Some(PathBuf::from(MACOS_APP_CLI)).filter(|path| installed_by_root_or_owner(path));
+        let app = installed_by_root_or_owner(Path::new(MACOS_APP_CLI));
         Programs { cli: find("tailscale").or(app), daemon: find("tailscaled"), bundle: None }
     }
 }
 
-/// A system program is run only if root or this user installed it where
-/// nobody else can write: on a shared Mac, `/opt/homebrew/bin` can belong
-/// to another account.
-fn installed_by_root_or_owner(path: &Path) -> bool {
+/// A system program is run only if root or this user installed it, and
+/// only by the path it really lives at, every directory of which belongs
+/// to root or this user and is closed to other writers. What is returned
+/// is that real path: a link another account could repoint (a Homebrew
+/// prefix on a shared Mac) is resolved once, here, and never run through.
+fn installed_by_root_or_owner(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let me = crate::privilege::current_uid();
     let ours = |meta: &std::fs::Metadata| (meta.uid() == 0 || meta.uid() == me) && meta.mode() & 0o022 == 0;
-    let Ok(real) = path.canonicalize() else {
-        return false;
-    };
-    std::fs::metadata(&real).is_ok_and(|meta| meta.is_file() && ours(&meta))
-        && real.parent().and_then(|dir| std::fs::metadata(dir).ok()).is_some_and(|dir| ours(&dir))
+    let real = path.canonicalize().ok()?;
+    let file_ok = std::fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file() && ours(&meta));
+    let way_ok = real
+        .ancestors()
+        .skip(1)
+        .all(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir() && ours(&meta)));
+    (file_ok && way_ok).then_some(real)
 }
 
 /// The user-space daemon's own files.
@@ -124,6 +130,17 @@ impl TsPaths {
 
     fn pid_file(&self) -> PathBuf {
         self.dir.join("tailscaled.pid")
+    }
+
+    /// Held by `tailscale on` while a sign-in runs.
+    fn join_lock(&self) -> PathBuf {
+        self.dir.join("join.lock")
+    }
+
+    /// Tailscale's own saved sign-in, present once this machine has joined.
+    fn has_saved_sign_in(&self) -> bool {
+        std::fs::symlink_metadata(self.dir.join("tailscaled.state"))
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
     }
 
     fn prepare(&self) -> Result<()> {
@@ -151,6 +168,11 @@ impl TsPaths {
 /// `tailscale status` of the system daemon (`socket` = `None`) or of the
 /// node's own. `None` when there is no daemon to ask.
 pub fn status(cli: &Path, socket: Option<&Path>) -> Option<TailscaleReach> {
+    // A Tailscale that matrix-node downloaded is checked against its
+    // record before every single run, this one included.
+    if !bundle::launch_allowed(cli) {
+        return None;
+    }
     let mut command = Command::new(cli);
     if let Some(socket) = socket {
         command.arg(format!("--socket={}", socket.display()));
@@ -198,6 +220,9 @@ impl Daemon {
             .arg(format!("--statedir={}", ts.dir.display()))
             // Any free port: the system's own tailscaled may hold the usual one.
             .arg("--port=0")
+            // Nothing this daemon logs is kept on disk or sent to
+            // Tailscale: a registration error can quote a key.
+            .arg("--no-logs-no-support")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -250,7 +275,15 @@ impl Drop for Daemon {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = fsutil::remove_file_if_exists(&self.pid_file);
+        // Only if it still names this daemon: a successor may have
+        // written its own by now.
+        let mine = fsutil::read_private_file(&self.pid_file, 32)
+            .ok()
+            .flatten()
+            .is_some_and(|bytes| String::from_utf8_lossy(&bytes).trim() == self.child.id().to_string());
+        if mine {
+            let _ = fsutil::remove_file_if_exists(&self.pid_file);
+        }
     }
 }
 
@@ -287,6 +320,21 @@ pub fn stop_left_over_daemon(paths: &NodePaths) {
     }
 }
 
+/// Where Tailscale reads a device policy of its own on Linux, and where an
+/// MDM server puts one on macOS.
+const TAILSCALE_POLICY_FILES: [&str; 3] = [
+    "/etc/tailscale/syspolicy.json",
+    "/Library/Managed Preferences/io.tailscale.ipn.macos.plist",
+    "/Library/Managed Preferences/io.tailscale.ipn.macsys.plist",
+];
+
+/// True when a Tailscale device policy is present on this machine. Such a
+/// policy can set the coordination server itself (`LoginURL`), over what
+/// is asked on the command line, so no key is handed over under one.
+fn tailscale_policy_may_redirect() -> bool {
+    TAILSCALE_POLICY_FILES.iter().any(|file| std::fs::symlink_metadata(file).is_ok())
+}
+
 /// A tailnet makes this machine reachable from outside, so a device
 /// policy must allow both Tailscale and remote access.
 fn policy_allows(env: EnvLookup<'_>) -> Result<()> {
@@ -321,7 +369,11 @@ impl<'a> Upkeep<'a> {
         if !self.wanted() {
             if self.daemon.take().is_none() {
                 let ts = TsPaths::new(&self.paths);
-                if fsutil::is_real_dir(&ts.dir) {
+                // A sign-in in progress has its own daemon on this socket,
+                // and holds this lock for as long as it runs. That one is
+                // not left over. (Device policy stops the sign-in itself.)
+                let joining = fsutil::is_flocked(&ts.join_lock()).unwrap_or(false);
+                if fsutil::is_real_dir(&ts.dir) && !joining {
                     stop_left_over(&ts);
                 }
             }
@@ -338,6 +390,8 @@ impl<'a> Upkeep<'a> {
             self.daemon = None;
             return true;
         }
+        // The old one first: its exit must not take the new one's record.
+        self.daemon = None;
         self.daemon = Daemon::start(&programs, &ts).ok();
         self.daemon.is_some()
     }
@@ -598,14 +652,18 @@ pub fn command(
                 ))?),
                 _ => typed_key,
             };
-            // Asked for only now, after the owner agreed: the key is good
-            // for two minutes and for one machine.
-            let typed_key = match (&server, managed) {
-                (Some(server), true) => Some(request_network_key(&ctx.paths, server)?),
-                _ => typed_key,
-            };
+            // Tailscale has a device policy of its own, and it can name
+            // another server than the one shown above. A key must not go
+            // anywhere the owner did not agree to.
+            if (managed || manual_key) && tailscale_policy_may_redirect() {
+                return Err(Error::local(
+                    "This machine's Tailscale is managed by a device policy that can choose the network itself, \
+                     so matrix-node will not hand it a key. Nothing was changed.",
+                ));
+            }
             if let Some(pin) = &download {
                 let fetched = bundle::fetch(&ctx.paths, pin, &bundle::default_dir(ctx.env)?)?;
+                bundle::remember(Some(&fetched));
                 programs = Programs {
                     cli: Some(fetched.cli()),
                     daemon: Some(fetched.daemon()),
@@ -618,12 +676,43 @@ pub fn command(
             // Before anything is asked of the socket in there: the
             // directory is ours and nobody else can put a socket in it.
             ts.prepare()?;
+            // Tells the running node that the daemon about to appear on
+            // this socket belongs to a sign-in, not to a node that died.
+            let _joining = fsutil::try_flock(&ts.join_lock())?.ok_or_else(|| {
+                Error::local(
+                    "Another `matrix-node tailscale on` is signing this machine in. Wait for it to finish.",
+                )
+            })?;
+            // Downloading may have taken a while: policy is asked again
+            // before a daemon starts.
+            policy_allows(ctx.env)?;
             // A running node may already hold the daemon; otherwise one is
             // started for the sign-in and the node starts its own later.
             let _own = match status(&cli, Some(&ts.socket())) {
                 Some(_) => None,
                 None => Some(Daemon::start(&programs, &ts)?),
             };
+            // A machine that joined Matrix's network before signs back in
+            // with what Tailscale saved then. A second key would be
+            // refused, and none is needed.
+            let resumed = managed && ts.has_saved_sign_in() && {
+                let mut resume = Command::new(&cli);
+                resume.arg(format!("--socket={}", ts.socket().display())).args(["up", "--timeout=20s"]);
+                if let Some(server) = &server {
+                    resume.arg(format!("--login-server={server}"));
+                }
+                bundle::launch_allowed(&cli)
+                    && run_with_timeout(&mut resume, Duration::from_secs(30))
+                        .is_ok_and(|output| output.success)
+            };
+            // Asked for only now, after the owner agreed and with the
+            // daemon up: the key is good for two minutes and one machine.
+            let typed_key = match (&server, managed && !resumed) {
+                (Some(server), true) => Some(request_network_key(&ctx.paths, server)?),
+                _ => typed_key,
+            };
+            // And once more at the moment a key would leave this process.
+            policy_allows(ctx.env)?;
             // The key goes to Tailscale on a pipe only it inherits: never
             // on a command line, and never in a file that an interrupted
             // sign-in could leave behind.
@@ -653,8 +742,20 @@ pub fn command(
                 up.arg(format!("--auth-key=file:/dev/fd/{KEY_FD}"));
             }
             up.arg(format!("--timeout={}s", LOGIN_TIMEOUT.as_secs()));
-            // The sign-in link is Tailscale's to print, straight to the owner.
-            let signed_in = up.stdin(Stdio::null()).status().is_ok_and(|status| status.success());
+            up.stdin(Stdio::null());
+            let signed_in = if resumed {
+                true
+            } else if !bundle::launch_allowed(&cli) {
+                false
+            } else if key_pipe.is_some() {
+                // With a key nothing needs to be shown, and nothing is: a
+                // server's error message can quote the key it was sent.
+                up.stdout(Stdio::null()).stderr(Stdio::null());
+                up.status().is_ok_and(|status| status.success())
+            } else {
+                // The sign-in link is Tailscale's to print, straight to the owner.
+                up.status().is_ok_and(|status| status.success())
+            };
             drop(key_pipe);
             if !signed_in {
                 return Err(Error::local(

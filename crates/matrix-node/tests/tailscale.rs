@@ -42,7 +42,7 @@ d="$(dirname "$sock")"
 [ -f "$d/running" ] || exit 1
 case "$1" in
   status) if [ -f "$d/up" ]; then echo "$online"; else echo "$offline"; fi ;;
-  up) shift; echo "$@" >> "$d/up-args"; for a in "$@"; do case "$a" in --auth-key=file:*) cat "${a#--auth-key=file:}" > "$d/key-seen";; esac; done; touch "$d/up" ;;
+  up) shift; echo "$@" >> "$d/up-args"; for a in "$@"; do case "$a" in --auth-key=file:*) cat "${a#--auth-key=file:}" > "$d/key-seen";; esac; done; echo saved > "$d/tailscaled.state"; touch "$d/up" ;;
   down) rm -f "$d/up" ;;
 esac
 "#;
@@ -147,6 +147,8 @@ fn switching_it_on_signs_in_through_a_user_space_daemon_and_remembers_the_choice
     // The daemon ran in user-space mode, with everything under the node's state.
     let daemon = machine.read("daemon-args");
     assert!(daemon.contains("--tun=userspace-networking"), "{daemon}");
+    // Nothing the daemon logs is kept or uploaded.
+    assert!(daemon.contains("--no-logs-no-support"), "{daemon}");
     assert!(
         daemon.contains(&format!("--socket={}", machine.ts().join("tailscaled.sock").display())),
         "{daemon}"
@@ -668,6 +670,16 @@ fn matrixs_network_is_joined_with_a_key_only_this_node_can_ask_for() {
     let config =
         std::fs::read_to_string(machine.home.path().join(".config/matrix-node/config.json")).expect("config");
     assert!(!config.contains("hskey-auth"), "{config}");
+
+    // Switched off and on again: it signs back in with what Tailscale
+    // saved. A used key cannot be replaced, and none is asked for.
+    wait_until("the sign-in daemon to stop", || !machine.ts().join("running").exists());
+    assert!(machine.run(&["tailscale", "off"]).status.success());
+    let again = machine.run(&["tailscale", "on", "--yes"]);
+    assert!(again.status.success(), "{}", stderr(&again));
+    assert_eq!(platform.requests_to(NETWORK_KEY).len(), 1, "no second key");
+    let resumed = machine.read("up-args");
+    assert!(!resumed.lines().last().expect("a second up").contains("--auth-key"), "{resumed}");
 }
 
 #[test]

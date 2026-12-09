@@ -166,6 +166,26 @@ fn stamp(path: &Path) -> Option<Stamp> {
     ))
 }
 
+/// The bundle `program` belongs to, if it is one of the two programs of
+/// the bundle that was last found. Set by [`remember`].
+static IN_USE: std::sync::Mutex<Option<Bundle>> = std::sync::Mutex::new(None);
+
+/// Notes which downloaded Tailscale this process is using, so every run
+/// of either program can be checked against its record first.
+pub fn remember(bundle: Option<&Bundle>) {
+    *IN_USE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = bundle.cloned();
+}
+
+/// False only for a program of the downloaded Tailscale that no longer
+/// matches its record. A system Tailscale is not this module's to check.
+pub fn launch_allowed(program: &Path) -> bool {
+    let in_use = IN_USE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    match in_use {
+        Some(bundle) if program == bundle.cli() || program == bundle.daemon() => bundle.verify().is_ok(),
+        _ => true,
+    }
+}
+
 /// `~/.local/share/matrix-node/tailscale` (or under `XDG_DATA_HOME`).
 pub fn default_dir(env: EnvLookup<'_>) -> Result<PathBuf> {
     let data = match env("XDG_DATA_HOME").filter(|value| Path::new(value).is_absolute()) {
