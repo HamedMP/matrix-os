@@ -17,16 +17,21 @@ function ago(iso: string): string {
 
 /**
  * Figma 79.19: a publisher's live listing. The banner, install total and rating come from the
- * publisher listing; installs by day, sources and latest ratings come from the host's analytics,
- * and say they aren't recorded yet when the host has none (never zeros).
+ * publisher listing (its live release, never the newest submission); installs by day, sources and
+ * latest ratings come from the host's analytics. Loading, a failed read and "not recorded yet" are
+ * three different states (never zeros).
  */
-export function StoreListingAnalyticsView({ listing, analytics, onBack, onNewVersion }: {
+export function StoreListingAnalyticsView({ listing, analytics, onBack, onNewVersion, onRetry }: {
   listing: StorePublisherListing;
   analytics: Loadable<StoreListingAnalytics | null>;
   onBack(): void;
   onNewVersion?(): void;
+  onRetry?(): void;
 }) {
   const data = analytics.status === "ready" ? analytics.value : null;
+  const pending = analytics.status === "loading";
+  // What a card says without data: loading, nothing (the failure has its own alert), or not recorded.
+  const missing = pending ? <p className="mxst-muted">Loading…</p> : analytics.status === "error" ? null : <p className="mxst-muted">{NOT_RECORDED}</p>;
   const live = listing.status === "live";
   const max = data ? Math.max(1, ...data.daily.map(day => day.installs)) : 1;
   const change = data?.installs.change;
@@ -38,8 +43,14 @@ export function StoreListingAnalyticsView({ listing, analytics, onBack, onNewVer
           <Check size={16} aria-hidden="true" />
           <span>
             <strong>{listing.name} is live in the Matrix Store</strong>
-            <span className="mxst-muted">{[listing.latest?.decidedAt ? `Published ${shortDate(listing.latest.decidedAt)}` : null, listing.latest ? `version ${listing.latest.version}` : null, VISIBILITY_LABEL[listing.visibility]].filter(Boolean).join(" · ")}</span>
+            <span className="mxst-muted">{[listing.live ? `Published ${shortDate(listing.live.publishedAt)}` : null, listing.live ? `version ${listing.live.version}` : null, VISIBILITY_LABEL[listing.visibility]].filter(Boolean).join(" · ")}</span>
           </span>
+        </div>
+      ) : null}
+      {analytics.status === "error" ? (
+        <div className="mxst-banner" role="alert">
+          <p>Analytics couldn&apos;t load.</p>
+          {onRetry ? <Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button> : null}
         </div>
       ) : null}
       <header className="mxst-analytics__head">
@@ -64,7 +75,7 @@ export function StoreListingAnalyticsView({ listing, analytics, onBack, onNewVer
         </section>
       </div>
       <div className="mxst-analytics__body">
-        <section className="mxst-card" aria-labelledby="mxst-analytics-daily">
+        <section className="mxst-card" aria-labelledby="mxst-analytics-daily" aria-busy={pending || undefined}>
           <h3 id="mxst-analytics-daily" className="mxst-section-title">Installs by day</h3>
           {data && data.daily.length > 0 ? (
             <>
@@ -73,10 +84,10 @@ export function StoreListingAnalyticsView({ listing, analytics, onBack, onNewVer
               </div>
               <div className="mxst-analytics__axis mxst-muted"><span>{shortDate(data.daily[0]!.date)}</span><span>{shortDate(data.daily.at(-1)!.date)}</span></div>
             </>
-          ) : <p className="mxst-muted">{NOT_RECORDED}</p>}
+          ) : missing}
         </section>
         <div className="mxst-analytics__side">
-          <section className="mxst-card" aria-labelledby="mxst-analytics-sources">
+          <section className="mxst-card" aria-labelledby="mxst-analytics-sources" aria-busy={pending || undefined}>
             <h3 id="mxst-analytics-sources" className="mxst-section-title">Where installs came from</h3>
             {data && data.sources.length > 0 ? (
               <ul className="mxst-analytics__sources">
@@ -87,7 +98,7 @@ export function StoreListingAnalyticsView({ listing, analytics, onBack, onNewVer
                   </li>
                 ))}
               </ul>
-            ) : <p className="mxst-muted">{NOT_RECORDED}</p>}
+            ) : missing}
           </section>
           {data && data.latestRatings.length > 0 ? (
             <section className="mxst-card" aria-labelledby="mxst-analytics-ratings">

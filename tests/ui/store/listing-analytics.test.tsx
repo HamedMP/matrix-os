@@ -13,6 +13,7 @@ const listing: StorePublisherListing = {
   listingId: "aaaaaaaaaaaa:garden-planner", slug: "garden-planner", name: "Garden Planner", visibility: "public", status: "live",
   installCount: 1284, rating: { average: 4.7, count: 96 },
   latest: { versionId: "aaaaaaaaaaaa:garden-planner@1.0.0", version: "1.0.0", state: "live", reviewRequired: true, submittedAt: "2026-12-08T10:02:00.000Z", decidedAt: "2026-12-08T16:40:00.000Z", checks: [], review: null },
+  live: { versionId: "aaaaaaaaaaaa:garden-planner@1.0.0", version: "1.0.0", publishedAt: "2026-12-08T16:40:00.000Z" },
 } as StorePublisherListing;
 
 const analytics: StoreListingAnalytics = {
@@ -56,8 +57,30 @@ describe("Listing analytics (Figma 79.19)", () => {
     expect(onNewVersion).toHaveBeenCalledOnce();
   });
 
+  // Codex r7 P1-8. Fault: v1 live and v2 rejected showed "version 2" with its rejection date as Published.
+  it("the banner names the live release, not the newest submission", () => {
+    const rejected = { ...listing.latest!, versionId: "aaaaaaaaaaaa:garden-planner@1.1.0", version: "1.1.0", state: "rejected", decidedAt: "2026-12-09T09:00:00.000Z" };
+    render(<StoreListingAnalyticsView listing={{ ...listing, latest: rejected } as StorePublisherListing} analytics={{ status: "ready", value: analytics }} onBack={() => undefined} />);
+    expect(screen.getByText(/version 1\.0\.0 · Public$/)).toBeTruthy();
+    expect(screen.queryByText(/1\.1\.0/)).toBeNull();
+  });
+
+  // Codex r7 P1-7. Fault: a failed or pending read showed "not recorded yet", as if there were no data.
+  it("says analytics are loading, and that they couldn't load with Try again, instead of not recorded", () => {
+    const retry = vi.fn();
+    const { rerender } = render(<StoreListingAnalyticsView listing={listing} analytics={{ status: "loading" }} onBack={() => undefined} onRetry={retry} />);
+    expect(screen.queryByText("Matrix hasn't recorded this for your listing yet.")).toBeNull();
+    expect(screen.getByRole("region", { name: "Installs by day" }).getAttribute("aria-busy")).toBe("true");
+    rerender(<StoreListingAnalyticsView listing={listing} analytics={{ status: "error", code: "unavailable" }} onBack={() => undefined} onRetry={retry} />);
+    expect(screen.queryByText("Matrix hasn't recorded this for your listing yet.")).toBeNull();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Analytics couldn't load.");
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
   it("a live listing without a version record still renders its banner", () => {
-    render(<StoreListingAnalyticsView listing={{ ...listing, latest: null } as unknown as StorePublisherListing} analytics={{ status: "ready", value: analytics }} onBack={() => undefined} />);
+    render(<StoreListingAnalyticsView listing={{ ...listing, latest: null, live: null } as unknown as StorePublisherListing} analytics={{ status: "ready", value: analytics }} onBack={() => undefined} />);
     expect(screen.getByText("Garden Planner is live in the Matrix Store")).toBeTruthy();
     expect(screen.getByText("Public")).toBeTruthy();
   });

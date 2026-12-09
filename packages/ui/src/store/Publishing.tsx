@@ -276,6 +276,6 @@ function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; bu
 }
 
 function ListingAnalyticsRoute({ client, listing, onBack, onNewVersion }: { client: StoreClient; listing: StorePublisherListing; onBack(): void; onNewVersion(): void }) {
-  const [analytics] = useStoreLoad(`listing-analytics:${listing.listingId}`, signal => client.listingAnalytics(listing.listingId, signal));
-  return <StoreListingAnalyticsView listing={listing} analytics={analytics} onBack={onBack} onNewVersion={onNewVersion} />;
+  const [analytics, retry] = useStoreLoad(`listing-analytics:${listing.listingId}`, signal => client.listingAnalytics(listing.listingId, signal));
+  return <StoreListingAnalyticsView listing={listing} analytics={analytics} onBack={onBack} onNewVersion={onNewVersion} onRetry={retry} />;
 }
