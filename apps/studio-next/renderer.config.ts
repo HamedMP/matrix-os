@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, realpathSync, type Dirent } from "node:fs";
+import { join, resolve } from "node:path";
 import { searchForWorkspaceRoot, type UserConfig } from "vite";
 
 /**
@@ -27,6 +27,39 @@ function fontPackageDirs(): string[] {
   });
 }
 
+/**
+ * Dev speed: the workspace contracts and client are ~300 source modules, fetched one by one by
+ * the dev server on every cold start. Pre-bundling them (they are never edited in this app's
+ * branch) cuts the renderer's dev requests from ~640 to ~370 and the cold first paint by ~25%.
+ * The specifiers are read from the sources, so a new `@matrix-os/contracts/<x>` import is picked
+ * up on the next start. After pulling contracts or client changes, start once with `--force`.
+ */
+const PREBUNDLE_SOURCES = ["src/renderer/src", "../../packages/studio-ui/src", "../../packages/client/src"];
+const WORKSPACE_IMPORT = /from\s+["'](@matrix-os\/(?:contracts|client)(?:\/[a-z0-9-]+)?)["']/g;
+function workspacePrebundle(): string[] {
+  const found = new Set<string>(["@matrix-os/client", "@matrix-os/contracts"]);
+  const walk = (dir: string, depth: number) => {
+    if (depth > 8) return;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path, depth + 1);
+      else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+        for (const match of readFileSync(path, "utf8").matchAll(WORKSPACE_IMPORT)) found.add(match[1]!);
+      }
+    }
+  };
+  for (const dir of PREBUNDLE_SOURCES) walk(resolve(__dirname, dir), 0);
+  return [...found].sort();
+}
+
 export function rendererConfig(options: { port?: number } = {}): UserConfig {
   // The gateway denies /api/v1 calls from an Origin it doesn't serve (403 "denied"), and the web page's
   // origin is 127.0.0.1:53xx. Dev only: the proxy presents the door's own origin instead.
@@ -42,7 +75,10 @@ export function rendererConfig(options: { port?: number } = {}): UserConfig {
       ...(options.port ? { port: options.port, strictPort: true } : {}),
       proxy,
       fs: { allow: [searchForWorkspaceRoot(__dirname), ...fontPackageDirs()] },
+      // Transform the app graph while Electron is still starting, so the first paint doesn't wait on it.
+      warmup: { clientFiles: ["./src/main.tsx"] },
     },
+    optimizeDeps: { include: workspacePrebundle() },
     build: { outDir: resolve(__dirname, "out/renderer"), emptyOutDir: true },
   };
 }
