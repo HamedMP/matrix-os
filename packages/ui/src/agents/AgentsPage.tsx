@@ -95,7 +95,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
     <nav role="tablist" aria-label="Agents views" className="agents-tabs" data-tab={activeTab}>
       {tabs.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={activeTab === entry.id} onClick={() => setTab(entry.id)}
         className="st-page-tab agents-tab-item">
-        {entry.label} {entry.count != null ? <span className="agents-tab-count" data-tone={entry.color ? "needs-you" : undefined}>{entry.count}</span> : null}
+        {entry.label} {entry.count != null ? <span className="agents-tab-count" data-tone={entry.color && entry.count ? "needs-you" : undefined}>{entry.count}</span> : null}
       </button>)}
     </nav>
     {tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
