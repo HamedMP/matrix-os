@@ -2,9 +2,9 @@ import {
   STUDIO_RAIL_ICONS, railItems, useAgentsSourceGeneration, registerRailItem, registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type StudioHost,
 } from "@matrix-os/ui/studio";
-import { TestsCiIcon, registerAgentStatusSegments, registerRunningCommands, useAgentsNeedsYou } from "@matrix-os/ui/agents";
+import { TestsCiIcon, registerAgentStatusSegments, registerRunningCommands, registerSwarmStudio, useAgentsNeedsYou } from "@matrix-os/ui/agents";
 import { TestsCiPanel } from "./TestsCiPanel";
-import { AgentsWindow } from "./AgentsWindow";
+import { AgentsWindow, openAgentsTarget } from "./AgentsWindow";
 import { webAgentsInbox, webAgentsSource } from "./shared";
 
 const FLAG = "studio_v2_agents";
@@ -16,6 +16,8 @@ export function registerAgentsStudio(host: StudioHost): void {
   const openAgents = () => host.openTab({ kind: "builtin", computerId: THIS_COMPUTER, path: "__agents__" }, { title: "Agents", focus: true });
   registerRunningCommands(webAgentsInbox.store, openAgents);
   registerAgentStatusSegments(webAgentsInbox, webAgentsSource, openAgents);
+  // Figma 5.2: Swarm as its own Studio tab, beside terminals and chats.
+  registerSwarmStudio(host, { store: webAgentsInbox.store, onOpen: openAgentsTarget, flag: FLAG, computerId: THIS_COMPUTER });
   if (!railItems.get("agents")) {
     registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => { useAgentsSourceGeneration(webAgentsSource); return useAgentsNeedsYou(webAgentsInbox); } });
   }

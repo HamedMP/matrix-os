@@ -12,7 +12,8 @@ import { MISSION_CONTROL_FLAG, MissionBoardPanel, useMissionBoardCount } from "@
 
 type PageProps = React.ComponentProps<typeof AgentsPage>;
 
-const open: InboxOpenHandler = (target, context) => {
+/** How an agent row opens on this host (its terminal, on its own computer); also the Swarm tab's. */
+export const openAgentsTarget: InboxOpenHandler = (target, context) => {
   if (target.kind === "terminal" || target.kind === "approval") void openAgentTerminal(target, context.computerId);
 };
 
@@ -40,7 +41,7 @@ export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {
   // Re-render on a computer switch so the page reads the rebuilt store.
   const scope = useSyncExternalStore(useConnection.subscribe, () => `${useConnection.getState().platformHost}|${useConnection.getState().runtimeSlot}`);
   const props: PageProps = {
-    store: desktopAgentsInbox.store(), onOpen: open, device: "electron",
+    store: desktopAgentsInbox.store(), onOpen: openAgentsTarget, device: "electron",
     onOpenComputers: canOpenComputers ? openComputers : undefined, onBack,
   };
   const page = (next: PageProps) => (flag("studio_v2_rabbits") ? <AgentsWithRabbits {...next} /> : <AgentsPage {...next} />);

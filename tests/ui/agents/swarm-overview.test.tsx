@@ -4,7 +4,9 @@ import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createAgentsFixtureStore } from "../../../packages/ui/src/agents/agents-fixture";
-import { SwarmOverview } from "../../../packages/ui/src/agents/SwarmOverview";
+import { connectionDetail, SwarmOverview } from "../../../packages/ui/src/agents/SwarmOverview";
+import { registerSwarmStudio } from "../../../packages/ui/src/agents/register-swarm";
+import { studioCommands, tabSurfaces } from "../../../packages/ui/src/studio/registry/registries";
 
 // Outcome (Figma 5.2): every agent on every computer in one list, grouped by computer, filterable by status
 // and name; a waiting agent shows its question inline and can be answered or opened from the row.
@@ -36,5 +38,19 @@ describe("Swarm overview (5.2)", () => {
     } finally {
       store.stop();
     }
+  });
+
+  it("says how each computer is connected", () => {
+    expect(connectionDetail({ connection: "live", latencyMs: 18.4 })).toBe("Connected · 18 ms");
+    expect(connectionDetail({ connection: "reconnecting" })).toBe("Reconnecting");
+  });
+
+  // Figma 5.2: Swarm is its own Studio tab with ⌘K "Open Swarm". Fault detected: Swarm reachable only inside Agents.
+  it("registers a Swarm tab and an Open Swarm command that opens it", () => {
+    const openTab = vi.fn();
+    registerSwarmStudio({ openTab } as never, { store: () => createAgentsFixtureStore(), onOpen: vi.fn(), flag: "studio_v2_agents", computerId: "computer:primary" });
+    expect(tabSurfaces.get("builtin:__swarm__")?.title).toBe("Swarm");
+    studioCommands.get("agents.swarm.open")!.run();
+    expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__swarm__" }, { title: "Swarm", focus: true });
   });
 });
