@@ -9,6 +9,7 @@ import type { AgentsDatabase } from "../agents/database.js";
 import { createAccountResume, type AccountResumeOffers, type PausedAccountRuntime } from "../agents/account-resume.js";
 import { createAccountLimitPauses, type AccountLimitPauses } from "../agents/account-limit-pauses.js";
 import type { AccountSwitchPort } from "../ai-accounts/switch-events.js";
+import { lifecycleFlagOn } from "../lifecycle/gate.js";
 import { readAgentsFlags } from "../agents/flags.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../agents/services.js";
 import { createAgentsRouteContext } from "../agents/routes/context.js";
@@ -316,8 +317,13 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   const unbindNotifications = bindAgentNotificationGate(mount.enabledRecently);
   // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
   const activeServices = async () => await mount.enabled() ? mount.services() : null;
+  const accountServices = async () => {
+    const flags = ctx.ports.get(FEATURE_GATE_PORT);
+    return await lifecycleFlagOn(flags?.isEnabled.bind(flags), ctx.env as NodeJS.ProcessEnv, "studio_v2_lifecycle")
+      ? activeServices() : null;
+  };
   const limitPauses = async () => {
-    const services = await activeServices();
+    const services = await accountServices();
     const db = ctx.kysely as Kysely<AgentsDatabase> | null;
     const lifecycle = ctx.ports.get(RESUME_OFFERS_PORT);
     return services && db ? createAccountLimitPauses(db, services.ownerId, lifecycle?.onLimitSignal?.bind(lifecycle)) : null;
@@ -336,7 +342,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
       const getResumeOffer = offers.getResumeOffer.bind(offers);
       return async input => {
         try {
-          const services = await activeServices();
+          const services = await accountServices();
           if (!services) return false;
           const pauses = createAccountLimitPauses(db, services.ownerId);
           return await createAccountResume({ db, ownerId: services.ownerId, runtime, getResumeOffer,

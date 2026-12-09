@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { createAccountResume, type PausedAccountOrigin, type AccountRunReceipt } from "../../../packages/gateway/src/agents/account-resume.js";
-import { createAccountLimitPauses } from "../../../packages/gateway/src/agents/account-limit-pauses.js";
+import type { AccountLimitPauses } from "../../../packages/gateway/src/agents/account-limit-pauses.js";
+import { AGENT_ACCOUNT_LIMIT_PAUSES_PORT, AGENT_SESSION_CONTROL_PORT, startAgentsStudio, TERMINAL_ACCOUNT_RESUME_PORT } from "../../../packages/gateway/src/server/agents-routes.js";
 import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes } from "../../../packages/gateway/src/ai-accounts/switch-events.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
-import { createSessionControl } from "../../../packages/gateway/src/agents/session-control.js";
+import { createSessionControl, type AgentSessionControl } from "../../../packages/gateway/src/agents/session-control.js";
 import type { SpawnRunner } from "../../../packages/gateway/src/agents/spawn-service.js";
 import { createAgentsTestDb, OWNER } from "./support.js";
 
@@ -23,6 +25,7 @@ describe("agents.sessionControl.continueSession", () => {
   let services: AgentOrchestrationServices;
   let sent: Array<{ tabId: string; text: string }>;
   let clock: number;
+  let mounted: Awaited<ReturnType<typeof startAgentsStudio>> | undefined;
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
     sent = [];
@@ -33,6 +36,8 @@ describe("agents.sessionControl.continueSession", () => {
     });
   });
   afterEach(async () => {
+    await mounted?.close?.();
+    mounted = undefined;
     await services.close();
     await fixture.close();
   });
@@ -61,7 +66,23 @@ describe("agents.sessionControl.continueSession", () => {
     const observed = { ownerId: OWNER, sessionRef: signal.sessionRef, nodeId: node.id, computerId: node.computerId!,
       workspaceId: node.workspaceId, tabId: node.tabId, incarnation: `ti_${"1".repeat(32)}`, physicalPaneId: "older-pane",
       runId: "older-run", contextRef: "older-conversation", worktreeRef: "shared-worktree" };
-    const openPauses = () => createAccountLimitPauses(fixture.db, OWNER, switcher.onLimitSignal);
+    const app = new Hono();
+    let lifecycleEnabled = false;
+    const ports = new Map<string, unknown>([
+      ["lifecycle.accountSwitch", switcher],
+      ["public-api.featureGate", { isEnabled: async (flag: string) => flag === "studio_v2_lifecycle" ? lifecycleEnabled : true }],
+    ]);
+    mounted = await startAgentsStudio({
+      app, upgradeWebSocket: () => () => new Response(null), kysely: fixture.db, ownerIds: [OWNER],
+      requirePrincipal: () => ({ userId: OWNER, source: "jwt" }), env, homePath: "",
+      terminalAgents: { verbs: {}, status: { get: async () => undefined }, setOrchestration: () => undefined,
+        agents: { observeWaits: () => () => undefined, resolveCallerTab: async () => undefined } },
+      ports: { get: (port: { id: string }) => ports.get(port.id) ?? null,
+        provide: (port: { id: string }, value: unknown) => ports.set(port.id, value), clear: () => ports.clear() },
+    } as never);
+    const openPauses = () => ports.get(AGENT_ACCOUNT_LIMIT_PAUSES_PORT.id) as AccountLimitPauses;
+    expect(await openPauses().recordAtBoundary(signal, observed)).toBeNull();
+    lifecycleEnabled = true;
     expect(await openPauses().recordAtBoundary(signal, { ...observed, ownerId: "other" })).toBeNull();
     expect(await events.recent()).toHaveLength(0);
     const decisionId = await openPauses().recordAtBoundary(signal, observed);
@@ -77,14 +98,14 @@ describe("agents.sessionControl.continueSession", () => {
     const startFresh = vi.fn(async (paused: PausedAccountOrigin, offer: NonNullable<Awaited<ReturnType<typeof switcher.getResumeOffer>>>) =>
       ({ origin: paused, offer, runId: "fresh-run", workspaceId: node.workspaceId, tabId: "new-tab", incarnation: "new-incarnation" }));
     const runtime = { resolvePaused: async () => origin, findStarted: async () => null, startFresh };
-    const resume = createAccountResume({ db: fixture.db, ownerId: OWNER, runtime, getResumeOffer: switcher.getResumeOffer,
-      readBoundOrigin: async (ownerId, id) => (await openPauses().getByDecisionId(ownerId, id))?.origin ?? null });
-    const control = createSessionControl({ services: async () => services, accountResume: () => resume });
-    const app = createSwitchRoutes({ events: async () => events, runtimeOwnerId: OWNER, getOwnerId: () => OWNER, env,
-      getResumeOffer: switcher.getResumeOffer, resumeExecutor: () => control.resumeOnAccount });
+    const control = ports.get(AGENT_SESSION_CONTROL_PORT.id) as AgentSessionControl;
+    app.route("/", createSwitchRoutes({ events: async () => events, runtimeOwnerId: OWNER, getOwnerId: () => OWNER, env,
+      getResumeOffer: switcher.getResumeOffer, resumeExecutor: () => control.resumeOnAccount }));
     const post = () => app.request(`/api/ai/accounts/switches/${decisionId}/resume`, {
       method: "POST", headers: { "content-type": "application/json" }, body: "{}",
     });
+    expect((await post()).status).toBe(503);
+    ports.set(TERMINAL_ACCOUNT_RESUME_PORT.id, runtime);
     expect((await post()).status).toBe(200);
     expect((await post()).status).toBe(200);
     expect(sibling.workspaceId).toBe(node.workspaceId);
