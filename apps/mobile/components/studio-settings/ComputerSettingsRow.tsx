@@ -4,33 +4,10 @@ import { StyleSheet } from "react-native-unistyles";
 import { computerIcon } from "@/components/m/computer-icon";
 import { Button, IconTile } from "@/components/ui";
 import { formatRelativeTime } from "@/lib/relative-time";
-import type { SettingsComputer } from "@/lib/settings-client";
-
-const KIND_DETAIL: Record<SettingsComputer["kind"], string> = {
-  customer: "Matrix cloud",
-  preview: "Preview computer",
-  owned: "Paired",
-  self_hosted: "Self-hosted",
-};
-
-type DotTone = "online" | "waiting" | "offline";
-
-/** The status word beside the dot: asleep and retrying are blue and never read as Offline (MB-P1). */
-function computerStatus(computer: SettingsComputer): { word: string; tone: DotTone } {
-  switch (computer.state) {
-    case "online": return { word: "Online", tone: "online" };
-    case "starting": return { word: "Starting", tone: "waiting" };
-    case "asleep": return { word: "Asleep", tone: "waiting" };
-    case "retrying": return { word: computer.retryCount ? `Retry ${computer.retryCount}` : "Retrying", tone: "waiting" };
-    case "offline": return { word: "Offline", tone: "offline" };
-  }
-}
+import { settingsComputerDetail, settingsComputerStatus, type SettingsComputer } from "@matrix-os/contracts/mobile";
 
 function computerDetail(computer: SettingsComputer, now: Date = new Date()): string {
-  const parts = [computer.plan === "free" ? "Free" : KIND_DETAIL[computer.kind]];
-  if (computer.state === "asleep") parts.push("sleeps when idle");
-  if (computer.state === "offline" && computer.lastSeenAt) parts.push(`last seen ${formatRelativeTime(computer.lastSeenAt, now)}`);
-  return parts.join(" · ");
+  return settingsComputerDetail(computer, (at) => formatRelativeTime(at, now));
 }
 
 export interface ComputerSettingsRowProps {
@@ -42,7 +19,7 @@ export interface ComputerSettingsRowProps {
 
 /** M12.4 computer row: kind icon, label, detail, status dot and word; an asleep free computer offers Wake. */
 export function ComputerSettingsRow({ computer, onWake, waking = false, wakeMessage }: ComputerSettingsRowProps) {
-  const status = computerStatus(computer);
+  const status = settingsComputerStatus(computer);
   const asleep = computer.state === "asleep";
   return (
     <View testID={`settings-computer-${computer.id}`} style={[styles.row, computer.state === "offline" && styles.dimmed]}>

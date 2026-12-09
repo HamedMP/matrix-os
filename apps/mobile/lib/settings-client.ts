@@ -3,6 +3,7 @@
 // Screens reach it through `useMobileClient()`; request helpers stay in lib/requests.
 import { AccessibilityInfo } from "react-native";
 import { ProviderSettingsSnapshotSchema, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { settingsComputerOf, type SettingsComputer } from "@matrix-os/contracts/mobile";
 
 import { billingPlanName } from "@/lib/billing-plan";
 import { FeatureUnsupportedError, type MobileClientDeps } from "@/lib/client";
@@ -25,20 +26,7 @@ import { applyMobileThemePreference } from "@/lib/theme-preference";
 
 export type { AccountDeletionStatus, AccountExportPage } from "@/lib/requests";
 
-export type SettingsComputerState = "online" | "starting" | "asleep" | "retrying" | "offline";
-
-export interface SettingsComputer {
-  id: string;
-  label: string;
-  kind: StudioComputer["kind"];
-  state: SettingsComputerState;
-  /** "free" for a free cloud computer; absent when the inventory does not say. */
-  plan?: "free";
-  /** The reconnect attempt the computer reports while retrying. */
-  retryCount?: number;
-  /** Epoch ms of the last contact, for an offline computer. */
-  lastSeenAt?: number | null;
-}
+export type { SettingsComputer, SettingsComputerState } from "@matrix-os/contracts/mobile";
 
 export type ThemeChoice = AppSettings["theme"];
 
@@ -88,12 +76,6 @@ const PROVIDER_TIMEOUT_MS = 10_000;
 // while a later one holds backups. One request follows the cursor past empty
 // pages, up to this many reads; beyond that the screen offers "Load more".
 const MAX_EXPORT_PAGE_REQUESTS = 5;
-
-const STATE_OF: Record<StudioComputer["availability"], SettingsComputerState> = {
-  available: "online",
-  starting: "starting",
-  unavailable: "offline",
-};
 
 const AUTH_STATUS: Record<ProviderSettingsSnapshot["harnesses"][number]["authState"], string> = {
   authenticated: "Ready",
@@ -155,12 +137,7 @@ export function createSettingsClient(deps: MobileClientDeps, listComputers: () =
           const [computers, connection] = await Promise.all([listComputers(), getSelectedGatewayConnection()]);
           // swarm-stub: WS-15 asleep state + wake. The inventory has no asleep, retry or plan fields yet,
           // so every computer maps from its availability alone until WS-15 reports them.
-          const rows = computers.map((computer): SettingsComputer => ({
-            id: computer.id,
-            label: computer.label,
-            kind: computer.kind,
-            state: STATE_OF[computer.availability],
-          }));
+          const rows = computers.map(settingsComputerOf);
           const selected = computers.find((computer) => computer.kind === "self_hosted" || computer.slot === connection.runtimeSlot);
           return { computers: rows, selectedId: selected?.id ?? null };
         },

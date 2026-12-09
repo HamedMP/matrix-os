@@ -1,0 +1,133 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  ageLabel,
+  settingsComputerDetail,
+  settingsComputerOf,
+  settingsComputersSubtitle,
+  settingsComputerStatus,
+  type SettingsComputerTone,
+  type StudioComputer,
+} from "@matrix-os/contracts/mobile";
+
+import { Button } from "@/components/ui/button";
+import { useAppearanceMode } from "@/hooks/use-appearance-mode";
+import { AddGlyph, BackGlyph } from "../m/icons";
+import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
+import { PairComputer } from "./PairComputer";
+import { WebSegmented } from "./WebSegmented";
+
+export function ScreenHeader({ title, back, subtitle, onBack }: { title: string; back: string; subtitle?: string; onBack: () => void }) {
+  return (
+    <header className="px-4 pt-[max(env(safe-area-inset-top),12px)]">
+      <button type="button" aria-label="Back" onClick={onBack} className="-ml-2 flex min-h-11 items-center gap-1 text-sm">
+        <BackGlyph className="size-5" aria-hidden />
+        {back}
+      </button>
+      <h1 className="text-[30px] font-semibold leading-[41px]">{title}</h1>
+      {subtitle ? <p className="text-sm text-muted-foreground">{subtitle}</p> : null}
+    </header>
+  );
+}
+
+function SectionTitle({ children }: { children: string }) {
+  return <h2 className="px-4 pb-2 pt-4 text-xs font-medium text-muted-foreground">{children}</h2>;
+}
+
+// Theme status tokens, so Dark and custom themes follow.
+const DOT: Record<SettingsComputerTone, string> = { online: "bg-success", waiting: "bg-[var(--info)]", offline: "bg-muted-foreground/50" };
+const WORD: Record<SettingsComputerTone, string> = { online: "text-muted-foreground", waiting: "text-[var(--info-text)]", offline: "text-muted-foreground" };
+
+/** M12.4 Computers `3233:10646` on Web Mobile: the same rows as Native, then Add a computer with its code (M19). */
+export function ComputersScreen({ computers, onBack }: { computers: readonly StudioComputer[]; onBack: () => void }) {
+  const [pairing, setPairing] = useState(false);
+  if (pairing) return <PairComputer onBack={() => setPairing(false)} />;
+  const rows = computers.map(settingsComputerOf);
+  const now = Date.now();
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title="Computers" back="Settings" subtitle={settingsComputersSubtitle(rows)} onBack={onBack} />
+      <ul className="mt-2 flex flex-col">
+        {rows.map((computer) => {
+          const status = settingsComputerStatus(computer);
+          return (
+            <li key={computer.id} className={`flex min-h-[64px] items-center gap-3 px-4 ${computer.state === "offline" ? "opacity-60" : ""}`}>
+              <span aria-hidden="true" className="size-9 shrink-0 rounded-full bg-secondary" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-base">{computer.label}</span>
+                <span className="line-clamp-2 text-xs text-muted-foreground">{settingsComputerDetail(computer, (at) => ageLabel(at, now))}</span>
+              </span>
+              <span className={`flex items-center gap-1.5 text-sm ${WORD[status.tone]}`}>
+                <span aria-hidden="true" className={`size-2 rounded-full ${DOT[status.tone]}`} />
+                {status.word}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <Button variant="secondary" className="mx-4 mt-3 min-h-12 text-base font-semibold" onClick={() => setPairing(true)}>
+        <AddGlyph className="size-5" aria-hidden />
+        Add a computer
+      </Button>
+    </div>
+  );
+}
+
+const THEME_OPTIONS = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+] as const;
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return reduced;
+}
+
+/**
+ * M12.7 Appearance `3233:10999` on Web Mobile: Theme and Motion. Terminal theme,
+ * Text size and App icon are Native rows (Dynamic Type, alternate app icons).
+ */
+export function AppearanceScreen({ onBack }: { onBack: () => void }) {
+  const appearance = useAppearanceMode();
+  const reducedMotion = usePrefersReducedMotion();
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title="Appearance" back="Settings" onBack={onBack} />
+      <SectionTitle>Theme</SectionTitle>
+      <div className="px-4">
+        <WebSegmented label="Theme" options={THEME_OPTIONS} selected={appearance.value.mode} onSelect={(mode) => { if (!appearance.busy) void appearance.change({ mode }); }} />
+        {appearance.error ? <p role="alert" className="pt-2 text-sm text-destructive">{appearance.error}</p> : null}
+      </div>
+      <SectionTitle>Motion and text</SectionTitle>
+      <div className="mx-4 flex min-h-[60px] items-center justify-between rounded-[12px] border border-border px-4">
+        <span className="flex flex-col">
+          <span className="text-base">Reduce motion</span>
+          <span className="text-xs text-muted-foreground">Follows your device. Skips hatch, approve and winner animations</span>
+        </span>
+        <span className="text-sm text-muted-foreground">{reducedMotion ? "On" : "Off"}</span>
+      </div>
+    </div>
+  );
+}
+
+/** M12.6 on Web Mobile: this browser's push, then the shared notification settings. */
+export function NotificationsScreen({ onBack, onOpenAll }: { onBack: () => void; onOpenAll: () => void }) {
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto">
+      <ScreenHeader title="Notifications" back="Settings" onBack={onBack} />
+      <div className="px-4">
+        <WebPushSettingsRow />
+        <button type="button" onClick={onOpenAll} className="flex min-h-[52px] w-full items-center text-left text-base">All notification settings</button>
+      </div>
+    </div>
+  );
+}

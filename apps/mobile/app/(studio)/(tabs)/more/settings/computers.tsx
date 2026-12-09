@@ -11,14 +11,11 @@ import { ComputerSettingsRow } from "@/components/studio-settings/ComputerSettin
 import { StudioSettingsScreen } from "@/components/studio-settings/SettingsChrome";
 import { Button } from "@/components/ui";
 import { FeatureUnsupportedError, useMobileClient } from "@/lib/client";
-import type { SettingsComputer } from "@/lib/settings-client";
+import { settingsComputersSubtitle, type SettingsComputer } from "@matrix-os/contracts/mobile";
 import { settingsQueryKeys, useSettingsComputers, useSettingsOwner } from "@/lib/studio/settings-queries";
 
 function subtitleOf(computers: readonly SettingsComputer[] | undefined): string | undefined {
-  if (!computers) return undefined;
-  const total = `${computers.length} ${computers.length === 1 ? "computer" : "computers"}`;
-  const free = computers.filter((computer) => computer.plan === "free").length;
-  return free > 0 ? `${total} · ${free} free cloud ${free === 1 ? "computer" : "computers"}` : total;
+  return computers ? settingsComputersSubtitle(computers) : undefined;
 }
 
 /** M12.4 Computers `3233:10646`. Native shows no upgrade or always-on offer (MB-P1). */

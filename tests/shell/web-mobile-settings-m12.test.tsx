@@ -10,7 +10,8 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({ TerminalA
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => true }));
 vi.mock("../../shell/src/lib/shell-profile.js", () => ({ useShellProfile: () => ({ name: "Hamed Example", email: "hamed@example.com", canSignOut: true }) }));
-vi.mock("../../shell/src/hooks/useTheme.js", () => ({ useTheme: () => ({ mode: "dark" }) }));
+const mockChange = vi.fn(async () => undefined);
+vi.mock("../../shell/src/hooks/use-appearance-mode.js", () => ({ useAppearanceMode: () => ({ value: { mode: "dark" }, resolvedMode: "dark", loaded: true, loadError: false, busy: false, error: null, change: mockChange }) }));
 vi.mock("../../shell/src/lib/shell-auth-identity.js", () => ({ useShellAuthIdentity: () => ({ isLoaded: true, userId: "user_1", sessionId: "sess_1", getToken: async () => "token" }) }));
 vi.mock("../../shell/src/components/Settings.js", () => ({
   Settings: ({ open, defaultSection, onOpenChange }: { open: boolean; defaultSection?: string; onOpenChange: (open: boolean) => void }) => (
@@ -101,5 +102,40 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Rabbits and approvals/ }));
     expect(useMobileShellStore.getState().tab).toBe("rabbits");
+  });
+});
+
+describe("Web Mobile Computers and Appearance (M12.4 3233:10646, M12.7 3233:10999)", () => {
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null });
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    mockChange.mockClear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("lists each computer with its kind, status word and the count, like Native", async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /^Computers/ }));
+    expect(await screen.findByText("1 computer")).toBeInTheDocument();
+    const row = screen.getByRole("listitem");
+    expect(row).toHaveTextContent("Main computer");
+    expect(row).toHaveTextContent("Matrix cloud");
+    expect(row).toHaveTextContent("Online");
+    expect(screen.getByRole("button", { name: "Add a computer" })).toBeInTheDocument();
+  });
+
+  it("chooses System, Light or Dark and follows the system for motion", async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /^Appearance/ }));
+    const theme = await screen.findByRole("radiogroup", { name: "Theme" });
+    expect(within(theme).getAllByRole("radio").map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["System", "false"], ["Light", "false"], ["Dark", "true"]]);
+    fireEvent.click(within(theme).getByRole("radio", { name: "Light" }));
+    expect(mockChange).toHaveBeenCalledWith({ mode: "light" });
+    expect(screen.getByText("Reduce motion")).toBeInTheDocument();
   });
 });
