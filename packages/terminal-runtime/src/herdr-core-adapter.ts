@@ -531,7 +531,11 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         facts.set(paneId, {
           status: terminal.status.state,
           ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
-          reportedAt: terminal.status_ms != null ? new Date(terminal.status_ms).toISOString() : null,
+          // D58: an untimed fact keeps an unknown time. Until its consumers are qualified this
+          // is behind MATRIX_TERMINAL_UNTIMED_STATUS=1; off keeps the previous read-time fallback.
+          reportedAt: terminal.status_ms != null
+            ? new Date(terminal.status_ms).toISOString()
+            : process.env.MATRIX_TERMINAL_UNTIMED_STATUS === "1" ? null : new Date().toISOString(),
         });
       }
     }
