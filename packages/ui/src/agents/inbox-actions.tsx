@@ -53,6 +53,7 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
     if (type === "not_blocked") {
       try {
         await store.act(row.computerId, row.item, { type, baseRevision: row.item.revision });
+        setNotice("Guesses for this agent are hidden for 30 minutes.");
       } catch (error: unknown) {
         setNotice(error instanceof AgentsClientError && error.code === "stale_revision"
           ? "This item changed. Review it again." : "Couldn't dismiss this guess. Try Not blocked again.");

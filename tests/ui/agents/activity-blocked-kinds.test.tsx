@@ -30,6 +30,7 @@ describe("Activity blocked kinds (85.11)", () => {
       fireEvent.click(within(card).getByRole("button", { name: "Not blocked" }));
       expect(act).toHaveBeenCalledWith("primary", expect.objectContaining({ kind: "agents.maybe_input" }), { type: "not_blocked", baseRevision: 1 });
       await waitFor(() => expect(screen.queryByRole("article", { name: "Might be waiting for input" })).toBeNull());
+      expect(await screen.findByText("Guesses for this agent are hidden for 30 minutes.")).toBeVisible();
     } finally {
       store.stop();
     }
