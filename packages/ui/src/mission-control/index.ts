@@ -7,6 +7,7 @@ export * from "./MoveDialog.js";
 export * from "./AgentBlocks.js";
 export * from "./AgentPageView.js";
 export * from "./MentionComposer.js";
+export * from "./ActivityPanels.js";
 export * from "./CapacityPanels.js";
 export * from "./RunningPanels.js";
 export * from "./PermissionRulesPage.js";
