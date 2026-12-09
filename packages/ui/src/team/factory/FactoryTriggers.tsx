@@ -3,7 +3,7 @@ import { CalendarClock, Mail, Plus } from "lucide-react";
 import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
 import { Input } from "../../Input.js";
-import { AgentMark } from "../../studio/primitives/AgentMark.js";
+import { ChatImportSourceIcon } from "../../chat/ChatImportSource.js";
 import { MachineChip } from "../../studio/primitives/MachineChip.js";
 import { Switch } from "../../studio/primitives/Switch.js";
 import { triggers, type TriggerFixture } from "./trigger-fixtures.js";
@@ -29,7 +29,7 @@ export function FactoryTriggers({ onOpenRun }: { onOpenRun?: (id: string) => voi
         ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpenRun(row.id)}>{row.name}</Button> : <strong>{row.name}</strong>}
         <span>{row.context}</span>
       </div>
-      <AgentMark agent={row.agent} /><MachineChip kind="matrix" connection="connected" name={row.computer} />
+      <ChatImportSourceIcon harness={row.agent} imported={false} size={16} /><MachineChip kind="matrix" connection="connected" name={row.computer} />
       <span className="fx-trigger-count">{row.today} today</span>
       <Switch label={row.name} checked={row.enabled} onCheckedChange={enabled => setRows(prev => prev.map(item => item.id === row.id ? { ...item, enabled } : item))} />
     </li>)}</ul></div>

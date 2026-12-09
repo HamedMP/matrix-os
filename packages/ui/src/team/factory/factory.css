@@ -78,3 +78,4 @@
 .fx-origin-card ol { margin: 0; padding: 10px; list-style: none; background: var(--studio-surface-sunken); border-radius: var(--studio-radius-md); }
 .fx-origin-card li + li { margin-top: 6px; }
 .fx-matrix-avatar { width: 22px; height: 22px; display: grid; place-items: center; flex: none; border-radius: 50%; color: var(--studio-tint-text-done); background: var(--studio-tint-done); }
+[data-studio-theme="dark"] .fx-frame .matrix-chat-import-source-icon[data-harness="codex"] { filter: invert(1); }
