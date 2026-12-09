@@ -6,6 +6,7 @@ import {
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { NeedsMeters } from "./NeedsMeters.js";
 import { AutonomyControl } from "./AutonomyControl.js";
+import { AutonomyPage } from "./AutonomyPage.js";
 import { SkillBars } from "./SkillBars.js";
 import { ActivityTab } from "./ActivityTab.js";
 import { TriggersTab } from "./triggers/TriggersTab.js";
@@ -190,7 +191,9 @@ function WorkScheduleFields({ profile, client, edit }: { profile: RabbitProfile;
 }
 
 /** Read-only by default (live Figma R.2); `editing` swaps in the editors. The rabbit keeps its built-in copy either way. */
-function FullProfile({ profile, state, client, rabbitId, editing }: { profile: RabbitProfile; state: ProfileState; client: RabbitsClient; rabbitId: string; editing: boolean }) {
+function FullProfile({ profile, state, client, rabbitId, editing, onOpenAutonomy }: {
+  profile: RabbitProfile; state: ProfileState; client: RabbitsClient; rabbitId: string; editing: boolean; onOpenAutonomy: () => void;
+}) {
   return (
     <div className="matrix-rabbit-profile-columns">
       <div>
@@ -204,7 +207,7 @@ function FullProfile({ profile, state, client, rabbitId, editing }: { profile: R
           <h2 id="rabbit-needs">Needs</h2>
           <NeedsMeters needs={profile.needs} />
         </section>
-        {profile.isMatrixRabbit ? null : editing ? <AutonomyControl profile={profile} onChange={state.setAutonomy} /> : <ReadOnlyAutonomy autonomy={profile.autonomy} />}
+        {profile.isMatrixRabbit ? null : editing ? <AutonomyControl profile={profile} onChange={state.setAutonomy} /> : <ReadOnlyAutonomy autonomy={profile.autonomy} onOpen={onOpenAutonomy} />}
       </div>
       <div>
         {profile.isMatrixRabbit ? null : editing ? (
@@ -257,6 +260,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
   const [editing, setEditing] = useState(false);
   const needs = useNeedsYou(client, rabbitId, state.reload);
   const [focusSetAside, setFocusSetAside] = useState(false);
+  const [autonomyPage, setAutonomyPage] = useState(false);
   const profile = state.profile;
   if (!profile) {
     return (
@@ -266,6 +270,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
       </div>
     );
   }
+  if (autonomyPage) return <AutonomyPage profile={profile} onChange={state.setAutonomy} onBack={() => setAutonomyPage(false)} notice={<SaveNotice state={state} />} />;
   // R.10: a rabbit waiting on its owner opens on the focused card until it is answered or set aside.
   if (!focusSetAside && needs.items && needs.items.length > 0) {
     return <NeedsYouFocus profile={profile} needs={needs} onOpenChat={onOpenChat} onDismiss={() => setFocusSetAside(true)} />;
@@ -283,7 +288,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
       {view === "activity" ? <ActivityTab client={client} rabbitId={rabbitId} {...(onOpenChat ? { onOpenChat } : {})} /> : null}
       {view === "triggers" ? <TriggersTab client={client} rabbitId={rabbitId} name={profile.name} /> : null}
       {view === "simple" ? <SimpleProfileView profile={profile} edit={state.edit} /> : null}
-      {view === "profile" ? <FullProfile profile={profile} state={state} client={client} rabbitId={rabbitId} editing={editing} /> : null}
+      {view === "profile" ? <FullProfile profile={profile} state={state} client={client} rabbitId={rabbitId} editing={editing} onOpenAutonomy={() => setAutonomyPage(true)} /> : null}
     </div>
   );
 }

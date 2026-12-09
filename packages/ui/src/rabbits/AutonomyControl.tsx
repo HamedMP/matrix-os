@@ -35,20 +35,29 @@ export type RabbitAutonomyChange =
   | { kind: "level"; autonomy: RabbitProfile["autonomy"] }
   | { kind: "override"; action: string; rule: OverrideRule | null; thresholdMicroUsd?: number };
 
-export function AutonomyControl({ profile, onChange }: { profile: RabbitProfile; onChange: (change: RabbitAutonomyChange) => void }) {
+/**
+ * Live Figma R.11 (3157:107429): four level cards whose dots fill up to the chosen level, what that level means, then
+ * the per-action overrides. `heading` is false on the R.11 page, which names the rabbit in its own title.
+ */
+export function AutonomyControl({ profile, onChange, heading = true }: { profile: RabbitProfile; onChange: (change: RabbitAutonomyChange) => void; heading?: boolean }) {
   const overrides = profile.actionOverrides;
+  const chosen = LEVELS.findIndex((level) => level.value === profile.autonomy);
   const setOverride = (action: string, rule: OverrideRule | null, threshold?: number) =>
     onChange({ kind: "override", action, rule, ...(threshold !== undefined ? { thresholdMicroUsd: threshold } : {}) });
   return (
-    <section className="matrix-rabbit-section" aria-labelledby="rabbit-autonomy">
-      <h2 id="rabbit-autonomy">Autonomy</h2>
-      <div className="matrix-hatch-options" role="radiogroup" aria-label="Autonomy level">
-        {LEVELS.map((level) => (
+    <section className="matrix-rabbit-section matrix-rabbit-autonomy" aria-labelledby={heading ? "rabbit-autonomy" : undefined} aria-label={heading ? undefined : "Autonomy"}>
+      {heading ? <h2 id="rabbit-autonomy">Autonomy</h2> : null}
+      <div className="matrix-rabbit-autonomy-levels" role="radiogroup" aria-label="Autonomy level">
+        {LEVELS.map((level, index) => (
           <button key={level.value} type="button" role="radio" aria-checked={profile.autonomy === level.value}
-            onClick={() => onChange({ kind: "level", autonomy: level.value })}>{level.label}</button>
+            onClick={() => onChange({ kind: "level", autonomy: level.value })}>
+            <span className="matrix-rabbit-autonomy-dot" data-on={index <= chosen || undefined} aria-hidden="true" />
+            {level.label}
+          </button>
         ))}
       </div>
-      <p className="matrix-rabbit-caption">{LEVELS.find((level) => level.value === profile.autonomy)?.detail}</p>
+      <p className="matrix-rabbit-caption">{LEVELS[chosen]?.detail}</p>
+      <h3 className="matrix-rabbit-autonomy-overrides-title">Per-action overrides</h3>
       <ul className="matrix-rabbit-overrides">
         {OVERRIDES.map((entry) => {
           const current = overrides[entry.action]?.rule;

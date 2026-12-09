@@ -478,3 +478,21 @@
 .matrix-rabbit-grant-actions { align-items: center; }
 .matrix-rabbit-grant-aside { margin-left: auto; font-size: 11px; color: var(--muted-foreground); }
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-needs-focus-card { background: var(--studio-surface-raised, var(--card)); border-color: var(--studio-border-default); }
+/* Live Figma R.11 (3157:107429): four level cards, dots filled up to the chosen level, overrides in one bordered list. */
+.matrix-rabbit-autonomy-head { display: flex; align-items: center; gap: 12px; }
+.matrix-rabbit-autonomy-head h1 { margin: 0; font-size: 18px; font-weight: 600; outline: none; }
+.matrix-rabbit-autonomy-levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.matrix-rabbit-autonomy-levels button { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card, var(--background)); color: var(--muted-foreground); font: inherit; font-size: 12px; cursor: pointer; }
+.matrix-rabbit-autonomy-levels button[aria-checked="true"] { background: var(--secondary, var(--bg-hover)); border-color: var(--muted-foreground); color: var(--foreground); }
+.matrix-rabbit-autonomy-levels button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.matrix-rabbit-autonomy-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--border); }
+.matrix-rabbit-autonomy-dot[data-on] { background: var(--primary-accent, #3b82f6); }
+.matrix-rabbit-autonomy-overrides-title { margin: 8px 0 0; font-size: 14px; font-weight: 600; }
+.matrix-rabbit-autonomy .matrix-rabbit-overrides { gap: 0; border: 1px solid var(--border); border-radius: 10px; }
+.matrix-rabbit-autonomy .matrix-rabbit-overrides li { padding: 8px 12px; border-top: 1px solid var(--border); }
+.matrix-rabbit-autonomy .matrix-rabbit-overrides li:first-child { border-top: 0; }
+.matrix-rabbit-section-link { align-self: flex-start; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-autonomy-levels button,
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-autonomy .matrix-rabbit-overrides,
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-autonomy .matrix-rabbit-overrides li { border-color: var(--studio-border-default); }

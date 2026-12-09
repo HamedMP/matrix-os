@@ -345,6 +345,26 @@ describe("AutonomyControl matches live Figma R.11", () => {
   });
 });
 
+describe("Autonomy page (R.11, live Figma 3157:107429)", () => {
+  it("opens from the read-only profile, fills the dots up to the level, saves an override, and goes back", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { actionOverrides: { merge_pr: { rule: "ask" } } }) }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Autonomy and overrides" }));
+    expect(screen.getByRole("heading", { name: "Pixel’s autonomy" })).toBeTruthy();
+    const levels = screen.getAllByRole("radio");
+    // act_report is the third level: three dots on, the fourth off.
+    expect(levels.map((level) => Boolean(level.querySelector("[data-on]")))).toEqual([true, true, true, false]);
+    expect(screen.getByRole("heading", { name: "Per-action overrides" })).toBeTruthy();
+    await chooseOption("Merge a PR", "Ask before");
+    await act(async () => { await Promise.resolve(); });
+    expect(setAutonomy).toHaveBeenCalledWith("bot_0123456789abcdef", expect.objectContaining({ overrides: { merge_pr: { rule: "ask" } } }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to profile" }));
+    expect(await screen.findByRole("tab", { name: "Profile" })).toBeTruthy();
+  });
+});
+
 describe("AutonomyControl (R.11)", () => {
   it("sets the level and a merge override through the human-only route", async () => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
