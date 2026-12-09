@@ -26,6 +26,7 @@ import { createRuntimeDesktopPairingRoutes } from "../../packages/gateway/src/de
 import { createFakeHerdrCore } from "../gateway/fixtures/fake-herdr-core-server.js";
 import { fakeCore } from "./fixtures/fake-herdr-core.js";
 import { testDesktopLinkAdmissionHeaders } from "../helpers/desktop-link-admission.js";
+import { createDesktopLinkApprovalQueue, createDesktopLinkConsent } from "../../desktop/src/main/desktop-link/consent";
 import { createDesktopLinkPreferenceStore, type DesktopLinkPreferenceStore } from "../../desktop/src/main/desktop-link/preferences";
 import { createDesktopLinkService, type DesktopLinkService, type DesktopLinkServiceOptions, type DesktopLinkSocket } from "../../desktop/src/main/desktop-link/service";
 
@@ -64,12 +65,12 @@ function ownerJwt(subject = OWNER, runtimeSlot = "primary"): Promise<string> {
     .setAudience("matrix-os-sync").setIssuedAt().setExpirationTime("5m").sign(new TextEncoder().encode(JWT_SECRET));
 }
 
-function openFixtureSocket(url: string, headers: Record<string, string>): DesktopLinkSocket {
-  const assertion = testDesktopLinkAdmissionHeaders(SECRET, OWNER, MACHINE);
+function openFixtureSocket(url: string, headers: Record<string, string>, machineId = MACHINE): DesktopLinkSocket {
+  const assertion = testDesktopLinkAdmissionHeaders(SECRET, OWNER, machineId);
   return new WebSocket(url, { headers: { ...headers, ...assertion } }) as unknown as DesktopLinkSocket;
 }
 
-async function computer(callTimeoutMs?: number, runtimeSlot = "primary") {
+async function computer(callTimeoutMs?: number, runtimeSlot = "primary", machineId = MACHINE) {
   const app = new Hono();
   app.use("*", authMiddleware(SECRET));
   const ws = createNodeWebSocket({ app });
@@ -77,7 +78,7 @@ async function computer(callTimeoutMs?: number, runtimeSlot = "primary") {
     createAdapter: (open) => createHerdrAdapter({ open, callTimeoutMs, captureQuietMs: 5, captureMaxMs: 100 }),
   });
   const env = {
-    MATRIX_DESKTOP_PAIRING_ENABLED: "1", MATRIX_DESKTOP_LINK_ENABLED: "1", MATRIX_USER_ID: OWNER, MATRIX_MACHINE_ID: MACHINE,
+    MATRIX_DESKTOP_PAIRING_ENABLED: "1", MATRIX_DESKTOP_LINK_ENABLED: "1", MATRIX_USER_ID: OWNER, MATRIX_MACHINE_ID: machineId,
     MATRIX_HANDLE: HANDLE, MATRIX_RUNTIME_SLOT: runtimeSlot, MATRIX_SUBSTRATE: runtimeSlot === "primary" ? "vps" : "owned",
   };
   vi.stubEnv("MATRIX_RUNTIME_SLOT", runtimeSlot);
@@ -116,7 +117,7 @@ function desktopKeys() {
  * disconnect as the dialog would, and the link identity read from the gateway's
  * current pairing (as `createDesktopPairing().linkIdentity` does over HTTPS).
  */
-function testPairing(origin: string, key = desktopKeys(), subject = OWNER, runtimeSlot = "primary") {
+function testPairing(origin: string, key = desktopKeys(), subject = OWNER, runtimeSlot = "primary", machineId = MACHINE) {
   const call = async (path: string, init: RequestInit = {}) => fetch(`${origin}/api/desktop-pairing${path}`, {
     ...init, signal: AbortSignal.timeout(5_000),
     headers: { Authorization: `Bearer ${await ownerJwt(subject, runtimeSlot)}`, "content-type": "application/json", ...(init.headers as Record<string, string> ?? {}) },
@@ -127,7 +128,7 @@ function testPairing(origin: string, key = desktopKeys(), subject = OWNER, runti
     async pair(): Promise<number> {
       const { revision } = await read();
       const challenge = DesktopPairingChallengeSchema.parse(await (await call("/challenge", { method: "POST", body: JSON.stringify({ deviceId: key.deviceId, revision }) })).json());
-      const signature = sign(null, Buffer.from(desktopPairingProofMessage({ ownerId: subject, machineId: MACHINE, deviceId: key.deviceId, revision, nonce: challenge.nonce })), key.privateKey).toString("base64url");
+      const signature = sign(null, Buffer.from(desktopPairingProofMessage({ ownerId: subject, machineId, deviceId: key.deviceId, revision, nonce: challenge.nonce })), key.privateKey).toString("base64url");
       const paired = await call("/pair", { method: "POST", body: JSON.stringify({ nonce: challenge.nonce, publicKey: key.publicKey, signature }) });
       expect(paired.status).toBe(200);
       return revision + 1;
@@ -136,7 +137,7 @@ function testPairing(origin: string, key = desktopKeys(), subject = OWNER, runti
       const { revision } = await read();
       return call(`/${key.deviceId}`, {
         method: "DELETE", body: JSON.stringify({ revision }),
-        headers: { "If-Match": desktopPairingRevisionTag({ machineId: MACHINE, deviceId: key.deviceId, revision }) },
+        headers: { "If-Match": desktopPairingRevisionTag({ machineId, deviceId: key.deviceId, revision }) },
       });
     },
     linkIdentity: vi.fn(async (_signal: AbortSignal, slot?: string) => {
@@ -709,6 +710,104 @@ describe("Desktop link service after pairing and account changes", () => {
 });
 
 describe("Desktop link service consent (D2)", () => {
+  it("bounds and expires the desktop's shared queue without sharing remembered consent", async () => {
+    const approvalQueue = createDesktopLinkApprovalQueue();
+    const held = Promise.withResolvers<boolean>();
+    const mainAsk = vi.fn(() => held.promise);
+    const ownedAsk = vi.fn(async () => false);
+    const main = createDesktopLinkConsent({
+      approvalQueue, ask: mainAsk, fullAccess: async () => false, dialogGapMs: 0,
+    });
+    const owned = createDesktopLinkConsent({
+      approvalQueue, ask: ownedAsk, fullAccess: async () => false, dialogGapMs: 0, timeoutMs: 250,
+    });
+    const displayed = main.screenshot();
+    try {
+      await until(() => mainAsk.mock.calls.length === 1);
+      const queued = Array.from({ length: 3 }, () => owned.screenshot());
+      await until(() => approvalQueue.pending === 4);
+      // Main has room on its own link, but the shared queue is already full.
+      expect(await main.screenshot()).toBe(false);
+      expect(await Promise.all(queued)).toEqual([false, false, false]);
+      expect(ownedAsk).not.toHaveBeenCalled();
+    } finally {
+      held.resolve(true);
+    }
+    expect(await displayed).toBe(true);
+    await until(() => approvalQueue.pending === 0);
+    main.started("t9@123");
+    expect(main.covers("t9@123")).toBe(true);
+    expect(await owned.terminal({
+      instance: "t9@123", action: "open", terminal: "t9", title: "Tests", program: "sh", cwd: "/Users/test",
+    })).toBe(false);
+    expect(ownedAsk).toHaveBeenCalledOnce();
+  });
+
+  it.each(["allow", "stop"])("serializes approval across linked computers when the first computer closes by %s", async (decision) => {
+    const slot = "owned-0a1b2c3d";
+    const ownedMachine = "6f1c2b8e-3a4d-4e5f-8a9b-0c1d2e3f4a5c";
+    const key = desktopKeys();
+    const primary = await computer();
+    const pairings = new Map([["primary", testPairing(primary.origin, key)]]);
+    const primaryApproval = Promise.withResolvers<boolean>();
+    const primaryShown = Promise.withResolvers<AbortSignal>();
+    const fullAccess = vi.fn<DesktopLinkServiceOptions["consent"]["fullAccess"]>(async () => false);
+    const shown: Array<{ computer: string; time: number }> = [];
+    const ask: DesktopLinkServiceOptions["consent"]["ask"] = async (computerName, _request, signal) => {
+      shown.push({ computer: computerName, time: Date.now() });
+      if (computerName === "Main computer") {
+        primaryShown.resolve(signal);
+        return primaryApproval.promise;
+      }
+      return true;
+    };
+    const core = createFakeHerdrCore();
+    const service = createDesktopLinkService({
+      pairing: { linkIdentity: (signal, runtimeSlot = "primary") => pairings.get(runtimeSlot)?.linkIdentity(signal, runtimeSlot) ?? Promise.resolve(null) },
+      credential: (runtimeSlot) => ownerJwt(OWNER, runtimeSlot),
+      consent: { ask, fullAccess },
+      openCore: async () => core.connect(),
+      preferences: { load: async () => ({ computers: {} }), save: async () => {} },
+      home: tmpdir(), deviceName: "desktop", app: { version: "0.9.0", os: "macOS" },
+      createSocket: (url, headers) => openFixtureSocket(url, headers, new URL(url).searchParams.has("runtime") ? ownedMachine : MACHINE),
+    });
+    cleanup.push(() => { service.dispose(); primaryApproval.resolve(false); });
+    await pairings.get("primary")!.pair();
+    await service.start();
+    await service.enable("primary", "Main computer");
+    await until(() => primary.registry.online(key.deviceId));
+    const owned = await computer(undefined, slot, ownedMachine);
+    const ownedPairing = testPairing(owned.origin, key, OWNER, slot, ownedMachine);
+    pairings.set(slot, ownedPairing);
+    await ownedPairing.pair();
+    await service.enable(slot, "Owned computer");
+    await until(() => owned.registry.online(key.deviceId));
+
+    const size = { cols: 80, rows: 24 };
+    const first = Promise.allSettled([primary.registry.adapter(key.deviceId)!.create(size, { argv: ["uname"] })]);
+    const firstSignal = await primaryShown.promise;
+    const second = Promise.allSettled([owned.registry.adapter(key.deviceId)!.create(size, { argv: ["id"] })]);
+    await until(() => fullAccess.mock.calls.some(([identity]) => identity.runtimeSlot === slot));
+    expect(shown.map(({ computer }) => computer)).toEqual(["Main computer"]);
+
+    if (decision === "stop") {
+      await service.disable("primary");
+      expect(firstSignal.aborted).toBe(true);
+      expect(owned.registry.online(key.deviceId)).toBe(true);
+      // Electron has received the abort, but the native dialog has not closed yet.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(shown.map(({ computer }) => computer)).toEqual(["Main computer"]);
+    }
+    const closedAt = Date.now();
+    primaryApproval.resolve(true);
+    expect(await first).toMatchObject([{ status: decision === "stop" ? "rejected" : "fulfilled" }]);
+    expect(await second).toMatchObject([{ status: "fulfilled" }]);
+    expect(shown.map(({ computer }) => computer)).toEqual(["Main computer", "Owned computer"]);
+    expect(shown[1]!.time - closedAt).toBeGreaterThanOrEqual(1_000);
+    expect(core.calls.filter(({ method }) => method === "terminal.run").map(({ params }) => params.argv))
+      .toEqual(decision === "stop" ? [["id"]] : [["uname"], ["id"]]);
+  });
+
   it("sets the paired start cutoff before the caller timer can expire", async () => {
     const core = fakeCore({ hello: { result: {
       version: "0.1.19", generation: 1, framed: true, features: ["framed", "attach"], matrix_start_deadline: true,
