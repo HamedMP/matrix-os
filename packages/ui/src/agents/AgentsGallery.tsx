@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import type { InboxTarget, ProjectCi, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
+import type { InboxTarget, ProjectCi, ProjectTestRun, ProjectTestsState, ReviewBatch } from "@matrix-os/contracts/agents-orchestration";
+import { ReviewBatchPanel } from "./ReviewBatchPanel.js";
 import type { AgentsClient } from "./agents-client.js";
 import { TestsCiTab } from "./TestsCiTab.js";
 import { StatusUsageSegment } from "../ai-usage/StatusUsageSegment.js";
@@ -111,6 +112,40 @@ export function UsageSegmentGallery() {
     <p>3077:27160 · click the segment.</p>
     <div data-usage-frame style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-end", height: 420, padding: 8, border: "1px solid var(--studio-border-default)", borderRadius: 10 }}>
       <StatusUsageSegment load={usageFixture} onOpenUsage={() => undefined} />
+    </div>
+  </section>;
+}
+
+/** Figma 3h.4's batch: three comments, one already addressed by fix-ci. Send batch delivers to the chosen agents. */
+function fixtureReviewClient(): AgentsClient {
+  const comment = (n: number, path: string, line: number, body: string, addressed: boolean) => ({
+    id: `00000000-0000-4000-8000-0000000000c${n}`, kind: path.endsWith(".md") ? "markdown" as const : "diff" as const, path, line, endLine: null, body,
+    addressedBy: addressed ? { nodeId: "fixture.fix-ci", name: "fix-ci · claude" } : null, addressedCommit: addressed ? "3e1f2a" : null, addressedAt: addressed ? new Date().toISOString() : null,
+  });
+  let batch: ReviewBatch = { id: "00000000-0000-4000-8000-0000000000b1", title: "PR #3761 review", state: "draft", revision: 1, recipients: [],
+    comments: [
+      comment(1, "packages/gateway/src/terminal/reconnect.ts", 41, "Use the AbortSignal for the listener too", true),
+      comment(2, "packages/gateway/src/terminal/reconnect.ts", 43, "Name the 2000ms constant", false),
+      comment(3, "docs/dev/releases.md", 12, "Mention the soak test in the checklist", false),
+    ], counts: { total: 3, addressed: 1 } };
+  return { reviewBatches: {
+    get: () => Promise.resolve(batch),
+    send: (_id: string, nodeIds: string[]) => {
+      batch = { ...batch, state: "sent", revision: batch.revision + 1, recipients: nodeIds.map((nodeId) => ({ nodeId, name: nodeId === "fixture.fix-ci" ? "fix-ci" : "ux-pass", state: "delivered" as const })) };
+      return Promise.resolve(batch);
+    },
+  } } as unknown as AgentsClient;
+}
+
+export function ReviewBatchGallery() {
+  const [client] = useState(fixtureReviewClient);
+  const [closed, setClosed] = useState(false);
+  return <section id="review-batch-gallery" className="st-gallery-board" aria-label="Review batch preview">
+    <h3>Review batch</h3>
+    <p>3095:50701 · pick agents and Send batch.{closed ? " Closed." : ""}</p>
+    <div data-review-frame style={{ width: 440, padding: 8 }}>
+      <ReviewBatchPanel client={client} batchId="00000000-0000-4000-8000-0000000000b1" onClose={() => setClosed(true)}
+        agents={[{ nodeId: "fixture.fix-ci", name: "fix-ci", harness: "claude" }, { nodeId: "fixture.ux-pass", name: "ux-pass", harness: "codex" }]} />
     </div>
   </section>;
 }
