@@ -5,6 +5,10 @@ import { BrowserLibraryPane, type BrowserLibrary, type BrowserLibraryTab } from 
 import { BrowserToolbar, iconButton } from "./BrowserToolbar";
 import { AnnotateAndExtensionsTools, AnnotationNotice, BrowserExtensionsPanel, type BrowserExtensionsSource } from "./BrowserExtensions";
 import { LocalAgentBanner, LocalAgentFrame, type LocalTabAgent } from "./LocalAgentTab";
+import type { BrowserRunsClient } from "@matrix-os/client";
+import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
+import { BrowserRunStepsAside } from "../browser-runs/BrowserTabRun";
+import { ControlBar, type ControlBarProps } from "../browser-runs/ControlBar";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -52,6 +56,8 @@ export interface BrowserAppProps {
   agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
   /** 20.3: the browser-use run driving a computer's tab (section 84): who drives it, from where, and its steps. */
   agentRunFor?: (computer: BrowserComputer) => BrowserAgentRun | null;
+  /** Section 84.4: the browser run driving a computer's window; its ControlBar and steps replace the fallback above. */
+  browserRunFor?: (computer: BrowserComputer) => { run: BrowserRun; client: BrowserRunsClient; onAction?: ControlBarProps["onAction"] } | null;
   /** 20.6 (Electron): a computer's route. A lost route shows its state in place of the page; `since` is when it dropped. */
   routeStatus?: (computer: BrowserComputer) => { state: "connected" | "reconnecting" | "lost"; since?: number } | undefined;
   onRetryRoute?: (computer: BrowserComputer) => void;
@@ -225,7 +231,7 @@ function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
 export type { BrowserExtension, BrowserExtensionsSource } from "./BrowserExtensions";
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, localAgentFor, onTakeOverLocal, onStopLocal, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, browserRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, localAgentFor, onTakeOverLocal, onStopLocal, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
@@ -260,7 +266,8 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
-  const agentRun = tab?.mode === "streamed" && computer && agentRunFor ? agentRunFor(computer) : null;
+  const browserRun = tab?.mode === "streamed" && computer && browserRunFor ? browserRunFor(computer) : null;
+  const agentRun = !browserRun && tab?.mode === "streamed" && computer && agentRunFor ? agentRunFor(computer) : null;
   const localAgent = tab?.mode === "this_mac" && tab.url && localAgentFor ? localAgentFor(tab) : null;
   // 20.6: what stands in for a routed page (lost route, then a sign-in wall); null shows the page.
   const route = tab?.mode === "routed" && computer && computer.status !== "offline" ? routeStatus?.(computer) : undefined;
@@ -385,7 +392,8 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
           onTakeOver={onTakeOverLocal ? () => onTakeOverLocal(tab) : undefined}
           onStop={onStopLocal ? () => onStopLocal(tab) : undefined} />
       ) : null}
-      {tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
+      {browserRun ? <ControlBar run={browserRun.run} wide onAction={browserRun.onAction} /> : null}
+      {!browserRun && tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
         <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} run={agentRun} />
       ) : null}
       <div className="relative min-h-0 flex-1">
@@ -475,6 +483,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
         })}
       </div>
       {agentRun ? <AgentActionsPanel actions={agentRun.actions} /> : null}
+      {browserRun ? <BrowserRunStepsAside client={browserRun.client} run={browserRun.run} /> : null}
       {extensions && extensionsOpen ? <BrowserExtensionsPanel source={extensions} /> : null}
       </div>
       {toolsFor && networkOpen && routedTools && tab ? (
