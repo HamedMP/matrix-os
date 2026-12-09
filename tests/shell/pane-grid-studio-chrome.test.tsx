@@ -45,12 +45,13 @@ describe("PaneGrid in Studio", () => {
 
   // Herdr presence: a pane running an agent shows its mark and status in the header.
   it("shows the running agent's mark and status in the pane header", () => {
-    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_1" ? { agent: "claude", status: "working" as const, activity: null } : null);
+    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_1" ? { agent: "claude", status: "working" as const, activity: null } : id === "tws_a:tt_2" ? { agent: "codex", status: "needs-you" as const, kind: "permission" as const, activity: "Apply patch to src/app.ts?" } : null);
     render(<StudioPaneChromeContext.Provider value={{ ...chrome, presenceOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     const first = screen.getByRole("group", { name: "warm-tide pane" });
     expect(within(first).getByRole("img", { name: "Claude" })).toBeInTheDocument();
     expect(within(first).getByRole("img", { name: "Working" })).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Terminal pane" })).queryByRole("img", { name: "Claude" })).toBeNull();
+    // herdr-parity 7501 blocked/permission: why it needs you leads the activity line (QA-verified on :3890).
+    expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("Needs approval · Apply patch to src/app.ts?");
   });
 
   // Herdr F2: only the focused pane starts renaming; Enter renames that pane's terminal.

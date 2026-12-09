@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
-import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, presenceActivity, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
@@ -115,7 +115,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: 
         title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
         onRename={canRename ? (name) => chrome.rename!(sessionId!, name) : undefined}
         renameRequest={renameRequest}
-        agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presence?.activity}
+        agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
       />
       <PaneControlsHostContext.Provider value={controlsHost}>
         <ContextMenu sections={menu} label="Pane">
