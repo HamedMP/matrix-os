@@ -191,6 +191,26 @@ button.st-status-item:hover { background: var(--studio-sidebar-hover); color: va
   font: var(--studio-text-small); box-shadow: var(--studio-shadow-float);
 }
 
+/* Info tip (Figma 88 Studio/Info tip 3386:236729): (i) trigger, raised detail bubble, "Details ▸" disclosure */
+.st-infotip-trigger {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help;
+}
+.st-infotip-trigger svg { width: 14px; height: 14px; }
+.st-infotip-trigger:hover, .st-infotip-trigger:focus-visible { color: var(--studio-text-primary); }
+.st-infotip-trigger:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-infotip .st-tooltip {
+  padding: 6px 10px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-raised); color: var(--studio-text-primary); font: 400 11px/15px var(--studio-font-sans);
+  box-shadow: var(--studio-shadow-float); white-space: normal; width: max-content; max-width: 260px;
+}
+.st-disclosure-trigger {
+  padding: 0; border: 0; background: none; color: var(--studio-text-muted); font: var(--studio-text-caption-medium); cursor: pointer;
+}
+.st-disclosure-trigger:hover { color: var(--studio-text-primary); }
+.st-disclosure-trigger:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: var(--studio-radius-sm); }
+.st-disclosure-body { margin-top: 6px; color: var(--studio-text-muted); font: var(--studio-text-small); }
+
 /* Dialog (Studio tone of the shared Dialog) */
 .st-dialog {
   background: var(--studio-surface-raised); color: var(--studio-text-primary); border: 1px solid var(--studio-border-default);
