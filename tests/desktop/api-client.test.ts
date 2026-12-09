@@ -18,8 +18,11 @@ describe("buildGatewayUrl", () => {
   // not ask the org for the refused release. Other routes never carry a response body on the error.
   it("keeps a Store refusal's JSON body for the Store to validate, and no other route's", async () => {
     const body = { error: "org_approval_required", block: { org: { id: "org_acme", name: "Acme" }, listingId: "abc:garden", versionId: "abc:garden@1.1.0" } };
-    const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(423, body)) });
-    await expect(api.post("/api/store/installed/garden/update", {})).rejects.toMatchObject({ httpStatus: 423, detail: "org_approval_required", payload: body });
+    // Codex r8 P3: only the fields the Store reads are kept, never the rest of a body.
+    const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(423, { ...body, debug: "internal detail" })) });
+    const kept = await api.post("/api/store/installed/garden/update", {}).catch((failure: unknown) => failure as { payload?: unknown; httpStatus?: number });
+    expect(kept.httpStatus).toBe(423);
+    expect(kept.payload).toEqual(body);
     const other = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", fetchFn: vi.fn(async () => jsonResponse(423, body)) });
     const error = await other.post("/api/other", {}).catch((failure: unknown) => failure as { payload?: unknown });
     expect(error.payload).toBeUndefined();

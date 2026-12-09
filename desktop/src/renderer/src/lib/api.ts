@@ -146,8 +146,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       let payload: Readonly<Record<string, unknown>> | undefined;
       try {
         const body = (await response.clone().json()) as { error?: unknown; code?: unknown };
-        // A Store refusal keeps its body for the Store client, which validates what it uses.
-        if (/^\/api\/store\//.test(path) && response.status >= 400 && response.status < 500 && typeof body === "object" && body !== null && !Array.isArray(body)) payload = body as Record<string, unknown>;
+        // A Store refusal keeps only what the Store client reads (its code and the org block), which it validates.
+        if (/^\/api\/store\//.test(path) && response.status >= 400 && response.status < 500 && typeof body === "object" && body !== null && !Array.isArray(body)) {
+          const fields = body as { error?: unknown; block?: unknown };
+          payload = { ...(fields.error !== undefined ? { error: fields.error } : {}), ...(fields.block !== undefined ? { block: fields.block } : {}) };
+        }
         const botPath = /^\/api\/chat-agents(?:[/?]|$)/.test(path);
         const err = body.error ?? (botPath ? body : undefined);
         // Some routes pair a human `error` string with a top-level safe `code` slug.

@@ -28,8 +28,8 @@ export class AppError extends Error {
   readonly detail?: string;
   readonly httpStatus?: number;
   readonly reason?: "prompt_too_large" | "unsupported_skill";
-  // The parsed JSON body of a Matrix Store refusal (4xx on /api/store/*), renderer-side only, for the
-  // Store client to validate (e.g. the org approval block). Never displayed or sent across IPC as is.
+  // From a Matrix Store refusal (4xx on /api/store/*): only its `error` and `block` fields, renderer-side
+  // only, for the Store client to validate (the org approval block). Never displayed or sent across IPC.
   readonly payload?: Readonly<Record<string, unknown>>;
 
   constructor(category: AppErrorCategory, options?: { cause?: unknown; detail?: string; httpStatus?: number; reason?: "prompt_too_large" | "unsupported_skill"; payload?: Readonly<Record<string, unknown>> }) {
