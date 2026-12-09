@@ -160,6 +160,8 @@ function limitedNames(plan: StoreInstallPlan, job: StoreInstallJob): string[] {
 const FAILURE_DETAIL: Partial<Record<NonNullable<StoreInstallJob["errorCode"]>, string>> = {
   changed: ". A new version came out while it was installing; try again to review it.",
   conflict: ". Another app on this computer already uses this name, or still has data saved under it.",
+  // Nothing was installed; an immediate retry would be paused again, so only Done is offered.
+  paused: ". The Matrix Store is paused right now. Try again later.",
 };
 
 /** Figma 79.7/79.8: a short heading, then the computer (and version) on its own line. */
@@ -203,6 +205,7 @@ function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpe
       {stalled && !done && !failed ? <p className="mxst-banner" role="alert">Can't check on this install right now. It may still be running.</p> : null}
       <div className="mxst-dialog__actions">
         {done ? <><Button variant="ghost" size="sm" onClick={onHide}>Done</Button><Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button></>
+          : failed && job.errorCode === "paused" ? <Button variant="ghost" size="sm" onClick={onHide}>Done</Button>
           : failed ? <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>
           : stalled ? <><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button><Button variant="primary" size="sm" onClick={onCheckAgain}>Check again</Button></>
           : <><span className="mxst-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}

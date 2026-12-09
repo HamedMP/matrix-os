@@ -188,3 +188,18 @@ describe("install status polling: the page, after Hide", () => {
     expect(h.port.installed).not.toHaveBeenCalled();
   });
 });
+
+// Codex r6 P1-7 remainder. Fault: an install the platform paused read as a failed download with a
+// Try again that could only fail again.
+describe("an install the Matrix Store paused", () => {
+  it("says the Store is paused and offers Done, not Try again", async () => {
+    vi.useFakeTimers();
+    const paused: StoreInstallJob = { ...running, state: "failed", errorCode: "paused", failedStep: 0, revision: 2 };
+    const h = harness(async () => paused);
+    const { dialog } = await startInstall(h);
+    await advance(5_000);
+    expect(within(dialog).getByRole("heading", { name: "Notes didn't install · Nothing was changed on Maya's Matrix. The Matrix Store is paused right now. Try again later." })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeTruthy();
+  });
+});
