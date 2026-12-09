@@ -22,10 +22,19 @@ afterEach(async () => {
 });
 it("serves ordinary enrollment without managed networking installed", async () => {
   ({ db } = await createTestPlatformDb());
+  const revisions = sql<{ scope: string; generation: number; fingerprint: string }>`
+    SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope`;
+  const predecessor = (await revisions.execute(db.executor)).rows;
   const runtime = await createComputeNetworkRuntime({ db, env: { MATRIX_COMPUTE_ENROLLMENT_ORIGIN: "https://matrix.example" },
     canIssue: async () => true, backgroundWorkersEnabled: false });
   expect(runtime).not.toBeNull();
   try {
+    const installed = (await revisions.execute(db.executor)).rows;
+    expect(installed.filter(row => !row.scope.startsWith("compute-node-"))).toEqual(predecessor);
+    expect(installed.filter(row => row.scope.startsWith("compute-node-"))).toEqual([
+      { scope: "compute-node-network", generation: 2, fingerprint: "compute-node-network-heartbeat-v2" },
+      { scope: "compute-node-wizard", generation: 1, fingerprint: "compute-node-wizard-pair-codes-v1" },
+    ]);
     const request = {
       publicKey: generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x,
       footprint: "lightweight", transport: "ssh",
