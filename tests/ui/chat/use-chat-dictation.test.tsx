@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChatDictationEditorSlot,
   ChatDictationMicButton,
-  createTextareaDictationPort,
   insertDictatedText,
   useChatDictation,
+  useTextareaDictationPort,
   type ChatDictationSource,
-} from "../../../packages/ui/src/chat/ChatDictationComposer";
+} from "../../../packages/ui/src/chat/dictation";
 import { createChatDictationFixture } from "../../../packages/ui/src/speech/chat-dictation";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -20,7 +20,7 @@ function Host({ source, onSubmit = vi.fn(), initial = "Before old after", enable
 }) {
   const [draft, setDraft] = useState(initial);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [port] = useState(() => createTextareaDictationPort({ textarea: () => textarea.current, write: (text) => setDraft(text) }));
+  const port = useTextareaDictationPort(textarea, (text) => setDraft(text));
   const dictation = useChatDictation({ enabled, source, draft: port });
   return <form onSubmit={(event) => { event.preventDefault(); onSubmit(draft); }}>
     <ChatDictationEditorSlot dictation={dictation}>

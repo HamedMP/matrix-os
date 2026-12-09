@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type RefObject } from "react";
-import { createChatDictationFixture, createTextareaDictationPort, STUDIO_V2_VOICE_FLAG, useChatDictation, type ChatDictationController } from "@matrix-os/ui/chat/dictation";
+import { createChatDictationFixture, STUDIO_V2_VOICE_FLAG, useChatDictation, useTextareaDictationPort, type ChatDictationController } from "@matrix-os/ui/chat/dictation";
 import { shellFlagLookup } from "../studio/use-shell-studio-flags";
 import { useWebStudioV2Chat } from "./use-web-studio-v2-chat";
 
@@ -17,10 +17,6 @@ export function useWebChatDictation({ studio, disabled, textareaRef, write }: {
 }): ChatDictationController | null {
   const studioChat = useWebStudioV2Chat() === true;
   const [source] = useState(() => createChatDictationFixture());
-  return useChatDictation({
-    enabled: studio && studioChat && shellFlagLookup(STUDIO_V2_VOICE_FLAG),
-    disabled,
-    source,
-    draft: createTextareaDictationPort({ textarea: () => textareaRef.current, write }),
-  });
+  const draft = useTextareaDictationPort(textareaRef, write);
+  return useChatDictation({ enabled: studio && studioChat && shellFlagLookup(STUDIO_V2_VOICE_FLAG), disabled, source, draft });
 }

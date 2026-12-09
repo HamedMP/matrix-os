@@ -7,9 +7,6 @@ import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { ChatDictationPill } from "../speech/chat-dictation.js";
 import type { ChatDictationController } from "./use-chat-dictation.js";
 
-export { createChatDictationFixture } from "../speech/chat-dictation.js";
-export * from "./use-chat-dictation.js";
-
 /**
  * The composer's editor area with 18.2's dictation: while listening the pill takes the editor's place (the editor
  * stays mounted, so the draft and its selection survive); a failed microphone shows above the editor. Without a

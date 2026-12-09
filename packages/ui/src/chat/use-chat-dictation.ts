@@ -68,24 +68,21 @@ export function isChatDictationShortcut(event: Pick<KeyboardEvent, "metaKey" | "
   return (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey && !event.shiftKey && event.code === "KeyE";
 }
 
-/** A plain textarea as the dictation draft; `write` sets the host's text and caret. */
-export function createTextareaDictationPort({ textarea, write }: {
-  textarea: () => HTMLTextAreaElement | null;
-  write: (text: string, caret: number) => void;
-}): ChatDictationDraftPort<ChatDraftSelection> {
+/** A plain textarea as the dictation draft; `write` sets the host's text and caret. Read only from handlers. */
+export function useTextareaDictationPort(textareaRef: RefObject<HTMLTextAreaElement | null>, write: (text: string, caret: number) => void): ChatDictationDraftPort<ChatDraftSelection> {
   return {
     capture() {
-      const element = textarea();
+      const element = textareaRef.current;
       const end = element?.value.length ?? 0;
       return { start: element?.selectionStart ?? end, end: element?.selectionEnd ?? end };
     },
     insert(saved, transcript) {
-      const next = insertDictatedText(textarea()?.value ?? "", saved, transcript);
+      const next = insertDictatedText(textareaRef.current?.value ?? "", saved, transcript);
       write(next.text, next.selection.start);
       return next.selection;
     },
     restore(saved) {
-      const element = textarea();
+      const element = textareaRef.current;
       element?.focus({ preventScroll: true });
       element?.setSelectionRange(saved.start, saved.end);
     },
