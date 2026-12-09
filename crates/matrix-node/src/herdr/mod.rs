@@ -408,7 +408,7 @@ impl<'a> Upkeep<'a> {
         // Terminals must outlive a stop of the node. A unit or plist written
         // before matrix-node carried a terminal engine does not allow that,
         // so under one the core is not started at all.
-        if !service_keeps_children(&record) {
+        if !service_keeps_children(&record) || !systemd_really_keeps_children(&record) {
             return Ok(CoreState::ServiceOutdated);
         }
         let mut core = record.herdr_core.clone();
@@ -466,6 +466,18 @@ pub fn service_keeps_children(record: &crate::install::InstallRecord) -> bool {
         std::fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file() && meta.len() <= 64 * 1024)
             && std::fs::read_to_string(file).is_ok_and(|text| text.contains(marker))
     })
+}
+
+/// A drop-in can override what the unit file says. Under systemd, the
+/// manager is asked what it will really do when the service stops.
+fn systemd_really_keeps_children(record: &crate::install::InstallRecord) -> bool {
+    if record.manager != crate::service::Manager::Systemd {
+        return true;
+    }
+    let mut show = std::process::Command::new("systemctl");
+    show.args(["--user", "show", crate::service::SYSTEMD_UNIT, "--property=KillMode", "--value"]);
+    crate::exec::run_with_timeout(&mut show, Duration::from_secs(5))
+        .is_ok_and(|output| output.success && output.stdout.trim() == "process")
 }
 
 /// `matrix-node herdr-core [--json]`: what is installed and running.
