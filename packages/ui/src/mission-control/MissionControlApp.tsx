@@ -91,7 +91,9 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
 
   // P1: the tab in view refreshes until the agents stream carries mission events to the client.
   const live = { board: [board, fleet, capacity], running: [moves, queue, fleet] }[tab];
-  useLiveRefresh(() => { for (const resource of live) resource.reload(); }, { enabled: agent === null, failing: live.some((resource) => resource.status === "error") });
+  useLiveRefresh(() => { for (const resource of live) resource.reload(); }, {
+    enabled: agent === null, failing: live.some((resource) => resource.status === "error"), busy: live.some((resource) => resource.status === "loading"),
+  });
 
   const moveDialog = (
     <MoveDialog key={moving?.join(",") ?? "closed"} client={client} nodeIds={moving} onClose={() => setMoving(null)}

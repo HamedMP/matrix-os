@@ -126,7 +126,7 @@ export interface FleetDrawerProps {
 /** Fleet drawer (Figma 85.5): usage per account in 5-hour and weekly windows, credit, per-agent share and limits. */
 export function FleetDrawer({ client, onClose, onMove, now = new Date() }: FleetDrawerProps) {
   const fleet = useSectionResource((signal) => client.fleet.get({ signal }), "fleet");
-  useLiveRefresh(fleet.reload, { intervalMs: 10_000, failing: fleet.status === "error" });
+  useLiveRefresh(fleet.reload, { intervalMs: 10_000, failing: fleet.status === "error", busy: fleet.status === "loading" });
   return (
     <div className="mc-drawer" data-testid="fleet-drawer">
       <div className="mc-drawer-head">

@@ -178,7 +178,7 @@ export interface GoalDrawerProps {
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
 export function GoalDrawer({ client, goalId, onClose, onOpenAgent, onMove, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
-  useLiveRefresh(detail.reload, { intervalMs: 10_000, failing: detail.status === "error" });
+  useLiveRefresh(detail.reload, { intervalMs: 10_000, failing: detail.status === "error", busy: detail.status === "loading" });
   const goal = detail.data?.goal;
   return (
     <div className="mc-drawer" data-testid="goal-drawer">
