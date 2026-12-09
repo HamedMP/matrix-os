@@ -48,6 +48,44 @@ it("offers New agent when a later computer has a launch client", () => {
   };
   render(<AgentsPage store={store} device="electron" onOpen={vi.fn()} onBack={vi.fn()} />);
   expect(screen.getByRole("button", { name: "New agent" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "More agent views" })).toBeNull();
+});
+
+it.each(["web", "electron"])("keeps ordinary Activity grouped and lets %s compare and close read-only details during a partial outage", (device) => {
+  const at = "2026-12-08T10:00:00.000Z";
+  const entries = ["question", "done", "done"].map((kind, index) => ActivityInboxItemSchema.parse({
+    id: `00000000-0000-4000-8000-00000000000${index + 1}`, source: index === 2 ? "rabbit" : "terminal", sourceRef: `task-${index}`,
+    kind, state: "open", revision: 1, title: ["Review changes", "Completed run", "Rabbit update"][index],
+    preview: "Last report", computerId: "main", target: { kind: "terminal", workspaceId: "ws", tabId: `tab-${index}` },
+    harness: null, readAt: null, readDevice: null, snoozedUntil: null,
+    actions: [], suggestedReplies: [], seq: index + 1, createdAt: at, updatedAt: at,
+  }));
+  const computers = [{ ...emptyComputerInbox("main", "Main computer"), status: "ready" as const, connection: "live" as const,
+    items: Object.fromEntries(entries.map(item => [item.id, item])) },
+    { ...emptyComputerInbox("remote", "Remote computer"), status: "error" as const, connection: "offline" as const }];
+  const store: AgentsInboxStore = { getSnapshot: () => computers, subscribe: () => () => undefined, start: vi.fn(), stop: vi.fn(),
+    retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn() };
+  const open = vi.fn();
+  render(<AgentsPage store={store} device={device} onOpen={open} onBack={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
+  expect(screen.queryByRole("group", { name: "Activity filters" })).toBeNull();
+  const list = within(screen.getByRole("region", { name: "Activity items" }));
+  for (const name of ["Needs you · 1", "Finished", "Rabbits"]) expect(list.getByRole("heading", { name })).toBeVisible();
+  const detail = (name: string) => within(screen.getByRole("article", { name }));
+  for (const direction of ["right", "down"]) {
+    fireEvent.click(detail("Review changes").getByRole("button", { name: `Split ${direction}` }));
+    fireEvent.click(list.getByRole("button", { name: /Rabbit update/ }));
+    expect(detail("Review changes").getByText("Last report")).toBeVisible();
+    expect(screen.getByRole("article", { name: "Rabbit update" }).parentElement).toHaveAttribute("data-split", direction);
+    fireEvent.click(detail("Rabbit update").getByRole("button", { name: "Close preview" }));
+    expect(screen.queryByRole("article", { name: "Rabbit update" })).toBeNull();
+  }
+  fireEvent.click(detail("Review changes").getByRole("button", { name: "Close preview" }));
+  expect(screen.queryByRole("article")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: /Completed run/ }));
+  expect(screen.getByRole("article", { name: "Completed run" })).toBeVisible();
+  expect(store.act).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("keeps the connected Rabbits view selected as its inventory count changes", () => {

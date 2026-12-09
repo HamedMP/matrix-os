@@ -2,7 +2,7 @@ import {
   STUDIO_RAIL_ICONS, railItems, useAgentsSourceGeneration, registerRailItem, registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type StudioHost,
 } from "@matrix-os/ui/studio";
-import { TestsCiIcon, useAgentsNeedsYou } from "@matrix-os/ui/agents";
+import { TestsCiIcon, registerRunningCommands, useAgentsNeedsYou } from "@matrix-os/ui/agents";
 import TestsCiPanel from "./TestsCiPanel";
 import AgentsTab from "./AgentsTab";
 import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
@@ -13,6 +13,7 @@ const THIS_COMPUTER = "computer:primary";
 /** WS-4 Studio entries for Electron Desktop: Agents rail item with the needs-you dot, `__agents__` tab, ⌘K. Idempotent (HMR). */
 export function registerAgentsStudio(host: StudioHost): void {
   const openAgents = () => host.openTab({ kind: "builtin", computerId: THIS_COMPUTER, path: "__agents__" }, { title: "Agents", focus: true });
+  registerRunningCommands(desktopAgentsInbox.store, openAgents);
   if (!railItems.get("agents")) {
     registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => { useAgentsSourceGeneration(desktopAgentsSource); return useAgentsNeedsYou(desktopAgentsInbox); } });
   }

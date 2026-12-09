@@ -223,6 +223,6 @@ export function applyNodeList(state: ComputerInboxState, nodes: readonly AgentNo
 export function runningInventory(computers: readonly ComputerInboxState[]) {
   const unavailable = computers.filter((computer) => computer.nodesStatus === "error" || computer.connection === "offline" || computer.connection === "reconnecting");
   const complete = computers.length > 0 && unavailable.length === 0 && computers.every((computer) => computer.nodesStatus === "ready");
-  const count = complete ? computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0) : null;
-  return { count, unavailable };
+  const shown = computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0);
+  return { count: complete ? shown : null, shown, unavailable };
 }
