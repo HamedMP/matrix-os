@@ -19,6 +19,7 @@ import { ActivityView } from "./ActivityView.js";
 import { RacesTab } from "./RacesTab.js";
 import { RaceLauncher } from "./RaceLauncher.js";
 import { StudioPageHeader } from "../studio/shell/StudioPage.js";
+import { Pill } from "../studio/primitives/Pill.js";
 import { ContextMenu, Menu, type MenuSection } from "../studio/shell/Menu.js";
 import "./agents-page.css";
 
@@ -141,7 +142,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
       })}
     </nav>
     {statusFilter && <div className="flex items-center gap-2 px-7 text-xs">
-      {statusFilter === "working" ? "Working" : "Needs you"}
+      <Pill tone={statusFilter}>{statusFilter === "working" ? "Working" : "Needs you"}</Pill>
       <Button tone="studio" size="sm" variant="ghost" onClick={() => setStatusFilter(null)}>Clear filter</Button>
     </div>}
     {tab === "board" ? <div className="agents-board-body min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
