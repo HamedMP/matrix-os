@@ -131,6 +131,6 @@ body { background: var(--app-bg); color: var(--app-fg); }
 .sheets-form { display: flex; flex-direction: column; gap: 12px; }
 
 .sheets-panel-fallback, .sheets-panel-loading { display: flex; align-items: center; justify-content: center; height: 100%; padding: 16px; }
-/* "Ask about B3" beside the name box (spec 2788 ASK-1). */
+/* "Ask about B3" at the active cell (spec 2788 ASK-1, Figma O.2); this corner only while the cell is out of view. */
 .sheets-grid-host { position: relative; }
 .sheets-ask-chip { top: 4px; right: 8px; }

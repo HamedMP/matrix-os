@@ -33,6 +33,7 @@ function ProposalActions({ result, run }: { result: ProposalResult; run: RunActi
 }
 
 function Answer({ result, run }: { result: AnswerResult; run: RunAction }) {
+  const { cell } = result;
   const seen = new Map<string, number>();
   const paragraphs = result.text
     .split(/\n+/)
@@ -47,6 +48,11 @@ function Answer({ result, run }: { result: AnswerResult; run: RunAction }) {
       {paragraphs.map((paragraph) => (
         <p key={paragraph.key}>{paragraph.text}</p>
       ))}
+      {cell && (
+        <button type="button" className="oui-button oui-button--ghost" onClick={() => run((assistant) => assistant.showCell(cell))}>
+          Go to {result.subject}
+        </button>
+      )}
       <button type="button" className="oui-button oui-button--ghost" onClick={() => run((assistant) => assistant.clearHighlights())}>
         Clear highlights
       </button>

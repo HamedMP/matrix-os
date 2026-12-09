@@ -35,6 +35,8 @@ export interface ExplainOutcome {
   subject: string;
   /** Cells to highlight on the grid as sources. */
   highlights: SheetCellRef[];
+  /** The cell the question was about, so the answer can jump back to it. */
+  cell?: SheetCellRef;
 }
 
 export function isoNow(ctx: AgentContext): string {
