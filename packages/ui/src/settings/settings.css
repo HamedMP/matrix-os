@@ -242,3 +242,5 @@
 .mx-account-quotas { container-type: inline-size; }
 
 .mx-account-quotas__actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.mx-account-quotas__empty { margin: 0; padding: 14px; border-top: 1px solid var(--studio-border-default); font-size: 13px; color: var(--studio-text-muted); }
+.matrix-ap-accounts-back { gap: 6px; margin-inline-start: -8px; margin-bottom: 4px; color: var(--studio-text-muted); }

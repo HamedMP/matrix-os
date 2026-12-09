@@ -39,8 +39,10 @@ function sourceLabel(member: Member, observation?: AccountObservation) {
   }
 }
 
-export function AccountQuotaList({ members, observations, candidates, onAdd, onMove, onRemove }: {
+export function AccountQuotaList({ members, observations, candidates, onAdd, onMove, onRemove, emptyLabel }: {
   members: Member[];
+  /** Shown as the card's only row while the pool is empty. */
+  emptyLabel?: string;
   observations?: Readonly<Record<string, AccountObservation>>;
   candidates: PoolCandidate[];
   onAdd(candidate: PoolCandidate): void;
@@ -57,6 +59,7 @@ export function AccountQuotaList({ members, observations, candidates, onAdd, onM
         id: candidate.accountRef, label: candidate.label, onSelect: () => onAdd(candidate),
       })) }]} />
     </header>
+    {members.length === 0 && emptyLabel ? <p className="mx-account-quotas__empty">{emptyLabel}</p> : null}
     {members.map((member, index) => {
       const reading = observations?.[member.accountRef];
       const rank = fallbacks.findIndex(other => other.id === member.id) + 1;

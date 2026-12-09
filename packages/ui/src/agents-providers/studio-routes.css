@@ -5,6 +5,7 @@
   gap: 12px;
   margin-bottom: 10px;
 }
+.matrix-ap-routes-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .matrix-ap-routes h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
 .matrix-ap-routes header p { margin: 2px 0 0; color: var(--matrix-ap-muted); font-size: 12px; }
 .matrix-ap-routes-scroll {

@@ -19,5 +19,5 @@ export function AccountPoolSection() {
         signal: init.signal ?? AbortSignal.timeout(10_000) });
     });
   }, [computer, base, isCurrent]);
-  return <div className="px-4 pb-6"><AccountPoolCard key={JSON.stringify([base, chat?.authorityKey])} client={client} /></div>;
+  return <div className="pb-6"><AccountPoolCard key={JSON.stringify([base, chat?.authorityKey])} client={client} /></div>;
 }

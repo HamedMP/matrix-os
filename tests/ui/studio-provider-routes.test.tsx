@@ -306,3 +306,16 @@ it("opens the account pool from the Studio route table and returns to Defaults",
   expect(document.activeElement).toBe(add);
   expect(screen.getByRole("table", { name: "Harnesses and model routes" })).toBeTruthy();
 });
+
+// Hamed (2026-12-09): accounts are first-class, so the pool has its own visible entry beside Add account
+// instead of only a menu item. Fault: the pool was reachable only through Add account › Manage accounts.
+it("opens Accounts from its own header button and returns focus to it", async () => {
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioAccounts={<h2>Account pool</h2>} studioDefaults={<h2>Defaults</h2>} />);
+  const accounts = screen.getByRole("button", { name: "Accounts" });
+  fireEvent.click(accounts);
+  expect(await screen.findByRole("heading", { name: "Account pool" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  await waitFor(() => expect(document.activeElement).toBe(accounts));
+});

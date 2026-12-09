@@ -9,6 +9,7 @@ import { ProviderWorkflowClientError } from "./provider-workflow-client.js";
 import { hasConfiguredConnection, hasStaleHermesConnection, resolveHarnessConnection, isNativeAccountSource } from "./harness-connection.js";
 import { updateWorkflowRowStatus } from "./workflow-row-status.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, Users } from "lucide-react";
 import { type ProviderSettingsSnapshot, type SpeechCapabilitiesResponse } from "@matrix-os/contracts";
 import { RetainedHarnessAction } from "./RetainedHarnessAction.js";
 import { AccountsPanel } from "./AccountsPanel.js";
@@ -72,6 +73,9 @@ export function AgentsProvidersView({
   const root = useRef<HTMLDivElement>(null);
   const [accountPage, setAccountPage] = useState<{ target?: HTMLElement } | null>(null);
   const accountTrigger = useRef<HTMLButtonElement>(null);
+  const accountsButton = useRef<HTMLButtonElement>(null);
+  // The control that opened the account pool gets focus back when it closes.
+  const accountReturn = useRef<"accounts" | "add">("add");
   const accountsBack = useRef<HTMLButtonElement>(null);
   const restoreAccountFocus = useRef(false);
   const closeAccounts = () => {
@@ -80,7 +84,7 @@ export function AgentsProvidersView({
   };
   useEffect(() => {
     if (!accountPage) {
-      if (restoreAccountFocus.current) accountTrigger.current?.focus();
+      if (restoreAccountFocus.current) (accountReturn.current === "accounts" ? accountsButton : accountTrigger).current?.focus();
       restoreAccountFocus.current = false;
       return;
     }
@@ -283,12 +287,16 @@ export function AgentsProvidersView({
         <div hidden={accountPage !== null} style={accountPage ? undefined : { display: "contents" }}>
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
-          studioActions={studioRoutes && !readOnly ? <StudioAddAccount
+          studioActions={studioRoutes && !readOnly ? <div className="matrix-ap-routes-actions">
+            {studioAccounts ? <Button ref={accountsButton} tone="studio" size="sm" variant="ghost" disabled={workflowPermission === "forbidden"}
+              onClick={() => { accountReturn.current = "accounts"; setAccountPage({}); }}><Users size={12} aria-hidden />Accounts</Button> : null}
+            <StudioAddAccount
             capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
             client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
             personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
             legacyLogin={supports("start_login")} open={openHarness}
-            triggerRef={accountTrigger} onAccounts={studioAccounts ? target => setAccountPage({ target }) : undefined} /> : null}
+            triggerRef={accountTrigger} onAccounts={studioAccounts ? target => { accountReturn.current = "add"; setAccountPage({ target }); } : undefined} />
+          </div> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
           catalog={(snapshot.harnessCatalog ?? []).filter((entry) => !snapshot.harnesses.some((item) => item.harness === entry.harness) && !inventoryHarnesses.some((item) => item.harness === entry.harness))}
@@ -511,7 +519,7 @@ export function AgentsProvidersView({
           }
         }} hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
           {accountPage && <>
-            <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" aria-label="Back to agents and providers" onClick={closeAccounts}>Back</Button>
+            <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers" onClick={closeAccounts}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
             <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
           </>}
           {gatewayPanel}
