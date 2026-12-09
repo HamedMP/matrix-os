@@ -106,7 +106,7 @@ export function createCreationConversation(options: {
           && activity.baseDraftRevision === admittedRevision && run?.status === "completed") {
           question = activity;
         }
-        if (activity.type !== "bot.draft.proposed") continue;
+        if (activity.type !== "bot.draft.proposed" || run?.status !== "completed") continue;
         const parsed = BotDraftProposalSchema.safeParse({
           proposalId: activity.proposalId, sessionId: activity.sessionId,
           baseDraftRevision: activity.baseDraftRevision, patch: activity.patch

@@ -87,17 +87,47 @@ it("does not continue to paid turn admission after the creation session expires 
   expire(); resolve(detail.record);
   expect(await sending).toBe(false); expect(client.admitTurn).not.toHaveBeenCalled();
 });
-it("applies only a genuine proposal for this admitted run/session once; prose is not configuration", async () => {
+it("applies the admitted Run's proposal once after completion", async () => {
   const { conversation, detail, onProposal } = fixture();
   await conversation.send("Configure", snapshot, selection);
-  detail.activities.push({
+  const proposal = {
     id: "activity_creation", chatId: "chat_creation", runId: "run_creation", occurredAt: now,
-    type: "bot.draft.proposed", proposalId: "proposal_creation", sessionId: snapshot.sessionId, baseDraftRevision: 3, patch: { name: "Proposed" }
-  });
+    type: "bot.draft.proposed" as const, proposalId: "proposal_creation", sessionId: snapshot.sessionId,
+    baseDraftRevision: 3, patch: { name: "Proposed" }
+  };
+  const run = { id: "run_creation", status: "running" } as typeof detail.runs[number];
+  detail.runs.push(run, { ...run, id: "run_other", status: "completed" });
+  detail.activities.push(proposal, { ...proposal, runId: "run_other", id: "activity_other", proposalId: "proposal_other" });
+  await conversation.refresh();
+  expect(onProposal).not.toHaveBeenCalled();
+
+  run.status = "completed";
   await conversation.refresh(); await conversation.refresh();
+  expect(onProposal).toHaveBeenCalledWith(expect.objectContaining({ proposalId: proposal.proposalId, patch: proposal.patch }));
   expect(onProposal).toHaveBeenCalledTimes(1);
-  detail.activities.push({ ...detail.activities[0]!, id: "activity_other", runId: "run_other", proposalId: "proposal_other" } as typeof detail.activities[number]);
-  await conversation.refresh(); expect(onProposal).toHaveBeenCalledTimes(1);
+});
+
+it.each(["failed", "aborted"] as const)("ignores a %s Run's proposal and accepts a later successful reply", async status => {
+  const { conversation, client, detail, onProposal } = fixture();
+  await conversation.send("Configure", snapshot, selection);
+  const firstRun = { id: "run_creation", status } as typeof detail.runs[number];
+  const firstProposal = {
+    id: "activity_creation", chatId: detail.record.chat.id, runId: firstRun.id, occurredAt: now,
+    type: "bot.draft.proposed" as const, proposalId: "proposal_creation", sessionId: snapshot.sessionId,
+    baseDraftRevision: 3, patch: { name: "Unfinished" }
+  };
+  detail.runs.push(firstRun);
+  detail.activities.push(firstProposal);
+  await conversation.refresh();
+  expect(onProposal).not.toHaveBeenCalled();
+
+  const nextRun = { ...firstRun, id: "run_retry", status: "completed" as const };
+  client.admitTurn.mockResolvedValueOnce({ record: detail.record, run: nextRun } as CanonicalChatTurnAdmissionResponse);
+  expect(await conversation.send("Configure", snapshot, selection)).toBe(true);
+  detail.runs.push(nextRun);
+  detail.activities.push({ ...firstProposal, id: "activity_retry", runId: nextRun.id, proposalId: "proposal_retry", patch: { name: "Ready" } });
+  await conversation.refresh();
+  expect(onProposal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ proposalId: "proposal_retry", patch: { name: "Ready" } }));
 });
 it("discards a late readback after owner expiry without applying a proposal", async () => {
   const { conversation, client, detail, onProposal, expire } = fixture();
