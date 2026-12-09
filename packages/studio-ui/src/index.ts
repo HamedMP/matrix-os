@@ -29,6 +29,7 @@ export { AntigravityLogo } from "./components/antigravity-logo";
 export { SectionHeader, LetterTile, ProjectRow, SessionRow, SidebarItem, SettingsNavItem, PaletteRow, ROW_STATE } from "./components/rows";
 export { RailButton, Tab, TabComputerChip, StatusBarItem, PaneHeader, type TabBadge, type StatusTone } from "./components/chrome";
 export { SettingsCard, SettingsRow, TemplateCard, TerminalCard, StatTile } from "./components/cards";
+export { QuotaBar, quotaTone, ChoiceTile, Swatch, RadioRow, type QuotaTone } from "./components/settings";
 export { MessageUser, MessageAssistant, WorkLog, ToolCallRow, DiffCard, Approval, ModelTrigger, Composer, ComposerContext, type ComposerState, type DiffLine, type ToolCallState } from "./components/chat";
 export { ModelMenu, type ModelGroup, type ModelRoute } from "./components/model-menu";
 export { IntegrationChip, Step, EvidenceChip, PermissionRow, AppRow, type IntegrationState, type StepState } from "./components/store";

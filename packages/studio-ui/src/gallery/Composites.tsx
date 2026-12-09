@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Button, IconButton } from "../components/button";
 import { Pill } from "../components/badges";
 import { SettingsCard, SettingsRow, StatTile, TemplateCard, TerminalCard } from "../components/cards";
+import { ChoiceTile, QuotaBar, RadioRow, Swatch } from "../components/settings";
 import { Approval, Composer, ComposerContext, DiffCard, MessageAssistant, MessageUser, ModelTrigger, ToolCallRow, WorkLog } from "../components/chat";
 import { PaneHeader, RailButton, StatusBarItem, Tab, TabComputerChip } from "../components/chrome";
 import { Select, Switch } from "../components/form";
@@ -221,6 +222,38 @@ export function Composites({ notify }: { notify(message: string): void }) {
           <AppRow icon={<span className="flex size-10 items-center justify-center rounded-lg bg-tint-info text-tint-text-info"><Cpu size={18} aria-hidden /></span>} name="Build server" pitch="Runs agents while your laptop sleeps" meta="Computers · 2 online" action={<Button size="sm" variant="outline">Open</Button>} />
         </div>
       </Board>
+      <SettingsParts notify={notify} />
     </div>
+  );
+}
+
+function SettingsParts({ notify }: { notify(message: string): void }) {
+  const [mode, setMode] = useState("system");
+  const [accent, setAccent] = useState("green");
+  const [policy, setPolicy] = useState("ask");
+  const preview = (tone: string) => <span className={`block h-14 w-full ${tone}`} />;
+  return (
+    <Board title="Quota bar · Choice tile · Swatch · Radio row" node="3063:19737" note="Settings parts: usage windows (6px, warns at 80%), selectable tiles (Mode, Themes, Wallpaper), accent dots and radio rows." className="col-span-3">
+      <Row className="gap-3">
+        <QuotaBar label="5h window" percent={82} caption="5h 82% · resets in 1h 12m" />
+        <QuotaBar label="Weekly window" percent={46} caption="week 46%" />
+        <QuotaBar label="Weekly window" percent={61} tone="info" caption="5h 61%" />
+        <QuotaBar label="Limit reached" percent={100} caption="5h 100%" />
+      </Row>
+      <Row className="gap-3">
+        {[["light", "Light", "bg-surface-sunken"], ["dark", "Dark", "bg-action-primary"], ["system", "System", "bg-sidebar-hover"]].map(([id, label, tone]) => (
+          <ChoiceTile key={id} width={140} label={label!} preview={preview(tone!)} selected={mode === id} onSelect={() => { setMode(id!); notify(`mode ${id}`); }} />
+        ))}
+      </Row>
+      <Row className="gap-2">
+        {[["green", "var(--brand-accent)"], ["blue", "var(--status-info)"], ["orange", "var(--status-needs-you)"], ["red", "var(--status-failed)"]].map(([id, color]) => (
+          <Swatch key={id} label={id!} color={color!} selected={accent === id} onSelect={() => setAccent(id!)} />
+        ))}
+      </Row>
+      <div role="radiogroup" aria-label="At a limit" className="flex flex-col gap-2.5">
+        <RadioRow title="Ask me" description="Pause the agent and show the switch dialog" checked={policy === "ask"} onSelect={() => setPolicy("ask")} />
+        <RadioRow title="Switch account, same model" description="Keeps the full context; next account in the order below" checked={policy === "switch"} onSelect={() => setPolicy("switch")} />
+      </div>
+    </Board>
   );
 }

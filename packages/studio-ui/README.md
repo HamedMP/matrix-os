@@ -52,6 +52,7 @@ Type utilities: `type-display`, `type-title`, `type-heading`, `type-chat`, `type
 | Sidebar rows | `SectionHeader` (3031:119), `ProjectRow` (3031:147), `SessionRow` (3031:316), `SidebarItem` (3179:121531), `SettingsNavItem` (3032:518), `PaletteRow` (3032:492), `LetterTile` |
 | Chrome | `RailButton` (3031:66), `Tab` (3031:632), `TabComputerChip`, `StatusBarItem` (3031:671), `PaneHeader` (3034:888) |
 | Cards | `SettingsCard` + `SettingsRow` (3032:559), `TemplateCard` (3032:567), `TerminalCard` (3031:478), `StatTile` (3203:6667) |
+| Settings parts | `QuotaBar` + `quotaTone` (3063:19737), `ChoiceTile` (3050:12976), `Swatch`, `RadioRow` (3063:19850) |
 | Chat | `MessageUser`, `MessageAssistant` (3034:637), `WorkLog` + `ToolCallRow` (3034:654), `DiffCard` (3034:745), `Approval` (3034:783), `ModelTrigger` (3034:343), `ModelMenu` (3034:399), `Composer` + `ComposerContext` (3034:634) |
 | Store / Discover | `IntegrationChip`, `Step`, `EvidenceChip`, `PermissionRow`, `AppRow` (3203:6884) |
 
