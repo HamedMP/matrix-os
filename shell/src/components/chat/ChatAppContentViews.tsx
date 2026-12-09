@@ -35,6 +35,7 @@ export function EmptyState({
   attachmentsEnabled,
   projectHome,
   projectHomeFullBleed = false,
+  studioProject,
 }: {
   composerProps: Pick<
     React.ComponentProps<typeof ChatInput>,
@@ -57,6 +58,7 @@ export function EmptyState({
     | "isCurrentAuthority"
     | "matrixGatewayUrl"
     | "attachmentPolicy"
+    | "studio"
   >;
   composerKey: string;
   onSubmit: React.ComponentProps<typeof ChatInput>["onSubmit"];
@@ -70,9 +72,11 @@ export function EmptyState({
   projectHome?: React.ReactNode;
   /** The project page fills the pane on its own (the Board view): no composer below it. */
   projectHomeFullBleed?: boolean;
+  /** Studio v2 (R20): the new Chat's project, named in the heading, with a way to start without it. */
+  studioProject?: { name: string; onStartWithoutProject?: () => void };
 }) {
   const layout = mobile ? "narrow" : "wide";
-  const studio = useWebStudioV2Chat() === true;
+  const studio = useWebStudioV2Chat() === true || Boolean(composerProps.studio);
   const input = (
     <ChatInput
       key={composerKey}
@@ -106,8 +110,12 @@ export function EmptyState({
       wrapHero={(children) => <ChatProviderOnboarding>{children}</ChatProviderOnboarding>}
       onSelect={(prompt) => composerProps.composer.setText(prompt)}
       composer={input}
-      {...(studio ? { studio: { contextRow: <ComposerContextRow
-        {...(composerProps.permissionMode ? { permissionLabel: chatPermissionModeLabel(composerProps.permissionMode) } : {})} /> } } : {})}
+      {...(studio ? { studio: {
+        ...(studioProject ? { projectName: studioProject.name, onStartWithoutProject: studioProject.onStartWithoutProject } : {}),
+        // A Studio composer draws its own context row under the card.
+        ...(composerProps.studio ? {} : { contextRow: <ComposerContextRow
+          {...(composerProps.permissionMode ? { permissionLabel: chatPermissionModeLabel(composerProps.permissionMode) } : {})} /> }),
+      } } : {})}
     />
   );
 }

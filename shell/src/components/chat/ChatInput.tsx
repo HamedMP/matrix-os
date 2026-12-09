@@ -29,6 +29,7 @@ import { ChatMentionTokens, FailedChatMessage } from "./ChatInputExtras";
 import { handleChatInputKey } from "./chat-input-keyboard";
 import { chatInputPlaceholder, canSendChatInput } from "./chat-input-placeholder";
 import { ChatMentionPicker } from "./ChatMentionPicker";
+import { STUDIO_CHAT_PLACEHOLDER, WebStudioAddContextButton, WebStudioMicButton, type WebStudioComposer } from "./WebStudioComposerParts";
 import type { ChatComposerDraft, FailedChatSend, WebChatSubmitOptions } from "./useChatComposerDraft";
 import {
   BrowserSpeechClientError,
@@ -65,6 +66,7 @@ export function ChatInput({
   followUp,
   toolbarControls,
   queue,
+  studio,
 }: {
   composer: ChatComposerDraft;
   slashInstance?: CanonicalProviderInstanceDescriptor;
@@ -103,6 +105,8 @@ export function ChatInput({
   toolbarControls?: React.ReactNode;
   /** Queued turns, attached above the prompt card. */
   queue?: React.ReactNode;
+  /** Studio v2 composer (Figma 3b.2): attach and @ on the left, mic after the model, context row below. */
+  studio?: WebStudioComposer;
 }) {
   const { text: input, setText: setInput, setDraft, resources, failedSend, clearFailedSend } = composer;
   const [sending, setSending] = useState(false);
@@ -328,7 +332,13 @@ export function ChatInput({
     } finally { setSending(false); }
   };
 
-  const editorPlaceholder = connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
+  const editorPlaceholder = studio && !setupAnswer ? STUDIO_CHAT_PLACEHOLDER
+    : connected || setupAnswer ? placeholder : chatInputPlaceholder({ transcribing: false, recording: false, connected, unavailable: unavailablePlaceholder });
+  const startMention = () => {
+    const next = !input || /\s$/.test(input) ? `${input}@` : `${input} @`;
+    inputRef.current = next; pendingCursor.current = next.length; setCursor(next.length); setInput(next);
+    textareaRef.current?.focus();
+  };
   const suggestion = useChatFollowUpDraft(followUp, scope,
     connected && !setupAnswer && !busy && !sending && !failedSend && !speechBusy
       && !input && !attachments.length && !referenceCount && !matrixAttachment.pending && !matrixPickerOpen,
@@ -359,7 +369,7 @@ export function ChatInput({
   }
 
   return (
-    <div className="matrix-chat-composer @container/chat-composer relative flex flex-col gap-2" data-slot="chat-composer" data-project-setup-answer={setupAnswer || undefined}
+    <div className="matrix-chat-composer @container/chat-composer relative flex flex-col gap-2" data-slot="chat-composer" data-project-setup-answer={setupAnswer || undefined} data-studio-chat={studio ? true : undefined}
       onDragOver={event => {
         if (event.dataTransfer && (hasMatrixFileDrag(event.dataTransfer) || event.dataTransfer.types?.includes("Files"))) {
           event.preventDefault();
@@ -491,7 +501,15 @@ export function ChatInput({
               </div>
             </ChatFollowUpEditor>
           )}
-          controls={(
+          controls={studio ? (
+            <>
+              {/* One paperclip, as in 3b.2: Matrix Files offers the device picker too. */}
+              <ChatComposerAttachButton studio disabled={!attachmentsEnabled || !connected || sending || matrixAttachment.pending}
+                title={attachmentsEnabled ? undefined : "Choose a model to attach files"}
+                onClick={() => { if (matrixGatewayUrl) { matrixAttachment.clear(); setMatrixPickerOpen(true); } else fileInputRef.current?.click(); }} />
+              {setupAnswer ? null : <WebStudioAddContextButton disabled={sending} onClick={startMention} />}
+            </>
+          ) : (
             <>
               {attachmentsEnabled ? <ChatComposerAttachButton disabled={!connected} onClick={() => fileInputRef.current?.click()} /> : null}
               {attachmentsEnabled && matrixGatewayUrl ? <button type="button"
@@ -502,7 +520,12 @@ export function ChatInput({
             </>
           )}
           status={<ChatSpeechQuotaStatus speech={speech} />}
-          trailingControls={(
+          trailingControls={studio ? (
+            <>
+              {botControls ?? toolbarControls}
+              <WebStudioMicButton speech={speech} disabled={busy && !mayQueue} />
+            </>
+          ) : (
             <>
               <ChatSpeechInputButton speech={speech} disabled={busy && !mayQueue} />
               {botControls ?? toolbarControls}
@@ -510,6 +533,7 @@ export function ChatInput({
           )}
         />
       </div>
+      {studio?.contextRow}
     </div>
   );
 }
