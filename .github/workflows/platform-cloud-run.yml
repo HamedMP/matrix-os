@@ -96,7 +96,8 @@ jobs:
       GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED: ${{ vars.GMAIL_PIPEDREAM_CALLBACK_LOGGING_EXCLUDED || 'false' }}
       WHATSAPP_ENABLED: ${{ vars.WHATSAPP_ENABLED || 'false' }}
       SLACK_ENABLED: ${{ vars.SLACK_ENABLED || 'false' }}
-      # Secret references are environment-specific Secret Manager name:version pairs.
+      # Leave all four unset until the target environment has its bot and three secrets.
+      # Each _REF is a same-project Secret Manager name:version. Preflight rejects partial setup.
       TELEGRAM_BOT_USERNAME: ${{ vars.TELEGRAM_BOT_USERNAME }}
       TELEGRAM_BOT_TOKEN_REF: ${{ vars.TELEGRAM_BOT_TOKEN_REF }}
       TELEGRAM_WEBHOOK_SECRET_REF: ${{ vars.TELEGRAM_WEBHOOK_SECRET_REF }}

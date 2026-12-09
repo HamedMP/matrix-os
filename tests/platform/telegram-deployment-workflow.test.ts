@@ -31,6 +31,14 @@ function run(mode: string, env: Record<string, string>, revision?: unknown) {
   });
 }
 
+function renderWorker(revision: typeof apiRevision) {
+  const worker = spawnSync(process.execPath, ['scripts/render-platform-worker-service.mjs', 'test-worker', '--role-worker'], {
+    input: JSON.stringify(revision), encoding: 'utf8',
+  });
+  expect(worker.status, worker.stderr).toBe(0);
+  return JSON.parse(worker.stdout).spec.template;
+}
+
 describe('Telegram Cloud Run deployment', () => {
   it('passes the configured public username and exact Secret Manager versions to the deploy command', () => {
     const env = run('env-bindings', configured);
@@ -42,10 +50,28 @@ describe('Telegram Cloud Run deployment', () => {
       const disabled = run(mode, {});
       expect(disabled.status).toBe(0);
       expect(disabled.stdout).toBe('');
-      expect(run(mode, { TELEGRAM_BOT_USERNAME: username }).status).not.toBe(0);
       expect(run(mode, { ...configured, TELEGRAM_WEBHOOK_SECRET_REF: 'bad,EXTRA=ref:1' }).status).not.toBe(0);
     }
   });
+  it('leaves Telegram unmounted on both roles when the environment is unset', () => {
+    const disabledApi = structuredClone(apiRevision);
+    const container = disabledApi.spec.containers[0];
+    container.env = container.env.filter(entry => !entry.name.startsWith('TELEGRAM_'));
+    for (const revision of [disabledApi, renderWorker(disabledApi)]) {
+      const result = run('verify-revision', {}, revision);
+      expect(result.status, result.stderr).toBe(0);
+    }
+  });
+
+  it.each(Object.keys(configured))('rejects configuration missing %s before emitting any bindings', key => {
+    const partial = { ...configured, [key]: '' };
+    for (const mode of ['env-bindings', 'secret-bindings']) {
+      const result = run(mode, partial);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+    }
+  });
+
   it('accepts 5 to 32 characters in the bot username, excluding the optional @', () => {
     for (const username of ['AbBot', '@AbBot', 'a'.repeat(29) + 'bot']) {
       const result = run('env-bindings', { ...configured, TELEGRAM_BOT_USERNAME: username });
@@ -56,11 +82,7 @@ describe('Telegram Cloud Run deployment', () => {
     }
   });
   it('verifies the API and rendered singleton worker mount and catches a missing or inline credential', () => {
-    const worker = spawnSync(process.execPath, ['scripts/render-platform-worker-service.mjs', 'test-worker', '--role-worker'], {
-      input: JSON.stringify(apiRevision), encoding: 'utf8',
-    });
-    expect(worker.status).toBe(0);
-    const template = JSON.parse(worker.stdout).spec.template;
+    const template = renderWorker(apiRevision);
     for (const revision of [apiRevision, template]) {
       expect(run('verify-revision', configured, revision).status).toBe(0);
       expect(run('verify-revision', {}, revision).status).not.toBe(0);
@@ -73,7 +95,7 @@ describe('Telegram Cloud Run deployment', () => {
   });
   it('uses the environment settings in the candidate deploy and checks each release role', () => {
     const deploy = parse(readFileSync('.github/workflows/platform-cloud-run.yml', 'utf8')).jobs.deploy;
-    for (const key of Object.keys(configured)) expect(deploy.env[key]).toContain(`vars.${key}`);
+    for (const key of Object.keys(configured)) expect(deploy.env[key]).toBe('${{ vars.' + key + ' }}');
     const steps = deploy.steps as { name: string; run?: string }[];
     const tagged = steps.find(step => step.name === 'Deploy tagged revision')!.run!;
     expect(tagged).toMatch(/--set-env-vars .*\$\{telegram_env_bindings\}/);
