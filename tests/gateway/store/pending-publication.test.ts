@@ -1,0 +1,261 @@
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StoreInstallJobSchema, StoreInstallPlanSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { installCommunityApp, reconcileInterruptedInstalls, replaceWithTrash, StoreCommitPendingError, type StoreAppRegistry } from "../../../packages/gateway/src/store/community-installer.js";
+import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
+
+/**
+ * An app with tables is published inside the transaction that creates them. When the owner
+ * database does not say whether that transaction committed, the app stays visible and its
+ * checkpoint waits for the answer ("a pending publication"). These tests are about what the owner
+ * and the gateway can do to that app in the meantime.
+ */
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+const PEM = publicKey.export({ type: "spki", format: "pem" }).toString();
+const LISTING_ID = "abc123:garden";
+const V1 = "11111111-2222-4333-8444-555555555555";
+const V2 = "22222222-2222-4333-8444-555555555555";
+const CALENDAR = { id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events", "create_event"] };
+const MANIFEST = { name: "Garden", slug: "garden", runtime: "vite", runtimeVersion: "^1.0.0", version: "0.0.1", build: { command: "vite build", output: "dist" }, storage: { tables: { plants: { columns: { name: "text" } } } } };
+const FILES = { "index.html": "<html>Garden</html>", "dist/index.html": "<html>built</html>", "matrix.json": JSON.stringify(MANIFEST) };
+
+let root: string, homePath: string;
+let runtime: StoreRuntime | undefined;
+/** What the owner database says when it is asked whether the publication committed (null: unreachable). */
+let answer: { committed: boolean | null };
+let installReports: string[];
+let artifactRequests: number;
+let installSwitch: boolean;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-pending-"));
+  homePath = join(root, "home");
+  await mkdir(homePath);
+  answer = { committed: null };
+  installReports = [];
+  artifactRequests = 0;
+  installSwitch = true;
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+afterEach(async () => { vi.restoreAllMocks(); await runtime?.close(); runtime = undefined; await rm(root, { recursive: true, force: true }); });
+
+/** PostgreSQL finishes the registration and the acknowledgement is lost with the connection. */
+function lostAcknowledgement(): StoreAppRegistry {
+  return {
+    register: async (_app, beforeCommit) => { await beforeCommit?.(); throw new Error("Connection terminated unexpectedly"); },
+    hasCommit: async () => { if (answer.committed === null) throw new Error("connect ECONNREFUSED 10.0.0.5:5432"); return answer.committed; },
+  };
+}
+/** A registry whose transaction commits. */
+const committing: StoreAppRegistry = { register: async (_app, beforeCommit) => { await beforeCommit?.(); } };
+
+function signedArtifact(): StoreSignedArtifact {
+  const bytes = Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files: Object.entries(FILES).map(([path, text]) => ({ path, base64: Buffer.from(text).toString("base64") })) }));
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  return {
+    listingId: LISTING_ID, versionId: V1, version: "1.0.0", slug: "garden", name: "Garden Planner", reviewState: "live", artifactSha256: sha,
+    signature: sign(null, Buffer.from(storeSignaturePayload({ listingId: LISTING_ID, versionId: V1, artifactSha256: sha, reviewState: "live" })), privateKey).toString("base64url"),
+    signingKeyId: "test-key", capabilities: [CALENDAR], artifactBase64: bytes.toString("base64"),
+  };
+}
+const listing: StoreListing = {
+  id: LISTING_ID, slug: "garden", kind: "app", name: "Garden Planner", tagline: "Plan your garden", description: "Plan your garden.", category: "home-life",
+  icon: { type: "system", slug: "app" }, creator: { kind: "person", name: "sam" }, firstParty: false, version: "1.0.0", rating: { average: 0, count: 0 }, installCount: 0,
+  worksWith: [CALENDAR], highlights: [], publishedAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z",
+};
+
+/** One gateway process: the real Store routes, job runner and platform client over scripted platform answers. */
+function gateway(): Hono {
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  const platform = createStorePlatformClient({
+    url: "http://platform.test", machine: { token: "t", handle: "maya" },
+    fetchImpl: async (url, init) => {
+      const path = decodeURIComponent(new URL(String(url)).pathname);
+      if (path.endsWith("/store/switches")) return Response.json({ install: installSwitch, publish: true });
+      if (path.endsWith("/artifact")) { artifactRequests += 1; return Response.json(signedArtifact()); }
+      if (path === `/api/store/v2/listings/${LISTING_ID}`) return Response.json(listing);
+      if (path.endsWith("/store/installs")) { installReports.push("installed"); return Response.json({ recorded: true }); }
+      if (init?.method === "DELETE" && path.endsWith("/install")) { installReports.push("uninstalled"); return Response.json({ removed: true }); }
+      if (path.endsWith("/store/orgs")) return Response.json({ items: [] });
+      return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
+    },
+  });
+  runtime = registerStoreRoutes(app, {
+    installJobTiming: { retryMs: 20, shutdownMs: 50 }, homePath, ownerIds: ["owner"], platform, appRegistry: lostAcknowledgement(),
+    env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv,
+    computer: { name: "Test", version: "2026.12.1" }, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } },
+  });
+  return app;
+}
+const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const uninstall = (app: Hono) => app.request("/api/store/installed/garden", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
+const readJob = async (app: Hono, id: string) => StoreInstallJobSchema.parse(await (await app.request(`/api/store/installs/${id}`)).json());
+async function waitFor(app: Hono, id: string, state: StoreInstallJob["state"]): Promise<StoreInstallJob> {
+  for (let i = 0; i < 300; i += 1) {
+    const job = await readJob(app, id);
+    if (job.state === state) return job;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  throw new Error(`install never reached ${state}: ${JSON.stringify(await readJob(app, id))}`);
+}
+const JOBS = () => join(homePath, "data/store-staging/jobs/state.json");
+const checkpointDir = (home = homePath) => join(home, "data/store-staging/checkpoints");
+const checkpoints = (home = homePath) => readdir(checkpointDir(home)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
+const apps = () => readdir(join(homePath, "apps")).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
+const POLICY = () => join(homePath, "system/app-capabilities.json");
+const gardenGrant = async () => (JSON.parse(await readFile(POLICY(), "utf8")) as { apps: Record<string, { services: Record<string, string[]> }> }).apps.garden;
+const RECORD = () => join(homePath, "data/store-installs/garden.json");
+
+/** Starts the install through the routes and leaves it published, with nobody able to say whether it committed. */
+async function publishedWithoutAnAnswer(): Promise<{ app: Hono; id: string }> {
+  const app = gateway();
+  const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+  const { id } = StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json());
+  await vi.waitFor(async () => expect(await checkpoints()).toEqual(["garden.json"]));
+  await vi.waitFor(async () => expect((JSON.parse(await readFile(JOBS(), "utf8")) as { awaitingCommit?: boolean }[])[0]?.awaitingCommit).toBe(true));
+  expect(await readJob(app, id)).toMatchObject({ state: "publishing", errorCode: null });
+  expect(await apps()).toEqual(["garden"]);
+  return { app, id };
+}
+
+/** The installer itself, without a job: one release of Garden with the calendar grant. */
+function release(versionId: string, tables: StoreAppRegistry, update: boolean) {
+  return installCommunityApp({
+    homePath, jobId: randomUUID(), skipped: [], tables, commitLookupTimeoutMs: 50, manifest: MANIFEST,
+    files: [{ path: "index.html", bytes: Buffer.from(versionId === V1 ? "<html>v1</html>" : "<html>v2</html>") }],
+    signed: { listingId: LISTING_ID, versionId, version: versionId === V1 ? "1.0.0" : "1.1.0", slug: "garden", name: "Garden", capabilities: [CALENDAR] } as never,
+    ...(update ? { replaceExisting: replaceWithTrash(homePath, "garden") } : {}),
+  });
+}
+
+describe.skipIf(process.platform !== "linux")("a pending publication and the owner's own changes (ENG-764 Codex r8 P0-3)", () => {
+  // Outcome: a capability decision the owner makes is never undone by an install's rollback.
+  // Fault: the rollback of a publication that never committed put back the grant from before the
+  // install, whatever the entry said by then, so a grant the owner had narrowed while the install
+  // waited became the broad one again.
+  it("a grant the owner narrowed while the update waited stays narrowed when the update is taken back", async () => {
+    await release(V1, committing, false);
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events", "create_event"] } });
+    await expect(release(V2, lostAcknowledgement(), true)).rejects.toBeInstanceOf(StoreCommitPendingError);
+    expect(await checkpoints()).toEqual(["garden.json"]);
+    // The owner takes "create events" away in Settings while nobody knows whether v2 committed.
+    await writeFile(POLICY(), JSON.stringify({ apps: { garden: { services: { google_calendar: ["list_events"] } } } }));
+
+    expect(await reconcileInterruptedInstalls(homePath, { committed: async () => false, onlyAwaitingCommit: "garden" })).toEqual({ restored: ["garden"], cleared: [], pending: [] });
+    // v1 is back, on the grant the owner chose, not the one from before the update.
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v1</html>");
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"] } });
+    expect(JSON.parse(await readFile(RECORD(), "utf8"))).toMatchObject({ versionId: V1 });
+    expect(await checkpoints()).toEqual([]);
+  });
+
+  // Fault: the same rollback replaced the install record with the earlier one unconditionally,
+  // so a record another change had rewritten since (an uninstall keeps the retired grant in it)
+  // was lost with what it held.
+  it("an install record that changed since the update wrote it is not replaced by the rollback", async () => {
+    await release(V1, committing, false);
+    await expect(release(V2, lostAcknowledgement(), true)).rejects.toBeInstanceOf(StoreCommitPendingError);
+    const changed = JSON.stringify({ ...JSON.parse(await readFile(RECORD(), "utf8")) as object, retired: { entryId: randomUUID(), grant: null, createdRecord: false } });
+    await writeFile(RECORD(), changed);
+
+    await reconcileInterruptedInstalls(homePath, { committed: async () => false, onlyAwaitingCommit: "garden" });
+    expect(await readFile(RECORD(), "utf8")).toBe(changed);
+    expect(await checkpoints()).toEqual([]);
+  });
+
+  // Outcome: an uninstall and its Undo never race the decision about a publication.
+  // Fault: both ran while the checkpoint waited, and the rollback that came later restored the
+  // old grant and record over what the uninstall had retired.
+  it("an uninstall is refused as busy while the publication waits, and works, reported in order, once it is decided", async () => {
+    const { app, id } = await publishedWithoutAnAnswer();
+    const refused = await uninstall(app);
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toEqual({ error: "busy" });
+    expect(await apps()).toEqual(["garden"]);
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events", "create_event"] } });
+    expect(installReports).toEqual([]);
+
+    answer.committed = true;
+    await waitFor(app, id, "installed");
+    await vi.waitFor(async () => expect((await uninstall(app)).status).toBe(200));
+    expect(await apps()).toEqual([]);
+    await vi.waitFor(() => expect(installReports).toEqual(["installed", "uninstalled"]));
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("a gateway that stops before it saved that the publication waits (ENG-764 Codex r8 P1-2)", () => {
+  /** The saved job as a gateway leaves it when it exits right after the publication. */
+  async function forgetThatItWaits(): Promise<void> {
+    const saved = JSON.parse(await readFile(JOBS(), "utf8")) as Record<string, unknown>[];
+    await writeFile(JOBS(), JSON.stringify(saved.map(({ awaitingCommit: _lost, ...entry }) => entry)));
+  }
+
+  // Outcome: an install whose app is published is never run a second time, and never ended, while
+  // the database has not said whether it committed.
+  // Fault: without the saved flag the next start read the checkpoint as "not installed" and put
+  // the job back in the queue (it downloaded again and then failed), or ended it as paused.
+  it("the next start waits for the database instead of running the install again, then reports it installed", async () => {
+    const { id } = await publishedWithoutAnAnswer();
+    await runtime!.close();
+    await forgetThatItWaits();
+    const before = artifactRequests;
+
+    const restarted = gateway();
+    await runtime!.ready;
+    await new Promise(r => setTimeout(r, 150));
+    expect(await readJob(restarted, id)).toMatchObject({ state: "publishing", errorCode: null });
+    expect(artifactRequests).toBe(before);
+    expect(await checkpoints()).toEqual(["garden.json"]);
+
+    answer.committed = true;
+    expect(await waitFor(restarted, id, "installed")).toMatchObject({ launchPath: "apps/garden", stepsDone: 5 });
+    await vi.waitFor(() => expect(installReports).toEqual(["installed"]));
+    expect(artifactRequests).toBe(before);
+  });
+
+  it("with installs switched off at the next start it still waits, and is failed only when the database says it never committed", async () => {
+    const { id } = await publishedWithoutAnAnswer();
+    await runtime!.close();
+    await forgetThatItWaits();
+    installSwitch = false;
+
+    const restarted = gateway();
+    await runtime!.ready;
+    await new Promise(r => setTimeout(r, 150));
+    expect(await readJob(restarted, id)).toMatchObject({ state: "publishing", errorCode: null });
+
+    answer.committed = false;
+    expect(await waitFor(restarted, id, "failed")).toMatchObject({ errorCode: "publish_failed", launchPath: null });
+    expect(await apps()).toEqual([]);
+    expect(await checkpoints()).toEqual([]);
+    expect(installReports).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("deciding one app's publication while other installs run (ENG-764 Codex r8 P1-3)", () => {
+  // Outcome: an install's checkpoint write is never broken by another app's recovery.
+  // Fault: the live decision for one app listed every checkpoint, and the listing removed all
+  // temporary files, including the one another app's install had written and not yet renamed.
+  it("a running gateway leaves another app's half-written checkpoint alone; a start clears what a crash left", async () => {
+    await expect(release(V1, lostAcknowledgement(), false)).rejects.toBeInstanceOf(StoreCommitPendingError);
+    // Another app's install is between writing its checkpoint and renaming it.
+    const halfWritten = `beds.json.${randomUUID()}.tmp`;
+    await writeFile(join(checkpointDir(), halfWritten), "{}");
+
+    expect(await reconcileInterruptedInstalls(homePath, { committed: async () => null, onlyAwaitingCommit: "garden" })).toEqual({ restored: [], cleared: [], pending: ["garden"] });
+    expect(await checkpoints()).toEqual([halfWritten, "garden.json"].sort());
+    expect(await reconcileInterruptedInstalls(homePath, { committed: async () => true, onlyAwaitingCommit: "garden" })).toEqual({ restored: [], cleared: ["garden"], pending: [] });
+    expect(await checkpoints()).toEqual([halfWritten]);
+
+    // At a start nothing is being written: the leftover goes.
+    await reconcileInterruptedInstalls(homePath, { committed: null });
+    expect(await checkpoints()).toEqual([]);
+  });
+});

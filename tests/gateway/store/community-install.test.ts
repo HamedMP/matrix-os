@@ -1521,7 +1521,8 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
         // Stop 2: the new grant is written too. Stop 3: the new record as well; only the publish is missing.
         onProgress: step => { if (step === "grants") stops.push(stopHere("stopped-after-grant"), stopHere("stopped-after-record")); },
       });
-      await writeFile(join(stops[2]!, "data/store-installs/garden.json"), JSON.stringify({ listingId: LISTING_ID, versionId: next.versionId, version: "1.1.0", capabilities: [], files: {} }));
+      // The record exactly as the update wrote it: the rollback undoes that record and no other.
+      await writeFile(join(stops[2]!, "data/store-installs/garden.json"), await readFile(join(home, "data/store-installs/garden.json"), "utf8"));
       // The update itself finished: the new version is published and no checkpoint is left.
       expect(await readFile(join(home, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
       expect(await checkpoints(home)).toEqual([]);

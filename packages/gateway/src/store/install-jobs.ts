@@ -243,6 +243,29 @@ export function createStoreInstallJobs(options: {
     scheduleRetry();
   }
 
+  /**
+   * A start found this job neither finished nor saved as waiting. When the installer's checkpoint
+   * for its app carries a commit marker for the release this job downloaded, the job had
+   * published the app and the gateway stopped before it could save that (or a shutdown put the
+   * job back in the queue while it was publishing). It is saved as waiting now and returned;
+   * undefined when the checkpoint is not this job's publication.
+   */
+  async function waitingForCommit(entry: JobEntry): Promise<JobEntry | undefined> {
+    if (!home || entry.job.firstParty || !entry.artifactVersionId) return;
+    const checkpoint = (await readInstallCheckpoint(home, entry.slug))?.checkpoint;
+    if (!checkpoint?.commit || checkpoint.listingId !== entry.job.listingId || checkpoint.commit.versionId !== entry.artifactVersionId) return;
+    const job = await save(entries => {
+      const current = entries.get(entry.job.id);
+      if (!current || terminal(current.job)) return undefined;
+      const next: StoreInstallJob = { ...current.job, state: "publishing", stepsDone: 4, errorCode: null, failedStep: null, launchPath: null, revision: current.job.revision + 1, updatedAt: new Date(now()).toISOString() };
+      entries.set(entry.job.id, { ...current, job: next, awaitingCommit: true });
+      return next;
+    });
+    if (!job) return;
+    options.onChange?.(job);
+    return jobs.get(job.id);
+  }
+
   /** The commit never happened and the installer took the app back: a definite "didn't install". */
   async function settleNotCommitted(id: string): Promise<void> {
     const next = await save(entries => {
@@ -396,10 +419,13 @@ export function createStoreInstallJobs(options: {
           continue;
         }
         if (terminal(entry.job)) continue;
-        if (entry.awaitingCommit) {
-          // Its app was published and the commit result was unknown. `options.recovered` has asked
-          // the database: the checkpoint is gone (taken back: not installed), or still undecided.
-          if (!await settleAwaitingCommit(entry, false)) scheduleRetry();
+        // `options.recovered` has asked the database about every checkpoint. One that is still
+        // there for this job's release is a publication nobody could decide: the job waits for
+        // that answer, whether or not the gateway that published it got to save that it waits.
+        const waiting = entry.awaitingCommit ? entry : await waitingForCommit(entry);
+        if (waiting) {
+          // The checkpoint is gone (taken back: not installed), or still undecided.
+          if (!await settleAwaitingCommit(waiting, false)) scheduleRetry();
           continue;
         }
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
