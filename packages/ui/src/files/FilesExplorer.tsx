@@ -19,8 +19,10 @@ import {
   PanelRight,
   RotateCw,
   Server,
+  Trash2,
   WifiOff,
 } from "lucide-react";
+import { FilesTrashView } from "./FilesTrash";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { FileEntry } from "@matrix-os/contracts";
 import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, joinFilePath, parentFilePath } from "./file-presentation";
@@ -666,6 +668,11 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
               ))}
             </SidebarSection>
           ) : null}
+          {computer.provider?.trash ? (
+            <button type="button" className={sidebarRow} data-active={collection?.kind === "trash" || undefined} onClick={() => setCollection({ kind: "trash" })}>
+              <Trash2 size={14} aria-hidden="true" />Trash
+            </button>
+          ) : null}
         </nav>
       ) : null}
       <section className="relative flex min-w-0 flex-1 flex-col" aria-label={`Files on ${computer.name}`}>
@@ -683,7 +690,9 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
               else if (!visibleSelection.selected.includes(name)) setSelection(applySelectionGesture(visibleSelection, order, { kind: "click", name }));
             }}
           >
-            {collection && !searchQuery ? (
+            {collection?.kind === "trash" && !searchQuery ? (
+              <FilesTrashView computer={computer} onRestored={() => setReloadKey((key) => key + 1)} />
+            ) : collection && !searchQuery ? (
               <FilesCollectionView
                 computer={computer}
                 collection={collection}
