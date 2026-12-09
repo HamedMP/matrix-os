@@ -6,6 +6,7 @@ import {
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
+import { handoffExcerpt, limitUtf8, type RedactHandoffText } from "./handoff-text.js";
 import { classifyCommand } from "./command-kind.js";
 import type { MissionDatabase } from "./database.js";
 
@@ -21,13 +22,18 @@ const NEEDS_YOU_KIND: Record<string, NeedsYouItem["kind"]> = {
 /** Sends text to a running agent (WS-4 `nodes.send`). */
 export type NodeSender = (ownerId: string, nodeId: string, text: string) => Promise<void>;
 
-function truncateBytes(text: string, max: number): string {
-  const bytes = Buffer.from(text, "utf8");
-  return bytes.length <= max ? text : `${bytes.subarray(0, max - 3).toString("utf8")}…`;
+// Keep real newlines (including terminal line boundaries) when forming the complete text for the redactor.
+function sourceText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(sourceText).join("\n");
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).map(([field, content]) => field + ": " + sourceText(content)).join("\n");
+  }
+  return value == null ? "" : String(value);
 }
 
-export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: NodeSender; decisions: ApprovalDecisionPort; now?: () => Date }) {
+export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: NodeSender; redactHandoffText?: RedactHandoffText; decisions: ApprovalDecisionPort; now?: () => Date }) {
   const { db } = deps;
+  const redact = deps.redactHandoffText ?? (() => "[Source excerpt unavailable]");
   const now = deps.now ?? (() => new Date());
 
   async function node(ownerId: string, id: string) {
@@ -74,11 +80,16 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         const source = await node(ownerId, ref.lineageId);
         if (!source || source.deleted_at) throw new AgentsError("not_found");
         const block = ref.blockId
-          ? await db.selectFrom("agent_blocks").select(["content"]).where("owner_id", "=", ownerId).where("lineage_id", "=", ref.lineageId).where("id", "=", ref.blockId).where("archived_at", "is", null).executeTakeFirst()
+          ? await db.selectFrom("agent_blocks").select(["id", "kind", "position", "revision", "created_at", "content"]).where("owner_id", "=", ownerId).where("lineage_id", "=", ref.lineageId).where("id", "=", ref.blockId).where("archived_at", "is", null).executeTakeFirst()
           : null;
         if (ref.blockId && !block) throw new AgentsError("not_found");
-        const content = block ? JSON.stringify(block.content) : `agent ${source.name}`;
-        refs.push({ ...ref, text: truncateBytes(content, MENTION_INJECT_MAX_BYTES) });
+        let content = `agent ${source.name}`;
+        if (block) {
+          const parsed = AgentBlockSchema.safeParse({ ...(block.content as object), id: block.id, kind: block.kind,
+            position: block.position, revision: block.revision, createdAt: new Date(block.created_at).toISOString() });
+          content = parsed.success ? sourceText(block.content) : "[Unsupported block]";
+        }
+        refs.push({ ...ref, text: handoffExcerpt(content, redact, MENTION_INJECT_MAX_BYTES) });
       }
       const blockId = `b-${input.clientRequestId.replaceAll("-", "").slice(0, 24)}`;
       const inserted = await db.transaction().execute(async (trx) => {
@@ -91,7 +102,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         if (refs.length > 0) {
           await trx.insertInto("agent_refs").values(refs.map((ref) => ({
             id: randomUUID(), owner_id: ownerId, from_lineage_id: input.lineageId, from_block_id: blockId, to_lineage_id: ref.lineageId, to_block_id: ref.blockId,
-            kind: "mention", excerpt: input.text.slice(0, 280), created_at: now(),
+            kind: "mention", excerpt: handoffExcerpt(input.text, redact, 280), created_at: now(),
           }))).execute();
         }
         return true;
@@ -99,7 +110,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
       // Idempotent on clientRequestId: a replay neither re-sends nor duplicates the block.
       if (inserted) {
         const appendix = refs.map((ref) => `\n[ref ${ref.lineageId}${ref.blockId ? `/${ref.blockId}` : ""}]\n${ref.text}`).join("");
-        await deps.send(ownerId, input.lineageId, truncateBytes(`${input.text}${appendix}`, 16_384));
+        await deps.send(ownerId, input.lineageId, limitUtf8(`${input.text}${appendix}`, 16_384));
       }
       return { sent: true, blockId };
     },

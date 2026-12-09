@@ -9,6 +9,7 @@ import { AgentsError } from "../errors.js";
 import type { AgentOrchestrationServices } from "../services.js";
 import { createBoardService, type BoardService, type FleetSource, type JobComputerPricer, type MoveRunner } from "./board-service.js";
 import { bootstrapMissionDatabase, type MissionDatabase } from "./database.js";
+import type { RedactHandoffText } from "./handoff-text.js";
 import { createPagesService, type PagesService } from "./pages-service.js";
 import { createRulesService, type RulesService } from "./rules-service.js";
 
@@ -48,6 +49,7 @@ export function missionServicesFactory(deps: {
   db: Kysely<unknown> | null;
   agents: () => Promise<AgentOrchestrationServices | null>;
   fleet?: FleetSource;
+  redactHandoffText?: RedactHandoffText;
   moveRunner?: MoveRunner | null;
   pricer?: JobComputerPricer | null;
 }): () => Promise<MissionServices | null> {
@@ -60,9 +62,9 @@ export function missionServicesFactory(deps: {
       await bootstrapMissionDatabase(db);
       return {
         ownerId: agents.ownerId,
-        board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, pricer: deps.pricer ?? null }),
+        board: createBoardService({ db, localComputerId: agents.computerId, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
-        pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
+        pages: createPagesService({ db, redactHandoffText: deps.redactHandoffText, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
       };
     })().catch((error: unknown) => {
       ready = null;

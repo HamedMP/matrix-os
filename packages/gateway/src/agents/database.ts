@@ -78,6 +78,7 @@ export interface AgentNodesTable {
   space_id: string | null;
   name: string;
   labels: ColumnType<unknown, string, string>;
+  pool_member_id: string | null;
   harness: string | null;
   template: string | null;
   placement: string;
@@ -672,6 +673,12 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 9, name: "review_batches", up: createReviewBatches },
   { version: 10, name: "handoffs", up: createHandoffs },
   { version: 11, name: "race_merges", up: addRaceMerges },
+  { version: 20, name: "node_pool_member", async up(trx) {
+    await sql`ALTER TABLE agent_nodes ADD COLUMN pool_member_id text
+      CHECK (pool_member_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')`.execute(trx);
+    await sql`CREATE INDEX agent_nodes_live_pool_member ON agent_nodes (owner_id, computer_id, pool_member_id, harness)
+      WHERE deleted_at IS NULL AND state IN ('starting', 'live')`.execute(trx);
+  } },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

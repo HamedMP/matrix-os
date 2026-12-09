@@ -35,7 +35,8 @@ export const FleetAccountSchema = z.strictObject({
   resetsAt: MissionTimestamp.nullable(),
   /** Null when the provider has no weekly window ("no weekly"). */
   weeklyResetsAt: MissionTimestamp.nullable(),
-  agentCount: z.number().int().nonnegative(),
+  /** Null when the owner’s live sessions cannot all be attributed. */
+  agentCount: z.number().int().nonnegative().nullable(),
   /** "runs out in about 40 min". */
   runOutEstimate: z.string().max(60).nullable(),
   observedAt: MissionTimestamp,
@@ -129,7 +130,7 @@ export const MoveSchema = z.strictObject({
   id: MissionId,
   nodeId: MissionId,
   newNodeId: MissionId.nullable(),
-  from: MoveTargetSchema,
+  from: MoveTargetSchema.extend({ accountId: MissionId.nullable() }),
   to: MoveTargetSchema,
   initiator: z.enum(["owner", "pool_policy"]),
   agentLabel: z.string().max(80),

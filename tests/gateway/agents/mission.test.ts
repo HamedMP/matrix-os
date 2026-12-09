@@ -210,10 +210,11 @@ describe("agent pages, mentions and backlinks (block model)", () => {
     await addNode("node-br", "ws9-d1-broker", { parent: "node-co", harness: "codex" });
     await db.insertInto("agent_blocks").values({
       id: "b-br-8", owner_id: OWNER, lineage_id: "node-br", parent_block_id: null, kind: "result", position: "a8",
-      content: JSON.stringify({ resultKind: "pr", title: "Window leases", body: "x".repeat(3_000), testRun: null, pr: null }), revision: 0, created_at: NOW, archived_at: null,
+      content: JSON.stringify({ resultKind: "pr", title: "Window leases", body: "界".repeat(2_710) + "synthetic-full-source-boundary".repeat(8), testRun: null, pr: null }), revision: 0, created_at: NOW, archived_at: null,
     } as never).execute();
     const send = vi.fn().mockResolvedValue(undefined);
-    const pages = createPagesService({ db, send, decisions: { decide: vi.fn() }, now });
+    const redactHandoffText = vi.fn((text: string) => text.replaceAll("synthetic-full-source-boundary", "[fixture]"));
+    const pages = createPagesService({ db, send, redactHandoffText, decisions: { decide: vi.fn() }, now });
     const page = await pages.page(OWNER, "node-br");
     expect(page.breadcrumbs.map((crumb) => crumb.label)).toEqual(["coordinator", "ws9-d1-broker"]);
     expect(page.blocks[0]).toMatchObject({ kind: "result", title: "Window leases" });
@@ -223,6 +224,8 @@ describe("agent pages, mentions and backlinks (block model)", () => {
     await pages.send(OWNER, request);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![2]).toContain("[ref node-br/b-br-8]");
+    expect(redactHandoffText.mock.calls.some(([source]) => source.includes("synthetic-full-source-boundary".repeat(8)))).toBe(true);
+    expect(send.mock.calls[0]![2]).not.toContain("synthetic-");
     expect(Buffer.byteLength(send.mock.calls[0]![2] as string)).toBeLessThanOrEqual(16_384);
     expect((await pages.backlinks(OWNER, "node-br"))[0]).toMatchObject({ kind: "mention", from: { label: "coordinator" } });
     // Fault: a mention that reaches a block outside the owner's agents.
