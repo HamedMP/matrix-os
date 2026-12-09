@@ -77,3 +77,34 @@ describe("compute nodes as Your computers rows", () => {
     expect(within(row).getByText("SSH · Router blocks SSH.")).toBeTruthy();
   });
 });
+
+// Review follow-up (t1rq on 9e704eddd1): the problem and its fix sit together. A Needs you row opens
+// Settings › Add a computer at its Diagnostics step (deep link `computer-diagnostics`), no new tab path.
+describe("Fix from a Needs you row", () => {
+  it("opens the computer diagnostics deep link", async () => {
+    const { studioHost } = await import("../../../packages/ui/src/studio/registry/studio-host.js");
+    const openSettings = vi.spyOn(studioHost.host, "openSettings").mockImplementation(() => undefined);
+    render(<Probe list={async () => [node({ issues: [{ kind: "nat_unreachable", message: "Router blocks SSH.", fixCommand: "matrix node tailscale on" }] })]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Fix old-thinkpad" }));
+    expect(openSettings).toHaveBeenCalledWith("computer-diagnostics");
+    openSettings.mockRestore();
+  });
+
+  it("offers no Fix on a node without issues", async () => {
+    render(<Probe list={async () => [node()]} />);
+    await screen.findByRole("listitem");
+    expect(screen.queryByRole("button", { name: /^Fix / })).toBeNull();
+  });
+});
+
+describe("computer diagnostics deep link", () => {
+  it("lands on Add a computer at its Diagnostics step", async () => {
+    const { resolveSettingsDeepLink } = await import("../../../packages/ui/src/settings/section-redirects.js");
+    const { computeStepForSettingsTab } = await import("../../../packages/ui/src/compute-onboarding/index.js");
+    expect(resolveSettingsDeepLink("computer-diagnostics")).toEqual({ pageId: "add-computer", tab: "issues" });
+    expect(computeStepForSettingsTab("issues")).toBe("issues");
+    expect(computeStepForSettingsTab("computers")).toBe("computers");
+    expect(computeStepForSettingsTab(undefined)).toBe("add");
+    expect(computeStepForSettingsTab("anything-else")).toBe("add");
+  });
+});

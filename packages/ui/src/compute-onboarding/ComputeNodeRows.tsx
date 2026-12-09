@@ -6,6 +6,11 @@ import { IconButton } from "../studio/primitives/IconButton";
 import { Pill } from "../studio/primitives/Pill";
 import { relativeAge } from "../studio/model/current-computer.js";
 import { useComputeNodes } from "./compute-node-tree.js";
+import { studioHost } from "../studio/registry/studio-host.js";
+
+/** Settings deep link to Add a computer's Diagnostics step (87.4), see section-redirects. */
+const COMPUTER_DIAGNOSTICS_LINK = "computer-diagnostics";
+const openDiagnostics = () => studioHost.host.openSettings(COMPUTER_DIAGNOSTICS_LINK);
 
 type Connection = "connected" | "connecting" | "offline" | "needs-you";
 // The same tones as the hosted Main computer row (Figma 3g.8).
@@ -47,6 +52,8 @@ export function ComputeNodeRow({ node, now, onOpen }: { node: ComputeNode; now: 
         </div>
         <div className="mx-computers__row-actions">
           <Pill tone={pill.tone}>{pill.label}</Pill>
+          {/* The problem and its fix sit together (review on 9e704eddd1). */}
+          {connection === "needs-you" ? <Button tone="studio" variant="ghost" size="sm" aria-label={`Fix ${node.displayName}`} onClick={openDiagnostics}>Fix</Button> : null}
           {onOpen ? <IconButton icon={ChevronRight} label={`Open ${node.displayName}`} onClick={() => onOpen(node)} /> : null}
         </div>
       </div>
