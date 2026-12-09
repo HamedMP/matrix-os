@@ -658,6 +658,62 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect((await send(app, "POST", `${path}/new-version`, { type: "new_version" })).status).toBe(200);
   });
 
+  /**
+   * Outcome: a creator who presses "New version" on a listing's analytics lands in a new draft for
+   * the next version, with the listing details and earlier checks kept. Fault (Codex r7 P2-3): the
+   * only entry point by app was `create`, which answers with the retained submitted draft, so the
+   * creator was put back on the Submitted timeline of the version they had already sent.
+   */
+  it("create with newVersion starts the next version from the submitted draft, once, and keeps its details and checks", async () => {
+    const app = build("all", true);
+    await makeApp("clock", {}, { "index.html": "<p>Clock</p>", "about.html": "<p>About</p>" });
+    const create = (body: Record<string, unknown>) => send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "clock", ...body });
+    const clock = StorePublishDraftSchema.parse(await (await create({})).json());
+    const path = `/api/store/drafts/${clock.id}`;
+    const detailed = StorePublishDraftSchema.parse(await (await send(app, "PATCH", path, { type: "details", baseRevision: clock.revision, listing: { ...clock.listing, about: "Tells the time." } })).json());
+    expect(detailed.listing.about).toBe("Tells the time.");
+    await send(app, "POST", `${path}/scrub`, { type: "start" });
+    await waitScrub(app, clock.id);
+    expect((await send(app, "POST", `${path}/submit`, { type: "submit" })).status).toBe(200);
+
+    // The app picker's plain create still reopens what was submitted (the timeline).
+    const reopened = StorePublishDraftSchema.parse(await (await create({})).json());
+    expect(reopened).toMatchObject({ id: clock.id, step: "submitted" });
+    expect(reopened.submission).not.toBeNull();
+
+    // One file changed since the submitted version.
+    await writeFile(join(appDir("clock"), "index.html"), "<p>Clock, with seconds</p>");
+    const started = await create({ newVersion: true });
+    expect(started.status).toBe(201);
+    const next = StorePublishDraftSchema.parse(await started.json());
+    // The same draft, now open for the next version: details kept, only the changed file to check.
+    expect(next).toMatchObject({ id: clock.id, step: "details", submission: null, canSubmit: { ok: false, reason: "scrub_incomplete" } });
+    expect(next.listing.about).toBe("Tells the time.");
+    expect(next.scrub.filesTotal - next.scrub.filesChecked).toBe(1);
+
+    // Asked again (a double click, a retry after a lost reply): the same open draft, not rebuilt.
+    const again = StorePublishDraftSchema.parse(await (await create({ newVersion: true })).json());
+    expect(again).toMatchObject({ id: clock.id, step: "details", revision: next.revision, submission: null });
+    expect(StorePublishDraftSchema.parse(await (await create({})).json())).toMatchObject({ id: clock.id, step: "details", revision: next.revision });
+    expect(await readdir(join(homePath, "data/store-staging/drafts"))).toEqual([clock.id]);
+
+    // The next version goes through the same check and submit.
+    await send(app, "POST", `${path}/scrub`, { type: "start" });
+    expect((await waitScrub(app, clock.id)).canSubmit).toEqual({ ok: true, reason: "ok" });
+    expect((await send(app, "POST", `${path}/submit`, { type: "submit" })).status).toBe(200);
+
+    // A new version takes an editing slot like any open draft (one active draft per slot).
+    for (const appSlug of ["one", "two", "three"]) {
+      await makeApp(appSlug, {}, { "index.html": "<p>Draft</p>" });
+      expect((await send(app, "POST", "/api/store/drafts", { type: "create", appSlug })).status).toBe(201);
+    }
+    const full = await create({ newVersion: true });
+    expect(full.status).toBe(429);
+    expect(StorePublishDraftSchema.parse(await (await app.request(path)).json()).step).toBe("submitted");
+    // An app with no retained draft just starts one; anything but a boolean is refused.
+    expect((await create({ newVersion: "yes" })).status).toBe(400);
+  });
+
   it("a failed refresh keeps the checked copy the draft describes (Greptile #4174)", async () => {
     const app = build();
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
