@@ -35,6 +35,12 @@ describe("OwnerControlSurface", () => {
     expect(socket.sent).toEqual([{ t: "tap", seq: 1, x: 0.5, y: 0.25 }]);
   });
 
+  it("sends no tap for a click beside the screen", async () => {
+    const { screenEl } = await mount();
+    fireEvent.click(screenEl, { clientX: 20, clientY: 20 });
+    expect(socket.sent).toEqual([]);
+  });
+
   it("sends scrolls, named keys and typed text", async () => {
     const { screenEl, img } = await mount();
     fireEvent.wheel(img, { clientX: 100, clientY: 250, deltaX: 0, deltaY: 120 });
