@@ -9,6 +9,7 @@ import { host } from "@/platform/client";
 import { Button, ErrorBanner } from "@matrix-os/studio-ui";
 import { useAttachmentGranted } from "./attach-budget";
 import { isAppShortcut } from "./keymap";
+import { isLocal, localBridge, type LocalStreamHandle } from "./local";
 import type { PaneTarget } from "./layout";
 import { TERMINAL_FONT, terminalTheme } from "./xterm-theme";
 
@@ -49,6 +50,8 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
   const box = useRef<HTMLDivElement>(null);
   const termRef = useRef<{ term: Terminal; fit: FitAddon } | null>(null);
   const connection = useRef<TerminalConnection | null>(null);
+  /** This Mac: the herdr-core attachment (sized by this pane, like Herdr). */
+  const local = useRef<{ attachId: number; handle: LocalStreamHandle } | null>(null);
   const canonical = useRef<{ cols: number; rows: number } | null>(null);
   const presentRef = useRef<() => void>(() => undefined);
   const granted = useAttachmentGranted(paneId);
@@ -139,12 +142,30 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
     requestAnimationFrame(present);
 
     const input = term.onData((data) => {
-      try { connection.current?.send({ type: "input", data }); }
-      catch (error: unknown) { console.warn("[studio] terminal input not sent", error instanceof Error ? error.name : "unknown"); }
+      try {
+        if (local.current) local.current.handle.input(data, false);
+        else connection.current?.send({ type: "input", data });
+      } catch (error: unknown) { console.warn("[studio] terminal input not sent", error instanceof Error ? error.name : "unknown"); }
+    });
+    const binary = term.onBinary((data) => { local.current?.handle.input(data, true); });
+    // This Mac panes own their PTY size: every fit resizes the program's grid.
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const resized = term.onResize(({ cols, rows }) => {
+      if (!local.current) return;
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        const current = local.current;
+        if (!current) return;
+        void localBridge()?.invoke("local-terminal:resize", { attachId: current.attachId, ...clampSize(cols, rows) })
+          .catch((error: unknown) => console.warn("[studio] this mac resize failed", error instanceof Error ? error.name : "unknown"));
+      }, 40);
     });
     return () => {
       disposed = true;
       input.dispose();
+      binary.dispose();
+      resized.dispose();
+      if (resizeTimer) clearTimeout(resizeTimer);
       observer.disconnect();
       themeObserver.disconnect();
       textarea?.removeEventListener("focus", handleFocus);
@@ -162,10 +183,48 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
     current.term.write(fixture);
   }, [fixture]);
 
+  // This Mac: attach through the app's herdr-core, sized by this pane.
+  useEffect(() => {
+    const current = termRef.current;
+    if (!current || fixture !== undefined || !granted || !isLocal(target)) return;
+    const bridge = localBridge();
+    if (!bridge) { setState("error"); return; }
+    let cancelled = false;
+    let attachId: number | null = null;
+    setState("connecting");
+    try { current.fit.fit(); }
+    catch (error: unknown) { console.warn("[studio] terminal fit failed", error instanceof Error ? error.name : "unknown"); }
+    bridge.invoke("local-terminal:attach", { id: target.tabId, ...clampSize(current.term.cols, current.term.rows) }).then((reply) => {
+      if (!reply.ok || reply.attachId === undefined) { if (!cancelled) setState("error"); return; }
+      attachId = reply.attachId;
+      if (cancelled) { void bridge.invoke("local-terminal:detach", { attachId }); return; }
+      current.term.reset();
+      const handle = bridge.stream(reply.attachId, {
+        output: (data) => { current.term.write(data, () => handle?.ack(1)); },
+        closed: () => { if (!cancelled) setState("ended"); },
+      });
+      if (!handle) { setState("error"); return; }
+      local.current = { attachId: reply.attachId, handle };
+      handle.focus(document.hasFocus());
+      setState("live");
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      console.warn("[studio] this mac attach failed", error instanceof Error ? error.name : "unknown");
+      setState("error");
+    });
+    return () => {
+      cancelled = true;
+      local.current?.handle.close();
+      local.current = null;
+      if (attachId !== null) void bridge.invoke("local-terminal:detach", { attachId }).catch((error: unknown) => console.warn("[studio] this mac detach failed", error instanceof Error ? error.name : "unknown"));
+      setState((previous) => (previous === "ended" ? previous : "idle"));
+    };
+  }, [target.computer, target.workspaceId, target.tabId, granted, fixture, attempt]);
+
   // Live attachment while granted.
   useEffect(() => {
     const current = termRef.current;
-    if (!current || fixture !== undefined || !granted) return;
+    if (!current || fixture !== undefined || !granted || isLocal(target)) return;
     let cancelled = false;
     let opened: TerminalConnection | null = null;
     setState("connecting");

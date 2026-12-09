@@ -6,7 +6,7 @@ import type { ComputerKind, StudioComputer } from "@/platform/computers";
 import { IS_MAC } from "@/platform/keys";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
-import { useComputers } from "@/platform/use-computers";
+import { useStudioComputers } from "./computers";
 import { useWorkspace } from "@/platform/workspace";
 import { newTerminal } from "@/features/terminals/actions";
 import { useTerminals } from "@/features/terminals/store";
@@ -69,7 +69,7 @@ function Picker({ anchor, onClose, preset, presetProject, presetKind }: {
   anchor: RefObject<HTMLElement | null>; onClose(): void; preset?: string; presetProject?: string; presetKind: LaunchKind;
 }) {
   const client = useClient();
-  const { computers } = useComputers();
+  const { computers } = useStudioComputers();
   const rows = useAllSessionRows();
   const byComputer = useProjectsStore((state) => state.byComputer);
   const activeComputer = useWorkspace((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.computer ?? null);

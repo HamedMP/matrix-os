@@ -5,7 +5,8 @@ import { useClient } from "@/platform/client";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
 import { AgentMark, Button, Icon, Kbd, MachineChip, Popover, Spinner } from "@matrix-os/studio-ui";
-import { isTerminalTab, layoutOf, openTerminal } from "./actions";
+import { isTerminalTab, isThisMac, layoutOf, openTerminal } from "./actions";
+import { createLocal, LOCAL_WORKSPACE, localBridge, localHarnesses } from "./local";
 import { installCommand, listHarnesses, type HarnessState } from "./agents";
 import { createTab, ensureWorkspace, generatedName } from "./api";
 import { computerBase } from "./events";
@@ -49,7 +50,8 @@ function Menu({ computer, onClose }: { computer: string; onClose(): void }) {
 
   useEffect(() => {
     let cancelled = false;
-    computerBase(client, computer).then(listHarnesses).then((list) => { if (!cancelled) setHarnesses(list); }).catch((error: unknown) => {
+    const local = isThisMac(computer) && localBridge() !== null;
+    (local ? localHarnesses() : computerBase(client, computer).then(listHarnesses)).then((list) => { if (!cancelled) setHarnesses(list); }).catch((error: unknown) => {
       console.warn("[studio] agents list unavailable", error instanceof Error ? error.message : "unknown");
       if (!cancelled) setFailed(true);
     });
@@ -65,6 +67,14 @@ function Menu({ computer, onClose }: { computer: string; onClose(): void }) {
     setBusy(key);
     try {
       const ctx = shellContext(client);
+      if (isThisMac(computer) && localBridge()) {
+        // This Mac: herdr-core starts the shell or the harness itself (its command line is fixed in main).
+        const project = useTerminals.getState().agentProject;
+        const tabId = await createLocal({ ...(agent ? { agent } : {}), ...(project ? { folder: project.cwd } : {}) });
+        onClose();
+        openTerminal(ctx, { computer, workspaceId: LOCAL_WORKSPACE, tabId });
+        return;
+      }
       const base = await computerBase(client, computer);
       const project = useTerminals.getState().agentProject;
       const active = !project && isTerminalTab(ctx.activeTab) && ctx.activeTab.computer === computer ? layoutOf(ctx.activeTab) : null;

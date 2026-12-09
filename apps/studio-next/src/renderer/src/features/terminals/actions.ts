@@ -4,7 +4,8 @@ import { useComputersStore } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { askConfirm } from "@/shell/confirm";
 import { cleanName, createTab, deleteTab, ensureWorkspace, generatedName, renameTab, TerminalApiError } from "./api";
-import { computerBase, markSeen, refreshNow } from "./events";
+import { computerBase, markSeen as markSeenRemote, refreshNow } from "./events";
+import { createLocal, isLocal, LOCAL_WORKSPACE, localBridge, localCall, renameLocal, THIS_MAC } from "./local";
 import {
   focus, focusCycle, focusDirection, focusedLeaf, leaves, removeLeaf, resize, retarget, sameTarget, singlePane, split, swapDirection,
   toggleZoom, type Direction, type PaneLayout, type PaneTarget,
@@ -22,6 +23,21 @@ export const TERMINAL_KIND = "terminal";
 const DEFAULT_CWD = "projects";
 
 export const isTerminalTab = (tab: Tab | null | undefined): tab is Tab => tab?.kind === TERMINAL_KIND;
+
+/** True for This Mac (its terminals live in the app's herdr-core, not behind a gateway). */
+export function isThisMac(computer: string): boolean {
+  if (computer === THIS_MAC) return true;
+  return useComputersStore.getState().computers.some((candidate) => candidate.slot === computer && candidate.kind === "this-mac");
+}
+
+/** Clears a terminal's Done mark on every device (computer events socket, or This Mac's core). */
+function markSeen(computer: string, workspaceId: string, tabId: string): void {
+  if (workspaceId === LOCAL_WORKSPACE) {
+    void localCall("local-terminal:seen", tabId).catch((error: unknown) => console.warn("[studio] seen not sent", error instanceof Error ? error.message : "unknown"));
+    return;
+  }
+  markSeenRemote(computer, workspaceId, tabId);
+}
 
 /** The primary terminal a shell tab was opened for (its params). */
 export function tabTarget(tab: Tab): PaneTarget | null {
@@ -99,6 +115,11 @@ export interface ProjectRef { id: string; cwd: string }
  * else beside the focused one (same workspace and folder) when it runs there.
  */
 export async function startTerminal(client: MatrixClient, computer: string, near?: PaneTarget, project?: ProjectRef, command?: string[], name = generatedName()): Promise<PaneTarget> {
+  if (isThisMac(computer) && localBridge()) {
+    const nearFolder = near && isLocal(near) ? factsOf(near)?.cwd : undefined;
+    const folder = project?.cwd ?? (nearFolder && !nearFolder.startsWith("/") && !nearFolder.startsWith("~") ? nearFolder : undefined);
+    return { computer, workspaceId: LOCAL_WORKSPACE, tabId: await createLocal(folder ? { folder } : {}) };
+  }
   const base = await computerBase(client, computer);
   const nearFacts = !project && near && near.computer === computer ? factsOf(near) : undefined;
   const workspaceId = project ? (await ensureWorkspace(base, project.id)).id : nearFacts?.workspaceId ?? (await ensureWorkspace(base)).id;
@@ -195,7 +216,8 @@ export async function closePane(ctx: ShellContext, tabId: string, leafId?: strin
   }
   if (!fixture && facts?.state !== "finished") {
     try {
-      await deleteTab(await computerBase(ctx.client, leaf.target.computer), leaf.target.workspaceId, leaf.target.tabId);
+      if (isLocal(leaf.target)) await localCall("local-terminal:kill", leaf.target.tabId);
+      else await deleteTab(await computerBase(ctx.client, leaf.target.computer), leaf.target.workspaceId, leaf.target.tabId);
     } catch (error: unknown) {
       if (!(error instanceof TerminalApiError && error.code === "not_found")) { failed(ctx, "Couldn't end the terminal", error); return; }
     }
@@ -228,6 +250,11 @@ export async function renamePane(ctx: ShellContext, target: PaneTarget, value: s
     return current ? { ...all, [facts.key]: { ...current, name: next } } : all;
   });
   setName(name);
+  if (isLocal(target)) {
+    try { await renameLocal(target.tabId, name); }
+    catch (error: unknown) { setName(before); failed(ctx, "Couldn't rename the terminal", error); }
+    return;
+  }
   try {
     const base = await computerBase(ctx.client, target.computer);
     if (facts.revision === undefined) await refreshNow(ctx.client, target.computer);

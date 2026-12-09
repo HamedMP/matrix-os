@@ -5,12 +5,13 @@ import { useClient } from "@/platform/client";
 import type { ComputerKind, StudioComputer } from "@/platform/computers";
 import type { SessionRow } from "@/platform/feature";
 import { shellContext } from "@/platform/shell-context";
-import { useComputers } from "@/platform/use-computers";
+import { useStudioComputers } from "./computers";
 import { useWorkspace } from "@/platform/workspace";
 import { useComputerFilter } from "@/shell/computer-filter";
 import { useRunCommand } from "@/shell/commands";
 import { canReorder, reorderRow, rowTarget } from "@/features/terminals/row-actions";
 import { TerminalRowMenu } from "@/features/terminals/RowMenu";
+import { localBridge } from "@/features/terminals/local";
 import { cx, Dot, GlyphIcon, Icon, IconButton, Kbd, LetterTile, Spinner, StatusGlyph } from "@matrix-os/studio-ui";
 import { fixtureActive } from "@/platform/launch";
 import { openAddProject } from "./AddProject";
@@ -27,7 +28,7 @@ import { useKindedRows } from "./use-sessions";
  * and remembers it; each computer's and project's "+" opens the New… launch picker (3b.16).
  */
 export function StudioSidebar() {
-  const { computers, status } = useComputers();
+  const { computers, status } = useStudioComputers();
   const kinded = useKindedRows();
   const rows = kinded.map((entry) => entry.row);
   const only = useComputerFilter((state) => state.slot);
@@ -185,7 +186,7 @@ function ComputerSection({ group, rows }: { group: ComputerGroup; rows: readonly
           {group.loose.map((kinds) => <KindSection key={kinds.kind} parent={`computer:${computer.slot}`} group={kinds} computer={computer.slot} level={0} />)}
           {group.projects.map((project) => <ProjectSection key={project.id} computer={computer.slot} project={project} />)}
           {computer.kind === "this-mac" && group.projects.length === 0 && group.loose.length === 0 ? (
-            <div className="type-caption flex h-7 items-center pl-[22px] text-text-faint">This Mac's terminals open in the desktop app.</div>
+            <div className="type-caption flex h-7 items-center pl-[22px] text-text-faint">{localBridge() ? "No terminals yet" : "This Mac's terminals open in the desktop app."}</div>
           ) : null}
           {!offline && computer.kind !== "this-mac" ? <AddProjectRow computer={computer.slot} /> : null}
         </>

@@ -8,6 +8,7 @@ import { Icon, Kbd, Pill, StatusGlyph } from "@matrix-os/studio-ui";
 import { isTerminalTab, openTerminal, syncTab } from "./actions";
 import { listDirectory, searchScreens, type DirectoryEntry, type SearchHit } from "./api";
 import { computerBase } from "./events";
+import { localBridge, withThisMac } from "./local";
 import { focusedLeaf, sameTarget, split, type PaneTarget } from "./layout";
 import { factsKey, statusOf, titleOf } from "./model";
 import { computerSlug, highlight, pickerGroups, snippet, type PickerItem } from "./picker-model";
@@ -26,7 +27,9 @@ function Picker({ onClose }: { onClose(): void }) {
   const client = useClient();
   const { computers } = useComputers();
   const facts = useTerminals((state) => state.facts);
-  const reachable = useMemo(() => computers.filter((computer) => computer.kind !== "this-mac" && computer.health !== "offline"), [computers]);
+  // This Mac (desktop app) lists its terminals from facts; computers add their directory and screen search.
+  const reachable = useMemo(() => withThisMac(computers).filter((computer) => (computer.kind !== "this-mac" || localBridge() !== null) && computer.health !== "offline"), [computers]);
+  const remote = useMemo(() => reachable.filter((computer) => computer.kind !== "this-mac"), [reachable]);
   const [directory, setDirectory] = useState<Record<string, DirectoryEntry[]>>({});
   const [hits, setHits] = useState<Record<string, SearchHit[]>>({});
   const [query, setQuery] = useState("");
@@ -44,13 +47,13 @@ function Picker({ onClose }: { onClose(): void }) {
   // Addresses: each computer's terminal directory, read once per open.
   useEffect(() => {
     let cancelled = false;
-    for (const computer of reachable) {
+    for (const computer of remote) {
       void computerBase(client, computer.slot).then(listDirectory).then((entries) => {
         if (!cancelled) setDirectory((all) => ({ ...all, [computer.slot]: entries }));
       }).catch((error: unknown) => console.warn("[studio] terminal directory unavailable", error instanceof Error ? error.message : "unknown"));
     }
     return () => { cancelled = true; };
-  }, [client, reachable]);
+  }, [client, remote]);
 
   // Screen text: the computer's literal search, debounced, cancelled on the next keystroke.
   useEffect(() => {
@@ -58,7 +61,7 @@ function Picker({ onClose }: { onClose(): void }) {
     if (q.length < 2) { setHits({}); return; }
     const abort = new AbortController();
     const timer = setTimeout(() => {
-      for (const computer of reachable) {
+      for (const computer of remote) {
         void computerBase(client, computer.slot)
           .then((base) => searchScreens(base, q, computerSlug(computer.label, computer.slot), abort.signal))
           .then((found) => setHits((all) => ({ ...all, [computer.slot]: found })))
@@ -66,7 +69,7 @@ function Picker({ onClose }: { onClose(): void }) {
       }
     }, SEARCH_DEBOUNCE_MS);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [client, reachable, query]);
+  }, [client, remote, query]);
 
   const items = useMemo<PickerItem[]>(() => {
     const out: PickerItem[] = [];

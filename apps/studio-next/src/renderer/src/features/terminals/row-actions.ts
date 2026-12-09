@@ -5,6 +5,7 @@ import { failed, hidePane, isTerminalTab, layoutOf, openTerminal, showBeside } f
 import { deleteTab, listDirectory, listWorkspaces, reorderTabs, TerminalApiError } from "./api";
 import { computerBase, refreshNow } from "./events";
 import { leaves, sameTarget, type PaneTarget } from "./layout";
+import { isLocal, localCall } from "./local";
 import { factsKey, isBusy } from "./model";
 import { useTerminals } from "./store";
 
@@ -13,12 +14,13 @@ import { useTerminals } from "./store";
  * reorder). Rows carry the facts key `${computer}|${workspaceId}:${tabId}`.
  */
 
-const KEY = /^([^|]{1,80})\|(tws_[0-9a-f]{32}):(tt_[0-9a-f]{32})$/;
+const KEY = /^([^|]{1,80})\|(?:(tws_[0-9a-f]{32}):(tt_[0-9a-f]{32})|local:([A-Za-z0-9][A-Za-z0-9._/-]{0,96}))$/;
 
-/** The terminal a sidebar row id names, or null for rows that are not live terminals. */
+/** The terminal a sidebar row id names (a computer's `tws_…:tt_…` or This Mac's `local:t7`), else null. */
 export function rowTarget(rowId: string): PaneTarget | null {
   const match = KEY.exec(rowId);
-  return match ? { computer: match[1]!, workspaceId: match[2]!, tabId: match[3]! } : null;
+  if (!match) return null;
+  return match[4] ? { computer: match[1]!, workspaceId: "local", tabId: match[4] } : { computer: match[1]!, workspaceId: match[2]!, tabId: match[3]! };
 }
 
 const factsOf = (target: PaneTarget) => useTerminals.getState().facts[factsKey(target.computer, target.workspaceId, target.tabId)];
@@ -50,6 +52,11 @@ export function renameRow(ctx: ShellContext, target: PaneTarget): void {
 /** Copies the terminal's Herdr address (`main/3`), the one `matrix shell connect` takes. */
 export async function copyRowAddress(ctx: ShellContext, target: PaneTarget): Promise<void> {
   try {
+    if (isLocal(target)) {
+      await navigator.clipboard.writeText(target.tabId);
+      ctx.notify({ id: "terminal-address", tone: "success", title: "Address copied", body: target.tabId });
+      return;
+    }
     const entries = await listDirectory(await computerBase(ctx.client, target.computer));
     const entry = entries.find((candidate) => candidate.ref.workspaceId === target.workspaceId && candidate.ref.tabId === target.tabId);
     if (!entry) throw new TerminalApiError(404, "not_found");
@@ -69,7 +76,8 @@ export async function endRow(ctx: ShellContext, target: PaneTarget): Promise<voi
   }
   if (facts?.state !== "finished") {
     try {
-      await deleteTab(await computerBase(ctx.client, target.computer), target.workspaceId, target.tabId);
+      if (isLocal(target)) await localCall("local-terminal:kill", target.tabId);
+      else await deleteTab(await computerBase(ctx.client, target.computer), target.workspaceId, target.tabId);
     } catch (error: unknown) {
       if (!(error instanceof TerminalApiError && error.code === "not_found")) { failed(ctx, "Couldn't end the terminal", error); return; }
     }
@@ -85,7 +93,7 @@ export async function endRow(ctx: ShellContext, target: PaneTarget): Promise<voi
 export function canReorder(dragId: string, overId: string): boolean {
   const from = rowTarget(dragId);
   const to = rowTarget(overId);
-  return Boolean(from && to && from.computer === to.computer && from.workspaceId === to.workspaceId && from.tabId !== to.tabId);
+  return Boolean(from && to && !isLocal(from) && from.computer === to.computer && from.workspaceId === to.workspaceId && from.tabId !== to.tabId);
 }
 
 /** The new tab order with `moved` placed before `before` (or after it, when moving down). */
