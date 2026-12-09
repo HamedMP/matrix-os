@@ -28,12 +28,14 @@ function CommentRow({ comment }: { comment: ReviewComment }) {
  * 3h.4 review batch (BRD-2, Figma `3095:50701`): the comments collected from a diff, which are addressed,
  * and Send to the chosen agents. Mounted by the diff surfaces (source control, Markdown review).
  */
-export function ReviewBatchPanel({ client, batchId, agents, onClose }: {
+export function ReviewBatchPanel({ client, batchId, agents, onClose, revision = 0 }: {
   client: AgentsClient;
   batchId: string;
   /** Agents the batch can go to; `harness` shows their mark. */
   agents: ReadonlyArray<{ nodeId: string; name: string; harness?: string | null }>;
   onClose(): void;
+  /** Bump when the host adds comments, so the panel re-reads the batch and keeps the chosen agents. */
+  revision?: number;
 }) {
   const [batch, setBatch] = useState<ReviewBatch | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -48,7 +50,7 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose }: {
       if (live) setError("This review batch is unavailable right now");
     });
     return () => { live = false; };
-  }, [client, batchId, tick]);
+  }, [client, batchId, tick, revision]);
 
   // While agents work on a sent batch, refresh what they addressed.
   const waiting = batch?.state === "sent" && batch.counts.addressed < batch.counts.total;
@@ -78,7 +80,7 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose }: {
   return <section aria-label="Review batch" className="agents-review">
     <header className="agents-review-head">
       <h3>Review batch</h3>
-      {batch ? <Pill tone="info">{batch.comments.length} comments</Pill> : null}
+      {batch ? <Pill tone="info">{batch.comments.length} {batch.comments.length === 1 ? "comment" : "comments"}</Pill> : null}
       <IconButton icon={X} label="Close" className="agents-review-close" onClick={onClose} />
     </header>
     {error && !batch ? <p role="alert" className="agents-review-error">{error}</p> : null}
