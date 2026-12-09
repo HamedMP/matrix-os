@@ -6,22 +6,28 @@ import { AgentBrowserPanel } from "./AgentBrowserPanel.js";
 import { BrowserRunsView } from "./BrowserRunsView.js";
 import { ChatBrowserRuns } from "./ChatBrowserRuns.js";
 import { studioHost } from "../studio/registry/studio-host.js";
-import { BROWSER_RUNS_TITLE, browserRunsClient, browserRunsTabRef } from "./default-client.js";
+import { BROWSER_RUNS_TITLE, browserRunsTabRef, useBrowserRunsClient } from "./default-client.js";
 import { focusBrowserRun } from "./run-focus.js";
+
+// Each surface is keyed by the client version: when a host binds the gateway client after the first
+// render (or unbinds on sign-out), the surface remounts and reloads from the new client.
 
 /** Right panel › Agent browser, bound to the shared client. */
 export function AgentBrowserTab({ context }: { context: RightPanelContext }) {
-  return <AgentBrowserPanel client={browserRunsClient()} computerId={context.computerId} />;
+  const { client, version } = useBrowserRunsClient();
+  return <AgentBrowserPanel key={version} client={client} computerId={context.computerId} />;
 }
 
 /** The `__browser-runs__` surface on every host. */
 export function BrowserRunsSurface() {
-  return <BrowserRunsView client={browserRunsClient()} />;
+  const { client, version } = useBrowserRunsClient();
+  return <BrowserRunsView key={version} client={client} />;
 }
 
 /** Settings › Browser (Agent access) for every computer. */
 export function BrowserSettingsPage(_props: SettingsPageProps) {
-  return <AgentAccessSettings client={browserRunsClient()} />;
+  const { client, version } = useBrowserRunsClient();
+  return <AgentAccessSettings key={version} client={client} />;
 }
 
 export interface ChatBrowserRunsSlotProps {
@@ -37,8 +43,9 @@ export interface ChatBrowserRunsSlotProps {
  */
 export function ChatBrowserRunsSlot({ chatId, onWatch, onOpenInBrowser, onOpenSettings }: ChatBrowserRunsSlotProps) {
   const host = studioHost.host;
+  const { client, version } = useBrowserRunsClient();
   return (
-    <ChatBrowserRuns client={browserRunsClient()} chatId={chatId} onOpenInBrowser={onOpenInBrowser}
+    <ChatBrowserRuns key={version} client={client} chatId={chatId} onOpenInBrowser={onOpenInBrowser}
       onWatch={onWatch ?? ((run) => {
         focusBrowserRun(run.runId);
         host.openTab(browserRunsTabRef(run.computerId), { title: BROWSER_RUNS_TITLE });

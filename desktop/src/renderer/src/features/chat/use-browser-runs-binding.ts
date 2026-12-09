@@ -12,6 +12,7 @@ export function useBrowserRunsBinding(): void {
   const api = useConnection((state) => state.api);
   useEffect(() => {
     if (!api) return undefined;
-    return bindBrowserRunsClient(browserRunsClientFor(matrixClientFor(api).computer("primary")));
+    // The signed-in ApiClient is the selected computer's gateway; MatrixClient.call goes straight to it.
+    return bindBrowserRunsClient(browserRunsClientFor(matrixClientFor(api)));
   }, [api]);
 }

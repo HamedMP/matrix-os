@@ -1,6 +1,7 @@
 import type { Kysely } from "kysely";
 import { appOsFailure, type AppOsCallReply, type AppOsErrorCode } from "@matrix-os/contracts/app-os";
 import { registerOperationHandler, type OperationContext } from "../public-api/operation-handlers.js";
+import { BrowserRunLifecycle } from "./run-lifecycle.js";
 import { BrowserRunsError, BrowserRunsStore } from "./store.js";
 
 /** How often expired holds stop and old runs are pruned. */
@@ -15,7 +16,12 @@ const FAILURE: Record<BrowserRunsError["code"], Exclude<AppOsErrorCode, "approva
  * the owner database, behind `browser_agent_runs`. Owner-only operations refuse app callers here as well as
  * in the bindings (defence in depth). Errors are App OS codes only; nothing about pages or URLs is logged.
  */
-export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> | null; now?: () => Date }): { close(): Promise<void>; store(): Promise<BrowserRunsStore | null> } {
+export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> | null; now?: () => Date }): {
+  close(): Promise<void>;
+  store(): Promise<BrowserRunsStore | null>;
+  /** The agent side (broker, bot runtime) over the same database; null without one. */
+  lifecycle(): Promise<BrowserRunLifecycle | null>;
+} {
   let ready: Promise<BrowserRunsStore> | null = null;
   const store = async (): Promise<BrowserRunsStore | null> => {
     const db = deps.kysely();
@@ -52,18 +58,10 @@ export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> |
   registerOperationHandler("browser.runs.list", (_p, input, ctx) => serve(ctx, (runs) => runs.list({ ...input, limit: input.limit ?? 50 })));
   registerOperationHandler("browser.runs.get", (_p, input, ctx) => serve(ctx, (runs) => runs.get(input.runId)));
   registerOperationHandler("browser.runs.steps", (_p, input, ctx) => serve(ctx, (runs) => runs.steps(input.runId, input.cursor)));
-  registerOperationHandler("browser.runs.stop", (_p, input, ctx) => serve(ctx, async (runs) => {
-    const stopped = await runs.stop(input.runId, input.baseRevision);
-    await runs.promoteQueued(stopped.computerId);
-    return stopped;
-  }));
+  registerOperationHandler("browser.runs.stop", (_p, input, ctx) => serve(ctx, (runs) => runs.stop(input.runId, input.baseRevision)));
   registerOperationHandler("browser.runs.takeControl", (_p, input, ctx) => serve(ctx, (runs) => runs.takeControl(input.runId, input.baseRevision), true));
   registerOperationHandler("browser.runs.handBack", (_p, input, ctx) => serve(ctx, (runs) => runs.handBack(input.runId, input.baseRevision), true));
-  registerOperationHandler("browser.runs.decide", (_p, input, ctx) => serve(ctx, async (runs) => {
-    const decided = await runs.decide(input.runId, input.approvalId, input.decision);
-    if (decided.state === "stopped") await runs.promoteQueued(decided.computerId);
-    return decided;
-  }, true));
+  registerOperationHandler("browser.runs.decide", (_p, input, ctx) => serve(ctx, (runs) => runs.decide(input.runId, input.approvalId, input.decision), true));
   registerOperationHandler("browser.agentAccess.get", (_p, input, ctx) => serve(ctx, (runs) => runs.access(input.computerId)));
   registerOperationHandler("browser.agentAccess.list", (_p, _input, ctx) => serve(ctx, (runs) => runs.listAccess()));
   registerOperationHandler("browser.agentAccess.set", (_p, input, ctx) => serve(ctx, (runs) => runs.setAccess(input), true));
@@ -80,6 +78,11 @@ export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> |
 
   return {
     store,
+    async lifecycle() {
+      const db = deps.kysely();
+      const runs = await store();
+      return db && runs ? new BrowserRunLifecycle(db, runs, deps.now) : null;
+    },
     async close() {
       clearInterval(sweep);
       ready = null;

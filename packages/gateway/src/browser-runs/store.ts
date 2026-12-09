@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type RawBuilder } from "kysely";
 import {
-  BrowserAgentAccessSchema, BrowserRunSchema, BrowserRunStepSchema, MAX_BROWSER_RUN_STEPS, NO_CHAT_GRANT_RISK_CLASSES, PREAPPROVABLE_RISK_CLASSES,
+  BrowserAgentAccessSchema, BrowserRunSchema, BrowserRunStepSchema, NO_CHAT_GRANT_RISK_CLASSES, PREAPPROVABLE_RISK_CLASSES,
   type BrowserActor, type BrowserAgentAccess, type BrowserAgentAccessListResponse, type BrowserApproval, type BrowserDecision,
-  type BrowserPreapprovalGroup, type BrowserRiskClass, type BrowserRun, type BrowserRunResult, type BrowserRunsListRequest,
+  type BrowserPreapprovalGroup, type BrowserRiskClass, type BrowserRun, type BrowserRunsListRequest,
   type BrowserRunStep, type BrowserRunsListResponse,
 } from "@matrix-os/contracts/browser-runs";
 
@@ -24,14 +24,18 @@ export const BROWSER_RUNS_LIMITS = {
 /** Classes that are always a hand-off: the agent may never perform them, whatever the mode or grant. */
 export const HANDOFF_RISK_CLASSES: readonly BrowserRiskClass[] = ["sign_in", "credentials", "upload", "permission"];
 
-const ACTIVE = ["first_use", "queued", "browsing", "waiting_approval", "handoff", "owner_control"] as const;
+export const ACTIVE_RUN_STATES = ["first_use", "queued", "browsing", "waiting_approval", "handoff", "owner_control"] as const;
+const ACTIVE = ACTIVE_RUN_STATES;
 
-type Row = Record<string, unknown>;
+/** The owner's saved approval mode, for rows created before or after it was chosen. */
+export const POLICY_MODE = sql`COALESCE((SELECT mode FROM browser_agent_policy WHERE id = 1), 'risky')`;
+
+export type Row = Record<string, unknown>;
 const iso = (value: unknown): string => (value instanceof Date ? value : new Date(String(value))).toISOString();
 const isoOrNull = (value: unknown): string | null => (value === null || value === undefined ? null : iso(value));
 const json = <T>(value: unknown): T => (typeof value === "string" ? JSON.parse(value) as T : value as T);
 
-function toRun(row: Row): BrowserRun {
+export function toRun(row: Row): BrowserRun {
   return BrowserRunSchema.parse({
     runId: row.run_id, computerId: row.computer_id, computerName: row.computer_name, actor: json<BrowserActor>(row.actor), actorLabel: row.actor_label,
     windowId: row.window_id ?? null, state: row.state, phase: row.phase, title: row.title, url: row.url ?? null, lastStep: row.last_step ?? null,
@@ -41,7 +45,7 @@ function toRun(row: Row): BrowserRun {
   });
 }
 
-function toStep(row: Row): BrowserRunStep {
+export function toStep(row: Row): BrowserRunStep {
   return BrowserRunStepSchema.parse({
     runId: row.run_id, seq: Number(row.seq), verb: row.verb, targetLabel: row.target_label, state: row.state, riskClass: row.risk_class ?? null,
     decisionRef: row.decision_ref ?? null, thumbRef: row.thumb_ref ?? null, durationMs: row.duration_ms === null ? null : Number(row.duration_ms), at: iso(row.at),
@@ -52,7 +56,8 @@ function toAccess(row: Row, inUse: number, queued: number): BrowserAgentAccess {
   return BrowserAgentAccessSchema.parse({
     computerId: row.computer_id, state: row.state, mode: row.mode, windowsInUse: inUse, windowCap: Number(row.window_cap),
     signedInSites: json<string[]>(row.signed_in_sites), revision: Number(row.revision),
-    ...(row.computer_name ? { computerName: row.computer_name } : {}), ...(row.computer_kind ? { computerKind: row.computer_kind } : {}), queued,
+    ...(row.computer_name ? { computerName: row.computer_name } : {}), ...(row.computer_kind ? { computerKind: row.computer_kind } : {}),
+    queued: Math.min(queued, 32),
   });
 }
 
@@ -119,6 +124,32 @@ export class BrowserRunsStore {
         created_at TIMESTAMPTZ NOT NULL, revoked_at TIMESTAMPTZ
       )`.execute(this.db);
     await sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_browser_preapprovals_live ON browser_routine_preapprovals (routine_id, origin, action_class) WHERE revoked_at IS NULL`.execute(this.db);
+    // The owner's one approval mode; new computers take it, Settings shows it even before any computer exists.
+    await sql`CREATE TABLE IF NOT EXISTS browser_agent_policy (id SMALLINT PRIMARY KEY CHECK (id = 1), mode TEXT NOT NULL DEFAULT 'risky')`.execute(this.db);
+  }
+
+  /**
+   * Queue positions are derived on read from the current order (interactive first, then oldest), so a
+   * promotion never leaves a stale "#2 in queue" behind.
+   */
+  private async withQueues(runs: BrowserRun[]): Promise<BrowserRun[]> {
+    const computers = [...new Set(runs.filter((run) => run.state === "queued").map((run) => run.computerId))];
+    if (computers.length === 0) return runs;
+    const rows = await sql<{ run_id: string; computer_id: string; position: string; busy: string; cap: string | null }>`
+      SELECT q.run_id, q.computer_id, q.position,
+        (SELECT COUNT(*) FROM browser_runs b WHERE b.computer_id = q.computer_id AND b.state IN ('browsing', 'waiting_approval', 'handoff', 'owner_control')) AS busy,
+        (SELECT window_cap FROM browser_agent_access a WHERE a.computer_id = q.computer_id) AS cap
+      FROM (
+        SELECT run_id, computer_id, ROW_NUMBER() OVER (PARTITION BY computer_id ORDER BY interactive DESC, started_at, run_id) AS position
+        FROM browser_runs WHERE state = 'queued' AND computer_id IN (${sql.join(computers)})
+      ) q`.execute(this.db);
+    const byRun = new Map(rows.rows.map((row) => [row.run_id, row]));
+    return runs.map((run) => {
+      const row = run.state === "queued" ? byRun.get(run.runId) : undefined;
+      if (!row) return run;
+      const totalWindows = Math.max(1, Number(row.cap ?? 1));
+      return { ...run, queue: { position: Number(row.position), busyWindows: Math.min(Number(row.busy), totalWindows), totalWindows } };
+    });
   }
 
   // ---- owner reads ----
@@ -132,14 +163,14 @@ export class BrowserRunsStore {
         AND (${query.chatId ?? null}::text IS NULL OR chat_id = ${query.chatId ?? null})
         AND (${query.state ?? null}::text IS NULL OR state = ${query.state ?? null})
       ORDER BY started_at DESC, run_id LIMIT ${query.limit + 1} OFFSET ${offset}`.execute(this.db);
-    const page = rows.rows.slice(0, query.limit).map(toRun);
+    const page = await this.withQueues(rows.rows.slice(0, query.limit).map(toRun));
     return { runs: page, nextCursor: rows.rows.length > query.limit ? String(offset + query.limit) : null };
   }
 
   async get(runId: string): Promise<BrowserRun> {
     const rows = await sql<Row>`SELECT * FROM browser_runs WHERE run_id = ${runId}`.execute(this.db);
     if (!rows.rows[0]) throw new BrowserRunsError("not_found");
-    return toRun(rows.rows[0]);
+    return (await this.withQueues([toRun(rows.rows[0])]))[0]!;
   }
 
   async steps(runId: string, cursor?: string): Promise<{ steps: BrowserRunStep[]; nextCursor: string | null }> {
@@ -164,9 +195,12 @@ export class BrowserRunsStore {
     throw new BrowserRunsError(current.revision !== baseRevision ? "conflict" : "invalid_action");
   }
 
-  stop(runId: string, baseRevision: number): Promise<BrowserRun> {
-    return this.update(runId, baseRevision, ACTIVE,
+  /** Stops the run and hands its window to the next queued run. */
+  async stop(runId: string, baseRevision: number): Promise<BrowserRun> {
+    const stopped = await this.update(runId, baseRevision, ACTIVE,
       sql`state = 'stopped', phase = 'idle', approval = NULL, window_id = NULL, control_since = NULL, reason = 'Stopped by you', ended_at = ${this.now()}`);
+    await this.promoteQueued(stopped.computerId);
+    return stopped;
   }
 
   takeControl(runId: string, baseRevision: number): Promise<BrowserRun> {
@@ -184,6 +218,12 @@ export class BrowserRunsStore {
    * chat-wide grant is refused for purchase/delete/unknown, and a hand-off class can only be skipped.
    */
   async decide(runId: string, approvalId: string, decision: BrowserDecision): Promise<BrowserRun> {
+    const decided = await this.decideInTransaction(runId, approvalId, decision);
+    if (decided.state === "stopped") await this.promoteQueued(decided.computerId);
+    return decided;
+  }
+
+  private decideInTransaction(runId: string, approvalId: string, decision: BrowserDecision): Promise<BrowserRun> {
     return this.db.transaction().execute(async (trx) => {
       const rows = await sql<Row>`SELECT * FROM browser_runs WHERE run_id = ${runId} FOR UPDATE`.execute(trx);
       if (!rows.rows[0]) throw new BrowserRunsError("not_found");
@@ -234,16 +274,21 @@ export class BrowserRunsStore {
   /** Registers a computer the owner has (from the computers list); keeps the owner's answers. */
   async upsertComputer(input: { computerId: string; computerName: string; computerKind?: string; windowCap: number }): Promise<void> {
     await sql`
-      INSERT INTO browser_agent_access (computer_id, computer_name, computer_kind, window_cap)
-      VALUES (${input.computerId}, ${input.computerName}, ${input.computerKind ?? null}, ${input.windowCap})
+      INSERT INTO browser_agent_access (computer_id, computer_name, computer_kind, window_cap, mode)
+      VALUES (${input.computerId}, ${input.computerName}, ${input.computerKind ?? null}, ${input.windowCap}, ${POLICY_MODE})
       ON CONFLICT (computer_id) DO UPDATE SET computer_name = EXCLUDED.computer_name, computer_kind = EXCLUDED.computer_kind, window_cap = EXCLUDED.window_cap`.execute(this.db);
   }
 
   async access(computerId: string): Promise<BrowserAgentAccess> {
     const rows = await sql<Row>`SELECT * FROM browser_agent_access WHERE computer_id = ${computerId}`.execute(this.db);
     const usage = (await this.usage()).get(computerId) ?? { inUse: 0, queued: 0 };
-    const row = rows.rows[0] ?? { computer_id: computerId, state: "unset", mode: "risky", window_cap: 1, signed_in_sites: [], revision: 0 };
+    const row = rows.rows[0] ?? { computer_id: computerId, state: "unset", mode: await this.policyMode(), window_cap: 1, signed_in_sites: [], revision: 0 };
     return toAccess(row, usage.inUse, usage.queued);
+  }
+
+  private async policyMode(): Promise<"risky" | "every_action"> {
+    const rows = await sql<{ mode: string }>`SELECT ${POLICY_MODE} AS mode`.execute(this.db);
+    return rows.rows[0]?.mode === "every_action" ? "every_action" : "risky";
   }
 
   async listAccess(): Promise<BrowserAgentAccessListResponse> {
@@ -253,7 +298,7 @@ export class BrowserRunsStore {
       const used = usage.get(String(row.computer_id)) ?? { inUse: 0, queued: 0 };
       return toAccess(row, used.inUse, used.queued);
     });
-    return { computers, mode: computers.some((row) => row.mode === "every_action") ? "every_action" : "risky" };
+    return { computers, mode: await this.policyMode() };
   }
 
   /**
@@ -262,7 +307,7 @@ export class BrowserRunsStore {
    */
   async setAccess(input: { computerId: string; state: "allowed" | "denied"; mode: "risky" | "every_action"; baseRevision: number }): Promise<BrowserAgentAccess> {
     await this.db.transaction().execute(async (trx) => {
-      await sql`INSERT INTO browser_agent_access (computer_id) VALUES (${input.computerId}) ON CONFLICT DO NOTHING`.execute(trx);
+      await sql`INSERT INTO browser_agent_access (computer_id, mode) VALUES (${input.computerId}, ${POLICY_MODE}) ON CONFLICT DO NOTHING`.execute(trx);
       const updated = await sql`
         UPDATE browser_agent_access SET state = ${input.state}, mode = ${input.mode}, revision = revision + 1
         WHERE computer_id = ${input.computerId} AND revision = ${input.baseRevision} RETURNING computer_id`.execute(trx);
@@ -300,9 +345,12 @@ export class BrowserRunsStore {
     });
   }
 
-  /** One statement: the approval mode applies to every computer at once. */
+  /** Saves the owner's one approval mode and applies it to every computer, in one transaction. */
   async setMode(mode: "risky" | "every_action"): Promise<BrowserAgentAccessListResponse> {
-    await sql`UPDATE browser_agent_access SET mode = ${mode}, revision = revision + 1 WHERE mode <> ${mode}`.execute(this.db);
+    await this.db.transaction().execute(async (trx) => {
+      await sql`INSERT INTO browser_agent_policy (id, mode) VALUES (1, ${mode}) ON CONFLICT (id) DO UPDATE SET mode = EXCLUDED.mode`.execute(trx);
+      await sql`UPDATE browser_agent_access SET mode = ${mode}, revision = revision + 1 WHERE mode <> ${mode}`.execute(trx);
+    });
     return this.listAccess();
   }
 
@@ -332,122 +380,17 @@ export class BrowserRunsStore {
     return this.listPreapprovals();
   }
 
-  // ---- agent side (broker / bot runtime), never reachable from the public API ----
-
   /**
-   * Opens a run for an actor. Denied computers refuse (`no_access`); an unanswered computer parks the run in
-   * `first_use`; a full computer queues it (32 at most); otherwise it leases a window and browses.
+   * Expired holds stop cleanly and free their windows for queued runs; finished runs older than 30 days are
+   * pruned (steps cascade).
    */
-  async startRun(input: StartRunInput): Promise<BrowserRun> {
-    return this.db.transaction().execute(async (trx) => {
-      await sql`INSERT INTO browser_agent_access (computer_id, computer_name) VALUES (${input.computerId}, ${input.computerName}) ON CONFLICT DO NOTHING`.execute(trx);
-      const access = (await sql<Row>`SELECT * FROM browser_agent_access WHERE computer_id = ${input.computerId} FOR UPDATE`.execute(trx)).rows[0]!;
-      if (access.state === "denied") throw new BrowserRunsError("no_access");
-      const counts = (await sql<{ in_use: string; queued: string; total: string }>`
-        SELECT COUNT(*) FILTER (WHERE state IN ('browsing', 'waiting_approval', 'handoff', 'owner_control')) AS in_use,
-          COUNT(*) FILTER (WHERE state IN ('queued', 'first_use')) AS queued, COUNT(*) AS total
-        FROM browser_runs WHERE computer_id = ${input.computerId}`.execute(trx)).rows[0]!;
-      if (Number(counts.total) >= BROWSER_RUNS_LIMITS.runsPerOwner) throw new BrowserRunsError("rate_limited");
-      const cap = Number(access.window_cap);
-      let state: "first_use" | "queued" | "browsing" = "browsing";
-      if (access.state === "unset") state = "first_use";
-      else if (Number(counts.in_use) >= cap) {
-        if (Number(counts.queued) >= BROWSER_RUNS_LIMITS.queuePerComputer) throw new BrowserRunsError("rate_limited");
-        state = "queued";
-      }
-      const runId = `run_${randomUUID()}`;
-      const queue = state === "queued" ? { position: Number(counts.queued) + 1, busyWindows: Number(counts.in_use), totalWindows: cap } : null;
-      const chatId = input.actor.kind === "swarm_child" ? null : input.actor.chatId ?? null;
-      const rows = await sql<Row>`
-        INSERT INTO browser_runs (run_id, computer_id, computer_name, actor, actor_label, chat_id, window_id, state, phase, title, queue, interactive, revision, started_at)
-        VALUES (${runId}, ${input.computerId}, ${input.computerName}, ${JSON.stringify(input.actor)}::jsonb, ${input.actorLabel}, ${chatId},
-          ${state === "browsing" ? `w_${randomUUID().slice(0, 8)}` : null}, ${state}, ${state === "browsing" ? "agent" : "idle"}, ${input.title},
-          ${queue ? JSON.stringify(queue) : null}::jsonb, ${input.interactive}, 0, ${this.now()})
-        RETURNING *`.execute(trx);
-      return toRun(rows.rows[0]!);
-    });
-  }
-
-  /** Appends a step; the 501st step fails the run rather than growing past the cap. */
-  async appendStep(runId: string, step: Pick<BrowserRunStep, "verb" | "targetLabel" | "state" | "riskClass" | "durationMs">, url?: string): Promise<BrowserRunStep> {
-    return this.db.transaction().execute(async (trx) => {
-      const run = (await sql<Row>`SELECT step_count, state FROM browser_runs WHERE run_id = ${runId} FOR UPDATE`.execute(trx)).rows[0];
-      if (!run) throw new BrowserRunsError("not_found");
-      if (!(ACTIVE as readonly string[]).includes(String(run.state))) throw new BrowserRunsError("invalid_action");
-      const seq = Number(run.step_count) + 1;
-      if (seq > MAX_BROWSER_RUN_STEPS) throw new BrowserRunsError("rate_limited");
-      const row = (await sql<Row>`
-        INSERT INTO browser_run_steps (run_id, seq, verb, target_label, state, risk_class, duration_ms, at)
-        VALUES (${runId}, ${seq}, ${step.verb.slice(0, 32)}, ${step.targetLabel.slice(0, 200)}, ${step.state}, ${step.riskClass}, ${step.durationMs}, ${this.now()})
-        RETURNING *`.execute(trx)).rows[0]!;
-      await sql`
-        UPDATE browser_runs SET step_count = ${seq}, last_step = ${`Step ${seq} · ${step.verb.toLowerCase()} ${step.targetLabel}`.slice(0, 200)},
-          url = COALESCE(${url ?? null}, url), revision = revision + 1 WHERE run_id = ${runId}`.execute(trx);
-      return toStep(row);
-    });
-  }
-
-  /**
-   * The broker's gate before an effectful step. `riskClass` comes from the broker's classifier, never the
-   * model. Returns "allow" only when no approval is needed; otherwise the run pauses with the approval set
-   * (`handoff` for credential classes) and the caller waits for the owner. Fails closed on everything else.
-   */
-  async gateRiskyStep(runId: string, input: RiskyStepInput): Promise<"allow" | "wait"> {
-    return this.db.transaction().execute(async (trx) => {
-      const row = (await sql<Row>`SELECT * FROM browser_runs WHERE run_id = ${runId} FOR UPDATE`.execute(trx)).rows[0];
-      if (!row) throw new BrowserRunsError("not_found");
-      const run = toRun(row);
-      if (run.state !== "browsing") throw new BrowserRunsError("invalid_action");
-      const handoff = HANDOFF_RISK_CLASSES.includes(input.riskClass);
-      const chatId = run.actor.kind === "swarm_child" ? null : run.actor.chatId ?? null;
-      if (!handoff && chatId && !(NO_CHAT_GRANT_RISK_CLASSES as readonly BrowserRiskClass[]).includes(input.riskClass)) {
-        const grant = await sql`SELECT 1 FROM browser_run_chat_grants WHERE chat_id = ${chatId} AND origin = ${input.origin} AND risk_class = ${input.riskClass}`.execute(trx);
-        if (grant.rows.length > 0) return "allow";
-      }
-      if (!handoff && run.actor.kind === "rabbit" && run.actor.routineId && run.actor.routineRevision !== undefined
-        && (PREAPPROVABLE_RISK_CLASSES as readonly string[]).includes(input.riskClass)) {
-        const pre = await sql<Row>`
-          SELECT max_amount_minor, currency FROM browser_routine_preapprovals
-          WHERE routine_id = ${run.actor.routineId} AND routine_revision = ${run.actor.routineRevision} AND origin = ${input.origin}
-            AND action_class = ${input.riskClass} AND revoked_at IS NULL`.execute(trx);
-        const match = pre.rows[0];
-        const amountOk = input.riskClass !== "purchase" || (match && input.amountMinor !== undefined && match.max_amount_minor !== null
-          && input.amountMinor <= Number(match.max_amount_minor) && match.currency === input.currency);
-        if (match && amountOk) return "allow";
-      }
-      const holdMs = run.actor.kind === "rabbit" && run.actor.routineId ? BROWSER_RUNS_LIMITS.routineHoldMs : BROWSER_RUNS_LIMITS.approvalHoldMs;
-      const approval: BrowserApproval = {
-        approvalId: `apr_${randomUUID()}`, riskClass: input.riskClass, title: input.title.slice(0, 160), why: input.why?.slice(0, 500) ?? null,
-        origin: input.origin.slice(0, 253), expiresAt: new Date(this.now().getTime() + holdMs).toISOString(),
-        ...(input.page ? { page: input.page.slice(0, 80) } : {}), ...(input.fields ? { fields: input.fields.slice(0, 8) } : {}),
-        ...(input.amountMinor !== undefined && input.currency ? { amountMinor: input.amountMinor, currency: input.currency } : {}),
-      };
-      await sql`
-        UPDATE browser_runs SET state = ${handoff ? "handoff" : "waiting_approval"}, phase = 'paused', approval = ${JSON.stringify(approval)}::jsonb,
-          last_step = ${input.lastStep.slice(0, 200)}, revision = revision + 1
-        WHERE run_id = ${runId}`.execute(trx);
-      return "wait";
-    });
-  }
-
-  async finish(runId: string, outcome: { result: BrowserRunResult } | { failed: string }): Promise<BrowserRun> {
-    const set = "result" in outcome
-      ? sql`state = 'done', result = ${JSON.stringify(outcome.result)}::jsonb`
-      : sql`state = 'failed', reason = ${outcome.failed.slice(0, 200)}`;
-    const rows = await sql<Row>`
-      UPDATE browser_runs SET ${set}, phase = 'idle', approval = NULL, window_id = NULL, control_since = NULL, ended_at = ${this.now()}, revision = revision + 1
-      WHERE run_id = ${runId} AND state IN ('browsing', 'owner_control') RETURNING *`.execute(this.db);
-    if (!rows.rows[0]) throw new BrowserRunsError("invalid_action");
-    return toRun(rows.rows[0]);
-  }
-
-  /** Expired holds stop cleanly; finished runs older than 30 days are pruned (steps cascade). */
   async sweep(): Promise<number> {
-    const expired = await sql`
+    const expired = await sql<{ computer_id: string }>`
       UPDATE browser_runs SET state = 'expired', phase = 'idle', window_id = NULL, ended_at = ${this.now()}, revision = revision + 1,
         reason = CASE WHEN interactive THEN 'Waited 5 min for you' ELSE 'Waited 30 min for you' END, approval = NULL
       WHERE state IN ('waiting_approval', 'handoff') AND (approval->>'expiresAt')::timestamptz <= ${this.now()}
-      RETURNING run_id`.execute(this.db);
+      RETURNING computer_id`.execute(this.db);
+    for (const computerId of new Set(expired.rows.map((row) => row.computer_id))) await this.promoteQueued(computerId);
     await sql`DELETE FROM browser_runs WHERE ended_at IS NOT NULL AND ended_at < ${this.now()}::timestamptz - make_interval(days => ${BROWSER_RUNS_LIMITS.prunedAfterDays})`.execute(this.db);
     return expired.rows.length;
   }

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  ApprovalCard, BrowserHandoffCard, ChatBrowserRuns, OverlayBrowserRun, RunCard, createBrowserRunsFixtureClient,
+  ApprovalCard, BrowserHandoffCard, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunsClient, createBrowserRunsFixtureClient,
 } from "../../../packages/ui/src/browser-runs/index.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
@@ -28,6 +28,16 @@ describe("Chat run card (84.1)", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Watch" }));
     expect(onWatch).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-flights" }));
     expect(within(card).getByRole("button", { name: "Take control" })).toBeTruthy();
+  });
+
+  // Fault: a host binds the gateway after first render and the Chat keeps showing the fixture.
+  it("reloads from the gateway client when a host binds it after the first render", async () => {
+    render(<ChatBrowserRunsSlot chatId="chat-flights" />);
+    expect(await screen.findByTestId("browser-run-card")).toBeTruthy();
+    let unbind = () => undefined as void;
+    act(() => { unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ scenario: "empty" })); });
+    await waitFor(() => expect(screen.queryByTestId("browser-run-card")).toBeNull());
+    act(() => unbind());
   });
 
   it("renders nothing for a Chat that never browsed", async () => {

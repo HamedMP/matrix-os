@@ -13,5 +13,6 @@ let bound = false;
 export function bindShellBrowserRuns(): void {
   if (bound || typeof window === "undefined") return;
   bound = true;
-  bindBrowserRunsClient(browserRunsClientFor(getShellMatrixClient().computer("primary")));
+  // MatrixClient.call goes to the gateway that served this page (the computer the user is on).
+  bindBrowserRunsClient(browserRunsClientFor(getShellMatrixClient()));
 }

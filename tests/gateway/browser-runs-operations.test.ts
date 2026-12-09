@@ -33,7 +33,7 @@ describe("browser.* operations (WS-2 registry)", () => {
   it("serves runs and access to the owner, through the registry's contracts", async () => {
     const store = (await registration.store())!;
     await store.upsertComputer({ computerId: "computer:primary", computerName: "Main computer", windowCap: 2 });
-    const run = await store.startRun({ computerId: "computer:primary", computerName: "Main computer", actor: { kind: "chat_agent", chatId: "c1", turnId: "t1", harness: "codex" }, actorLabel: "codex", title: "Compare", interactive: true });
+    const run = await (await registration.lifecycle())!.startRun({ computerId: "computer:primary", computerName: "Main computer", actor: { kind: "chat_agent", chatId: "c1", turnId: "t1", harness: "codex" }, actorLabel: "codex", title: "Compare", interactive: true });
     const listed = await lookup("browser.runs.list")!(principal, { chatId: "c1", limit: 50 }, owner);
     expect(listed).toMatchObject({ ok: true, result: { runs: [{ runId: run.runId, state: "first_use" }] } });
     const set = await lookup("browser.agentAccess.set")!(principal, { computerId: "computer:primary", state: "allowed", mode: "risky", baseRevision: 0 }, owner);
