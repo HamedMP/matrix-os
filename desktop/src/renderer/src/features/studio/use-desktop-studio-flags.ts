@@ -35,6 +35,6 @@ export function desktopStudioMaterial(): "vibrancy" | "flat" {
 /** Per-flag lookup for registry entries owned by other workstreams (hidden when off). */
 // swarm-stub: client.flags.get from WS-2 replaces this lookup.
 export function useDesktopFlagLookup(): (flag: string) => boolean {
-  const [hasPostHog] = useState(() => Boolean(createDesktopFeatureFlagSource()));
-  return (flag: string) => lookupMatrixFlag(LOCAL_FLAG_OVERRIDES, flag, !hasPostHog);
+  // Fail closed: a flag not in the local list and not answered by WS-2's client is off.
+  return (flag: string) => lookupMatrixFlag(LOCAL_FLAG_OVERRIDES, flag, false);
 }
