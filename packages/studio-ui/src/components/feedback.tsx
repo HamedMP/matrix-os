@@ -35,7 +35,8 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     const focusTimer = requestAnimationFrame(() => {
-      const target = panel.current?.querySelector<HTMLElement>("[data-autofocus],button:not([disabled]),input,textarea,[tabindex='0']");
+      // An explicit [data-autofocus] wins over whatever focusable comes first (a back button in `lead`).
+      const target = panel.current?.querySelector<HTMLElement>("[data-autofocus]") ?? panel.current?.querySelector<HTMLElement>("button:not([disabled]),input,textarea,[tabindex='0']");
       target?.focus();
     });
     const onKey = (event: KeyboardEvent) => {
