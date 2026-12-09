@@ -8,7 +8,8 @@ import { RabbitAvatar } from "../rabbits/RabbitAvatar.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { Bar, shortDate } from "./parts.js";
+import { shortDate } from "./format.js";
+import { Bar } from "./parts.js";
 
 const GOAL_LABEL: Record<HistoryGoal, string> = {
   engineer: "Engineer", product_manager: "Product manager", data_scientist: "Data scientist", commercial: "Commercial", curious: "Just curious",
@@ -32,6 +33,7 @@ function Consent({ sources, initial, onTakePlacement, client }: { sources: Histo
   const [upload, setUpload] = useState<HistoryUpload>(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const selectedIds = new Set(selected);
   const toggle = (id: string) => setSelected((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
   const start = () => {
     setBusy(true);
@@ -52,7 +54,7 @@ function Consent({ sources, initial, onTakePlacement, client }: { sources: Histo
           {sources.length === 0 ? <span className="ac-check-row sx-meta">No agent history found on this device.</span> : null}
           {sources.map((source) => (
             <label key={source.id} className="ac-check-row">
-              <input type="checkbox" checked={selected.includes(source.id)} onChange={() => toggle(source.id)} />
+              <input type="checkbox" checked={selectedIds.has(source.id)} onChange={() => toggle(source.id)} />
               <span className="ac-col"><span>{source.label}</span><span className="sx-meta">{sourceLine(source)}</span></span>
             </label>
           ))}

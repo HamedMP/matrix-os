@@ -6,7 +6,8 @@ import { Button } from "../Button.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { IconTile, TrackCard, longDate } from "./parts.js";
+import { longDate } from "./format.js";
+import { IconTile, TrackCard } from "./parts.js";
 
 function CertificateCard({ cert }: { cert: Certificate }) {
   return (

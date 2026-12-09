@@ -7,8 +7,9 @@ import { RabbitAvatar } from "../rabbits/RabbitAvatar.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
-import { Bar, StackBar, StatTile, shortDate, weekdayDate } from "./parts.js";
-import { ACADEMY_TEAMS_URL } from "./TeamOverview.js";
+import { shortDate, weekdayDate } from "./format.js";
+import { Bar, StackBar, StatTile } from "./parts.js";
+import { ACADEMY_TEAMS_URL } from "./team-model.js";
 
 const STATUS: Record<Assignee["status"], { tone: PillTone; label: (person: Assignee) => string }> = {
   finished: { tone: "done", label: (person) => (person.finishedAt ? `Finished ${shortDate(person.finishedAt)}` : "Finished") },

@@ -10,7 +10,8 @@ import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { AssignDialog } from "./AssignDialog.js";
 import type { AcademyPage } from "./parts.js";
 import { TeamAssignedBody, TeamPlanBody } from "./TeamAssigned.js";
-import { TeamNotEnabled, TeamOverviewBody, teamOverviewCsv } from "./TeamOverview.js";
+import { teamOverviewCsv } from "./team-model.js";
+import { TeamNotEnabled, TeamOverviewBody } from "./TeamOverview.js";
 
 const SUB_TABS = [{ id: "overview", label: "Overview" }, { id: "assigned", label: "Assigned" }, { id: "workshops", label: "Workshops" }, { id: "plans", label: "Plans" }] as const;
 type SubTab = (typeof SUB_TABS)[number]["id"];

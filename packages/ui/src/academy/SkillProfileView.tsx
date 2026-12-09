@@ -4,7 +4,8 @@ import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
-import { LevelMeter, SKILL_LABEL, SKILL_TONE, SkillIcon, StatTile, compactNumber } from "./parts.js";
+import { SKILL_LABEL, SKILL_TONE, compactNumber } from "./format.js";
+import { LevelMeter, SkillIcon, StatTile } from "./parts.js";
 
 const GROUP_ORDER: SkillState[] = ["never_tried", "losing_time", "strong", "growing"];
 
