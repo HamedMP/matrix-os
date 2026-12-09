@@ -1605,6 +1605,10 @@ apply_update() {
       sudo systemctl start --no-block matrix-developer-tools.service || true
       log "Developer tools runtime service enabled"
     fi
+    if [ -f "$extract_dir/systemd/matrix-guardian.service" ]; then
+      # Restart so a running watcher picks up the new release.
+      "$BIN_DIR/matrix-guardian-reconcile" restart || log "WARN: guardian reconciliation deferred"
+    fi
     if [ -f "$extract_dir/systemd/matrix-vps-registration.service" ]; then
       sudo systemctl enable matrix-vps-registration.service
       log "VPS registration service enabled"
@@ -1969,6 +1973,7 @@ if [[ "$funded_installed_version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] && [ 
 fi
 reconcile_browser_host_bootstrap || log "WARN: Browser first-upgrade bootstrap deferred"
 reconcile_postgres_root_service || log "WARN: PostgreSQL root service reconciliation failed"
+"$BIN_DIR/matrix-guardian-reconcile" start || log "WARN: guardian reconciliation deferred"
 maybe_retire_legacy_symphony || log "WARN: legacy Symphony retirement will retry"
 maybe_reconcile_hermes_release || log "WARN: Hermes release reconciliation retry failed"
 last_legacy_r2_reconcile="$(date +%s)"
