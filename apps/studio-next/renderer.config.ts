@@ -11,7 +11,7 @@ import { searchForWorkspaceRoot, type UserConfig } from "vite";
  * renderer code is the same in Electron and in the browser.
  */
 export const DOOR_URL = process.env.STUDIO_DOOR_URL ?? "http://localhost:4781";
-const MATRIX_PATHS = ["/api", "/vm", "/ws", "/files", "/apps"];
+const MATRIX_PATHS = ["/api", "/vm", "/ws", "/files", "/apps", "/icons"];
 
 // pnpm's global virtual store links packages from outside the checkout; let the
 // dev server read the bundled font files there and nothing else.

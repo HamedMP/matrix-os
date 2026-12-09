@@ -37,7 +37,7 @@ describe("apps model", () => {
   });
 
   it("reads icons only for safe slugs", () => {
-    expect(iconCandidates("v3-2048")).toEqual(["/files/system/icons/v3-2048.png", "/files/system/icons/v3-2048.svg"]);
+    expect(iconCandidates("v3-2048")).toEqual(["/icons/v3-2048.png", "/files/system/icons/v3-2048.svg"]);
     expect(iconCandidates("../secret")).toEqual([]);
   });
 

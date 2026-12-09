@@ -105,10 +105,10 @@ export const appsApi = {
 };
 
 /**
- * A shipped OS icon by slug. The dev server forwards `/files` (not `/icons`), so read the icon file
- * straight from the computer's `system/icons/`: `.png` first, then `.svg`.
+ * A shipped OS icon by slug, through the gateway's `/icons/<slug>.png` resolver: it serves the
+ * shipped `.png` or `.svg` (no 404 per missing format). The raw file is the fallback.
  */
 export function iconCandidates(slug: string | undefined): string[] {
   if (!slug || !SLUG.test(slug)) return [];
-  return [`/files/system/icons/${slug}.png`, `/files/system/icons/${slug}.svg`];
+  return [`/icons/${slug}.png`, `/files/system/icons/${slug}.svg`];
 }
