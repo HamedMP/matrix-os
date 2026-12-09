@@ -34,6 +34,7 @@ export * from "./shell/StudioSubheader.js";
 export * from "./shell/StudioPage.js";
 export * from "./shell/ShellBannerOutlet.js";
 export * from "./shell/studio-mode.js";
+export * from "./shell/StudioPalette.js";
 export * from "./shell/RailPane.js";
 export * from "./shell/RightPanelHost.js";
 export * from "./shell/SectionHeader.js";

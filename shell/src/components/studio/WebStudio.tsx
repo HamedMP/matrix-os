@@ -6,7 +6,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
+  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -51,6 +51,7 @@ const COMPUTER_LABEL = "Main computer";
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
+  /** The Desktop palette. Unused while Studio shows: Studio has its own palette (3b.9) and claims ⌘K. */
   onOpenCommandPalette?: () => void;
   onViewChange: (mode: ClientViewMode) => void;
 }
@@ -294,6 +295,30 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
   const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" } });
   const agentEnabled = useShellMatrixAgentEnabled();
+
+  // Studio's own ⌘K palette (3b.9–3b.11). The capture listener claims ⌘K while Studio is mounted and prevents it,
+  // so the shell's global handler (which skips prevented events) never opens the Desktop palette here.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onCapture = (event: KeyboardEvent) => {
+      if (event.repeat || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      setPaletteOpen((current) => !current);
+    };
+    window.addEventListener("keydown", onCapture, true);
+    return () => window.removeEventListener("keydown", onCapture, true);
+  }, []);
+  const paletteActions = useStudioCommandItems(shellFlagLookup);
+  const paletteRecent = useMemo<StudioPaletteItem[]>(() => windows
+    .filter((win) => win.path.startsWith("__terminal__") || win.path === "__chat__")
+    .slice(-8).reverse()
+    .map((win) => ({
+      id: `window:${win.id}`,
+      label: win.title,
+      icon: win.path === "__chat__" ? STUDIO_KIND_ICONS.chat : STUDIO_KIND_ICONS.terminal,
+      context: COMPUTER_LABEL,
+      run: () => activate(win.id),
+    })), [windows]); // eslint-disable-line react-hooks/exhaustive-deps
   const viewMenu = (
     <StudioViewMenu
       currentView="studio"
@@ -373,7 +398,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={onOpenCommandPalette} />}
+        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={() => setPaletteOpen(true)} />}
+      />
+      <StudioPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        recent={paletteRecent}
+        actions={paletteActions}
+        computerLabel={COMPUTER_LABEL}
+        fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, searchOutput: newTerminal, askMatrix: newChat }}
       />
       <Settings
         open={settingsOpen}

@@ -273,6 +273,33 @@
 .st-palette-row svg { width: 16px; height: 16px; color: var(--studio-text-muted); flex: none; }
 .st-palette-row-context { flex: 1; min-width: 0; font: var(--studio-text-small); color: var(--studio-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Studio palette 3b.9 `3037:3696` / 3b.10 / 3b.11: 640 px, 96 px from the top, over a scrim */
+.st-palette-scrim { position: fixed; inset: 0; z-index: 1100; background: var(--studio-scrim, transparent); }
+.st-palette {
+  position: fixed; top: 96px; left: 50%; transform: translateX(-50%); z-index: 1101; width: min(640px, calc(100vw - 32px));
+  display: flex; flex-direction: column; overflow: hidden; border-radius: var(--studio-radius-xl);
+  background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); box-shadow: var(--studio-shadow-dialog);
+  outline: none;
+}
+.st-palette-query { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--studio-border-default); }
+.st-palette-query > svg { width: 16px; height: 16px; color: var(--studio-text-muted); flex: none; }
+.st-palette-query > input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 0;
+  font: var(--studio-text-body); color: var(--studio-text-primary);
+}
+.st-palette-query > input::placeholder { color: var(--studio-text-faint); }
+.st-palette-results { padding: 6px; max-height: min(420px, calc(100vh - 220px)); overflow-y: auto; }
+.st-palette-group { padding: 10px 10px 4px; font: var(--studio-text-caption-medium); color: var(--studio-text-faint); }
+.st-palette-empty { padding: 20px 10px 12px; text-align: center; }
+.st-palette-empty-title { margin: 0; font: var(--studio-text-body); font-weight: 500; color: var(--studio-text-primary); }
+.st-palette-empty-hint { margin: 4px 0 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-palette-footer {
+  display: flex; align-items: center; gap: 16px; height: 32px; padding: 0 14px; border-top: 1px solid var(--studio-border-default);
+  background: var(--studio-surface-sunken); font: var(--studio-text-caption); color: var(--studio-text-faint);
+}
+.st-palette-footer-spacer { flex: 1; }
+.st-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
 /* Menu `3032:269` and menu item `3032:237` */
 .st-menu {
   min-width: 232px; padding: 4px; border-radius: 10px; background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default);

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  StudioPageBackContext, type RailSdkClient, type SidebarRow,
+  StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
@@ -34,7 +34,7 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
@@ -219,6 +219,20 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     }),
     [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf],
   );
+  // Studio palette (3b.9): open terminals and chats under Recent, registered Studio commands under Actions.
+  const paletteOpen = useStudioTabsView((s) => s.paletteOpen);
+  const setPaletteOpen = useStudioTabsView((s) => s.setPaletteOpen);
+  const paletteActions = useStudioCommandItems(isFlagOn);
+  const paletteRecent = useMemo<StudioPaletteItem[]>(() => visibleTabs
+    .filter((tab) => tab.kind === "terminal" || tab.kind === "work" || tab.kind === "chat")
+    .slice(-8).reverse()
+    .map((tab) => ({
+      id: `tab:${tab.id}`,
+      label: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
+      icon: tab.kind === "terminal" ? STUDIO_KIND_ICONS.terminal : STUDIO_KIND_ICONS.chat,
+      context: [data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label].filter(Boolean).join(" · "),
+      run: () => activateStudioTab(tab.id),
+    })), [visibleTabs, data.projects, data.label]);
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
@@ -411,7 +425,20 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onReconnect={(id) => desktopComputersStore.reconnect(id)}
             onAddComputer={openComputersPage}
           />
-        )} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
+        )} />} onOpenPalette={() => setPaletteOpen(true)} />}
+      />
+      <StudioPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        recent={paletteRecent}
+        actions={paletteActions}
+        computerLabel={data.label}
+        fallback={{
+          terminalContext: data.label,
+          runInTerminal: () => { void openNewStudioTerminal(); },
+          searchOutput: () => runStudioShortcut("terminal.focus"),
+          askMatrix: () => runStudioShortcut("tabs.new-context"),
+        }}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>

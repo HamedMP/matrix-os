@@ -139,6 +139,24 @@ describe("Web Studio", () => {
     }
   });
 
+  // Integration lead (3b.9–3b.11 on e500): Ctrl+K in Web Studio opened the legacy Web Desktop palette. Studio shows
+  // its own palette and the shell's global ⌘K handler (which skips prevented events) never sees it.
+  it("Ctrl+K in Studio opens the Studio palette, not the Desktop one, and lists open terminals and chats", () => {
+    const onOpenCommandPalette = vi.fn();
+    useWindowManager.setState({
+      windows: [{ id: "w1", title: "fix-ci · claude", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }],
+      focusedWindowId: "w1",
+    });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost onOpenCommandPalette={onOpenCommandPalette} />);
+    const event = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    act(() => { window.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /fix-ci · claude/ })).toBeInTheDocument();
+    expect(onOpenCommandPalette).not.toHaveBeenCalled();
+  });
+
   it("shows open windows as tabs: open = tab, minimized = background tab", () => {
     useWindowManager.setState({
       windows: [
