@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import type { OwnerAudioTranscriber } from "@matrix-os/kernel";
-import type { SttProvider } from "../voice/stt/base.js";
+import type { SttProvider } from "./stt-provider.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import {
   createFfmpegPcmWavConverter,

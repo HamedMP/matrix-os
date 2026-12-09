@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../desktop/src/renderer/src/lib/feature-flags", () => ({
@@ -189,7 +189,7 @@ describe("CommandPalette", () => {
     render(<CommandPalette />);
 
     expect(screen.getByText("⌘⇧K")).not.toBeNull();
-    expect(screen.getByText("⌘J")).not.toBeNull();
+    expect(screen.getByText("⌘⇧J")).not.toBeNull();
     expect(screen.getByText("⌘,")).not.toBeNull();
   });
 
@@ -199,6 +199,21 @@ describe("CommandPalette", () => {
     const input = screen.getByPlaceholderText("Type a command or search…");
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(input.className).toContain("focus-visible:shadow-none");
+  });
+
+  // Visual QA P1 (bugs/ux-shortcuts-focus-215a05d947.md): Escape closed the palette but left focus on <body>.
+  it("Escape returns focus to where it was before the palette opened", async () => {
+    useUi.setState({ paletteOpen: false });
+    const before = document.createElement("textarea");
+    document.body.appendChild(before);
+    before.focus();
+    render(<CommandPalette />);
+    act(() => { useUi.setState({ paletteOpen: true }); });
+    const input = screen.getByPlaceholderText("Type a command or search…");
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(before));
+    before.remove();
   });
 
   it("provides the categorized command-center design without losing command behavior", async () => {
@@ -233,6 +248,54 @@ describe("CommandPalette", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
     expect(screen.getByText("Open settings")).not.toBeNull();
     expect(screen.queryByText("Open Terminal")).toBeNull();
+  });
+
+  // Fault (parity with the Web fix, integrator bug ws3-cmdk-agents-query-ranks-game-center-first): cmdk's
+  // default fuzzy scorer ranked "Game Center" (letters a-g-e-n-t-s scattered) above "Open Agents".
+  it("ranks a whole-word match above scattered letters", async () => {
+    window.HTMLElement.prototype.scrollTo = vi.fn() as unknown as typeof window.HTMLElement.prototype.scrollTo;
+    const { registerStudioCommand, studioCommands } = await import("@matrix-os/ui/studio");
+    const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
+    useDesktopStudioGate.setState({ shell: true });
+    studioCommands.clear();
+    registerStudioCommand({ id: "app.game-center", title: "Game Center", group: "Apps", keywords: ["apps/games/index.html"], run: vi.fn() });
+    registerStudioCommand({ id: "agents.open", title: "Open Agents", group: "Agents", run: vi.fn() });
+    registerStudioCommand({ id: "rabbits.open", title: "Open Rabbits", group: "Rabbits", run: vi.fn() });
+    render(<CommandPalette />);
+    const input = screen.getByPlaceholderText("Type a command or search…");
+    fireEvent.change(input, { target: { value: "Agents" } });
+    try {
+      await waitFor(() => expect(document.querySelector("[cmdk-item][data-selected='true']")?.textContent).toContain("Open Agents"));
+    } finally {
+      studioCommands.clear();
+    }
+  });
+
+  // Fault (bugs/visual-desktop-topbar-view-switcher.md): ⌘K "Studio" found nothing on Electron Desktop.
+  it("lists Switch to Studio while Studio is available, and it opens Studio", async () => {
+    const { registerDesktopStudioBuiltins } = await import("../../desktop/src/renderer/src/features/studio/desktop-studio-builtins");
+    const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
+    const { useStudioShell } = await import("../../desktop/src/renderer/src/stores/studio/studio-shell");
+    const { studioCommands } = await import("@matrix-os/ui/studio");
+    const previousScrollTo = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = vi.fn();
+    useDesktopStudioGate.setState({ shell: true });
+    useStudioShell.setState({ active: false });
+    registerDesktopStudioBuiltins();
+    try {
+      render(<CommandPalette />);
+      fireEvent.change(screen.getByPlaceholderText("Type a command or search…"), { target: { value: "Studio" } });
+      fireEvent.click(await screen.findByText("Switch to Studio"));
+      expect(useStudioShell.getState().active).toBe(true);
+    } finally {
+      act(() => {
+        studioCommands.clear();
+        useDesktopStudioGate.setState({ shell: null });
+        useStudioShell.getState().flush();
+        useStudioShell.setState({ active: false });
+      });
+      HTMLElement.prototype.scrollTo = previousScrollTo;
+    }
   });
 
   it("forces an app catalog retry after a previous palette load failed", async () => {

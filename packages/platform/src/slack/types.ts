@@ -16,6 +16,8 @@ export interface SlackInstallation {
 }
 export interface SlackEmployeeLink { appId: string; teamId: string; slackUserId: string; actorId: string; organizationId: string }
 export interface SlackChannelBinding { appId: string; teamId: string; channelId: string; organizationId: string; scopeId: string; approvedOutput: boolean; configuredBy: string }
+/** R-X2: `revision` is the channel's revision after the write (null for a write that sent no base revision). */
+export type SlackChannelBindingWrite = { status: "ok"; revision: number } | { status: "conflict"; current: { revision: number; binding: SlackChannelBinding | null } };
 export interface SlackInboundEvent {
   eventId: string; appId: string; teamId: string; userId: string; channelId: string;
   ts: string; threadTs?: string; text: string; kind: "mention" | "direct_message";
@@ -24,15 +26,26 @@ export interface SlackAppConfig {
   appId: string; clientId: string; clientSecret: string; signingSecret: string;
   tokenEncryptionKey: string; publicBaseUrl: string;
 }
+/** The Block Kit subset Matrix sends: plain sections and one row of buttons. */
+export type SlackBlock =
+  | { type: "section"; text: { type: "plain_text"; text: string } }
+  | { type: "context"; elements: Array<{ type: "plain_text"; text: string }> }
+  | { type: "actions"; elements: Array<{ type: "button"; action_id: string; text: { type: "plain_text"; text: string }; style?: "primary" | "danger" }> };
 export interface SlackApi {
   exchangeCode(input: { code: string; redirectUri: string }): Promise<{ appId: string; teamId: string; botUserId: string; botToken: string }>;
-  postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<{ ts: string }>;
-  replies(input: { token: string; channelId: string; ts: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
+  postMessage(input: { token: string; channelId: string; text: string; threadTs?: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<{ ts: string }>;
+  /** Spec 2795 R-S4: edit the progress checklist or an approval prompt in place (`chat.update`). */
+  updateMessage?(input: { token: string; channelId: string; ts: string; text: string; blocks?: SlackBlock[]; signal?: AbortSignal }): Promise<void>;
+  /** R-S10: channels the bot is a member of (`users.conversations`, one page). */
+  listBotChannels?(input: { token: string; cursor?: string; signal?: AbortSignal }): Promise<{ channels: Array<{ id: string; name: string; isPrivate: boolean; isExtShared: boolean }>; nextCursor: string | null }>;
+  /** R-S5: "Only <name> can approve this." to the person who clicked. */
+  postEphemeral?(input: { token: string; channelId: string; userId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<void>;
+  replies(input: { token: string; channelId: string; ts: string; cursor?: string; includeActionIds?: boolean; signal?: AbortSignal }): Promise<SlackMessagePage>;
   history(input: { token: string; channelId: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
   conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{ isExternalShared: boolean; canAccess: boolean }>;
   addReaction(input: { token: string; channelId: string; ts: string; name: string; signal?: AbortSignal }): Promise<void>;
 }
-export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string }>; nextCursor?: string; hasMore: boolean }
+export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string; actionIds?: string[] }>; nextCursor?: string; hasMore: boolean }
 export interface SlackAuthorityDependencies {
   resolveActor(c: Context): Promise<string | null>;
   /** Must independently fetch/validate fresh membership AND administrator authority. */

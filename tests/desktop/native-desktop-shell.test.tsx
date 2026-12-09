@@ -12,6 +12,7 @@ import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useUi } from "@desktop/renderer/src/stores/ui";
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
 import { useDesktopAppDrawer } from "@desktop/renderer/src/stores/desktop-app-drawer";
+import { useRuntimeComputers } from "@desktop/renderer/src/stores/runtime-computers";
 import {
   resetDesktopIconsRuntime,
   useDesktopIcons,
@@ -20,6 +21,12 @@ import { desktopQueryClient } from "@desktop/renderer/src/lib/query-client";
 import { seedDesktopApps } from "./apps-query-test-utils";
 import { createDefaultOsViewDocument } from "@matrix-os/contracts";
 import { DESKTOP_ANALYTICS_EVENT } from "@desktop/renderer/src/lib/desktop-analytics";
+
+// The real client binds runtime- and session-scoped copies (Desktop extras use both).
+const boundCopies = {
+  forRuntime(this: unknown) { return this; },
+  forSession(this: unknown) { return this; },
+};
 
 const createObjectURLDescriptor = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
 const revokeObjectURLDescriptor = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
@@ -81,6 +88,12 @@ vi.mock("@desktop/renderer/src/features/mission-control/AccountMenu", () => ({
 vi.mock("@desktop/renderer/src/features/updates/DesktopUpdateButton", () => ({
   default: () => null,
 }));
+// Studio flags come from the SDK adapter (`system.describe`); its transport has its own tests.
+const studioFlags = vi.hoisted(() => ({ on: new Set<string>(), read: null as unknown as ReturnType<typeof vi.fn> }));
+vi.mock("@desktop/renderer/src/lib/matrix-client", async (importOriginal) => {
+  studioFlags.read = vi.fn((flag: string) => studioFlags.on.has(flag));
+  return { ...(await importOriginal<object>()), useDesktopStudioFlag: (flag: string) => studioFlags.read(flag) };
+});
 vi.mock("@desktop/renderer/src/features/onboarding/GettingStartedPopover", () => ({
   default: () => null,
 }));
@@ -93,6 +106,8 @@ beforeEach(() => {
   useUi.setState(useUi.getInitialState(), true);
   useNativeDesktopMode.setState(useNativeDesktopMode.getInitialState(), true);
   useDesktopAppDrawer.setState(useDesktopAppDrawer.getInitialState(), true);
+  useRuntimeComputers.setState(useRuntimeComputers.getInitialState(), true);
+  studioFlags.on.clear();
   resetDesktopIconsRuntime();
   useDesktopIcons.setState(useDesktopIcons.getInitialState(), true);
   desktopQueryClient.clear();
@@ -233,6 +248,7 @@ describe("native desktop shell", () => {
     const firstApi = {
       get: vi.fn(async () => ({ background: { type: "wallpaper", name: "moraine-lake.jpg" } })),
       getBlob: vi.fn(async () => new Blob(["wallpaper"], { type: "image/jpeg" })),
+      ...boundCopies,
     };
     useConnection.setState({ api: firstApi as never });
     render(<><NavigationHeader nativeDesktop /><NativeDesktopShell overlayOpen={false} /></>);
@@ -251,6 +267,7 @@ describe("native desktop shell", () => {
       useConnection.setState({
         api: {
           get: vi.fn(async () => ({ background: { type: "solid", color: "#123456" } })),
+          ...boundCopies,
         } as never,
       });
     });
@@ -277,6 +294,7 @@ describe("native desktop shell", () => {
         return path === "/api/settings/desktop" ? backgrounds.shift() : {};
       }),
       getBlob: vi.fn(async () => new Blob(["wallpaper"], { type: "image/jpeg" })),
+      ...boundCopies,
     };
     useConnection.setState({ api: api as never });
     render(<><NavigationHeader nativeDesktop /><NativeDesktopShell overlayOpen={false} /></>);
@@ -307,6 +325,7 @@ describe("native desktop shell", () => {
         }
         return path === "/api/settings/desktop" ? backgrounds.shift() : {};
       }),
+      ...boundCopies,
     };
     useConnection.setState({ api: api as never });
     render(<><NavigationHeader nativeDesktop /><NativeDesktopShell overlayOpen={false} /></>);
@@ -607,7 +626,7 @@ describe("native desktop shell", () => {
         ? appsResponse
         : Promise.resolve({ background: { type: "solid", color: "#111111" } })),
       // The real client binds runtime-scoped calls (the launcher's seen-apps file).
-      forRuntime() { return this; },
+      ...boundCopies,
     };
     useConnection.setState({
       api: api as never,
@@ -648,7 +667,7 @@ describe("native desktop shell", () => {
         ? Promise.resolve({ apps: [sushi] })
         : Promise.resolve({ background: { type: "solid", color: "#111111" } })),
       patch: vi.fn(async () => ({ ok: true })),
-      forRuntime() { return this; },
+      ...boundCopies,
     };
     useConnection.setState({
       api: api as never,
@@ -920,6 +939,56 @@ describe("native desktop shell", () => {
       .toBeNull();
     expect([...dock.querySelectorAll("span")].filter((element) => element.classList.contains("h-[50px]")
       && element.classList.contains("w-px"))).toHaveLength(0);
+  });
+
+  it("shows the Figma 8.3 Studio dock while studio_v2_ws9 is on, and opens a pinned app from it", async () => {
+    studioFlags.on.add("studio_v2_ws9");
+    const api = {
+      get: vi.fn(async (path: string) => (path === "/api/apps" ? { apps: [] } : {})),
+      ...boundCopies,
+    };
+    useConnection.setState({ api: api as never, runtimeSlot: "studio-dock-on", authGeneration: 1 });
+    render(<NativeDesktopShell overlayOpen={false} />);
+
+    await waitFor(() => expect(document.querySelector("[data-studio-dock]")).toBeTruthy());
+    const dock = screen.getByRole("navigation", { name: "Running apps" });
+    expect([...dock.querySelectorAll("button")].map((button) => button.getAttribute("title")))
+      .toEqual(["App Launcher", "Chat", "Terminal", "Files", "Browser", "Settings"]);
+
+    fireEvent.click(within(dock).getByRole("button", { name: "Open Terminal" }));
+    expect(screen.getByRole("dialog", { name: "Terminal window" })).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: "Running apps" })).getByRole("button", { name: "Focus Terminal" })
+      .parentElement?.querySelector("[data-taskbar-running-indicator]")).toBeTruthy();
+  });
+
+  it("gives each window one 36 px Studio identity header while studio_v2_ws9 is on", async () => {
+    studioFlags.on.add("studio_v2_ws9");
+    const api = { get: vi.fn(async () => ({})), ...boundCopies };
+    useConnection.setState({ api: api as never, runtimeSlot: "studio-header", authGeneration: 1 });
+    useRuntimeComputers.setState({ computers: [{ runtimeSlot: "studio-header", label: "Build box" }] as never });
+    render(<NativeDesktopShell overlayOpen={false} />);
+    await waitFor(() => expect(document.querySelector("[data-studio-dock]")).toBeTruthy());
+
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Files" }));
+    const files = screen.getByRole("dialog", { name: "Files window" });
+    const header = within(files).getByRole("toolbar", { name: "Files window" });
+    expect(header.style.height).toBe("36px");
+    expect(within(header).getByText("Build box")).toBeTruthy();
+    expect(within(files).getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    expect(files.querySelector("[data-testid='desktop-window-drag-handle']")).toBeNull();
+
+    fireEvent.click(within(header).getByRole("button", { name: "Minimize" }));
+    expect(screen.queryByRole("dialog", { name: "Files window" })).toBeNull();
+  });
+
+  it("keeps today's dock while studio_v2_ws9 is off", async () => {
+    const api = { get: vi.fn(async () => ({})), ...boundCopies };
+    useConnection.setState({ api: api as never, runtimeSlot: "studio-dock-off", authGeneration: 1 });
+    render(<NativeDesktopShell overlayOpen={false} />);
+
+    await waitFor(() => expect(studioFlags.read).toHaveBeenCalledWith("studio_v2_ws9"));
+    expect(document.querySelector("[data-studio-dock]")).toBeNull();
+    expect(screen.getByTestId("desktop-taskbar-files")).toBeTruthy();
   });
 
   it("keeps Files pinned in the static Dock section and marks it when the surface is open", () => {

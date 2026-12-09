@@ -10,6 +10,8 @@ export const ROOT_SCREEN_OPTIONS = {
   // settles in at launch instead of sliding in.
   index: { headerShown: false, animation: "fade" },
   "(drawer)": { headerShown: false, animation: "fade" },
+  // Studio v2 mobile shell (spec 2794), behind studio_v2 + studio_v2_mobile.
+  "(studio)": { headerShown: false, animation: "fade" },
   // Pages pushed over the tabs: they slide in from the side and go back with
   // a swipe from the left edge.
   "settings-detail": { headerShown: false },

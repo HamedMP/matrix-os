@@ -50,6 +50,7 @@ import type { BotRunSpec } from "@matrix-os/contracts";
 import { createBotStateDatabase, createRealBotStateDatabase } from "./bots/bot-state-support.js";
 import { createOrganizationPrecondition } from "../../packages/gateway/src/collaboration/organization-precondition.js";
 import { collaborationActors as actors, collaborationIds as ids, collaborationExecutionEligibility } from "./collaboration-test-support.js";
+import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 
 const ORG = "org_team";
 const SOURCE = "owner_anthropic_key";
@@ -238,6 +239,8 @@ async function setup(revisionRace = false) {
 
 async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?: () => Promise<void>) {
   const platformFixture = await createBotStateDatabase(); cleanup.push(platformFixture.destroy);
+  // The platform always runs the messaging-v2 migration at startup; channel bindings share its channel revision.
+  await migrateMessagingV2(platformFixture.db as never);
   const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32),
     tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://platform.test" };
   let bridge: ReturnType<typeof createSlackBridgeRoutes>;
@@ -273,7 +276,7 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
     encryptedBotToken: encryptSlackToken("xoxb-fixture", config.tokenEncryptionKey, "A123:T123") });
   await platform.repository.createChallenge({ hash: "d".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
   await platform.repository.completeLink({ hash: "d".repeat(64), actorId: actors.editor, organizationId: ORG });
-  await platform.repository.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: ORG, channelId: "C123", scopeId: ids.scope, approvedOutput: true, configuredBy: actors.owner });
+  await platform.repository.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: ORG, channelId: "C123", scopeId: ids.scope, approvedOutput: true, configuredBy: actors.owner }, { baseRevision: 0 });
   const payload = { type: "event_callback", api_app_id: "A123", team_id: "T123", event_id: "EvPI123",
     event: { type: "app_mention", user: "U123", channel: "C123", text: "<@UBOT> When is the company launch?", ts: "1790766000.000001" } };
   const signed = () => {
@@ -317,7 +320,8 @@ describe("Slack company Pi composition", () => {
     const restarted = await restart(); cleanup.push(() => restarted.close());
     await restarted.service!.drain();
     expect(posts).toHaveBeenCalledOnce();
-    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", threadTs: payload.event.ts, text: ANSWER }));
+    // R-S6: the published reply is the answer, then the live-session line.
+    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", threadTs: payload.event.ts, text: expect.stringContaining(`${ANSWER}\n\nOpen the live session in Matrix: `) }));
     const runs = await s.db.selectFrom("chat_runs").select(["id", "driver_kind", "status"]).orderBy("created_at").execute();
     expect(runs).toEqual([expect.objectContaining({ driver_kind: "matrix_bot", status: "completed" }),
       expect.objectContaining({ driver_kind: "matrix_bot", status: "completed" })]);
@@ -403,8 +407,11 @@ describe("Slack company Pi composition", () => {
     let inspect = false;
     const native = await setupSlack(s, async () => {
       if (!inspect) return; inspect = false;
+      // The exact text being sent: the answer plus the R-S6 live-session line.
+      const outbox = await (s.db as unknown as Kysely<SlackCompanyDatabase>).selectFrom("slack_company_outbox").select("text").executeTakeFirstOrThrow();
+      expect(outbox.text.startsWith(`${ANSWER}\n\nOpen the live session in Matrix: `)).toBe(true);
       const request = { ownerId: actors.owner, organizationId: ORG, actorId: actors.editor, scopeId: ids.scope, action: "publish_reply",
-        appId: "A123", teamId: "T123", eventId: "EvPI123", textDigest: createHash("sha256").update(ANSWER, "utf8").digest("hex") };
+        appId: "A123", teamId: "T123", eventId: "EvPI123", textDigest: createHash("sha256").update(outbox.text, "utf8").digest("hex") };
       expect(await native.authorizePublication(request)).toEqual({ allowed: true });
       for (const change of [{ appId: "A999" }, { teamId: "T999" }, { eventId: "EvFORGED" }, { textDigest: "b".repeat(64) },
         { scopeId: "10000000-0000-4000-8000-000000000099" }, { actorId: actors.owner }, { ownerId: actors.editor }]) {

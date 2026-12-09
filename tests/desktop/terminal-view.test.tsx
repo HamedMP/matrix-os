@@ -2,6 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BUILTIN_TERMINAL_THEMES } from "@matrix-os/terminal-themes";
 import { assertSoftResizeLifecycle, installSoftResizeGeometry, type SoftResizeTerminal } from "../helpers/terminal-soft-resize-regression";
 import type { ShellSocketEvents } from "@desktop/renderer/src/lib/shell-socket";
 import TerminalView from "@desktop/renderer/src/features/terminal/TerminalView";
@@ -211,7 +212,7 @@ describe("TerminalView session switching", () => {
     attachmentResize.mockReset();
     attachmentWrite.mockReset();
     attachmentWriteBinary.mockReset();
-    useAppearance.setState({ mode: "light", themeId: "operator", hydrated: true });
+    useAppearance.setState({ mode: "light", resolvedMode: "light", themeId: "operator", hydrated: true });
     useTerminalAppearance.setState({
       ...useTerminalAppearance.getInitialState(),
       themeId: "dark",
@@ -297,6 +298,66 @@ describe("TerminalView session switching", () => {
       terminal, host, geometry,
       resizeHost: () => resizeObserverCallbacks.at(-1)!([], {} as ResizeObserver),
     });
+  });
+
+  const accountLook = {
+    themeId: "matrix-night", xtermTheme: { background: "#020A02", foreground: "#39FF6A" } as never,
+    font: { family: "Fira Code", size: 15, lineHeight: 1.5, ligatures: false },
+    cursor: { style: "underline" as const, blink: false }, scrollback: 20_000, optionAsMeta: true,
+  };
+
+  it("repaints a Studio terminal with the app mode until an account look is available", () => {
+    const light = BUILTIN_TERMINAL_THEMES.find((theme) => theme.id === "matrix-light")!;
+    const dark = BUILTIN_TERMINAL_THEMES.find((theme) => theme.id === "matrix-night")!;
+    render(<TerminalView sessionName="local:alpha" followAppTheme />);
+
+    const terminal = createdTerminals.at(-1)!;
+    expect(terminal.initialOptions.theme).toMatchObject({ background: light.background });
+    act(() => { useAppearance.setState({ resolvedMode: "dark" }); });
+    expect(terminal.options.theme).toMatchObject({ background: dark.background });
+
+    act(() => { useTerminalAppearance.getState().setAccount(accountLook); });
+    expect(terminal.options.theme).toMatchObject({ background: accountLook.xtermTheme.background });
+    expect(createdTerminals).toHaveLength(1);
+  });
+
+  it("returns to the desktop font, cursor, scrollback and Option-as-Meta when the account look goes away", () => {
+    render(<TerminalView sessionName="alpha" />);
+    const terminal = createdTerminals.at(-1)! as unknown as { options: Record<string, unknown> };
+    act(() => { useTerminalAppearance.getState().setAccount(accountLook); });
+    expect(terminal.options).toMatchObject({ fontSize: 15, lineHeight: 1.5, cursorStyle: "underline", cursorBlink: false, scrollback: 20_000, macOptionIsMeta: true });
+
+    // The flag turned off or the account route became unavailable.
+    act(() => { useTerminalAppearance.getState().setAccount(null); });
+    expect(terminal.options).toMatchObject({ fontSize: 13, lineHeight: 1.25, cursorStyle: "block", cursorBlink: true, scrollback: 5_000, macOptionIsMeta: false });
+    expect(String(terminal.options.fontFamily)).toContain("JetBrains Mono");
+  });
+
+  it("a terminal created for a switched session takes the account look already loaded", () => {
+    useTerminalAppearance.getState().setAccount(accountLook);
+    const { rerender } = render(<TerminalView sessionName="alpha" />);
+    rerender(<TerminalView sessionName="beta" />);
+    expect(createdTerminals).toHaveLength(2);
+    expect((createdTerminals.at(-1)! as unknown as { options: Record<string, unknown> }).options)
+      .toMatchObject({ fontSize: 15, lineHeight: 1.5, cursorStyle: "underline", scrollback: 20_000, macOptionIsMeta: true });
+  });
+
+  it("the grid presentation keeps the account font size instead of fitting back to 13px", async () => {
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+    vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+    const { container } = render(<TerminalView sessionName={TERMINAL_REF_KEY} active />);
+    const terminal = createdTerminals.at(-1)! as unknown as SoftResizeTerminal;
+    const host = container.querySelector<HTMLElement>("[data-terminal-viewport]")!;
+    const geometry = installSoftResizeGeometry(terminal, host);
+    geometry.setHostSize(1_600, 900);
+    const events = attachMock.mock.calls.at(-1)![1] as ShellSocketEvents;
+    act(() => events.onCanonicalSize?.({ cols: 120, rows: 36 }));
+    act(() => { useTerminalAppearance.getState().setAccount(accountLook); });
+    await act(async () => {
+      resizeObserverCallbacks.at(-1)!([], {} as ResizeObserver);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(terminal.options.fontSize, "a 15px grid fits 1600x900 unscaled").toBe(15);
   });
 
   it("proposes a new grid to the authority without locally refitting after a host resize", () => {

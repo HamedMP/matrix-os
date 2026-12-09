@@ -57,6 +57,14 @@ const BaseManifestSchema = z.object({
   designs: z.array(DesignIdEnum).min(1).optional(),
   /** Advisory flag: marks this manifest as a dev-mode project. No enforcement -- tooling may use it to skip caching or enable HMR. */
   dev: z.boolean().optional(),
+  /**
+   * Views (<= 4) and themes (<= 16) this app adds (spec 2773 V5, T4). Kept raw here and
+   * validated by the view registry and theme catalog, so a malformed entry excludes only
+   * that view or theme, never the app.
+   */
+  contributes: z.unknown().optional(),
+  /** Shown only while this Studio v2 flag is on (interfaces "availability"); an unknown flag reads as unset. */
+  availability: z.object({ flag: z.string().regex(/^[a-z0-9_]{1,64}$/) }).optional().catch(undefined),
 });
 
 function rejectDistributionStatus(input: unknown): unknown {

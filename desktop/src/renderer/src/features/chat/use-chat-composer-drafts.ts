@@ -59,6 +59,26 @@ export function seedNewChatDraft(text: string): void {
   }, null, revision));
 }
 
+/**
+ * Hands the owner's own message (the Matrix agent overlay) to a new Chat's composer without
+ * sending it: appended below any unsent text, never treated as a swappable suggestion.
+ */
+export function handOffNewChatDraft(text: string): void {
+  const incoming = text.trim();
+  if (!incoming) return;
+  const identity = desktopComposerDraftIdentity(useConnection.getState());
+  const scope = newChatDraftScope(null);
+  // A later suggestion must not mistake this text for one of its own.
+  lastSeededDraft = null;
+  useRetainedComposerDrafts.getState().update(identity, (current, revision) => {
+    const existing = current[scope]?.text.trim() ?? "";
+    return rememberDraft(current, scope, {
+      text: existing ? `${existing}\n\n${incoming}` : incoming,
+      referenceTokens: current[scope]?.referenceTokens ?? [], projectId: current[scope]?.projectId ?? null, requestIdentity: revision,
+    }, null, revision);
+  });
+}
+
 export function useChatComposerDrafts({
   clientIdentity,
   retentionIdentity,

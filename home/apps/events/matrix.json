@@ -1,0 +1,45 @@
+{
+  "name": "Events",
+  "description": "What's coming up: plans, tickets and bookings in one list.",
+  "category": "productivity",
+  "icon": "events",
+  "author": "system",
+  "version": "1.0.0",
+  "scope": "personal",
+  "storage": {
+    "tables": {
+      "events": {
+        "columns": {
+          "title": "text",
+          "date": "text",
+          "time": "text",
+          "place": "text",
+          "notes": "text"
+        },
+        "indexes": [
+          "date"
+        ]
+      }
+    }
+  },
+  "runtime": "vite",
+  "slug": "events",
+  "runtimeVersion": "^1.0.0",
+  "listingTrust": "first_party",
+  "build": {
+    "install": "true",
+    "command": "vite build --base ./ --outDir dist",
+    "output": "dist",
+    "timeout": 180,
+    "sourceGlobs": [
+      "src/**",
+      "../_shared/**",
+      "../../_shared/**",
+      "index.html",
+      "matrix.json",
+      "vite.config.ts",
+      "../../system/icons/events.png",
+      "../../system/icons/v3-*.png"
+    ]
+  }
+}

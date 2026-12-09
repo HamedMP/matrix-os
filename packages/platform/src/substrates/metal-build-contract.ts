@@ -25,10 +25,34 @@ export const METAL_VM_SHAPES = {
   // replaces, room to grow for builds, and a disk that holds golden plus two
   // unpacked releases (ENG-615). Created as hostd tier `paid`, whose limits fit.
   preview: { bootMiB: 4096, maxMiB: 12288, diskGiB: 60 },
+  // A Studio v2 Builder (spec 2792 LC-3, Hamed 2026-12-08): the catalog's 32 GB
+  // and 240 GB (billing-catalog.ts STUDIO_V2_METAL_SHAPES). It boots with 8 GiB
+  // and hot-plugs up to its 32 GiB ceiling, which hostd reserves in full, so
+  // placement asks for the whole ceiling. Created as hostd tier `paid`.
+  builder: { bootMiB: 8192, maxMiB: 32768, diskGiB: 240 },
 } as const;
 
 /** The hostd tier each shape is created with; hostd's `free` tier pins the free shape. */
-export const HOSTD_TIER = { free: 'free', paid: 'paid', preview: 'paid' } as const;
+export const HOSTD_TIER = { free: 'free', paid: 'paid', preview: 'paid', builder: 'paid' } as const;
+
+/** Paid plan shapes a caller may name; every other paid build keeps the `paid` shape. */
+export const METAL_PLAN_SHAPES = ['builder'] as const;
+export type MetalPlanShape = (typeof METAL_PLAN_SHAPES)[number];
+
+/**
+ * `user_machines.failure_code` of an owner who paid for a Builder and is in
+ * line for metal capacity (metal-paid-builder.ts). The row is `failed`, holds
+ * the owner's slot and has no VM; a first-time place in line has no host yet,
+ * so it is recorded without the metal substrate (which requires a host).
+ */
+export const BUILDER_WAITING_FAILURE_CODE = 'metal_capacity_waiting';
+
+export function isWaitingForBuilderCapacity(machine: { status: string; failureCode: string | null }): boolean {
+  return machine.status === 'failed' && machine.failureCode === BUILDER_WAITING_FAILURE_CODE;
+}
+
+/** Whether metal can build one more VM of a shape right now. A read: it reserves nothing. */
+export type MetalCapacityPeek = 'available' | 'busy' | 'unavailable';
 
 /** Active metal previews allowed platform-wide (spec 2712). */
 export const METAL_PREVIEW_MAX_ACTIVE = 8;
@@ -69,4 +93,6 @@ export const ProvisionInputSchema = z.object({
   runtimeSlot: RuntimeSlotSchema.optional().default('primary'),
   /** A paid owner's plan-step choice (canonicalized like the Hetzner path). Ignored for free. */
   developerTools: DeveloperToolsSchema.optional(),
-});
+  /** A paid plan's VM shape (Builder). Refused for free, whose shape hostd pins. */
+  shape: z.enum(METAL_PLAN_SHAPES).optional(),
+}).refine((input) => input.shape === undefined || input.tier === 'paid');

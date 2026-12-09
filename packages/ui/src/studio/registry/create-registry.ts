@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 
 /** Every Studio registry holds at most 200 entries (spec 2781 §9). */
 export const STUDIO_REGISTRY_CAP = 200;
+/** Mounted consumers per registry (one listener each). */
+export const MAX_REGISTRY_LISTENERS = 512;
 
 const ID = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 
@@ -42,6 +44,11 @@ export function createRegistry<T extends { id: string }>(name: string, order?: (
     list: () => snapshot,
     get: (id) => entries.get(id),
     subscribe(listener) {
+      // Bounded like the entries: each mounted consumer holds one listener and drops it on unmount.
+      if (listeners.size >= MAX_REGISTRY_LISTENERS && !listeners.has(listener)) {
+        console.warn(`[studio] ${name} registry: listener limit (${MAX_REGISTRY_LISTENERS}) reached; this consumer will not update`);
+        return () => undefined;
+      }
       listeners.add(listener);
       return () => listeners.delete(listener);
     },

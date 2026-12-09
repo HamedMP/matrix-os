@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sql } from 'kysely';
 import { insertUserMachine, upsertBillingEntitlement, type PlatformDB } from '../../packages/platform/src/db.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
@@ -13,6 +14,10 @@ import {
   removeFreeTierInvite,
 } from '../../packages/platform/src/free-tier/invites.js';
 import { loadFreeTierConfig } from '../../packages/platform/src/free-tier/config.js';
+import { createFreeTierRuntime } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
+import { inviteNext } from '../../packages/platform/src/growth/holds-repository.js';
+import { joinWaitlist } from '../../packages/platform/src/growth/waitlist-repository.js';
+import { ensureFreeRegion } from '../../packages/platform/src/growth/regions-repository.js';
 import { eraseOwnerPlatformData } from '../../packages/platform/src/account-deletion/cleanup-data.js';
 import { createApp as createPlatformApp } from '../../packages/platform/src/main.js';
 import { shutdownPlatformApp } from '../../packages/platform/src/shutdown-platform-app.js';
@@ -185,7 +190,7 @@ describe('free tier invite repository', () => {
 describe('free tier operator routes', () => {
   let db: PlatformDB;
   const config = { maxRuntimes: 3, inviteRequired: true };
-  beforeEach(async () => { ({ db } = await createTestPlatformDb()); });
+  beforeEach(async () => { ({ db } = await createTestPlatformDb({ serializeTransactions: true })); });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
   const app = () => createFreeTierOperatorRoutes({ db, operatorSecret: SECRET, config });
@@ -247,15 +252,43 @@ describe('free tier operator routes', () => {
     expect(await response.json()).toEqual({ runtimes: 0, maxRuntimes: 3, running: 0, invitesPending: 0, inviteRequired: true });
   });
 
-  it('is mounted on the platform app behind the platform operator credential', async () => {
+  it.each(['staff', 'growth'])('is mounted on the platform app behind the platform operator credential (%s grant)', async (grant) => {
+    const regionId = 'eu-limited';
+    const env = {
+      PLATFORM_SECRET: SECRET, NODE_ENV: 'test', MATRIX_FLAGS: 'studio_v2,studio_v2_growth', GROWTH_DEFAULT_REGION: regionId,
+    };
+    const freeTier = createFreeTierRuntime({ db, config, env, metal: undefined, log: () => undefined });
+    if (!freeTier?.capacity) throw new Error('Configured growth capacity was not registered');
+    const release = vi.spyOn(freeTier.capacity, 'releaseInviteHolds');
+    await ensureFreeRegion(db, { id: regionId, label: 'Limited', cap: 2 });
     const platformApp = createPlatformApp({
-      db, orchestrator: {} as never, platformSecret: SECRET, env: {}, freeTier: { config },
+      db, orchestrator: {} as never, platformSecret: SECRET, env, freeTier,
     });
     try {
-      const created = await platformApp.request('/internal/free-tier/invites', {
-        method: 'POST', headers: auth, body: JSON.stringify({ clerkUserId: OWNER, invitedBy: 'ops' }),
+      if (grant === 'staff') {
+        const created = await platformApp.request('/internal/free-tier/invites', {
+          method: 'POST', headers: auth, body: JSON.stringify({ clerkUserId: OWNER, invitedBy: 'ops' }),
+        });
+        expect(created.status).toBe(201);
+      }
+      const now = new Date();
+      await joinWaitlist(db, { regionId, clerkUserId: OWNER, emailHmac: 'a'.repeat(64), useCase: 'coding', now });
+      expect(await inviteNext(db, { regionId, count: 1, at: now, invitedBy: 'ops' })).toMatchObject({
+        kind: 'invited', holds: [{ clerkUserId: OWNER }],
       });
-      expect(created.status).toBe(201);
+      const remove = () => platformApp.request(`/internal/free-tier/invites/${OWNER}`, { method: 'DELETE', headers: auth });
+      await sql`ALTER TABLE growth_waitlist_holds ADD CONSTRAINT fixture_removal_rollback CHECK (released_at IS NULL)`.execute(db.executor);
+      expect((await remove()).status).toBe(500);
+      expect((await getFreeTierInvite(db, OWNER))?.consumedAt).toBeNull();
+      expect(await db.executor.selectFrom('growth_waitlist_entries').select('status')
+        .where('clerk_user_id', '=', OWNER).executeTakeFirstOrThrow()).toEqual({ status: 'invited' });
+      await sql`ALTER TABLE growth_waitlist_holds DROP CONSTRAINT fixture_removal_rollback`.execute(db.executor);
+      const removed = await remove();
+      expect(removed.status).toBe(204);
+      expect(release).toHaveBeenCalledTimes(2);
+      expect(await getFreeTierInvite(db, OWNER)).toBeUndefined();
+      expect(await db.executor.selectFrom('growth_waitlist_entries').select('status')
+        .where('clerk_user_id', '=', OWNER).executeTakeFirstOrThrow()).toEqual({ status: 'expired' });
       const denied = await platformApp.request('/internal/free-tier/capacity', { headers: { authorization: 'Bearer nope' } });
       expect(denied.status).toBe(401);
     } finally { await shutdownPlatformApp(platformApp); }

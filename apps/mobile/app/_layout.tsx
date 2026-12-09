@@ -45,6 +45,7 @@ import { authenticateBiometric } from "@/lib/auth";
 import { NativeNotificationSync } from "@/components/NativeNotificationSync";
 import { NotificationRouter } from "@/components/NotificationRouter";
 import { PushRegistrationSync } from "@/components/PushRegistrationSync";
+import { MobileActionResponder } from "@/components/MobileActionResponder";
 import { AppStatusBar } from "@/components/AppStatusBar";
 import { StartupLoading, StartupScreen } from "@/components/StartupScreen";
 import { NativeBuildBoundary } from "@/components/NativeBuildBoundary";
@@ -396,6 +397,7 @@ function GatewayShell() {
                 {/* How each one comes and goes is in lib/root-screens. */}
                 <Stack.Screen name="index" options={ROOT_SCREEN_OPTIONS.index} />
                 <Stack.Screen name="(drawer)" options={ROOT_SCREEN_OPTIONS["(drawer)"]} />
+                <Stack.Screen name="(studio)" options={ROOT_SCREEN_OPTIONS["(studio)"]} />
                 <Stack.Screen name="file-browser" options={ROOT_SCREEN_OPTIONS["file-browser"]} />
                 <Stack.Screen name="terminal-session" options={ROOT_SCREEN_OPTIONS["terminal-session"]} />
                 <Stack.Screen name="app-preview" options={ROOT_SCREEN_OPTIONS["app-preview"]} />
@@ -416,6 +418,7 @@ function GatewayShell() {
               <ToastHost />
               <NotificationRouter connected={gateway !== null} selectedGatewayUrl={gateway?.url} setGateway={setGateway} />
               <PushRegistrationSync />
+              <MobileActionResponder />
               <NativeNotificationSync />
               <OtaUpdatePrompt />
               <AnalyticsScreenTracker />

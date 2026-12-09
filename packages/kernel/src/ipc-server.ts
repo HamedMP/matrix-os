@@ -1,4 +1,5 @@
 import { terminalAgentToolDefinitions, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { agentOrchestrationToolDefinitions } from "./tools/agent-orchestration.js";
 import { ownerDataImportToolDefinitions } from "./tools/data-imports.js";
 import { documentToolDefinitions, type DocumentKernelTools } from "./tools/documents.js";
 import { z } from "zod/v4";
@@ -90,6 +91,9 @@ export async function createIpcServer(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )),
       ...(terminalTools ? terminalAgentToolDefinitions(terminalTools).map(definition => tool(
+        definition.name, definition.description, definition.schema.shape, definition.handler,
+      )) : []),
+      ...(terminalTools?.orchestration ? agentOrchestrationToolDefinitions(terminalTools.orchestration).map(definition => tool(
         definition.name, definition.description, definition.schema.shape, definition.handler,
       )) : []),
       ...(documentTools ? (await documentToolDefinitions(documentTools)).map(definition => tool(

@@ -38,15 +38,18 @@ function authHooks(cancelChatElectronPreview?: () => void, cancelChatMacTerminal
   const refreshMacActivity = vi.fn();
   const cancelDesktopPairing = vi.fn();
   const installedApps = { authChanged: vi.fn() };
+  // WS-9: the auth hook also resets the routed browser (closes routes) on every auth change.
+  const resetRoutedBrowser = vi.fn();
   return new Function("navigationCache", "chatgptPlan", "fileDownloads", "organizationDriveTransfers", "localChatImports", "localUsage",
     "nativeAppChatNavigation", "sendEvent", "cancelChatElectronPreview", "cancelChatMacTerminal", "refreshMacActivity", "cancelDesktopPairing",
-    "installedApps", "notificationLinks", "notifications", `
+    "installedApps", "notificationLinks", "notifications", "resetRoutedBrowser", "ws9Router", `
     let invalidateAppCapabilities;
     const onAuthChanged = ${callback};
     return { nativeAppChatNavigation, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications,
       onAuthChanged, bind(nativeAppBridge) { ${binding}; } };
   `)(undefined, undefined, undefined, undefined, undefined, undefined, nativeAppChatNavigation, vi.fn(),
-    cancelChatElectronPreview, cancelChatMacTerminal, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications) as {
+    cancelChatElectronPreview, cancelChatMacTerminal, refreshMacActivity, cancelDesktopPairing, installedApps, notificationLinks, notifications,
+    resetRoutedBrowser, undefined) as {
     nativeAppChatNavigation: typeof nativeAppChatNavigation;
     notificationLinks: typeof notificationLinks;
     notifications: typeof notifications;

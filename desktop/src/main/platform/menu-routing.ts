@@ -70,6 +70,11 @@ export function createMenuRouter(options: MenuRouterOptions) {
       target.webContents.send(channel, payload);
     },
 
+    /** For a held key's release: only the main window hears it, and it is never brought forward or reopened for it. */
+    sendToMain(channel: string, payload: unknown): void {
+      main()?.webContents.send(channel, payload);
+    },
+
     // Menu zoom steps apply immediately; only the main renderer persists them.
     adjustZoom(action: ZoomAction): void {
       const other = focusedOther();

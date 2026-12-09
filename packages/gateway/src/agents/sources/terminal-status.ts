@@ -1,0 +1,174 @@
+import type { TerminalRef } from "@matrix-os/contracts";
+import type { InboxSourceUpsert } from "@matrix-os/contracts/agents-orchestration";
+import type { TerminalEventFrame, TerminalEventHub, TerminalEventSubscription, TerminalTabFacts } from "../../terminal-agent/events.js";
+import type { InboxService } from "../inbox-service.js";
+import type { GatewayInboxSource } from "./types.js";
+import type { NodesService } from "../nodes-service.js";
+
+const SOURCE = "terminal";
+const MAX_TRACKED = 1_024;
+
+function refKey(ref: TerminalRef): string {
+  return `${ref.workspaceId}:${ref.tabId}`;
+}
+
+function clip(text: string | undefined, max: number): string | null {
+  const clean = (text ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return clean ? clean.slice(0, max) : null;
+}
+
+/**
+ * Terminal agent status (blocked / error / done) as inbox items (INB-2). Agent text
+ * is untrusted: it is only ever a preview, and actions come from the kind.
+ */
+export function terminalStatusUpsert(tab: Pick<TerminalTabFacts, "ref" | "name" | "agentStatus" | "statusMessage">, computerId: string | null): InboxSourceUpsert | null {
+  const status = tab.agentStatus;
+  if (status !== "blocked" && status !== "error" && status !== "done") return null;
+  const title = clip(tab.name, 80) ?? "Terminal";
+  const base = {
+    source: SOURCE,
+    sourceRef: refKey(tab.ref),
+    title,
+    preview: clip(tab.statusMessage, 180),
+    harness: null,
+    computerId,
+    target: { kind: "terminal" as const, workspaceId: tab.ref.workspaceId, tabId: tab.ref.tabId },
+  };
+  if (status === "blocked") {
+    return { ...base, kind: "question", actions: [{ type: "open", label: "Open" }, { type: "snooze", label: "Snooze 1 day" }] };
+  }
+  if (status === "error") {
+    return { ...base, kind: "failed", actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }] };
+  }
+  return { ...base, kind: "done", actions: [{ type: "open", label: "Review" }, { type: "dismiss", label: "Dismiss" }] };
+}
+
+/**
+ * Subscribes to the terminal event hub like any client and keeps one inbox item
+ * per terminal tab that reports blocked, error or done. Upserts are idempotent
+ * on `(terminal, workspaceId:tabId)`, so a resnapshot after a restart repeats nothing.
+ */
+export function createTerminalStatusInboxSource(options: {
+  hub: TerminalEventHub;
+  inbox: InboxService;
+  ownerId: string;
+  computerId: string | null;
+  /** Keeps spawned nodes' status fresh from the same facts (LIV-1). */
+  nodes?: NodesService;
+  /** A blocked tab whose question is a structured approval shows the approval only. */
+  hasOpenApproval?: (ref: TerminalRef) => Promise<boolean>;
+}): GatewayInboxSource {
+  const { inbox, ownerId, computerId } = options;
+  let subscription: TerminalEventSubscription | null = null;
+  let closed = false;
+  // Tab facts we last saw, so a status event knows the tab name. Bounded.
+  const tabs = new Map<string, TerminalTabFacts>();
+  let queue: Promise<void> = Promise.resolve();
+
+  function remember(tab: TerminalTabFacts): void {
+    const key = refKey(tab.ref);
+    tabs.delete(key);
+    tabs.set(key, tab);
+    while (tabs.size > MAX_TRACKED) {
+      const oldest = tabs.keys().next().value;
+      if (oldest === undefined) break;
+      tabs.delete(oldest);
+    }
+  }
+
+  async function apply(tab: TerminalTabFacts): Promise<void> {
+    let upsert = terminalStatusUpsert(tab, computerId);
+    if (upsert?.kind === "question" && options.hasOpenApproval && await options.hasOpenApproval(tab.ref)) upsert = null;
+    await (upsert ? inbox.upsert(ownerId, upsert) : inbox.resolveBySource(ownerId, SOURCE, refKey(tab.ref)));
+    await options.nodes?.track(ownerId, { ref: tab.ref, state: tab.state, exitCode: tab.exitCode ?? null, ...(tab.agentStatus ? { agentStatus: tab.agentStatus } : {}), ...(tab.statusMessage ? { statusMessage: tab.statusMessage } : {}) });
+  }
+
+  /** Serialised so a tab's changes apply in stream order. */
+  function enqueue(work: () => Promise<unknown>): void {
+    queue = queue.then(work).then(() => undefined, (error: unknown) => {
+      console.warn("[agents] terminal status source write failed:", error instanceof Error ? error.name : "unknown_error");
+    });
+  }
+
+  function onFrame(frame: TerminalEventFrame): void {
+    subscription?.touch();
+    if (closed) return;
+    if (frame.type === "snapshot") {
+      for (const tab of frame.tabs) remember(tab);
+      enqueue(async () => {
+        for (const tab of frame.tabs) {
+          // After a restart a finished tab reports no status: its done/failed item is an
+          // unreviewed result, kept until the person handles it.
+          if (tab.state === "finished" && !tab.agentStatus) continue;
+          await apply(tab);
+        }
+        // Items whose tab is gone from the snapshot point nowhere: clear them.
+        const present = new Set(frame.tabs.map((tab) => refKey(tab.ref)));
+        for (const sourceRef of await inbox.openSourceRefs(ownerId, SOURCE)) {
+          if (!present.has(sourceRef)) await inbox.resolveBySource(ownerId, SOURCE, sourceRef);
+        }
+      });
+      return;
+    }
+    if (frame.type !== "event") return;
+    const event = frame.event;
+    const key = refKey(event.ref);
+    if (event.kind === "created") {
+      remember(event.tab);
+      enqueue(() => apply(event.tab));
+    } else if (event.kind === "status") {
+      const tab = tabs.get(key) ?? { ref: event.ref, name: "Terminal", cwd: "", state: "live" as const };
+      const next: TerminalTabFacts = { ...tab, agentStatus: event.status ?? undefined, statusMessage: event.message };
+      remember(next);
+      enqueue(() => apply(next));
+    } else if (event.kind === "title") {
+      const tab = tabs.get(key);
+      if (tab) {
+        const next = { ...tab, name: event.name };
+        remember(next);
+        if (next.agentStatus) enqueue(() => apply(next));
+      }
+    } else if (event.kind === "finished") {
+      const tab = tabs.get(key);
+      // Spawned nodes learn they ended even when their tab never reported a status.
+      if (!tab?.agentStatus) void options.nodes?.track(ownerId, { ref: event.ref, state: "finished", exitCode: event.exitCode ?? null }).catch((error: unknown) => {
+        console.warn("[agents] node finish failed:", error instanceof Error ? error.name : "unknown_error");
+      });
+      // Only agent tabs become items; a plain shell exiting is not activity.
+      if (tab?.agentStatus) {
+        const next: TerminalTabFacts = { ...tab, state: "finished", agentStatus: event.exitCode === 0 ? "done" : "error",
+          statusMessage: event.exitCode === 0 ? "exited 0" : `exited ${event.exitCode ?? "?"}` };
+        remember(next);
+        enqueue(() => apply(next));
+      }
+    } else if (event.kind === "removed") {
+      tabs.delete(key);
+      enqueue(async () => {
+        await inbox.resolveBySource(ownerId, SOURCE, key);
+        await options.nodes?.removed(ownerId, event.ref);
+      });
+    }
+  }
+
+  return {
+    source: SOURCE,
+    start() {
+      if (subscription || closed) return;
+      subscription = options.hub.subscribe({
+        send: onFrame,
+        close: () => {
+          subscription = null;
+          // Evicted (stale or capacity): come back, unless we are closing.
+          if (!closed) setTimeout(() => this.start(), 1_000).unref?.();
+        },
+      });
+    },
+    async close() {
+      closed = true;
+      subscription?.close();
+      subscription = null;
+      tabs.clear();
+      await queue;
+    },
+  };
+}

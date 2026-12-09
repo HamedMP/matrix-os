@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import {
-  DEFAULT_STUDIO_LAYOUT_PREFS, DEFAULT_STUDIO_SHELL_PREFS, StudioShellPrefsV1Schema,
+  DEFAULT_STUDIO_LAYOUT_PREFS, DEFAULT_STUDIO_SHELL_PREFS, resolveStudioViewLaunch, StudioShellPrefsV1Schema,
   type ClientViewMode, type StudioLayoutPrefsV1, type StudioShellPrefsV1,
 } from "@matrix-os/contracts/studio";
 import { invoke } from "../../lib/operator";
@@ -50,6 +50,13 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
 
     load: async () => {
       const started = revision;
+      // A view or layout chosen before the prefs loaded (sign-in from signed-out Studio opens Studio) is newer
+      // than the saved value: keep it and save it instead of reading the old one over it.
+      if (started > 0) {
+        set({ hydrated: true });
+        schedule();
+        return;
+      }
       try {
         const result = await invoke("state:get", { key: "studioShell" });
         const parsed = StudioShellPrefsV1Schema.safeParse(result.value);
@@ -63,7 +70,10 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
       }
     },
 
-    setView: (mode) => {
+    setView: (requested) => {
+      // Every launch passes the view gate: an unregistered or not-allowed id falls back to Studio.
+      const { id: mode, refused } = resolveStudioViewLaunch(null, requested);
+      if (refused) console.warn("[studio] view launch refused:", refused);
       revision += 1;
       if (mode === "studio") {
         if (!get().active) set({ active: true });
@@ -89,9 +99,9 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
   };
 });
 
-/** The view the user sees: Studio when active, else Desktop's own Desktop/Canvas mode. */
+/** The visible view, including the fallback while Studio preferences are loading. */
 export function useClientViewMode(studioAvailable: boolean): ClientViewMode {
-  const active = useStudioShell((state) => state.active);
+  const active = useStudioShell((state) => state.hydrated && state.active);
   const desktopMode = useNativeDesktopMode((state) => state.mode);
   return studioAvailable && active ? "studio" : desktopMode;
 }

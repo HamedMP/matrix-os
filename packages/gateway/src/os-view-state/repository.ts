@@ -13,6 +13,12 @@ import {
   LegacyDesktopImportSchema,
   OsViewDocumentSchema,
   PatchOsViewStateRequestSchema,
+  PatchOsViewStateWithExtrasRequestSchema,
+  mergeDesktopExtrasPatch,
+  parseStoredDesktopExtras,
+  type DesktopExtrasPatch,
+  type OsViewStateWithExtrasResponse,
+  type PatchOsViewStateWithExtrasRequest,
   createDefaultOsViewDesktopIcons,
   createDefaultOsViewDocument,
   mergeOsViewStatePatch,
@@ -35,12 +41,21 @@ interface OsViewStatesTable {
   recent_mutation_ids: ColumnType<unknown, unknown | undefined, unknown>;
   desktop_icons_initialized_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
   legacy_desktop_imported_at: ColumnType<Date | string | null, Date | string | null | undefined, Date | string | null>;
+  desktop_extras: ColumnType<unknown, unknown | undefined, unknown>;
   created_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
   updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
 }
 
 interface OsViewStateDatabase {
   os_view_states: OsViewStatesTable;
+}
+
+/** A desktop-extras patch that would exceed a cap once merged (e.g. 512 icon records). */
+export class DesktopExtrasLimitError extends Error {
+  constructor() {
+    super("Desktop extras limit reached");
+    this.name = "DesktopExtrasLimitError";
+  }
 }
 
 export class OsViewStateConflictError extends Error {
@@ -124,6 +139,11 @@ function toResponse(row: Selectable<OsViewStatesTable>): OsViewStateResponse {
   };
 }
 
+function toResponseWithExtras(row: Selectable<OsViewStatesTable>): OsViewStateWithExtrasResponse {
+  const { revision, document, updatedAt } = toResponse(row);
+  return { revision, document, desktopExtras: parseStoredDesktopExtras(parseJson(row.desktop_extras, {})), updatedAt };
+}
+
 export class OsViewStateRepository {
   readonly kysely: Kysely<OsViewStateDatabase>;
   private readonly ownsConnection: boolean;
@@ -164,6 +184,8 @@ export class OsViewStateRepository {
     `.execute(this.kysely);
     await sql`ALTER TABLE os_view_states ADD COLUMN IF NOT EXISTS desktop_icons_initialized_at TIMESTAMPTZ`.execute(this.kysely);
     await sql`ALTER TABLE os_view_states ADD COLUMN IF NOT EXISTS legacy_desktop_imported_at TIMESTAMPTZ`.execute(this.kysely);
+    // WS-9 (spec 2787): expand-only column. Previous host bundles never select it.
+    await sql`ALTER TABLE os_view_states ADD COLUMN IF NOT EXISTS desktop_extras JSONB NOT NULL DEFAULT '{}'::jsonb`.execute(this.kysely);
     const defaultIcons = JSON.stringify(createDefaultOsViewDesktopIcons());
     const repaired = await sql`
       UPDATE os_view_states
@@ -217,6 +239,41 @@ export class OsViewStateRepository {
       .where("owner_id", "=", ownerId)
       .executeTakeFirstOrThrow();
     return toResponse(existing);
+  }
+
+  async getOrCreateWithExtras(ownerId: string): Promise<OsViewStateWithExtrasResponse> {
+    await this.getOrCreate(ownerId);
+    const row = await this.getRow(ownerId);
+    if (!row) throw new Error("OS-view state initialization failed");
+    return toResponseWithExtras(row);
+  }
+
+  /** A v1 patch, a desktop-extras patch or both, applied under one revision check. */
+  async patchWithExtras(
+    ownerId: string,
+    input: PatchOsViewStateWithExtrasRequest,
+  ): Promise<OsViewStateWithExtrasResponse> {
+    const request = PatchOsViewStateWithExtrasRequestSchema.parse(input);
+    const { desktopExtras, ...documentPatch } = request.patch;
+    return this.kysely.transaction().execute(async (transaction: Transaction<OsViewStateDatabase>) => {
+      const repository = new OsViewStateRepository(transaction);
+      let current = await repository.getRow(ownerId);
+      if (!current) {
+        await repository.getOrCreate(ownerId);
+        current = await repository.getRow(ownerId);
+      }
+      if (!current) throw new Error("OS-view state initialization failed");
+      const v1 = Object.keys(documentPatch).length > 0
+        ? PatchOsViewStateRequestSchema.parse({ baseRevision: request.baseRevision, mutationId: request.mutationId, patch: documentPatch })
+        : null;
+      const row = await repository.writeRow(ownerId, current, {
+        baseRevision: request.baseRevision,
+        mutationId: request.mutationId,
+        v1,
+        desktopExtras,
+      });
+      return toResponseWithExtras(row);
+    });
   }
 
   async importLegacyDesktop(ownerId: string, input: LegacyDesktopImport): Promise<OsViewStateResponse> {
@@ -288,15 +345,41 @@ export class OsViewStateRepository {
     current: Selectable<OsViewStatesTable>,
     request: PatchOsViewStateRequest,
   ): Promise<OsViewStateResponse> {
+    return toResponse(await this.writeRow(ownerId, current, {
+      baseRevision: request.baseRevision,
+      mutationId: request.mutationId,
+      v1: request,
+    }));
+  }
+
+  private async writeRow(
+    ownerId: string,
+    current: Selectable<OsViewStatesTable>,
+    request: {
+      baseRevision: number;
+      mutationId: string;
+      v1: PatchOsViewStateRequest | null;
+      desktopExtras?: DesktopExtrasPatch;
+    },
+  ): Promise<Selectable<OsViewStatesTable>> {
     const recentIds = mutationIds(current);
-    if (recentIds.includes(request.mutationId)) return toResponse(current);
+    if (recentIds.includes(request.mutationId)) return current;
     if (Number(current.revision) !== request.baseRevision) {
       throw new OsViewStateConflictError(Number(current.revision));
     }
 
-    const normalized = normalizeCachedLegacyMigration(current, request);
+    const normalized = request.v1 ? normalizeCachedLegacyMigration(current, request.v1) : null;
     const currentDocument = OsViewDocumentSchema.parse(parseJson(current.document, createDefaultOsViewDocument()));
-    const document: OsViewDocument = mergeOsViewStatePatch(currentDocument, normalized.patch);
+    const document: OsViewDocument = normalized ? mergeOsViewStatePatch(currentDocument, normalized.patch) : currentDocument;
+    let extras = null;
+    if (request.desktopExtras) {
+      try {
+        extras = mergeDesktopExtrasPatch(parseStoredDesktopExtras(parseJson(current.desktop_extras, {})), request.desktopExtras);
+      } catch (error: unknown) {
+        if (error instanceof Error && error.name === "ZodError") throw new DesktopExtrasLimitError();
+        throw error;
+      }
+    }
     const nextMutationIds = [...recentIds, request.mutationId].slice(-RECENT_MUTATION_LIMIT);
     // The owner document is deliberately one aggregate with one revision:
     // apps and presentation geometry have cross-field invariants and must be
@@ -311,17 +394,18 @@ export class OsViewStateRepository {
         recent_mutation_ids: jsonb(nextMutationIds),
         revision: sql`revision + 1`,
         updated_at: sql`now()`,
-        ...(normalized.markImported ? { legacy_desktop_imported_at: sql`now()` } : {}),
+        ...(normalized?.markImported ? { legacy_desktop_imported_at: sql`now()` } : {}),
+        ...(extras ? { desktop_extras: jsonb(extras) } : {}),
       })
       .where("owner_type", "=", "user")
       .where("owner_id", "=", ownerId)
       .where("revision", "=", request.baseRevision)
       .returningAll()
       .executeTakeFirst();
-    if (updated) return toResponse(updated);
+    if (updated) return updated;
 
     const latest = await this.getRow(ownerId);
-    if (latest && mutationIds(latest).includes(request.mutationId)) return toResponse(latest);
+    if (latest && mutationIds(latest).includes(request.mutationId)) return latest;
     throw new OsViewStateConflictError(latest ? Number(latest.revision) : request.baseRevision);
   }
 

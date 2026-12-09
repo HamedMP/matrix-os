@@ -18,7 +18,7 @@ import { capturePostHogEvent } from "@/lib/posthog-client";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 
 import { WebViewHost } from "@/components/studio/WebViewHost";
-import { MobileShell } from "@/components/mobile/MobileShell";
+import { MobileShellSwitch } from "@/components/mobile/studio/MobileShellSwitch";
 import { CommandPalette } from "@/components/CommandPalette";
 import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
 import { ShellOwnerNotifications } from "@/components/notifications/WebNotifications";
@@ -31,6 +31,7 @@ import { isSelfHostedRuntime, SELF_HOSTED_SHELL_USER_ID } from "@/lib/self-host-
 import { AppSiteOwnerIdentityProvider } from "@/components/app-sites/AppSiteOwnerIdentity";
 import { NativeCollaborationActorProvider } from "@/lib/native-collaboration-identity";
 import { OwnerCollaborationParticipantProvider } from "@/lib/owner-collaboration-participant";
+import { ShellTalkHost } from "./voice/ShellTalkHost";
 
 const LAUNCHABLE_BUILT_IN_PATHS = new Set([
   "__terminal__",
@@ -231,7 +232,7 @@ function ShellHomeBody({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
             {isMobile ? (
-              <MobileShell
+              <MobileShellSwitch
                 launchAppPath={launchAppPath}
                 sharedTerminalScopeId={sharedTerminalScopeId}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
@@ -251,6 +252,7 @@ function ShellHomeBody({
         </div>
 
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        <ShellTalkHost isMobile={isMobile} />
         <ApprovalDialog />
       </div>
     </NotificationChatPresenceContext>

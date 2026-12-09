@@ -1,7 +1,7 @@
 // Outcome: every workstream can mount into Studio with one line, and Studio stays stable when they do.
 // Faults detected: two workstreams silently claiming one id, unbounded registration, rail order drifting
 // with registration order, flag-off items rendered disabled instead of hidden.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Bot, Settings, SquareTerminal, Users } from "lucide-react";
 import { createRegistry, railItems, registerRailItem, STUDIO_REGISTRY_CAP, visibleEntries } from "@matrix-os/ui/studio";
 
@@ -46,6 +46,25 @@ describe("studio registries", () => {
     registerRailItem({ id: "agents", label: "Agents", icon: Bot, flag: "studio_v2_agents" });
     const visible = visibleEntries(railItems.list(), (flag) => flag !== "studio_v2_agents");
     expect(visible.map((item) => item.id)).toEqual(["studio"]);
+  });
+
+  // Fault: listeners grew without bound (only entries were capped).
+  it("caps listeners and refuses extra subscribers without throwing", async () => {
+    const { createRegistry, MAX_REGISTRY_LISTENERS } = await import("@matrix-os/ui/studio");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const reg = createRegistry<{ id: string }>("listener-cap");
+    const unsubs = Array.from({ length: MAX_REGISTRY_LISTENERS }, () => reg.subscribe(() => undefined));
+    const late = vi.fn();
+    reg.subscribe(late);
+    reg.register({ id: "a" });
+    expect(late).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+    unsubs[0]!();
+    const now = vi.fn();
+    reg.subscribe(now);
+    reg.register({ id: "b" });
+    expect(now).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 

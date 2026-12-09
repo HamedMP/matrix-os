@@ -1,7 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'kysely';
-import { CodexChatImporter } from '../../../../packages/gateway/src/chat/codex-importer.js';
 import { ChatRepository } from '../../../../packages/gateway/src/chat/repository.js';
 import { createGoogleContextStore, type GoogleContextMark } from '../../../../packages/gateway/src/google-data/runtime/contexts.js';
 import { boundedProvenanceTransaction } from '../../../../packages/gateway/src/google-data/provenance/transaction.js';
@@ -84,18 +82,7 @@ describe('authoritative model-history classification', () => {
     await guarded.create(owner, input('receipt'));
     expect(await history.inspect(owner, 'chat_receipt')).toEqual({ classification: 'ordinary' });
   });
-  it('keeps actually published imports unknown without scanning their apparently ordinary text', async () => {
-    const importer = new CodexChatImporter(repository);
-    const sourceId = randomUUID();
-    await importer.begin(owner, { sourceId, sourceHash: 'a'.repeat(64), title: 'Imported chat' });
-    await importer.append(owner, sourceId, { startSeq: 1, messages: [
-      { role: 'user', text: 'Hello', createdAt: new Date().toISOString() },
-      { role: 'assistant', text: 'Ordinary-looking content', createdAt: new Date().toISOString() },
-    ] });
-    const published = await importer.complete(owner, sourceId, { messageCount: 2 });
-    expect(await history.inspect(owner, published.chatId)).toEqual({ classification: 'unknown' });
-    expect((await repository.getDetailPage(owner, published.chatId, { limit: 20 }))?.messages).toHaveLength(2);
-  });
+  // Imported chats staying unknown is covered on the live local-import path: tests/gateway/growth/import-model-history.test.ts.
   it('does not turn a preexisting Google marker into complete historical classification', async () => {
     await new ChatRepository(repository.kysely).create(owner, input('old'));
     await contexts.mark(mark('chat_old'));

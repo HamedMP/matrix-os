@@ -7,6 +7,10 @@ import type { TabPlacement } from "../model/tabs-model.js";
  * mounted wait in a small bounded queue and run once it binds.
  */
 export interface StudioHost {
+  /**
+   * `placement` is a hint: a host without split view (Electron today) opens split placements as a tab.
+   * `focus: false` opens in the background on every host.
+   */
   openTab(ref: StudioTabRef, options?: { title?: string; placement?: TabPlacement; focus?: boolean }): void;
   openSettings(pageId: string): void;
   /** Opens a file on a computer (right panel, search results; program D22). */

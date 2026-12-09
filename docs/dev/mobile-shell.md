@@ -162,6 +162,13 @@ attached there never leaves the phone.
   permission or Settings schedule prerequisite.
 - Projects and agents can be archived, not deleted.
 
+## Studio v2 Mobile (spec 2794, behind flags)
+
+- The Studio v2 tabs (Studio, Inbox, Rabbits, Brain, More) live under `app/(studio)/`. A launch opens them only when PostHog has both `studio_v2` and `studio_v2_mobile` on (`lib/ws17-flags.ts`); a missing, slow (4 s) or failing PostHog keeps today's drawer tabs.
+- Dev builds can turn the flags on without PostHog: start Metro with `EXPO_PUBLIC_MATRIX_FLAGS=studio_v2,studio_v2_mobile`. It uses the `MATRIX_FLAGS` syntax (`all`, `-name` to force one off); release builds ignore it, a flag is on only when its parents are on, and only known flag names count (`ws17_push_actions`, `ws17_live_activities`, `ws17_widgets`, `ws17_watch` are the sub-flags).
+- Studio v2 screens reach computers only through `lib/client.ts` (the `@matrix-os/client` adapter). ESLint and `__tests__/studio/import-boundary.test.ts` reject imports of `lib/gateway-client` or `lib/requests/*` from `components/m`, `components/studio`, `app/(studio)` and `lib/studio`.
+- With the flags on, the old top-level links redirect: `/agents` to Inbox, `/terminal` to Studio, `/settings` and `/apps` to More. Deeper links still open their screen.
+
 ## Local Dev Build
 
 Use the Expo development client for physical-device testing. Expo Go is not the

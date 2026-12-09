@@ -1,5 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createMcpGatewayClient } from "./clients.js";
+import type { MatrixClient } from "@matrix-os/client";
+import { registerRegistryTools } from "./tools-from-registry.js";
 import { jsonResult, safeErrorResult } from "./errors.js";
 import { createMcpProfileContext, type McpProfileContext } from "./profile-context.js";
 import {
@@ -28,6 +30,8 @@ import {
 } from "./schemas.js";
 
 export interface MatrixMcpServerOptions {
+  /** Non-null scopes select a token-only server. Owner sessions also serve the hand-written tools. */
+  registry?: { client: MatrixClient; scopes: readonly string[] | null };
   context?: McpProfileContext;
   profileName?: string;
   configDir?: string;
@@ -83,19 +87,25 @@ function computerResult(computer: { runtimeSlot: string; handle: string }) {
 }
 
 export function createMatrixMcpServer(options: MatrixMcpServerOptions = {}): McpServer {
+  const scoped = options.registry != null && options.registry.scopes !== null;
+  const server = new McpServer(
+    { name: "matrix-remote-computer", version: "1.0.0" },
+    {
+      instructions: scoped
+        ? "Use these tools to work on Matrix computers within the access token's scope."
+        : "Use these tools to work on an explicitly selected Matrix computer. Call list_computers first. Use run_command for captured one-shot output and persistent terminal tools for visible long-running work. Never imply these tools disable the host's local shell.",
+    },
+  );
+  if (options.registry && scoped) {
+    registerRegistryTools(server, options.registry);
+    return server;
+  }
   const profileContext = options.context ?? createMcpProfileContext({
     profileName: options.profileName,
     configDir: options.configDir,
     apiOrigin: options.apiOrigin,
     fetch: options.fetch,
   });
-  const server = new McpServer(
-    { name: "matrix-remote-computer", version: "1.0.0" },
-    {
-      instructions:
-        "Use these tools to work on an explicitly selected Matrix computer. Call list_computers first. Use run_command for captured one-shot output and persistent terminal tools for visible long-running work. Never imply these tools disable the host's local shell.",
-    },
-  );
 
   async function withClient<T>(computer: string, operation: (
     client: ReturnType<typeof createMcpGatewayClient>,
@@ -382,5 +392,12 @@ export function createMatrixMcpServer(options: MatrixMcpServerOptions = {}): Mcp
     }) as Record<string, unknown>,
   }))));
 
+  if (options.registry) {
+    // Registry tools beside the 25 hand-written ones, which stay as aliases for one CLI minor release (spec 2773 M1).
+    registerRegistryTools(server, { ...options.registry, reserved: new Set(LEGACY_TOOL_NAMES) });
+  }
   return server;
 }
+
+/** The hand-written tools of `matrix mcp serve`; registry tools never take these names. */
+export const LEGACY_TOOL_NAMES = ["list_computers", "run_command", "list_terminals", "create_terminal", "list_terminal_tabs", "create_terminal_tab", "select_terminal_tab", "send_terminal_input", "list_terminal_workspaces", "get_terminal_tab", "read_terminal_tab", "send_terminal_tab", "press_terminal_keys", "interrupt_terminal_tab", "wait_terminal_tab", "list_terminal_templates", "run_terminal_agent", "label_terminal_tab", "list_files", "read_file", "download_file", "upload_file", "list_chats", "search_chats", "get_chat"] as const;

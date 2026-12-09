@@ -37,5 +37,6 @@ export const SHORTCUT_INVOKE = {
 
 export const SHORTCUT_EVENTS = {
   "shortcuts:changed": ShortcutSnapshotSchema,
-  "shortcut:action": z.strictObject({ id: ShortcutActionIdSchema }),
+  // "up" is the release of a hold action's key (push-to-talk); no phase is the press.
+  "shortcut:action": z.strictObject({ id: ShortcutActionIdSchema, phase: z.enum(["down", "up"]).optional() }),
 } as const;

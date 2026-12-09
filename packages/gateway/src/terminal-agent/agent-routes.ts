@@ -14,7 +14,7 @@ import {
   terminalRuntimeOwnerAccess,
   type TerminalWorkspaceProjectAdmission,
 } from "../shell/workspace-routes.js";
-import { TERMINAL_REPORT_MAX_CHARS, TerminalCallerSchema, TerminalLabelsSchema, type TerminalAgents } from "./agents.js";
+import { TERMINAL_REPORT_MAX_CHARS, TerminalCallerSchema, TerminalLabelsSchema, type TerminalAgents, TerminalWaitCycleError } from "./agents.js";
 import { MAX_TERMINAL_LABELS, TerminalLabelKeySchema } from "./registry.js";
 import type { TerminalTemplates } from "./templates.js";
 import { TerminalAgentVerbError, TERMINAL_SEND_TEXT_MAX_CHARS } from "./verbs.js";
@@ -142,6 +142,7 @@ function refFrom(c: Context) {
 function failure(c: Context, error: unknown) {
   if (error instanceof z.ZodError || error instanceof SyntaxError) return c.json({ error: "Invalid request" }, 400);
   if (error instanceof TerminalWaitCapacityError) return c.json({ error: "terminal_capacity_reached" }, 429);
+  if (error instanceof TerminalWaitCycleError) return c.json({ error: "wait_cycle", cycle: error.cycle.slice(0, 64) }, 409);
   if (error instanceof TerminalAgentVerbError) {
     if (error.code === "blocked") return c.json({ error: "terminal_agent_blocked" }, 409);
     if (error.code === "finished") return c.json({ error: "terminal_finished" }, 409);

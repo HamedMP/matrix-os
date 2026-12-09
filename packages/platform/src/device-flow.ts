@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import type { DeviceApprovalDetails, DeviceClientMetadata } from '@matrix-os/contracts/lifecycle';
 import type { PlatformDB } from './db.js';
+import { isTrustedNativeDeviceClient, type TrustedNativeDeviceClient } from './sync-jwt.js';
 
 // RFC 8628 §6.1 example alphabet: 20-char consonants only.
 // Excludes vowels (no offensive accidental words) and visually
@@ -8,6 +10,8 @@ import type { PlatformDB } from './db.js';
 export const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 const USER_CODE_LENGTH = 8;
 const DEVICE_CODE_BYTES = 32;
+/** `expires_at` of a denied code: expired for every revision and every clock. */
+const DENIED_EXPIRES_AT = 0;
 
 export interface DeviceCodeIssue {
   deviceCode: string;
@@ -37,6 +41,7 @@ export interface IssueTokenInput {
   clerkUserId: string;
   runtimeSlot?: string;
   handle?: string;
+  verifiedHumanDeviceClient?: TrustedNativeDeviceClient;
 }
 
 export interface DeviceApprovalTarget {
@@ -55,6 +60,8 @@ export class DeviceApprovalError extends Error {
 
 export type DevicePollResult =
   | { status: 'pending' }
+  /** The owner pressed Deny on the approval page (spec 2792 LC-2); the code is gone. */
+  | { status: 'denied' }
   | { status: 'slow_down' }
   | { status: 'expired' }
   | {
@@ -83,10 +90,26 @@ export interface DeviceFlowConfig {
   issueToken?: (input: IssueTokenInput) => Promise<IssuedToken>;
 }
 
+/** Recorded with a new code so the approval page can say what is asking (LC-2). */
+export interface DeviceCodeRequestContext {
+  client?: DeviceClientMetadata;
+  trustedNativeClient?: TrustedNativeDeviceClient;
+  /** Already reduced to IPv4 /24 or IPv6 /48 by the caller. */
+  ipPrefix?: string | null;
+}
+
 export interface DeviceFlow {
-  createDeviceCode(): Promise<DeviceCodeIssue>;
+  createDeviceCode(context?: DeviceCodeRequestContext): Promise<DeviceCodeIssue>;
+  /** What the approval page shows; null for an unknown, expired, denied or approved code. */
+  getApprovalDetails(userCode: string): Promise<DeviceApprovalDetails | null>;
+  /**
+   * Denies a pending code and expires it in one statement, so a revision that
+   * predates Deny refuses it as well. The next poll here answers `denied`.
+   * False when nothing pending matched (including a repeat Deny).
+   */
+  denyDeviceCode(userCode: string): Promise<boolean>;
   pollDeviceCode(deviceCode: string): Promise<DevicePollResult>;
-  approveDeviceCode(userCode: string, clerkUserId: string, runtimeSlot?: string): Promise<void>;
+  approveDeviceCode(userCode: string, clerkUserId: string, runtimeSlot?: string, approvalSource?: 'clerk'): Promise<void>;
 }
 
 export function formatUserCode(raw: string): string {
@@ -120,6 +143,14 @@ function generateDeviceCode(random: (bytes: number) => Buffer): string {
   return random(DEVICE_CODE_BYTES).toString('base64url');
 }
 
+/**
+ * `device_codes.created_at` is BIGINT epoch ms; the production Postgres driver
+ * returns it as a string ("1700000000000"), PGlite as a number.
+ */
+export function requestedAtIso(value: number | string | bigint): string {
+  return new Date(Number(value)).toISOString();
+}
+
 export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
   const expiresInSec = config.expiresInSec ?? 900;
   const intervalSec = config.intervalSec ?? 5;
@@ -136,16 +167,22 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
       );
     });
 
+  // A denied row is already expired (see denyDeviceCode); it stays for one code
+  // lifetime after the denial, so every poll in that window answers denied.
   async function gcExpired(threshold: number): Promise<void> {
     await config.db.ready;
     await config.db.executor
       .deleteFrom('device_codes')
       .where('expires_at', '<', threshold)
+      .where((eb) => eb.or([
+        eb('denied_at', 'is', null),
+        eb('denied_at', '<', threshold - expiresInSec * 1000),
+      ]))
       .execute();
   }
 
   return {
-    async createDeviceCode(): Promise<DeviceCodeIssue> {
+    async createDeviceCode(context: DeviceCodeRequestContext = {}): Promise<DeviceCodeIssue> {
       const ts = now();
       await gcExpired(ts);
 
@@ -165,6 +202,13 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               expires_at: ts + expiresInSec * 1000,
               last_polled_at: null,
               created_at: ts,
+              ...(context.trustedNativeClient ? { trusted_native_client_id: context.trustedNativeClient } : {}),
+              ...(context.client ? {
+                client_kind: context.client.kind,
+                client_label: context.client.label ?? null,
+                client_host_label: context.client.hostLabel ?? null,
+              } : {}),
+              ...(context.ipPrefix ? { request_ip_prefix: context.ipPrefix } : {}),
             })
             .execute();
 
@@ -210,6 +254,11 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
           .selectAll()
           .where('device_code', '=', deviceCode)
           .executeTakeFirst();
+
+        // Before the expiry check: a denial also expires the row. The row stays, so a
+        // client whose poll response was lost gets the same denial on its retry;
+        // gcExpired removes it one code lifetime after the denial.
+        if (row && row.denied_at != null) return { status: 'denied' } as const;
 
         if (!row || row.expires_at < ts) {
           if (row) {
@@ -264,7 +313,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
 
       void (async () => {
         try {
-          const consumeResult = await config.db.transaction(async (trx) => {
+          const consumed = await config.db.transaction(async (trx) => {
             const row = await trx.executor
               .selectFrom('device_codes')
               .selectAll()
@@ -278,7 +327,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
                   .where('device_code', '=', deviceCode)
                   .execute();
               }
-              return { status: 'expired' } as DevicePollResult;
+              return null;
             }
 
             if (
@@ -286,22 +335,25 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               row.runtime_slot !== claimed.runtimeSlot ||
               row.runtime_handle !== claimed.runtimeHandle
             ) {
-              return { status: 'expired' } as DevicePollResult;
+              return null;
             }
 
-            await trx.executor
+            return trx.executor
               .deleteFrom('device_codes')
               .where('device_code', '=', deviceCode)
-              .execute();
-
-            return null;
+              .returning(['trusted_native_client_id', 'approved_via_clerk'])
+              .executeTakeFirst();
           });
 
-          if (consumeResult) {
-            resolveIssue(consumeResult);
+          if (!consumed) {
+            resolveIssue({ status: 'expired' });
             return;
           }
 
+          const client = consumed.trusted_native_client_id;
+          const verifiedHumanDeviceClient = consumed.approved_via_clerk === true && isTrustedNativeDeviceClient(client)
+            ? client
+            : undefined;
           const issued = await new Promise<IssuedToken>((resolve, reject) => {
             const timer = setTimeout(() => {
               reject(new Error('issueToken timeout'));
@@ -310,6 +362,7 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               clerkUserId: claimed.clerkUserId,
               ...(claimed.runtimeSlot ? { runtimeSlot: claimed.runtimeSlot } : {}),
               ...(claimed.runtimeHandle ? { handle: claimed.runtimeHandle } : {}),
+              ...(verifiedHumanDeviceClient ? { verifiedHumanDeviceClient } : {}),
             }).then(
               (value) => {
                 clearTimeout(timer);
@@ -342,10 +395,54 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
       return issuePromise;
     },
 
+    async getApprovalDetails(userCode: string): Promise<DeviceApprovalDetails | null> {
+      const normalized = normalizeUserCode(userCode);
+      if (normalized.length !== USER_CODE_LENGTH) return null;
+      await config.db.ready;
+      const row = await config.db.executor
+        .selectFrom('device_codes')
+        .selectAll()
+        .where('user_code', '=', normalized)
+        .executeTakeFirst();
+      if (!row || row.expires_at < now() || row.denied_at != null || row.clerk_user_id) return null;
+      const kind = row.client_kind;
+      return {
+        clientKind: kind === 'cli' || kind === 'electron_desktop' || kind === 'native_mobile' ? kind : null,
+        clientLabel: row.client_label ?? null,
+        hostLabel: row.client_host_label ?? null,
+        requestedAt: requestedAtIso(row.created_at),
+        ipPrefix: row.request_ip_prefix ?? null,
+      };
+    },
+
+    async denyDeviceCode(userCode: string): Promise<boolean> {
+      const normalized = normalizeUserCode(userCode);
+      if (normalized.length !== USER_CODE_LENGTH) return false;
+      const ts = now();
+      await config.db.ready;
+      // One statement: only a pending, unexpired, unapproved code is denied, and
+      // the same write expires it. A platform revision from before Deny does not
+      // read denied_at, but it refuses an expired code on approve and on poll, so
+      // a rollback cannot approve a denied code. Epoch 0, not `ts`, so no clock
+      // difference between instances can make it look live. A repeat Deny
+      // matches nothing and changes nothing.
+      const denied = await config.db.executor
+        .updateTable('device_codes')
+        .set({ denied_at: ts, expires_at: DENIED_EXPIRES_AT })
+        .where('user_code', '=', normalized)
+        .where('clerk_user_id', 'is', null)
+        .where('denied_at', 'is', null)
+        .where('expires_at', '>=', ts)
+        .returning('device_code')
+        .executeTakeFirst();
+      return Boolean(denied);
+    },
+
     async approveDeviceCode(
       userCode: string,
       clerkUserId: string,
       runtimeSlot?: string,
+      approvalSource?: 'clerk',
     ): Promise<void> {
       const ts = now();
       const normalized = normalizeUserCode(userCode);
@@ -359,6 +456,9 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
         if (!row) {
           throw new Error('Unknown user_code');
         }
+        // A denied code cannot be approved afterwards; the client gets a new code.
+        // Checked before expiry so the denial stays for the poller to read.
+        if (row.denied_at != null) throw new Error('Expired user_code');
         if (row.expires_at < ts) {
           await trx.executor
             .deleteFrom('device_codes')
@@ -390,9 +490,11 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
             clerk_user_id: clerkUserId,
             runtime_slot: runtimeSlot ?? null,
             runtime_handle: selectedTarget?.handle ?? null,
+            approved_via_clerk: approvalSource === 'clerk',
           })
           .where('user_code', '=', normalized)
           .where('clerk_user_id', 'is', null)
+          .where('denied_at', 'is', null)
           .returning(['clerk_user_id', 'runtime_slot', 'runtime_handle'])
           .executeTakeFirst();
         if (updated) return;

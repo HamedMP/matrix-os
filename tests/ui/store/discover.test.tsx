@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Hono } from "hono";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
+import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
+import type { StoreCatalogPage } from "../../../packages/contracts/src/store/index.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
+import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+const gallery = AppGalleryCatalogSchema.parse(catalogJson);
+
+/** The real gateway Store routes behind a port, so the UI is tested against the producer. */
+function gatewayPort(options: { connections?: unknown; connectionsStatus?: number; platform?: "down" | "up" | null; delayHomeMs?: number } = {}) {
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  const platform = options.platform == null ? null : createStorePlatformClient({
+    url: "http://platform.test",
+    fetchImpl: async () => options.platform === "down" ? new Response("", { status: 503 }) : Response.json({ items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false } satisfies StoreCatalogPage),
+  });
+  registerStoreRoutes(app, {
+    homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "studio_v2,studio_v2_store" } as NodeJS.ProcessEnv, platform,
+    gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: a.id === "folio", ...(a.id === "folio" ? { launchPath: "apps/folio" } : {}) })); }, async install() { throw new Error("unused"); } },
+  });
+  const get = async (path: string) => {
+    const res = await app.request(path);
+    const body = await res.json();
+    if (!res.ok) throw storeRequestErrorFromBody(res.status, body);
+    return body;
+  };
+  const opened: string[] = [];
+  const built: string[] = [];
+  const port: StorePort = {
+    flags: () => get("/api/store/flags"),
+    home: async () => { if (options.delayHomeMs) await new Promise(r => setTimeout(r, options.delayHomeMs)); return get("/api/store/catalog/home"); },
+    catalog: q => get(`/api/store/catalog?${new URLSearchParams(q as Record<string, string>)}`),
+    listing: id => get(`/api/store/listings/${encodeURIComponent(id)}`),
+    search: q => get(`/api/store/search?${new URLSearchParams(Object.fromEntries(Object.entries({ ...q, worksWith: q.worksWith?.join(",") }).filter(([, v]) => v)) as Record<string, string>)}`),
+    reviews: id => get(`/api/store/listings/${encodeURIComponent(id)}/reviews`),
+    setRating: async () => ({ average: 5, count: 1 }),
+    installed: () => get("/api/store/installed"),
+    publishApps: async () => ({ items: [] }),
+    publisherListings: async () => ({ items: [], available: false }),
+    updates: async () => ({ items: [] }),
+    orgs: async () => ({ items: [] }),
+    orgStore: async () => { throw new Error("unused"); },
+    orgAction: async () => { throw new Error("unused"); },
+    updateApp: async () => { throw new Error("unused"); },
+    draftCreate: async () => { throw new Error("unused"); },
+    draftGet: async () => { throw new Error("unused"); },
+    draftPatch: async () => { throw new Error("unused"); },
+    draftAction: async () => { throw new Error("unused"); },
+    uninstall: async () => { throw new Error("unused"); },
+    restore: async () => { throw new Error("unused"); },
+    buildWithMatrix: prompt => { built.push(prompt); },
+    connections: async () => {
+      if (options.connectionsStatus) throw storeRequestErrorFromBody(options.connectionsStatus, {});
+      return options.connections ?? [];
+    },
+    iconUrl: icon => icon.type === "system" ? `/icons/${icon.slug}.png` : "",
+    openApp: path => { opened.push(path); },
+  };
+  return { port, opened, built };
+}
+
+describe("StoreView Discover (79.1)", () => {
+  it("opens the publishing app picker from the Store header", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    fireEvent.click(screen.getByRole("button", { name: "Publish an app" }));
+    expect(await screen.findByRole("heading", { name: /Pick the app/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Publishing" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("shows Made for you only with apps ready for the connected integrations", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    const section = await screen.findByRole("heading", { name: "Made for you" });
+    expect(screen.getByText("Uses Gmail, which you've already connected")).toBeTruthy();
+    const tiles = section.parentElement!.querySelectorAll(".mxs-tile");
+    expect(tiles.length).toBeGreaterThan(0);
+    expect(tiles.length).toBeLessThanOrEqual(4);
+  });
+
+  it("hides Made for you, instead of showing it empty, when the integration inventory can't be read", async () => {
+    const { port } = gatewayPort({ connectionsStatus: 503 });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    expect(screen.queryByRole("heading", { name: "Made for you" })).toBeNull();
+    // The hero's Works with chips say "unknown", never "needs connecting", without an inventory.
+    expect(screen.queryByLabelText(/needs connecting/)).toBeNull();
+  });
+
+  it("a failed home section shows its own inline error while the other sections render", async () => {
+    const { port } = gatewayPort({ platform: "down" });
+    render(<StoreView port={port} />);
+    const top = await screen.findByRole("region", { name: "Top apps" });
+    expect(top.textContent).toContain("This section will be back soon.");
+    const matrix = screen.getByRole("region", { name: "Made by Matrix" });
+    expect(matrix.querySelectorAll("li").length).toBe(4);
+  });
+
+  it("never flashes the skeleton before 150 ms", async () => {
+    vi.useFakeTimers();
+    const { port } = gatewayPort({ delayHomeMs: 400 });
+    render(<StoreView port={port} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(140); });
+    expect(screen.queryByLabelText("Loading the Matrix Store")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30); });
+    expect(screen.getByLabelText("Loading the Matrix Store")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    vi.useRealTimers();
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+  });
+
+  it("an installed app offers Open, which launches it; categories open a category page", async () => {
+    const { port, opened } = gatewayPort();
+    render(<StoreView port={port} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Open Folio" }))[0]!);
+    expect(opened).toEqual(["apps/folio"]);
+    fireEvent.click(screen.getByRole("button", { name: "Money" }));
+    await screen.findByRole("heading", { name: "Money" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy());
+  });
+
+  it("the detail page hides 'N of M connected' when the inventory is unknown", async () => {
+    const { port } = gatewayPort({ connectionsStatus: 503 });
+    render(<StoreView port={port} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Money" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
+    const heading = await screen.findByRole("heading", { name: /^Works with/ });
+    expect(heading.textContent).toBe("Works with");
+  });
+});
+
+describe("StoreView search (79.2, 79.26)", () => {
+  it("'/' focuses search; results say how many apps matched and in which fields", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "stripe", status: "active" }] });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    const box = screen.getByRole("searchbox", { name: "Search the Matrix Store" });
+    fireEvent.keyDown(screen.getByRole("heading", { name: "Matrix Store" }), { key: "/" });
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "stripe" } });
+    const heading = await screen.findByRole("heading", { name: /apps? for “stripe” · sorted by best match/ });
+    expect(heading).toBeTruthy();
+    expect(screen.getAllByText(/Matched in .*works with/).length).toBeGreaterThan(0);
+  });
+
+  it("no exact match falls back to Close matches, and nothing at all offers Build it with Matrix with the gallery prompt", async () => {
+    const { port, built } = gatewayPort();
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    const box = screen.getByRole("searchbox", { name: "Search the Matrix Store" });
+    fireEvent.change(box, { target: { value: "stripe chess" } });
+    await screen.findByRole("heading", { name: /No exact matches for “stripe chess” · Close matches/ });
+    fireEvent.change(box, { target: { value: "qqqzzz" } });
+    await screen.findByRole("heading", { name: "Nothing matches “qqqzzz”" });
+    fireEvent.click(screen.getByRole("button", { name: "Build it with Matrix" }));
+    expect(built).toHaveLength(1);
+    expect(built[0]).toContain("[BUILD] Build an app for my Matrix computer: qqqzzz.");
+  });
+});

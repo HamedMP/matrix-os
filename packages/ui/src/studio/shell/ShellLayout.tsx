@@ -25,7 +25,8 @@ export interface ShellLayoutProps {
 export function ShellLayout({ titlebar, rail, sidebar, main, rightPanel, statusBar, banner, sidebarWidth, sidebarCollapsed, onSidebarWidthChange }: ShellLayoutProps) {
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const start = useRef<{ x: number; width: number } | null>(null);
-  const width = dragWidth ?? sidebarWidth;
+  // A non-finite width ("NaNpx") would invalidate the whole grid-template-columns and collapse the sidebar.
+  const width = dragWidth ?? (Number.isFinite(sidebarWidth) ? clampSidebarWidth(sidebarWidth) : STUDIO_SIDEBAR_WIDTH.default);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId);

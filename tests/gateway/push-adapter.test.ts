@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { createPushAdapter, PushTokenStorageUnavailableError, type PushAdapter } from "../../packages/gateway/src/channels/push.js";
 import { createPushTokenStore, type PushTokenStore } from "../../packages/gateway/src/notifications/push-tokens.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../packages/gateway/src/notifications/schema.js";
@@ -72,6 +72,8 @@ describe("push adapter with owner Postgres tokens", () => {
       { version: 7, name: "notification_dismissals" },
       { version: 8, name: "notification_devices" },
       { version: 9, name: "computer_delivery" }, { version: 10, name: "rollback_compatible_delivery" },
+      { version: 11, name: "agent_notifications" },
+      { version: 12, name: "push_registration_generation" },
     ]);
   });
 
@@ -119,17 +121,24 @@ describe("push adapter with owner Postgres tokens", () => {
     const push = adapter({ ownerId: "owner_a" });
     await push.registerToken("delivery", "ios", "owner_a", "identity");
     await push.removeToken("identity", "owner_a", "delivery");
+    await push.registerToken("still-live", "ios", "owner_a", "second-phone");
     // Reproduce A5's deployed v1/v4 schema, then apply the current bootstrap.
     await db.transaction().execute(async trx => {
+      await sql`DROP TRIGGER IF EXISTS rotate_push_registration_generation ON notification_push_tokens`.execute(trx);
+      await sql`DROP FUNCTION IF EXISTS rotate_push_registration_generation()`.execute(trx);
+      await sql`ALTER TABLE notification_push_tokens DROP COLUMN IF EXISTS registration_generation`.execute(trx);
       await trx.schema.dropTable("notification_attempts").execute();
       await trx.schema.dropTable("notification_events").execute();
       await trx.schema.dropTable("notification_devices").execute();
       await trx.deleteFrom("notification_schema_migrations").where("version", "not in", [1, 4]).execute();
     });
-    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [2, 3, 5, 6, 7, 8, 9, 10] });
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [2, 3, 5, 6, 7, 8, 9, 10, 11, 12] });
     expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [] });
     expect(await push.getRegistrationStatus("identity", "owner_a")).toEqual({ enabled: false, registered: false });
     expect(await push.refreshToken("delivery", "ios", "owner_a", "identity")).toBe(false);
+    const live = await db.selectFrom("notification_push_tokens").select("registration_generation")
+      .where("token", "=", "still-live").executeTakeFirstOrThrow();
+    expect(live.registration_generation).toMatch(/^[a-f0-9-]{36}$/);
     expect(await db.selectFrom("notification_events").selectAll().execute()).toEqual([]);
   });
 
@@ -207,7 +216,7 @@ describe("push adapter with owner Postgres tokens", () => {
       log: (event) => { statements.push(event.query.sql.replace(/\s+/g, " ").trim()); },
     });
     try {
-      expect(await bootstrapNotificationDatabase(logged)).toEqual({ applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+      expect(await bootstrapNotificationDatabase(logged)).toEqual({ applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
     } finally {
       await logged.destroy();
     }

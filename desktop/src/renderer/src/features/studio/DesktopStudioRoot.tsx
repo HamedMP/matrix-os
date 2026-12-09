@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
+  buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -12,15 +12,32 @@ import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
+import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
+import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopComputersStore } from "../../stores/studio/computers";
+import { useFirstRun } from "../first-run/first-run-store";
+import { localStudioComputers } from "../first-run/local-studio-model";
+import { useLocalTerminals } from "../terminal-window/use-local-terminals";
+import { useSshMachines } from "../terminal-window/use-ssh-machines";
+import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
+import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
+import { matrixClientFor } from "../../lib/matrix-client";
+import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
+import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
-import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import { useChecklistObservation, useFocusActivePane, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 
 const REFRESH_MS = 30_000;
+const NO_FACTS: readonly LocalTerminalFact[] = [];
+const NO_MACHINES: readonly LocalMachine[] = [];
+
+const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
 
 /** R22: the list refreshes on mount, window focus and every 30 s while visible; refresh never flashes loading over shown data. */
 function useFleetRefresh() {
@@ -46,7 +63,11 @@ function useCurrentComputerData() {
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const handle = useConnection((s) => s.handle);
   const computers = useRuntimeComputers((s) => s.computers);
-  const sessions = useShellSessions((s) => s.sessions);
+  const shells = useShellSessions((s) => s.sessions);
+  // Live agent facts arrive in their own store; merge them as the Terminals page does, so an agent that
+  // starts working or needs help shows in the sidebar at once.
+  const agentTabs = useTerminalAgentEvents((s) => s.tabs);
+  const sessions = useMemo(() => mergeTerminalAgentStatus(shells, agentTabs), [shells, agentTabs]);
   const projects = useBoard((s) => s.projects);
   useEffect(() => {
     if (!api) return;
@@ -64,18 +85,23 @@ function useCurrentComputerData() {
   }, [api]);
   const label = computers.find((c) => c.runtimeSlot === runtimeSlot)?.label ?? (handle ? "Main computer" : "This computer");
   const kind = computers.find((c) => c.runtimeSlot === runtimeSlot)?.kind === "owned" ? "owned" as const : "matrix" as const;
-  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", sessions, projects, connected: Boolean(api) };
+  // `name` is the terminal address (the open key); the user's name for it is `subtitle`.
+  const namedSessions = useMemo(() => sessions.map((s) => ({ ...s, title: s.subtitle })), [sessions]);
+  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, projects, connected: Boolean(api) };
 }
 
 export interface DesktopStudioRootProps {
   onViewChange: (mode: ClientViewMode) => void;
+  /** A renderer overlay (palette, dialog) is open: native app views step back so they cannot cover it. */
+  overlayOpen?: boolean;
 }
 
 /**
  * Studio on Electron Desktop for the current computer (spec 2781 A3). Shares Electron's tab workspace,
  * so Desktop ↔ Canvas ↔ Studio keeps every open chat, terminal and app (R26).
  */
-export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- composition root for the Electron Studio shell: keys, overlay lease, checklist and row opening already live in desktop-studio-hooks.ts / studio-actions.ts; what remains is slot wiring
+export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: DesktopStudioRootProps) {
   const isFlagOn = useDesktopFlagLookup();
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
@@ -83,15 +109,31 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const activeTabId = useTabs((s) => s.activeTabId);
   const hidden = useStudioTabsView((s) => s.hidden);
   const status = useConnection((s) => s.status);
+  const api = useConnection((s) => s.api);
+  useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
+  // This Mac and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
+  const local = useLocalTerminals();
+  const ssh = useSshMachines();
+  const localFacts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
+  const sshMachines = ssh.state.status === "ready" ? ssh.state.machines : NO_MACHINES;
+  const firstRunHydrated = useFirstRun((s) => s.hydrated);
+  const facts = useFirstRun((s) => s.state.facts);
   const refreshFleet = useCallback(() => { void desktopComputersStore.refresh(); }, []);
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
-  useStudioRootAttributes(true, "system", desktopStudioMaterial());
+  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
+  useStudioActiveViewMarker(true);
+  const railPane = useRailPane(isFlagOn);
+  useOverlayLease(sheetOpen);
+  useShowReopenedHiddenTab(activeTabId);
+  useFocusActivePane(activeTabId);
+  useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
+  useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true) });
 
   useEffect(() => {
     useStudioTabsView.getState().setMounted(true);
@@ -102,9 +144,10 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const currentEntry = fleet.computers[computerId];
   const connection = !data.connected ? "offline" as const : currentEntry?.connection === "reconnecting" || currentEntry?.connection === "offline" ? currentEntry.connection : "connected" as const;
   const computer = useMemo(() => buildCurrentComputer({
-    id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.sessions, now: Date.now(),
-  }), [computerId, data.label, data.kind, connection, data.projects, data.sessions]);
-  const computers = useMemo(() => [computer, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, fleet, computerId]);
+    id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
+  }), [computerId, data.label, data.kind, connection, data.projects, data.namedSessions]);
+  const localComputers = useMemo(() => localStudioComputers(typeof navigator === "undefined" ? "" : navigator.platform, localFacts, sshMachines), [localFacts, sshMachines]);
+  const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, localComputers, fleet, computerId]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
@@ -120,49 +163,17 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   useEffect(() => { setActiveContext({ computerId, projectId: activeProject, tabId: activeTabId }); }, [computerId, activeProject, activeTabId]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    {
-      const mod = event.metaKey || event.ctrlKey;
-      if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
-        event.preventDefault();
-        onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
-        return;
-      }
-      if (mod && event.altKey && !event.shiftKey && event.code === "KeyB") {
-        event.preventDefault();
-        const rp = useStudioShell.getState().layout.rightPanel;
-        setLayout({ rightPanel: { ...rp, open: !rp.open } });
-        return;
-      }
-      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
-        event.preventDefault();
-        setLayout({ sidebarCollapsed: !useStudioShell.getState().layout.sidebarCollapsed });
-        return;
-      }
-      if (event.key === "?" && !mod && !isTypingTarget(event.target)) {
-        event.preventDefault();
-        setSheetOpen(true);
-      }
-    }
-  });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
-
   const openRow = (row: SidebarRow) => {
-    const open = useTabs.getState().openTab;
-    if (row.type === "session") open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
-    else if (row.type === "project" && row.project.id !== "__loose__") open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
-    else if (row.type === "computer") { setSelection(row.computer.id); return; }
-    else return;
-    const id = useTabs.getState().activeTabId;
-    if (id) activateStudioTab(id);
+    if (row.type === "computer") setSelection(row.computer.id);
+    else openStudioRow(row, computerId);
   };
 
-  const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
-  const newTerminal = () => { useTabs.getState().openTab({ kind: "terminals", title: "Terminal" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
+  const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const newTerminal = () => { void openNewStudioTerminal(); };
+  // Figma 21.6: the Matrix mark opens the View picker. Installed views come from the signed-in gateway.
+  const manageViews = () => { useUi.getState().requestSettingsSection("views-plugins"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const loadViews = api && isFlagOn("studio_v2_api") ? () => matrixClientFor(api).views.list() : undefined;
 
   const main = (
     <>
@@ -173,20 +184,25 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
         onClose={closeStudioTab}
         onNew={newTerminal}
         onMove={(id, to) => useTabs.setState((state) => {
+          // `to` indexes the visible strip; hidden Chat/Files tabs keep their place in the full list.
+          const target = visibleTabs[to];
           const from = state.tabs.findIndex((t) => t.id === id);
-          if (from < 0) return state;
+          if (from < 0 || !target || target.id === id) return state;
           const next = [...state.tabs];
           const [tab] = next.splice(from, 1);
-          next.splice(Math.min(next.length, to), 0, tab!);
+          const at = next.findIndex((t) => t.id === target.id);
+          next.splice(from <= state.tabs.findIndex((t) => t.id === target.id) ? at + 1 : at, 0, tab!);
           return { tabs: next };
         })}
       />
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
+      <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
         ) : null}
         {visibleTabs.length === 0 ? (
+          <div className="st-empty-with-checklist">
           <EmptyState
             icon={MessageSquare}
             title={`Nothing open on ${data.label}`}
@@ -197,14 +213,23 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
               <Button tone="studio" variant="ghost" size="md" onClick={() => useUi.getState().setCreateProjectOpen(true)}>Add project</Button>
             </>}
           />
+            {firstRunHydrated ? <SetupChecklist facts={facts} /> : null}
+          </div>
         ) : visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              <TabPane tab={tab} active={tab.id === activeTabId} visible={tab.id === activeTabId} />
+              {tab.kind === "work" ? (
+                <StudioSurfaceChrome fallbackTitle={tab.chatTitle ?? "New chat"} context={[data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label]}>
+                  <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+                </StudioSurfaceChrome>
+              ) : (
+                <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+              )}
             </TabErrorBoundary>
           </div>
         ))}
       </div>
+      </InStudioPaneContext.Provider>
     </>
   );
 
@@ -216,21 +241,22 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={(
           <Titlebar
-            trafficLights={desktopStudioMaterial() === "vibrancy" ? "native" : "none"}
+            trafficLights={desktopTrafficLights()}
             signedIn={status === "signed-in"}
-            agentSlot={<MatrixAgentButton context={{ computerId, projectId: activeProject, tabId: activeTabId }} isFlagOn={isFlagOn} />}
-            actions={<ViewSwitcher value="studio" onChange={onViewChange} />}
+            agentSlot={<DesktopRabbitMark />}
+            brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} />}
             sidebarCollapsed={layout.sidebarCollapsed}
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
         )}
-        rail={<Rail activeId="studio" isFlagOn={isFlagOn} onSelect={(id) => {
+        rail={<Rail activeId={railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
+          railPane.select(id);
           if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
           if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
         }} />}
-        sidebar={(
+        sidebar={railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={computers}
             rows={rows}
@@ -244,7 +270,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onOpen={openRow}
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
-            selectedKey={null}
+            onAddComputer={openComputersPage}
+            selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
           />
         )}
@@ -268,10 +295,11 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onRefresh={refreshFleet}
             onOpenComputer={(id) => openComputer(id, computers.find((c) => c.id === id)?.label)}
             onReconnect={(id) => desktopComputersStore.reconnect(id)}
+            onAddComputer={openComputersPage}
           />
         )} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
       />
-      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
+      {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );
 }

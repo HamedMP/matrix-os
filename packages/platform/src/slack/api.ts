@@ -5,9 +5,15 @@ import { SlackAppIdSchema, SlackTeamIdSchema, SlackUserIdSchema, SlackTimestampS
 export const SLACK_BOT_SCOPES = ["app_mentions:read", "channels:history", "groups:history", "im:history", "im:read", "channels:read", "groups:read", "chat:write", "reactions:write"] as const;
 const MessagePageSchema = z.object({ messages: z.array(z.object({ user: SlackUserIdSchema.optional(), text: z.string().max(65_536).optional(), ts: SlackTimestampSchema, thread_ts: SlackTimestampSchema.optional() }).passthrough()).max(100),
   has_more: z.boolean().optional(), response_metadata: z.object({ next_cursor: z.string().max(1_024).optional() }).optional() }).passthrough();
+const ActionBlocksSchema = z.array(z.object({
+  elements: z.array(z.object({ action_id: z.string().max(120).optional() }).passthrough()).max(25).optional(),
+}).passthrough()).max(50);
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
-export class SlackApiError extends Error { constructor() { super("Slack unavailable"); this.name = "SlackApiError"; } }
+export class SlackApiError extends Error {
+  /** True only when Slack answered and refused (ok:false or a 4xx): nothing was posted. */
+  constructor(readonly confirmedRejection = false) { super("Slack unavailable"); this.name = "SlackApiError"; }
+}
 
 /** A received HTTP 429 confirms Slack rejected the write before publication. */
 export class SlackApiRateLimitError extends SlackApiError {
@@ -46,19 +52,24 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
       const data = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
       // Slack defines this as the same item/user/reaction combination already existing, so this effect is complete.
       if (method === "reactions.add" && z.object({ ok: z.literal(false), error: z.literal("already_reacted") }).passthrough().safeParse(data).success) return data;
-      if (!z.object({ ok: z.literal(true) }).passthrough().safeParse(data).success) throw new SlackApiError();
+      if (!z.object({ ok: z.literal(true) }).passthrough().safeParse(data).success) throw new SlackApiError(true);
       return data;
     } catch (error: unknown) {
       console.warn("[slack] API request failed", error instanceof Error ? error.name : "UnknownError");
       if (error instanceof SlackApiRateLimitError) throw error;
-      throw new SlackApiError();
+      throw new SlackApiError(error instanceof SlackApiError && error.confirmedRejection);
     }
   }
-  async function messagePage(method: "conversations.replies" | "conversations.history", input: { token: string; channelId: string; cursor?: string; ts?: string; signal?: AbortSignal }): Promise<SlackMessagePage> {
+  async function messagePage(method: "conversations.replies" | "conversations.history", input: { token: string; channelId: string; cursor?: string; ts?: string; includeActionIds?: boolean; signal?: AbortSignal }): Promise<SlackMessagePage> {
     const parsed = MessagePageSchema.parse(await call(method, { channel: SlackChannelIdSchema.parse(input.channelId), limit: 15,
       ...(input.ts ? { ts: SlackTimestampSchema.parse(input.ts) } : {}), ...(input.cursor ? { cursor: z.string().max(1_024).parse(input.cursor) } : {}) }, input.token, input.signal));
-    return { messages: parsed.messages.map(({ user, text, ts, thread_ts }) => ({ ...(user ? { user } : {}), ...(text !== undefined ? { text } : {}), ts, ...(thread_ts ? { thread_ts } : {}) })),
-      hasMore: parsed.has_more ?? false, ...(parsed.response_metadata?.next_cursor ? { nextCursor: parsed.response_metadata.next_cursor } : {}) };
+    return { messages: parsed.messages.map(({ user, text, ts, thread_ts, blocks }) => {
+      const parsedBlocks = input.includeActionIds ? ActionBlocksSchema.safeParse(blocks) : null;
+      const actionIds = parsedBlocks?.success ? parsedBlocks.data.flatMap((block) =>
+        (block.elements ?? []).flatMap((element) => element.action_id ? [element.action_id] : [])) : [];
+      return { ...(user ? { user } : {}), ...(text !== undefined ? { text } : {}), ts, ...(thread_ts ? { thread_ts } : {}),
+        ...(actionIds.length ? { actionIds } : {}) };
+    }), hasMore: parsed.has_more ?? false, ...(parsed.response_metadata?.next_cursor ? { nextCursor: parsed.response_metadata.next_cursor } : {}) };
   }
   return {
     async exchangeCode(input) {
@@ -74,10 +85,30 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
     async postMessage(input) {
       const text = z.string().min(1).max(35_000).parse(input.text);
       const result = z.object({ ts: SlackTimestampSchema }).passthrough().parse(await call("chat.postMessage", {
-        channel: SlackChannelIdSchema.parse(input.channelId), text: escapeSlackText(text), mrkdwn: false, parse: "none", link_names: false,
+        // A user id is a valid target: Slack posts it to the app's private DM with that person.
+        channel: SlackChannelIdSchema.or(SlackUserIdSchema).parse(input.channelId), text: escapeSlackText(text), mrkdwn: false, parse: "none", link_names: false,
         unfurl_links: false, unfurl_media: false, ...(input.threadTs ? { thread_ts: SlackTimestampSchema.parse(input.threadTs) } : {}),
+        ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}),
       }, input.token, input.signal));
       return { ts: result.ts };
+    },
+    async updateMessage(input) {
+      await call("chat.update", { channel: SlackChannelIdSchema.parse(input.channelId), ts: SlackTimestampSchema.parse(input.ts),
+        text: escapeSlackText(z.string().min(1).max(35_000).parse(input.text)), parse: "none", link_names: false,
+        ...(input.blocks ? { blocks: JSON.stringify(input.blocks) } : {}) }, input.token, input.signal);
+    },
+    async listBotChannels(input) {
+      const result = z.object({ channels: z.array(z.object({ id: SlackChannelIdSchema, name: z.string().max(80), is_private: z.boolean().optional(),
+        is_ext_shared: z.boolean().optional() }).passthrough()).max(200), response_metadata: z.object({ next_cursor: z.string().max(1_024).optional() }).passthrough().optional() })
+        .passthrough().parse(await call("users.conversations", { types: "public_channel,private_channel", exclude_archived: true, limit: 50,
+          ...(input.cursor ? { cursor: z.string().max(512).parse(input.cursor) } : {}) }, input.token, input.signal));
+      return { channels: result.channels.map((channel) => ({ id: channel.id, name: channel.name, isPrivate: channel.is_private === true, isExtShared: channel.is_ext_shared === true })),
+        nextCursor: result.response_metadata?.next_cursor || null };
+    },
+    async postEphemeral(input) {
+      await call("chat.postEphemeral", { channel: SlackChannelIdSchema.parse(input.channelId), user: SlackUserIdSchema.parse(input.userId),
+        text: escapeSlackText(z.string().min(1).max(3_000).parse(input.text)), parse: "none",
+        ...(input.threadTs ? { thread_ts: SlackTimestampSchema.parse(input.threadTs) } : {}) }, input.token, input.signal);
     },
     replies: (input) => messagePage("conversations.replies", input),
     history: (input) => messagePage("conversations.history", input),

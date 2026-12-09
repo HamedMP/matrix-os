@@ -15,6 +15,19 @@ describe("Studio tokens", () => {
     expect(readFileSync(path.join(dir, "tokens.css"), "utf8")).toBe(renderStudioTokensCss(exportJson));
   });
 
+  // Hamed (2026-12-08): Working read as Needs you (both amber/orange). Working is now the info blue.
+  it("Working is blue and distinct from Needs you in both modes", () => {
+    expect(STUDIO_TOKENS.light["status-working"]).toBe("#3b82f6");
+    expect(STUDIO_TOKENS.dark["status-working"]).toBe("#60a5fa");
+    expect(STUDIO_TOKENS.light["tint-working"]).toBe("#3b82f61a");
+    expect(STUDIO_TOKENS.dark["tint-working"]).toBe("#60a5fa2e");
+    expect(STUDIO_TOKENS.light["tint-text-working"]).toBe("#1d4ed8");
+    expect(STUDIO_TOKENS.dark["tint-text-working"]).toBe("#93c5fd");
+    for (const mode of ["light", "dark"] as const) {
+      expect(STUDIO_TOKENS[mode]["status-working"]).not.toBe(STUDIO_TOKENS[mode]["status-needs-you"]);
+    }
+  });
+
   it("has all 73 Studio variables in both Light and Dark", () => {
     expect(exportJson.variables).toHaveLength(73);
     expect(STUDIO_TOKEN_KEYS).toHaveLength(73 + (exportJson.brandAliases?.length ?? 0));

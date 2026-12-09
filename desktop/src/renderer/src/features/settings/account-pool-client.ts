@@ -1,0 +1,30 @@
+import { AccountPoolSchema, PoolCandidateSchema } from "@matrix-os/contracts/ai-accounts";
+import { PoolConflictError, type AccountPoolClient } from "@matrix-os/ui/ai-accounts";
+import { z } from "zod/v4";
+import { AppError } from "../../../../shared/app-error";
+import type { ApiClient } from "../../lib/api";
+
+const CandidatesSchema = z.object({ candidates: z.array(PoolCandidateSchema).max(16) });
+
+/** Electron Desktop transport for the account pool (swarm-stub for WS-2 `accountPool.*`). */
+export function createDesktopAccountPoolClient(api: ApiClient): AccountPoolClient {
+  const options = { timeoutMs: 10_000, cache: "no-store" as const };
+  const conflict = (error: unknown): never => {
+    if (error instanceof AppError && error.httpStatus === 409) throw new PoolConflictError();
+    throw error;
+  };
+  return {
+    async get(harness, signal) {
+      return AccountPoolSchema.parse(await api.get(`/api/ai/accounts/pool?harness=${harness}`, { ...options, ...(signal ? { signal } : {}) }));
+    },
+    async update(update) {
+      return AccountPoolSchema.parse(await api.put("/api/ai/accounts/pool", update, options).catch(conflict));
+    },
+    async remove(memberId) {
+      await api.delete(`/api/ai/accounts/pool/${encodeURIComponent(memberId)}`, undefined, options);
+    },
+    async candidates(harness, signal) {
+      return CandidatesSchema.parse(await api.get(`/api/ai/accounts/pool/candidates?harness=${harness}`, { ...options, ...(signal ? { signal } : {}) })).candidates;
+    },
+  };
+}

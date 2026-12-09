@@ -71,6 +71,9 @@ import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-man
 import type { ScopeRuntimeHost } from "../scope-runtime-host/index.js";
 import { createPrivateBotAdmission } from "../bots/admission.js";
 import { BotBrokerActionError, createBotBrokerActions, registerBotBroker, type BotToolDispatcher } from "../bots/broker-actions.js";
+import { createRabbitActionGate, createRabbitPauseCheck } from "../rabbits/action-gate.js";
+import { createRabbitActionPolicy, createRabbitPauseReader } from "../rabbits/action-policy.js";
+import { envRabbitFeatureGate } from "../rabbits/feature-gate.js";
 import { createMatrixBotChatProviderAdapter, type BotChatState } from "../bots/chat-adapter.js";
 import { bootstrapBotDatabase } from "../bots/database.js";
 import { createBotInstantiation, ensureBotWorkspace, ownerBotExecutor, type BotInstantiation } from "../bots/instantiation.js";
@@ -295,7 +298,15 @@ export async function startBots(options: {
   await reconciler.start();
   const transact = createBotStateTransactions(options.repository);
   const routineApprovals=createBotRoutineApprovals({db,transact,source:chatgptPlanPeers,now:options.now,definitionRevision:async(ownerId,botId)=>{const agent=await options.agents.get({type:"personal",ownerId},botId);if(!agent?.recipeRef || agent.archived) throw new BotStateError("not_found");return agent.revision;}});
-  const routines=createBotRoutineExecution({db,transact,approvals:routineApprovals,available:()=>Boolean(options.host?.available),now:options.now});
+  // Rabbit rules and pause (FR-16, FR-35), shared by the broker gate and the routine scheduler. TODO(D25): read
+  // studio_v2_rabbits through WS-2's public-api.featureGate port once bots can reach it (bots start before the
+  // Studio v2 composer).
+  const rabbitGate = {
+    enabled: () => envRabbitFeatureGate(process.env).isEnabled("studio_v2_rabbits"),
+    paused: createRabbitPauseReader(db),
+  };
+  const routines=createBotRoutineExecution({db,transact,approvals:routineApprovals,available:()=>Boolean(options.host?.available),
+    paused:createRabbitPauseCheck(rabbitGate),now:options.now});
   const integrationClient = options.integrations ? createBotIntegrationClient(options.integrations) : undefined;
   const integrationTools = integrationClient
     ? createBotIntegrationTools({ client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
@@ -547,6 +558,8 @@ export async function startBots(options: {
     },
     events: { publish: (binding, event) => isManagedPiBinding(binding) ? managed.events.publish(binding, event) : orchestrator.eventSink.publish(binding, event) },
     tools: qualifiedTools,
+    // FR-16 rabbit rules and FR-35 pause, built at registration (see rabbitGate for the flag source, TODO(D25)).
+    actionGate: createRabbitActionGate(createRabbitActionPolicy(db), rabbitGate),
     inference: createBotInferenceComposition({ options, lifetime: lifetime.signal, googleData: googleData.inference,
       isolatedChat, chatgptPlan: chatgptPlanPeers, procedures, revalidateSource, managedAdmission, managed }),
   });

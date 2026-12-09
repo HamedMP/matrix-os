@@ -9,12 +9,21 @@ import { defaultShareTab, privateTabVisible, publicTabVisible, tabIndicators, ty
 import type { ShareSiteClient } from "./share-site-client";
 import type { ShareController } from "./use-share-controller";
 import { useSlugAvailability } from "./use-slug-availability";
+import { ShareDialog } from "./ShareDialog";
+import { shareAccessRequestSource, useShareAudienceLayout } from "./share-layout";
+import { RequestsBanner } from "./RequestsBanner";
 import "./share.css";
 
 /** Organization tab content supplied by the host (spec 2689). Hidden when the user has no org. */
 export interface ShareOrganizationSlot {
   content: ReactNode;
   shared: boolean;
+  /** Readiness of the current build (spec 2689): Can use when `ready`, View only when `blocked`. */
+  readiness?: "ready" | "blocked" | null;
+  /** Name of the org the app is (or would be) shared with. */
+  organizationName?: string;
+  /** Turns the org audience on through the org-share flow (approving an access request, B2). */
+  enable?: () => void;
 }
 
 export interface SharePanelProps {
@@ -57,7 +66,19 @@ function usePublicDraft(share: ShareController, appName: string) {
   return { draft, setDraft: (next: Partial<PublicDraft>) => setEdits((current) => ({ ...current, ...next })) };
 }
 
-export function SharePanel({ share, appSlug, appName, client, ownerInitial, onClose, organization, submissions }: SharePanelProps) {
+export function SharePanel(props: SharePanelProps) {
+  const audience = useShareAudienceLayout();
+  if (!audience) return <TabbedSharePanel {...props} />;
+  const { share, appSlug, appName, ownerInitial, organization, onClose } = props;
+  const requestSource = shareAccessRequestSource();
+  const requests = requestSource ? <RequestsBanner source={requestSource} appId={appSlug} organizationName={organization?.organizationName ?? null}
+    orgShared={organization?.shared ?? false} {...(organization?.enable ? { enableOrgShare: organization.enable } : {})} /> : null;
+  return <ShareDialog share={share} appName={appName} ownerInitial={ownerInitial} onClose={onClose} requests={requests}
+    organization={organization ? { content: organization.content, shared: organization.shared, readiness: organization.readiness ?? null } : null}
+    accessSettings={<TabbedSharePanel {...props} organization={null} embedded />} />;
+}
+
+function TabbedSharePanel({ share, appSlug, appName, client, ownerInitial, onClose, organization, submissions, embedded }: SharePanelProps & { embedded?: boolean }) {
   const [chosenTab, setChosenTab] = useState<ShareTab | null>(null);
   const tabs = visibleTabs(share, organization);
   const tab = resolveTab(chosenTab, share, organization, tabs);
@@ -72,10 +93,10 @@ export function SharePanel({ share, appSlug, appName, client, ownerInitial, onCl
     if (target === "private_email") setInviteDraft("");
   };
   return <section aria-label="Share app" className="matrix-share flex max-h-[inherit] min-h-0 w-full flex-col rounded-[14px]">
-    <header className="flex shrink-0 items-center justify-between pb-0.5 pl-4 pr-2.5 pt-2.5">
+    {embedded ? null : <header className="flex shrink-0 items-center justify-between pb-0.5 pl-4 pr-2.5 pt-2.5">
       <h2 className="m-0 text-[15px] font-semibold tracking-[-0.01em]">Share</h2>
       <ShareButton variant="ghost" size="icon" className="size-9 rounded-lg" aria-label="Close" onClick={onClose}><X className="size-4" /></ShareButton>
-    </header>
+    </header>}
     <ShareTabs value={tab} onValueChange={(value) => setChosenTab(value as ShareTab)} className="flex min-h-0 flex-col gap-3.5 overflow-y-auto overscroll-contain px-4 pb-4 pt-2">
       <ShareTabBar share={share} organization={organization} tabs={tabs} />
       <LoadState share={share} />

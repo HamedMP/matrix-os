@@ -299,6 +299,28 @@ describe("EmbedHost", () => {
     });
   });
 
+  it.each([
+    ["app", true],
+    ["browser", false],
+  ] as const)("sends the native theme presentation once a %s embed opens: %s", async (kind, expected) => {
+    // Fault: native app views render light inside dark Studio because the host never sends a theme.
+    useConnection.setState({ api: { forRuntime: () => ({ get: vi.fn(async () => null), post: vi.fn() }) } as unknown as NonNullable<ReturnType<typeof useConnection.getState>["api"]> });
+    render(kind === "app" ? <EmbedHost kind="app" slug="notes" /> : <EmbedHost kind="browser" url="https://example.com/" />);
+    expect(invoke).not.toHaveBeenCalledWith("embed:set-presentation", expect.anything());
+    await act(async () => {
+      openResolve?.({ embedId: "embed-1", state: "loading" });
+    });
+    const sent = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "embed:set-presentation");
+    if (!expected) {
+      expect(sent).toHaveLength(0);
+      return;
+    }
+    expect(sent).toEqual([["embed:set-presentation", {
+      embedId: "embed-1",
+      presentation: { studio: null, variables: expect.any(Object) },
+    }]]);
+  });
+
   it("reports position-only changes when its desktop layout revision changes", async () => {
     const view = render(<EmbedHost kind="hosted-shell" layoutRevision="window:10:20:300:200" />);
     await act(async () => {

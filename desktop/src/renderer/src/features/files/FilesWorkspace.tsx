@@ -23,6 +23,8 @@ import { useFilesActions } from "./use-files-actions";
 import { useFileTrash } from "./use-file-trash";
 import { FileDownloadStatus } from "./FileDownloadStatus";
 import { InspectorFilesPanel, InspectorFilePreview, type InspectorFileTarget } from "../panels/InspectorFilesPanel";
+import { useNativeWs9Flags } from "./use-native-ws9-flags";
+import { Ws9NativeFiles } from "./Ws9NativeFiles";
 
 const MAX_FILE_TABS = 12;
 const SAFE_FOLDER_NAME = /^[^/\\\u0000-\u001f]{1,128}$/;
@@ -48,7 +50,14 @@ function joinPath(parent: string, name: string): string {
   return parent ? `${parent}/${name}` : name;
 }
 
+/** WS-9: the shared multi-computer explorer replaces this one while `studio_v2_ws9` is on. */
 export default function FilesWorkspace() {
+  const flags = useNativeWs9Flags();
+  if (flags?.studio_v2_ws9) return <Ws9NativeFiles transfersDisabled={flags.ws9_file_transfer_kill === true} />;
+  return <LegacyFilesWorkspace />;
+}
+
+function LegacyFilesWorkspace() {
   const navigation = useFilesNavigation(state => state.request);
   const download = useDesktopFileDownload();
   const runtimeSlot = useConnection((state) => state.runtimeSlot);

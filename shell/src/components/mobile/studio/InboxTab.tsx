@@ -1,0 +1,160 @@
+import { useState } from "react";
+import {
+  ageLabel,
+  elsewhereMessage,
+  inboxEmptyMessage,
+  needsYouCount,
+  optionLabel,
+  primaryAction,
+  type ApprovalOption,
+  type DecisionView,
+  type MergedInboxItem,
+} from "@matrix-os/contracts/mobile";
+
+import { Button } from "@/components/ui/button";
+import { WebInboxRow } from "../m/InboxRow";
+import { useMobileShellStore } from "@/stores/mobile-shell-store";
+import type { WebMobileData } from "./use-web-mobile-data";
+import type { useWebDecide } from "./use-web-mobile-data";
+
+function outcome(view: DecisionView | undefined): string | null {
+  if (!view) return null;
+  if (view.phase === "sending" || view.phase === "applied") return optionLabel(view.option);
+  if (view.phase === "elsewhere") return elsewhereMessage(view);
+  if (view.phase === "expired") return "Answer in the pane";
+  return null;
+}
+
+function remaining(expiresAt: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((expiresAt - now) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** M4 Inbox on Web Mobile (`3219:4018`), with the approval card (M4.4–M4.6). */
+export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMobileData; decisions: ReturnType<typeof useWebDecide>; now: number; onOpenSession: (computerId: string, sessionRef: string) => void }) {
+  const openItem = useMobileShellStore((state) => state.openItem);
+  const openInboxItem = useMobileShellStore((state) => state.openInboxItem);
+  const [segment, setSegment] = useState<"needs_you" | "earlier">("needs_you");
+  const { inbox } = data;
+  const count = needsYouCount(inbox);
+  const empty = inboxEmptyMessage(inbox);
+  const items = segment === "needs_you" ? inbox.needsYou : inbox.earlier;
+  // After a decision the refresh may drop the row; keep it while Undo is possible.
+  const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
+
+  if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
+        <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
+        <p className="text-sm text-muted-foreground">{`${count} need${count === 1 ? "s" : ""} you · across ${data.computers.length} ${data.computers.length === 1 ? "computer" : "computers"}`}</p>
+      </header>
+      <div className="flex gap-2 px-4 pb-2">
+        <Pill selected={segment === "needs_you"} onClick={() => setSegment("needs_you")}>{count > 0 ? `Needs you · ${count}` : "Needs you"}</Pill>
+        <Pill selected={segment === "earlier"} onClick={() => setSegment("earlier")}>Earlier</Pill>
+      </div>
+      {inbox.unsupported.length > 0 ? <p className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Update Matrix on ${inbox.unsupported.join(", ")} to see its agents here.`}</p> : null}
+      {items.length === 0 && segment === "needs_you" && empty ? (
+        <div data-testid={empty.caughtUp ? "web-inbox-caught-up" : "web-inbox-cant-confirm"} className="px-8 py-12 text-center">
+          <p className="font-semibold">{empty.title}</p>
+          <p className="text-sm text-muted-foreground">{empty.detail}</p>
+          {empty.caughtUp ? null : <Button variant="outline" className="mt-3 min-h-11" onClick={() => void data.refresh()}>Retry</Button>}
+        </div>
+      ) : null}
+      {items.map((item) => (
+        <WebInboxRow
+          key={`${item.computerId}/${item.id}`}
+          testId={`web-inbox-row-${item.computerId}/${item.id}`}
+          title={item.title}
+          detail={[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}
+          age={ageLabel(item.createdAt, now)}
+          actionLabel={primaryAction(item)}
+          outcome={outcome(decisions.viewOf(item))}
+          onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSession }: {
+  item: MergedInboxItem | undefined;
+  view: DecisionView | undefined;
+  offline: boolean;
+  now: number;
+  onBack: () => void;
+  decisions: ReturnType<typeof useWebDecide>;
+  onOpenSession: (computerId: string, sessionRef: string) => void;
+}) {
+  const [undoFailed, setUndoFailed] = useState(false);
+  const undoWithNotice = async (target: MergedInboxItem) => {
+    setUndoFailed(false);
+    if ((await decisions.undo(target)) === "failed") setUndoFailed(true);
+  };
+  return (
+    // ph-no-capture: the request text can hold commands, paths and URLs; never in session replay.
+    <div data-testid="web-inbox-item" className="ph-no-capture flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-[max(env(safe-area-inset-top),12px)]">
+      <button type="button" onClick={onBack} className="min-h-11 self-start text-sm font-medium">Back</button>
+      {!item ? <p data-testid="web-inbox-item-gone">This item is no longer waiting. It was answered or cleared on another device.</p> : (
+        <>
+          <DecisionNotice view={view} onUndo={() => void undoWithNotice(item)} />
+          {undoFailed ? <p role="alert" className="text-sm">Couldn&apos;t undo. Your answer still stands; try again.</p> : null}
+          <h1 className="text-lg font-semibold">{item.title}</h1>
+          <p className="text-xs text-muted-foreground">{[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}</p>
+          {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
+            <WebApprovalCard item={item} busy={view?.phase === "sending"} offline={offline} now={now} onDecide={(option) => void decisions.decide(item, option)} />
+          ) : item.preview ? <p>{item.preview}</p> : null}
+          {/* Questions, stalls and approvals that need the pane are answered in the session. */}
+          {item.sessionRef ? (
+            <Button variant="outline" className="min-h-11" onClick={() => onOpenSession(item.computerId, item.sessionRef as string)}>Open the session</Button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function DecisionNotice({ view, onUndo }: { view: DecisionView | undefined; onUndo: () => void }) {
+  if (view?.phase === "elsewhere") return <p role="status" className="rounded-md bg-secondary px-3 py-2 text-sm">{elsewhereMessage(view)}</p>;
+  if (view?.phase === "failed") return <p role="alert" className="rounded-md border border-destructive px-3 py-2 text-sm">Couldn&apos;t send your answer. Try again.</p>;
+  if (view?.phase === "changed") return <p role="status" className="rounded-md bg-secondary px-3 py-2 text-sm">This request changed. Look again before you answer.</p>;
+  if (view?.phase !== "applied") return null;
+  return (
+    <div role="status" className="flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">
+      {view.undo === "gone" && view.decisionId ? "Already applied. The agent acted on it." : `${optionLabel(view.option)}. The agent continues.`}
+      {view.undo === "available" ? <button type="button" className="min-h-11 px-2 font-medium" onClick={onUndo}>Undo</button> : null}
+    </div>
+  );
+}
+
+function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: MergedInboxItem; busy: boolean; offline: boolean; now: number; onDecide: (option: ApprovalOption) => void }) {
+  const approval = item.approval;
+  if (!approval) return null;
+  const live = approval.expiresAt > now;
+  // An answer to a computer that is not reachable could not apply (MB-I4): wait for it.
+  const disabled = busy || offline;
+  return (
+    <div data-testid="web-approval-card" className="ph-no-capture flex flex-col gap-2 rounded-[14px] bg-secondary p-4">
+      <p>{approval.actionSummary}</p>
+      <p className="text-xs text-muted-foreground">
+        {live ? `Bound to this exact prompt · gen ${approval.sessionGeneration} · ${approval.actionDigest.slice(0, 8)} · expires in ${remaining(approval.expiresAt, now)}` : "The agent stopped waiting. Answer in the pane."}
+      </p>
+      {live && offline ? <p role="status" className="text-sm">Reconnect to approve</p> : null}
+      {live ? (
+        <div className="flex gap-2">
+          {approval.options.includes("deny") ? <Button variant="outline" className="min-h-11 flex-1" disabled={disabled} onClick={() => onDecide("deny")}>Deny</Button> : null}
+          {approval.options.includes("allow_once") ? <Button className="min-h-11 flex-1" disabled={disabled} onClick={() => onDecide("allow_once")}>Approve</Button> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Pill({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-pressed={selected} onClick={onClick} className={`min-h-9 rounded-full border px-4 text-sm ${selected ? "border-foreground bg-foreground text-background" : "border-border"}`}>
+      {children}
+    </button>
+  );
+}

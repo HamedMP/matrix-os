@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Laptop, ListFilter, Plus, Server } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -59,10 +59,30 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
   const showAll = computers.length > 1;
   const running = computers.reduce((sum, c) => sum + countRunning(c), 0);
   const scrolls = computers.length + (showAll ? 1 : 0) > TOP_PANE_MAX_ROWS;
+  const ids = [...(showAll ? ["all"] : []), ...computers.map((c) => c.id)];
+  const current = ids.includes(selection) ? selection : ids[0];
+  // Instance-scoped and position-based, so ids like `ssh:host.one` and `ssh:host-one` never share a DOM id.
+  const instance = useId();
+  const optionId = (id: string) => `${instance}-computer-${ids.indexOf(id)}`;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = ids.indexOf(current ?? "");
+    let next = -1;
+    if (event.key === "ArrowDown") next = Math.min(ids.length - 1, index + 1);
+    else if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = ids.length - 1;
+    else return;
+    event.preventDefault();
+    const id = ids[next];
+    if (!id) return;
+    onSelect(id);
+    const list = event.currentTarget;
+    requestAnimationFrame(() => list.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus());
+  };
   return (
-    <div role="listbox" aria-label="Computers" style={{ maxHeight: TOP_PANE_MAX_ROWS * 28, overflowY: scrolls ? "auto" : undefined }}>
+    <div role="listbox" aria-label="Computers" onKeyDown={onKeyDown} style={{ maxHeight: TOP_PANE_MAX_ROWS * 28, overflowY: scrolls ? "auto" : undefined }}>
       {showAll ? (
-        <div role="option" aria-selected={selection === "all"} tabIndex={selection === "all" ? 0 : -1} className="st-row" onClick={() => onSelect("all")} onKeyDown={(e) => { if (e.key === "Enter") onSelect("all"); }}>
+        <div id={optionId("all")} role="option" aria-selected={selection === "all"} tabIndex={current === "all" ? 0 : -1} className="st-row" onClick={() => onSelect("all")} onKeyDown={(e) => { if (e.key === "Enter") onSelect("all"); }}>
           <STUDIO_KIND_ICONS.app aria-hidden strokeWidth={1.75} />
           <span className="st-row-label" data-weight="medium">All computers</span>
           <span className="st-row-meta">{running > 0 ? `${running} running` : "idle"}</span>
@@ -71,6 +91,7 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
       {computers.map((computer) => (
         <ComputerRow
           key={computer.id}
+          id={optionId(computer.id)}
           role="option"
           label={computer.label}
           kind={computer.kind}
@@ -78,7 +99,7 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
           meta={computerMeta(computer)}
           stale={computer.stale}
           selected={selection === computer.id || !showAll}
-          focused={selection === computer.id}
+          focused={current === computer.id}
           onClick={() => onSelect(computer.id)}
           onKeyDown={(event) => { if (event.key === "Enter") onSelect(computer.id); }}
         />

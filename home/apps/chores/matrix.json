@@ -1,0 +1,66 @@
+{
+  "name": "Chores",
+  "description": "A weekly rota for your home, with a fair share meter and swaps.",
+  "category": "productivity",
+  "icon": "chores",
+  "author": "system",
+  "version": "1.0.0",
+  "scope": "personal",
+  "storage": {
+    "tables": {
+      "chores": {
+        "columns": {
+          "name": "text",
+          "assignee": "text",
+          "day": "integer",
+          "weight": "integer"
+        },
+        "indexes": [
+          "day"
+        ]
+      },
+      "completions": {
+        "columns": {
+          "chore_id": "text",
+          "person": "text",
+          "done_on": "text",
+          "weight": "integer"
+        },
+        "indexes": [
+          "done_on"
+        ]
+      },
+      "swaps": {
+        "columns": {
+          "chore_id": "text",
+          "with_chore_id": "text",
+          "status": "text",
+          "requested_by": "text"
+        },
+        "indexes": [
+          "status"
+        ]
+      }
+    }
+  },
+  "runtime": "vite",
+  "slug": "chores",
+  "runtimeVersion": "^1.0.0",
+  "listingTrust": "first_party",
+  "build": {
+    "install": "true",
+    "command": "vite build --base ./ --outDir dist",
+    "output": "dist",
+    "timeout": 180,
+    "sourceGlobs": [
+      "src/**",
+      "../_shared/**",
+      "../../_shared/**",
+      "index.html",
+      "matrix.json",
+      "vite.config.ts",
+      "../../system/icons/chores.png",
+      "../../system/icons/v3-*.png"
+    ]
+  }
+}

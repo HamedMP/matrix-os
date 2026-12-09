@@ -29,6 +29,7 @@ export const GROUP_TITLES = {
   navigation: "Navigation",
   tabs: "Tabs",
   chat: "Chat",
+  voice: "Voice",
   terminal: "Terminal",
   "terminal-window": "Terminal window",
 } as const;

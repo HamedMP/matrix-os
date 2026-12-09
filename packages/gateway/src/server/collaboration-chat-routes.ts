@@ -1,3 +1,4 @@
+import { createGrowthGate } from '../growth/flags.js';
 import { createProjectSetupRoutes } from "../chat/project-setup-routes.js";
 import { ProjectSetupService } from "../chat/project-setup-service.js";
 import { openProjectSetupWorkspace } from "../chat/project-setup-workspace.js";
@@ -22,10 +23,8 @@ import type { GmailAccountRow } from "../chat/jev-recipe-authority.js";
 import { createManagedCreditOwnerAuthorization } from "../ai-providers/provider-managed-credit-authorization.js";
 import { createProviderSettingsRoutes } from "../ai-providers/provider-settings-routes.js";
 import { createChatAgentRoutes } from "../chat/agent-routes.js";
-import { createCodexChatImportRoutes } from "../chat/codex-import-routes.js";
 import { registerLocalChatImports } from "../chat/local-import/runtime.js";
 import type { R2Client } from "../sync/r2-client.js";
-import { CodexChatImporter } from "../chat/codex-importer.js";
 import { createBotContinuationAdmitter } from "../bots/continuations.js";
 import { createBotRoutes } from "../bots/routes.js";
 import type { BotServices } from "../startup/bots.js";
@@ -111,12 +110,10 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     getPrincipal: (c) => requireRequestPrincipal(c),
   }));
   registerOwnerCollaborationRoutes({ app, upgradeWebSocket, gatewayCollaboration, collaborationFailClosedReason });
-  app.route("/", createCodexChatImportRoutes({
-    importer: chatRepository ? new CodexChatImporter(chatRepository) : null,
-    getPrincipal: (c) => requireRequestPrincipal(c),
-  }));
   const localImports = registerLocalChatImports({ app, repository: chatRepository, storage: options.syncR2,
-    runtimeOwnerId: options.runtimeOwnerId, runtimeSlot: options.runtimeSlot, getPrincipal: c => requireRequestPrincipal(c) });
+    runtimeOwnerId: options.runtimeOwnerId, runtimeSlot: options.runtimeSlot, getPrincipal: c => requireRequestPrincipal(c),
+    // swarm-stub: env growth gate until the composer port reaches chat routes (#4193).
+    ...(options.homePath ? { chatgptExports: { homePath: options.homePath, enabled: createGrowthGate({ env: process.env }) } } : {}) }); // ws16 D2
   app.route("/", createSideChatRoutes({
     repository: chatRepository ? new SideChatRepository(chatRepository.kysely) : null,
     getPrincipal: c => requireRequestPrincipal(c),

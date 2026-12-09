@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod/v4";
 import { writeUtf8FileAtomic } from "./atomic-write.js";
+import { APPROVAL_HOOK_TIMEOUT_SECONDS } from "../agents/approval-bridge.js";
 import {
   AgentKindSchema,
   NormalizedAgentEventSchema,
@@ -287,7 +288,10 @@ export async function registerAgentBridges(
         "PostToolUseFailure",
         "Stop",
         "SessionEnd",
-      ], true),
+      ], true).then(() => registerJsonHooks(join(options.homePath, ".claude", "settings.json"), "claude", command, [
+        // Blocking: waits for a decision from any surface, up to the hold (spec 2782 APR-1).
+        "PermissionRequest",
+      ], false, { suffix: " approval", timeoutSeconds: APPROVAL_HOOK_TIMEOUT_SECONDS })),
     },
     {
       agent: "codex",
@@ -336,21 +340,23 @@ async function registerJsonHooks(
   command: string,
   events: string[],
   asynchronous: boolean,
+  variant: { suffix: string; timeoutSeconds: number } = { suffix: "", timeoutSeconds: 5 },
 ): Promise<void> {
   const current = await readJsonIfPresent(path);
   const config = HookConfigSchema.parse(current ?? {});
   const hooks = { ...(config.hooks ?? {}) };
   for (const eventName of events) {
     const entries = [...(hooks[eventName] ?? [])];
-    const hookCommand = `${command} ${agent} ${eventName}`;
-    if (!entries.some((entry) => JSON.stringify(entry).includes(hookCommand))) {
+    const hookCommand = `${command} ${agent} ${eventName}${variant.suffix}`;
+    // Exact command match (quoted), so the blocking variant and the status hook never shadow each other.
+    if (!entries.some((entry) => JSON.stringify(entry).includes(JSON.stringify(hookCommand)))) {
       entries.push({
         ...(eventName.includes("Tool") ? { matcher: "*" } : {}),
         hooks: [{
           type: "command",
           command: hookCommand,
           ...(asynchronous ? { async: true } : {}),
-          timeout: 5,
+          timeout: variant.timeoutSeconds,
         }],
       });
     }

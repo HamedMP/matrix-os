@@ -355,3 +355,36 @@ describe("WhatsApp general Matrix agent client", () => {
       .rejects.toMatchObject({ code: "invalid_response" });
   });
 });
+
+describe("approval relay (R-W7, R-X3, codex P1-5)", () => {
+  const decision = { machineId: target.machineId, chatId: "chat_whatsapp", runId: "run_current", approvalId: "approval_1", decision: "approve" as const,
+    clientRequestId: "req_link_1" };
+  const conflict = () => Response.json({ error: { code: "chat_conflict", safeMessage: "Chat changed.", retryable: false } }, { status: 409 });
+  function relay(outcome: unknown, status = 409) {
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url) === `${target.gatewayUrl}/api/chats/chat_whatsapp/runs/run_current/approvals/approval_1`) {
+        expect(init?.headers).toMatchObject({ authorization: `Bearer ${target.token}` });
+        if (init?.method === "POST") return status === 409 ? conflict()
+          : Response.json({ approvalId: "approval_1", decision: "approve", submission: "accepted" });
+        if (outcome) return Response.json(outcome);
+        return Response.json({ error: { code: "chat_not_found", safeMessage: "Chat not found.", retryable: false } }, { status: 404 });
+      }
+      return Response.json(detail("waiting_for_approval"));
+    });
+    return createWhatsAppAgentClient(async () => target, fetcher as typeof fetch);
+  }
+  it("reports an applied decision", async () => {
+    expect(await relay(null, 200).decide("user_1", decision)).toEqual({ decided: "applied" });
+  });
+
+  it("reconciles an approval conflict through the exact outcome even when Chat detail has no resolution", async () => {
+    expect(await relay({ decision: "decline" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "decline" });
+    expect(await relay({ decision: "approve_for_session" }).decide("user_1", { ...decision, decision: "decline" })).toEqual({ decided: "already_decided", decision: "approve" });
+    expect(await relay({ decision: "cancel" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "decline" });
+    expect(await relay({ decision: "decline", reason: "expired" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "decline" });
+  });
+
+  it("stays a conflict while the approval is unresolved, so the link can be retried", async () => {
+    await expect(relay(null).decide("user_1", decision)).rejects.toMatchObject({ code: "conflict" });
+  });
+});

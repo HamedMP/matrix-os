@@ -1,0 +1,23 @@
+/* The Mail home (Figma H.3). Tokens only, so H.3d follows the theme bridge. */
+.mail-home { box-sizing: border-box; display: flex; flex-direction: column; gap: 20px; height: 100%; overflow: auto; padding: 28px clamp(16px, 2.4vw, 32px); background: var(--app-bg); color: var(--app-fg); }
+.mail-home__title { margin: 0; font-size: 28px; font-weight: 650; letter-spacing: -.02em; }
+.mail-home__sentence { margin: 6px 0 0; font-size: 14px; color: var(--app-muted-fg); }
+.mail-home__basis { font-size: 12px; }
+.mail-home__buckets { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; align-items: start; }
+.mail-home__bucket { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--oui-line); border-radius: 12px; background: var(--app-card); }
+.mail-home__bucket-title { display: flex; align-items: center; justify-content: space-between; margin: 0 0 4px; padding-bottom: 10px; border-bottom: 1px solid var(--oui-line); font-size: 15px; font-weight: 650; }
+.mail-home__count { min-width: 22px; padding: 1px 6px; border-radius: 6px; font-size: 12px; text-align: center; background: color-mix(in srgb, var(--app-fg) 6%, var(--app-card)); }
+.mail-home__count--needsReply { background: color-mix(in srgb, var(--app-danger, var(--oui-accent)) 14%, var(--app-card)); }
+.mail-home__count--receipts { background: color-mix(in srgb, var(--app-success, var(--oui-accent)) 16%, var(--app-card)); }
+.mail-home__rows { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.mail-home__rows li + li { border-top: 1px solid var(--oui-line); }
+.mail-home__row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mail-home__row:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.mail-home__from { font-size: 13px; font-weight: 560; }
+.mail-home__subject, .mail-home__muted { font-size: 12px; color: var(--app-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-home__muted { margin: 0; }
+.mail-home__all { align-self: flex-start; }
+.mail-home__draft { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--oui-line); border-radius: 12px; background: var(--app-card); }
+.mail-home__draft-body { flex: 1 1 auto; min-width: 0; }
+.mail-home__eyebrow { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--app-muted-fg); }
+.mail-home__draft-subject { margin: 2px 0 0; font-size: 14px; font-weight: 600; }

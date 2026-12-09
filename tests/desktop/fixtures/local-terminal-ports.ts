@@ -20,14 +20,14 @@ export function localTerminalPorts() {
     facts: vi.fn((_attachId: number, _display: { fg?: string; bg?: string; cursor?: string; cell?: [number, number] }) => true),
   };
   let windowOpen = true;
+  const target = {
+    postMessage: (channel: string, message: unknown, transfer: MessagePort[]) => {
+      handedOver.set((message as { attachId: number }).attachId, transfer[0]!);
+      for (const listener of listeners) listener({ ports: transfer }, message);
+      void channel;
+    },
+  };
   const streams = createLocalTerminalStreams<MessagePort>({
-    target: () => (windowOpen ? {
-      postMessage: (channel, message, transfer) => {
-        handedOver.set((message as { attachId: number }).attachId, transfer[0]!);
-        for (const listener of listeners) listener({ ports: transfer }, message);
-        void channel;
-      },
-    } : null),
     createChannel: () => {
       const { port1, port2 } = new MessageChannel();
       opened.push(port1, port2);
@@ -48,6 +48,7 @@ export function localTerminalPorts() {
     host,
     streams,
     bridge,
+    open: (attachId: number) => windowOpen && streams.open(attachId, target),
     /** The window is gone: ports can no longer be handed over. */
     closeWindow: () => { windowOpen = false; },
     /** What the core sends for this attachment, as the session sink receives it. */

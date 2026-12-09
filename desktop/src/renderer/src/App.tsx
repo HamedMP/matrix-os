@@ -1,11 +1,12 @@
 import "./features/studio-registrations";
 import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
 import { DevRunBanner } from "./features/preview/DevRunBanner";
+import { NativeWindowAppearance } from "./features/window/use-native-window-appearance";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";
 import { NativeChatBadge } from "./features/chat/NativeChatBadge";
 import RuntimeCompatibilityGate from "./features/updates/RuntimeCompatibilityGate";
 import { MatrixBootScreen } from "@matrix-os/brand";
-import { GetStartedAnswersProvider, GettingStartedVisibilityProvider } from "@matrix-os/ui";
+import { GetStartedAnswersProvider, GettingStartedVisibilityProvider, OnboardingChatSlot } from "@matrix-os/ui";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useEffect } from "react";
 import { Toaster } from "sonner";
@@ -14,6 +15,7 @@ import MissionControl from "./features/mission-control/MissionControl";
 import DesktopUpdateExperience from "./features/updates/DesktopUpdateExperience";
 import GetStartedHost from "./features/get-started/GetStartedHost";
 import OnboardingWidgetHost from "./features/onboarding-widget/OnboardingWidgetHost";
+import DesktopMatrixAgentHost from "./features/matrix-agent/DesktopMatrixAgentHost";
 import DesktopSupportWidget from "./features/support/DesktopSupportWidget";
 import { DesktopDefaultOrganization } from "./features/collaboration/DesktopDefaultOrganization";
 import { useAppearance } from "./stores/appearance";
@@ -23,10 +25,16 @@ import { wireDesktopNotificationRouting } from "./lib/notification-routing";
 import { wireNativeAppOpening } from "./lib/native-app-opening";
 import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/collaboration/shared-app-deep-links";
 import { DesktopStudioGalleryGate } from "./features/studio/StudioGallery";
+import AgentNotificationHost from "./features/agents/AgentNotificationHost";
+import { DesktopAccountEventsGate } from "./features/settings/DesktopAccountEvents";
+import { DesktopStudioFlagsBridge, useDesktopStudioGate } from "./features/studio/use-desktop-studio-flags";
+import { useClientViewMode } from "./stores/studio/studio-shell";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
   const status = useConnection((s) => s.status);
+  const studioAvailable = useDesktopStudioGate((state) => state.shell === true);
+  const currentView = useClientViewMode(studioAvailable);
   const refresh = useConnection((s) => s.refresh);
   const loadAppearance = useAppearance((s) => s.load);
   const loadShortcuts = useShortcuts((s) => s.load);
@@ -63,6 +71,7 @@ export default function App() {
             <DesktopDefaultOrganization />
             <SharedAppDeepLinkOpener />
             <RuntimeCompatibilityGate key={scope}><MissionControl /></RuntimeCompatibilityGate>
+            <DesktopMatrixAgentHost onboardingContent={<OnboardingChatSlot />} showMinimizedRabbit={currentView !== "studio"} />
           </>
         )}
       </div>
@@ -73,6 +82,10 @@ export default function App() {
       <DesktopSupportWidget />
       <DesktopUpdateExperience />
       <DesktopStudioGalleryGate />
+      <AgentNotificationHost />
+      <DesktopAccountEventsGate />
+      <DesktopStudioFlagsBridge />
+      <NativeWindowAppearance />
       <Toaster
         position="bottom-right"
         toastOptions={{

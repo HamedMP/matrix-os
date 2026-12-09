@@ -10,6 +10,7 @@ import { attentionPush, NotificationDeferredError, type NotificationTransport } 
 import { resolveChatNotifications } from "./chat-resolution.js";
 import { createCanonicalRunSource, isTerminalNotification, runDeliveryTime } from "./run-source.js";
 import { createThreadNotificationSource } from "./thread-source.js";
+import { createAgentNotificationSource } from "./agent-source.js";
 import { createNotificationDismissalWorker } from "./dismissal-worker.js";
 import { createNotificationEventStatus } from "./event-status.js";
 import { createComputerDelivery } from "./computer-delivery.js";
@@ -27,6 +28,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   const repository = createNotificationRepository(options.db, options.ownerId);
   const eventStatus = createNotificationEventStatus(options.db, options.ownerId);
   const threadSource = options.threads && createThreadNotificationSource(options.db, options.threads, options.ownerId);
+  const agentSource = createAgentNotificationSource(options.db, options.ownerId);
   const now = options.now ?? Date.now;
   const startedAt = now();
   const enabled = () => !closed && (options.enabled?.() ?? true);
@@ -178,6 +180,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   }
   async function pendingNotification(event: NotificationEvent, showPreview: boolean) {
     if (event.source === "coding_agent") return threadSource?.pending(event, now(), showPreview);
+    if (event.source === "agents") return agentSource.pending(event.agent_item_id, now());
     if (isTerminalNotification(event.kind) && event.chat_id && event.run_id) {
       return runSource(event.chat_id, event.run_id, event.kind, showPreview);
     }
@@ -291,6 +294,11 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
     if (ticking) return ticking;
     if (!enabled()) return Promise.resolve();
     ticking = (async () => {
+      // New agent approvals, decisions, stalls and deadlocks enter the ledger once each (dedupe key).
+      for (const item of await agentSource.recover(now())) {
+        if (!enabled()) break;
+        await repository.insert(item, item.createdAt.getTime());
+      }
       resolved(await repository.expire(now()));
       const due = await repository.claim(now(), computer && {
         devices: computer.eligibleDevices().map(record => record.deviceId), away: computer.away(),

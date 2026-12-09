@@ -2,6 +2,7 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src/desktop-top-bar.tsx";
 @source "../../../packages/ui/src/desktop-agent-inbox.tsx";
+@source "../../../packages/ui/src/agents";
 @source "../../../packages/ui/src/getting-started-pill.tsx";
 @source "../../../packages/ui/src/integrations";
 @source "../../../packages/ui/src/chat-import";
@@ -18,15 +19,26 @@
 @import "@clerk/ui/themes/shadcn.css";
 @import "@matrix-os/ui/agents-providers.css";
 @import "@matrix-os/ui/chat-agents.css";
+@import "@matrix-os/ui/rabbits.css";
 @import "@matrix-os/ui/styles.css";
 @import "@matrix-os/ui/chat-composer.css";
+@import "@matrix-os/ui/terminal-search.css";
+@import "@matrix-os/ui/terminal-appearance.css";
 @import "@matrix-os/ui/onboarding-widget.css";
+@import "@matrix-os/ui/matrix-agent.css";
+@import "@matrix-os/ui/voice-settings.css";
 @import "@matrix-os/ui/get-started.css";
+@import "@matrix-os/ui/store.css";
 @import "@matrix-os/ui/onboarding-support-dock.css";
 @import "@matrix-os/ui/chat-import.css";
 @import "@matrix-os/ui/ai-usage.css";
 @import "@matrix-os/ui/studio.css";
 @import "@matrix-os/ui/source-control.css";
+@import "@matrix-os/ui/billing.css";
+@import "@matrix-os/ui/settings.css";
+@import "@matrix-os/ui/billing.css";
+@import "@matrix-os/ui/settings.css";
+@import "@matrix-os/ui/studio.css";
 
 /* Opt-in command-list motion: immediate entry, delayed fade on exit. */
 [data-instant-list-hover] {

@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ActivityInboxItemSchema, AgentNodeSchema } from "@matrix-os/contracts/agents-orchestration";
+import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
+import { emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
+import type { AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
+
+afterEach(cleanup);
+
+it("gives empty Activity the full Studio surface and shows the preview split only with an item", () => {
+  const computer = { ...emptyComputerInbox("main", "Main computer"), status: "ready" as const, connection: "live" as const };
+  let computers = [computer];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers,
+    subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(),
+    opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+  };
+  const page = <AgentsPage store={store} onOpen={vi.fn()} device="test" />;
+  const { rerender } = render(page);
+  const empty = screen.getByText("You're all caught up");
+  expect(screen.getByRole("tab", { name: "Activity 0" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("across 1 computer")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  expect(empty.closest("[class*='grid-cols-']")).toBeNull();
+  expect(screen.getByText(/Running agents stay on their rows/)).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Agents" }).style.background).toBe("var(--studio-surface-base, var(--card))");
+
+  const at = "2026-12-08T10:00:00.000Z";
+  const item = ActivityInboxItemSchema.parse({
+    id: "00000000-0000-4000-8000-000000000001", source: "terminal", sourceRef: "w1:ask", kind: "question", state: "open", revision: 1,
+    title: "ux-pass", preview: "Wants to edit 3 files", harness: null, computerId: "main", target: { kind: "none" },
+    actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null, seq: 1, createdAt: at, updatedAt: at,
+  });
+  computers = [{ ...computer, items: { [item.id]: item } }];
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" />);
+  const preview = screen.getByRole("article", { name: "ux-pass" });
+  expect(preview).toBeVisible();
+  expect(screen.queryByText("You're all caught up")).not.toBeInTheDocument();
+  expect(screen.getByTestId("agents-inbox-row").style.background).toBe("var(--studio-sidebar-selected, var(--accent))");
+  expect(within(preview).getByText("Wants to edit 3 files").style.background).toBe("var(--studio-tint-needs-you, var(--muted))");
+  expect(screen.getByRole("tab", { name: "Activity 1" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+  expect(store.markAllRead).toHaveBeenCalledWith("test");
+});
+
+it("groups Running cards by the attention their agents need across computers", () => {
+  const at = "2026-12-08T10:00:00.000Z";
+  const blocked = AgentNodeSchema.parse({
+    id: "main:w1:ux:1", computerId: "main", workspaceId: "w1", tabId: "ux", parentNodeId: null, spaceId: null,
+    name: "ux-pass", labels: {}, harness: "codex", template: null, placement: "tab", focus: true, lifetime: "outlive",
+    state: "live", createdBy: "user", depth: 0, exitCode: null, agentStatus: "blocked", statusMessage: "Wants to edit 3 files",
+    pinned: false, archived: false, revision: 1, createdAt: at, lastProgressAt: at,
+  });
+  const working = AgentNodeSchema.parse({
+    ...blocked, id: "remote:w1:perf:1", computerId: "remote", tabId: "perf", name: "perf-trace",
+    agentStatus: "working", statusMessage: "Profiling terminal attach",
+  });
+  const computers = [
+    { ...emptyComputerInbox("remote", "Remote computer"), nodes: { [working.id]: working } },
+    { ...emptyComputerInbox("main", "Main computer"), nodes: { [blocked.id]: blocked } },
+  ];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers,
+    subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(),
+    opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+  };
+  const open = vi.fn();
+  render(<AgentsPage store={store} onOpen={open} device="test" computerCount={2} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Running 2" }));
+  expect(screen.getByText("2 across 2 computers")).toBeVisible();
+  const sections = screen.getAllByRole("list", { name: /Needs you|Working/ });
+  expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual(["Needs you", "Working"]);
+  expect(within(sections[0]!).getByText("ux-pass")).toBeVisible();
+  fireEvent.click(within(sections[0]!).getByRole("button", { name: /ux-pass/ }));
+  expect(open).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "w1", tabId: "ux" }, { computerId: "main" });
+});

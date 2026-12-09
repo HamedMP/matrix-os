@@ -10,7 +10,7 @@ const electron = vi.hoisted(() => ({
     exposeInMainWorld: vi.fn(),
     executeInMainWorld: vi.fn(({ func, args }: { func: (...args: unknown[]) => unknown; args: unknown[] }) => func(...args)),
   },
-  ipcRenderer: { invoke: vi.fn() },
+  ipcRenderer: { invoke: vi.fn(), on: vi.fn() },
 }));
 vi.mock("electron", () => electron);
 

@@ -15,14 +15,15 @@ import { DesktopTerminalAgentLogo } from "../terminal/DesktopTerminalAgentLogo";
 import { TERMINAL_AGENT_OPTIONS, type TerminalAgentId } from "../terminal/terminal-agent-options";
 import type { TerminalSidebarRow } from "@matrix-os/ui/terminal-status-sidebar";
 import type { TerminalMachinesState } from "./use-terminal-machines";
-import { localSessionName, type LocalTerminalsNotice, type LocalTerminalsState } from "./use-local-terminals";
+import { localSessionName, type LocalTerminalsState } from "./use-local-terminals";
+import { LOCAL_CREATE_FAILURE, LOCAL_NOTICE } from "./local-terminal-notices";
 import { LocalTerminalAttention } from "./LocalTerminalAttention";
 import { TerminalWindowSidebar, filterRows, type SidebarMachine } from "./TerminalWindowSidebar";
 import { CloseTerminalDialog, RenameTerminalDialog, TerminalPicker } from "./TerminalWindowDialogs";
 import { useTerminalWindow, type TerminalWindowView } from "./use-terminal-window";
 import { computerMachineId, localRowKey, sshMachineId, terminalRowTarget } from "./use-terminal-status";
 import { AddMachineDialog, RemoveMachineDialog } from "./AddMachineDialog";
-import { compareCoreVersions, LOCAL_TERMINAL_VERSION, type LocalCreateFailure, type LocalMachine } from "../../../../shared/local-terminals";
+import { compareCoreVersions, LOCAL_TERMINAL_VERSION, type LocalMachine } from "../../../../shared/local-terminals";
 import { TerminalPaneTree, type PaneInfo } from "./TerminalPaneTree";
 import { TerminalTabBar, type ActiveSpaceChip } from "./TerminalTabBar";
 import { TerminalOverview } from "./TerminalOverview";
@@ -44,24 +45,6 @@ const AVAILABILITY_COLOR: Record<MatrixComputer["availability"], string> = {
   starting: "var(--color-warning)",
   unavailable: "var(--text-tertiary, var(--color-muted-foreground))",
 };
-// Why a terminal on this device did not start, as the main process classified it.
-const LOCAL_CREATE_FAILURE: Record<LocalCreateFailure, string> = {
-  timeout: "Couldn't start a terminal: this device's terminal service did not answer. Try again.",
-  busy: "Couldn't start a terminal: this device's terminal service is busy. Try again.",
-  disconnected: "Couldn't start a terminal: this device's terminal service stopped. Try again.",
-  refused: "Couldn't start a terminal: this device's terminal service refused it. Try again.",
-  protocol: "Couldn't start a terminal: this device's terminal service answered unexpectedly. Restart the app.",
-  folder: "Couldn't start a terminal: that folder is not in your home folder.",
-  unknown: "Couldn't start a terminal. Try again.",
-};
-
-const LOCAL_NOTICE: Record<Exclude<LocalTerminalsNotice, null>, string> = {
-  "create-failed": "Couldn't start a terminal. Try again.",
-  "create-rate-limited": "Too many terminals started at once. Try again in a moment.",
-  "rename-failed": "Couldn't rename that terminal. Try again.",
-  "end-failed": "Couldn't end that terminal. Try again.",
-};
-
 const PANE_NOTICE = {
   "split-limit": "A tab holds at most 16 panes.",
   "split-failed": "Couldn't start a terminal for the new pane. Try again.",

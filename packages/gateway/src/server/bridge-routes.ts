@@ -10,6 +10,7 @@ import type { QueryEngine } from "../app-db-query.js";
 import type { KvStore } from "../app-db-kv.js";
 import type { ServerMessage } from "./types.js";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
+import type { AppFileApprovals } from "../app-files/apps-write.js";
 import { registerBridgeFileRoutes } from "./bridge-file-routes.js";
 
 export interface BridgeDataRouteOptions {
@@ -24,6 +25,8 @@ export interface BridgeDataRouteOptions {
   logUnexpectedJsonParseFailure(context: string, error: unknown): void;
   /** The owner file routes' collaboration fence, applied to app file writes; undefined without a collaboration database. */
   projectPathAdmission?: LegacyProjectPathAdmission | undefined;
+  /** The owner's `apps.write` approvals, from the App OS API. */
+  appFileApprovals?: AppFileApprovals;
 }
 
 /**
@@ -53,7 +56,8 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
     broadcast, queryBodyLimit, dataBodyLimit, logUnexpectedJsonParseFailure,
   } = options;
   registerBridgeFileRoutes(app, {
-    homePath, ...(options.projectPathAdmission ? { projectPathAdmission: options.projectPathAdmission } : {}),
+    homePath, ...(options.appFileApprovals ? { appFileApprovals: options.appFileApprovals } : {}),
+    ...(options.projectPathAdmission ? { projectPathAdmission: options.projectPathAdmission } : {}),
   });
   // Structured query API (Postgres-backed)
   app.post("/api/bridge/query", queryBodyLimit, async (c) => {

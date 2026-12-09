@@ -1591,6 +1591,10 @@ export class ChatRepository {
     return this.detail.getDetailPage(ownerInput, chatId, input);
   }
 
+  getApprovalOutcome(owner: ChatOwner, chatId: string, runId: string, approvalId: string) {
+    return this.detail.getApprovalOutcome(owner, chatId, runId, approvalId);
+  }
+
   async getAdapterState(ownerInput: ChatOwner, input: {
     runId: string;
     driverKind: string;

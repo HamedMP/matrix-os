@@ -1,0 +1,91 @@
+import { z } from "zod/v4";
+
+/** Spec 2786 R-BR-1: the eight Store categories, in display order. */
+export const STORE_CATEGORIES = [
+  { id: "work", label: "Work" },
+  { id: "money", label: "Money" },
+  { id: "sales", label: "Sales" },
+  { id: "engineering", label: "Engineering" },
+  { id: "home-life", label: "Home & life" },
+  { id: "health", label: "Health" },
+  { id: "learning", label: "Learning" },
+  { id: "games", label: "Games" },
+] as const;
+
+export type StoreCategoryId = (typeof STORE_CATEGORIES)[number]["id"];
+export const StoreCategoryIdSchema = z.enum(STORE_CATEGORIES.map(c => c.id) as [StoreCategoryId, ...StoreCategoryId[]]);
+
+export function storeCategoryLabel(id: StoreCategoryId): string {
+  return STORE_CATEGORIES.find(c => c.id === id)?.label ?? id;
+}
+
+/** Interfaces 2780: listings carry a kind; non-app installs delegate to their owner op. */
+export const STORE_LISTING_KINDS = ["app", "view", "theme", "rabbit_template"] as const;
+export const StoreListingKindSchema = z.enum(STORE_LISTING_KINDS);
+export type StoreListingKind = z.infer<typeof StoreListingKindSchema>;
+
+export const StoreListingIdSchema = z.string().regex(/^[a-z0-9][a-z0-9:_-]{0,95}$/);
+export const StoreSlugSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+export const StoreServiceIdSchema = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
+
+const text = (max: number) => z.string().trim().min(1).max(max);
+
+export const StoreCreatorSchema = z.strictObject({
+  kind: z.enum(["person", "org", "matrix"]),
+  name: text(80),
+  handle: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+  appCount: z.number().int().min(0).max(100_000).optional(),
+});
+export type StoreCreator = z.infer<typeof StoreCreatorSchema>;
+
+export const StoreWorksWithSchema = z.strictObject({
+  id: StoreServiceIdSchema,
+  name: text(60),
+  optional: z.boolean(),
+  actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16),
+});
+export type StoreWorksWith = z.infer<typeof StoreWorksWithSchema>;
+
+/** Integration state for the target computer (R-BR-3); `unknown` when the inventory could not be read. */
+export const StoreIntegrationStateSchema = z.enum(["connected", "needs_connecting", "optional", "failed", "unknown"]);
+export type StoreIntegrationState = z.infer<typeof StoreIntegrationStateSchema>;
+
+export const StoreIconSchema = z.discriminatedUnion("type", [
+  /** A shipped OS icon resolved through /icons/{slug}.png. */
+  z.strictObject({ type: z.literal("system"), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/) }),
+  /** A creator upload served from the listing artifact by sha256. */
+  z.strictObject({ type: z.literal("artifact"), sha256: z.string().regex(/^[a-f0-9]{64}$/) }),
+]);
+export type StoreIcon = z.infer<typeof StoreIconSchema>;
+
+export const StoreListingSchema = z.strictObject({
+  id: StoreListingIdSchema,
+  slug: StoreSlugSchema,
+  kind: StoreListingKindSchema,
+  name: text(40),
+  tagline: text(100),
+  description: text(2000),
+  category: StoreCategoryIdSchema,
+  icon: StoreIconSchema,
+  accent: z.enum(["forest", "blue", "amber", "rose", "violet", "teal"]).optional(),
+  creator: StoreCreatorSchema,
+  firstParty: z.boolean(),
+  version: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/),
+  rating: z.strictObject({ average: z.number().min(0).max(5), count: z.number().int().min(0) }),
+  installCount: z.number().int().min(0),
+  worksWith: z.array(StoreWorksWithSchema).max(8),
+  highlights: z.array(text(100)).max(4),
+  publishedAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type StoreListing = z.infer<typeof StoreListingSchema>;
+
+/**
+ * A listing as seen from one computer: its install state. Integration states are derived on the
+ * client from the live inventory (`deriveStoreIntegrationStates`), so they are never cached stale.
+ */
+export const StoreListingViewSchema = StoreListingSchema.extend({
+  installed: z.boolean(),
+  launchPath: z.string().max(512).optional(),
+});
+export type StoreListingView = z.infer<typeof StoreListingViewSchema>;

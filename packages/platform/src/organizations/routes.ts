@@ -28,6 +28,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import type { CollaborationControlAuthority } from "../collaboration/control-authority.js";
 import { logicalRuntimeIdFor } from "../collaboration/runtime-identity.js";
+import { resolveValidatedActor } from "./actor.js";
 import { applyClerkOrganizationEvent } from "./commands.js";
 import { MAX_INFLIGHT_RECONCILIATIONS, type OrganizationMembershipProjection } from "./projection.js";
 import { MEMBERSHIP_PAGE_LIMIT, type PlatformOrganizationRepository } from "./repository.js";
@@ -63,6 +64,8 @@ export function createPlatformOrganizationRoutes(options: {
   webhookSigningSecret?: string;
   resolveActor(c: Context): Promise<string | null>;
   authenticateRuntime(input: { runtimeId: string; bearerToken: string }): Promise<{ runtimeId: string; ownerId: string } | null>;
+  /** A fixed-copy reason the org can't be deleted yet (WS-11 org billing, WS-15 review R5), or null. */
+  deletionBlocker?(organizationId: string): Promise<string | null>;
   now?: () => Date;
 }): Hono {
   const app = new Hono();
@@ -311,6 +314,9 @@ export function createPlatformOrganizationRoutes(options: {
     if (managementRole(context.membership.role) !== "org:admin") return safeJson(c, "Forbidden", 403);
     if (!options.managementUpstream) return safeJson(c, "Organizations unavailable", 503);
     try {
+      // R5: never delete an org while it still has a Stripe customer that could be charging.
+      const blocked = options.deletionBlocker ? await options.deletionBlocker(context.organizationId) : null;
+      if (blocked) return safeJson(c, blocked, 409);
       await options.managementUpstream.deleteOrganization(context.organizationId);
       return mutationResult(c);
     } catch (error: unknown) {
@@ -407,16 +413,6 @@ export function createPlatformOrganizationRoutes(options: {
 function decodeCursor(cursor: string): string | undefined {
   const decoded = Buffer.from(cursor, "base64url").toString("utf8");
   return CollaborationActorIdSchema.safeParse(decoded).success ? decoded : undefined;
-}
-
-async function resolveValidatedActor(c: Context, resolveActor: (c: Context) => Promise<string | null>): Promise<string | null> {
-  try {
-    const parsed = CollaborationActorIdSchema.safeParse(await resolveActor(c));
-    return parsed.success ? parsed.data : null;
-  } catch (error: unknown) {
-    console.warn("[organizations] actor authentication failed", error instanceof Error ? error.name : "UnknownError");
-    return null;
-  }
 }
 
 async function requireRuntime(

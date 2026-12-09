@@ -24,6 +24,8 @@ jest.mock("@/lib/journey", () => ({
   fetchMobileJourney: (...args: unknown[]) => mockFetchMobileJourney(...args),
 }));
 jest.mock("@/components/auth/SignInScreen", () => ({ SignInScreen: () => null }));
+let mockFlags: () => Promise<boolean> = async () => false;
+jest.mock("@/lib/ws17-flags", () => ({ resolveStudioV2Mobile: () => mockFlags() }));
 
 import Index from "../app/index";
 import { rememberJourneyConnectable, wasJourneyConnectable } from "../lib/journey-cache";
@@ -42,6 +44,7 @@ const flush = () => act(async () => { await new Promise((resolve) => setImmediat
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockFlags = async () => false;
   mockHostedGateway = true;
   mockGatewayUrl = "https://example.test";
   mockSignedInUserId = "user_a";
@@ -216,4 +219,18 @@ it("explains a free start the platform refused instead of silently reloading", a
   } finally {
     global.fetch = realFetch;
   }
+});
+
+it("never opens the shell over the setup screen when flags resolve after a definite answer (Greptile #4130)", async () => {
+  await rememberJourneyConnectable("user_a");
+  let releaseFlags!: (value: boolean) => void;
+  mockFlags = () => new Promise((resolve) => { releaseFlags = resolve; });
+  const settle = pendingJourney();
+  render(<Index />);
+  await flush();
+  await settle(journey("plan_required"));
+  expect(mockReplace).toHaveBeenLastCalledWith("/");
+  await act(async () => { releaseFlags(true); });
+  expect(mockReplace).toHaveBeenCalledTimes(1);
+  expect(mockReplace).not.toHaveBeenCalledWith("/(studio)/(tabs)/studio");
 });

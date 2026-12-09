@@ -1,3 +1,4 @@
+import { isWaitingForBuilderCapacity } from './substrates/metal-build-contract.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import { takesOnDemandPath } from './substrates/substrate-wake.js';
 import { randomUUID } from 'node:crypto';
@@ -23,6 +24,8 @@ import {
 } from './prebilling-provisioning-store.js';
 
 export const DEFAULT_SETTLING_WINDOW_MS = 10 * 60 * 1000;
+/** Shown while a paid Builder waits for metal capacity (Hamed 2026-12-08). */
+export const BUILDER_WAITING_DETAIL = "Available soon, you're in line.";
 
 export type JourneyPhase =
   | 'account_required'
@@ -59,6 +62,11 @@ export interface JourneyState {
   progress?: { stage: ProvisioningStage; startedAt: string };
   failure?: { retryable: boolean; attempt: number };
   settling?: { since: string; delayed: boolean };
+  /**
+   * Paid for, and in line until Matrix bare metal has room (a Studio v2
+   * Builder, spec 2792 LC-3). The platform builds it without another request.
+   */
+  waiting?: { reason: 'capacity'; since: string };
   readiness?: JourneyReadinessAnnotation;
 }
 
@@ -218,6 +226,16 @@ export function deriveJourneyPhase(inputs: JourneyDerivationInputs): JourneyStat
       detail: 'Your Matrix computer is ready.',
       nextAction: { kind: 'open_shell', url: shellUrl(appOrigin) },
       ...(inputs.readiness ? { readiness: inputs.readiness } : {}),
+    };
+  }
+
+  if (isWaitingForBuilderCapacity(liveMachine)) {
+    // No progress steps: nothing is being built yet, so nothing can stall.
+    return {
+      phase: 'provisioning',
+      detail: BUILDER_WAITING_DETAIL,
+      nextAction: { kind: 'wait' },
+      waiting: { reason: 'capacity', since: liveMachine.provisionedAt },
     };
   }
 

@@ -205,8 +205,11 @@ export function createHcSessions(options: {
     /**
      * `stream.history`: scrollback lines the core replays first (2,000 when omitted).
      * `stream.observe`: watch only; the core never takes this viewer's typing or size.
+     * `stream.onReserved`: bind the output sink before the core can reply or send bytes.
      */
-    async attach(id: string, size: { cols: number; rows: number }, stream: { history?: number; observe?: boolean } = {}): Promise<number> {
+    async attach(id: string, size: { cols: number; rows: number }, stream: {
+      history?: number; observe?: boolean; onReserved?: (attachId: number) => void;
+    } = {}): Promise<number> {
       const startedIn = releaseEpoch;
       const core = await options.ensure();
       if (releaseEpoch !== startedIn) throw new Error("terminal attachment ended");
@@ -218,6 +221,7 @@ export function createHcSessions(options: {
       const attachment: Attachment = { stream: null, unacknowledged: [] };
       attachments.set(attachId, attachment);
       try {
+        stream.onReserved?.(attachId);
         attachment.stream = await core.attach({
           terminal: id, ...size,
           ...(stream.history === undefined ? {} : { history: stream.history }),

@@ -22,6 +22,22 @@ const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["PATCH"], path: new RegExp(`^/api/terminal/workspaces/${ID}/tabs/${ID}/labels$`) },
   { methods: ["POST"], path: /^\/api\/terminal\/agents\/(?:run|report|resolve|wait-children)$/ },
   { methods: ["GET"], path: /^\/api\/terminal\/templates$/ },
+  // Agent approvals (spec 2782 APR-1): the bridge in the tab that raised it registers, awaits and applies.
+  { methods: ["POST"], path: /^\/api\/agents\/approvals(?:\/pane-resolved)?$/ },
+  { methods: ["GET"], path: /^\/api\/agents\/approvals\/[0-9a-f-]{36}\/await$/ },
+  { methods: ["POST"], path: /^\/api\/agents\/approvals\/[0-9a-f-]{36}\/applied$/ },
+  // Spawning from inside a pane (spec 2782 SPN-1, CLI-1): the caller's own pane is the parent.
+  { methods: ["POST"], path: /^\/api\/agents\/spawn$/ },
+  { methods: ["GET"], path: /^\/api\/agents\/nodes\/[A-Za-z0-9_.:-]{1,400}\/(?:children|notes)$/ },
+  { methods: ["POST"], path: /^\/api\/agents\/nodes\/[A-Za-z0-9_.:-]{1,400}\/(?:send|notes)$/ },
+  { methods: ["POST"], path: /^\/api\/agents\/children\/send$/ },
+  // ORC-3 decision gates: an agent asks from its pane and waits; only a person chooses.
+  { methods: ["POST"], path: /^\/api\/agents\/decisions$/ },
+  { methods: ["GET"], path: /^\/api\/agents\/decisions\/[0-9a-f-]{36}(?:\/await)?$/ },
+  // BRD-2: the agent marks a review comment addressed from its own pane.
+  { methods: ["POST"], path: /^\/api\/agents\/review-comments\/[0-9a-f-]{36}\/addressed$/ },
+  // ORC-2: an agent hands its work to another from its own pane.
+  { methods: ["POST"], path: /^\/api\/agents\/handoffs$/ },
 ];
 
 export function isLocalTerminalAgentRoute(method: string, path: string): boolean {

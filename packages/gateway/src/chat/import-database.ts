@@ -29,7 +29,7 @@ export interface ChatImportMessagesTable {
 
 export type LocalImportStatus = "creating" | "uploading" | "sealing" | "uploaded" | "verifying" | "published" | "failed" | "cancelled" | "expired";
 export interface LocalChatImportJobsTable {
-  id: string; owner_id: string; harness: "codex" | "claude"; source_id: string; source_agent_id: string;
+  id: string; owner_id: string; harness: "codex" | "claude" | "chatgpt" | "claude_ai" | "gemini"; source_id: string; source_agent_id: string;
   source_hash: string; raw_size: number; title: string; status: LocalImportStatus;
   object_key: string; upload_id: string | null; chat_id: string | null;
   lease_token: string | null; lease_expires_at: NullableTimestamp;
@@ -74,7 +74,7 @@ export async function bootstrapChatImports<Database extends ChatImportDatabase>(
   `.execute(db);
 
   await sql`CREATE TABLE IF NOT EXISTS local_chat_import_jobs (
-    id UUID PRIMARY KEY, owner_id TEXT NOT NULL, harness TEXT NOT NULL CHECK (harness IN ('codex','claude')),
+    id UUID PRIMARY KEY, owner_id TEXT NOT NULL, harness TEXT NOT NULL CHECK (harness IN ('codex','claude','chatgpt','claude_ai','gemini')),
     source_id UUID NOT NULL, source_agent_id TEXT NOT NULL DEFAULT '', source_hash TEXT NOT NULL,
     raw_size BIGINT NOT NULL CHECK (raw_size > 0 AND raw_size <= 21474836480), title TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('creating','uploading','sealing','uploaded','verifying','published','failed','cancelled','expired')),
@@ -84,6 +84,14 @@ export async function bootstrapChatImports<Database extends ChatImportDatabase>(
   )`.execute(db);
   await sql`ALTER TABLE local_chat_import_jobs ADD COLUMN IF NOT EXISTS lease_token UUID`.execute(db);
   await sql`ALTER TABLE local_chat_import_jobs ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ`.execute(db);
+  // ChatGPT, Claude and Gemini exports (spec 2793 D2, R-IMP-7) publish through the same jobs; widen an older check once.
+  await sql`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'local_chat_import_jobs_harness_check'
+        AND pg_get_constraintdef(oid) LIKE '%gemini%') THEN
+      ALTER TABLE local_chat_import_jobs DROP CONSTRAINT IF EXISTS local_chat_import_jobs_harness_check;
+      ALTER TABLE local_chat_import_jobs ADD CONSTRAINT local_chat_import_jobs_harness_check CHECK (harness IN ('codex','claude','chatgpt','claude_ai','gemini'));
+    END IF;
+  END $$`.execute(db);
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_local_chat_import_source_live
     ON local_chat_import_jobs(owner_id,harness,source_id,source_agent_id,source_hash)
     WHERE status NOT IN ('failed','cancelled','expired')`.execute(db);

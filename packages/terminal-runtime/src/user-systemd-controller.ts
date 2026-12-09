@@ -677,6 +677,25 @@ export function createUserSystemdTerminalRuntime(options: {
   }
 
   return {
+    /**
+     * Starts the owner's herdr-core unit (spec 2772 A1). Never required for
+     * Zellij terminals: a missing or failing unit only marks herdr unready.
+     * `restart` replaces a core left running by the previous bundle; the
+     * unit's KillMode=process leaves the terminals' holder units running.
+     */
+    async startHerdrCore(restart = false): Promise<void> {
+      await runSystemctl(restart ? ["restart", "matrix-herdr-core.service"] : ["start", "--no-block", "matrix-herdr-core.service"]);
+    },
+
+    async stopZellijUnits(): Promise<void> {
+      await withMutationLock(async () => {
+        const descriptors = await listDescriptors();
+        const units = descriptors.filter((descriptor) => descriptor.scope === "workspace")
+          .map((descriptor) => unitName(descriptor.runtimeId));
+        if (units.length > 0) await runSystemctl(["stop", ...units]);
+      });
+    },
+
     async assertInstallationReady(): Promise<void> {
       const { stdout } = await runSystemctl([
         "list-unit-files",

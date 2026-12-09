@@ -1,0 +1,155 @@
+import type { Context } from "hono";
+import { Hono } from "hono";
+import type { Kysely, Transaction } from "kysely";
+import { lockChatAgentOwner } from "../chat/agent-owner-lock.js";
+import type { ChatDatabase } from "../chat/database.js";
+import type { RequestPrincipal } from "../request-principal.js";
+import { envRabbitFeatureGate, type RabbitFeatureGate } from "../rabbits/feature-gate.js";
+import { runRabbitMigrations } from "../rabbits/migrations.js";
+import { RabbitRepository } from "../rabbits/repository.js";
+import { createRabbitRoutes } from "../rabbits/routes.js";
+import { RabbitService, type RabbitAgentSource } from "../rabbits/service.js";
+import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
+import { RabbitProfileService } from "../rabbits/profile-service.js";
+import type { ChatAgentStore } from "../chat/agent-store.js";
+import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/contracts";
+import { HatchDraftRepository } from "../rabbits/drafts.js";
+import { RabbitHatchRefusedError, RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
+import { RabbitError } from "../rabbits/errors.js";
+import { BotInstantiationError } from "../bots/instantiation.js";
+import { RabbitWarrenService } from "../rabbits/warrens.js";
+import { RabbitRelationshipService } from "../rabbits/relationships.js";
+
+export interface RabbitsRuntime {
+  routes: Hono;
+  service: RabbitService;
+  close(): Promise<void>;
+}
+
+export interface StartRabbitsOptions {
+  ownerDb: Kysely<ChatDatabase>;
+  agents: RabbitAgentSource & Pick<ChatAgentStore, "get" | "update">;
+  getPrincipal(context: Context): RequestPrincipal;
+  env?: Record<string, string | undefined>;
+  featureGate?: RabbitFeatureGate;
+  /** Bot services; the hatch commit uses their managed-custom instantiation. */
+  bots?: { instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> } };
+  /** Test seam: replaces the schema migration step (single-flight either way). */
+  migrate?: (db: Kysely<unknown>) => Promise<unknown>;
+  /** Test seam: replaces the bot instantiation behind the hatch commit. */
+  hatcher?: RabbitHatcher;
+  /** Called once with the runtime close; lets the host drain rabbits with bot services. */
+  onClose?: (close: () => Promise<void>) => void;
+}
+
+/**
+ * Runs after `startBots` (rabbit status reads `bot_tasks`). With the flag off,
+ * nothing is migrated or started and every rabbit route answers `disabled`.
+ */
+export async function startRabbits(options: StartRabbitsOptions): Promise<RabbitsRuntime> {
+  const env = options.env ?? process.env;
+  const gate = options.featureGate ?? envRabbitFeatureGate(env);
+  const db = options.ownerDb as unknown as Kysely<unknown>;
+  const repository = new RabbitRepository(db);
+  const service = new RabbitService({
+    repository,
+    agents: options.agents,
+    lockOwner: (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId }),
+    computerLabel: env.MATRIX_COMPUTER_LABEL?.trim() || "Matrix computer",
+  });
+  const owner = (ownerId: string) => ({ type: "personal" as const, ownerId });
+  const profiles = new RabbitProfileService({
+    rabbits: service,
+    repository: new RabbitProfileRepository(db),
+    agents: {
+      get: (o, id) => options.agents.get(o, id),
+      listArchived: (o) => options.agents.list(owner(o.ownerId), true),
+      setArchived: async (o, id, baseRevision, archived) => { await options.agents.update(o, id, { baseRevision, archived }); },
+      setInstructions: async (o, id, baseRevision, instructions) => { await options.agents.update(o, id, { baseRevision, instructions }); },
+    },
+  });
+  const lockOwner = (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId });
+  const drafts = new HatchDraftRepository(db, lockOwner);
+  const hatcher: RabbitHatcher = options.hatcher ?? {
+    async create(ownerId, input) {
+      const instantiation = options.bots?.instantiation;
+      if (!instantiation) throw new RabbitHatchRefusedError("unavailable");
+      let result;
+      try {
+        result = await instantiation.createCustom(ownerId, {
+          clientRequestId: input.clientRequestId, name: input.name, description: input.description, instructions: input.instructions,
+          selection: { instanceId: MATRIX_PI_CHAT_INSTANCE_ID, model: FREE_MANAGED_MODEL_ID },
+        });
+      } catch (error: unknown) {
+        // Map the bot runtime's typed codes; "unavailable" covers a computer without the managed Matrix AI runtime.
+        const code = error instanceof BotInstantiationError ? error.code : null;
+        console.warn("[rabbits] hatch instantiation failed", { code: code ?? (error instanceof Error ? error.name : "UnknownError") });
+        if (code === "rate_limited") throw new RabbitHatchRefusedError("capacity");
+        if (code === "conflict") throw new RabbitError("conflict");
+        if (code === "invalid_request") throw new RabbitHatchRefusedError("invalid_request");
+        throw new RabbitError("unavailable");
+      }
+      return { agentId: result.agent.id, operation: result.operation };
+    },
+  };
+  const hatching = { drafts, hatch: new RabbitHatchService({ drafts, rabbits: service, hatcher, db, lockOwner }) };
+  let sweepTimer: ReturnType<typeof setInterval> | undefined;
+  let sweeping: Promise<unknown> | undefined;
+  let closed = false;
+  /** Hourly TTL sweep of expired drafts; never overlaps itself, and close waits for it. */
+  const startSweeper = () => {
+    if (sweepTimer || closed) return;
+    sweepTimer = setInterval(() => {
+      sweeping ??= drafts.sweep().catch((error: unknown) => {
+        console.warn("[rabbits] draft sweep failed", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => { sweeping = undefined; });
+    }, 60 * 60 * 1000);
+    sweepTimer.unref();
+  };
+  // Migrations run once, on the first enabled request (or now, when the flag is already on),
+  // so a flag that turns on later needs no restart and a flag that stays off starts nothing.
+  let ready: Promise<void> | null = null;
+  const ensureReady = () => {
+    // Single-flight: concurrent first requests share this promise; a failure clears it so the next request retries.
+    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => { startSweeper(); }, (error: unknown) => {
+      ready = null;
+      console.warn("[rabbits] migrations unavailable", error instanceof Error ? error.name : "UnknownError");
+      throw new RabbitError("unavailable");
+    });
+    return ready;
+  };
+  const requestGate: RabbitFeatureGate = {
+    async isEnabled(flag) {
+      if (!(await gate.isEnabled(flag))) return false;
+      await ensureReady();
+      return true;
+    },
+  };
+  try {
+    if (await gate.isEnabled("studio_v2_rabbits")) await ensureReady();
+  } catch (error: unknown) {
+    console.warn("[rabbits] startup unavailable", error instanceof Error ? error.name : "UnknownError");
+  }
+  const routes = createRabbitRoutes({
+    service,
+    profiles,
+    hatching,
+    db,
+    warrens: new RabbitWarrenService(db, lockOwner),
+    relationships: new RabbitRelationshipService(db, lockOwner),
+    gate: requestGate,
+    getPrincipal: options.getPrincipal,
+  });
+  const runtime: RabbitsRuntime = {
+    routes,
+    service,
+    close: async () => {
+      closed = true;
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = undefined;
+      await sweeping;
+    },
+  };
+  options.onClose?.(runtime.close);
+  return runtime;
+}

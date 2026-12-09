@@ -1,8 +1,9 @@
 // Wires the shortcut service into the app (specs/653): loads the overrides,
 // tells the main and Terminal windows when they change, runs bound keys from
 // every web contents, makes sure a recorder in the main window cannot leave
-// menu shortcuts paused, and ends a window's Terminal key claims when it blurs,
-// navigates or goes away.
+// menu shortcuts paused, ends a window's Terminal key claims when it blurs,
+// navigates or goes away, and reports the release of a held key (push-to-talk),
+// also when its window blurs before the key-up.
 import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import type { LocalStore } from "../persistence/local-store";
 import { SHORTCUT_EVENTS, type ShortcutSnapshot } from "../../shared/shortcuts-ipc";
@@ -31,6 +32,7 @@ export interface ShortcutContents {
 
 export interface ShortcutWindow {
   isDestroyed(): boolean;
+  isFocused(): boolean;
   on(event: "blur" | "closed", listener: () => void): unknown;
   removeListener(event: "blur" | "closed", listener: () => void): unknown;
   webContents: RecordingTarget & {
@@ -58,6 +60,8 @@ export async function installShortcuts(deps: {
   terminalWindow(): ShortcutWindow | null;
   /** Runs an action; the application menu's items call the same runner. */
   run(id: ShortcutActionId): void;
+  /** Reports that a hold action's key (push-to-talk) was released, or that its window lost focus first. */
+  release(id: ShortcutActionId): void;
 }): Promise<{ service: ShortcutService; dispose(): void }> {
   const service = createShortcutService({ store: deps.store, platform: deps.platform });
   await service.load();
@@ -102,13 +106,22 @@ export async function installShortcuts(deps: {
   const watchWindow: WindowCreatedListener = (_event, win) => {
     const contents = win.webContents;
     // A Terminal's claim lasts only while its window has focus.
-    const onBlur = () => {
+    const endFocus = () => {
       service.clearTerminalClaims(contents);
       if (deps.mainWindow() === win) service.setRecording(contents, false);
     };
+    const onBlur = () => {
+      endFocus();
+      // A held key's release goes to the window that has focus by then. A press outside the main
+      // window brings the main window forward, and the key-up arrives there; any other blur would
+      // lose the key-up, so the hold ends now and can never stick.
+      const main = deps.mainWindow();
+      if (main && main !== win && !main.isDestroyed() && main.isFocused()) return;
+      matcher.releaseHold();
+    };
     // Subframe loads and in-page navigations leave the recorder on screen.
     const onNavigation: NavigationListener = (details) => {
-      if (details.isMainFrame && !details.isSameDocument) onBlur();
+      if (details.isMainFrame && !details.isSameDocument) endFocus();
     };
     // Electron throws on any use of a window after "closed", and its listeners
     // die with it, so a closed window is only forgotten, never detached. The
@@ -148,6 +161,7 @@ export async function installShortcuts(deps: {
     isClaimed: (source, binding) => service.isTerminalClaimed(source, binding)
       || (deps.terminalWindow()?.webContents === source && isTerminalWindowKey(binding)),
     run: deps.run,
+    runUp: deps.release,
   });
   const watchContents: ContentsCreatedListener = (_event, contents) => {
     // DevTools keeps its own keys.

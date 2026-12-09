@@ -1,0 +1,205 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { HatchCommitResponse, HatchDraft, HatchDraftPayload, HatchStep } from "@matrix-os/contracts/rabbits";
+import { randomUUID } from "../random-uuid.js";
+import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
+import { DEFAULT_HATCH_LOOK } from "./hatch/careers.js";
+
+export const HATCH_AUTOSAVE_MS = 400;
+
+/**
+ * One server draft per hatch (FR-6). Input lives locally first (the preview
+ * updates in the same render), then autosaves after 400 ms against the
+ * draft's revision. Saves run one at a time; back and forward never lose input.
+ */
+export function useHatchDraft(client: RabbitsClient, options: { templateId?: string } = {}) {
+  const templateId = options.templateId;
+  const [draft, setDraft] = useState<HatchDraft | null>(null);
+  const [payload, setPayload] = useState<HatchDraftPayload>({});
+  const [step, setStep] = useState<HatchStep>("purpose");
+  const [error, setError] = useState<string | null>(null);
+  const [hatching, setHatching] = useState(false);
+  const dirty = useRef<HatchDraftPayload>({});
+  const latest = useRef<HatchDraft | null>(null);
+  const chain = useRef<Promise<unknown> | null>(null);
+  const hatchingRef = useRef(false);
+  // Lazy: one id per mounted hatch, never regenerated on re-render.
+  const [createRequestId] = useState(() => `req_${randomUUID()}`);
+  const [hatchRequestId] = useState(() => `req_${randomUUID()}`);
+
+  // Bumped by Start over: discards the resumed draft and starts a fresh one.
+  const [attempt, setAttempt] = useState(0);
+  // Bumped by Try again after a failed start: same request id, so a create that did land is replayed, not doubled.
+  const [startTry, setStartTry] = useState(0);
+  const [resumed, setResumed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const adopt = (created: HatchDraft, wasResumed: boolean) => {
+      if (cancelled) return;
+      latest.current = created;
+      setDraft(created);
+      setResumed(wasResumed);
+      // A template (or a resumed draft) starts with the server's content; local edits made meanwhile win.
+      setPayload((current) => ({ ...created.payload, ...current }));
+    };
+    const create = () => client.drafts.create(templateId
+      ? { clientRequestId: `${createRequestId}_${attempt}`, source: "template", templateId }
+      : { clientRequestId: `${createRequestId}_${attempt}`, source: "blank" });
+    // Without a template, pick up the newest unfinished draft instead of using up another slot.
+    const start = templateId || attempt > 0
+      ? create().then((created) => adopt(created, false))
+      : client.drafts.list().then((drafts) => {
+        const unfinished = drafts.find((entry) => entry.hatchedRabbitId === null);
+        return unfinished ? adopt(unfinished, true) : create().then((created) => adopt(created, false));
+      });
+    start.catch(async (failure: unknown) => {
+      if (failure instanceof RabbitsClientError && failure.code === "capacity") {
+        // At the draft cap, pick up the newest unfinished draft; nothing is ever deleted for the owner.
+        try {
+          const newest = (await client.drafts.list()).find((entry) => entry.hatchedRabbitId === null);
+          if (newest) { adopt(newest, true); return; }
+        } catch (listFailure: unknown) {
+          console.warn("[rabbits] draft list failed", listFailure instanceof RabbitsClientError ? listFailure.code : "UnknownError");
+        }
+      } else {
+        console.warn("[rabbits] hatch start failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+      }
+      if (!cancelled) setError("Hatch couldn't start. Try again.");
+    });
+    return () => { cancelled = true; };
+  }, [client, templateId, createRequestId, attempt, startTry]);
+
+  /** After a failed start: tries the same start again (no draft is discarded). */
+  const retryStart = useCallback(() => { setError(null); setStartTry((value) => value + 1); }, []);
+
+  /** Discards this flow's own draft and starts fresh, after any save in flight. Never touches other drafts. */
+  const startOver = useCallback(async () => {
+    const reset = (chain.current ?? Promise.resolve()).then(async () => {
+      try {
+        const target = latest.current;
+        if (target) await client.drafts.discard(target.draftId);
+      } catch (failure: unknown) {
+        console.warn("[rabbits] draft discard failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+        setError("That draft couldn't be cleared. Try again.");
+        return;
+      }
+      latest.current = null;
+      dirty.current = {};
+      setDraft(null);
+      setPayload({});
+      setStep("purpose");
+      setError(null);
+      setAttempt((value) => value + 1);
+    });
+    chain.current = reset;
+    await reset;
+  }, [client]);
+
+  const saveNow = useCallback(async (nextStep?: HatchStep, afterConflict = false): Promise<HatchDraft | null> => {
+    const current = latest.current;
+    if (!current) return null;
+    const changes = dirty.current;
+    if (Object.keys(changes).length === 0 && (!nextStep || nextStep === current.step)) return current;
+    dirty.current = {};
+    try {
+      const saved = await client.drafts.update(current.draftId, { baseRevision: current.revision, ...(nextStep ? { step: nextStep } : {}),
+        ...(Object.keys(changes).length ? { payload: changes } : {}) });
+      // A reply for a draft that Start over replaced is ignored.
+      if (latest.current?.draftId !== current.draftId) return null;
+      latest.current = saved;
+      setDraft(saved);
+      return saved;
+    } catch (failure: unknown) {
+      // Keep the unsaved input: merge it back so the next save retries it.
+      dirty.current = { ...changes, ...dirty.current };
+      if (failure instanceof RabbitsClientError && failure.code === "conflict" && !afterConflict) {
+        // Another window saved this draft: take its newest version, keep this window's unsaved edits on top, retry once.
+        try {
+          const fresh = await client.drafts.get(current.draftId);
+          if (latest.current?.draftId !== current.draftId) return null;
+          latest.current = fresh;
+          setDraft(fresh);
+          // Capture this window's edits now: the retry below clears the ref before React runs the updater.
+          const kept = { ...dirty.current };
+          setPayload((shown) => ({ ...shown, ...fresh.payload, ...kept }));
+          setError("This draft changed in another window. Your latest edits are kept on top.");
+          return saveNow(nextStep, true);
+        } catch (reload: unknown) {
+          console.warn("[rabbits] draft reload failed", reload instanceof RabbitsClientError ? reload.code : "UnknownError");
+        }
+      }
+      console.warn("[rabbits] draft save failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+      setError("Your input is kept here, but it didn't save yet.");
+      return null;
+    }
+  }, [client]);
+
+  /** Saves queue behind each other, so autosave and step changes never race on a revision. */
+  const save = useCallback((nextStep?: HatchStep): Promise<HatchDraft | null> => {
+    const run = (chain.current ?? Promise.resolve()).then(() => saveNow(nextStep));
+    chain.current = run;
+    return run;
+  }, [saveNow]);
+
+  // Closing inside the autosave debounce still saves what was typed (queued after any save in flight).
+  useEffect(() => () => {
+    if (Object.keys(dirty.current).length === 0 || hatchingRef.current) return;
+    chain.current = (chain.current ?? Promise.resolve()).then(() => saveNow());
+  }, [saveNow]);
+
+  const payloadKey = JSON.stringify(payload);
+  useEffect(() => {
+    if (!draft || Object.keys(dirty.current).length === 0) return;
+    const timer = setTimeout(() => { void save(); }, HATCH_AUTOSAVE_MS);
+    return () => clearTimeout(timer);
+  }, [draft, payloadKey, save]);
+
+  const update = useCallback((fields: HatchDraftPayload) => {
+    // Nothing changes while the hatch commit reads the draft.
+    if (hatchingRef.current) return;
+    dirty.current = { ...dirty.current, ...fields };
+    setPayload((current) => ({ ...current, ...fields }));
+    setError(null);
+  }, []);
+
+  const go = useCallback((next: HatchStep) => {
+    if (hatchingRef.current) return;
+    setStep(next);
+    void save(next);
+  }, [save]);
+
+  const hatch = useCallback(async (): Promise<HatchCommitResponse | null> => {
+    if (hatchingRef.current) return null;
+    hatchingRef.current = true;
+    setHatching(true);
+    // The commit joins the save queue, so no save can move the revision under it.
+    const commit = (chain.current ?? Promise.resolve()).then(async () => {
+      // The preview shows the default look until one is chosen; hatch that same look.
+      if (!latest.current?.payload.look && !dirty.current.look) dirty.current = { ...dirty.current, look: DEFAULT_HATCH_LOOK };
+      const saved = await saveNow("hatch");
+      if (!saved) return null;
+      // An interrupted hatch (e.g. before a reload) keeps its request on the draft: reuse it to finish the same rabbit.
+      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: saved.hatchRequestId ?? hatchRequestId });
+    });
+    // Later saves wait for the commit to settle; its failure is reported by the catch below, not by the queue.
+    chain.current = commit.then(() => undefined, (failure: unknown) => {
+      console.debug("[rabbits] save queue continues after hatch failure", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+    });
+    try {
+      return await commit;
+    } catch (failure: unknown) {
+      console.warn("[rabbits] hatch failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+      const code = failure instanceof RabbitsClientError ? failure.code : null;
+      setError(code === "invalid_request" ? "Give your rabbit a purpose first."
+        : code === "capacity" ? "This computer has reached its rabbit limit (retired rabbits count too). Your draft is saved."
+        : code === "unavailable" ? "This computer can't hatch rabbits right now (Matrix AI isn't running here). Your draft is saved."
+        : "Hatch didn't finish. Try again.");
+      return null;
+    } finally {
+      hatchingRef.current = false;
+      setHatching(false);
+    }
+  }, [client, saveNow, hatchRequestId]);
+
+  return { ready: draft !== null, payload, step, error, hatching, resumed, update, go, hatch, startOver, retryStart };
+}

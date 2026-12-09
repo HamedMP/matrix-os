@@ -13,6 +13,16 @@ import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { Watcher } from "../watcher.js";
 import type { createFundedAiServices } from "./funded-ai-services.js";
 import type { ServerMessage } from "./types.js";
+import { startOfficeStudio } from "../office/gateway-wiring.js";
+import { startDiscoveryStudio } from "../startup/discovery.js";
+import { startGrowthStudio } from "../growth/register.js";
+import { startRabbitsStudio } from "../startup/rabbits-studio.js";
+import { startBrainStudio } from "../startup/brain.js";
+import { startDesktopFilesStudio } from "./ws9-routes.js";
+import { startLifecycleStudio } from "../lifecycle/register.js";
+
+import { startVoiceStudio } from "../voice/live/studio.js";
+import { publicApiStudioModule } from "../public-api/studio-module.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -124,7 +134,19 @@ export interface StudioV2Module {
  * edits only its own line.
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
+  publicApiStudioModule,
+  { id: "ws4-agents", start: (ctx) => import("./agents-routes.js").then((module) => module.startAgentsStudio(ctx)) },
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
+  { id: "ws10-office", start: startOfficeStudio },
+  { id: "ws12-discover", start: startDiscoveryStudio },
+  { id: "ws16-growth", start: startGrowthStudio },
+  { id: "ws6-rabbits", start: startRabbitsStudio },
+  { id: "ws17-mobile", start: (ctx) => import("../mobile/studio.js").then((m) => m.startMobileStudio(ctx)) },
+  { id: "ws7-brain", start: startBrainStudio },
+  { id: "ws9-desktop-files", start: startDesktopFilesStudio },
+  { id: "ws15-lifecycle", start: startLifecycleStudio },
+  { id: "ws14-voice", start: startVoiceStudio },
+  { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

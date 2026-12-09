@@ -185,6 +185,9 @@ jest.mock("expo-notifications", () => ({
   getLastNotificationResponse: jest.fn(() => null),
   clearLastNotificationResponse: jest.fn(),
   DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
+  BackgroundNotificationTaskResult: { NewData: 1, NoData: 2, Failed: 3 },
+  setNotificationCategoryAsync: jest.fn(() => Promise.resolve(null)),
+  scheduleNotificationAsync: jest.fn(() => Promise.resolve("local")),
   getPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   requestPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true, status: "granted" })),
   getExpoPushTokenAsync: jest.fn(() => Promise.resolve({ data: "ExponentPushToken[test]" })),
@@ -272,4 +275,22 @@ jest.mock("posthog-react-native", () => {
     PostHogMaskView: (props) =>
       mockReact.createElement(View, props, props.children),
   };
+});
+
+// ReanimatedSwipeable needs the native worklets runtime. In tests it draws the
+// row and its revealed actions side by side, so a test can press an action.
+jest.mock("react-native-gesture-handler/ReanimatedSwipeable", () => {
+  const mockReact = require("react");
+  const { View } = require("react-native");
+  const methods = { close: () => {}, openLeft: () => {}, openRight: () => {}, reset: () => {} };
+  function MockSwipeable({ children, renderRightActions, renderLeftActions }) {
+    return mockReact.createElement(
+      View,
+      null,
+      children,
+      renderLeftActions ? renderLeftActions({ value: 0 }, { value: 0 }, methods) : null,
+      renderRightActions ? renderRightActions({ value: 0 }, { value: 0 }, methods) : null,
+    );
+  }
+  return { __esModule: true, default: MockSwipeable, SwipeDirection: { LEFT: "left", RIGHT: "right" } };
 });

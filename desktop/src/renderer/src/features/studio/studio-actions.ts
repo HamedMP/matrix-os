@@ -2,6 +2,9 @@ import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { create } from "zustand";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
+import type { SidebarRow } from "@matrix-os/ui/studio";
+import { localSessionName } from "../terminal-window/use-local-terminals";
+import { openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 
 const MAX_HIDDEN = 50;
 
@@ -37,7 +40,19 @@ export function closeStudioTab(id: string): void {
   if (!active || !remaining.some((t) => t.id === active)) {
     const next = remaining.at(-1);
     if (next) focusApp(next.id);
+    // The last visible tab closed: nothing is selected, so Studio shows Nothing open.
+    else if (active) useTabs.getState().clearActiveTab(active);
   }
+}
+
+/**
+ * Studio's New terminal (D42, Figma 3b.1): one session opened as a single terminal pane, so Studio's sidebar
+ * stays the session navigator (falls back to the Terminals tab and its retry when no session can be created).
+ */
+export async function openNewStudioTerminal(): Promise<void> {
+  await openSingleTerminalTab();
+  const active = useTabs.getState().activeTabId;
+  if (active) activateStudioTab(active);
 }
 
 export function activateStudioTab(id: string): void {
@@ -63,6 +78,31 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     activateStudioTabByNumber(Number(switchMatch[1]));
     return true;
   }
+  if (id === "app.next" || id === "app.previous") {
+    const tabs = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
+    if (tabs.length === 0) return true;
+    const index = tabs.findIndex((t) => t.id === useTabs.getState().activeTabId);
+    const next = tabs[(index + (id === "app.next" ? 1 : tabs.length - 1) + tabs.length) % tabs.length];
+    if (next) activateStudioTab(next.id);
+    return true;
+  }
+  if (id === "tabs.new-context") {
+    // ⌘N in Studio is a new chat draft from any tab or none (Figma 3b.13 "⌘N chat"); Desktop's handler needs
+    // a desktop surface record, which Studio-opened tabs do not have.
+    const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
+    activateStudioTab(created);
+    return true;
+  }
+  if (id === "tabs.new") {
+    void openNewStudioTerminal();
+    return true;
+  }
+  if (id === "app.launcher") {
+    useTabs.getState().openTab({ kind: "apps", title: "Apps" });
+    const active = useTabs.getState().activeTabId;
+    if (active) activateStudioTab(active);
+    return true;
+  }
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     if (active) closeStudioTab(active);
@@ -70,4 +110,34 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   }
   if (id === "app.show-desktop" || id.startsWith("app.tile-") || id === "app.minimize" || id === "app.toggle-full-size" || id === "app.restore-size") return true;
   return false;
+}
+
+/**
+ * Opens a sidebar row as a Studio tab: This Mac / SSH terminals through the local engine, the current
+ * computer's terminals by address, projects as project tabs. Other computers' sessions open with B4.
+ */
+export function openStudioRow(row: SidebarRow, currentComputerId: string): void {
+  const open = useTabs.getState().openTab;
+  if (row.type === "session" && (row.computerId === "local" || row.computerId.startsWith("ssh:"))) {
+    open({ kind: "terminal", title: row.session.title, sessionName: localSessionName(row.session.id) });
+  } else if (row.type === "session" && row.computerId === currentComputerId) {
+    open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
+  } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
+    open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
+  } else return;
+  const id = useTabs.getState().activeTabId;
+  if (id) activateStudioTab(id);
+}
+
+/** The sidebar row for the active tab, so the sidebar marks what is on screen (terminal or project). */
+export function sidebarKeyForTab(tab: Tab | undefined, computerId: string): string | null {
+  if (!tab) return null;
+  if (tab.kind === "terminal" && tab.sessionName) return `s:${computerId}:${tab.sessionName}`;
+  if (tab.kind === "project" && tab.projectSlug) return `p:${computerId}:${tab.projectSlug}`;
+  return null;
+}
+
+/** Tabs drawn by a native view above the renderer (same rule as Desktop's surface frame). */
+export function isNativeEmbedTab(tab: Pick<Tab, "kind">): boolean {
+  return tab.kind === "home" || tab.kind === "app" || tab.kind === "browser" || tab.kind === "vscode";
 }

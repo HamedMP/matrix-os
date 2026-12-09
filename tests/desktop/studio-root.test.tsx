@@ -9,15 +9,25 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
-vi.mock("@desktop/renderer/src/features/mission-control/TabContent", () => ({
-  TabPane: ({ tab, active }: { tab: { title: string }; active: boolean }) => <div data-testid="pane">{`${tab.title}:${active ? "active" : "bg"}`}</div>,
-  TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
-}));
+vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
+  const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
+  const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
+  const { useContext } = await import("react");
+  function TabPane({ tab, active }: { tab: { title: string }; active: boolean }) {
+    // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
+    const hosted = useSurfaceChromeHost() !== null;
+    const inStudio = useContext(InStudioPaneContext);
+    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
+  }
+  return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
+});
 
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
 import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell";
+import { useAppearance } from "@desktop/renderer/src/stores/appearance";
+import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
 
@@ -37,6 +47,78 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
+  });
+
+  // Fault (D38): the Chat tab rendered WorkTab with no chrome host, so it showed the legacy Chat
+  // navigation as a second sidebar and no Studio subheader.
+  it("hosts a Chat tab in the Studio subheader; other tabs get no chrome host", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const [terminal, chat] = screen.getAllByTestId("pane");
+    expect(terminal).not.toHaveAttribute("data-hosted");
+    expect(chat).toHaveAttribute("data-hosted");
+    expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
+  });
+
+  // D42: Studio-hosted panes know they are in Studio, so its terminal follows the app Light/Dark mode.
+  it("marks every Studio tab pane as hosted in Studio", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.getByTestId("pane")).toHaveAttribute("data-in-studio", "true");
+  });
+
+  // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
+  // while the stale Computers pane kept the sidebar.
+  it("the Team rail puts Team's registered pane in the sidebar; Studio brings Computers back", async () => {
+    const { registerRailItem, registerSidebarPane, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { Users } = await import("lucide-react");
+    registerStudioBuiltins();
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Team" }));
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      fireEvent.click(screen.getByRole("button", { name: /^Studio/ }));
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    } finally {
+      cleanup();
+      undoPane();
+      undoRail();
+    }
+  });
+
+  // Visual QA P1 (bugs/ux-shortcuts-focus-215a05d947.md item 1): Ctrl+N did nothing in an empty Studio;
+  // Figma 3b.13 advertises ⌘N for a new chat.
+  it("⌘N opens a new chat draft, even with nothing open", () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { expect(runStudioShortcut("tabs.new-context")).toBe(true); });
+    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    expect(active?.kind === "work" || active?.kind === "chat").toBe(true);
+    expect(active?.chatView ?? "draft").toBe("draft");
+  });
+
+  // Visual QA P1 (item 2): after ⌘W (or ⌘T, ⌘1) focus fell to <body>, so typing went nowhere. Studio moves
+  // focus into the active pane when nothing else holds it.
+  it("moves focus into the newly active pane after ⌘W, without stealing focus held elsewhere", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    (document.activeElement as HTMLElement | null)?.blur();
+    act(() => { runStudioShortcut("tabs.close"); });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "a input" }));
+
+    useTabs.getState().openTab({ kind: "terminal", title: "c", sessionName: "c" });
+    const outside = document.createElement("input");
+    document.body.appendChild(outside);
+    outside.focus();
+    act(() => { runStudioShortcut("app.switch-1"); });
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
   });
 
   it("renders the shared workspace tabs and keeps background tabs mounted", () => {
@@ -64,6 +146,17 @@ describe("Electron Studio root", () => {
     expect(runStudioShortcut("tabs.close")).toBe(false);
   });
 
+  // Fault (bugs/electron-studio-hosted-apps.md 3/6): a segmented Desktop | Canvas | Studio control in the
+  // titlebar clipped "Studio" against the tab strip. Figma 21.6: the Matrix mark opens the View picker.
+  it("switches view from the picker under the Matrix mark, with no segmented control in the titlebar", async () => {
+    const onViewChange = vi.fn();
+    render(<DesktopStudioRoot onViewChange={onViewChange} />);
+    expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Matrix.*switch view/i }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Desktop, / }));
+    expect(onViewChange).toHaveBeenCalledWith("desktop");
+  });
+
   it("⌃⌘2 asks for Canvas and ⌘B collapses the sidebar", () => {
     const onViewChange = vi.fn();
     render(<DesktopStudioRoot onViewChange={onViewChange} />);
@@ -85,12 +178,257 @@ describe("Electron Studio root", () => {
     expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
   });
 
+  it("⌘T opens a terminal and the launcher shortcut opens Apps, as Studio tabs", () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { expect(runStudioShortcut("tabs.new")).toBe(true); });
+    act(() => { expect(runStudioShortcut("app.launcher")).toBe(true); });
+    expect(useTabs.getState().tabs.map((t) => t.kind)).toEqual(["terminals", "apps"]);
+  });
+
+  // Fault: ⌘T reaching Desktop's handler (another Chat, or nothing) instead of Studio. Goes through the real
+  // main-process shortcut dispatch, not runStudioShortcut directly.
+  it("⌘T from the native shortcut path opens a terminal tab while Studio is mounted", async () => {
+    const { runShortcutAction } = await import("@desktop/renderer/src/features/mission-control/shortcuts");
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { runShortcutAction("tabs.new"); });
+    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    expect(active?.kind).toBe("terminals");
+    expect(useTabs.getState().tabs.filter((t) => t.kind === "work" || t.kind === "chat")).toHaveLength(1);
+  });
+
+  // Hamed P0 item 10: ⌘W, ⌃Tab and ⌘1–9 did nothing in Electron Studio (the dev merge dropped the Studio
+  // hook). Main forwards keys typed in a focused native view through this same runShortcutAction entry.
+  it("⌘W, ⌃Tab and ⌘1–9 from the native shortcut path act on Studio tabs", async () => {
+    const { runShortcutAction } = await import("@desktop/renderer/src/features/mission-control/shortcuts");
+    useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
+    useTabs.getState().openTab({ kind: "terminal", title: "c", sessionName: "c" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const activeTitle = () => useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title;
+    act(() => { runShortcutAction("app.switch-1"); });
+    expect(activeTitle()).toBe("a");
+    act(() => { runShortcutAction("app.next"); });
+    expect(activeTitle()).toBe("b");
+    act(() => { runShortcutAction("app.switch-9"); });
+    expect(activeTitle()).toBe("c");
+    act(() => { runShortcutAction("tabs.close"); });
+    expect(useTabs.getState().tabs.map((t) => t.title)).toEqual(["a", "b"]);
+  });
+
+  // Faults (Codex P2/P3): New chat opened the Chat index instead of a draft; "Customize in Settings" landed on
+  // whatever Settings section was last open.
+  it("New chat opens a draft; Customize in Settings asks for Shortcuts", async () => {
+    const { useUi } = await import("@desktop/renderer/src/stores/ui");
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    const chat = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    expect(chat?.chatView).toBe("draft");
+    fireEvent.keyDown(window, { key: "?" });
+    fireEvent.click(screen.getByRole("button", { name: "Customize in Settings" }));
+    expect(useUi.getState().requestedSettingsSection).toBe("shortcuts");
+    expect(useTabs.getState().tabs.some((t) => t.kind === "settings")).toBe(true);
+  });
+
+  // Fault: with the palette open over Studio, an app's native view stayed attached above it and took clicks.
+  it("an open overlay deactivates the active native app pane, and closing it reactivates the pane", () => {
+    useTabs.getState().openTab({ kind: "app", title: "Notes", appPath: "apps/notes/index.html" } as never);
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} overlayOpen />);
+    expect(screen.getByTestId("pane")).toHaveTextContent("Notes:bg");
+    view.rerender(<DesktopStudioRoot onViewChange={vi.fn()} overlayOpen={false} />);
+    expect(screen.getByTestId("pane")).toHaveTextContent("Notes:active");
+  });
+
+  // Fault: the view host, launcher and gallery each opened their own PostHog subscriptions (cap 8, oldest
+  // evicted), so a kill switch could be missed. They read the one shared gate.
+  it("the view host follows the shared Studio gate", async () => {
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    useStudioShell.setState({ active: true, hydrated: true });
+    useDesktopStudioGate.setState({ shell: true });
+    render(<DesktopViewHost overlayOpen={false} />);
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    act(() => { useDesktopStudioGate.setState({ shell: false }); });
+    expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
+  });
+
+  // Hamed P0 (215a05d947): the Desktop view menu (in NavigationHeader, a sibling of the view host) lost its
+  // Studio row. The host publishes its Studio entry renderer-wide while the gate is on.
+  it("the view host publishes the Studio entry outside its tree, only while Studio is available", async () => {
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    const { usePublishedStudioViewMenu } = await import("@matrix-os/ui/studio");
+    function Probe() {
+      return <span data-testid="published">{usePublishedStudioViewMenu() ? "studio" : "none"}</span>;
+    }
+    useStudioShell.setState({ active: true, hydrated: true });
+    useDesktopStudioGate.setState({ shell: true });
+    render(<><Probe /><DesktopViewHost overlayOpen={false} /></>);
+    expect(screen.getByTestId("published")).toHaveTextContent("studio");
+    act(() => { useDesktopStudioGate.setState({ shell: false }); });
+    expect(screen.getByTestId("published")).toHaveTextContent("none");
+  });
+
+  // Fault (D42, bugs/visual-terminal-pane-theme-and-chrome.md item 4): New terminal opened the multi-session
+  // Terminals tab, whose own session list duplicated Studio's sidebar, instead of one terminal pane.
+  it("New terminal creates a session and opens it as one terminal pane; ⌘T does the same", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const realCreate = useShellSessions.getState().create;
+    let n = 0;
+    const create = vi.fn(async () => ({ name: `tws_0123:t${++n}`, subtitle: `shell ${n}`, workspaceId: "tws_0123", tabId: `t${n}`, revision: 1, workspaceRevision: 1, cwd: "~" }));
+    useShellSessions.setState({ create: create as never });
+    useConnection.setState({ api: {} as never });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+      await act(async () => { runStudioShortcut("tabs.new"); });
+      expect(create).toHaveBeenCalledTimes(2);
+      // Integration lead (gen 81): the tab title showed the workspace id "tws_…", not the session name.
+      expect(useTabs.getState().tabs.map((t) => [t.kind, t.sessionName, t.title])).toEqual([["terminal", "tws_0123:t1", "shell 1"], ["terminal", "tws_0123:t2", "shell 2"]]);
+      expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.sessionName).toBe("tws_0123:t2");
+    } finally {
+      useShellSessions.setState({ create: realCreate });
+      useConnection.setState({ api: null });
+    }
+  });
+
+  it("New terminal falls back to the Terminals tab, with its error states, when no session can be created", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const realCreate = useShellSessions.getState().create;
+    useShellSessions.setState({ create: vi.fn(async () => null) as never });
+    useConnection.setState({ api: {} as never });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+      expect(useTabs.getState().tabs.map((t) => t.kind)).toEqual(["terminals"]);
+    } finally {
+      useShellSessions.setState({ create: realCreate });
+      useConnection.setState({ api: null });
+    }
+  });
+
+  // Fault: the sidebar never marked the row for what is on screen (selectedKey was always null).
+  it("the sidebar marks the active terminal's row as selected", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+    useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.getByRole("treeitem", { name: /api/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("a closed Chat tab that is reopened shows in the strip again", () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const chat = useTabs.getState().tabs.find((t) => t.kind === "work")!;
+    act(() => { useTabs.getState().focusTab(chat.id); runStudioShortcut("tabs.close"); });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([expect.stringContaining("Notes")]);
+    act(() => { useTabs.getState().focusTab(chat.id); });
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+  });
+
+  // Fault: a tab hidden by ⌘W in Studio and reopened while in Desktop stays active but invisible in Studio.
+  it("a hidden tab reopened while Studio was away shows when Studio comes back", () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    const first = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const chat = useTabs.getState().tabs.find((t) => t.kind === "work")!;
+    act(() => { useTabs.getState().focusTab(chat.id); runStudioShortcut("tabs.close"); });
+    first.unmount();
+    act(() => { useTabs.getState().focusTab(chat.id); });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Chat");
+  });
+
+  it("closing the last (non-closable) tab shows Nothing open and it stays closed", () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { runStudioShortcut("tabs.close"); });
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+  });
+
+  it("Ctrl+Tab cycles the visible Studio tabs, including newly opened ones", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { runStudioShortcut("app.next"); });
+    expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("a");
+  });
+
+  it("dragging onto a later visible tab moves past hidden ones", async () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    useTabs.getState().openTab({ kind: "terminal", title: "A", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "B", sessionName: "b" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const chat = useTabs.getState().tabs.find((t) => t.kind === "work")!;
+    act(() => { useTabs.getState().focusTab(chat.id); runStudioShortcut("tabs.close"); });
+    const tabs = screen.getAllByRole("tab");
+    const [a, b] = [tabs[0]!.parentElement!, tabs[1]!.parentElement!];
+    fireEvent.dragStart(a, { dataTransfer: { effectAllowed: "" } });
+    fireEvent.drop(b);
+    expect(useTabs.getState().tabs.filter((t) => t.kind === "terminal").map((t) => t.title)).toEqual(["B", "A"]);
+  });
+
+  // Fault: the sidebar read shell sessions without the live agent facts, so an agent that needs help looked idle.
+  it("the sidebar shows live agent status from terminal agent events", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
+    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+    useTerminalAgentEvents.setState({ tabs: { "main:t1": { state: "live", agentStatus: "blocked" } } as never });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const row = screen.getByRole("treeitem", { name: /api/ });
+    expect(row).toHaveAccessibleName("api, Needs you");
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });
     expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
     fireEvent.keyDown(document.body, { key: "?" });
     expect(screen.getByText("Toggle sidebar")).toBeInTheDocument();
+  });
+});
+
+// Fault: Electron Studio passed "system", so with the OS dark and Settings → Appearance on Light the
+// shell was dark while hosted apps were light, and changing Appearance never reached Studio (item 7).
+describe("Studio theme follows Settings → Appearance", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-theme-id");
+    document.documentElement.removeAttribute("style");
+    Reflect.deleteProperty(window, "matchMedia");
+  });
+
+  it("uses the applied mode on entry, follows a live change and clears on exit, independent of the OS", async () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    });
+    vi.mocked(invoke).mockImplementation(async (channel: string) => (
+      channel === "state:get" ? { value: { theme: "light", themeId: DEFAULT_THEME_ID } } : { value: null }
+    ) as never);
+    await act(async () => { await useAppearance.getState().load(); });
+    const root = document.documentElement;
+    expect(useAppearance.getState().resolvedMode).toBe("light");
+
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+    expect(root.hasAttribute("data-studio-active")).toBe(true);
+
+    await act(async () => { await useAppearance.getState().setMode("dark"); });
+    expect(root.getAttribute("data-studio-theme")).toBe("dark");
+
+    await act(async () => { await useAppearance.getState().setMode("light"); });
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+
+    view.unmount();
+    expect(root.hasAttribute("data-studio-theme")).toBe(false);
+    expect(root.hasAttribute("data-studio-v2")).toBe(false);
+    expect(root.hasAttribute("data-studio-active")).toBe(false);
+    vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
   });
 });
 

@@ -15,6 +15,7 @@ import {
   readJwtKeyConfig,
   validateSyncJwt,
 } from "./auth-jwt.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, isApiAccessTokenCandidate, readApiJwtKeyConfig, verifyApiAccessJwt } from "./public-api/token-auth.js";
 import {
   AUTH_CONTEXT_READY_CONTEXT_KEY,
   InvalidRequestPrincipalError,
@@ -77,7 +78,8 @@ function tooManyRequests(c: Context) {
   return c.json({ error: "Too many requests" }, 429);
 }
 
-const PUBLIC_PATHS = ["/health", "/api/integrations/available"];
+// /api/mobile/actions authenticates in its handler by single-use action token plus device proof (spec 2794 §6).
+const PUBLIC_PATHS = ["/health", "/api/integrations/available", "/api/mobile/actions"];
 const PUBLIC_PREFIXES = [
   "/icons/",
   "/files/system/icons/",
@@ -104,6 +106,8 @@ const ROUTE_SCOPED_BEARER_PATHS = [
   "/api/internal/upgrade",
   "/api/internal/platform-speech/config",
   "/api/internal/platform-funded-ai/config",
+  // Spec 2773 K4: the platform pushes revoked token ids; the route checks the machine token.
+  "/api/internal/api-tokens/revoked",
 ];
 const ROUTE_SCOPED_SIGNATURE_PATHS = [
   "/api/internal/terminal-acceptance/run",
@@ -119,12 +123,14 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/chats/events",
   "/ws/notifications",
   "/ws",
-  "/ws/voice",
+  "/ws/voice/session",
   "/ws/terminal/tab",
+  "/ws/browser/route",
   "/ws/terminal/herdr",
   "/ws/terminal/events",
+  "/ws/app-os",
+  "/ws/agents/stream",
   "/ws/onboarding",
-  "/ws/vocal",
 ];
 const WS_QUERY_TOKEN_PATH_PATTERNS = [
   /^\/api\/canvases\/[^/]+\/ws$/,
@@ -248,6 +254,7 @@ export function authMiddleware(
     resolveMatrixMcpRunContext?: (token: string, method: string, path: string) => MatrixMcpRunContext | null;
     /** The local terminal-agent token for calls from inside this machine's terminals. */
     localTerminalAgentToken?: () => string | undefined;
+    readApiPublicKey?: () => Promise<string | null | undefined>;
   },
 ): MiddlewareHandler {
   const webhookProviders = options?.webhookProviders ?? new Set<string>();
@@ -266,7 +273,6 @@ export function authMiddleware(
     };
     // Read JWT config + handle per-call so env-var changes during tests
     // are picked up without recreating the middleware.
-    const jwtKey = await readJwtKeyConfig();
     const expectedHandle = process.env.MATRIX_HANDLE;
     const expectedRuntimeSlot = process.env.MATRIX_RUNTIME_SLOT;
 
@@ -289,6 +295,12 @@ export function authMiddleware(
     if (siteSignaturePath && c.req.header("x-matrix-site-signature") && c.req.header("x-matrix-site-timestamp")) {
       const limiter = siteSignaturePath[1] === "data" ? siteDataSignatureRateLimiter : webhookRateLimiter;
       if (!limiter.check(getTrustedProxyClientIp(c))) return tooManyRequests(c);
+      return nextWithReady(c, next);
+    }
+
+    // Public Discover interview links reach the host only through the platform relay; the route verifies its HMAC, freshness and single-use id.
+    if (c.req.method === "POST" && normalizedPath === "/api/internal/discovery/respondent" && c.req.header("x-matrix-discovery-signature") && c.req.header("x-matrix-discovery-timestamp")) {
+      if (!siteDataSignatureRateLimiter.check(getTrustedProxyClientIp(c))) return tooManyRequests(c);
       return nextWithReady(c, next);
     }
 
@@ -384,14 +396,6 @@ export function authMiddleware(
       return nextWithReady(c, next);
     }
 
-    if (!token) {
-      if (process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1") {
-        return nextWithReady(c, next);
-      }
-      console.error("[auth] MATRIX_AUTH_TOKEN is not configured; rejecting protected request");
-      return unauthorized(c);
-    }
-
     const authHeader = c.req.header("Authorization");
     const isWsUpgrade =
       WS_QUERY_TOKEN_PATHS.some((p) => normalizedPath === p) ||
@@ -410,11 +414,29 @@ export function authMiddleware(
       }
     }
 
-    const presentedToken = authHeader?.startsWith("Bearer ")
-      ? authHeader.slice(7)
-      : isWsUpgrade && queryToken
-        ? queryToken
-        : null;
+    const appOsUpgrade = normalizedPath === "/ws/app-os" && c.req.method === "GET"
+      && c.req.header("upgrade")?.toLowerCase() === "websocket";
+    // An explicit App OS query credential takes precedence over an ingress bearer.
+    const presentedToken = appOsUpgrade && queryToken ? queryToken
+      : authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : queryToken;
+
+    // Spec 2773 K3: the public API and App OS socket enforce token scope and computer.
+    if ((normalizedPath.startsWith("/api/v1/") || appOsUpgrade) && presentedToken
+      && looksLikeJwt(presentedToken) && isApiAccessTokenCandidate(presentedToken)) {
+      const apiKey = readApiJwtKeyConfig(process.env, await options?.readApiPublicKey?.());
+      const claims = apiKey && await verifyApiAccessJwt(presentedToken, apiKey);
+      if (!claims) return unauthorized(c);
+      c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
+      return nextWithReady(c, next);
+    }
+
+    if (!token) {
+      if (process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1") {
+        return nextWithReady(c, next);
+      }
+      console.error("[auth] MATRIX_AUTH_TOKEN is not configured; rejecting protected request");
+      return unauthorized(c);
+    }
 
     // Calls from inside this machine's terminals (spec 2692): owner-level, but only on
     // the terminal-agent routes and only from a direct loopback caller.
@@ -461,7 +483,8 @@ export function authMiddleware(
     // JWT validation as terminal. Falling back to the legacy shared-secret
     // path would let an attacker reuse a JWT-shaped token string as the
     // legacy bearer and bypass the JWT verifier entirely.
-    if (presentedToken && jwtKey && looksLikeJwt(presentedToken)) {
+    const jwtKey = presentedToken && looksLikeJwt(presentedToken) ? await readJwtKeyConfig() : null;
+    if (presentedToken && jwtKey) {
       try {
         const claims = await validateSyncJwt(presentedToken, {
           ...jwtKey,

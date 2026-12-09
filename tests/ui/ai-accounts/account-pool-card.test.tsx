@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AccountPool, AccountPoolUpdate } from "@matrix-os/contracts/ai-accounts";
+import { AccountPoolCard, POOL_UNDO_MS } from "../../../packages/ui/src/ai-accounts/AccountPoolCard.js";
+import { createAccountPoolClient, PoolConflictError, type AccountPoolClient } from "../../../packages/ui/src/ai-accounts/pool-client.js";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+// Spec 2792 LC-18, Figma 34.11 (3148:94294) / 5.5 (3063:19360). User outcomes:
+// reorder applies at once and is saved with the revision; a conflict keeps the
+// owner's order with Keep mine / Use theirs; removing has a 5 s Undo; a
+// personal subscription is shown as manual only. Faults caught: a silent
+// revert on conflict, a delete before the Undo window closes, a stale base.
+const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+function pool(revision: number, refs: string[]): AccountPool {
+  return {
+    harness: "claude", onLimit: "ask", autoContinue: false, revision,
+    members: refs.map((ref, index) => ({
+      id: id(index + 1), harness: "claude", accountRef: ref, label: ref, provider: "anthropic",
+      kind: ref.startsWith("personal") ? "personal_subscription" : "api_key", position: index, enabled: true,
+      autoSwitchTarget: !ref.startsWith("personal"),
+    })),
+  };
+}
+function client(overrides: Partial<AccountPoolClient> = {}): AccountPoolClient & { updates: AccountPoolUpdate[] } {
+  const updates: AccountPoolUpdate[] = [];
+  return {
+    updates,
+    get: vi.fn(async () => pool(3, ["key-a", "personal-max"])),
+    update: vi.fn(async (update: AccountPoolUpdate) => { updates.push(update); return pool(update.baseRevision + 1, update.members.map((m) => m.accountRef)); }),
+    remove: vi.fn(async () => undefined),
+    candidates: vi.fn(async () => [{ accountRef: "matrix-ai-credit", label: "Matrix AI credit", provider: "matrix", kind: "matrix_credit" as const }]),
+    ...overrides,
+  };
+}
+
+describe("AccountPoolCard", () => {
+  it("lists members in order and marks a personal subscription manual only", async () => {
+    render(<AccountPoolCard client={client()} />);
+    expect(await screen.findByText("Personal · manual only")).toBeTruthy();
+    expect(screen.getAllByRole("listitem").map((row) => row.textContent?.slice(0, 6))).toEqual(["1key-a", "2perso"]);
+  });
+
+  it("reorders at once and saves with the current revision", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Move personal-max up" }));
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    await act(async () => undefined);
+    expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "personal-max" }, { accountRef: "key-a" }] });
+  });
+
+  it("keeps the owner's order on a conflict and offers Keep mine / Use theirs", async () => {
+    const api = client({ update: vi.fn().mockRejectedValueOnce(new PoolConflictError()).mockImplementation(async (update: AccountPoolUpdate) => pool(update.baseRevision + 1, update.members.map((m) => m.accountRef))) });
+    render(<AccountPoolCard client={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Move personal-max up" }));
+    expect(await screen.findByText(/Changed on another device/)).toBeTruthy();
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    await vi.waitFor(() => expect(screen.queryByText(/Changed on another device/)).toBeNull());
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+  });
+
+  it("waits 5 s before removing, and Undo cancels it", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    await screen.findByText("key-a");
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
+    expect(screen.queryByText("key-a")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(screen.getByText("key-a")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
+    await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
+    expect(api.remove).toHaveBeenCalledWith(id(1));
+  });
+
+  it("adds Matrix AI credit from the candidates", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const select = await screen.findByRole("combobox", { name: "Add an account" });
+    fireEvent.change(select, { target: { value: "matrix-ai-credit" } });
+    await act(async () => undefined);
+    expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
+  });
+});
+
+it("logs malformed conflict JSON and preserves the generic save error", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response("<html>private upstream detail</html>", { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ error: "revision_conflict" }, { status: 409 }));
+  const api = createAccountPoolClient(fetcher);
+  const update: AccountPoolUpdate = { harness: "claude", onLimit: "ask", autoContinue: false, baseRevision: 3, members: [] };
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    await expect(api.update(update)).rejects.toThrow(/^pool_request_failed_409$/);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("[ai-accounts]"), "SyntaxError");
+    await expect(api.update(update)).rejects.toBeInstanceOf(PoolConflictError);
+  } finally {
+    warn.mockRestore();
+  }
+});

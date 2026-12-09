@@ -117,6 +117,7 @@ export default function TerminalsTab({
   const terminalsTabId = useTabs((s) => s.tabs.find((tab) => tab.kind === "terminals")?.id);
   const renameTab = useTabs((s) => s.renameTab);
   const loadTerminalAppearance = useTerminalAppearance((s) => s.load);
+  // The account terminal look (spec 2772 B1/B2); a no-op while studio_v2_terminals is off.
   const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   const [selectedName, setSelectedName] = useState<string | null>(() => mostRecentShell(shells)?.name ?? null);
   const [liveSessionName, setLiveSessionName] = useState<string | null>(null);

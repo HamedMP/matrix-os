@@ -150,3 +150,135 @@ describe("<ComparePanel>", () => {
     warn.mockRestore();
   });
 });
+
+describe("Compare with siblings (spec 2788 OFF-2)", () => {
+  // Fault: the stem rule offers unrelated files, or misses a renamed version.
+  it("matches files that share the document's stem", async () => {
+    const { documentStem, siblingCandidates } = await import("../../../../home/apps/docs/src/ui/compare/version-sources");
+    expect(["contract-v2.docx", "Contract (3).docx", "contract_final.docx", "contract copy.docx"].map(documentStem)).toEqual(["contract", "contract", "contract", "contract"]);
+    // Fault (Codex P2): a name that merely ends in a version word ("Renew", "Bold") is not a version of a shorter one.
+    expect(["Renew.docx", "Re.docx", "Unsigned.docx", "Scaffold.docx"].map(documentStem)).toEqual(["renew", "re", "unsigned", "scaffold"]);
+    const entry = (name: string, modifiedAt: string) => ({ name, path: `Documents/${name}`, kind: "file" as const, size: 1, modifiedAt });
+    const found = siblingCandidates("Documents/contract.docx", [
+      entry("contract.docx", "2026-12-01T00:00:00Z"), entry("contract-v2.docx", "2026-12-03T00:00:00Z"),
+      entry("contract-v1.docx", "2026-12-02T00:00:00Z"), entry("pricing.docx", "2026-12-04T00:00:00Z"), entry("contract-v2.xlsx", "2026-12-05T00:00:00Z"),
+    ]);
+    expect(found.map((item) => item.name)).toEqual(["contract-v2.docx", "contract-v1.docx"]);
+  });
+
+  // Fault: a sibling comparison writes to a source file or saves the result without a click.
+  it("compares with a listed sibling into a new unsaved document and leaves both files unchanged", async () => {
+    const { session, files } = await contractSession({ "Documents/contract-v2.docx": fixture("contract-v2.docx") });
+    const before = { a: files.bytes("Documents/contract.docx"), b: files.bytes("Documents/contract-v2.docx") };
+    const list = async (dir: string) => ({
+      truncated: false,
+      entries: [{ name: "contract.docx", path: `${dir}/contract.docx` }, { name: "contract-v2.docx", path: `${dir}/contract-v2.docx` }]
+        .map((entry) => ({ ...entry, kind: "file" as const, size: 1, modifiedAt: "2026-12-01T00:00:00Z" })),
+    });
+    const view = render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
+    // Fault: turning the flag off leaves the loaded suggestions usable.
+    view.rerender(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions={false} onClose={() => undefined} />);
+    expect(screen.queryByRole("button", { name: /contract-v2\.docx/ })).toBeNull();
+    view.rerender(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
+    fireEvent.click(screen.getByRole("button", { name: /contract-v2\.docx/ }));
+    await until(() => screen.queryByRole("article") !== null);
+    expect(session.getState()).toMatchObject({ path: null, dirty: true });
+    expect(session.document?.listRevisions().some((revision) => revision.author === "Matrix Compare")).toBe(true);
+    expect(files.writes).toHaveLength(0);
+    expect(files.bytes("Documents/contract.docx")).toEqual(before.a);
+    expect(files.bytes("Documents/contract-v2.docx")).toEqual(before.b);
+  });
+
+  // Fault: the flag off still offers suggestions (shipped behaviour must not change).
+  it("offers no suggestions when the office flag is off", async () => {
+    const { session, files } = await contractSession({ "Documents/contract-v2.docx": fixture("contract-v2.docx") });
+    const list = vi.fn(async () => ({ truncated: false, entries: [] }));
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions={false} onClose={() => undefined} />);
+    await settle();
+    expect(list).not.toHaveBeenCalled();
+    expect(screen.queryByText("Compare with")).toBeNull();
+  });
+});
+
+describe("Compare with earlier versions (OFF-2, WS-9 files.versions)", () => {
+  const commit = (n: number) => String(n).repeat(40).slice(0, 40).replace(/[^0-9a-f]/g, "a");
+
+  // Fault: versions from the host are not offered first, or reading one writes a file.
+  it("lists earlier versions (not the saved one) and compares with one without touching files", async () => {
+    const { session, files } = await contractSession();
+    const before = files.bytes("Documents/contract.docx");
+    const reads: string[] = [];
+    const versions = {
+      list: async (path: string) => ({ status: "ok" as const, path, versions: [
+        { commit: commit(1), message: "Latest save", date: "2026-12-07T10:00:00Z", author: "Owner" },
+        { commit: commit(2), message: "Before legal review", date: "2026-12-06T10:00:00Z", author: "Owner" },
+      ] }),
+      // The newest commit holds exactly the saved file; the older one is the v2 draft.
+      read: async (_path: string, sha: string) => { reads.push(sha); return { bytes: sha === commit(1) ? before! : fixture("contract-v2.docx") }; },
+    };
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /Before legal review/ }) !== null);
+    expect(screen.queryByRole("button", { name: /Latest save/ })).toBeNull();
+    reads.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: /Before legal review/ }));
+    await until(() => screen.queryByRole("article") !== null);
+    expect(reads).toEqual([commit(2)]);
+    expect(session.getState()).toMatchObject({ path: null, dirty: true });
+    expect(files.writes).toHaveLength(0);
+    expect(files.bytes("Documents/contract.docx")).toEqual(before);
+  });
+
+  // Fault (Codex P1): the newest commit was dropped unconditionally, so a file whose only commit
+  // differs from the saved file had nothing to compare with.
+  it("keeps the only version when its content differs from the saved file", async () => {
+    const { session, files } = await contractSession();
+    const versions = {
+      list: async (path: string) => ({ status: "ok" as const, path, versions: [{ commit: commit(3), message: "First draft", date: "2026-12-05T10:00:00Z", author: "Owner" }] }),
+      read: async () => ({ bytes: fixture("contract-v2.docx") }),
+    };
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /First draft/ }) !== null);
+  });
+
+  // Fault (Codex P1): with unsaved edits the newest commit (equal to the file on disk) is the useful
+  // comparison, since Compare uses the edited document, yet it was hidden.
+  it("keeps the newest version while the document has unsaved edits", async () => {
+    const { session, files } = await contractSession();
+    const saved = files.bytes("Documents/contract.docx")!;
+    const versions = {
+      list: async (path: string) => ({ status: "ok" as const, path, versions: [{ commit: commit(4), message: "Last commit", date: "2026-12-07T10:00:00Z", author: "Owner" }] }),
+      read: async () => ({ bytes: saved }),
+    };
+    const paragraph = session.requireDocument().getView().body.blocks.find((block) => block.type === "paragraph")!;
+    session.apply([{ type: "insertText", at: { blockId: paragraph.id, offset: 0 }, text: "Edited " }]);
+    expect(session.getState().dirty).toBe(true);
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /Last commit/ }) !== null);
+  });
+
+  // Fault (Codex P1): another window replaced the file after it was opened; the newest commit matches
+  // the new disk, not the clean editor's older baseline, yet it was hidden.
+  it("keeps the newest version when the file on disk changed after the document opened", async () => {
+    const { session, files } = await contractSession();
+    const replaced = fixture("contract-v2.docx");
+    files.put("Documents/contract.docx", replaced);
+    const versions = {
+      list: async (path: string) => ({ status: "ok" as const, path, versions: [{ commit: commit(5), message: "Saved elsewhere", date: "2026-12-07T11:00:00Z", author: "Owner" }] }),
+      read: async () => ({ bytes: replaced }),
+    };
+    expect(session.getState().dirty).toBe(false);
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /Saved elsewhere/ }) !== null);
+  });
+
+  // Fault: a home without history shows an empty "Earlier versions" list as if there were none to find.
+  it("shows no versions section for no_history", async () => {
+    const { session, files } = await contractSession();
+    const versions = { list: async (path: string) => ({ status: "no_history" as const, path }), read: vi.fn() };
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await settle();
+    expect(screen.queryByText("Earlier versions")).toBeNull();
+  });
+});
