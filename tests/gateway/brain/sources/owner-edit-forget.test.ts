@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { noteEtag } from "../../../../packages/gateway/src/brain/vault-service.js";
 import { createGoogleProvenanceStore } from "../../../../packages/gateway/src/google-data/provenance/index.js";
 import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
 import { createBrainHarness, OWNER, type BrainHarness } from "../brain-test-support.js";
@@ -96,4 +97,53 @@ it("keeps a scheduled Forget receipt pending when its only Google note contains 
     expect((await createGoogleProvenanceStore(h.db).inspect(OWNER, "derived", entityRef))?.state).toBe("purging");
   }, { timeout: 5000 });
   expect((await h.brain.runtime!.vault.read(path)).content).toBe(mixed);
+});
+
+it.each([
+  { outcome: "removes the old search copy", replaced: false },
+  { outcome: "preserves a replacement with a different hash", replaced: true },
+])("$outcome while the owner's edited Google note is pending", async ({ replaced }) => {
+  const account = randomUUID(), consent = randomUUID();
+  const origin = googleContextOriginId(OWNER, account, consent);
+  const source = await h.db.insertInto("brain_sources").values({
+    scope_kind: "personal", scope_id: OWNER, kind: "gmail", status: "complete",
+    connection_id: account, google_origin_id: origin, google_consent_id: consent,
+  }).returning("id").executeTakeFirstOrThrow();
+  const runtime = h.brain.runtime!;
+  const path = "People/Edited.md";
+  const block = `<!-- matrix:derived source=${source.id} -->\nOriginal orchard detail\n<!-- /matrix:derived -->\n`;
+  const ref = await recordLearnedNote(h.db, OWNER, source.id, origin, consent, path, block);
+  const note = await runtime.vault.write({ path, content: block, baseEtag: null });
+  const search = async () => {
+    const response = await h.request("/search?q=orchard");
+    expect(response.status).toBe(200);
+    return (await response.json()).groups;
+  };
+  expect(await search()).toMatchObject([{ results: [{ path }] }]);
+  const item = await h.db.selectFrom("brain_items").select("id").where("scope_id", "=", OWNER)
+    .where("path", "=", path).where("google_origin", "=", true).executeTakeFirstOrThrow();
+  const store = createGoogleProvenanceStore(h.db);
+  const itemRef = `brain-item-${item.id}`;
+  expect((await store.inspect(OWNER, "derived", itemRef))?.state).toBe("active");
+  await runtime.settings!.setPaused(true, (await runtime.settings!.get()).revision);
+  const edited = block.replace("orchard detail", "orchard detail with my correction");
+  await runtime.vault.write({ path, content: edited, baseEtag: note.etag });
+  if (replaced) {
+    // Simulate an index repaired independently of its historical Google receipt.
+    const body = "Independent replacement";
+    await h.db.updateTable("brain_items").set({ body, content_hash: noteEtag(body) })
+      .where("id", "=", item.id).executeTakeFirstOrThrow();
+  }
+  const command = { ownerId: OWNER, googleAccountId: account, originId: origin, consentId: consent, revision: 1, commandId: randomUUID() };
+  for (let delivery = 0; delivery < 2; delivery++) {
+    await expect(runtime.sources!.purgeDelivery(command, AbortSignal.timeout(10_000))).rejects.toMatchObject({ code: "unavailable" });
+    expect((await runtime.vault.read(path)).content).toBe(edited);
+    expect((await store.inspect(OWNER, "derived", ref))?.state).toBe("purging");
+    expect(await search()).toEqual([]);
+    expect((await store.inspect(OWNER, "derived", itemRef))?.state).toBe(replaced ? "purging" : "deleted");
+    if (replaced) {
+      expect(await h.db.selectFrom("brain_items").select("body").where("id", "=", item.id).executeTakeFirst())
+        .toEqual({ body: "Independent replacement" });
+    }
+  }
 });

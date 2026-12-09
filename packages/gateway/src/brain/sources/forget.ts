@@ -265,20 +265,29 @@ export class BrainForgetWorker {
           complete = false;
         }
       }
-      if (verified.length) await db.transaction().execute(async trx => {
+      await db.transaction().execute(async trx => {
         await this.renew(trx, source, signal);
-        // Older watchers could cache the moved text before its source was known.
-        await sql`DELETE FROM brain_items i USING brain_sources v
+        // A cache with its own matching receipt can be erased even when the owner edited the file.
+        // Older, untainted caches still require a verified scrub at their path.
+        const cached = await sql<{ id: string }>`DELETE FROM brain_items i USING brain_sources v
           WHERE v.id = i.source_id AND v.kind = 'vault' AND v.scope_kind = 'personal' AND v.scope_id = ${source.scope_id}
             AND i.scope_id = ${source.scope_id} AND i.kind = 'note' AND i.external_id = i.path
-            AND i.path = ANY(${verified.map(note => note.ref)}::text[])`.execute(trx);
-        const removed = await trx.deleteFrom("brain_source_artifacts").where("source_id", "=", source.id)
-          .where(eb => eb.or(verified.map(note => eb.and([eb("id", "=", note.id), eb("ref", "=", note.ref)]))))
-          .returning("id").execute();
-        if (removed.length !== verified.length) throw new BrainError("conflict");
-        if (originId) {
-          // A failed receipt write must leave the artifact available for the next delivery.
-          await finishBrainCopyPurge(trx, source.scope_id, originId, signal, verified.map(note => "brain-note-" + note.id));
+            AND i.path = ANY(${notes.map(note => note.ref)}::text[])
+            AND (i.path = ANY(${verified.map(note => note.ref)}::text[]) OR (i.google_origin AND EXISTS (
+              SELECT 1 FROM google_copy_registry c
+              WHERE c.owner_id = i.scope_id AND c.kind = 'derived' AND c.entity_ref = 'brain-item-' || i.id
+                AND c.origins @> ${origins}::jsonb AND c.state <> 'deleted'
+                AND c.content_hash = encode(sha256(convert_to(i.content_hash, 'UTF8')), 'hex')
+            ))) RETURNING i.id`.execute(trx);
+        if (verified.length) {
+          const removed = await trx.deleteFrom("brain_source_artifacts").where("source_id", "=", source.id)
+            .where(eb => eb.or(verified.map(note => eb.and([eb("id", "=", note.id), eb("ref", "=", note.ref)]))))
+            .returning("id").execute();
+          if (removed.length !== verified.length) throw new BrainError("conflict");
+        }
+        const erasedRefs = [...cached.rows.map(row => "brain-item-" + row.id), ...verified.map(note => "brain-note-" + note.id)];
+        if (originId && erasedRefs.length) {
+          await finishBrainCopyPurge(trx, source.scope_id, originId, signal, erasedRefs);
         }
       });
       cursor = notes.at(-1)!.id;
