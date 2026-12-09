@@ -40,6 +40,16 @@ describe("PortsStatusSegment", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("http://localhost:4000"));
     // Remote computer: no "open in this computer's browser" for localhost.
     expect(screen.queryByRole("button", { name: /in your browser/ })).toBeNull();
+    expect(screen.getByText("Open in a Browser tab or copy link.")).toBeTruthy();
+  });
+
+  // Fault: the footer promised a Browser tab the popover can't open (Web has Copy link only).
+  it("only names the actions it offers", async () => {
+    registerStudioPortsLoader(loaderOf(TWO));
+    render(<PortsStatusSegment computerId="computer:main" computerName="Main computer" />);
+    fireEvent.click(await screen.findByRole("button", { name: "2 ports on Main computer" }));
+    expect(screen.getByText("Copy a link to open it.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Browser tab/ })).toBeNull();
   });
 
   it("offers opening in your browser only when the host says the computer is this one", async () => {

@@ -63,7 +63,7 @@ export function PortsPopover({ ports, computerName, onOpenInBrowser, onOpenExter
           </li>
         ))}
       </ul>
-      <p className="st-ports-foot">{onOpenExternal ? "Open in browser or copy link." : "Open in a Browser tab or copy link."}</p>
+      <p className="st-ports-foot">{onOpenExternal ? "Open in browser or copy link." : onOpenInBrowser ? "Open in a Browser tab or copy link." : "Copy a link to open it."}</p>
     </div>
   );
 }
