@@ -140,10 +140,11 @@ describe("Board (MC-1)", () => {
 
   it("lists a program's goals and never shows stale GitHub CI as passing", async () => {
     const board = createBoardService({ db, fleet: localFleetSource("primary"), now: () => new Date(NOW.getTime() + 15 * 60_000) });
-    await addGoal("g1");
+    await addGoal("g1", { layers: JSON.stringify([{ ordinal: 1, title: "A", prNumber: 1, branch: null, state: "review", reviewScore: 5, ci: "pass" }]) });
     const { program, goals } = await board.listGoals(OWNER, {});
     expect(program?.name).toBe("Studio v2 launch");
     expect(goals[0]).toMatchObject({ ci: "unknown", prLine: "#1 stack · 5/5 · CI —", stamp: { stale: true } });
+    expect((await board.getGoal(OWNER, "g1")).layers[0]!.ci).toBe("unknown");
     await expect(board.getGoal(OWNER, "missing")).rejects.toMatchObject({ code: "not_found" });
   });
 });
