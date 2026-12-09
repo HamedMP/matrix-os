@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { CheckCheck, MoreHorizontal, Plus } from "lucide-react";
+import { ArrowLeft, CheckCheck, MoreHorizontal, Plus } from "lucide-react";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -23,7 +23,7 @@ import "./agents-page.css";
 type AgentsTab = "running" | "races" | "rabbits" | "activity";
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
-export function AgentsPage({ store, onOpen, device, computerCount, rabbits, windowTitled, onOpenComputers }: {
+export function AgentsPage({ store, onOpen, device, computerCount, rabbits, windowTitled, onOpenComputers, onBack }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
@@ -31,6 +31,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   windowTitled?: boolean;
   onOpenComputers?: () => void;
   rabbits?: { count: number | null; content: ReactNode };
+  /** Full-page presentation (Figma 3c.x / 4.3): the host returns to the app it covered. */
+  onBack?: () => void;
 }) {
   // Spec 2782 agents_inbox_opened: once per mount of the page.
   useEffect(() => { store.opened(); }, [store]);
@@ -83,6 +85,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   return <section aria-label="Agents" className="agents-page ph-no-capture relative flex h-full min-h-0 flex-col" data-testid="agents-page" data-tab={activeTab}
     style={{ background: "var(--studio-surface-base, var(--card))", color: "var(--studio-text-primary, var(--foreground))" }}>
     <header className="agents-page-header">
+      {onBack ? <Button tone="studio" variant="ghost" size="sm" className="agents-page-back" onClick={onBack}><ArrowLeft aria-hidden size={14} />Back to app</Button> : null}
       {windowTitled ? null : <h1>Agents</h1>}
       <p className="agents-page-subtitle">{subtitle}</p>
       {tab === "races" ? <AgentsInfoTip text="One task, several agents. Compare results." /> : null}

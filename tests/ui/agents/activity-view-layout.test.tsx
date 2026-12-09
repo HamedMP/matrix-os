@@ -56,6 +56,11 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   expect(screen.getByRole("region", { name: "Agents" }).style.background).toBe("var(--studio-surface-base, var(--card))");
   // Activity shows agent terminal text: the page stays out of session replay.
   expect(screen.getByRole("region", { name: "Agents" })).toHaveClass("ph-no-capture");
+  // Full-page presentation (Figma 4.3): the host passes onBack and the header shows Back to app.
+  const back = vi.fn();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" onBack={back} />);
+  fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+  expect(back).toHaveBeenCalledOnce();
 
   const at = "2026-12-08T10:00:00.000Z";
   const item = ActivityInboxItemSchema.parse({
