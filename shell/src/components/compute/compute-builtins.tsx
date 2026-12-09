@@ -4,6 +4,7 @@ import { ADD_COMPUTER_BUILTIN_PATH, ADD_COMPUTER_TITLE, AddComputerSurface, COMP
 import { BringYourSetupSurface, SETUP_IMPORT_BUILTIN_PATH, SETUP_IMPORT_FLAG, SETUP_IMPORT_TITLE } from "@matrix-os/ui/setup-import";
 import { registerBuiltinSurface } from "@/components/desktop/ws9-builtins";
 import { SectionWindow } from "@/components/studio-sections/SectionWindow";
+import "./bind-compute-clients";
 
 /** `__add-computer__` in Web Desktop and Web Canvas (Figma 87.1-87.4). */
 export function AddComputerWindow() {
