@@ -116,6 +116,8 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
 
 ### A4 · Shared OrgSwitcher, Settings › Organization and Org analytics, with dead-code removal (Wave 3)
 
+Academy for teams (#4268) consumes the current host organization ID behind `studio_v2_academy_teams`. Personal context has no organization ID. On a switch or loss of access, clear the previous organization's Academy data before rendering. The Academy platform operations authorize current org admins. Team-lead access and assignment by role remain unavailable until the platform defines those roles and targets.
+
 - **Frames:** 23.1 (3123:69671), Personal and Your organization groups; 3g.17 (3050:15940); L8.1 Members list; 33.1 (3138:85252)
 - **Files:**
   - `packages/ui/src/team/OrgSwitcher.tsx`, `OrganizationSettings.tsx`, `org-switcher-model.ts`, `OrgAnalyticsTab.tsx`
