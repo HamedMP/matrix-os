@@ -36,7 +36,6 @@
 .team-subtitle, .team-card-title small { color: var(--studio-text-faint, var(--matrix-muted-fg)); }
 .team-subtitle { font-size: 13px; }
 .team-roster-actions { gap: 8px; margin-inline-start: auto; }
-.team-roster .matrix-btn:focus-visible { outline: 2px solid var(--studio-ring, var(--matrix-ring)) !important; }
 .team-roster-tools { border-bottom: 1px solid var(--matrix-border); padding: 0 28px; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .team-roster-tools .st-page-tabs { border: 0; gap: 20px; }
 .team-ticket-sources { gap: 7px; color: var(--matrix-muted-fg); font-size: 12px; flex-wrap: wrap; }
@@ -47,10 +46,10 @@
 .team-column h2, .team-roster-columns h2 { margin: 0 0 10px; font-size: 13px; line-height: 18px; font-weight: 500; }
 .team-employees { display: grid; align-content: start; gap: 10px; overflow: auto; list-style: none; margin: 0; padding: 0; }
 .team-roster-card { box-sizing: border-box; display: flex; align-items: flex-start; gap: 12px; height: 90px; padding: 12px; background: var(--studio-surface-base, var(--matrix-card)); border: 1px solid var(--matrix-border); border-radius: var(--studio-radius-lg, var(--matrix-radius-md)); }
-.team-avatar { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: white; font-size: 15px; font-weight: 600; }
-.team-avatar[data-color="purple"] { background: #6925d8; }
-.team-avatar[data-color="teal"] { background: #0c748e; }
-.team-avatar[data-color="rust"] { background: #b35307; }
+.team-avatar { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--studio-brand-on-accent, var(--matrix-primary-fg)); font-size: 15px; font-weight: 600; }
+.team-avatar[data-color="purple"] { background: var(--studio-avatar-purple, var(--studio-tint-text-working, var(--matrix-primary))); }
+.team-avatar[data-color="teal"] { background: var(--studio-avatar-teal, var(--studio-tint-text-done, var(--matrix-accent))); }
+.team-avatar[data-color="rust"] { background: var(--studio-avatar-rust, var(--studio-tint-text-needs-you, var(--matrix-warning))); }
 .team-employee-avatar { border-radius: 11px; background: var(--studio-brand-accent, var(--matrix-accent)); color: var(--studio-brand-on-accent, var(--matrix-accent-fg)); }
 .team-card-body { display: grid; flex: 1; gap: 4px; min-width: 0; overflow: hidden; }
 .team-card-title, .team-chip-row { gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }

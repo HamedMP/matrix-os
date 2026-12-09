@@ -14,6 +14,7 @@ const muted: CSSProperties = { color: "var(--matrix-muted-fg)", fontSize: 13 };
 const avatar: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "center", width: 36, height: 36, flexShrink: 0, borderRadius: "999px", background: "var(--matrix-accent, var(--matrix-muted))", color: "var(--matrix-accent-fg, var(--matrix-fg))", fontSize: 13, fontWeight: 600 };
 export interface TeamPageProps {
   view: TeamPageView;
+  studio?: boolean;
   onInvite?: () => void;
   onCopyInviteLink?: () => void;
   onRetry: () => void;
@@ -83,7 +84,7 @@ function TeamStatus({ view, onRetry }: { view: Extract<TeamPageView, { kind: "lo
   );
 }
 
-export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore, onMessage, details, aside }: TeamPageProps) {
+export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore, onMessage, details, aside, studio = false }: TeamPageProps) {
   switch (view.kind) {
     case "unavailable":
       return null;
@@ -93,7 +94,7 @@ export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore
     case "empty":
       return <TeamEmptyState organizationName={view.organizationName} canInvite={view.canInvite} {...(onInvite ? { onInvite } : {})} {...(onCopyInviteLink ? { onCopyInviteLink } : {})} />;
     case "roster":
-      return <TeamRoster view={view} {...(details ? { details } : {})} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} {...(onMessage ? { onMessage } : {})} aside={aside} />;
+      return <TeamRoster view={view} studio={studio} {...(details ? { details } : {})} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} {...(onMessage ? { onMessage } : {})} aside={aside} />;
     default: {
       const exhaustive: never = view;
       return exhaustive;

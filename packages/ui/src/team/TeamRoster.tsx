@@ -34,6 +34,7 @@ export interface TeamRosterDetails {
 type View = Extract<TeamPageView, { kind: "roster" }>;
 interface RosterProps {
   view: View;
+  studio?: boolean;
   details?: TeamRosterDetails;
   onInvite?: () => void;
   onLoadMore?: () => void;
@@ -51,10 +52,8 @@ function avatarColor(actorId: string): string {
   return ["purple", "teal", "rust"][hash % 3]!;
 }
 
-const smallAction: CSSProperties = { height: 24, padding: "0 8px", fontFamily: "inherit", fontSize: 12, fontWeight: 500, gap: 6 };
-const headerAction: CSSProperties = { ...smallAction, height: 28, padding: "0 10px", fontSize: 13 };
-
-function People({ view, details, onMessage, onLoadMore }: RosterProps) {
+function People({ view, details, onMessage, onLoadMore, studio }: RosterProps) {
+  const tone = studio ? { tone: "studio" as const } : {};
   return <section className="team-column" aria-label="People">
     <h2>People</h2>
     <VirtualList role="list" label="People" focusable rowHeight={100} count={view.people.length}
@@ -69,10 +68,10 @@ function People({ view, details, onMessage, onLoadMore }: RosterProps) {
             {profile?.capabilities.length ? <div className="team-chip-row">{profile.capabilities.map(label => <span className="team-capability" key={label}>{label}</span>)}</div> : null}
             {profile?.activity || member.emailAddress ? <p>{profile?.activity || member.emailAddress}</p> : null}
           </div>
-          {onMessage && <Button style={smallAction} size="sm" variant="ghost" onClick={() => onMessage(member)}>Message</Button>}
+          {onMessage && <Button {...tone} size="sm" variant="ghost" onClick={() => onMessage(member)}>Message</Button>}
         </div>;
       }} />
-    {view.hasMore && onLoadMore && <Button style={smallAction} size="sm" variant="ghost" onClick={onLoadMore}>Show more people</Button>}
+    {view.hasMore && onLoadMore && <Button {...tone} size="sm" variant="ghost" onClick={onLoadMore}>Show more people</Button>}
   </section>;
 }
 
@@ -87,7 +86,7 @@ function Employees({ employees, onTeleport }: Pick<TeamRosterDetails, "onTelepor
           <div className="team-chip-row"><MachineChip {...employee.computer} />{employee.services.map(name => <ServiceMark key={name} name={name} />)}</div>
           <p>{employee.activity}</p>
         </div>
-        {onTeleport && <Button style={smallAction} size="sm" variant="outline" onClick={() => onTeleport(employee.id)}><ExternalLink size={12} aria-hidden />Teleport</Button>}
+        {onTeleport && <Button tone="studio" size="sm" variant="outline" onClick={() => onTeleport(employee.id)}><ExternalLink size={12} aria-hidden />Teleport</Button>}
       </li>
     ))}</ul>
   </section>;
@@ -95,6 +94,7 @@ function Employees({ employees, onTeleport }: Pick<TeamRosterDetails, "onTelepor
 
 export function TeamRoster(props: RosterProps) {
   const { view, details, onInvite, aside } = props;
+  const tone = props.studio ? { tone: "studio" as const } : {};
   const [selected, setSelected] = useState("everyone");
   const employees = details?.employees;
   const tickets = details?.tickets;
@@ -106,11 +106,11 @@ export function TeamRoster(props: RosterProps) {
   const subtitle = employees ? `${view.subtitle} · ${employees.length} ${employees.length === 1 ? "rabbit" : "rabbits"}` : view.subtitle;
   return <div className="team-page team-roster" data-testid="team-roster">
     <header className="team-roster-header">
-      {details?.onBack && <Button style={smallAction} size="sm" variant="ghost" onClick={details.onBack}><ArrowLeft size={12} aria-hidden />Back to app</Button>}
+      {details?.onBack && <Button {...tone} size="sm" variant="ghost" onClick={details.onBack}><ArrowLeft size={12} aria-hidden />Back to app</Button>}
       <h1>Team</h1><span className="team-subtitle">{subtitle}</span>
       <div className="team-roster-actions">
-        {view.canInvite && onInvite && <Button style={headerAction} size="md" variant="outline" onClick={onInvite}><Plus size={14} aria-hidden />Invite person</Button>}
-        {details?.onHire && <Button style={headerAction} size="md" onClick={details.onHire}><Sparkles size={14} aria-hidden />Hire rabbit</Button>}
+        {view.canInvite && onInvite && <Button {...tone} size="md" variant="outline" onClick={onInvite}><Plus size={14} aria-hidden />Invite person</Button>}
+        {details?.onHire && <Button {...tone} size="md" onClick={details.onHire}><Sparkles size={14} aria-hidden />Hire rabbit</Button>}
       </div>
     </header>
     {(hasEmployees || tickets) && <div className="team-roster-tools">

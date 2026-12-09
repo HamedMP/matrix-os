@@ -41,7 +41,7 @@ export function TeamRosterGallery() {
     </section>;
   }
   return <section id="team-roster" className="team-gallery-frame" aria-label="Team roster preview">
-    <TeamPage view={view} onRetry={() => setDestination("")} onInvite={() => setDestination("Invite person")}
+    <TeamPage studio view={view} onRetry={() => setDestination("")} onInvite={() => setDestination("Invite person")}
       onMessage={member => setDestination(`Message ${member.displayName}`)}
       details={{ people, employees, onBack: () => setDestination("App"), onHire: () => setDestination("Hire rabbit"),
         onTeleport: id => {
