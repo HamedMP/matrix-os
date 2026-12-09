@@ -1,0 +1,122 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
+import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
+
+/** One Matrix computer that can hold rabbit records (spec "Where rabbits live"). */
+export interface RabbitComputerSource {
+  id: string;
+  label: string;
+  client: RabbitsClient;
+}
+
+export interface RabbitSlice {
+  computerId: string;
+  label: string;
+  state: "loading" | "ready" | "error";
+  rabbits: RabbitSummary[];
+  asOf: string | null;
+  /** Data is from an earlier fetch because the latest one failed. */
+  stale: boolean;
+  /** Client time the fetch behind `rabbits` started (absent before the first successful fetch). */
+  requestedAt?: number;
+  error?: RabbitsClientError["code"];
+}
+
+/** The WS-3 boot rule: at most 6 computers in flight; the client cache keeps 10 slices. */
+export const RABBIT_FANOUT_CONCURRENCY = 6;
+export const RABBIT_MAX_COMPUTERS = 10;
+export const RABBIT_REFRESH_MS = 15_000;
+/** Pages followed per computer per refresh (100 rabbits each). */
+export const RABBIT_MAX_PAGES = 10;
+
+/**
+ * Fetches each computer's gallery with bounded concurrency. One computer
+ * failing marks only its own slice; earlier rabbits stay, marked stale.
+ */
+export async function fetchRabbitSlices(
+  computers: readonly RabbitComputerSource[],
+  previous: ReadonlyMap<string, RabbitSlice>,
+  options: { signal?: AbortSignal; concurrency?: number; onSlice?: (slice: RabbitSlice) => void } = {},
+): Promise<RabbitSlice[]> {
+  const targets = computers.slice(0, RABBIT_MAX_COMPUTERS);
+  const results: RabbitSlice[] = new Array(targets.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < targets.length) {
+      const index = next++;
+      const computer = targets[index]!;
+      const requestedAt = Date.now();
+      let slice: RabbitSlice;
+      try {
+        let page = await computer.client.list({ limit: 100 }, options.signal);
+        const rabbits = [...page.rabbits];
+        // Follow the cursor so every rabbit appears, bounded per refresh.
+        for (let pages = 1; page.nextCursor && pages < RABBIT_MAX_PAGES; pages += 1) {
+          page = await computer.client.list({ limit: 100, cursor: page.nextCursor }, options.signal);
+          rabbits.push(...page.rabbits);
+        }
+        slice = { computerId: computer.id, label: computer.label, state: "ready", rabbits, asOf: page.asOf, stale: false, requestedAt };
+      } catch (error: unknown) {
+        if (options.signal?.aborted) throw error;
+        const code = error instanceof RabbitsClientError ? error.code : "unavailable";
+        const before = previous.get(computer.id);
+        slice = before && before.rabbits.length > 0
+          ? { ...before, state: "ready", stale: true, error: code }
+          : { computerId: computer.id, label: computer.label, state: "error", rabbits: [], asOf: null, stale: false, error: code };
+      }
+      results[index] = slice;
+      options.onSlice?.(slice);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(options.concurrency ?? RABBIT_FANOUT_CONCURRENCY, targets.length) }, worker));
+  return results;
+}
+
+/** Merged gallery: "The rabbit" first, then each computer's order. */
+export function mergeRabbitSlices(slices: readonly RabbitSlice[]): Array<RabbitSummary & { computerId: string }> {
+  const all = slices.flatMap((slice) => slice.rabbits.map((rabbit) => ({ ...rabbit, computerId: slice.computerId })));
+  return [...all.filter((rabbit) => rabbit.isMatrixRabbit).slice(0, 1), ...all.filter((rabbit) => !rabbit.isMatrixRabbit)];
+}
+
+export function useRabbits(computers: readonly RabbitComputerSource[]) {
+  const [slices, setSlices] = useState<RabbitSlice[]>(() => computers.slice(0, RABBIT_MAX_COMPUTERS).map((computer) => ({
+    computerId: computer.id, label: computer.label, state: "loading", rabbits: [], asOf: null, stale: false,
+  })));
+  const latest = useRef(new Map<string, RabbitSlice>());
+  const [generation, setGeneration] = useState(0);
+  const refresh = useCallback(() => setGeneration((value) => value + 1), []);
+  // The generation whose fetch has settled; the next refresh is scheduled only after it.
+  const [settled, setSettled] = useState(-1);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    // Forget computers the host no longer lists, so their rabbits leave and the cache stays capped.
+    const current = new Set(computers.slice(0, RABBIT_MAX_COMPUTERS).map((computer) => computer.id));
+    for (const id of [...latest.current.keys()]) if (!current.has(id)) latest.current.delete(id);
+    setSlices((slices) => slices.every((slice) => current.has(slice.computerId)) ? slices : slices.filter((slice) => current.has(slice.computerId)));
+    fetchRabbitSlices(computers, latest.current, {
+      signal: controller.signal,
+      onSlice: (slice) => {
+        if (controller.signal.aborted) return;
+        latest.current.set(slice.computerId, slice);
+        setSlices((current) => current.some((entry) => entry.computerId === slice.computerId)
+          ? current.map((entry) => entry.computerId === slice.computerId ? slice : entry)
+          : [...current, slice]);
+      },
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) console.warn("[rabbits] gallery refresh failed", error instanceof Error ? error.name : "UnknownError");
+    }).finally(() => {
+      // The next refresh waits for this one, so a slow computer that pages can always finish.
+      if (!controller.signal.aborted) setSettled(generation);
+    });
+    return () => { controller.abort(); };
+  }, [computers, generation]);
+
+  useEffect(() => {
+    if (settled !== generation) return;
+    const timer = setTimeout(refresh, RABBIT_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [settled, generation, refresh]);
+
+  return { slices, rabbits: mergeRabbitSlices(slices), refresh };
+}
