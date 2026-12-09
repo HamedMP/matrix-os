@@ -15,6 +15,13 @@ function deadlines(source: ProviderAccessSource) {
     : [];
 }
 
+/** Every moment the rendered usage changes, window resets included, for the re-render clock. */
+function clockDeadlines(source: ProviderAccessSource) {
+  return source.usage.kind === "subscription_allowance"
+    ? [...deadlines(source), ...(source.usage.windows ?? []).map(window => window.resetsAt)]
+    : [];
+}
+
 export function providerPoolObservations(snapshot: ProviderSettingsSnapshot, now: number): Observations {
   const observations: Record<string, AccountObservation> = Object.create(null);
   for (const source of snapshot.accessSources) {
@@ -30,15 +37,22 @@ export function providerPoolObservations(snapshot: ProviderSettingsSnapshot, now
     const identityExpiry = nativeClaudeAuthenticationExpiry(account);
     if (identityExpiry && now >= Date.parse(identityExpiry)) continue;
 
-    const percent = usage.usedBasisPoints / 100;
-    observations[account.id] = { windows: [{ label: "Allowance", percent, detail: Math.round(percent) + "% used", resetsAt: usage.resetsAt }] };
+    const reading = (label: string, usedBasisPoints: number, resetsAt: string | null) => {
+      const percent = usedBasisPoints / 100;
+      return { label, percent, detail: Math.round(percent) + "% used", resetsAt };
+    };
+    // Collector windows (5h, week, per model) each get a bar; a window that has reset drops out until re-read.
+    observations[account.id] = { windows: usage.windows
+      ? usage.windows.filter(window => window.resetsAt === null || now < Date.parse(window.resetsAt))
+        .map(window => reading(window.label, window.usedBasisPoints, window.resetsAt))
+      : [reading("Allowance", usage.usedBasisPoints, usage.resetsAt)] };
   }
   return observations;
 }
 
 export function ProviderPoolObservations({ snapshot, children }: { snapshot: ProviderSettingsSnapshot; children: ReactNode }) {
   const now = useLocalObservationExpiry([
-    ...snapshot.accessSources.flatMap(deadlines), ...snapshot.accounts.map(nativeClaudeAuthenticationExpiry),
+    ...snapshot.accessSources.flatMap(clockDeadlines), ...snapshot.accounts.map(nativeClaudeAuthenticationExpiry),
   ]);
   return <SnapshotContext.Provider value={now === null ? undefined : { snapshot, now }}>
     <ObservationContext.Provider value={now === null ? undefined : providerPoolObservations(snapshot, now)}>
