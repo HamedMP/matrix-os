@@ -6,7 +6,7 @@ import { openChatIndex } from "../mission-control/navigation-roots";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@matrix-os/ui";
 import { invoke } from "../../lib/operator";
 import { useIntegrations } from "../integrations/integrations-store";
-import { isStoreErrorCode } from "@matrix-os/contracts/store";
+import { isStoreErrorCode, storeOrgApprovalBlock } from "@matrix-os/contracts/store";
 import { StoreRequestError, storeDraftCreateBody, type StorePort } from "@matrix-os/ui/store";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
@@ -16,7 +16,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 function toStoreError(error: unknown): never {
   if (error instanceof AppError) {
-    if (isStoreErrorCode(error.detail)) throw new StoreRequestError(error.detail);
+    // The org refusal's block (which org, listing and release) comes from the body, validated.
+    if (isStoreErrorCode(error.detail)) throw new StoreRequestError(error.detail, storeOrgApprovalBlock(error.detail, error.payload?.block));
     if (error.category === "offline" || error.category === "timeout") throw new StoreRequestError("offline");
     if (error.category === "notFound") throw new StoreRequestError("not_found");
     throw new StoreRequestError(error.category === "misconfigured" ? "unavailable" : "unknown");

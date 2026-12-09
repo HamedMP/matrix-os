@@ -143,8 +143,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       // callers can surface a specific reason instead of only the generic copy.
       let detail: string | undefined;
       let reason: BotCreationFailureReason | undefined;
+      let payload: Readonly<Record<string, unknown>> | undefined;
       try {
         const body = (await response.clone().json()) as { error?: unknown; code?: unknown };
+        // A Store refusal keeps its body for the Store client, which validates what it uses.
+        if (/^\/api\/store\//.test(path) && response.status >= 400 && response.status < 500 && typeof body === "object" && body !== null && !Array.isArray(body)) payload = body as Record<string, unknown>;
         const botPath = /^\/api\/chat-agents(?:[/?]|$)/.test(path);
         const err = body.error ?? (botPath ? body : undefined);
         // Some routes pair a human `error` string with a top-level safe `code` slug.
@@ -153,7 +156,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       } catch (error: unknown) {
         console.warn("[api] Error response metadata unavailable:", error instanceof Error ? error.name : "UnknownError");
       }
-      throw new AppError(classifyHttpStatus(response.status), { detail, reason, httpStatus: response.status });
+      throw new AppError(classifyHttpStatus(response.status), { detail, reason, httpStatus: response.status, ...(payload ? { payload } : {}) });
     }
     return response;
   }

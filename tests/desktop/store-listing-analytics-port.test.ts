@@ -30,3 +30,22 @@ describe("Electron Store transport: new version draft", () => {
     ]);
   });
 });
+
+// UI review (8f11780da9): the org refusal's block reaches the Store client on Electron Desktop too.
+describe("Electron Store transport: org refusal details", () => {
+  it("keeps a valid block from the refusal and drops an invalid one", async () => {
+    const { AppError } = await import("@desktop/shared/app-error");
+    const { StoreRequestError } = await import("@matrix-os/ui/store");
+    const block = { org: { id: "org_acme", name: "Acme" }, listingId: "abc:garden", versionId: "abc:garden@1.1.0" };
+    let payload: unknown = { error: "org_approval_required", block };
+    const post = vi.fn(async () => { throw new AppError("server", { detail: "org_approval_required", httpStatus: 423, payload: payload as Record<string, unknown> }); });
+    const port = createElectronStorePort({ forRuntime: () => ({ post }) } as unknown as ApiClient, "primary", "app.matrix-os.com", () => undefined);
+    const refused = await port.updateApp("garden", false).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(StoreRequestError);
+    expect((refused as InstanceType<typeof StoreRequestError>).block).toEqual(block);
+    payload = { error: "org_approval_required", block: { org: { id: "org_acme" } } };
+    const invalid = await port.updateApp("garden", false).catch((error: unknown) => error);
+    expect((invalid as InstanceType<typeof StoreRequestError>).code).toBe("org_approval_required");
+    expect((invalid as InstanceType<typeof StoreRequestError>).block).toBeUndefined();
+  });
+});
