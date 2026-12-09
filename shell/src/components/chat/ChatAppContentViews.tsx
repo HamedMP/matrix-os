@@ -1,6 +1,6 @@
 import type React from "react";
 import type { ChatAgentDraftRequest } from "@matrix-os/ui";
-import { ChatComposerColumn, ChatNewChatContent, ChatAttachments, ComposerContextRow, chatPermissionModeLabel } from "@matrix-os/ui";
+import { ChatComposerColumn, ChatNewChatContent, ChatAttachments, ComposerContextRow, chatPermissionModeLabel, type ChatNewChatStudio } from "@matrix-os/ui";
 import { ChatInput } from "./ChatInput";
 import { ChatProviderOnboarding } from "../chat-provider-onboarding";
 import type { ChatMessage } from "@/lib/chat";
@@ -21,6 +21,18 @@ const NEW_CHAT_LOGO_STYLE = {
   WebkitMask: "url('/matrix-logo.svg') no-repeat center / contain",
   mask: "url('/matrix-logo.svg') no-repeat center / contain",
 } as const;
+
+/** Studio v2 new-chat options: the project heading, and a context row unless the Studio composer draws its own. */
+function newChatStudio(
+  composerProps: { permissionMode?: string; studio?: unknown },
+  project?: { name: string; onStartWithoutProject?: () => void },
+): ChatNewChatStudio {
+  return {
+    ...(project ? { projectName: project.name, ...(project.onStartWithoutProject ? { onStartWithoutProject: project.onStartWithoutProject } : {}) } : {}),
+    ...(composerProps.studio ? {} : { contextRow: <ComposerContextRow
+      {...(composerProps.permissionMode ? { permissionLabel: chatPermissionModeLabel(composerProps.permissionMode) } : {})} /> }),
+  };
+}
 
 export function EmptyState({
   composerProps,
@@ -110,12 +122,7 @@ export function EmptyState({
       wrapHero={(children) => <ChatProviderOnboarding>{children}</ChatProviderOnboarding>}
       onSelect={(prompt) => composerProps.composer.setText(prompt)}
       composer={input}
-      {...(studio ? { studio: {
-        ...(studioProject ? { projectName: studioProject.name, onStartWithoutProject: studioProject.onStartWithoutProject } : {}),
-        // A Studio composer draws its own context row under the card.
-        ...(composerProps.studio ? {} : { contextRow: <ComposerContextRow
-          {...(composerProps.permissionMode ? { permissionLabel: chatPermissionModeLabel(composerProps.permissionMode) } : {})} /> }),
-      } } : {})}
+      {...(studio ? { studio: newChatStudio(composerProps, studioProject) } : {})}
     />
   );
 }

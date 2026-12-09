@@ -84,27 +84,175 @@ export interface WebChatConversationColumnProps {
   onApprovalPermissionMode?: (mode: string) => void;
 }
 
-/** A Chat's transcript and composer, shared by the Chat window and the Studio Chat tab. */
-export function WebChatConversationColumn({
-  sessionId, messages, grouped, busy, visible, mobile, connected, activeRunId, onAbortCurrent, composerProps, composerKey, draftRequest,
-  onDraftConsumed, providerReady, providerLoading, catalog, attachmentsEnabled, botIdentityUnknown, directBotId, projectSetup, setupView,
-  setupAnswer, botTranscript, routineOrigin, routineApprovals, submit, onOpenChat, openMessageFile, browserPermissions, onSubmitInput,
-  onSubmitApproval, onRetryTurn, recoveryFork, onStartNewChat, onSelectProvider, onOpenPermissionMode, approvalPermissionMode,
-  onApprovalPermissionMode,
-}: WebChatConversationColumnProps) {
-  const { composer } = composerProps;
-  const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
-  const waitingTool = grouped.flatMap((group) => {
+type ScheduledOccurrence = Parameters<ComponentProps<typeof BotTranscriptMessages>["children"]>[2];
+
+interface ApprovalSubmission {
+  submittingApprovalId: string | null;
+  onApprovalSubmitting: (id: string | null) => void;
+}
+
+function WebChatUserMessage({ msg, scheduled, openMessageFile }: {
+  msg: ChatMessage; scheduled: ScheduledOccurrence; openMessageFile: WebChatConversationColumnProps["openMessageFile"];
+}) {
+  const meta = scheduled ? <RoutineMessageMeta occurrence={scheduled}/> : msg.scheduledMessage ? <ScheduledMessageMeta {...msg.scheduledMessage}/> : null;
+  return (
+    <Message from="user">
+      {meta}
+      {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} open={path => openMessageFile(path, true)} loadImage={loadShellChatImage} /> : null}
+      {msg.content.trim() ? <MessageContent className="group-[.is-user]:rounded-2xl leading-relaxed">
+        <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled || msg.scheduledMessage)}/>
+      </MessageContent> : null}
+    </Message>
+  );
+}
+
+function WebChatApprovalMessage({ column, msg, submittingApprovalId, onApprovalSubmitting }: ApprovalSubmission & {
+  column: WebChatConversationColumnProps; msg: ChatMessage;
+}) {
+  const { sessionId, directBotId, browserPermissions, onOpenPermissionMode, approvalPermissionMode, onApprovalPermissionMode, onSubmitApproval } = column;
+  const { composer } = column.composerProps;
+  const approval = canonicalApproval(msg);
+  return (
+    <CanonicalApprovalMessage
+      chatId={sessionId}
+      message={msg}
+      browserPermissions={browserPermissions}
+      onOpenPermissionMode={directBotId ? undefined : onOpenPermissionMode}
+      submitting={approval !== null && submittingApprovalId === `${approval.runId}\0${approval.approvalId}`}
+      permissionMode={approvalPermissionMode}
+      onPermissionMode={onApprovalPermissionMode}
+      onTryAgain={(prompt) => { composer.setText(supervisedToolRetryDraft(composer.text, prompt)); document.querySelector<HTMLTextAreaElement>("[data-slot=chat-composer] textarea")?.focus(); }}
+      onSubmit={onSubmitApproval ? async (runId, approvalId, decision, browserChoice) => {
+        onApprovalSubmitting(`${runId}\0${approvalId}`);
+        return onSubmitApproval(runId, approvalId, decision, browserChoice).then(done => { if (!done) throw new Error("ApprovalUnavailable"); }).finally(() => onApprovalSubmitting(null));
+      } : undefined}
+    />
+  );
+}
+
+/** A system message: input request, bot model failure, run failure, or approval. */
+function WebChatSystemMessage({ column, msg, ...approval }: ApprovalSubmission & { column: WebChatConversationColumnProps; msg: ChatMessage }) {
+  const { sessionId, onSubmitInput, directBotId, catalog, onRetryTurn, onSelectProvider, recoveryFork, onStartNewChat } = column;
+  const canonicalInput = msg.metadata?.canonicalInput as CanonicalChatInputView | undefined;
+  if (canonicalInput) {
+    return <CanonicalChatInputForm key={`${sessionId}:${msg.id}`} request={canonicalInput}
+      onSubmit={async (input) => onSubmitInput ? onSubmitInput(canonicalInput.runId, canonicalInput.requestId, input) : false} />;
+  }
+  if (directBotId && msg.metadata?.canonicalFailureCode === "model_unavailable") return <BotModelFailureNotice/>;
+  const failure = canonicalFailureInput(msg);
+  if (!failure) return <WebChatApprovalMessage column={column} msg={msg} {...approval} />;
+  return <CanonicalChatFailureMessage failure={failure} catalog={catalog} handlers={{
+    retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
+    open_setup_terminal: openProviderSettings,
+    select_provider: onSelectProvider,
+    fork_chat: recoveryFork, start_new_chat: onStartNewChat,
+  }} />;
+}
+
+/** One transcript message: receipt, user text, system message or assistant reply. */
+function WebChatMessageBody({ column, msg, scheduled, setupReply, ...approval }: ApprovalSubmission & {
+  column: WebChatConversationColumnProps;
+  msg: ChatMessage;
+  scheduled: ScheduledOccurrence;
+  setupReply: boolean;
+}) {
+  const { sessionId, onOpenChat, openMessageFile, submit } = column;
+  if (msg.routineReceipt) return <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onOpenChat}/>;
+  if (msg.role === "user" || msg.scheduledMessage) return <WebChatUserMessage msg={msg} scheduled={scheduled} openMessageFile={openMessageFile} />;
+  // An input request renders as a form whatever its role; other system messages are failures or approvals.
+  if (msg.metadata?.canonicalInput || msg.role === "system") return <WebChatSystemMessage column={column} msg={msg} {...approval} />;
+  if (setupReply) return null;
+  return <AssistantBubble content={msg.content} attachments={msg.attachments} openAttachment={path => openMessageFile(path, true)}
+    openFile={openMessageFile} loadImage={loadShellChatImage} onAction={submit} />;
+}
+
+/** The first supervised tool call waiting for the owner, for the bar above the composer. */
+function waitingToolApproval(grouped: WebChatConversationColumnProps["grouped"]) {
+  return grouped.flatMap((group) => {
     if (group.type !== "message") return [];
     const approval = canonicalApproval(group.message);
     if (!approval || approval.browserApproval) return [];
     const view = supervisedToolApproval(approval);
     return view?.kind === "waiting" ? [{ id: approval.approvalId, bar: view.bar }] : [];
   })[0] ?? null;
-  const suggestions = getMessageSuggestions(messages);
+}
+
+/** The newest reply's suggested follow-up, when the newest reply is the assistant's. */
+function latestFollowUp(messages: ChatMessage[]) {
   const latestReply = messages.findLast(message => !message.tool && (message.role === "user" || message.role === "assistant"));
-  const followUp = latestReply?.role === "assistant" && latestReply.suggestedFollowUp
+  return latestReply?.role === "assistant" && latestReply.suggestedFollowUp
     ? { messageId: latestReply.id, text: latestReply.suggestedFollowUp } : undefined;
+}
+
+function composerAreaClass(setupView: boolean, mobile: boolean) {
+  if (setupView) return PROJECT_SETUP_COMPOSER_CLASS;
+  return `mx-auto w-full max-w-[808px] shrink-0 pt-2 ${mobile ? "px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" : "px-6 pb-5"}`;
+}
+
+/** The transcript composer's state: send readiness, follow-up suggestion and the no-harness placeholder. */
+function transcriptComposerState(props: WebChatConversationColumnProps, waiting: boolean) {
+  const { sessionId, messages, busy, visible, connected, providerReady, providerLoading, attachmentsEnabled, botIdentityUnknown, directBotId,
+    projectSetup, setupAnswer, composerProps } = props;
+  const showFollowUp = visible && Boolean(sessionId) && !directBotId && !waiting;
+  const noHarness = !setupAnswer && !providerLoading && !providerReady;
+  return {
+    followUp: showFollowUp ? latestFollowUp(messages) : undefined,
+    driveContextEnabled: !botIdentityUnknown && composerProps.driveContextEnabled === true,
+    connected: connected && (setupAnswer ? projectSetup.canAnswer : providerReady),
+    busy: busy || projectSetup.pending,
+    unavailablePlaceholder: noHarness ? "Write or dictate a draft — connect a harness to send" : undefined,
+    attachmentsEnabled: attachmentsEnabled && !setupAnswer,
+  };
+}
+
+/** Phone suggestion chips and the supervised-tool bar above the composer. */
+function WebChatComposerNotices({ show, messages, waitingTool, submit }: {
+  show: boolean; messages: ChatMessage[]; waitingTool: ReturnType<typeof waitingToolApproval>; submit: Submit;
+}) {
+  const suggestions = show ? getMessageSuggestions(messages) : [];
+  return (
+    <>
+      {suggestions.length > 0 ? <div className="pb-3"><SuggestionChips suggestions={suggestions} onSelect={(text) => submit(text)} /></div> : null}
+      <BrowserPermissionReminder/>
+      {waitingTool ? (
+        <SupervisedToolApprovalBar
+          label={`Waiting for you · ${waitingTool.bar}`}
+          onReview={() => document.getElementById(`tool-approval-${waitingTool.id}`)?.scrollIntoView({ block: "center" })}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Suggestions, the supervised-tool bar and the composer under the transcript. */
+function WebChatComposerArea(props: WebChatConversationColumnProps) {
+  const { sessionId, messages, grouped, busy, mobile, activeRunId, onAbortCurrent, composerProps, composerKey, draftRequest,
+    onDraftConsumed, projectSetup, setupView, setupAnswer, submit } = props;
+  const waitingTool = waitingToolApproval(grouped);
+  return (
+    <div className={composerAreaClass(setupView, mobile)}>
+      <WebChatComposerNotices show={mobile && !setupAnswer && !busy} messages={messages} waitingTool={waitingTool} submit={submit} />
+      <ChatInput
+        {...composerProps}
+        key={composerKey}
+        {...transcriptComposerState(props, Boolean(waitingTool))}
+        activeRunId={activeRunId}
+        onAbortCurrent={onAbortCurrent}
+        onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : sendWithWebReply(sessionId, options, (prepared) => submit(text, files, prepared))}
+        draftRequest={draftRequest}
+        onDraftConsumed={onDraftConsumed}
+        setupAnswer={setupAnswer}
+        placeholder={projectSetup.placeholder}
+      />
+    </div>
+  );
+}
+
+/** A Chat's transcript and composer, shared by the Chat window and the Studio Chat tab. */
+export function WebChatConversationColumn(props: WebChatConversationColumnProps) {
+  const { sessionId, messages, grouped, busy, composerProps, projectSetup, setupView, botTranscript, routineOrigin, routineApprovals, onOpenChat } = props;
+  const { composer } = composerProps;
+  const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
   return (
     <div className="relative flex flex-1 flex-col min-h-0">
       {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
@@ -129,60 +277,8 @@ export function WebChatConversationColumn({
             return (
               <div key={msg.id} className="group/ws5msg">
                 {msg.id === projectSetup.messageId ? projectSetup.note : null}
-                {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onOpenChat}/> : msg.role === "user" || msg.scheduledMessage ? (
-                  <Message from="user">
-                    {scheduled?<RoutineMessageMeta occurrence={scheduled}/>:msg.scheduledMessage?<ScheduledMessageMeta {...msg.scheduledMessage}/>:null}
-                    {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} open={path => openMessageFile(path, true)} loadImage={loadShellChatImage} /> : null}
-                    {msg.content.trim() ? <MessageContent className="group-[.is-user]:rounded-2xl leading-relaxed">
-                      <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled || msg.scheduledMessage)}/>
-                    </MessageContent> : null}
-                  </Message>
-                ) : msg.metadata?.canonicalInput ? (
-                  <CanonicalChatInputForm
-                    key={`${sessionId}:${msg.id}`}
-                    request={msg.metadata.canonicalInput as CanonicalChatInputView}
-                    onSubmit={async (input) => {
-                      const request = msg.metadata!.canonicalInput as CanonicalChatInputView;
-                      return onSubmitInput ? onSubmitInput(request.runId, request.requestId, input) : false;
-                    }}
-                  />
-                ) : directBotId && msg.role === "system" && msg.metadata?.canonicalFailureCode === "model_unavailable" ? <BotModelFailureNotice/> : msg.role === "system" && canonicalFailureInput(msg) ? (
-                  <CanonicalChatFailureMessage failure={canonicalFailureInput(msg)!} catalog={catalog} handlers={{
-                    retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
-                    open_setup_terminal: openProviderSettings,
-                    select_provider: onSelectProvider,
-                    fork_chat: recoveryFork, start_new_chat: onStartNewChat,
-                  }} />
-                ) : msg.role === "system" ? (
-                  <CanonicalApprovalMessage
-                    chatId={sessionId}
-                    message={msg}
-                    browserPermissions={browserPermissions}
-                    onOpenPermissionMode={!directBotId ? onOpenPermissionMode : undefined}
-                    submitting={(() => {
-                      const approval = canonicalApproval(msg);
-                      return approval !== null
-                        && submittingApprovalId === `${approval.runId}\0${approval.approvalId}`;
-                    })()}
-                    permissionMode={approvalPermissionMode}
-                    onPermissionMode={onApprovalPermissionMode}
-                    onTryAgain={(prompt) => { composer.setText(supervisedToolRetryDraft(composer.text, prompt)); document.querySelector<HTMLTextAreaElement>("[data-slot=chat-composer] textarea")?.focus(); }}
-                    onSubmit={onSubmitApproval ? async (runId, approvalId, decision, browserChoice) => {
-                      const submissionId = `${runId}\0${approvalId}`;
-                      setSubmittingApprovalId(submissionId);
-                      return onSubmitApproval(runId, approvalId, decision, browserChoice).then(done => { if (!done) throw new Error("ApprovalUnavailable"); }).finally(() => setSubmittingApprovalId(null));
-                    } : undefined}
-                  />
-                ) : setupReply ? null : (
-                  <AssistantBubble
-                    content={msg.content}
-                    attachments={msg.attachments}
-                    openAttachment={path => openMessageFile(path, true)}
-                    openFile={openMessageFile}
-                    loadImage={loadShellChatImage}
-                    onAction={submit}
-                  />
-                )}
+                <WebChatMessageBody column={props} msg={msg} scheduled={scheduled} setupReply={Boolean(setupReply)}
+                  submittingApprovalId={submittingApprovalId} onApprovalSubmitting={setSubmittingApprovalId} />
                 {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
                 {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} onOpenChat={onOpenChat} /> : null}
                 <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
@@ -207,44 +303,7 @@ export function WebChatConversationColumn({
       </ChatContextMenu>
       </WebChatBranchingScope>
 
-      {/* Suggestions + Input */}
-      <div className={setupView ? PROJECT_SETUP_COMPOSER_CLASS :
-        `mx-auto w-full max-w-[808px] shrink-0 pt-2 ${mobile ? "px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" : "px-6 pb-5"}`}>
-        {mobile && !setupAnswer && !busy && suggestions.length > 0 && (
-          <div className="pb-3">
-            <SuggestionChips
-              suggestions={suggestions}
-              onSelect={(text) => submit(text)}
-            />
-          </div>
-        )}
-        <BrowserPermissionReminder/>
-        {waitingTool ? (
-          <SupervisedToolApprovalBar
-            label={`Waiting for you · ${waitingTool.bar}`}
-            onReview={() => document.getElementById(`tool-approval-${waitingTool.id}`)?.scrollIntoView({ block: "center" })}
-          />
-        ) : null}
-        <ChatInput
-          {...composerProps}
-          key={composerKey}
-          followUp={visible && sessionId && !directBotId && !waitingTool ? followUp : undefined}
-          driveContextEnabled={!botIdentityUnknown && composerProps.driveContextEnabled === true}
-          connected={connected && (setupAnswer ? projectSetup.canAnswer : providerReady)}
-          busy={busy || projectSetup.pending}
-          activeRunId={activeRunId}
-          onAbortCurrent={onAbortCurrent}
-          onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : sendWithWebReply(sessionId, options, (prepared) => submit(text, files, prepared))}
-          draftRequest={draftRequest}
-          onDraftConsumed={onDraftConsumed}
-          setupAnswer={setupAnswer}
-          placeholder={projectSetup.placeholder}
-          unavailablePlaceholder={!setupAnswer && !providerLoading && !providerReady
-            ? "Write or dictate a draft — connect a harness to send"
-            : undefined}
-          attachmentsEnabled={attachmentsEnabled && !setupAnswer}
-        />
-      </div>
+      <WebChatComposerArea {...props} />
     </div>
   );
 }
