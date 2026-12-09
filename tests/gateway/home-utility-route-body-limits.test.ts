@@ -23,19 +23,20 @@ function mountedRoutes() {
   );
   const app = new Hono();
   const removeJob = vi.fn(() => false);
+  const setPaused = vi.fn(() => ({ status: "not_found" }));
   registerHomeUtilityRoutes({
     app,
     homePath,
     conversations: {} as never,
     canvasService: null,
     dispatcher: { db: {} } as never,
-    cronService: { listJobs: () => [], addJob: vi.fn(), removeJob } as never,
+    cronService: { listJobs: () => [], addJob: vi.fn(), removeJob, setPaused } as never,
     channelManager: { status: () => ({}) } as never,
     interactionLogger: {} as never,
     broadcast: vi.fn(),
     logBestEffortFailure: vi.fn(),
   });
-  return { app, removeJob };
+  return { app, removeJob, setPaused };
 }
 
 describe("home utility route body limits", () => {
@@ -64,5 +65,16 @@ describe("home utility route body limits", () => {
     });
     expect(response.status).toBe(413);
     expect(removeJob).not.toHaveBeenCalled();
+  });
+
+  it("limits a cron pause body before changing the job", async () => {
+    const { app, setPaused } = mountedRoutes();
+    const response = await app.request("/api/cron/job_1", {
+      method: "PATCH",
+      headers: { "content-type": "application/json", "content-length": String(128 * 1024) },
+      body: "x".repeat(1024),
+    });
+    expect(response.status).toBe(413);
+    expect(setPaused).not.toHaveBeenCalled();
   });
 });

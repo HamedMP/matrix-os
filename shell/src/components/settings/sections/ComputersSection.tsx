@@ -54,7 +54,7 @@ function ComputersContent() {
 /** Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card. */
 function useNodeRows() {
   const isFlagOn = useShellFlagLookup();
-  return useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
+  return useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) }).rows;
 }
 
 /** Add › Pair with matrix-node opens the Add a computer tab (Studio only; the window keeps its own page). */

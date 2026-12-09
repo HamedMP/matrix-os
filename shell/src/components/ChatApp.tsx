@@ -49,7 +49,7 @@ import { getGatewayUrl } from "@/lib/gateway";
 import { SharedWithMeNav } from "./chat/SharedWithMeNav";
 import { ShellChatCollaboration } from "./chat/ShellChatCollaboration";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
-import { normalizeChatFileReference, type FileResourceRef, resolveChatMessageLink } from "@matrix-os/contracts";
+import { normalizeChatFileReference, type FileResourceRef, resolveChatMessageLink, supervisedToolApprovalContext } from "@matrix-os/contracts";
 import { ChatFilePanel } from "./chat/ChatFilePanel";
 import type {
   CanonicalChatApprovalDecision,
@@ -848,7 +848,8 @@ function ChatAppContent({
             onRetryTurn={onRetryTurn} recoveryFork={recoveryFork} onStartNewChat={() => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id))}
             onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
-            approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode} />
+            approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode}
+            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} />
         )}</BotTranscriptLayout>
         </BotChatPanel>
         </>}

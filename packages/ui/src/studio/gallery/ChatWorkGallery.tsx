@@ -52,7 +52,7 @@ export function ChatWorkGallery() {
           The model stopped before finishing. Your message is saved.
         </ChatNoticeCard>
         <SupervisedToolApprovalCard
-          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, decline: true }}
+          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, allowForChat: true, decline: true }}
           context="in matrix-os · Main computer"
           onDecision={() => undefined}
         />

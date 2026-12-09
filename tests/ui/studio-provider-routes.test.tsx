@@ -408,7 +408,7 @@ it("shows a keyless OpenCode route as Free and Ready", () => {
   render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
     onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
   const row = within(screen.getByRole("table", { name: "Harnesses on this computer" })).getByRole("row", { name: /^OpenCode/ });
-  expect(within(row).getByText("Free · no sign-in")).toBeTruthy();
+  expect(within(row).getByText("Free · no sign-in needed")).toBeTruthy();
   expect(within(row).getByText("Ready")).toBeTruthy();
   expect(within(row).queryByRole("button", { name: /Sign in to OpenCode here/ })).toBeNull();
 });

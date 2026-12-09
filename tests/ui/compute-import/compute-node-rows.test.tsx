@@ -20,7 +20,7 @@ function node(overrides: Partial<ComputeNode> = {}): ComputeNode {
 }
 
 function Probe({ list, onOpen, enabled = true }: { list: () => Promise<ComputeNode[]>; onOpen?: (n: ComputeNode) => void; enabled?: boolean }) {
-  const rows = useComputeNodeRows({ enabled, client: () => ({ list } as never), now: () => NOW, onOpen });
+  const { rows } = useComputeNodeRows({ enabled, client: () => ({ list } as never), now: () => NOW, onOpen });
   return <ul aria-label="rows">{rows}</ul>;
 }
 

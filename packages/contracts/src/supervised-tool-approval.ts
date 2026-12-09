@@ -109,6 +109,8 @@ export type SupervisedToolApproval =
     details?: string;
     bar: string;
     allowOnce: boolean;
+    /** "Approve for this chat": only when the request lists `approve_for_session` (Claude built-ins and integrations don't). */
+    allowForChat: boolean;
     decline: boolean;
   }
   | { kind: "allowed"; line: string }
@@ -145,6 +147,12 @@ export function supervisedToolRetryDraft(current: string, prompt: string): strin
   return `${kept}\n\n${prompt}`;
 }
 
+/** The approval card's "in <project> · <computer>" caption (Figma 4.2); unknown parts are dropped, none gives no caption. */
+export function supervisedToolApprovalContext(project: string | null | undefined, computer: string | null | undefined): string | undefined {
+  const parts = [project, computer].map((part) => part?.trim()).filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? `in ${parts.join(" · ")}` : undefined;
+}
+
 /** The Desktop tool-approval card, or null when this approval is some other request. */
 export function supervisedToolApproval(source: SupervisedToolApprovalSource): SupervisedToolApproval | null {
   const tool = matchTool(source.title);
@@ -158,6 +166,7 @@ export function supervisedToolApproval(source: SupervisedToolApprovalSource): Su
       ...(details ? { details } : {}),
       bar: tool.title,
       allowOnce: source.allowedDecisions.includes("approve"),
+      allowForChat: source.allowedDecisions.includes("approve_for_session"),
       decline: source.allowedDecisions.includes("decline"),
     };
   }
@@ -165,6 +174,7 @@ export function supervisedToolApproval(source: SupervisedToolApprovalSource): Su
     return { kind: "expired", title: source.title, summary: tool.expired };
   }
   if (source.decision === "approve") return { kind: "allowed", line: `${tool.noun} allowed` };
+  if (source.decision === "approve_for_session") return { kind: "allowed", line: `${tool.noun} allowed for this chat` };
   if (source.decision === "decline") return { kind: "declined", line: `${tool.noun} not allowed` };
   if (source.decision === "cancel") return { kind: "cancelled", line: `${tool.noun} was not used` };
   return null;

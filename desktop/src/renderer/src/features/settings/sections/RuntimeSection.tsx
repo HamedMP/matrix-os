@@ -81,7 +81,7 @@ function ComputerCard({
 export default function RuntimeSection() {
   const isFlagOn = useDesktopFlagLookup();
   // Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card.
-  const nodeRows = useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
+  const nodeRows = useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) }).rows;
   const connectionStatus = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const platformHost = useConnection((state) => state.platformHost);

@@ -7,7 +7,7 @@ import {
   BrowserDecideRequestSchema, BrowserPreapprovalListResponseSchema, BrowserPreapprovalRevokeRequestSchema, BrowserRunControlRequestSchema,
   BrowserRunSchema, BrowserRunsListRequestSchema, BrowserRunsListResponseSchema, BrowserRunStepsRequestSchema, BrowserRunStepsResponseSchema,
   BrowserStreamOpenRequestSchema, BrowserStreamOpenResponseSchema,
-} from "../../browser-runs/index.js";
+} from "@matrix-os/contracts/browser-runs";
 
 /**
  * Agent browser use (spec 2787 browser-use.md §Security architecture). Reading runs and steps and
