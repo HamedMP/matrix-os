@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
-import { defineFeature } from "@/platform/feature";
+import { Activity, Bot, LayoutGrid, Target } from "lucide-react";
+import { defineFeature, type ShellContext } from "@/platform/feature";
 import { useClient } from "@/platform/client";
 import { fixtureActive } from "@/platform/launch";
 import { SwarmIcon } from "@matrix-os/studio-ui";
 import { AgentsPage } from "./AgentsPage";
+import { NewAgentDialog } from "./NewAgentDialog";
+import { useAgentsView, type AgentsTab } from "./store";
+import { SwarmSurface } from "./SwarmSurface";
 
 const BADGE_POLL_MS = 30_000;
 
@@ -24,14 +28,42 @@ function useNeedsYou(): boolean {
   return needs;
 }
 
+/** Opens the Agents page on a tab. Other features and the sidebar call these by command id. */
+const goTo = (tab: AgentsTab) => (ctx: ShellContext) => {
+  useAgentsView.getState().setTab(tab);
+  ctx.setRail("agents");
+};
+
+function openSwarm(ctx: ShellContext): void {
+  ctx.setRail("studio");
+  ctx.openTab({ id: "swarm", kind: "swarm", title: "Swarm", computer: null, params: {} });
+}
+
 /**
- * Agents (section 90, 3c.x): a full page that takes over the main card. Activity is live across
- * every computer; Running, Board and Rabbits hand off until mission control (85) lands.
+ * Agents: the full page (Running 3c.1, Board 85.1, Activity 90.x), the Swarm tab (5.2) and New agent,
+ * which any computer's "+" menu can open.
+ *
+ * Commands for navigation (the sidebar and palette): `agents.running`, `agents.board`, `agents.activity`,
+ * `agents.new`, `agents.goal.new`, `swarm.open`.
  */
 export default defineFeature({
   id: "agents",
   rail: { label: "Agents", icon: SwarmIcon, order: 20, useBadge: useNeedsYou },
   home: AgentsPage,
   takeover: true,
-  commands: [{ id: "agents.activity", title: "Agents activity", group: "Go to", run: (ctx) => ctx.setRail("agents") }],
+  surfaces: { swarm: { icon: Activity, component: SwarmSurface } },
+  overlays: [NewAgentDialog],
+  commands: [
+    { id: "agents.running", title: "Agents · Running", group: "Go to", run: goTo("running") },
+    { id: "agents.board", title: "Board", group: "Go to", run: goTo("board") },
+    { id: "agents.activity", title: "Agents activity", group: "Go to", run: goTo("activity") },
+    { id: "swarm.open", title: "Swarm overview", group: "Go to", run: openSwarm },
+    { id: "agents.new", title: "New agent…", group: "Agents", run: () => useAgentsView.getState().openNewAgent() },
+    { id: "agents.goal.new", title: "New goal…", group: "Agents", run: (ctx) => { goTo("board")(ctx); useAgentsView.getState().setNewGoal(true); } },
+  ],
+  newTab: [
+    { id: "agents.new-tab", label: "Agent…", icon: Bot, order: 12, run: (_ctx, computer) => useAgentsView.getState().openNewAgent(computer) },
+    { id: "swarm.new-tab", label: "Swarm", icon: LayoutGrid, order: 13, run: (ctx) => openSwarm(ctx) },
+    { id: "agents.goal-tab", label: "Goal on the Board…", icon: Target, order: 14, run: (ctx) => { goTo("board")(ctx); useAgentsView.getState().setNewGoal(true); } },
+  ],
 });

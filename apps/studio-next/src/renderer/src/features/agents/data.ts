@@ -1,10 +1,12 @@
-import type { ActivityInboxItem, AgentNode, WaitEdge } from "@matrix-os/contracts/agents-orchestration";
+import type { ActivityInboxItem, WaitEdge } from "@matrix-os/contracts/agents-orchestration";
 import { useCallback, useEffect, useState } from "react";
 import { useClient } from "@/platform/client";
 import { launchParams } from "@/platform/launch";
 import { useComputers } from "@/platform/use-computers";
 import type { ComputerReach } from "./activity-model";
 import { FIXTURE_COUNTS, FIXTURE_EDGES, FIXTURE_ITEMS, FIXTURE_REACH } from "./fixtures";
+import { FIXTURE_NODES } from "./running-fixtures";
+import { visibleOnRunning, type NodeEntry } from "./running-model";
 
 const POLL_MS = 15_000;
 const COMPUTER_TIMEOUT_MS = 10_000;
@@ -15,7 +17,8 @@ export interface AgentsActivity {
   status: "loading" | "ready";
   entries: ActivityEntry[];
   edges: WaitEdge[];
-  nodes: AgentNode[];
+  /** Every agent node, with the computer it was read from. */
+  nodes: NodeEntry[];
   reach: ComputerReach[];
   counts: { running: number | null; board: number | null; rabbits: number | null; computers: number };
   reload(slot?: string): Promise<void>;
@@ -28,8 +31,8 @@ export function agentsFixture(): AgentsFixture {
 }
 
 /**
- * Activity from every computer (INB-5): each computer's inbox, read in parallel with a deadline.
- * A computer that does not answer is listed as unreachable rather than silently "caught up".
+ * Activity and agents from every computer (INB-5): each computer's inbox and nodes, read in parallel
+ * with a deadline. A computer that does not answer is listed as unreachable rather than silently "caught up".
  */
 export function useAgentsActivity(): AgentsActivity {
   const client = useClient();
@@ -40,7 +43,7 @@ export function useAgentsActivity(): AgentsActivity {
       status: "ready",
       entries: fixture === "figma" ? FIXTURE_ITEMS.map((item) => ({ item, slot: item.computerId ?? "primary" })) : [],
       edges: fixture === "figma" ? FIXTURE_EDGES : [],
-      nodes: [],
+      nodes: fixture === "figma" ? FIXTURE_NODES : [],
       reach: fixture === "agents-partial" ? FIXTURE_REACH : [],
       counts: { ...FIXTURE_COUNTS },
     }
@@ -58,29 +61,36 @@ export function useAgentsActivity(): AgentsActivity {
         const [inbox, graph, nodes] = await Promise.all([
           remote.agents.inbox.list({ filter: "all", limit: 100 }, { signal }),
           remote.agents.waitGraph.get({}, { signal }).catch(() => ({ edges: [] as WaitEdge[] })),
-          remote.agents.nodes.list({}, { signal }).catch(() => ({ nodes: [] as AgentNode[] })),
+          remote.agents.nodes.list({}, { signal }).catch((error: unknown) => {
+            console.warn("[agents] nodes unavailable on a computer", error instanceof Error ? error.name : "UnknownError");
+            return { nodes: [] };
+          }),
         ]);
         const open = inbox.items.filter((item) => item.state === "open");
         return {
           reach: { slot: computer.slot, label: computer.label, state: "ok" as const, open: open.length, ms: Math.round(performance.now() - started) },
           entries: open.map((item) => ({ item, slot: computer.slot })),
           edges: graph.edges,
-          nodes: nodes.nodes,
+          nodes: nodes.nodes.map((node) => ({ node, slot: computer.slot })),
         };
       } catch (error: unknown) {
         console.warn("[agents] activity unavailable on a computer", error instanceof Error ? error.name : "UnknownError");
         return { reach: { slot: computer.slot, label: computer.label, state: "unreachable" as const, open: 0, ms: null }, entries: [], edges: [], nodes: [] };
       }
     }));
-    const rabbits = await client.rabbits.list({ limit: 100 }).then((result) => result.rabbits.length).catch(() => null);
+    const [rabbits, board] = await Promise.all([
+      client.rabbits.list({ limit: 100 }).then((result) => result.rabbits.length).catch(() => null),
+      client.agents.goals.list({}).then((result) => result.program?.goalCount ?? result.goals.length).catch(() => null),
+    ]);
     const nodes = results.flatMap((result) => result.nodes);
+    const now = new Date();
     setState({
       status: "ready",
       entries: results.flatMap((result) => result.entries),
       edges: results.flatMap((result) => result.edges),
       nodes,
       reach: results.map((result) => result.reach),
-      counts: { running: nodes.length, board: null, rabbits, computers: results.filter((result) => result.reach.state === "ok").length },
+      counts: { running: nodes.filter((entry) => visibleOnRunning(entry.node, now)).length, board, rabbits, computers: results.filter((result) => result.reach.state === "ok").length },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `slots` stands for the computer list.
   }, [client, fixture, slots]);
