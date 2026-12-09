@@ -157,7 +157,8 @@ export function createBoardService(deps: BoardServiceDeps) {
       const stall = row.stall as GoalDetail["stall"];
       return {
         goal, context: `${row.program_name} · ${row.subtitle}`.slice(0, 160), stall,
-        layers: GoalLayerSchema.array().max(20).parse(row.layers), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
+        // MC-1.6: a stale GitHub read never shows a layer as passing.
+        layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
         children: (row.children as GoalDetail["children"]).slice(0, 50),
         sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: iso(row.updated_at) },
         // The verified archive manifest comes from the WS-15 job-computer lifecycle; until it exists none is claimed.
