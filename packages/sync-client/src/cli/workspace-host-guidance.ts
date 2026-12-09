@@ -48,7 +48,7 @@ export async function fetchWorkspaceHostGuidance(platformUrl: string, token: str
     const url = new URL(host.path, platformUrl).href;
     const message = host.status === "online"
       ? `Open your workspace on ${host.name} at ${url}`
-      : `Wake ${host.name} to open your workspace at ${url}`;
+      : `Your workspace is offline. Wake ${host.name}, then open ${url}`;
     return { guidance: { status: host.status, url, runtimeSlot: host.runtimeSlot, message } };
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof TypeError || error instanceof DOMException) return { error: "workspace_host_unavailable" };
