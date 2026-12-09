@@ -177,5 +177,6 @@ export function supervisedToolApproval(source: SupervisedToolApprovalSource): Su
   if (source.decision === "approve_for_session") return { kind: "allowed", line: `${tool.noun} allowed for this chat` };
   if (source.decision === "decline") return { kind: "declined", line: `${tool.noun} not allowed` };
   if (source.decision === "cancel") return { kind: "cancelled", line: `${tool.noun} was not used` };
-  return null;
+  // The run ended (Stop, crash, restart) while this still waited: settle it, never "waiting" beside "ended".
+  return { kind: "cancelled", line: `Stopped before you decided · ${tool.noun} not run` };
 }
