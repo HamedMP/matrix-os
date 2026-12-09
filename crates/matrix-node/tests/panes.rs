@@ -23,6 +23,7 @@ struct Sandbox {
 impl Sandbox {
     fn new() -> Sandbox {
         let home = tempfile::tempdir().expect("home");
+        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).expect("chmod");
         for dir in ["tmp", "run"] {
             let path = home.path().join(dir);
             std::fs::create_dir(&path).expect("mkdir");
@@ -104,12 +105,12 @@ fn wrong_arguments_are_usage_errors() {
     let sandbox = Sandbox::new();
     for args in [
         &["panes", "read"][..],
-        &["panes", "attach", "tmux:default:%0"],
-        &["panes", "resize", "tmux:default:%0", "wide", "24"],
-        &["panes", "read", "tmux:default:%0", "--lines", "0"],
+        &["panes", "attach", "tmux:default:%0@1"],
+        &["panes", "resize", "tmux:default:%0@1", "wide", "24"],
+        &["panes", "read", "tmux:default:%0@1", "--lines", "0"],
         &["panes", "read", "not-an-id"],
-        &["panes", "input", "tmux:default:%0;kill-server"],
-        &["panes", "kill", "tmux:default:%0"],
+        &["panes", "input", "tmux:default:%0@1;kill-server"],
+        &["panes", "kill", "tmux:default:%0@1"],
     ] {
         let output = sandbox.run(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {}", stderr(&output));
@@ -128,20 +129,20 @@ fn a_real_tmux_pane_is_listed_typed_into_and_read_from_the_command_line() {
     assert_eq!(value["skipped"], serde_json::json!([]));
     assert_eq!(value["panes"].as_array().expect("panes").len(), 1, "{value}");
     let pane = &value["panes"][0];
-    assert_eq!(pane["id"], "tmux:default:%0");
+    let pid = pane["pid"].as_u64().expect("pid");
+    let id = format!("tmux:default:%0@{pid}");
+    assert_eq!(pane["id"], id.as_str());
     assert_eq!(pane["multiplexer"], "tmux");
     assert_eq!(pane["session"], "work");
     assert_eq!(pane["can"], serde_json::json!(["read", "input", "resize"]));
-    let pid = pane["pid"].as_u64().expect("pid");
 
-    let mut typing =
-        sandbox.command(&["panes", "input", "tmux:default:%0"]).stdin(Stdio::piped()).spawn().expect("spawn");
+    let mut typing = sandbox.command(&["panes", "input", &id]).stdin(Stdio::piped()).spawn().expect("spawn");
     typing.stdin.take().expect("stdin").write_all(b"echo matrix-$((40+2))\r").expect("type");
     assert!(typing.wait().expect("wait").success());
 
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let read = sandbox.run(&["panes", "read", "tmux:default:%0", "--lines", "50"]);
+        let read = sandbox.run(&["panes", "read", &id, "--lines", "50"]);
         assert!(read.status.success(), "{}", stderr(&read));
         if stdout(&read).contains("matrix-42") {
             break;
@@ -150,7 +151,7 @@ fn a_real_tmux_pane_is_listed_typed_into_and_read_from_the_command_line() {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    let resized = sandbox.run(&["panes", "resize", "tmux:default:%0", "90", "25"]);
+    let resized = sandbox.run(&["panes", "resize", &id, "90", "25"]);
     assert!(resized.status.success(), "{}", stderr(&resized));
     // Still the same program in the same pane.
     let after: serde_json::Value =
@@ -158,5 +159,5 @@ fn a_real_tmux_pane_is_listed_typed_into_and_read_from_the_command_line() {
     assert_eq!(after["panes"][0]["pid"].as_u64(), Some(pid));
 
     let text = stdout(&sandbox.run(&["panes"]));
-    assert!(text.starts_with("tmux:default:%0") && text.contains("(work)"), "{text}");
+    assert!(text.starts_with(&id) && text.contains("(work)"), "{text}");
 }

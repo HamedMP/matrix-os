@@ -28,6 +28,8 @@ pub enum Refusal {
     UidMismatch,
     /// Other users can reach the socket.
     OpenToOthers,
+    /// Another user could swap it for a socket of theirs.
+    Replaceable,
     /// Nothing is listening behind it any more.
     NotListening,
     /// It could not be inspected.
@@ -43,18 +45,17 @@ impl Refusal {
                 "it belongs to another user; Matrix only attaches sessions owned by your account"
             }
             Refusal::OpenToOthers => "other users can reach it",
+            Refusal::Replaceable => "it is in a directory other users can write to, so it could be swapped",
             Refusal::NotListening => "nothing is listening behind it",
             Refusal::Unreadable => "it could not be inspected",
         }
     }
 }
 
-/// Checks the path only, without connecting.
-///
-/// "No other user can reach it" holds when the socket itself gives group
-/// and others nothing, or when its directory is this user's and private.
-/// tmux makes its socket `0660` inside a `0700` directory, which is as
-/// closed as a `0600` socket.
+/// Checks the path only, without connecting: a real socket of this user
+/// that other users cannot connect to. The socket gives group and others
+/// nothing, or its directory does (tmux makes its socket `0660` inside a
+/// `0700` directory).
 pub fn check_path(socket: &Path, uid: u32) -> Result<(), Refusal> {
     let meta = match std::fs::symlink_metadata(socket) {
         Ok(meta) => meta,
@@ -72,14 +73,28 @@ pub fn check_path(socket: &Path, uid: u32) -> Result<(), Refusal> {
     if meta.mode() & 0o077 == 0 {
         return Ok(());
     }
-    let private_dir = socket
+    let dir_private = socket
         .parent()
         .and_then(|dir| std::fs::symlink_metadata(dir).ok())
         .is_some_and(|dir| dir.is_dir() && dir.uid() == uid && dir.mode() & 0o077 == 0);
-    if private_dir {
+    if dir_private {
         Ok(())
     } else {
         Err(Refusal::OpenToOthers)
+    }
+}
+
+/// The check for a socket that will be connected to again by path, as the
+/// multiplexer's own client does: besides [`verify`], no other user may be
+/// able to swap the socket for one of theirs in between. Its directory
+/// must be this user's and closed to writers, and so must the way to it
+/// ([`crate::fsutil::dir_is_unreplaceable`]).
+pub fn verify_for_reuse(socket: &Path, uid: u32) -> Result<(), Refusal> {
+    verify(socket, uid).map(drop)?;
+    if socket.parent().is_some_and(|dir| crate::fsutil::dir_is_unreplaceable(dir, uid)) {
+        Ok(())
+    } else {
+        Err(Refusal::Replaceable)
     }
 }
 
@@ -174,9 +189,21 @@ mod tests {
         chmod(dir.path(), 0o755);
         assert_eq!(check_path(&socket, me()), Err(Refusal::OpenToOthers));
         assert_eq!(verify(&socket, me()).unwrap_err(), Refusal::OpenToOthers);
-        // Closed on the socket itself: the directory no longer matters.
+        // Closed on the socket itself: nobody else can connect.
         chmod(&socket, 0o600);
         assert_eq!(check_path(&socket, me()), Ok(()));
+    }
+
+    #[test]
+    fn a_socket_that_is_connected_to_again_must_not_be_swappable() {
+        let (dir, socket, _listener) = listening(0o600);
+        assert_eq!(verify_for_reuse(&socket, me()), Ok(()));
+        // Nobody else can connect to it, but in a directory others can
+        // write to they could put their own socket in its place.
+        chmod(dir.path(), 0o777);
+        assert_eq!(verify(&socket, me()).map(drop), Ok(()));
+        assert_eq!(verify_for_reuse(&socket, me()), Err(Refusal::Replaceable));
+        assert_eq!(serde_json::to_string(&Refusal::Replaceable).unwrap(), "\"replaceable\"");
     }
 
     #[test]

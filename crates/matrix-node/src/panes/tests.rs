@@ -12,7 +12,15 @@ fn me() -> u32 {
 
 /// Empty, private socket directories for all three multiplexers.
 fn roots(root: &Path) -> Roots {
-    let roots = Roots { tmux: root.join("tmux"), zellij: root.join("zellij"), herdr: root.join("herdr") };
+    // Whatever the umask of the test run made it: nobody else may write
+    // anywhere on the way to a socket.
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let roots = Roots {
+        tmux: root.join("tmux"),
+        zellij: root.join("zellij"),
+        herdr: root.join("herdr"),
+        herdr_state: Some(root.join("herdr-state")),
+    };
     for dir in [&roots.tmux, &roots.zellij, &roots.herdr] {
         std::fs::create_dir(dir).unwrap();
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -73,11 +81,13 @@ fn each_multiplexer_is_looked_for_where_it_keeps_its_sockets() {
     assert_eq!(roots.tmux, Path::new("/tmp/tmux-1000"));
     assert_eq!(roots.zellij, Path::new("/run/user/1000/zellij"));
     assert_eq!(roots.herdr, Path::new("/run/user/1000/herdr-core"));
+    assert_eq!(roots.herdr_state, None, "no home to look under");
 
     let custom = |name: &str| match name {
         "TMUX_TMPDIR" => Some("/var/tmux".to_string()),
         "ZELLIJ_SOCKET_DIR" => Some("/var/zj".to_string()),
         "TMPDIR" => Some("/var/tmp".to_string()),
+        "HOME" => Some("/home/ada".to_string()),
         // Relative values are ignored, as a path they cannot be trusted.
         "XDG_RUNTIME_DIR" => Some("run".to_string()),
         _ => None,
@@ -85,7 +95,13 @@ fn each_multiplexer_is_looked_for_where_it_keeps_its_sockets() {
     let roots = Roots::from_env(&custom, 501);
     assert_eq!(roots.tmux, Path::new("/var/tmux/tmux-501"));
     assert_eq!(roots.zellij, Path::new("/var/zj"));
-    assert_eq!(roots.herdr, Path::new("/var/tmp/herdr-core-501"));
+    assert!(
+        roots.herdr == Path::new("/var/tmp/herdr-core-501")
+            || roots.herdr == Path::new("/run/user/501/herdr-core"),
+        "{:?}",
+        roots.herdr
+    );
+    assert_eq!(roots.herdr_state.as_deref(), Some(Path::new("/home/ada/.local/state/herdr-core")));
 }
 
 #[test]
@@ -95,8 +111,12 @@ fn a_machine_with_no_sessions_lists_nothing_and_says_so() {
     assert_eq!(listing, Listing::default());
     assert!(to_text(&listing).contains("No running tmux, zellij or herdr sessions"));
     // Missing directories are the normal case, not an error.
-    let nowhere =
-        Roots { tmux: root.path().join("a"), zellij: root.path().join("b"), herdr: root.path().join("c") };
+    let nowhere = Roots {
+        tmux: root.path().join("a"),
+        zellij: root.path().join("b"),
+        herdr: root.path().join("c"),
+        herdr_state: Some(root.path().join("d")),
+    };
     assert_eq!(discover(&nowhere, me()), Listing::default());
 }
 
@@ -111,11 +131,11 @@ fn a_running_tmux_pane_is_listed_read_typed_into_and_left_running() {
     assert_eq!(listing.skipped, Vec::new());
     assert_eq!(listing.panes.len(), 1, "{listing:?}");
     let pane = &listing.panes[0];
-    assert_eq!(pane.id, "tmux:main:%0");
+    let pid = pane.pid.expect("pid");
+    assert_eq!(pane.id, format!("tmux:main:%0@{pid}"));
     assert_eq!((pane.multiplexer, pane.session.as_str()), (Multiplexer::Tmux, "work"));
     assert_eq!((pane.cols, pane.rows), (Some(100), Some(30)));
     assert_eq!(pane.can, ["read", "input", "resize"]);
-    let pid = pane.pid.expect("pid");
 
     let (socket, target) = tmux_target(&roots, me(), &pane.id).unwrap();
     assert_eq!(socket, server.socket);
@@ -125,6 +145,16 @@ fn a_running_tmux_pane_is_listed_read_typed_into_and_left_running() {
     wait_for("the pane to show the command's output", || {
         tmux::read(&socket, &target, 50).is_ok_and(|screen| screen.contains("matrix-42"))
     });
+    // A chunk that ends in `;` arrives whole (tmux would otherwise eat it).
+    tmux::input(&socket, &target, "echo 'tail;").unwrap();
+    tmux::input(&socket, &target, "'\r").unwrap();
+    wait_for("the semicolon to show", || {
+        tmux::read(&socket, &target, 50).is_ok_and(|screen| screen.lines().any(|line| line.trim() == "tail;"))
+    });
+    // An id from an earlier listing whose program is gone reaches nothing.
+    let stale = format!("tmux:main:%0@{}", pid + 1);
+    let err = tmux_target(&roots, me(), &stale).unwrap_err().to_string();
+    assert!(err.contains("is not running any more") && err.contains("Nothing was sent"), "{err}");
     // Text that looks like tmux commands is only ever typed.
     tmux::input(&socket, &target, "; kill-server\r").unwrap();
     tmux::resize(&socket, &target, 90, 25).unwrap();
@@ -175,9 +205,17 @@ fn sessions_that_fail_the_ownership_check_are_skipped_and_named() {
 fn a_pane_id_is_checked_before_anything_is_sent() {
     let root = tempfile::tempdir().unwrap();
     let roots = roots(root.path());
-    for id in
-        ["", "tmux", "tmux:main", "tmux:main:3", "tmux:../x:%1", "tmux:main:%1;kill-server", "screen:a:%1"]
-    {
+    for id in [
+        "",
+        "tmux",
+        "tmux:main",
+        "tmux:main:%1",
+        "tmux:main:3@7",
+        "tmux:../x:%1@7",
+        "tmux:main:%1@7;kill-server",
+        "tmux:main:%1@x",
+        "screen:a:%1@7",
+    ] {
         let err = tmux_target(&roots, me(), id).unwrap_err();
         assert_eq!(err.exit_code(), 2, "{id}: {err}");
     }
@@ -186,8 +224,8 @@ fn a_pane_id_is_checked_before_anything_is_sent() {
         assert!(err.contains("tmux panes only so far"), "{err}");
     }
     // A well-formed id whose server is not there (or not ours).
-    let err = tmux_target(&roots, me(), "tmux:main:%0").unwrap_err().to_string();
-    assert!(err.starts_with("Skipped tmux:main:%0:") && err.contains("Nothing was sent"), "{err}");
+    let err = tmux_target(&roots, me(), "tmux:main:%0@7").unwrap_err().to_string();
+    assert!(err.starts_with("Skipped tmux:main:%0@7:") && err.contains("Nothing was sent"), "{err}");
 }
 
 #[test]
@@ -198,8 +236,14 @@ fn zellij_sessions_and_live_herdr_terminals_are_listed() {
     std::fs::create_dir(&version).unwrap();
     let _zellij = UnixListener::bind(version.join("deploy")).unwrap();
     std::fs::set_permissions(version.join("deploy"), std::fs::Permissions::from_mode(0o700)).unwrap();
-    // The ownership check, then the listing.
-    let core = fake_core_serving(&roots.herdr.join("default.sock"), &hello("0.1.23"), After::Stall, 2);
+    // One connection: the ownership check and the listing share it.
+    let core = fake_core_serving(&roots.herdr.join("default.sock"), &hello("0.1.23"), After::Stall, 1);
+    // A core on a machine without a runtime directory keeps its socket
+    // beside the session's state.
+    let state_session = roots.herdr_state.as_ref().unwrap().join("work");
+    std::fs::create_dir_all(&state_session).unwrap();
+    std::fs::set_permissions(&state_session, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let beside_state = fake_core_serving(&state_session.join("work.sock"), &hello("0.1.23"), After::Stall, 1);
     // A terminal's own holder socket is not a core.
     let _holder = UnixListener::bind(roots.herdr.join("default.holder.0a1b2c3d.sock")).unwrap();
 
@@ -207,7 +251,8 @@ fn zellij_sessions_and_live_herdr_terminals_are_listed() {
     assert_eq!(listing.skipped, Vec::new());
     let ids: Vec<&str> = listing.panes.iter().map(|pane| pane.id.as_str()).collect();
     // Of the fake core's three entries, only the live, well-formed one.
-    assert_eq!(ids, ["zellij:deploy", "herdr:default:t1"]);
+    assert_eq!(ids, ["zellij:deploy", "herdr:default:t1", "herdr:work:t1"]);
+    let _ = beside_state.join();
     assert_eq!(listing.panes[1].command.as_deref(), Some("claude"));
     assert!(listing.panes.iter().all(|pane| pane.can.is_empty()), "listed, not yet usable from here");
     let calls = core.join().unwrap();

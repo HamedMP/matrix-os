@@ -46,7 +46,7 @@ impl Multiplexer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pane {
-    /// `tmux:<socket>:%<n>`, `zellij:<session>` or `herdr:<session>:<address>`.
+    /// `tmux:<socket>:%<n>@<pid>`, `zellij:<session>` or `herdr:<session>:<address>`.
     pub id: String,
     pub multiplexer: Multiplexer,
     pub session: String,
@@ -90,6 +90,9 @@ pub struct Roots {
     pub zellij: PathBuf,
     /// Holds `<session>.sock` per herdr core.
     pub herdr: PathBuf,
+    /// Where herdr-core puts its sockets when the machine has no runtime
+    /// directory: one directory per session, with the sockets inside.
+    pub herdr_state: Option<PathBuf>,
 }
 
 impl Roots {
@@ -105,8 +108,15 @@ impl Roots {
             zellij: absolute("ZELLIJ_SOCKET_DIR")
                 .or_else(|| runtime.as_ref().map(|runtime| runtime.join("zellij")))
                 .unwrap_or_else(|| tmp.join(format!("zellij-{uid}"))),
+            // herdr-core uses the runtime directory, `/run/user/<uid>`
+            // when the variable is not set (an SSH login), and otherwise
+            // keeps its sockets beside each session's state.
             herdr: runtime
+                .or_else(|| Some(PathBuf::from(format!("/run/user/{uid}"))).filter(|dir| dir.is_dir()))
                 .map_or_else(|| tmp.join(format!("herdr-core-{uid}")), |runtime| runtime.join("herdr-core")),
+            herdr_state: absolute("XDG_STATE_HOME")
+                .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))
+                .map(|state| state.join("herdr-core")),
         }
     }
 }
@@ -143,11 +153,12 @@ fn entries(dir: &Path) -> Vec<(String, PathBuf)> {
 pub fn discover(roots: &Roots, uid: u32) -> Listing {
     let mut listing = Listing::default();
     for (name, path) in entries(&roots.tmux) {
-        match socket::verify(&path, uid).map(drop) {
+        // tmux's own client connects again by path for every command.
+        match socket::verify_for_reuse(&path, uid) {
             Ok(()) => {
                 for pane in tmux::list(&path).unwrap_or_default() {
                     listing.panes.push(Pane {
-                        id: format!("tmux:{name}:{}", pane.pane),
+                        id: format!("tmux:{name}:{}@{}", pane.pane, pane.pid),
                         multiplexer: Multiplexer::Tmux,
                         session: pane.session,
                         command: Some(pane.command),
@@ -180,14 +191,26 @@ pub fn discover(roots: &Roots, uid: u32) -> Listing {
             }
         }
     }
-    for (file, path) in entries(&roots.herdr) {
-        // `<session>.sock` is a core; `<session>.holder.<id>.sock` is one
-        // of its terminals' own holders.
-        let Some(session) = file.strip_suffix(".sock").filter(|session| !session.contains(".holder.")) else {
-            continue;
-        };
-        match socket::verify(&path, uid).map(drop) {
-            Ok(()) => listing.panes.extend(herdr_terminals(&path, session)),
+    // `<session>.sock` is a core; `<session>.holder.<id>.sock` is one of
+    // its terminals' own holders.
+    let core_session = |file: &str| {
+        file.strip_suffix(".sock").filter(|session| !session.contains(".holder.")).map(str::to_string)
+    };
+    let mut cores: Vec<(String, PathBuf)> = entries(&roots.herdr)
+        .into_iter()
+        .filter_map(|(file, path)| core_session(&file).map(|session| (session, path)))
+        .collect();
+    for (session, dir) in roots.herdr_state.iter().flat_map(|state| entries(state)) {
+        for (file, path) in entries(&dir) {
+            if core_session(&file).is_some() && !cores.iter().any(|(known, _)| *known == session) {
+                cores.push((session.clone(), path));
+            }
+        }
+    }
+    for (session, path) in cores {
+        // Asked over the very connection whose peer was checked.
+        match socket::verify(&path, uid) {
+            Ok(stream) => listing.panes.extend(herdr_terminals(stream, &session)),
             Err(reason) => skip(&mut listing, Multiplexer::Herdr, path, reason),
         }
     }
@@ -203,8 +226,8 @@ fn skip(listing: &mut Listing, multiplexer: Multiplexer, socket: PathBuf, reason
     }
 }
 
-fn herdr_terminals(socket: &Path, session: &str) -> Vec<Pane> {
-    let Ok(crate::herdr::client::Dial::Core(mut core)) = crate::herdr::client::dial(socket, HERDR_TIMEOUT)
+fn herdr_terminals(stream: std::os::unix::net::UnixStream, session: &str) -> Vec<Pane> {
+    let crate::herdr::client::Dial::Core(mut core) = crate::herdr::client::shake(stream, HERDR_TIMEOUT)
     else {
         return Vec::new();
     };
@@ -247,12 +270,24 @@ fn tmux_target(roots: &Roots, uid: u32, id: &str) -> Result<(PathBuf, tmux::Pane
         _ => return Err(unknown()),
     }
     let name = name.filter(|name| plain_name(name)).ok_or_else(unknown)?;
-    let pane = pane.and_then(tmux::PaneId::parse).ok_or_else(unknown)?;
+    // `%<n>@<pid>`: the pane, and the program that was in it when listed.
+    let (pane, pid) = pane.and_then(|pane| pane.split_once('@')).ok_or_else(unknown)?;
+    let pane = tmux::PaneId::parse(pane).ok_or_else(unknown)?;
+    let pid: u32 = pid.parse().ok().filter(|_| pid.len() <= 10).ok_or_else(unknown)?;
     let socket = roots.tmux.join(name);
     // Checked again at every use: the listing may be minutes old.
-    socket::verify(&socket, uid).map_err(|reason| {
+    socket::verify_for_reuse(&socket, uid).map_err(|reason| {
         Error::local(format!("Skipped {id}: {}. Nothing was sent to it.", reason.describe()))
     })?;
+    // After a tmux restart `%0` is a different shell. The id only reaches
+    // the pane that still runs the program it was listed with.
+    let same = tmux::list(&socket)?.iter().any(|listed| listed.pane == pane.as_str() && listed.pid == pid);
+    if !same {
+        return Err(Error::local(format!(
+            "{id} is not running any more (the pane was closed or tmux restarted). Nothing was sent. \
+             List the current panes with `matrix-node panes`."
+        )));
+    }
     Ok((socket, pane))
 }
 
@@ -304,11 +339,13 @@ pub fn command(
             tmux::read(&socket, &pane, *lines)?
         }
         PanesCommand::Input { id } => {
-            let (socket, pane) = tmux_target(&roots, uid, id)?;
+            // Read everything first: the ownership check must not go stale
+            // while standard input is still open.
             let mut typed = String::new();
             let mut limited = std::io::Read::take(input, tmux::MAX_INPUT_BYTES as u64 + 1);
             std::io::Read::read_to_string(&mut limited, &mut typed)
                 .map_err(|_| Error::local("Input must be text (UTF-8)."))?;
+            let (socket, pane) = tmux_target(&roots, uid, id)?;
             tmux::input(&socket, &pane, &typed)?;
             String::new()
         }

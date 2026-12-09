@@ -92,7 +92,19 @@ impl Ask<'_> {
             }
             // `-l`: literal characters, never key names. `--`: the text is
             // never read as an option, whatever it starts with.
-            Ask::Input { pane, text: typed } => text(&["send-keys", "-t", pane.as_str(), "-l", "--", typed]),
+            Ask::Input { pane, text: typed } => {
+                // tmux splits commands on an argument's trailing `;` before
+                // `send-keys` ever sees it; `\;` is how one is typed.
+                let escaped;
+                let typed = match typed.strip_suffix(';') {
+                    Some(body) => {
+                        escaped = format!("{body}\\;");
+                        escaped.as_str()
+                    }
+                    None => typed,
+                };
+                text(&["send-keys", "-t", pane.as_str(), "-l", "--", typed])
+            }
             Ask::Resize { pane, cols, rows } => {
                 text(&["resize-pane", "-t", pane.as_str(), "-x", &cols.to_string(), "-y", &rows.to_string()])
             }
@@ -257,6 +269,11 @@ mod tests {
     fn typed_text_is_always_literal_and_never_an_option_or_a_key_name() {
         let pane = PaneId::parse("%7").unwrap();
         // Text that looks like an option, a key name or another command.
+        // A trailing `;` would end the command for tmux: it is escaped.
+        let args = Ask::Input { pane: &pane, text: "echo done;" }.args();
+        assert_eq!(args.last().unwrap().to_string_lossy(), "echo done\\;");
+        let args = Ask::Input { pane: &pane, text: ";" }.args();
+        assert_eq!(args.last().unwrap().to_string_lossy(), "\\;");
         for typed in ["-t %1 kill-server", "Enter", "; kill-server", "C-c"] {
             let args = Ask::Input { pane: &pane, text: typed }.args();
             let args: Vec<String> = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
