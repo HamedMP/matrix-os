@@ -7,6 +7,18 @@ import { createClaudeNativeCredentialReader } from "../../packages/gateway/src/a
 const now = new Date("2026-10-07T15:00:00Z");
 const raw = { five_hour: { utilization: 3, resets_at: "2026-10-07T20:10:00.152986+00:00" }, seven_day: { utilization: 14, resets_at: "2026-10-12T13:00:00Z" } };
 const homes: string[] = [];
+it("reads named weekly limits when the provider omits model IDs and ignores duplicate and malformed entries", () => {
+  const limit = { kind: "weekly_scoped", percent: 44.12, resets_at: "2026-10-12T13:00:00Z",
+    scope: { model: { id: null, display_name: "Fable" } } };
+  const usage = normalizeClaudeNativeUsage({ ...raw, limits: [
+    { ...limit, percent: "42" }, limit, limit,
+    { ...limit, scope: { model: { display_name: "All models" } } },
+    { ...limit, scope: { model: { display_name: "raw@example.test" } } },
+  ] }, now);
+  expect(usage?.windows?.map(window => window.id)).toEqual(["five_hour", "seven_day", "seven_day_fable"]);
+  expect(usage?.windows?.at(-1)).toEqual({id: "seven_day_fable", label: "Fable weekly",
+    usedBasisPoints: 4412, resetsAt: "2026-10-12T13:00:00.000Z"});
+});
 afterEach(async () => { await Promise.all(homes.splice(0).map(home => rm(home, {recursive:true,force:true}))); });
 async function fixture(clock: () => Date = () => now) {
  const home = await mkdtemp(join(tmpdir(), "claude-usage-")); homes.push(home);
