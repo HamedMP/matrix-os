@@ -13,7 +13,8 @@ export const RabbitHandleSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
 export type RabbitHandle = z.infer<typeof RabbitHandleSchema>;
 
 /** A Studio computer id (WS-3 `StudioComputerId`); bounded and path-safe. */
-export const RabbitComputerIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
+export const RABBIT_COMPUTER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const RabbitComputerIdSchema = z.string().regex(RABBIT_COMPUTER_ID_PATTERN);
 
 const RESERVED_HANDLES = new Set(["rabbit", "matrix", "all", "everyone", "here", "channel"]);
 

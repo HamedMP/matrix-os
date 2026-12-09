@@ -254,6 +254,21 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
         ON bot_tool_checkpoints(owner_id, task_id, created_at, checkpoint_id)`.execute(trx);
     },
   },
+  {
+    version: 12,
+    name: "rabbit_organization_binding",
+    async up(trx) {
+      // Old org-scoped rows have no verified org binding and stay private until assigned by an org producer.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN organization_id TEXT CHECK (
+        organization_id IS NULL OR (scope = 'org' AND NOT is_matrix_rabbit
+          AND char_length(organization_id) <= 128 AND organization_id ~ '^org_[A-Za-z0-9_-]+$')
+      )`.execute(trx);
+      await sql`CREATE UNIQUE INDEX rabbit_profiles_org_rabbit
+        ON rabbit_profiles(organization_id, rabbit_id) WHERE archived_at IS NULL AND organization_id IS NOT NULL`.execute(trx);
+      await sql`CREATE INDEX rabbit_profiles_org_page
+        ON rabbit_profiles(organization_id, created_at, rabbit_id) WHERE archived_at IS NULL AND organization_id IS NOT NULL`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";
