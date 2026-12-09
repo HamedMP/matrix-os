@@ -7,6 +7,7 @@ import {
   fleetComputerLine,
   fleetComputerStatus,
   fleetMoveCount,
+  fleetStripChips,
   fleetSubtitle,
   type FleetTone,
   type MobileFleetAccount,
@@ -14,6 +15,8 @@ import {
 } from "@matrix-os/contracts/mobile";
 
 import { Button } from "@/components/ui/button";
+import { TerminalAgentLogo } from "@/components/terminal/TerminalAgentLogo";
+import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options";
 import { BackGlyph } from "../m/icons";
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
 import { readFleet } from "./web-mobile-reach";
@@ -116,4 +119,35 @@ export function WebFleetScreen({ home, onBack, onMove }: { home: StudioComputer;
       ) : null}
     </div>
   );
+}
+
+const CHIP: Record<FleetTone, string> = { online: "border-border", waiting: "border-border", attention: "border-warning text-warning", offline: "border-border text-muted-foreground" };
+
+/**
+ * M/Fleet strip (M17.0 `3325:219386`) on top of Needs you (M17.1): one chip per
+ * computer and account. Hidden until the computer serves mission control.
+ */
+export function WebFleetStrip({ home, onOpen }: { home: StudioComputer; onOpen: () => void }) {
+  const fleet = useQuery({
+    queryKey: fleetQueryKey(home.id),
+    queryFn: () => readFleet(home),
+    refetchInterval: 30_000,
+    retry: (failures: number, error: unknown) => !(error instanceof WebFeatureUnsupportedError) && failures < 1,
+  });
+  if (!fleet.data) return null;
+  const chips = fleetStripChips(fleet.data);
+  return (
+    <button type="button" aria-label={`Fleet: ${fleetSubtitle(fleet.data)}`} onClick={onOpen} className="mx-4 mb-2 flex gap-2 overflow-x-auto rounded-[14px] bg-secondary/60 p-1.5 text-left">
+      {chips.map((chip) => (
+        <span key={chip.id} data-testid={`fleet-chip-${chip.id}`} className={`flex shrink-0 items-center gap-1.5 rounded-full border bg-background px-2.5 py-1 text-sm ${CHIP[chip.tone]}`}>
+          {chip.harness ? <TerminalAgentLogoOrDot harness={chip.harness} /> : <span aria-hidden="true" className={`size-2 rounded-full ${DOT[chip.tone]}`} />}
+          {chip.label}
+        </span>
+      ))}
+    </button>
+  );
+}
+
+function TerminalAgentLogoOrDot({ harness }: { harness: string }) {
+  return isTerminalAgentId(harness) ? <TerminalAgentLogo agent={harness} compact /> : <span aria-hidden="true" className="size-2 rounded-full bg-muted-foreground/50" />;
 }

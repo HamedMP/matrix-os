@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
+import { MobileFleetSnapshotSchema } from "@matrix-os/contracts/mobile";
+
 import { MApprovalCard } from "../../components/m/ApprovalCard";
 import { InboxScreen } from "../../components/inbox/InboxScreen";
 import type { InboxItem } from "../../lib/inbox/contract";
@@ -14,6 +16,7 @@ let mockPermission: "granted" | "denied" = "granted";
 jest.mock("@/lib/push-permission-timing", () => ({ readPushPermission: async () => mockPermission }));
 let mockInbox: unknown = null;
 jest.mock("@/lib/inbox/inbox-context", () => ({ useInboxContext: () => ({ inbox: mockInbox, computerCount: 2, viewOf: () => undefined }) }));
+jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeFleet: () => ({ home: null, snapshot: null }) }));
 
 const NOW = Date.now();
 const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
@@ -25,10 +28,10 @@ function inbox(states: Record<string, ComputerInboxState>): InboxState {
   return { merged: mergeInbox(computers, states, NOW), states, loading: false, inventoryFailed: false, refresh: jest.fn(async () => undefined) };
 }
 
-function renderInbox(value: InboxState) {
+function renderInbox(value: InboxState, fleet?: Parameters<typeof InboxScreen>[0]["fleet"]) {
   return render(
     <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
-      <InboxScreen inbox={value} computerCount={2} viewOf={() => undefined} />
+      <InboxScreen inbox={value} computerCount={2} viewOf={() => undefined} fleet={fleet} />
     </SafeAreaInsetsContext.Provider>,
   );
 }
@@ -66,6 +69,23 @@ describe("Inbox (M4.1, M4.3)", () => {
     expect(screen.getByText("e2e finished")).toBeTruthy();
     fireEvent.press(screen.getByRole("radio", { name: "Activity" }));
     expect(screen.getByText("Approve 3 file changes")).toBeTruthy();
+  });
+
+  it("puts the fleet strip on top of Needs you and opens Fleet from it (M17.0, M17.1)", async () => {
+    const snapshot = MobileFleetSnapshotSchema.parse({
+      computers: [{ computerId: "a:primary", name: "Main computer", state: "ok", cpuPct: 31, ramPct: 44, lastSeenAt: null, queuedCount: 0, saturatedSince: null }],
+      accounts: [{ accountId: "acc_claude", harness: "claude", label: "Claude", level: "critical", fiveHourPct: 92, weeklyPct: null, resetsAt: null, weeklyResetsAt: null, agentCount: 3, runOutEstimate: null, observedAt: new Date(NOW).toISOString(), stale: false }],
+      creditMinor: null, creditLimitMinor: null, agents: [], limits: [], warning: true, observedAt: new Date(NOW).toISOString(),
+    });
+    const onOpen = jest.fn();
+    renderInbox(inbox({ "a:primary": { kind: "ok", asOf: NOW, items: [] }, "a:mac": { kind: "ok", asOf: NOW, items: [] } }), { snapshot, onOpen });
+    await act(async () => undefined);
+    expect(screen.getByText("Main 31%")).toBeTruthy();
+    expect(screen.getByText("92%")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Fleet: 1 computer · 1 account" }));
+    expect(onOpen).toHaveBeenCalled();
+    fireEvent.press(screen.getByRole("radio", { name: "Activity" }));
+    expect(screen.queryByText("Main 31%")).toBeNull();
   });
 
   it("says All caught up only when every computer answered", async () => {

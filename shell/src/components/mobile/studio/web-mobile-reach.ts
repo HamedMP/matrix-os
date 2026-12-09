@@ -86,8 +86,5 @@ export async function searchStore(computer: StudioComputer, query: string, fetch
   return parseListings(Ws8PageSchema.parse(await call(endpoint(computer.baseUrl, "/api/store/search", { q: query.slice(0, 120) }), { method: "GET" }, fetchImpl)).items);
 }
 
-/** The owner's primary computer, else the first online one (Brain and Store live there). */
-export function homeComputer(computers: readonly StudioComputer[]): StudioComputer | null {
-  const online = computers.filter((computer) => computer.availability === "available");
-  return online.find((computer) => computer.slot === "primary") ?? online[0] ?? null;
-}
+// Shared with Native (mission control and Brain pick the same computer).
+export { homeComputer } from "@matrix-os/contracts/mobile";

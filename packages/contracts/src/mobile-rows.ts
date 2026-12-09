@@ -1,4 +1,4 @@
-import type { StudioSession, SummaryState } from "./mobile.js";
+import type { StudioComputer, StudioSession, SummaryState } from "./mobile.js";
 
 // The platform's fixed names for Matrix-run computers; people's own names are never rewritten.
 const MATRIX_COMPUTER_NAMES: Readonly<Record<string, string>> = {
@@ -70,4 +70,10 @@ export function filterSummaryStates(states: Readonly<Record<string, SummaryState
 /** M2.12 (`3216:2452`): a computer whose sessions could not be read, named, with Retry beside it. */
 export function computerLoadFailed(label: string): string {
   return `Couldn't load ${label}`;
+}
+
+/** The owner's primary computer, else the first online one (Brain, Store and mission control live there). */
+export function homeComputer(computers: readonly StudioComputer[]): StudioComputer | null {
+  const online = computers.filter((computer) => computer.availability === "available");
+  return online.find((computer) => computer.slot === "primary") ?? online[0] ?? null;
 }

@@ -19,6 +19,8 @@ import { useMobileShellStore } from "@/stores/mobile-shell-store";
 import type { WebMobileData } from "./use-web-mobile-data";
 import type { useWebDecide } from "./use-web-mobile-data";
 import { WebSegmented } from "./WebSegmented";
+import { WebFleetScreen, WebFleetStrip } from "./WebFleetScreen";
+import { homeComputer } from "./web-mobile-reach";
 
 function outcome(view: DecisionView | undefined): string | null {
   if (!view) return null;
@@ -73,6 +75,9 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   const openItem = useMobileShellStore((state) => state.openItem);
   const openInboxItem = useMobileShellStore((state) => state.openInboxItem);
   const [segment, setSegment] = useState<InboxSegment>("needs_you");
+  const [fleetOpen, setFleetOpen] = useState(false);
+  // Mission control lives on the home computer (M17).
+  const home = homeComputer(data.computers);
   const { inbox } = data;
   const count = needsYouCount(inbox);
   const empty = inboxEmptyMessage(inbox);
@@ -83,6 +88,8 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   // The computer list decides which inboxes exist: until it answers, never claim there are none.
   if (data.computers.length === 0 && (data.loading || data.failed)) return <InboxComputersPending loading={data.loading} onRetry={() => void data.refresh()} />;
 
+  if (fleetOpen && home) return <WebFleetScreen home={home} onBack={() => setFleetOpen(false)} />;
+
   if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
 
   return (
@@ -91,6 +98,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
         <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
         <p className="text-sm text-muted-foreground">{inboxSubtitle(count, data.computers.length)}</p>
       </header>
+      {home && segment === "needs_you" ? <WebFleetStrip home={home} onOpen={() => setFleetOpen(true)} /> : null}
       <InboxSegments segment={segment} count={count} onSegment={setSegment} />
       {inbox.unsupported.length > 0 ? <p className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Update Matrix on ${inbox.unsupported.join(", ")} to see its agents here.`}</p> : null}
       {sections.length === 0 && segment === "needs_you" && empty ? <InboxEmpty empty={empty} onRetry={() => void data.refresh()} /> : null}

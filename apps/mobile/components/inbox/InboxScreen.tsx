@@ -8,8 +8,10 @@ import { MEmptyState } from "@/components/m/EmptyState";
 import { MInboxRow } from "@/components/m/InboxRow";
 import { MNavBar } from "@/components/m/NavBar";
 import { MSegmentedControl } from "@/components/m/SegmentedControl";
+import { MFleetStrip } from "@/components/m/FleetStrip";
 import { withRefreshTap } from "@/lib/haptics";
 import { elsewhereMessage, optionLabel, type DecisionView } from "@/lib/inbox/decide";
+import type { MobileFleetSnapshot } from "@matrix-os/contracts/mobile";
 import { ageLabel, inboxEmptyMessage, inboxSegmentSections, needsYouCount, primaryAction, type InboxSegment, type MergedInboxItem } from "@/lib/inbox/model";
 import type { InboxState } from "@/lib/inbox/use-inbox";
 import { mTokens } from "@/lib/m-tokens";
@@ -40,6 +42,8 @@ export interface InboxScreenProps {
   onOpenNotificationSettings?: () => void;
   computerCount: number;
   viewOf: (item: MergedInboxItem) => DecisionView | undefined;
+  /** M17 fleet strip on top of Needs you, once the home computer serves mission control. */
+  fleet?: { snapshot: MobileFleetSnapshot; onOpen: () => void } | null;
 }
 
 type Segment = InboxSegment;
@@ -48,7 +52,7 @@ function inboxSubtitle(count: number, computers: number): string {
   return `${count} need${count === 1 ? "s" : ""} you · across ${computers} ${computers === 1 ? "computer" : "computers"}`;
 }
 
-function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNotificationSettings, unsupported }: {
+function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNotificationSettings, unsupported, fleet }: {
   subtitle: string | undefined;
   count: number;
   segment: Segment;
@@ -56,10 +60,12 @@ function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNo
   blockedRow: InboxScreenProps["blockedRow"];
   onOpenNotificationSettings: InboxScreenProps["onOpenNotificationSettings"];
   unsupported: readonly string[];
+  fleet: InboxScreenProps["fleet"];
 }) {
   return (
     <View>
       <MNavBar title="Inbox" subtitle={subtitle} />
+      {fleet && segment === "needs_you" ? <View style={styles.segments}><MFleetStrip snapshot={fleet.snapshot} onOpen={fleet.onOpen} /></View> : null}
       <View style={styles.segments}>
         <MSegmentedControl
           accessibilityLabel="Inbox view"
@@ -101,7 +107,7 @@ function InboxListEmpty({ empty, segment, onRetry }: { empty: { title: string; d
 }
 
 /** M4.1 Inbox (`3219:4018`): what needs you on every computer, oldest first; honest empty state (M4.3). */
-export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings }: InboxScreenProps) {
+export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings, fleet }: InboxScreenProps) {
   const router = useRouter();
   const now = useNow(30_000);
   const [segment, setSegment] = useState<Segment>("needs_you");
@@ -128,6 +134,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
       blockedRow={blockedRow}
       onOpenNotificationSettings={onOpenNotificationSettings}
       unsupported={merged.unsupported}
+      fleet={fleet}
     />
   );
 
