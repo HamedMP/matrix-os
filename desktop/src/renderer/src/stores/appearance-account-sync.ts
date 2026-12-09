@@ -2,7 +2,7 @@ import type { ThemeActive } from '@matrix-os/contracts/theme-file';
 import type { ApiClient } from '../lib/api';
 import { matrixClientFor } from '../lib/matrix-client';
 import { onEvent } from '../lib/operator';
-import { themeEventRefresh } from './theme-event-refresh';
+import { themeEventRefresh } from '@matrix-os/ui/theme-gallery';
 import { useConnection } from './connection';
 
 /** Bind the mutation and its conflict recovery to the same trusted credential generation. */

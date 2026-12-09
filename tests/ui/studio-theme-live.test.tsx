@@ -19,7 +19,7 @@ const io = vi.hoisted(() => ({
 }));
 
 vi.mock("../../shell/src/lib/matrix-client", () => ({
-  getShellMatrixClient: () => ({ themes: io, subscribe: io.subscribe }),
+  getShellMatrixClient: () => ({ themes: io, subscribe: io.subscribe, flags: { get: () => io.enabled } }),
   useStudioFlag: () => true,
 }));
 vi.mock("../../desktop/src/renderer/src/lib/matrix-client", () => ({
@@ -60,18 +60,36 @@ function active(mode: ThemeActive["mode"], revision: number): ThemeActive {
   return ThemeActiveSchema.parse({ themeId: "matrix", mode, revision, accent: null, fellBack: false });
 }
 
-it("keeps a newer Electron event when an earlier theme write acknowledges late", async () => {
+it.each([["Web", WebStudioThemes], ["Electron", ElectronStudioThemes]] as const)(
+  "keeps a newer %s event when an earlier theme write acknowledges late", async (_host, Block) => {
   const saved = Promise.withResolvers<ThemeActive>();
   io.active.mockResolvedValueOnce(active("light", 1)).mockResolvedValueOnce(active("system", 3));
   io.list.mockResolvedValue({ items: [], skipped: 0 });
   io.apply.mockReturnValueOnce(saved.promise);
-  render(<ElectronStudioThemes />);
+  render(<Block />);
   const button = await screen.findByRole("radio", { name: "dark" });
   await act(async () => { fireEvent.click(button); });
   await act(async () => { io.subscribe.mock.calls[0]![1].onLive(); });
   await act(async () => { saved.resolve(active("dark", 2)); });
   expect(screen.getByRole("radio", { name: "system" }).getAttribute("aria-checked")).toBe("true");
 });
+
+it.each([["Web", WebStudioThemes], ["Electron", ElectronStudioThemes]] as const)(
+  "admits only one %s write until the first request settles", async (_host, Block) => {
+    const saved = Promise.withResolvers<ThemeActive>();
+    io.active.mockResolvedValue(active("light", 1));
+    io.list.mockResolvedValue({ items: [], skipped: 0 });
+    io.apply.mockReturnValue(saved.promise);
+    render(<Block />);
+    const dark = await screen.findByRole("radio", { name: "dark" });
+    fireEvent.click(dark);
+    fireEvent.click(screen.getByRole("radio", { name: "system" }));
+    expect(io.apply).toHaveBeenCalledTimes(1);
+    expect(dark.closest("fieldset")?.disabled).toBe(true);
+    await act(async () => { saved.resolve(active("dark", 2)); });
+    expect(dark.closest("fieldset")?.disabled).toBe(false);
+  },
+);
 
 it.each([
   ["Web", WebStudioThemes],
