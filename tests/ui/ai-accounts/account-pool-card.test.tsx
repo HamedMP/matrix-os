@@ -46,12 +46,14 @@ describe("AccountPoolCard", () => {
   it("shows measured account windows and saves the limit rule for the selected harness", async () => {
     const api = client();
     render(<AccountPoolCard client={api} observations={{ "key-a": {
-      windows: [{ label: "5h", percent: 82, detail: "82% · resets in 1h 12m" }], inUseBy: 4,
+      windows: [{ label: "5h", percent: 82, detail: "82% · resets in 1h 12m" }], inUseBy: 4, harnesses: ["opencode", "pi"],
     } }} />);
     const accounts = await screen.findByRole("region", { name: "Accounts" });
     expect(within(accounts).getByRole("progressbar", { name: "key-a 5h" }).getAttribute("aria-valuenow")).toBe("82");
     expect(within(accounts).getAllByRole("progressbar")).toHaveLength(1);
     expect(within(accounts).getByText("In use · 4 agents")).toBeTruthy();
+    expect(within(accounts).getByText("OpenCode, Pi · API key")).toBeTruthy();
+    expect(within(accounts).getByText("Claude Code · subscription")).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /Switch account, same model/ }));
     await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ harness: "claude", onLimit: "switch", baseRevision: 3 }));
   });

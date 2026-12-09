@@ -200,3 +200,5 @@
   .mx-account-quotas__windows { grid-row: 2; grid-column: 1 / -1; }
 }
 .mx-account-quotas { container-type: inline-size; }
+
+.mx-account-quotas__actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }

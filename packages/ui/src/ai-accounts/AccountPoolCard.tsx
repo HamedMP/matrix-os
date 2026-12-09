@@ -7,13 +7,11 @@ import {
   type PoolHarness,
   type PoolLimitPolicy,
 } from "@matrix-os/contracts/ai-accounts";
+import { HARNESS_LABELS } from "./harness-labels.js";
 import { AccountQuotaList, type AccountObservation } from "./AccountQuotaList.js";
 import { PoolConflictError, type AccountPoolClient } from "./pool-client.js";
 
 export const POOL_UNDO_MS = 5_000;
-const HARNESS_LABELS: Record<PoolHarness, string> = {
-  claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", antigravity: "Antigravity", hermes: "Hermes",
-};
 const KIND_LABELS: Record<PoolAccountKind, string> = {
   personal_subscription: "Personal · manual only", team_seat: "Team seat", api_key: "API key", matrix_credit: "Matrix AI credit",
 };
@@ -113,6 +111,12 @@ export function AccountPoolCard({ client, observations }: {
   useEffect(() => () => { if (removalTimer.current) clearTimeout(removalTimer.current); }, []);
 
   const members = (local ?? []).filter((member) => member.id !== pendingRemoval?.id);
+  const removeMember = (member: Members[number]) => {
+    flushRemoval();
+    pendingRef.current = { id: member.id, label: member.label };
+    setPendingRemoval(pendingRef.current);
+    removalTimer.current = setTimeout(flushRemoval, POOL_UNDO_MS);
+  };
   const move = (index: number, delta: number) => {
     const next = [...members];
     const [item] = next.splice(index, 1);
@@ -152,7 +156,7 @@ export function AccountPoolCard({ client, observations }: {
       ) : null}
       {error ? <p className="mx-settings-error" role="alert">The account pool is unavailable right now. <button type="button" className="mx-button" onClick={() => void load()}>Retry</button></p> : null}
       {pool && members.length === 0 ? <p className="mx-pool__empty">No accounts for {HARNESS_LABELS[harness]} yet. Add one below.</p> : null}
-      {pool && <AccountQuotaList members={members} observations={observations}
+      {pool && <AccountQuotaList members={members} observations={observations} onRemove={removeMember} onMove={move}
         candidates={members.length < 8 ? addable : []}
         onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
@@ -173,12 +177,7 @@ export function AccountPoolCard({ client, observations }: {
             <span className="mx-pool__label">{member.label}<small>{KIND_LABELS[member.kind]}</small></span>
             <button type="button" className="mx-button mx-button--quiet" aria-label={`Move ${member.label} up`} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
             <button type="button" className="mx-button mx-button--quiet" aria-label={`Move ${member.label} down`} disabled={index === members.length - 1} onClick={() => move(index, 1)}>↓</button>
-            <button type="button" className="mx-button mx-button--quiet" aria-label={`Remove ${member.label}`} onClick={() => {
-              flushRemoval();
-              pendingRef.current = { id: member.id, label: member.label };
-              setPendingRemoval(pendingRef.current);
-              removalTimer.current = setTimeout(flushRemoval, POOL_UNDO_MS);
-            }}>Remove</button>
+            <button type="button" className="mx-button mx-button--quiet" aria-label={`Remove ${member.label}`} onClick={() => removeMember(member)}>Remove</button>
           </li>
         ))}
       </ol>
