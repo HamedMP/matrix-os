@@ -34,9 +34,10 @@ type Row = Selectable<OfficeHomeDatabase["office_home_items"]>;
 export const OFFICE_HOME_UNDO_TTL_MS = 30_000;
 /**
  * A removed row is kept this long as the record of its removal, then deleted
- * by the next write. It is also the reporting window of a dated edit: a save
- * report older than this never creates a row, so a report written before a
- * removal is refused by the tombstone while it exists and by its age after.
+ * by the next write. It is also the reporting window of a dated edit: a
+ * report older than this never creates a row (the owner's dated save never
+ * does), so a report written before a removal is refused by the tombstone
+ * while it exists and by its age after.
  */
 export const OFFICE_HOME_REMOVED_TTL_MS = 15 * 60_000;
 /** Removed rows kept per (owner, app); the oldest removals beyond it are deleted. */
@@ -214,13 +215,15 @@ export class OfficeHomeRepository {
     const afterRemoval = by && input.editedAt
       ? sql<boolean>`(office_home_items.removed_at IS NULL OR office_home_items.removed_at < ${editedAt})`
       : sql<boolean>`true`;
-    // A dated report older than the removal retention may describe a write from before a removal
-    // whose tombstone is already purged: it updates a row that is there and never creates one.
-    const tooOldToCreate = Boolean(by && input.editedAt) && editedAt.getTime() < at.getTime() - OFFICE_HOME_REMOVED_TTL_MS;
+    // A dated report may describe a write from before a removal whose tombstone is already gone
+    // (purged, or evicted at the cap). The owner's dated save is of a file they had open, so it
+    // updates the row that is there and never creates one; neither does any report past the retention.
+    const updateOnly = Boolean(by && input.editedAt)
+      && ((intent === "save" && by?.kind === "owner") || editedAt.getTime() < at.getTime() - OFFICE_HOME_REMOVED_TTL_MS);
     return this.write(budget, async (trx) => {
       // The lock keeps the row checked here in place until the upsert: every insert and delete holds it.
       await lockOwnerApp(trx, input.ownerId, input.app);
-      if (tooOldToCreate) {
+      if (updateOnly) {
         const known = await trx.selectFrom("office_home_items").select("id")
           .where("owner_id", "=", input.ownerId).where("app", "=", input.app).where("path", "=", input.path).executeTakeFirst();
         if (!known) throw new OfficeHomeError("not_found");

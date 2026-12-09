@@ -79,8 +79,10 @@ describe("agent edits mark the home row (spec 2788 §5)", () => {
     const repository = new OfficeHomeRepository(db);
     const service = new OfficeHomeService({
       homePath: home, repository,
-      publish: ({ revision }) => { if (revision === 2) assistantPublished.resolve(); },
+      publish: ({ revision }) => { if (revision === 3) assistantPublished.resolve(); },
     });
+    // The owner has the file open: their dated save updates its row and never creates one.
+    await service.touch("owner", { app: "docs", path, source: "matrix_home", edited: false });
     const documents = new OfficeDocumentService({ homePath: home, engine, onEdited: agentEditToucher(service, "owner") });
     const assistant = await propose(documents);
     expect(assistant.saved).toBe(true);
