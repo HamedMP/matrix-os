@@ -81,3 +81,18 @@ it.each([
     kind: "spawn", target: "approved-verifier", ...limits,
   })).toBe("paused");
 });
+
+it("expires the exact plan deadline even while the driver's independent lease remains live", async () => {
+  const { createConductor } = await import("../../../packages/gateway/src/agents/mission/conductor.js");
+  let time = Date.UTC(2026, 11, 9);
+  const c = createConductor(db, () => new Date(time));
+  await c.approve(OWNER, goal, 0, 40, 20);
+  time += 3_590_000;
+  await c.approve(OWNER, goal, 0, 40, 20);
+  const { epoch } = await c.elect(goal, identity, run);
+  expect(await c.readDriver(identity, run)).toMatchObject({ driverEpoch: epoch });
+  time += 10_000;
+  expect(await c.readDriver(identity, run)).toBeNull();
+  await expect(c.reserve(goal, identity, run, epoch, "n1", { kind: "notify", target: "owner", tokens: 0, costMinor: 0 })).rejects.toMatchObject({ code: "conflict" });
+  await expect(c.elect(goal, identity, run)).rejects.toMatchObject({ code: "conflict" });
+});

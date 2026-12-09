@@ -183,7 +183,7 @@ export interface MissionDatabase extends AgentsDatabase {
   mission_conductor: {
     owner_id: string; goal_id: string; plan_revision: number; epoch: number; paused: boolean;
     driver: ColumnType<unknown, string | null, string | null>; lease_until: Timestamp | null;
-    token_cap: number; cost_cap: number; tokens_reserved: number; cost_reserved: number;
+    deadline: Timestamp | null; token_cap: number; cost_cap: number; tokens_reserved: number; cost_reserved: number;
   };
   mission_pause_all: { owner_id: string; paused: boolean };
   mission_driver_actions: { owner_id: string; goal_id: string; event_id: string; kind: string; target: string; digest: string; created_at: Timestamp; finished_at: Timestamp | null };
@@ -291,7 +291,15 @@ export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, na
   async up(trx) {
     await sql`ALTER TABLE mission_goals ADD COLUMN create_plan JSONB`.execute(trx);
   },
-}, { version: 4, name: "goal_conductor", up: migrateConductor }, { version: 5, name: "agent_reports", up: migrateReports }];
+}, { version: 4, name: "goal_conductor", up: migrateConductor }, { version: 5, name: "agent_reports", up: migrateReports }, {
+  version: 6, name: "conductor_deadline",
+  async up(trx) {
+    await sql`ALTER TABLE mission_conductor ADD COLUMN deadline timestamptz`.execute(trx);
+    // Previous approvals did not retain the approval time. Require fresh approval for their timed plans.
+    await sql`UPDATE mission_conductor c SET paused=true, driver=NULL, lease_until=NULL, epoch=c.epoch+1
+      FROM mission_goals g WHERE c.owner_id=g.owner_id AND c.goal_id=g.id AND g.create_plan->'stopAt'->>'maxHours' IS NOT NULL`.execute(trx);
+  },
+}];
 
 /** Applies every missing version in ascending order inside one transaction, under an advisory lock. */
 export async function bootstrapMissionDatabase(db: Kysely<MissionDatabase>, migrations: readonly MissionMigration[] = MISSION_MIGRATIONS): Promise<number[]> {

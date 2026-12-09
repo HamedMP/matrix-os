@@ -31,6 +31,7 @@ export function createConductor(db: Kysely<MissionDatabase>, now: () => Date = (
   function active(trx: Kysely<MissionDatabase>, owner: string) {
     return trx.selectFrom("mission_conductor as c").innerJoin("mission_goals as g", join => join.onRef("c.goal_id", "=", "g.id").onRef("c.owner_id", "=", "g.owner_id"))
       .selectAll("c").where("c.owner_id", "=", owner).where("c.paused", "=", false).where("g.archived_at", "is", null)
+      .where(eb => eb.or([eb("c.deadline", "is", null), eb("c.deadline", ">", now())]))
       .whereRef("g.revision", "=", "c.plan_revision").where(eb => eb.not(eb.exists(eb.selectFrom("mission_pause_all")
         .select("owner_id").where("owner_id", "=", owner).where("paused", "=", true))));
   }
@@ -50,11 +51,13 @@ export function createConductor(db: Kysely<MissionDatabase>, now: () => Date = (
           .where("id", "=", goal).where("archived_at", "is", null).forUpdate().executeTakeFirst();
         if (!plan) throw new AgentsError("not_found");
         if (plan.revision !== revision) throw new AgentsError("stale_revision");
-        const budget = z.object({ stopAt: z.object({ budgetMinor: bounded.nullable() }) }).safeParse(plan.create_plan);
+        const budget = z.object({ stopAt: z.object({ budgetMinor: bounded.nullable(), maxHours: z.number().int().min(1).max(8).nullable().optional() }) }).safeParse(plan.create_plan);
         if (!budget.success || (budget.data.stopAt.budgetMinor !== null && costMinor > budget.data.stopAt.budgetMinor)) throw new AgentsError("invalid_request");
-        await sql`INSERT INTO mission_conductor(owner_id,goal_id,plan_revision,token_cap,cost_cap) VALUES(${owner},${goal},${revision},${tokens},${costMinor})
+        const hours = budget.data.stopAt.maxHours;
+        const deadline = hours ? new Date(+now() + hours * 3_600_000) : null;
+        await sql`INSERT INTO mission_conductor(owner_id,goal_id,plan_revision,token_cap,cost_cap,deadline) VALUES(${owner},${goal},${revision},${tokens},${costMinor},${deadline})
           ON CONFLICT(owner_id,goal_id) DO UPDATE SET plan_revision=excluded.plan_revision,token_cap=excluded.token_cap,cost_cap=excluded.cost_cap,
-          paused=false,driver=NULL,lease_until=NULL,epoch=mission_conductor.epoch+1
+          deadline=excluded.deadline,paused=false,driver=NULL,lease_until=NULL,epoch=mission_conductor.epoch+1
           WHERE mission_conductor.paused OR (mission_conductor.plan_revision,mission_conductor.token_cap,mission_conductor.cost_cap)
             IS DISTINCT FROM (excluded.plan_revision,excluded.token_cap,excluded.cost_cap)`.execute(trx);
         return { approved: true as const, revision };
