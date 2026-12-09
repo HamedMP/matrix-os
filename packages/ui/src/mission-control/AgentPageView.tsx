@@ -6,7 +6,7 @@ import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { BlockGroup, BlockView, ChildAgentCard, groupBlocks, ResultBlock } from "./AgentBlocks.js";
+import { ApprovalDecideContext, BlockGroup, BlockView, ChildAgentCard, groupBlocks, ResultBlock, type ApprovalDecision } from "./AgentBlocks.js";
 import { MentionComposer } from "./MentionComposer.js";
 
 type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
@@ -103,6 +103,7 @@ export function AgentPageView({ client, lineageId, onOpenAgent, onBack, onMove }
           {data?.catchingUp ? <span className="sx-meta" role="status">Catching up</span> : null}
           {data ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onMove([data.agent.lineageId])}>Move…</Button> : null}
         </header>
+        <ApprovalDecideContext.Provider value={(approvalId: string, decision: ApprovalDecision) => client.activity.decide({ approvalId, decision })}>
         <div className="mc-page-body">
           {page.status === "loading" && !data ? <SectionLoading slow={page.slow} label="Loading agent page" /> : null}
           {!data && page.status === "error" ? <SectionError title="Agent page unavailable" onRetry={page.reload} /> : null}
@@ -122,6 +123,7 @@ export function AgentPageView({ client, lineageId, onOpenAgent, onBack, onMove }
             );
           }) : null}
         </div>
+        </ApprovalDecideContext.Provider>
         {data ? <MentionComposer client={client} lineageId={data.agent.lineageId} onSent={page.reload} /> : null}
       </div>
       {data ? <Rail client={client} page={data} onOpenAgent={onOpenAgent} /> : null}

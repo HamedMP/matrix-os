@@ -27,6 +27,20 @@ describe("85.14 Agent page · the coordinator as ordered blocks (and 85.4 result
   });
 });
 
+describe("85.14 / 80.4 Child blocked on a permission · approve in the parent", () => {
+  it("decides the child's pending approval from the parent page and shows the result", async () => {
+    const client = createMissionFixtureClient({ now });
+    const decide = vi.spyOn(client.activity, "decide");
+    render(<MissionControlApp client={client} initialAgent="coordinator" />);
+    const page = await screen.findByTestId("agent-page");
+    const block = await within(page).findByRole("group", { name: "ws9-d2-runs wants to run pnpm install" });
+    fireEvent.click(within(block).getByRole("button", { name: "Approve for this chat" }));
+    await waitFor(() => expect(decide).toHaveBeenCalledWith({ approvalId: "apr-runs-1", decision: "allow_session" }));
+    expect(await within(block).findByText("Approved for this chat")).toBeTruthy();
+    expect(within(block).queryByRole("button", { name: "Deny" })).toBeNull();
+  });
+});
+
 describe("85.15 Entering a subagent · same view, breadcrumbs back up (85.17 backlinks)", () => {
   it("opens a child with the same blocks and rail, result blocks with facts, and goes back up through the breadcrumbs", async () => {
     render(<MissionControlApp client={createMissionFixtureClient({ now })} initialAgent="coordinator" />);

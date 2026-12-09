@@ -201,3 +201,7 @@
 .mc-approval .sx-row-actions { margin-top: var(--studio-space-1); }
 aside.mc-panel .mc-panel-body { padding: var(--studio-space-4); gap: var(--studio-space-2-5, 10px); }
 aside.mc-panel .mc-panel-body > .mc-title:first-child { font: var(--studio-text-body-strong); margin-bottom: var(--studio-space-1); }
+
+/* 85.14: a child's pending approval in the parent page, answered in place. */
+.mc-approval-block { gap: var(--studio-space-2-5, 10px); }
+.mc-approval-block .mc-result-head { gap: var(--studio-space-2); }
