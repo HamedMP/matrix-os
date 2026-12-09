@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { goBack, restoreTab, restoreWorkspace, useWorkspace } from "./workspace";
+import { configureTakeoverRails, goBack, restoreTab, restoreWorkspace, useWorkspace } from "./workspace";
 
 const tab = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "terminal", title: id, computer: "primary", params: { workspaceId: "w1", tabId: id }, ...extra });
 
@@ -91,5 +91,42 @@ describe("workspace tabs", () => {
     expect(useWorkspace.getState().tabs).toBe(before);
     useWorkspace.getState().updateTab("a", { status: "done" });
     expect(useWorkspace.getState().tabs).not.toBe(before);
+  });
+});
+
+describe("rail destinations (one model for every page)", () => {
+  beforeEach(() => {
+    configureTakeoverRails(["agents", "settings"]);
+    useWorkspace.setState({ rail: "studio", tabs: [], activeTabId: null, railTabs: {}, closed: [], recent: [] });
+  });
+
+  it("a page opens on its home, and Studio comes back to the work", () => {
+    const work = useWorkspace.getState().openTab(tab("work"));
+    useWorkspace.getState().setRail("brain");
+    expect(useWorkspace.getState().activeTabId).toBeNull();
+    const note = useWorkspace.getState().openTab(tab("note"));
+    useWorkspace.getState().setRail("studio");
+    expect(useWorkspace.getState().activeTabId).toBe(work);
+    useWorkspace.getState().setRail("brain");
+    expect(useWorkspace.getState().activeTabId).toBe(note);
+  });
+
+  it("clicking the active page goes to its home; a closed remembered tab falls back to home", () => {
+    useWorkspace.getState().setRail("brain");
+    const note = useWorkspace.getState().openTab(tab("note"));
+    useWorkspace.getState().showRailHome("brain");
+    expect(useWorkspace.getState().activeTabId).toBeNull();
+    useWorkspace.getState().activateTab(note);
+    useWorkspace.getState().setRail("studio");
+    useWorkspace.getState().closeTab(note);
+    useWorkspace.getState().setRail("brain");
+    expect(useWorkspace.getState().activeTabId).toBeNull();
+  });
+
+  it("opening a tab from a takeover page shows it in Studio instead of hiding it under the page", () => {
+    useWorkspace.getState().setRail("agents");
+    const chat = useWorkspace.getState().openTab(tab("chat"));
+    expect(useWorkspace.getState().rail).toBe("studio");
+    expect(useWorkspace.getState().activeTabId).toBe(chat);
   });
 });

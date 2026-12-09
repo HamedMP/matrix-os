@@ -8,6 +8,8 @@ interface WorkspaceState {
   rail: string;
   tabs: Tab[];
   activeTabId: string | null;
+  /** The tab each rail destination last showed: leaving a page and coming back returns to it (Studio returns to the work). */
+  railTabs: Record<string, string | null>;
   sidebarOpen: boolean;
   rightPanel: string | null;
   paletteOpen: boolean;
@@ -18,7 +20,10 @@ interface WorkspaceState {
   closed: Tab[];
   /** Recently shown tabs, newest first (the palette's "Recent"). Survives closing the tab. */
   recent: Tab[];
+  /** Goes to a rail destination and shows the tab it last showed (none: its home). */
   setRail(featureId: string): void;
+  /** The rail's page itself: its home, with no tab in front (clicking the active rail item). */
+  showRailHome(featureId: string): void;
   openTab(tab: Omit<Tab, "id"> & { id?: string }): string;
   closeTab(id: string): void;
   /** Reopens the newest closed tab `canReopen` accepts (its surface says whether the session still exists). */
@@ -36,6 +41,16 @@ const MAX_TABS = 64;
 const MAX_CLOSED = 20;
 const MAX_RECENT = 20;
 let counter = 0;
+
+/**
+ * Rail destinations whose page replaces the main card (Agents, Schedules, Settings, Tasks). A tab
+ * opened while one is showing would be hidden under it, so opening a tab goes back to Studio.
+ */
+let takeoverRails = new Set<string>();
+export function configureTakeoverRails(ids: readonly string[]): void {
+  takeoverRails = new Set(ids);
+}
+const MAX_RAIL_TABS = 32;
 
 // ---- restore (session restore, Figma 17.8): the last window's tabs, rail and panels ----------
 
@@ -118,6 +133,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   rail: launchParams.rail ?? restored.rail ?? "studio",
   tabs: restored.tabs ?? [],
   activeTabId: restored.activeTabId ?? null,
+  railTabs: {},
   sidebarOpen: restored.sidebarOpen ?? true,
   rightPanel: launchParams.panel ?? restored.rightPanel ?? null,
   paletteOpen: false,
@@ -126,10 +142,24 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   closed: restored.closed ?? [],
   recent: restored.recent ?? [],
   setRail(featureId) {
-    set({ rail: featureId, sidebarOpen: true });
+    const { rail, activeTabId, railTabs, tabs } = get();
+    if (featureId === rail) { set({ sidebarOpen: true }); return; }
+    const remembered = railTabs[featureId] ?? null;
+    const entries = Object.entries({ ...railTabs, [rail]: activeTabId }).slice(-MAX_RAIL_TABS);
+    set({
+      rail: featureId,
+      activeTabId: remembered && tabs.some((tab) => tab.id === remembered) ? remembered : null,
+      railTabs: Object.fromEntries(entries),
+      sidebarOpen: true,
+    });
+  },
+  showRailHome(featureId) {
+    if (featureId !== get().rail) get().setRail(featureId);
+    set({ activeTabId: null, sidebarOpen: true });
   },
   openTab(input) {
     const id = input.id ?? `tab-${Date.now().toString(36)}-${++counter}`;
+    if (takeoverRails.has(get().rail)) get().setRail("studio");
     const existing = get().tabs.find((tab) => tab.id === id);
     if (existing) {
       set({ activeTabId: id, recent: pushRecent(get().recent, existing) });
@@ -167,7 +197,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
   activateTab(id) {
     const tab = get().tabs.find((candidate) => candidate.id === id);
-    if (tab) set({ activeTabId: id, recent: pushRecent(get().recent, tab) });
+    if (!tab) return;
+    if (takeoverRails.has(get().rail)) get().setRail("studio");
+    set({ activeTabId: id, recent: pushRecent(get().recent, tab) });
   },
   moveActive(delta) {
     const { tabs, activeTabId } = get();

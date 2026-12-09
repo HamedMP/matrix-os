@@ -6,7 +6,7 @@ import { registry } from "@/platform/registry";
 import { SessionRowsHost } from "@/platform/session-rows";
 import { useThemeController } from "@/platform/theme";
 import { useComputersRefresher } from "@/platform/use-computers";
-import { useWorkspace } from "@/platform/workspace";
+import { configureTakeoverRails, useWorkspace } from "@/platform/workspace";
 import { IconButton } from "@matrix-os/studio-ui";
 import { CommandPalette } from "./CommandPalette";
 import { useCommandKeys } from "./commands";
@@ -17,6 +17,8 @@ import { ShortcutSheet } from "./ShortcutSheet";
 import { StatusBar } from "./StatusBar";
 import { TabBar } from "./TabBar";
 import { Titlebar } from "./Titlebar";
+
+configureTakeoverRails(registry.features.filter((feature) => feature.takeover).map((feature) => feature.id));
 
 const LEFT_WIDTH = 300;
 

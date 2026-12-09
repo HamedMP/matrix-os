@@ -36,7 +36,11 @@ function RailButton({ item, active }: { item: RailItem; active: boolean }) {
       aria-label={item.label}
       title={item.label}
       aria-current={active ? "page" : undefined}
-      onClick={() => setRail(item.featureId)}
+      onClick={() => {
+        // The active item goes to its page's home; Studio keeps the work in front.
+        if (useWorkspace.getState().rail === item.featureId && item.featureId !== "studio") useWorkspace.getState().showRailHome(item.featureId);
+        else setRail(item.featureId);
+      }}
       className={cx(BUTTON, active && "bg-sidebar-selected")}
     >
       <GlyphIcon glyph={item.icon} size={16} />
