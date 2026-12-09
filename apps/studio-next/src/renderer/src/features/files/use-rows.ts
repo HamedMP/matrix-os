@@ -18,6 +18,8 @@ export interface FileRowData {
   trash?: FilesTrashEntry;
   /** Recent: when it was opened. */
   openedAt?: string;
+  /** Recent / tag rows whose path no longer exists. */
+  missing?: boolean;
 }
 
 export type RowsState =
@@ -32,6 +34,33 @@ function errorCode(error: unknown): "offline" | "missing" | "denied" | "failed" 
     if (error.status === 401 || error.status === 403) return "denied";
   }
   return "failed";
+}
+
+const STAT_LIMIT = 100;
+const STAT_CONCURRENCY = 6;
+
+/**
+ * Recent and tag lists name paths only: stat the first 100 (6 at a time) for type, size and date.
+ * A path that no longer exists stays listed, marked missing (tags and recents outlive moves).
+ */
+async function withStats(rows: FileRowData[]): Promise<FileRowData[]> {
+  const out = [...rows];
+  let next = 0;
+  const worker = async () => {
+    while (next < Math.min(out.length, STAT_LIMIT)) {
+      const index = next++;
+      const row = out[index]!;
+      try {
+        const stat = await filesApi.stat(row.path);
+        out[index] = { ...row, type: stat.type, ...(stat.size !== undefined && stat.type === "file" ? { size: stat.size } : {}), ...(stat.modified ? { modified: stat.modified } : {}) };
+      } catch (error: unknown) {
+        if (error instanceof FilesApiError && error.status === 404) out[index] = { ...row, missing: true };
+        else console.warn("[files] stat failed", error instanceof Error ? error.name : "UnknownError");
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: STAT_CONCURRENCY }, worker));
+  return out;
 }
 
 async function load(location: FilesLocation, signal: AbortSignal): Promise<{ rows: FileRowData[]; more: boolean }> {
@@ -59,7 +88,7 @@ async function load(location: FilesLocation, signal: AbortSignal): Promise<{ row
     }
     case "recent": {
       const { recents } = await filesApi.recents();
-      return { rows: recents.map((recent) => ({ key: recent.path, name: baseName(recent.path), path: recent.path, type: "file" as const, openedAt: recent.openedAt, modified: recent.openedAt })), more: false };
+      return { rows: await withStats(recents.map((recent) => ({ key: recent.path, name: baseName(recent.path), path: recent.path, type: "file" as const, openedAt: recent.openedAt, modified: recent.openedAt }))), more: false };
     }
     case "trash": {
       const { entries } = await filesApi.trash();
@@ -73,7 +102,7 @@ async function load(location: FilesLocation, signal: AbortSignal): Promise<{ row
     }
     case "tag": {
       const { tags } = await filesApi.tags({ tag: location.tag });
-      return { rows: tags.map((tag) => ({ key: tag.path, name: baseName(tag.path), path: tag.path, type: "file" as const, tag: tag.tag })), more: false };
+      return { rows: await withStats(tags.map((tag) => ({ key: tag.path, name: baseName(tag.path), path: tag.path, type: "file" as const, tag: tag.tag }))), more: false };
     }
     default:
       return { rows: [], more: false };

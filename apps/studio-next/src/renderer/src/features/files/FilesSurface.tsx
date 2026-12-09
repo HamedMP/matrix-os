@@ -279,6 +279,7 @@ export function FilesSurface({ tab, active }: SurfaceProps) {
   const cellsFor = (row: FileRowData): string[] => {
     if (location.kind === "trash") return [`~/${parentPath(row.path)}`, formatModified(row.modified)];
     if (searching) return [`~/${parentPath(row.path)}`];
+    if (row.missing) return ["Missing", "—", ""];
     return [kindOf(row), row.type === "directory" ? "—" : formatSize(row.size), formatModified(row.modified)];
   };
 
@@ -409,7 +410,7 @@ export function FilesSurface({ tab, active }: SurfaceProps) {
                 <button
                   key={tag}
                   type="button"
-                  aria-label={`${TAG_LABEL[tag]} tag`}
+                  aria-label={`Tag ${TAG_LABEL[tag]}`}
                   aria-pressed={menu.row?.tag === tag}
                   onClick={() => { const row = menu.row!; setMenu(null); void toggleTag(row, tag); }}
                   className="size-3.5 rounded-full aria-pressed:outline-1 aria-pressed:outline-offset-1 aria-pressed:outline-text-primary"
@@ -528,7 +529,9 @@ function Body(props: {
           columns={props.columns}
           cells={props.cellsFor(row)}
           selected={row.key === props.selectedKey}
-          dot={row.tag ? <span aria-label={`${TAG_LABEL[row.tag]} tag`} className="inline-block size-[7px] shrink-0 rounded-full" style={{ background: TAG_COLOR[row.tag] }} /> : null}
+          className={row.missing ? "opacity-50" : undefined}
+          title={row.missing ? "Moved or deleted" : undefined}
+          dot={row.tag ? <span role="img" aria-label={`${TAG_LABEL[row.tag]} tag`} className="inline-block size-[7px] shrink-0 rounded-full" style={{ background: TAG_COLOR[row.tag] }} /> : null}
           onClick={() => props.onSelect(row.key)}
           onDoubleClick={() => props.onOpen(row)}
           onContextMenu={(event) => props.onMenu(event, row)}
