@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { Check, CircleDashed, CircleX, ExternalLink, FlaskConical, LoaderCircle, MinusCircle } from "lucide-react";
+import { ExternalLink, FlaskConical, RotateCw } from "lucide-react";
 import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { checkDetail, ciUnavailableText, durationText, failureTitle, filePath, localHeader } from "./tests-ci-model.js";
-import { muted, border } from "./agent-styles.js";
+import { Button } from "../Button.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { Status } from "../studio/primitives/Status.js";
+import type { StudioStatusKind } from "../studio/icon-map.js";
+import "./agents-page.css";
 
-const red = "var(--studio-tint-text-failed, #DC2626)";
-const green = "var(--studio-tint-text-done, #16A34A)";
-const amber = "var(--studio-tint-text-working, #D97706)";
 const POLL_MS = 2_000;
 const CI_POLL_MS = 30_000;
 
@@ -17,19 +18,15 @@ export interface TestsCiContext {
   openFile(path: string, at?: { line: number; column?: number }): void;
 }
 
-function CheckIcon({ state }: { state: CiCheck["state"] }) {
-  if (state === "passed") return <Check size={14} color={green} aria-hidden />;
-  if (state === "failed") return <CircleX size={14} color={red} aria-hidden />;
-  if (state === "running") return <LoaderCircle size={14} color={amber} aria-hidden />;
-  if (state === "pending") return <CircleDashed size={14} style={muted} aria-hidden />;
-  return <MinusCircle size={14} style={muted} aria-hidden />;
-}
+const CHECK_STATUS: Record<CiCheck["state"], StudioStatusKind> = {
+  passed: "done", failed: "failed", running: "working", pending: "idle", skipped: "none", cancelled: "none",
+};
 
 function Empty({ title, text }: { title: string; text: string }) {
-  return <div className="flex flex-col items-center gap-1 px-6 py-10 text-center text-xs">
-    <FlaskConical size={20} style={muted} aria-hidden />
-    <p className="font-medium">{title}</p>
-    <p style={muted}>{text}</p>
+  return <div className="agents-ci-empty">
+    <FlaskConical size={20} aria-hidden />
+    <p className="agents-ci-empty-title">{title}</p>
+    <p>{text}</p>
   </div>;
 }
 
@@ -94,79 +91,82 @@ function useProjectCi(api: AgentsClient | null, projectPath: string | null, key:
   return ci?.key === key ? ci.value : null;
 }
 
-function FailureRow({ failure, projectPath, openFile }: { failure: ProjectTestFailure; projectPath: string; openFile: TestsCiContext["openFile"] }) {
+/** One failure in the mono block (Figma 3h.3): FAIL file, › test, message, then "at file:line" opens it. */
+function FailureBlock({ failure, projectPath, openFile }: { failure: ProjectTestFailure; projectPath: string; openFile: TestsCiContext["openFile"] }) {
   const title = failureTitle(failure);
+  const test = title.split(" › ").slice(1).join(" › ") || title;
   function open() {
     if (!failure.file) return;
     const path = filePath(projectPath, failure.file);
     if (failure.line) openFile(path, { line: failure.line });
     else openFile(path);
   }
-  return <li className="flex items-start gap-2 px-3 py-1.5">
-    <CircleX size={14} color={red} className="mt-0.5 shrink-0" aria-hidden />
-    <div className="min-w-0 flex-1">
-      <p className="truncate font-medium">{title}</p>
-      {failure.message ? <p className="truncate" style={muted}>{failure.message}</p> : null}
-    </div>
-    {failure.file ? <button type="button" aria-label={`Open ${title}`} className="shrink-0 px-1 font-medium" onClick={open}>Open</button> : null}
+  return <li className="agents-ci-failure">
+    {failure.file ? <p><span className="agents-ci-fail">FAIL</span> {failure.file}</p> : null}
+    <p className="agents-ci-dim">› {test}</p>
+    {failure.message ? <p className="agents-ci-fail">{failure.message}</p> : null}
+    {failure.file ? <button type="button" aria-label={`Open ${title}`} className="agents-ci-at" onClick={open}>
+      at {failure.file.split("/").pop()}{failure.line ? `:${failure.line}` : ""}</button> : null}
   </li>;
 }
 
 function RunResults({ run, projectPath, openFile }: { run: ProjectTestRun; projectPath: string; openFile: TestsCiContext["openFile"] }) {
-  return <ul className="flex flex-col border-t" style={border}>
-    {run.failures.map((failure) => <FailureRow key={`${failure.file ?? ""}:${failure.name}`} failure={failure} projectPath={projectPath} openFile={openFile} />)}
-    {run.moreFailures > 0 ? <li className="px-3 py-1.5" style={muted}>and {run.moreFailures} more failures</li> : null}
-    {run.passedFiles.map((file) => <li key={file.file} className="flex items-start gap-2 px-3 py-1.5">
-      <Check size={14} color={green} className="mt-0.5 shrink-0" aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{file.file.split("/").pop()}</p>
-        <p style={muted}>{file.tests} tests{file.durationMs !== null ? ` · ${durationText(file.durationMs)}` : ""}</p>
-      </div>
-    </li>)}
-  </ul>;
-}
-
-function LocalHeader({ tests }: { tests: ReturnType<typeof useProjectTests> }) {
-  const header = localHeader(tests.current, tests.running);
-  return <div className="flex items-center gap-2 px-3 py-2.5">
-    <p className="flex-1 font-medium">{header.label}</p>
-    {header.action ? <button type="button" disabled={tests.running} className="rounded-md border px-2 py-0.5 disabled:opacity-50" style={border}
-      onClick={() => { void tests.run(header.failedOnly); }}>{header.action}</button> : null}
-  </div>;
+  return <>
+    {run.failures.length > 0 || run.moreFailures > 0 ? <ul className="agents-ci-failures">
+      {run.failures.map((failure) => <FailureBlock key={`${failure.file ?? ""}:${failure.name}`} failure={failure} projectPath={projectPath} openFile={openFile} />)}
+      {run.moreFailures > 0 ? <li className="agents-ci-dim">and {run.moreFailures} more failures</li> : null}
+    </ul> : null}
+    {run.passedFiles.length > 0 ? <ul className="agents-ci-rows">
+      {run.passedFiles.map((file) => <li key={file.file} className="agents-ci-row">
+        <Status status="done" />
+        <span className="agents-ci-name">{file.file.split("/").pop()}</span>
+        <span className="agents-ci-detail">{file.tests} tests{file.durationMs !== null ? ` · ${durationText(file.durationMs)}` : ""}</span>
+      </li>)}
+    </ul> : null}
+  </>;
 }
 
 function LocalTests({ tests, projectPath, openFile }: { tests: ReturnType<typeof useProjectTests>; projectPath: string; openFile: TestsCiContext["openFile"] }) {
   const latest = tests.current?.latest ?? null;
   const finished = latest && latest.state !== "running" ? latest : null;
-  return <section aria-label="Local tests" className="border-b" style={border}>
-    {tests.error ? <p role="alert" className="px-3 py-2" style={{ color: red }}>{tests.error}</p> : null}
+  const header = localHeader(tests.current, tests.running);
+  const clean = latest?.state === "done" && (latest.failed === null ? latest.exitCode === 0 : latest.failed === 0);
+  const status: StudioStatusKind = tests.running ? "working" : !latest ? "idle" : clean ? "done" : "failed";
+  return <section aria-label="Local tests" className="agents-ci-section">
+    {tests.error ? <p role="alert" className="agents-ci-alert">{tests.error}</p> : null}
     {tests.current?.command === null
       ? <Empty title="No test command found" text="Add a test script to package.json, or a pyproject.toml for pytest." />
-      : <LocalHeader tests={tests} />}
+      : <div className="agents-ci-row agents-ci-row-head"><Status status={status} /><span className="agents-ci-name">{header.label}</span></div>}
     {finished ? <RunResults run={finished} projectPath={projectPath} openFile={openFile} /> : null}
+    {header.action ? <div className="agents-ci-actions">
+      <Button tone="studio" variant="outline" size="sm" disabled={tests.running} onClick={() => { void tests.run(header.failedOnly); }}>
+        <RotateCw aria-hidden size={13} />{header.action}</Button>
+    </div> : null}
   </section>;
 }
 
 function CheckRow({ check, now }: { check: CiCheck; now: number }) {
-  return <li className="flex items-center gap-2 px-3 py-1.5">
-    <CheckIcon state={check.state} />
-    {check.url ? <a href={check.url} target="_blank" rel="noopener noreferrer" className="flex-1 truncate">{check.name}</a> : <span className="flex-1 truncate">{check.name}</span>}
-    <span style={check.state === "failed" ? { color: red } : muted}>{checkDetail(check, now)}</span>
+  return <li className="agents-ci-row">
+    <Status status={CHECK_STATUS[check.state]} />
+    {check.url ? <a href={check.url} target="_blank" rel="noopener noreferrer" className="agents-ci-name">{check.name}</a> : <span className="agents-ci-name">{check.name}</span>}
+    <span className="agents-ci-detail" data-tone={check.state === "failed" ? "failed" : undefined}>{checkDetail(check, now)}</span>
   </li>;
 }
 
 function CiSection({ ci }: { ci: ProjectCi | "error" | null }) {
-  if (ci === null) return <p className="px-3 py-2.5" style={muted}>CI · reading…</p>;
-  if (ci === "error") return <p className="px-3 py-2.5" style={muted}>CI is unavailable right now</p>;
-  if (ci.state === "unavailable") return <p className="px-3 py-2.5" style={muted}>{ciUnavailableText(ci)}</p>;
+  if (ci === null) return <p className="agents-ci-note">Checks · reading…</p>;
+  if (ci === "error") return <p className="agents-ci-note">CI is unavailable right now</p>;
+  if (ci.state === "unavailable") return <p className="agents-ci-note">{ciUnavailableText(ci)}</p>;
   const now = Date.now();
+  const failing = ci.checks.filter((check) => check.state === "failed").length;
   return <>
-    <div className="flex items-center gap-2 border-b px-3 py-2.5" style={border}>
-      <p className="flex-1 font-medium">CI · PR #{ci.pr.number}</p>
-      <a href={ci.pr.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 font-medium"><ExternalLink size={12} aria-hidden />Open on GitHub</a>
-    </div>
-    {ci.checks.length === 0 ? <p className="px-3 py-2" style={muted}>No checks reported for this pull request</p>
-      : <ul className="flex flex-col py-1">{ci.checks.map((check) => <CheckRow key={`${check.name}|${check.url ?? ""}|${check.startedAt ?? ""}`} check={check} now={now} />)}</ul>}
+    <header className="agents-ci-head">
+      <h3>Checks · PR #{ci.pr.number}</h3>
+      {failing > 0 ? <Pill tone="failed">{failing} failing</Pill> : null}
+      <a href={ci.pr.url} target="_blank" rel="noopener noreferrer" className="agents-ci-link" aria-label="Open on GitHub" title="Open on GitHub"><ExternalLink size={13} aria-hidden /></a>
+    </header>
+    {ci.checks.length === 0 ? <p className="agents-ci-note">No checks reported for this pull request</p>
+      : <ul className="agents-ci-rows">{ci.checks.map((check) => <CheckRow key={`${check.name}|${check.url ?? ""}|${check.startedAt ?? ""}`} check={check} now={now} />)}</ul>}
   </>;
 }
 
@@ -183,8 +183,8 @@ export function TestsCiTab({ context, client }: { context: TestsCiContext; clien
   const ci = useProjectCi(api, projectPath, key);
   if (!projectPath) return <Empty title="Open a project to see its tests" text="Tests & CI follows the active tab's project." />;
   if (!api) return <Empty title="This computer is not connected" text="Tests come back when it reconnects." />;
-  return <div className="flex flex-col text-xs" data-testid="tests-ci-tab">
+  return <div className="agents-ci" data-testid="tests-ci-tab">
+    <section aria-label="CI" className="agents-ci-section"><CiSection ci={ci} /></section>
     <LocalTests tests={tests} projectPath={projectPath} openFile={context.openFile} />
-    <section aria-label="CI"><CiSection ci={ci} /></section>
   </div>;
 }
