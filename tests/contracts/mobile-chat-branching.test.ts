@@ -82,3 +82,18 @@ describe("M5.10 out of credit on phones", () => {
     expect(creditOutView("budget_exceeded", []).actions).toEqual([{ kind: "choose", id: "choose", label: "Choose another model" }]);
   });
 });
+
+describe("M5.10 which accounts can take the message", () => {
+  it("lists ready own accounts, never Matrix-funded or refused routes", async () => {
+    const { creditOutAccounts } = await import("../../packages/contracts/src/mobile-chat-credit.js");
+    const base = { availability: "available", defaultSelection: {} };
+    expect(creditOutAccounts([
+      { ...base, id: "pi_matrix", driverKind: "matrix_pi", displayName: "Matrix AI", connectionState: "credit_required" },
+      { ...base, id: "claude_1", driverKind: "claude", displayName: "Claude" },
+      { ...base, id: "codex_1", driverKind: "codex", displayName: "Codex", availability: "auth_required" },
+      { ...base, id: "opencode_1", driverKind: "opencode", displayName: "OpenCode", connectionState: "budget_exceeded" },
+      { id: "hermes_1", driverKind: "hermes", displayName: "Hermes", availability: "available" },
+      { ...base, id: "claude_2", driverKind: "claude", displayName: "Claude (work)" },
+    ], "claude_2")).toEqual([{ id: "claude_1", label: "Claude" }]);
+  });
+});

@@ -32,3 +32,26 @@ export function creditOutView(code: CreditOutCode, accounts: readonly { id: stri
   ];
   return { title: TITLE[code], body: "Message saved · nothing charged without asking.", actions };
 }
+
+interface CatalogInstance {
+  id: string;
+  driverKind: string;
+  displayName: string;
+  availability: string;
+  connectionState?: string;
+  defaultSelection?: unknown;
+}
+
+// Matrix's own routes are funded by Matrix AI credit, so they cannot be the way around it.
+const MATRIX_FUNDED_DRIVERS = new Set(["kernel", "matrix_pi", "matrix_bot"]);
+
+/**
+ * The person's own accounts that can take the message now: ready, not funded
+ * by Matrix AI (no funding state), with a default model, and not the route that was refused.
+ */
+export function creditOutAccounts(instances: readonly CatalogInstance[], refusedInstanceId: string | undefined) {
+  return instances
+    .filter((instance) => instance.availability === "available" && instance.connectionState === undefined
+      && instance.defaultSelection !== undefined && !MATRIX_FUNDED_DRIVERS.has(instance.driverKind) && instance.id !== refusedInstanceId)
+    .map((instance) => ({ id: instance.id, label: instance.displayName }));
+}

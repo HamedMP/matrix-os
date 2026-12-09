@@ -1,5 +1,6 @@
 import "@/lib/hermes-polyfills";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { creditOutAccounts, type CreditOutAction } from "@matrix-os/contracts/mobile";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TextInputInstance } from "react-native";
 
 import { ModelPicker } from "@/components/ModelPicker";
@@ -51,6 +52,20 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
   // A chat read here stops showing as Completed in the chat lists, as on Desktop.
   useMarkChatRead(chatReadFailed ? null : detail, activeChatId);
 
+  // M5.10: a message Matrix AI refused for credit goes back into the composer
+  // on the person's own account, or with the model sheet open to choose another.
+  const [modelSheetRequests, setModelSheetRequests] = useState(0);
+  const inputRef = useRef<TextInputInstance>(null);
+  const creditOut = useMemo(() => ({
+    accounts: creditOutAccounts(catalog?.instances ?? [], selection?.instanceId),
+    onAction: (action: CreditOutAction, keptText: string) => {
+      const account = catalog?.instances.find((instance) => instance.id === action.id);
+      if (action.kind === "account" && account?.defaultSelection) chooseSelection(account.defaultSelection);
+      if (keptText) setDraft(keptText);
+      if (action.kind === "choose") setModelSheetRequests((count) => count + 1);
+      else inputRef.current?.focus();
+    },
+  }), [catalog, selection?.instanceId, chooseSelection, setDraft]);
   const { messages, running, onStop, renderRequest, renderResults, renderComputerPhoto, branchActions } = useChatThread({
     chatId: activeChatId,
     detail,
@@ -58,6 +73,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     refresh,
     optimisticMessages,
     sentAttachments,
+    creditOut: directBot ? undefined : creditOut,
   });
   const busy = isSending || running;
   const canSend = composerCanSend && isConnected;
@@ -68,7 +84,6 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
     shownMessages: messages.length,
   });
 
-  const inputRef = useRef<TextInputInstance>(null);
   // The composer takes the cursor, and with it the keyboard, only when the
   // person asks for a new chat. Opening the screen or a chat leaves the
   // keyboard closed, so the tabs stay in view. A screen that starts its new
@@ -174,6 +189,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
             onSelectionChange={chooseSelection}
             permissionMode={permissionMode}
             onPermissionModeChange={choosePermissionMode}
+            openRequests={modelSheetRequests}
           />
         ),
       }}

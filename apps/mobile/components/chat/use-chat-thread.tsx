@@ -22,6 +22,9 @@ import { activeChatRun, allowsHomeRelativeAppPaths } from "./chat-screen-state";
 import { ComputerPhoto } from "./ComputerPhoto";
 import type { ComputerPhotoRequest } from "./MessageAttachments";
 import { ReplyResultApps } from "./ReplyResultApps";
+import type { CreditOutAction } from "@matrix-os/contracts/mobile";
+
+import { CreditNotice } from "./CreditNotice";
 import { RewindMarker } from "./RewindMarker";
 import { RunNotice } from "./RunNotice";
 import { useChatBranching } from "@/lib/queries/use-chat-branching";
@@ -47,6 +50,15 @@ interface ChatThreadInput {
   optimisticMessages: readonly OptimisticMessage[];
   /** Where attachments sent from this screen still are on the phone. */
   sentAttachments?: SentAttachmentUris;
+  /**
+   * M5.10: the person's own accounts that can take a message Matrix AI refused
+   * for credit, and what choosing one does with the kept text. Left out, the
+   * refusal shows as an ordinary failure.
+   */
+  creditOut?: {
+    accounts: readonly { id: string; label: string }[];
+    onAction: (action: CreditOutAction, keptText: string) => void;
+  };
 }
 
 /**
@@ -62,6 +74,7 @@ export function useChatThread({
   refresh,
   optimisticMessages,
   sentAttachments = NOTHING_SENT,
+  creditOut,
 }: ChatThreadInput) {
   const router = useRouter();
   const {selectChat}=useCanonicalChatSession();
@@ -127,6 +140,10 @@ export function useChatThread({
       const rewind = item.rewind;
       return <RewindMarker rewind={rewind} onUndo={() => undoRewind(rewind)} undoing={undoing} />;
     }
+    if (item.notice?.creditOut && creditOut) {
+      const keptText = item.notice.inputText ?? "";
+      return <CreditNotice code={item.notice.creditOut} accounts={creditOut.accounts} onAction={(action) => creditOut.onAction(action, keptText)} />;
+    }
     if (item.notice?.tone === "failed") {
       const turnId = item.notice.retryTurnId;
       const thisTurn = turnId !== undefined && retried?.chatId === chatId && retried?.turnId === turnId;
@@ -165,7 +182,7 @@ export function useChatThread({
       );
     }
     return null;
-  }, [chatId, gatewayUrl, router, selectChat, refresh, grantRefreshKey, refreshApprovals, retryTurn, retryPending, retryFailed, retried, activeRunId, sendOnItsWay, undoRewind, undoing]);
+  }, [chatId, gatewayUrl, router, selectChat, refresh, grantRefreshKey, refreshApprovals, retryTurn, retryPending, retryFailed, retried, activeRunId, sendOnItsWay, undoRewind, undoing, creditOut]);
 
   const openApp = useCallback((app: ChatResultApp) => {
     router.push({
