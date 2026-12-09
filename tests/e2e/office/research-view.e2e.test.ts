@@ -46,11 +46,16 @@ it("renders the 38.7 Research answer from Studio tokens in Light and Dark", asyn
   try {
     // The Figma tab body: 1132 × 832 under the tab strip.
     const page = await browser.newPage({ viewport: { width: 1132, height: 832 }, deviceScaleFactor: 1 });
+    // about:blank has no Clipboard API, and the copy button hides without one; give it the hosts' API shape.
+    await page.addInitScript(() => {
+      if (!navigator.clipboard) Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => undefined } });
+    });
     await page.setContent('<!doctype html><html data-studio-v2 data-studio-theme="light"><head></head><body style="margin:0;height:100vh;display:flex"><div id="root" style="display:flex;flex:1"></div></body></html>');
     await page.addStyleTag({ content: await composerUtilities() });
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: js });
     await page.getByText("Opus 5 · 14s").waitFor({ state: "visible" });
+    expect(await page.getByRole("button", { name: "Copy answer" }).isVisible()).toBe(true);
     expect(await page.locator(".mxr-root").evaluate((node) => node.classList.contains("ph-no-capture"))).toBe(true);
 
     const surface = page.locator(".mxr-root");
@@ -79,6 +84,7 @@ it("renders the 38.7 Research answer from Studio tokens in Light and Dark", asyn
     // A narrow Studio split stacks Searched under the answer.
     await page.setViewportSize({ width: 560, height: 832 });
     expect(await page.locator(".mxr-body").evaluate((node) => getComputedStyle(node).flexDirection)).toBe("column");
+    expect(await sources.evaluate((node) => node.getBoundingClientRect().width)).toBe(560);
     if (captureDir) await page.screenshot({ path: join(captureDir, "dark-narrow.png") });
   } finally {
     await browser.close();

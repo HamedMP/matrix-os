@@ -1,6 +1,8 @@
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Check, Copy, Search } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Check, ClipboardX, Copy, Search } from "lucide-react";
+import { ChatPromptInput } from "../chat/composer/ChatPromptInput.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
+import { Pill } from "../studio/primitives/Pill.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import {
   citationLabel,
@@ -15,16 +17,20 @@ import {
   type ResearchClient,
   type ResearchPresentation,
   type ResearchResult,
+  type ResearchSource,
 } from "./research-model.js";
 import { ResearchSourceIcon } from "./ResearchSourceIcon.js";
 import { useResearch, type ResearchState } from "./use-research.js";
 import "./research.css";
 
 export interface ResearchViewProps {
+  /** WS-7's Brain client (`ask` + `askSources`). */
   client: ResearchClient;
+  /** Fixture only: the seeded Figma connector rows, chip labels and topic. Its presence marks a sample answer. */
+  presentation?: ResearchPresentation;
   /** A question to ask on open. */
   initialQuery?: string;
-  /** Overrides the 60 s answer deadline (tests, captures). */
+  /** Overrides WS-7's 30 s ask deadline (tests). */
   deadlineMs?: number;
   /** "Research · <topic>" once a question is answered, for the host's tab title. */
   onTitleChange?: (title: string) => void;
@@ -32,31 +38,35 @@ export interface ResearchViewProps {
   onOpenSettings?: () => void;
 }
 
-const COPIED_MS = 1500;
+const COPY_FEEDBACK_MS = 1500;
+const COPY_LABEL = { idle: "Copy answer", copied: "Copied", failed: "Couldn't copy" } as const;
+const COPY_ICON = { idle: Copy, copied: Check, failed: ClipboardX } as const;
 
 function AnswerBlock({ result, presentation, highlighted, onCite }: {
   result: ResearchResult; presentation?: ResearchPresentation; highlighted: number | null; onCite(n: number): void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<keyof typeof COPY_LABEL>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const { text, chips } = resolveCitations(result.answer ?? "", result.sources);
   const meta = formatResearchMeta(result.route, result.durationMs);
-  const copy = () => {
-    if (!navigator.clipboard) return;
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-    }, (error: unknown) => {
+  const canCopy = typeof navigator !== "undefined" && Boolean(navigator.clipboard);
+  const show = (next: keyof typeof COPY_LABEL) => {
+    setCopy(next);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopy("idle"), COPY_FEEDBACK_MS);
+  };
+  const copyAnswer = () => {
+    navigator.clipboard.writeText(text).then(() => show("copied"), (error: unknown) => {
       console.warn("[research] copy failed", error instanceof Error ? error.name : "UnknownError");
+      show("failed");
     });
   };
   return (
     <div className="mxr-answer">
       <p className="mxr-answer-text">{text}</p>
       <div className="mxr-meta">
-        <IconButton icon={copied ? Check : Copy} label={copied ? "Copied" : "Copy answer"} onClick={copy} />
+        {canCopy ? <IconButton icon={COPY_ICON[copy]} label={COPY_LABEL[copy]} onClick={copyAnswer} /> : null}
         {meta ? <span>{meta}</span> : null}
       </div>
       {chips.length > 0 ? (
@@ -75,32 +85,39 @@ function AnswerBlock({ result, presentation, highlighted, onCite }: {
   );
 }
 
-function SourcesPanel({ state, presentation, highlighted }: { state: ResearchState; presentation?: ResearchPresentation; highlighted: number | null }) {
+function SourcesPanel({ state, presentation, highlighted, listRef }: {
+  state: ResearchState; presentation?: ResearchPresentation; highlighted: number | null; listRef: RefObject<HTMLUListElement | null>;
+}) {
   const result = state.phase === "done" ? state.result : null;
-  const sources = result?.sources ?? [];
-  const searched = result ? searchedSummary(result.scope.searched) : null;
+  const retrieval = state.phase === "loading" ? state.retrieval : result ? { sources: result.sources, searched: result.scope.searched } : null;
+  const sources: readonly ResearchSource[] = retrieval?.sources ?? [];
+  const searched = retrieval ? searchedSummary(retrieval.searched) : null;
   const dropped = result ? droppedGoogleNote(result.scope.droppedGoogle, result.route) : null;
+  let body: ReactNode;
+  if (sources.length > 0) {
+    body = (
+      <ul className="mxr-source-list" ref={listRef}>
+        {sources.map((source) => {
+          const { origin, icon } = sourceOrigin(source, presentation);
+          return (
+            <li key={source.n} className="mxr-source" data-source-n={source.n} aria-current={highlighted === source.n ? "true" : undefined}>
+              <span className="mxr-source-icon" data-icon={icon}><ResearchSourceIcon kind={icon} /></span>
+              <span className="mxr-source-title" title={source.title}>{source.title}</span>
+              <span className="mxr-source-origin">{origin}</span>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  } else if (state.phase === "loading") {
+    body = <div className="mxr-source-skeleton" aria-hidden="true"><span /><span /><span /></div>;
+  } else {
+    body = <p className="mxr-note">{result ? "No sources matched." : "Sources appear here after you ask."}</p>;
+  }
   return (
     <section className="mxr-sources" aria-labelledby="mxr-sources-title">
       <h2 id="mxr-sources-title" className="mxr-sources-title">Searched</h2>
-      {state.phase === "loading" ? (
-        <div className="mxr-source-skeleton" aria-hidden="true"><span /><span /><span /></div>
-      ) : sources.length > 0 ? (
-        <ul className="mxr-source-list">
-          {sources.map((source) => {
-            const { origin, icon } = sourceOrigin(source, presentation);
-            return (
-              <li key={source.n} className="mxr-source" aria-current={highlighted === source.n ? "true" : undefined}>
-                <span className="mxr-source-icon" data-icon={icon}><ResearchSourceIcon kind={icon} /></span>
-                <span className="mxr-source-title" title={source.title}>{source.title}</span>
-                <span className="mxr-source-origin">{origin}</span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="mxr-note">{result ? "No sources matched." : "Sources appear here after you ask."}</p>
-      )}
+      {body}
       {searched ? <p className="mxr-note">{searched}</p> : null}
       {dropped ? <p className="mxr-note">{dropped}</p> : null}
       <p className="mxr-note">Agentic retrieval: plans queries, reads, and cites every claim.</p>
@@ -129,8 +146,8 @@ function StatusLine({ state, onRetry, onOpenSettings }: { state: ResearchState; 
         {onOpenSettings ? <button type="button" className="st-btn" data-size="sm" data-variant="outline" onClick={onOpenSettings}>Open Agents & providers</button> : null}
       </p>
     );
-    case "failed": return <Alert onRetry={onRetry}>Couldn't research that. Try again.</Alert>;
-    case "timed_out": return <Alert onRetry={onRetry}>No answer —</Alert>;
+    case "failed": return <Alert onRetry={onRetry}>{state.phase === "failed" ? state.message : "Couldn't research that right now."}</Alert>;
+    case "timed_out": return <Alert onRetry={onRetry}>Answer timed out.</Alert>;
     case "answered": case "idle": case "loading": return null;
     default: {
       const unreachable: never = outcome;
@@ -140,70 +157,75 @@ function StatusLine({ state, onRetry, onOpenSettings }: { state: ResearchState; 
 }
 
 /** Research (Figma 38.7 `3152:107560`): ask once across files, mail and connected knowledge; every claim cites a source. */
-export function ResearchView({ client, initialQuery, deadlineMs, onTitleChange, onOpenSettings }: ResearchViewProps) {
+export function ResearchView({ client, presentation, initialQuery, deadlineMs, onTitleChange, onOpenSettings }: ResearchViewProps) {
   const { state, ask, cancel } = useResearch(client, deadlineMs);
   const [draft, setDraft] = useState("");
+  const [focusInput, setFocusInput] = useState(0);
   const [highlight, setHighlight] = useState<{ result: ResearchResult; n: number } | null>(null);
+  const thread = useRef<HTMLDivElement>(null);
+  const sourceList = useRef<HTMLUListElement>(null);
   const result = state.phase === "done" ? state.result : null;
   const highlighted = highlight && highlight.result === result ? highlight.n : null;
-  const presentation = client.presentation;
 
   /** Asks, then names the host tab after the question's topic. */
   const research = (question: string) => ask(question, (_result, asked) => onTitleChange?.(researchTabTitle(researchTopic(asked, presentation))));
   const askInitial = useEffectEvent(research);
   useEffect(() => { if (initialQuery) askInitial(initialQuery); }, [initialQuery]);
 
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
+  const submit = () => {
     if (!draft.trim()) return;
     research(draft);
     setDraft("");
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
-  };
-  const onCancel = () => {
+  const stop = () => {
     const question = cancel();
-    if (question) setDraft(question);
+    if (question === null) return;
+    if (!draft.trim()) setDraft(question);
+    setFocusInput((count) => count + 1);
   };
-  const retry = () => { if (state.phase !== "idle") research(state.question); };
+  const retry = () => {
+    if (state.phase === "idle") return;
+    research(state.question);
+    thread.current?.focus();
+  };
+  const cite = (answer: ResearchResult, n: number) => {
+    if (highlighted === n) { setHighlight(null); return; }
+    setHighlight({ result: answer, n });
+    sourceList.current?.querySelector(`[data-source-n="${n}"]`)?.scrollIntoView({ block: "nearest" });
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape" && state.phase === "loading") { event.preventDefault(); stop(); }
+  };
 
   return (
-    <section className="mxr-root st-root" aria-label="Research">
+    <section className="mxr-root st-root ph-no-capture" aria-label="Research" onKeyDown={onKeyDown}>
       <header className="mxr-header">
         <span className="mxr-title">Research</span>
         <span className="mxr-subtitle">Files, mail and connected knowledge</span>
+        {presentation ? <span className="mxr-sample"><Pill>Sample answer</Pill></span> : null}
       </header>
       <div className="mxr-body">
         <div className="mxr-main">
-          <div className="mxr-thread" aria-busy={state.phase === "loading"}>
+          <div className="mxr-thread" ref={thread} tabIndex={-1} role="region" aria-label="Research answer" aria-busy={state.phase === "loading"}>
             {state.phase === "idle" ? (
               <EmptyState icon={Search} title="Ask across your work"
                 description="Research reads your files, mail and connected tools, then answers with a source for every claim." />
             ) : (
               <p className="mxr-question">{state.question}</p>
             )}
-            {state.phase === "loading" ? (
-              <div className="mxr-loading">
-                <div className="mxr-skeleton" role="status" aria-label="Researching"><span /><span /><span /></div>
-                <button type="button" className="st-btn" data-size="sm" data-variant="outline" onClick={onCancel}>Cancel</button>
-              </div>
-            ) : null}
+            {state.phase === "loading" ? <div className="mxr-skeleton" role="status" aria-label="Researching"><span /><span /><span /></div> : null}
             {result?.status === "answered" ? (
-              <AnswerBlock result={result} presentation={presentation} highlighted={highlighted} onCite={(n) => setHighlight({ result, n })} />
+              <AnswerBlock result={result} presentation={presentation} highlighted={highlighted} onCite={(n) => cite(result, n)} />
             ) : null}
             <StatusLine state={state} onRetry={retry} onOpenSettings={onOpenSettings} />
           </div>
-          <form className="mxr-composer" onSubmit={submit}>
-            <textarea className="mxr-input" rows={1} value={draft} maxLength={RESEARCH_LIMITS.questionChars}
-              placeholder="Ask about your files, mail and tools" aria-label="Ask a research question"
-              onChange={(event) => setDraft(event.target.value)} onKeyDown={onKeyDown} />
-            <button type="submit" className="mxr-send" aria-label="Research" disabled={!draft.trim()}>
-              <ArrowUp size={14} aria-hidden="true" />
-            </button>
-          </form>
+          <div className="mxr-composer matrix-chat-composer" data-studio-chat data-slot="shared-chat-surface">
+            <ChatPromptInput value={draft} onChange={setDraft} onSubmit={submit} onAbort={stop} busy={state.phase === "loading"}
+              maxLength={RESEARCH_LIMITS.questionChars} placeholder="Ask about your files, mail and tools"
+              ariaLabel="Ask a research question" sendLabel="Research" focusRequestId={focusInput} />
+          </div>
         </div>
-        <SourcesPanel state={state} presentation={presentation} highlighted={highlighted} />
+        <SourcesPanel state={state} presentation={presentation} highlighted={highlighted} listRef={sourceList} />
       </div>
     </section>
   );

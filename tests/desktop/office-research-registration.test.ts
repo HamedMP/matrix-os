@@ -57,7 +57,8 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
     registerResearchStudio(host(), { client, available: true, useFlag: () => () => true });
     const Surface = tabSurfaces.get("builtin:__research__")!.component;
     render(createElement(Surface, { tabId: "t1", tabRef: ref, active: true }));
-    expect(await screen.findByRole("region", { name: "Research" })).toBeInTheDocument();
+    // The view loads lazily (its chunk stays out of the registration path).
+    expect(await screen.findByRole("region", { name: "Research" }, { timeout: 10_000 })).toBeInTheDocument();
   });
 
   it("registering twice (HMR, two entry points) is a no-op", () => {

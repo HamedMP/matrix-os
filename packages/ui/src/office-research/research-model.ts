@@ -1,13 +1,21 @@
 import { z } from "zod/v4";
 import { lookupMatrixFlag, parseMatrixFlagsList } from "@matrix-os/contracts/studio";
-import { BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, BrainAskStatusSchema, BrainNotePathSchema, type BrainAskRequest } from "@matrix-os/contracts/brain";
+import { studioV2FlagChain, type StudioV2Flag } from "@matrix-os/contracts/public-api";
+import {
+  BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, BRAIN_ASK_TIMEOUT_MS, BrainAskStatusSchema, BrainNotePathSchema,
+  type BrainAskResult, type BrainAskSource,
+} from "@matrix-os/contracts/brain";
+import type { BrainClient } from "../brain/brain-client.js";
 
-/** Research's own flag; the Studio host hides every entry whose flag resolves off (R7). */
-export const RESEARCH_FLAG = "studio_v2_research";
-/** Turns the fixture client on in any build, until WS-7's brain.ask is wired. */
-export const RESEARCH_FIXTURE_FLAG = "studio_v2_research_fixture";
+/** Research's program flag, nested under `studio_v2_office` (public-api/flags.ts). */
+export const RESEARCH_FLAG = "studio_v2_research" satisfies StudioV2Flag;
+/** Turns the seeded fixture client on, until WS-7's brain.ask is wired. Nested under Research. */
+export const RESEARCH_FIXTURE_FLAG = "studio_v2_research_fixture" satisfies StudioV2Flag;
+/** Research, then each ancestor up to `studio_v2`: every one must be on. */
+export const RESEARCH_FLAG_CHAIN: readonly StudioV2Flag[] = studioV2FlagChain(RESEARCH_FLAG);
 export const RESEARCH_BUILTIN_PATH = "__research__";
-export const RESEARCH_DEADLINE_MS = 60_000;
+/** WS-7's own ask timeout; the server answers `timed_out` at the same point. */
+export const RESEARCH_DEADLINE_MS = BRAIN_ASK_TIMEOUT_MS;
 
 export const RESEARCH_LIMITS = {
   questionChars: 2000,
@@ -34,22 +42,24 @@ const SourceSchema = z.object({
   occurredAt: z.iso.datetime(),
 });
 
+const SearchedSchema = z.record(z.string().max(32), z.number().int().nonnegative());
+
 const ResultSchema = z.object({
   status: BrainAskStatusSchema,
   answer: z.string().max(RESEARCH_LIMITS.answerChars).nullable(),
   cited: z.array(z.number().int().positive()).max(BRAIN_ASK_MAX_SNIPPETS),
   sources: z.array(SourceSchema).max(BRAIN_ASK_MAX_SNIPPETS),
-  scope: z.object({
-    searched: z.record(z.string().max(32), z.number().int().nonnegative()),
-    droppedGoogle: z.number().int().nonnegative(),
-  }),
+  scope: z.object({ searched: SearchedSchema, droppedGoogle: z.number().int().nonnegative() }),
   route: z.object({ label: z.string().min(1).max(120) }).nullable(),
   durationMs: z.number().nonnegative().max(3_600_000),
 }).refine((result) => result.status !== "answered" || Boolean(result.answer?.trim()), "answered needs an answer");
 
+const RetrievalSchema = z.object({ sources: z.array(SourceSchema).max(BRAIN_ASK_MAX_SNIPPETS), searched: SearchedSchema });
+
 export type ResearchResult = z.infer<typeof ResultSchema>;
 export type ResearchSource = ResearchResult["sources"][number];
 export type ResearchStatus = ResearchResult["status"];
+export type ResearchRetrieval = z.infer<typeof RetrievalSchema>;
 
 export type ResearchIconKind = ResearchSource["type"] | "org_drive" | "jira" | "notion";
 
@@ -62,17 +72,10 @@ export interface ResearchPresentation {
   source?(source: ResearchSource): { origin: string; icon: ResearchIconKind; chip?: string } | null;
 }
 
-/** What the Research tab needs from WS-7: `BrainClient.ask` (POST /api/brain/ask) plus availability. */
-export interface ResearchClient {
-  /** `researchAvailable`: false hides every Research entry point. */
-  available(): boolean;
-  /** Returns a BrainAskResult; the view parses it. The signal fires on Cancel, deadline, a new question or unmount. */
-  ask(request: BrainAskRequest, signal?: AbortSignal): Promise<unknown>;
-  /** Fixture only. */
-  presentation?: ResearchPresentation;
-}
+/** WS-7's Brain client: POST /api/brain/ask/sources (retrieval only), then POST /api/brain/ask. */
+export type ResearchClient = Pick<BrainClient, "ask" | "askSources">;
 
-export type ResearchErrorCode = "invalid" | "aborted";
+export type ResearchErrorCode = "invalid";
 export class ResearchError extends Error {
   constructor(readonly code: ResearchErrorCode) {
     super(`research_${code}`);
@@ -91,6 +94,12 @@ export function parseResearchResult(raw: unknown): ResearchResult {
     answer: result.status === "answered" ? result.answer : null,
     cited: [...new Set(result.cited)].filter((n) => numbers.has(n)),
   };
+}
+
+/** Bounded parse of `askSources`; null when the bridge returns anything else. */
+export function parseResearchRetrieval(raw: unknown): ResearchRetrieval | null {
+  const parsed = RetrievalSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
 /**
@@ -171,12 +180,13 @@ export function researchTabTitle(topic: string): string {
 }
 
 /**
- * swarm-stub: brain.ask from WS-7 (t1j1). Until it is wired, Research is available only under the explicit
- * fixture flag, or in a dev build whose MATRIX_FLAGS list turns studio_v2_research on.
+ * swarm-stub: brain.ask from WS-7 (t1j1). Until it is wired, Research registers only under the explicit
+ * fixture flag, or in a dev build whose MATRIX_FLAGS list turns studio_v2_research on. A `-name` on any
+ * flag in Research's chain (studio_v2, studio_v2_office, studio_v2_research) keeps it off.
  */
 export function researchFixtureAvailable(rawFlags: string | undefined | null, dev: boolean): boolean {
   const flags = parseMatrixFlagsList(rawFlags);
-  if (flags.get(RESEARCH_FLAG) === false || flags.get("studio_v2") === false) return false;
+  if (RESEARCH_FLAG_CHAIN.some((flag) => flags.get(flag) === false)) return false;
   if (flags.get(RESEARCH_FIXTURE_FLAG) === true) return true;
   return dev && lookupMatrixFlag(flags, RESEARCH_FLAG, false);
 }
@@ -212,19 +222,22 @@ export const RESEARCH_FIGMA_PRESENTATION: ResearchPresentation = {
   source: (source) => FIGMA_ROWS[source.itemId] ?? null,
 };
 
-/** swarm-stub: brain.ask from WS-7 (t1j1). Answers every question with the seeded Figma result. */
-export function createFixtureResearchClient(options: { available: boolean; delayMs?: number }): ResearchClient {
+function after<T>(delayMs: number, value: () => T): Promise<T> {
+  return new Promise((resolve) => { setTimeout(() => resolve(value()), delayMs); });
+}
+
+/**
+ * swarm-stub: brain.ask from WS-7 (t1j1). Answers every question with the seeded Figma result: sources
+ * first, the answer a little later, like WS-7's two calls. The seed carries WS-7 head's `email` type,
+ * which the base BrainAskResult type does not list yet, hence the casts.
+ */
+export function createFixtureResearchClient(options: { delayMs?: number } = {}): ResearchClient {
   const delayMs = options.delayMs ?? 600;
   return {
-    available: () => options.available,
-    presentation: RESEARCH_FIGMA_PRESENTATION,
-    ask(_request, signal) {
-      return new Promise<unknown>((resolve, reject) => {
-        if (signal?.aborted) { reject(new ResearchError("aborted")); return; }
-        const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(structuredClone(RESEARCH_FIXTURE_RESULT)); }, delayMs);
-        function onAbort() { clearTimeout(timer); reject(new ResearchError("aborted")); }
-        signal?.addEventListener("abort", onAbort, { once: true });
-      });
-    },
+    askSources: () => after(delayMs / 3, () => ({
+      sources: structuredClone(RESEARCH_FIXTURE_RESULT.sources) as unknown as BrainAskSource[],
+      searched: { ...RESEARCH_FIXTURE_RESULT.scope.searched },
+    })),
+    ask: () => after(delayMs, () => structuredClone(RESEARCH_FIXTURE_RESULT) as unknown as BrainAskResult),
   };
 }

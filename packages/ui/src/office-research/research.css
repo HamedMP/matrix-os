@@ -13,7 +13,9 @@
 }
 .mxr-title { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); white-space: nowrap; }
 .mxr-subtitle { font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mxr-sample { margin-left: auto; flex: none; }
 
+.mxr-root { container-type: inline-size; }
 .mxr-body { display: flex; flex: 1; min-height: 0; }
 .mxr-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .mxr-thread {
@@ -21,6 +23,8 @@
   overflow-y: auto; padding: var(--studio-space-5);
 }
 .mxr-thread > .st-empty { align-self: stretch; margin: auto 0; }
+/* Focus lands here after Retry so it is never lost; the busy skeleton is the visible cue. */
+.mxr-root .mxr-thread:focus { outline: none; }
 
 .mxr-question {
   margin: 0; max-width: min(448px, 100%); padding: 10px 14px; border-radius: calc(var(--studio-radius-md) * 2);
@@ -41,7 +45,6 @@
 .mxr-chip { border: 0; cursor: pointer; }
 .mxr-chip:hover, .mxr-chip[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--studio-tint-text-info); }
 
-.mxr-loading { display: flex; flex-direction: column; align-items: flex-start; gap: var(--studio-space-3); align-self: stretch; }
 .mxr-skeleton, .mxr-source-skeleton { display: flex; flex-direction: column; gap: var(--studio-space-2); align-self: stretch; }
 .mxr-skeleton span, .mxr-source-skeleton span {
   display: block; height: 12px; border-radius: var(--studio-radius-sm); background: var(--studio-surface-sunken);
@@ -62,42 +65,42 @@
   font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-tint-text-failed);
 }
 
-.mxr-composer {
-  display: flex; align-items: flex-end; gap: var(--studio-space-2); flex: none;
-  margin: 0 var(--studio-space-5) var(--studio-space-5); padding: 10px 10px 10px 14px;
-  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); background: var(--studio-surface-raised);
-}
-.mxr-composer:focus-within { border-color: var(--studio-ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--studio-ring) 32%, transparent); }
-.mxr-input {
-  flex: 1; min-width: 0; max-height: 120px; resize: none; border: 0; outline: none; padding: 3px 0; background: transparent;
-  color: var(--studio-text-primary); font: var(--studio-text-chat); letter-spacing: var(--studio-text-chat-tracking);
-}
-.mxr-input::placeholder { color: var(--studio-text-faint); }
-.mxr-root .mxr-input:focus-visible { outline: none; }
-.mxr-send {
-  display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 0; border-radius: var(--studio-radius-md);
-  background: var(--studio-action-primary); color: var(--studio-action-primary-fg); cursor: pointer;
-}
-.mxr-send:disabled { background: var(--studio-action-secondary); color: var(--studio-text-faint); cursor: default; }
+/* The shared ChatPromptInput, in its Studio Chat dress (chat-composer.css `[data-studio-chat]`). */
+.mxr-composer { flex: none; margin: 0 var(--studio-space-5) var(--studio-space-5); }
+.mxr-composer.matrix-chat-composer { background: transparent; }
 
 .mxr-sources {
   display: flex; flex-direction: column; gap: var(--studio-space-2); flex: none; width: 360px; max-width: 45%;
-  padding: 14px; overflow-y: auto; border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken);
+  padding: calc(var(--studio-space-3) + 2px); overflow-y: auto; border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken);
 }
 .mxr-sources-title { margin: 0; font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); }
 .mxr-source-list { display: flex; flex-direction: column; gap: var(--studio-space-2); margin: 0; padding: 0; list-style: none; }
 .mxr-source {
-  display: flex; align-items: center; gap: var(--studio-space-2); padding: 6px 10px;
+  display: flex; align-items: center; gap: var(--studio-space-2); padding: var(--studio-space-1-5) calc(var(--studio-space-2) + 2px);
   border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md);
   transition: background-color var(--studio-motion-status) linear, border-color var(--studio-motion-status) linear;
 }
 .mxr-source[aria-current="true"] { border-color: var(--studio-tint-text-info); background: var(--studio-tint-info); }
 .mxr-source-icon { display: inline-flex; flex: none; width: 14px; height: 14px; color: var(--studio-text-muted); }
-.mxr-source-icon[data-icon="notion"] { color: var(--studio-text-primary); }
-.mxr-source-icon svg { display: block; }
+.mxr-source-icon svg { display: block; width: 14px; height: 14px; }
+/* Catalog brand marks: bare on Light; on a light tile in Dark so Jira and Notion keep their contrast. */
+.mxr-mark { display: grid; place-items: center; width: 14px; height: 14px; border-radius: calc(var(--studio-radius-sm) / 2); }
+[data-studio-v2][data-studio-theme="dark"] .mxr-mark { background: var(--studio-text-primary); }
+[data-studio-v2][data-studio-theme="dark"] .mxr-mark svg { width: 10px; height: 10px; }
+@media (prefers-color-scheme: dark) {
+  [data-studio-v2]:not([data-studio-theme="light"]) .mxr-mark { background: var(--studio-text-primary); }
+  [data-studio-v2]:not([data-studio-theme="light"]) .mxr-mark svg { width: 10px; height: 10px; }
+}
 .mxr-source-title {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking);
 }
 .mxr-source-origin { flex: none; font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-muted); }
 .mxr-note { margin: 0; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); }
+
+/* A narrow Studio split stacks Searched under the answer instead of squeezing both (last, so it wins). */
+@container (max-width: 640px) {
+  .mxr-body { flex-direction: column; overflow-y: auto; }
+  .mxr-main { flex: none; min-height: 60%; }
+  .mxr-sources { width: auto; max-width: none; border-left: 0; border-top: 1px solid var(--studio-border-default); overflow: visible; }
+}

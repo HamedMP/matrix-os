@@ -1,19 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseResearchResult, RESEARCH_DEADLINE_MS, RESEARCH_LIMITS, ResearchError, type ResearchClient, type ResearchResult } from "./research-model.js";
+import { BrainErrorCodeSchema, brainErrorCopy } from "@matrix-os/contracts/brain";
+import { BrainRequestError } from "../brain/brain-client.js";
+import {
+  parseResearchResult, parseResearchRetrieval, RESEARCH_DEADLINE_MS, RESEARCH_LIMITS, ResearchError,
+  type ResearchClient, type ResearchResult, type ResearchRetrieval,
+} from "./research-model.js";
 
-/** `done` carries every WS-7 status; `failed` and `timed_out` here are transport and deadline outcomes. */
+export const RESEARCH_FAILED_COPY = "Couldn't research that right now.";
+
+/** `done` carries every WS-7 status; `failed` and `timed_out` here are the transport and deadline outcomes. */
 export type ResearchState =
   | { phase: "idle" }
-  | { phase: "loading"; question: string }
+  | { phase: "loading"; question: string; retrieval: ResearchRetrieval | null }
   | { phase: "done"; question: string; result: ResearchResult }
-  | { phase: "failed"; question: string }
+  | { phase: "failed"; question: string; message: string }
   | { phase: "timed_out"; question: string };
 
-interface Run { id: number; controller: AbortController; timer: ReturnType<typeof setTimeout> }
+interface Run { id: number; timer: ReturnType<typeof setTimeout> }
+
+function failureCopy(error: unknown): string {
+  if (error instanceof BrainRequestError && BrainErrorCodeSchema.safeParse(error.code).success) return brainErrorCopy(error.code);
+  return RESEARCH_FAILED_COPY;
+}
+
+function errorName(error: unknown): string {
+  if (error instanceof BrainRequestError) return error.code ?? `http_${error.status}`;
+  if (error instanceof ResearchError) return error.code;
+  return error instanceof Error ? error.name : "UnknownError";
+}
 
 /**
- * One research request at a time, with a deadline. A newer ask, Cancel, the deadline or unmount aborts
- * the running request; a late reply from an aborted run is ignored.
+ * WS-7's `useBrainAsk` behaviour (sources first from `askSources`, then the answer from `ask`; a newer
+ * question supersedes an older one; a retry keeps its sources on screen), plus what Research needs on
+ * top: Stop, and WS-7's 30 s ask timeout as a client deadline.
+ * swarm-stub: useBrainAsk from WS-7 — swap to it once it gains cancel and a deadline. `BrainClient`
+ * calls take no AbortSignal yet, so Stop and the deadline drop the reply rather than abort the request.
  */
 export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLINE_MS) {
   const [state, setState] = useState<ResearchState>({ phase: "idle" });
@@ -21,49 +42,58 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
   const nextId = useRef(0);
 
   const stop = useCallback(() => {
-    const current = run.current;
-    if (!current) return;
-    clearTimeout(current.timer);
-    current.controller.abort();
+    if (run.current) clearTimeout(run.current.timer);
     run.current = null;
   }, []);
 
-  /** `onResult` runs once, when this request's result is accepted (never for an aborted or late reply). */
+  /** `onResult` runs once, when this request's result is accepted (never for a stopped or late reply). */
   const ask = useCallback((raw: string, onResult?: (result: ResearchResult, question: string) => void) => {
     const question = raw.trim().slice(0, RESEARCH_LIMITS.questionChars);
     if (!question) return;
     stop();
     const id = ++nextId.current;
-    const controller = new AbortController();
+    const live = () => run.current?.id === id;
     const timer = setTimeout(() => {
-      if (run.current?.id !== id) return;
+      if (!live()) return;
       stop();
       setState({ phase: "timed_out", question });
     }, deadlineMs);
-    run.current = { id, controller, timer };
-    setState({ phase: "loading", question });
-    client.ask({ question }, controller.signal).then(
-      (reply) => {
-        if (run.current?.id !== id) return;
-        stop();
-        let result: ResearchResult;
-        try {
-          result = parseResearchResult(reply);
-        } catch (error) {
-          console.warn("[research] result rejected", error instanceof ResearchError ? error.code : "UnknownError");
-          setState({ phase: "failed", question });
-          return;
-        }
-        setState({ phase: "done", question, result });
-        onResult?.(result, question);
-      },
-      (error: unknown) => {
-        if (run.current?.id !== id) return;
-        stop();
-        console.warn("[research] ask failed", error instanceof ResearchError ? error.code : error instanceof Error ? error.name : "UnknownError");
-        setState({ phase: "failed", question });
-      },
-    );
+    run.current = { id, timer };
+    // A retry of the same question keeps its sources on screen while it runs again.
+    setState((current) => ({
+      phase: "loading",
+      question,
+      retrieval: current.phase === "done" && current.question === question
+        ? { sources: current.result.sources, searched: current.result.scope.searched }
+        : current.phase === "loading" && current.question === question ? current.retrieval : null,
+    }));
+    const request = { question, scope: { kind: "all" as const } };
+    client.askSources(request).then((reply) => {
+      const retrieval = parseResearchRetrieval(reply);
+      if (live() && retrieval) setState((current) => (current.phase === "loading" ? { ...current, retrieval } : current));
+    }, (error: unknown) => {
+      // The answer call still runs and carries its own sources.
+      if (live()) console.debug("[research] sources unavailable:", errorName(error));
+    });
+    client.ask(request).then((reply) => {
+      if (!live()) return;
+      stop();
+      let result: ResearchResult;
+      try {
+        result = parseResearchResult(reply);
+      } catch (error) {
+        console.warn("[research] result rejected", errorName(error));
+        setState({ phase: "failed", question, message: RESEARCH_FAILED_COPY });
+        return;
+      }
+      setState({ phase: "done", question, result });
+      onResult?.(result, question);
+    }, (error: unknown) => {
+      if (!live()) return;
+      stop();
+      console.warn("[research] ask failed", errorName(error));
+      setState({ phase: "failed", question, message: failureCopy(error) });
+    });
   }, [client, deadlineMs, stop]);
 
   /** Stops the running request; returns its question so the input can take it back. */
