@@ -1,5 +1,6 @@
 import type {
-  BrowserAgentAccess, BrowserAgentAccessSetRequest, BrowserDecideRequest, BrowserRun, BrowserRunControlRequest, BrowserRunsListRequest,
+  BrowserAgentAccess, BrowserAgentAccessListResponse, BrowserAgentAccessSetRequest, BrowserAgentModeSetRequest, BrowserDecideRequest,
+  BrowserPreapprovalListResponse, BrowserPreapprovalRevokeRequest, BrowserRun, BrowserRunControlRequest, BrowserRunsListRequest,
   BrowserRunsListResponse, BrowserRunStepsResponse,
 } from "@matrix-os/contracts/browser-runs";
 import type { CallOptions } from "../transport.js";
@@ -21,5 +22,13 @@ export interface BrowserRunsClient {
   agentAccess: {
     get(input: { computerId: string }, options?: CallOptions): Promise<BrowserAgentAccess>;
     set(input: BrowserAgentAccessSetRequest, options?: CallOptions): Promise<BrowserAgentAccess>;
+    /** Every computer plus the shared approval mode (Settings › Browser, 84.16). */
+    list(options?: CallOptions): Promise<BrowserAgentAccessListResponse>;
+    setMode(input: BrowserAgentModeSetRequest, options?: CallOptions): Promise<BrowserAgentAccessListResponse>;
+  };
+  preapprovals: {
+    list(options?: CallOptions): Promise<BrowserPreapprovalListResponse>;
+    /** Owner session only. */
+    revoke(input: BrowserPreapprovalRevokeRequest, options?: CallOptions): Promise<BrowserPreapprovalListResponse>;
   };
 }

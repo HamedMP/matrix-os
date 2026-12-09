@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  BrowserAgentAccessSetRequestSchema, BrowserDecideRequestSchema, BrowserRunEventSchema, BrowserRunSchema, BrowserRunsListRequestSchema,
+  BrowserAgentAccessListResponseSchema, BrowserAgentAccessSetRequestSchema, BrowserAgentModeSetRequestSchema, BrowserDecideRequestSchema,
+  BrowserPreapprovalRevokeRequestSchema, BrowserRunEventSchema, BrowserRunSchema, BrowserRunsListRequestSchema,
   BrowserRunStepSchema, BrowserViewClientFrameSchema, RoutineBrowserPreapprovalSchema, browserDecisionsFor,
 } from "@matrix-os/contracts/browser-runs";
 
@@ -45,6 +46,19 @@ describe("browser-runs contracts", () => {
     expect(BrowserViewClientFrameSchema.safeParse({ t: "scroll", seq: 1, x: 0, y: 0, dx: 0, dy: 2001 }).success).toBe(false);
     expect(BrowserViewClientFrameSchema.safeParse({ t: "key", key: "F12" }).success).toBe(false);
     expect(BrowserViewClientFrameSchema.safeParse({ t: "text", text: "x".repeat(257) }).success).toBe(false);
+  });
+
+  it("carries approval fields with hidden values, the result panel and the Settings list (84.2, 84.6, 84.16)", () => {
+    const approval = { ...run.approval, page: "Booking details", fields: [{ label: "Email", value: null }, { label: "Seat", value: "14C", mono: true }] };
+    expect(BrowserRunSchema.parse({ ...run, approval }).approval?.fields?.[0]?.value).toBeNull();
+    // Fault: an unbounded field list lets a page flood the approval card.
+    expect(BrowserRunSchema.safeParse({ ...run, approval: { ...approval, fields: Array.from({ length: 9 }, () => ({ label: "x", value: "y" })) } }).success).toBe(false);
+    const result = { summary: "Held", url: null, headline: "Fare held", atStep: 14, touched: [{ origin: "united.com", did: "submitted 1 form" }] };
+    expect(BrowserRunSchema.safeParse({ ...run, state: "done", result }).success).toBe(true);
+    const row = { computerId: "c", state: "allowed", mode: "risky", windowsInUse: 1, windowCap: 4, signedInSites: [], revision: 2, computerName: "build-server", computerKind: "Builder", queued: 0, online: true };
+    expect(BrowserAgentAccessListResponseSchema.safeParse({ computers: [row], mode: "risky" }).success).toBe(true);
+    expect(BrowserAgentModeSetRequestSchema.safeParse({ mode: "always" }).success).toBe(false);
+    expect(BrowserPreapprovalRevokeRequestSchema.safeParse({ rabbitId: "r1", routineId: "../x" }).success).toBe(false);
   });
 
   it("parses stream events, access writes and routine pre-approvals", () => {

@@ -1,71 +1,164 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  AgentAccessSettings, AgentBrowserPanel, BrowserRunsView, createBrowserRunsFixtureClient, followedRun, groupRunsByComputer, runCardCopy,
+  AgentBrowserPanel, BrowserRunStepsAside, BrowserRunsView, ControlBar, controlBarCopy, focusBrowserRun, createBrowserRunsFixtureClient, followedRun, formatRunDuration, groupRunsByComputer,
+  runActionWeight, runCardCopy,
 } from "../../../packages/ui/src/browser-runs/index.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
 
-describe("run card copy (browser-use §3 state table)", () => {
-  const client = createBrowserRunsFixtureClient({ now });
+async function seeded(): Promise<Record<string, BrowserRun>> {
+  const { runs } = await createBrowserRunsFixtureClient({ now }).list({ limit: 100 });
+  return Object.fromEntries(runs.map((run) => [run.runId, run]));
+}
 
+describe("run card copy (browser-use §States, Figma 84.0)", () => {
   it("gives every state a text pill and only the actions that state allows", async () => {
-    const { runs } = await client.list({});
-    const byId = Object.fromEntries(runs.map((run) => [run.runId, run])) as Record<string, BrowserRun>;
-    expect(runCardCopy(byId["run-flights"]!)).toMatchObject({ pill: "Browsing", actions: ["watch", "take_control", "stop"] });
-    expect(runCardCopy(byId["run-queued"]!).line).toBe("2 of 2 windows busy on build-server");
-    expect(runCardCopy(byId["run-done"]!).line).toBe("Done · 4 steps · 2 min");
+    const byId = await seeded();
+    expect(runCardCopy(byId["run-flights"]!)).toMatchObject({ pill: "Browsing", actions: ["watch", "take_control", "stop"], live: true, attention: false });
+    expect(runCardCopy(byId["run-booking"]!)).toMatchObject({ pill: "Needs your approval", line: "Submit booking form · united.com", actions: ["review", "stop"], attention: true });
+    expect(runCardCopy(byId["run-2fa"]!)).toMatchObject({ pill: "Verification needed", actions: ["take_control", "stop"], attention: true });
+    expect(runCardCopy(byId["run-queued"]!)).toMatchObject({ pill: "Waiting for a browser", line: "2/2 windows busy · queued next", live: false });
+    expect(runCardCopy(byId["run-done"]!)).toMatchObject({ pill: "Done · 14 steps · 2m 10s", line: "Held United 1528 · $412.30 · until Dec 9, 11:59 pm", actions: ["open", "steps"] });
+    expect(runCardCopy(byId["run-failed"]!)).toMatchObject({ pill: "Stopped", tone: "failed", line: "Timed out (3 tries) · form not submitted", actions: ["retry", "open"] });
+    expect(runCardCopy(byId["run-first"]!)).toMatchObject({ pill: "First browser task", tone: "brand", actions: ["allow", "not_now"], live: false });
     // Fault: a queued run on an offline computer offers nothing to do.
     expect(runCardCopy(byId["run-queued"]!, { computerOnline: false }).actions).toContain("wake");
     // Fault: a finished run still offers Stop.
     expect(runCardCopy(byId["run-done"]!).actions).not.toContain("stop");
   });
 
-  it("follows a pinned run, else the newest active one", async () => {
-    const { runs } = await client.list({});
+  it("weights buttons as Figma does: Take control is dark only on a hand-off", () => {
+    expect(runActionWeight("browsing", "watch", 0)).toBe("outline");
+    expect(runActionWeight("browsing", "take_control", 1)).toBe("ghost");
+    expect(runActionWeight("handoff", "take_control", 0)).toBe("primary");
+    expect(runActionWeight("waiting_approval", "review", 0)).toBe("primary");
+    expect(runActionWeight("done", "open", 0)).toBe("outline");
+    expect(formatRunDuration(41_000)).toBe("41s");
+    expect(formatRunDuration(130_000)).toBe("2m 10s");
+  });
+
+  it("writes the control bar for each mode (84.1, 84.2, 84.3, 84.4, 84.5)", async () => {
+    const byId = await seeded();
+    expect(controlBarCopy(byId["run-flights"]!)).toMatchObject({ mode: "agent", text: "codex browsing · Main computer", primary: "take_control" });
+    expect(controlBarCopy(byId["run-flights"]!, true).text).toBe("codex is browsing in this window on Main computer · Agents profile");
+    expect(controlBarCopy(byId["run-booking"]!).text).toBe("Waiting for you · submit booking form");
+    expect(controlBarCopy(byId["run-pay"]!).text).toBe("Waiting for you · pay $412.30");
+    expect(controlBarCopy(byId["run-2fa"]!)).toMatchObject({ mode: "handoff", text: "2FA needed · you only", actions: ["take_control", "stop"] });
+    expect(controlBarCopy({ ...byId["run-flights"]!, state: "owner_control" })).toMatchObject({ mode: "you", text: "You have control · codex paused" });
+  });
+
+  it("follows a pinned run, else the newest active one, and groups by computer", async () => {
+    const runs = Object.values(await seeded());
     expect(followedRun(runs, null)?.runId).toBe("run-flights");
     expect(followedRun(runs, "run-done")?.runId).toBe("run-done");
     expect(followedRun([], null)).toBeNull();
-    expect(groupRunsByComputer(runs).map((group) => [group.computerName, group.live.length, group.queued.length])).toEqual([["Main computer", 3, 0], ["build-server", 0, 1]]);
+    expect(groupRunsByComputer(runs).map((group) => [group.computerName, group.live.length, group.queued.length])).toEqual([["Main computer", 5, 0], ["build-server", 2, 1]]);
   });
 });
 
-describe("Agent browser right panel (84.1, 84.4)", () => {
-  it("shows the active run with its steps, then hands control back and forth", async () => {
-    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ now })} computerId="computer:primary" />);
-    const card = await screen.findByTestId("browser-run-card");
-    expect(within(card).getByText("Browsing united.com")).toBeTruthy();
+describe("Agent browser right panel (84.1, 84.2, 84.5)", () => {
+  it("follows the active run: control bar, URL, cursor label and steps; Take control and Hand back", async () => {
+    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ now })} computerId="computer:primary" refreshMs={0} onOpenRunWindow={() => undefined} />);
+    expect(await screen.findByText("Following codex")).toBeTruthy();
+    const bar = screen.getByTestId("browser-control-bar");
+    expect(within(bar).getByText("codex browsing · Main computer")).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "Observe" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("united.com/en/us/fsr/choose-flights")).toBeTruthy();
     expect((await screen.findAllByTestId("browser-step")).length).toBe(6);
-    fireEvent.click(within(card).getByRole("button", { name: "Take control" }));
-    expect(await screen.findByText("You have control")).toBeTruthy();
+    expect(screen.getByText("codex clicks “Select”")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Take control" }));
+    expect(await screen.findByText("You have control · codex paused")).toBeTruthy();
+    expect(screen.getByText("Hand back resumes from this page.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Hand back" }));
-    expect(await screen.findByText("Browsing")).toBeTruthy();
+    expect(await screen.findByText("codex browsing · Main computer")).toBeTruthy();
+  });
+
+  it("asks only the owner on a 2FA hand-off and hides the page from the agent", async () => {
+    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ now })} computerId="computer:build-server" refreshMs={0} onOpenRunWindow={() => undefined} />);
+    expect(await screen.findByText("2FA needed · you only")).toBeTruthy();
+    expect(screen.getByText("Enter 2FA code")).toBeTruthy();
+    expect(screen.getByText("Agent paused · hidden page · holds 5 min.")).toBeTruthy();
+    const hidden = (await screen.findAllByTestId("browser-step")).find((row) => row.getAttribute("data-state") === "hidden")!;
+    expect(within(hidden).getByRole("img", { name: "Hidden: sensitive page" })).toBeTruthy();
+    // Fault: the hand-off offers Observe, so the owner thinks the agent can still act.
+    expect(screen.queryByRole("button", { name: "Observe" })).toBeNull();
+  });
+
+  // Fault: the followed run asks first use but the panel only offers Stop.
+  it("offers Allow and Not now when the followed run asks first use", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const first = await client.get({ runId: "run-first" });
+    const only = { ...client, list: async () => ({ runs: [first], nextCursor: null }) };
+    render(<AgentBrowserPanel client={only} computerId="computer:primary" refreshMs={0} />);
+    const bar = await screen.findByTestId("browser-control-bar");
+    expect(within(bar).getByText("Let agents use the browser on Main computer?")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Allow" }));
+    await waitFor(async () => expect((await client.agentAccess.get({ computerId: "computer:primary" })).revision).toBe(1));
   });
 
   it("shows the empty state when no agent is browsing, and Retry on failure", async () => {
-    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ scenario: "empty" })} computerId="computer:primary" />);
+    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ scenario: "empty" })} computerId="computer:primary" refreshMs={0} />);
     expect(await screen.findByText("No agent is browsing")).toBeTruthy();
     cleanup();
-    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ scenario: "error" })} computerId="computer:primary" />);
+    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ scenario: "error" })} computerId="computer:primary" refreshMs={0} />);
     expect(await screen.findByText("Agent browser unavailable")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });
 
-describe("Browser runs tab (84.15, 84.2)", () => {
-  it("groups runs by computer, lists the queue, and resolves an approval", async () => {
-    render(<BrowserRunsView client={createBrowserRunsFixtureClient({ now })} />);
-    expect(await screen.findByRole("region", { name: "build-server" })).toBeTruthy();
+describe("Dark (84.17)", () => {
+  // Fault: a hard-coded colour stays light when Settings › Appearance is Dark.
+  it("styles browser use with Studio tokens only", () => {
+    const css = readFileSync(join(__dirname, "../../../packages/ui/src/browser-runs/browser-runs.css"), "utf8");
+    expect(css.match(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/gi)).toBeNull();
+    expect(css).toContain("var(--studio-surface-raised)");
+  });
+});
+
+describe("Browser tab · you have control (84.4)", () => {
+  it("shows the wide control bar and says since when the owner has this window", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const run = await client.get({ runId: "run-flights" });
+    const owned = await client.takeControl({ runId: run.runId, baseRevision: run.revision });
+    render(<><ControlBar run={owned} wide onAction={() => undefined} /><BrowserRunStepsAside client={client} run={owned} /></>);
+    expect(screen.getByText("You have control · codex paused")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hand back" })).toBeTruthy();
+    expect(await screen.findByText(/^Control since \d\d:\d\d · this window only$/)).toBeTruthy();
+    expect(screen.getByText("Hand back resumes from this page.")).toBeTruthy();
+  });
+});
+
+describe("Browser runs tiles (84.15)", () => {
+  it("groups live tiles by computer with capacity, queues last, and approves from the selected tile", async () => {
+    render(<BrowserRunsView client={createBrowserRunsFixtureClient({ now })} refreshMs={0} />);
+    const main = await screen.findByRole("region", { name: "Main computer" });
+    expect(await within(main).findByText("2 of 2 browser windows · Starter")).toBeTruthy();
+    const build = screen.getByRole("region", { name: "build-server" });
+    const tiles = within(build).getAllByTestId("browser-live-tile");
+    expect(tiles.at(-1)!.getAttribute("data-state")).toBe("queued");
+    expect(within(tiles.at(-1)!).getByText("Starts when a window frees")).toBeTruthy();
     expect(screen.getByText("1 browsing · 1 queued")).toBeTruthy();
-    const approval = screen.getByTestId("browser-approval");
-    expect(within(approval).getByRole("button", { name: "Approve for this chat" })).toBeTruthy();
+    const booking = within(main).getAllByTestId("browser-live-tile").find((tile) => tile.getAttribute("data-state") === "waiting_approval")!;
+    expect(booking.getAttribute("data-attention")).toBe("true");
+    fireEvent.click(booking);
+    const approval = await screen.findByTestId("browser-approval");
     fireEvent.click(within(approval).getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(screen.queryByTestId("browser-approval")).toBeNull());
-    expect(screen.getByText("2 browsing · 1 queued")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("2 browsing · 1 queued")).toBeTruthy());
+  });
+
+  // Fault: Watch from Chat opens the tab with nothing selected.
+  it("selects the run a Chat Watch asked for", async () => {
+    focusBrowserRun("run-booking");
+    render(<BrowserRunsView client={createBrowserRunsFixtureClient({ now })} refreshMs={0} />);
+    expect(await screen.findByTestId("browser-approval")).toBeTruthy();
+    expect(screen.getByTestId("browser-run-card").getAttribute("data-state")).toBe("waiting_approval");
   });
 
   // Fault: a stale write (revision moved on) silently reverts the screen; the user must be told.
@@ -74,19 +167,11 @@ describe("Browser runs tab (84.15, 84.2)", () => {
     const run = (await client.list({})).runs.find((r) => r.runId === "run-flights")!;
     await client.takeControl({ runId: run.runId, baseRevision: run.revision });
     const stale = { ...client, list: async () => ({ runs: [run], nextCursor: null }) };
-    render(<BrowserRunsView client={stale} />);
+    render(<BrowserRunsView client={stale} refreshMs={0} />);
+    fireEvent.click(await screen.findByTestId("browser-live-tile"));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Nothing changed");
-    expect(screen.getByText("Browsing united.com")).toBeTruthy();
-  });
-});
-
-describe("Settings › Browser › Agent access (84.16)", () => {
-  it("asks first on a computer that never answered, then shows mode and sign-ins", async () => {
-    render(<AgentAccessSettings client={createBrowserRunsFixtureClient({ scenario: "empty" })} computerId="local" computerName="This Mac" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
-    expect(await screen.findByTestId("browser-agent-access")).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Agents can use the browser" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("No saved sign-ins")).toBeTruthy();
+    // A revision that moved on is a changed request, not a lost write.
+    expect((await screen.findByRole("alert")).textContent).toBe("This request changed. Check it again.");
+    expect(screen.getAllByText("Browsing united.com").length).toBeGreaterThan(0);
   });
 });
