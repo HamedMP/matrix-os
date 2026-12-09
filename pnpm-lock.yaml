@@ -466,6 +466,9 @@ importers:
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@matrix-os/herdr-core-client':
+        specifier: workspace:*
+        version: link:../../packages/herdr-core-client
       '@matrix-os/studio-ui':
         specifier: workspace:*
         version: link:../../packages/studio-ui
