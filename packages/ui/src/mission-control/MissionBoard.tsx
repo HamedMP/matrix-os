@@ -30,7 +30,7 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
   const stale = goal.stamp.stale;
   return (
     // Figma 85.1: the whole row opens the goal (chevron rows); the title button keeps it reachable by keyboard.
-    <tr data-tone={tone} data-testid="board-row" className="mc-board-row" onClick={(event) => { if (!(event.target as HTMLElement).closest("button")) onOpen(); }}>
+    <tr data-tone={tone} data-testid="board-row" className="mc-board-row" data-mc-sheet-toggle="" onClick={(event) => { if (!(event.target as HTMLElement).closest("button")) onOpen(); }}>
       <td>
         <button type="button" className="mc-goal-button" data-mc-sheet-toggle="" onClick={onOpen}>
           <Status status={GOAL_STATE_STATUS[goal.state]} stale={stale} />

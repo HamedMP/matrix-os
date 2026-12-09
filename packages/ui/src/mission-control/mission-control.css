@@ -231,3 +231,8 @@ button.mc-choice:disabled { opacity: 0.5; cursor: not-allowed; }
 .mc-mix-step:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 1px; }
 .mc-field .st-input { width: 100%; box-sizing: border-box; }
 .mc-mix-step svg { width: 12px; height: 12px; flex: none; }
+/* The share table stays inside the 460 px sheet: fixed columns, long cells ellipsize. */
+.mc-share-table { table-layout: fixed; width: 100%; }
+.mc-share-table td { overflow: hidden; text-overflow: ellipsis; }
+.mc-share-table td:nth-child(1) { width: 24%; }
+.mc-share-table td:nth-child(3) { width: 92px; }

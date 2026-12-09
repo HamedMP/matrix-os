@@ -46,8 +46,14 @@ describe("85.1 Board · program rows, stalls stand out", () => {
     const ws4 = rows.find((row) => within(row).queryByText("WS-4 Agents orchestration"))!;
     expect(within(ws4).getByText("1 needs you").closest("td")?.className).toContain("mc-last");
     expect(screen.queryByRole("columnheader", { name: "Needs you" })).toBeNull();
-    fireEvent.click(within(ws4).getByText("2 P2"));
+    const cell = within(ws4).getByText("2 P2");
+    fireEvent.pointerDown(cell);
+    fireEvent.click(cell);
     expect(await screen.findByTestId("goal-drawer")).toBeTruthy();
+    // A second press on the same row's background closes it (toggle), instead of light dismiss + reopen.
+    fireEvent.pointerDown(cell);
+    fireEvent.click(cell);
+    await waitFor(() => expect(screen.queryByTestId("goal-drawer")).toBeNull());
   });
 });
 
