@@ -55,6 +55,17 @@ describe("Inbox (M4.1, M4.3)", () => {
     expect(mockPush).toHaveBeenCalledWith("/inbox-item/a%3Aprimary/Approve%203%20file%20changes");
   });
 
+  it("opens Pick a winner from a race row (M4.7)", async () => {
+    const raceId = "33333333-3333-4333-8333-333333333333";
+    renderInbox(inbox({
+      "a:primary": { kind: "ok", asOf: NOW, items: [item("Race finished", { kind: "race_finished", raceId })] },
+      "a:mac": { kind: "ok", asOf: NOW, items: [] },
+    }));
+    await act(async () => undefined);
+    fireEvent.press(screen.getByTestId("inbox-row-a:primary/Race finished-action"));
+    expect(mockPush).toHaveBeenLastCalledWith(`/race/a%3Aprimary/${raceId}`);
+  });
+
   it("switches between Needs you, Activity and Done like M4.1 (Figma 3219:4018)", async () => {
     renderInbox(inbox({
       "a:primary": { kind: "ok", asOf: NOW, items: [item("Approve 3 file changes"), item("e2e finished", { kind: "info", state: "done", createdAt: NOW - 60_000 })] },

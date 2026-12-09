@@ -16,7 +16,7 @@ import type { MobileFleetSnapshot, MobileNeedsYouItem } from "@matrix-os/contrac
 import { ageLabel, inboxEmptyMessage, inboxSegmentSections, needsYouCategory, needsYouCount, primaryAction, type InboxSegment, type MergedInboxItem } from "@/lib/inbox/model";
 import type { InboxState } from "@/lib/inbox/use-inbox";
 import { mTokens } from "@/lib/m-tokens";
-import { inboxItemHref } from "@/lib/inbox/routes";
+import { inboxItemHref, raceHref } from "@/lib/inbox/routes";
 import { sessionHref } from "@/lib/studio/session-routes";
 
 function useNow(intervalMs: number): number {
@@ -147,7 +147,8 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
   ];
 
   const open = (item: MergedInboxItem) => {
-    if (item.approval) router.push(inboxItemHref(item.computerId, item.id) as never);
+    if (item.raceId) router.push(raceHref(item.computerId, item.raceId) as never);
+    else if (item.approval) router.push(inboxItemHref(item.computerId, item.id) as never);
     else if (item.sessionRef) router.push(sessionHref(item.computerId, item.sessionRef) as never);
     else router.push(inboxItemHref(item.computerId, item.id) as never);
   };

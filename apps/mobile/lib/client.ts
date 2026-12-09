@@ -46,6 +46,9 @@ import {
   alwaysAllowRequest,
   moveRequestFor,
   broadcastRequestFor,
+  MobileRaceResponseSchema,
+  pickRequestFor,
+  type MobileRace,
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
@@ -197,6 +200,11 @@ export interface ComputerClient {
       send(nodeId: string, request: NodeSendRequest): Promise<void>;
       // swarm-stub: WS-4 `agents.broadcast` (spec 2782 BRD-1, draft #4264): one note to the live children (M3.7).
       broadcast(children: readonly AgentNode[], text: string): Promise<void>;
+    };
+    // swarm-stub: WS-4 `agents.races.{get,pick}` (spec 2782 RAC-6, draft #4264): M4.7 Pick a winner.
+    races: {
+      get(raceId: string): Promise<MobileRace>;
+      pick(race: MobileRace, entryId: string): Promise<MobileRace>;
     };
     approvals: {
       decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult>;
@@ -470,6 +478,16 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           broadcast: async (children, text) => {
             const entry = await entryOf();
             await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.broadcast", { method: "POST", body: broadcastRequestFor(children, text, randomUUID()) }, () => undefined);
+          },
+        },
+        races: {
+          get: async (raceId) => {
+            const entry = await entryOf();
+            return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.races.get", { method: "POST", body: { raceId } }, (value) => MobileRaceResponseSchema.parse(value).race);
+          },
+          pick: async (race, entryId) => {
+            const entry = await entryOf();
+            return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.races.pick", { method: "POST", body: pickRequestFor(race, entryId) }, (value) => MobileRaceResponseSchema.parse(value).race);
           },
         },
         inbox: {
