@@ -358,10 +358,28 @@ describe("OfficeHomeRepository", () => {
     await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
     await expect(touch("docs/a.docx", { edited: true, editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
     expect((await livePaths()).sort()).toEqual(["docs/b.docx", "docs/c.docx"]);
-    // The same old report still updates a file that is on the home, and a current save still adds one.
+    // The same old report still updates a file that is on the home, and an open still adds one.
     expect((await touch("docs/b.docx", { intent: "save", editedAt: savedAt })).lastEditedAt).toBe(savedAt.toISOString());
-    expect((await touch("docs/new.docx", { intent: "save", editedAt: clock() })).path).toBe("docs/new.docx");
     expect((await touch("docs/a.docx")).id).not.toBe(row.id);
+  });
+
+  // Fault (Codex r10 P2): the 501st removal evicted the oldest tombstone inside its reporting window, so a
+  // save written before that removal and reported after it created a fresh row and the file came back.
+  it("never creates a row from an owner's dated save, so a removal evicted at the cap stays removed", async () => {
+    const row = await touch("docs/a.docx");
+    const savedAt = clock();
+    await repo.remove(OWNER, "docs", row.id, row.revision);
+    await seed(OFFICE_HOME_MAX_REMOVED, "t");
+    await sql`UPDATE office_home_items SET removed_at = ${clock()} WHERE removed_at IS NULL`.execute(db);
+    const last = await touch("docs/b.docx");
+    await repo.remove(OWNER, "docs", last.id, last.revision);
+    expect(await db.selectFrom("office_home_items").select("id").where("id", "=", row.id).execute()).toEqual([]);
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: clock() })).rejects.toMatchObject({ code: "not_found" });
+    expect(await livePaths()).toEqual([]);
+    // The Assistant's save is reported as it is written and may be the file's first row (spec 2788 §5).
+    const agent = { kind: "agent", label: "Assistant" } as const;
+    expect((await touch("docs/agent.docx", { intent: "save", editedAt: clock(), by: agent })).lastEditedBy).toEqual(agent);
   });
 
   // Fault (Codex r9 P1 3): with a long retention, opening and removing files in a loop grows the table without bound.
