@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft } from "@matrix-os/contracts/store";
+import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft, type StorePublisherListing } from "@matrix-os/contracts/store";
 import { PrivacyProgress, PrivacyReview } from "./PublishPrivacy.js";
 import { SubmittedTimeline } from "./SubmittedTimeline.js";
 import { YourListings } from "./YourListings.js";
+import { StoreListingAnalyticsView } from "./StoreListingAnalytics.js";
 import { PublishDetails, PublishIntegrations } from "./PublishDetails.js";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad } from "./use-store-data.js";
@@ -99,6 +100,7 @@ export function Publishing({ client }: { client: StoreClient }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [pollFailures, setPollFailures] = useState(0);
+  const [analyticsFor, setAnalyticsFor] = useState<StorePublisherListing | null>(null);
   // Bumped when the owner leaves a draft: replies to actions started before that are dropped, so a
   // slow save or submit never reopens a draft the owner closed.
   const session = useRef(0);
@@ -145,10 +147,16 @@ export function Publishing({ client }: { client: StoreClient }) {
   };
   const patch = (body: DraftPatchBody, nextStep?: Step) => draft && run(() => client.draftPatch(draft.id, { ...body, baseRevision: draft.revision } as StoreDraftPatch), nextStep);
 
+  if (!draft && analyticsFor) {
+    return (
+      <ListingAnalyticsRoute client={client} listing={analyticsFor} onBack={() => setAnalyticsFor(null)}
+        onNewVersion={() => { const slug = analyticsFor.slug; setAnalyticsFor(null); void run(() => client.draftCreate(slug)).then(() => setStep(null)); }} />
+    );
+  }
   if (!draft) {
     return (
       <>
-        <YourListings client={client} />
+        <YourListings client={client} onAnalytics={setAnalyticsFor} />
         <PickApp client={client} busy={busy} onPick={slug => run(() => client.draftCreate(slug)).then(() => setStep(null))} />
         {notice ? <p className="mxst-inline-error" role="alert">{notice}</p> : null}
       </>
@@ -265,4 +273,9 @@ function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; bu
       <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok || !publishable} onClick={onSubmit}>Submit for review</Button></div>
     </section>
   );
+}
+
+function ListingAnalyticsRoute({ client, listing, onBack, onNewVersion }: { client: StoreClient; listing: StorePublisherListing; onBack(): void; onNewVersion(): void }) {
+  const [analytics] = useStoreLoad(`listing-analytics:${listing.listingId}`, signal => client.listingAnalytics(listing.listingId, signal));
+  return <StoreListingAnalyticsView listing={listing} analytics={analytics} onBack={onBack} onNewVersion={onNewVersion} />;
 }

@@ -8,6 +8,8 @@ import {
   type StoreOrgAction,
   type StoreOrgStore,
   StorePublisherListingSchema,
+  StoreListingAnalyticsSchema,
+  type StoreListingAnalytics,
   type StorePublisherListing,
   StorePublishableAppSchema,
   type StoreDraftPatch,
@@ -96,6 +98,8 @@ export interface StorePort {
    * implement it once WS-9's placement API is available; without it the announcement has no Undo.
    */
   removeDesktopPlacement?(launchPath: string): Promise<void>;
+  /** Figma 79.19: a live listing's installs by day, sources and latest ratings, where the host can read them. */
+  listingAnalytics?(listingId: string, signal: AbortSignal): Promise<unknown>;
 }
 
 /** A failed Store request. `code` is only ever an allowlisted Store code. */
@@ -130,6 +134,8 @@ export interface StoreClient {
   draftAction(id: string, action: "scrub" | "refresh" | "submit" | "new-version"): Promise<StorePublishDraft>;
   /** null when this computer cannot reach the Store platform (never an empty success). */
   publisherListings(signal: AbortSignal): Promise<StorePublisherListing[] | null>;
+  /** null when the host has no analytics (the view then shows the listing's own totals only). */
+  listingAnalytics(listingId: string, signal: AbortSignal): Promise<StoreListingAnalytics | null>;
   updates(signal: AbortSignal): Promise<StoreUpdatesPage>;
   orgs(signal: AbortSignal): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore(orgId: string, signal: AbortSignal): Promise<StoreOrgStore>;
@@ -186,6 +192,7 @@ export function createStoreClient(port: StorePort): StoreClient {
       const page = parse(z.object({ items: z.array(StorePublisherListingSchema).max(50), available: z.boolean() }), await port.publisherListings(signal));
       return page.available ? page.items : null;
     },
+    listingAnalytics: async (listingId, signal) => port.listingAnalytics ? parse(StoreListingAnalyticsSchema, await port.listingAnalytics(listingId, signal)) : null,
     orgs: async signal => parse(z.object({ items: z.array(StoreOrgMembershipSchema).max(20) }), await port.orgs(signal)).items,
     orgStore: async (orgId, signal) => parse(StoreOrgStoreSchema, await port.orgStore(orgId, signal)),
     orgAction: (orgId, action) => port.orgAction(orgId, action),
