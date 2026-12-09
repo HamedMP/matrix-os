@@ -5,6 +5,7 @@ import { listOwnerMilestones } from '../growth/milestone-repository.js';
 import { readReferralProgress } from '../growth/referrals.js';
 import { ownerStoragePrefixes, type AccountDeletionObjectStore } from './storage.js';
 import { AccountOwnerIdSchema } from './owner-id.js';
+import { exportStudioRailOwner } from '../studio-rail/account-data.js';
 
 const WAITLIST_PAGE_SIZE = 1000;
 
@@ -129,7 +130,8 @@ export async function exportOwnerPlatformData(db: PlatformDB, owner: string) {
       || credit.length>1000 || aiRequests.length>10000) {
       throw new Error('Platform export capacity exceeded');
     }
-    return { version:3,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
+    const studioRail = await exportStudioRailOwner(trx.executor as never, owner);
+    return { version:3,studioRail,exportedAt:new Date().toISOString(),profile,posts,comments,likes,follows,machines,billing,onboarding,
       growth: {
         milestones, ...waitlistPage,
         referrals: { code: referral?.code ?? null, ...referralProgress },

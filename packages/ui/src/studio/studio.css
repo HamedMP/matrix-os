@@ -128,6 +128,25 @@
   transition: transform var(--studio-motion-status) var(--studio-motion-easing);
 }
 .st-switch[aria-checked="true"]::after { transform: translateX(12px); }
+
+/* Info tip `3386:236729` (icon, hover, disclosure) */
+.st-info-tip {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0;
+  border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help; flex: none;
+}
+.st-info-tip svg { width: 14px; height: 14px; }
+.st-info-tip:hover { color: var(--studio-text-primary); }
+.st-info-tip:focus-visible, .st-info-disclosure-toggle:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-info-tip-content {
+  max-width: 280px; padding: 6px 10px; border-radius: var(--studio-radius-sm); background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border-strong); box-shadow: var(--studio-shadow-float); z-index: 1100;
+  font: var(--studio-text-caption); line-height: 15px; color: var(--studio-text-primary);
+}
+.st-info-disclosure-toggle {
+  padding: 0; border: 0; background: none; cursor: pointer; font: var(--studio-text-caption-medium); color: var(--studio-text-muted);
+}
+.st-info-disclosure-toggle:hover { color: var(--studio-text-primary); }
+.st-info-disclosure-body { margin-top: 4px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
 .st-switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Select `3030:209` (Studio tone of the shared Select trigger) */

@@ -36,7 +36,20 @@ describe("tab computer chip", () => {
       { id: "a", title: "Terminal", kind: "terminal", computer: main },
       { id: "b", title: "zsh", kind: "terminal", computer: mac },
     ]);
-    expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveTextContent("Main Computer");
+    expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveTextContent("Main");
     expect(screen.getByRole("tab", { name: /zsh/ })).toHaveTextContent("This Mac");
+  });
+
+  // Visual QA (bugs/visual-rabbits-studio-view.md, Figma 3154:115928): "Rabbits" read "Rab…" beside a long
+  // "Main Computer" chip. Figma's tab chip is short ("Main", "This Mac"); the full name stays in the tooltip.
+  it("keeps the tab chip short: 'Main Computer' shows as 'Main', the full name stays accessible", () => {
+    bar([
+      { id: "a", title: "Rabbits", kind: "builtin", computer: main },
+      { id: "b", title: "zsh", kind: "terminal", computer: mac },
+    ]);
+    const chip = screen.getByRole("tab", { name: /Rabbits/ }).querySelector(".st-machine-chip");
+    expect(chip).toHaveTextContent(/^Main$/);
+    expect(chip).toHaveAttribute("title", expect.stringContaining("Main Computer"));
+    expect(screen.getByRole("tab", { name: /Rabbits/ })).toHaveTextContent("Rabbits");
   });
 });

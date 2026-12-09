@@ -2,6 +2,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { isStudioBuiltinPath, type StudioTabRef, type StudioTabKind } from "@matrix-os/contracts/studio";
 import { createRegistry } from "./create-registry.js";
+import { setStudioMode, type StudioMode } from "../shell/studio-mode.js";
 
 /** Owner flag: an entry whose flag resolves off is hidden, never shown disabled (R7, R39). */
 export interface Flagged { flag?: string }
@@ -19,6 +20,8 @@ export interface RailItem extends Flagged {
   /** Badge dot; WS-4 registers the Agents dot from `agents.inbox.counts` (shown only when > 0). */
   useBadge?: () => number;
   shortcut?: string;
+  /** Offered under "Not pinned" in Customize the rail until the owner pins it (D66). */
+  defaultHidden?: boolean;
 }
 
 function railRank(id: string): number {
@@ -37,9 +40,23 @@ export interface SidebarPane extends Flagged {
   railId: string;
   title: string;
   component: ComponentType;
+  /**
+   * `"simple"`: shown only in Simple mode (Figma section 52), in place of the Computers pane for the Studio rail,
+   * with the shell's "Simple mode · Switch to Studio" footer. Omitted: shown in Studio mode, as before.
+   */
+  mode?: StudioMode;
 }
 export const sidebarPanes = createRegistry<SidebarPane>("sidebar-panes");
-export const registerSidebarPane = (pane: SidebarPane) => sidebarPanes.register(pane);
+/** Registering a Simple pane also offers "Switch to Simple mode" in the palette, for as long as it is registered. */
+export const registerSidebarPane = (pane: SidebarPane) => {
+  const unregister = sidebarPanes.register(pane);
+  if (pane.mode !== "simple") return unregister;
+  const unregisterCommand = studioCommands.register({
+    id: `studio.mode.simple.${pane.id}`, title: "Switch to Simple mode", group: "View", flag: pane.flag,
+    keywords: ["simple", "mode", "non-technical"], run: () => setStudioMode("simple"),
+  });
+  return () => { unregisterCommand(); unregister(); };
+};
 
 // ── Tab surfaces (R25) ───────────────────────────────────────────────────────
 /** `tabRef` (not `ref`, which React reserves) is the tab's validated StudioTabRef. */
@@ -53,6 +70,18 @@ export interface TabSurface extends Flagged {
   title?: string;
   icon?: LucideIcon;
   component: ComponentType<TabSurfaceProps>;
+  /** D68: the rail this tab belongs to; activating the tab selects it (Discover → "team"). */
+  railId?: string;
+  /** D68: a scope chip on the tab ("Company"); null or empty shows none. Presentation only. */
+  scopeLabel?: (ref: StudioTabRef) => string | null;
+}
+
+/** The D68 metadata of the surface that renders `ref`. */
+export function tabSurfaceMeta(ref: StudioTabRef | null, list = tabSurfaces.list()): { railId: string | null; scope: string | null } {
+  const surface = ref ? resolveTabSurface(ref, list) : null;
+  if (!surface || !ref) return { railId: null, scope: null };
+  const scope = surface.scopeLabel?.(ref) ?? null;
+  return { railId: surface.railId ?? null, scope: scope && scope.trim() ? scope.trim().slice(0, 32) : null };
 }
 export const tabSurfaces = createRegistry<TabSurface>("tab-surfaces");
 /** Built-in surfaces must name a `__name__` path (retired `__workspace__` is refused); one surface per kind/path. */

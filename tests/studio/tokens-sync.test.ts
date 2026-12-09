@@ -46,9 +46,26 @@ describe("Studio tokens", () => {
     }
   });
 
-  it("has all 89 Studio variables in both Light and Dark", () => {
-    expect(exportJson.variables).toHaveLength(89);
-    expect(STUDIO_TOKEN_KEYS).toHaveLength(89 + (exportJson.brandAliases?.length ?? 0));
+  // Team 15.1 actor avatars (requests/ws11-to-ws3-team-avatar-tokens.md): white lettering stays ≥ 4.5:1 in both modes.
+  it("has the three avatar fills, each dark enough for light lettering", () => {
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    expect(STUDIO_TOKENS.light["avatar-purple"]).toBe("#6d28d9");
+    expect(STUDIO_TOKENS.light["avatar-teal"]).toBe("#0e7490");
+    expect(STUDIO_TOKENS.light["avatar-rust"]).toBe("#b45309");
+    for (const mode of ["light", "dark"] as const) {
+      const on = luminance(STUDIO_TOKENS[mode]["brand-on-accent"]);
+      for (const name of ["avatar-purple", "avatar-teal", "avatar-rust"] as const) {
+        expect((on + 0.05) / (luminance(STUDIO_TOKENS[mode][name]) + 0.05)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("has all 92 Studio variables in both Light and Dark", () => {
+    expect(exportJson.variables).toHaveLength(92);
+    expect(STUDIO_TOKEN_KEYS).toHaveLength(92 + (exportJson.brandAliases?.length ?? 0));
     for (const key of STUDIO_TOKEN_KEYS) {
       expect(STUDIO_TOKENS.light[key]).toBeTruthy();
       expect(STUDIO_TOKENS.dark[key]).toBeTruthy();

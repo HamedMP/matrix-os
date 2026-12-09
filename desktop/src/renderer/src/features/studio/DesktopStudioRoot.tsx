@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  type SidebarRow,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
-import { useTabs } from "../../stores/tabs";
+import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
@@ -38,6 +38,11 @@ const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
 
 const openComputersPage = () => studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers" });
+/** D66: read at each call, so the rail follows the signed-in account and survives computer switches. */
+const desktopRailClient = (): RailSdkClient | null => {
+  const api = useConnection.getState().api;
+  return api ? matrixClientFor(api) as unknown as RailSdkClient : null;
+};
 
 /** R22: the list refreshes on mount, window focus and every 30 s while visible; refresh never flashes loading over shown data. */
 function useFleetRefresh() {
@@ -131,6 +136,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useStudioRootAttributes(true, undefined, desktopStudioMaterial());
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(isFlagOn);
+  const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient);
   // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
   // "Back to app" (3g.1): the tab that was showing before Settings, else the last other tab, else close Settings.
@@ -173,6 +179,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const localChip = useMemo(() => (thisDevice ? { name: thisDevice.label, kind: thisDevice.kind, connection: thisDevice.connection, identity: identities.get(thisDevice.id) } : undefined), [thisDevice, identities]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localChip), [visibleTabs, data.label, data.kind, connection, identities, computerId, localChip]);
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
+  // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
+  const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
+  useFollowTabRail(activeTabId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
   const activeProject = activeTabEntry?.projectSlug ?? null;
   const projectPath = data.projects.find((p) => p.slug === activeProject)?.localPath ?? null;
   const panelContext = useMemo<RightPanelContext>(() => ({
@@ -265,6 +274,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
+        banner={<ShellBannerOutlet isFlagOn={isFlagOn} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
@@ -282,9 +292,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           railPane.select(id);
           if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
           if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+          if (id === "files") useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
-        }} />}
+        }} customize={railCustomize} />}
         sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={computers}

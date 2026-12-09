@@ -1,5 +1,5 @@
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
-import type { TabView } from "@matrix-os/ui/studio";
+import { tabSurfaceMeta, type TabView } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
 import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 
@@ -21,6 +21,7 @@ export function desktopTabViews(tabs: readonly Tab[], computer: StudioComputerCh
     title: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
     kind: tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
     badge: "none",
+    scope: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).scope : null,
     computer: local && tab.kind === "terminal" && tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? local : computer,
   }));
 }

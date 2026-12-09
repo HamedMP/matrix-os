@@ -101,6 +101,36 @@
   background: var(--studio-status-needs-you); box-shadow: 0 0 0 1.5px var(--studio-surface-chrome);
 }
 
+/* Customize the rail · popover `3453:239544` (section 91) */
+.st-rail-picker { width: 272px; min-width: 272px; max-height: min(560px, calc(100vh - 16px)); overflow-y: auto; }
+.st-rail-picker-header { padding: 8px 8px 4px; font: var(--studio-text-body-strong); color: var(--studio-text-primary); }
+.st-rail-picker-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.st-rail-picker-row {
+  display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 6px; border-radius: var(--studio-radius-sm);
+  font: var(--studio-text-body); color: var(--studio-text-primary); outline: none; user-select: none;
+}
+.st-rail-picker-row:hover, .st-rail-picker-row:focus-visible { background: var(--studio-surface-hover); }
+.st-rail-picker-row:focus-visible { box-shadow: inset 0 0 0 2px var(--studio-ring); }
+.st-rail-picker-row[draggable="true"] { cursor: grab; }
+.st-rail-picker-row[data-dragging="true"] { opacity: 0.5; }
+.st-rail-picker-row > svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-muted); }
+.st-rail-picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-rail-picker-row > .st-rail-picker-lock { color: var(--studio-text-faint); }
+.st-rail-picker-grip {
+  width: 6px; height: 10px; flex: none;
+  background-image: radial-gradient(circle, var(--studio-text-faint) 1px, transparent 1.2px); background-size: 3px 3.34px; background-position: 0 0;
+}
+.st-rail-picker-grip[data-empty="true"] { background-image: none; }
+.st-rail-picker-footer { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-rail-picker-footer > span { flex: 1; }
+.st-rail-picker-link {
+  border: 0; padding: 0; background: none; cursor: pointer; font: var(--studio-text-small-medium); color: var(--studio-text-primary);
+}
+.st-rail-picker-link:disabled { color: var(--studio-text-faint); cursor: default; }
+.st-rail-picker-link:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 2px; }
+.st-rail-picker-error { display: flex; align-items: center; gap: 8px; margin: 2px 8px; font: var(--studio-text-caption); color: var(--studio-status-failed); }
+.st-rail-picker-error > .st-rail-picker-link { margin-left: auto; font: var(--studio-text-caption-medium); }
+
 /* Sidebar */
 .st-sidebar { display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 0 8px 0 8px; gap: 4px; background: var(--studio-surface-chrome); }
 .st-sidebar-top { flex: none; overflow: auto; }
@@ -166,6 +196,11 @@
 .st-tab[data-selected="true"] { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
 .st-tab svg { width: 14px; height: 14px; flex: none; }
 .st-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* D68 scope chip ("Company") */
+.st-tab-scope {
+  flex: none; padding: 0 5px; border-radius: var(--studio-radius-full); border: 1px solid var(--studio-border-default);
+  font: var(--studio-text-caption-medium); color: var(--studio-text-muted); line-height: 14px; white-space: nowrap;
+}
 .st-tab-close { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 4px; border: 0; background: transparent; color: var(--studio-text-muted); padding: 0; cursor: pointer; }
 .st-tab-close svg { width: 12px; height: 12px; }
 .st-tab-close:hover { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
@@ -273,6 +308,16 @@
 
 /* A rail's registered sidebar pane in the shared slot (D37) */
 .st-rail-pane { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
+/* Figma 31.1 sidebar footer: "Simple mode · Switch to Studio" */
+.st-simple-footer {
+  margin: auto 8px 8px; flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised);
+}
+.st-simple-footer > svg { width: 14px; height: 14px; color: var(--studio-text-muted); flex: none; }
+.st-simple-footer-label { flex: 1; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+.st-simple-footer-switch { border: 0; padding: 0; background: none; cursor: pointer; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-simple-footer-switch:hover { color: var(--studio-text-primary); }
+.st-simple-footer-switch:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 2px; }
 
 /* Studio terminal pane (D42, Figma 3b.1 `3035:1000`): header with title, directory, computer, controls, close */
 .st-terminal-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
@@ -289,6 +334,8 @@
 .st-surface-chrome { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .st-surface-subheader { position: absolute; top: 0; left: 0; z-index: 20; height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; min-width: 0; pointer-events: none; }
 .st-surface-subheader > * { pointer-events: auto; }
+.st-surface-subheader[data-layout="flow"] { position: static; flex: none; pointer-events: auto; }
+.st-surface-chrome > .st-surface-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .st-surface-subheader-title { font: var(--studio-text-body); font-weight: 500; color: var(--studio-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .st-surface-subheader-context { font: var(--studio-text-small); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 2 auto; }
 .st-surface-subheader-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
@@ -331,6 +378,27 @@
 .st-welcome-choice-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-welcome-choice-note { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-welcome-foot { margin: 0; display: inline-flex; align-items: center; gap: 4px; font: var(--studio-text-small); color: var(--studio-text-faint); }
+/* Live Figma 3a.1 `3040:5965` / 4.6 `3064:24559`: mark, heading, three 300 px cards side by side, Sign in, footer */
+.st-welcome > .st-welcome-body { gap: 28px; padding: 24px 24px 40px; overflow: auto; }
+.st-welcome-mark {
+  width: 44px; height: 44px; flex: none; background-color: var(--st-welcome-mark-light, var(--studio-text-primary));
+  mask-size: contain; mask-repeat: no-repeat; mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center;
+}
+[data-studio-theme="dark"] .st-welcome-mark, .st-root[data-studio-theme="dark"] .st-welcome-mark { background-color: var(--studio-text-primary); }
+.st-welcome-heading { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.st-welcome .st-welcome-lede { margin: 0; font: var(--studio-text-body); }
+.st-welcome .st-welcome-choices { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 16px; width: auto; max-width: 932px; }
+.st-welcome .st-welcome-choice { flex-direction: column; align-items: stretch; gap: 10px; width: 300px; padding: 18px; }
+.st-welcome .st-welcome-choice[data-recommended="true"] { border: 1.5px solid var(--studio-action-primary); padding: 17.5px; }
+.st-welcome-choice-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.st-welcome-choice-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+.st-welcome-choice-icon svg { width: 18px; height: 18px; }
+.st-welcome .st-welcome-choice-title { font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); }
+.st-welcome-signin { margin: 0; display: inline-flex; align-items: center; gap: 6px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-welcome-signin-btn { height: 24px; padding: 0 8px; border: 0; border-radius: var(--studio-radius-md); background: none; cursor: pointer; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+.st-welcome-signin-btn:hover { background: var(--studio-surface-hover); }
+.st-welcome-signin-btn:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-welcome-footer { flex: none; height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 
 /* Offline card `3046:9966` and reconnect banner `3046:9545`: overlays, never shift the tab content */
 .st-offline-overlay { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--studio-surface-base) 55%, transparent); }

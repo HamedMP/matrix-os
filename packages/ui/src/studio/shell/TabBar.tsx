@@ -5,7 +5,7 @@ import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { Status } from "../primitives/Status.js";
-import { MachineChip } from "../primitives/MachineChip.js";
+import { MachineChip, shortComputerName } from "../primitives/MachineChip.js";
 import { machineConnectionLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import { ComputerHoverCard } from "./ComputerHoverCard.js";
@@ -23,6 +23,8 @@ export interface TabView {
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection; identity?: ComputerIdentity };
   /** One accent pulse (first working terminal of first run). */
   pulse?: boolean;
+  /** D68 scope chip from the tab surface's `scopeLabel` ("Company"); none when null or empty. */
+  scope?: string | null;
 }
 
 const KIND_ICON = {
@@ -73,7 +75,7 @@ function TabBadgeDot({ badge }: { badge: TabBadge }) {
   return <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} />;
 }
 
-export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
   const Icon = KIND_ICON[kind];
   const computerLabel = `${computer.name}, ${machineConnectionLabel(computer.connection)}`;
   const mark = showComputerName && computer.identity ? computer.identity : null;
@@ -116,8 +118,9 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
         {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
         {badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
+        {scope ? <span className="st-tab-scope">{scope}</span> : null}
         <TabBadgeDot badge={badge} />
-        {showComputerName && !mark ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} compact /> : null}
+        {showComputerName && !mark ? <MachineChip name={computer.name} shortName={shortComputerName(computer.name)} kind={computer.kind} connection={computer.connection} compact /> : null}
       </button>
       <button type="button" className="st-tab-close" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose}>
         <X aria-hidden strokeWidth={1.75} />

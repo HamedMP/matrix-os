@@ -5,3 +5,4 @@ export * from "#studio/computer-id";
 export * from "#studio/tab-ref";
 export * from "#studio/prefs";
 export * from "#studio/computers";
+export * from "#studio/rail-prefs";

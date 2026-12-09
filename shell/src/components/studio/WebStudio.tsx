@@ -5,7 +5,8 @@ import { OnboardingChatSlot } from "@matrix-os/ui";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes, type SidebarRow,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -24,11 +25,12 @@ import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAg
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
-import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
+import { rememberWebBuiltinRef, webChats, webCurrentComputer, webTabViews, webWindowRef } from "./web-studio-model";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
 
 const loadInstalledViews = () => getShellMatrixClient().views.list();
+const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
@@ -55,6 +57,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useStudioRootAttributes(true);
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(shellFlagLookup);
+  // Customize the rail (D66): the signed-in account's rail, kept across computers.
+  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient);
 
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);
@@ -64,7 +68,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
-  const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   useEffect(() => {
@@ -73,6 +77,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [activeId, focusedWindowId, windows]);
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
   const activeWindow = windows.find((w) => w.id === activeId);
+  // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
+  const activeRail = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null).railId;
+  useFollowTabRail(activeId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
   const panelContext = useMemo<RightPanelContext>(() => ({
     computerId: COMPUTER_ID,
     projectPath: null,
@@ -107,7 +114,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
 
   useEffect(() => studioHost.bind({
     openTab(ref, options) {
-      if (ref.kind === "builtin") open(options?.title ?? ref.path.replaceAll("_", "") , ref.path);
+      if (ref.kind === "builtin") {
+        rememberWebBuiltinRef(ref);
+        open(options?.title ?? ref.path.replaceAll("_", ""), ref.path);
+      }
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");
@@ -118,6 +128,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     openSettings(pageId) {
       if (pageId === "billing" || pageId === "organization") openSettings(pageId);
       else openSettings();
+    },
+    openRightPanel(tab) {
+      const rightPanel = useWebStudioShell.getState().layout.rightPanel;
+      useWebStudioShell.getState().setLayout({ rightPanel: { ...rightPanel, open: true, tab } });
     },
   }), [chat, openSettings]);
 
@@ -167,6 +181,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
+        banner={<ShellBannerOutlet isFlagOn={shellFlagLookup} />}
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
@@ -176,7 +191,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
           if (id === "studio") setPage(null);
           if (id === "settings") openSettings();
-        }} />}
+          if (id === "files") projectNavigation.openFiles();
+        }} customize={railCustomize} />}
         sidebar={(
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>

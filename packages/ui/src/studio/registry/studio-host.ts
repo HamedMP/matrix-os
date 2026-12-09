@@ -15,6 +15,8 @@ export interface StudioHost {
   openSettings(pageId: string): void;
   /** Opens a file on a computer (right panel, search results; program D22). */
   openFile?(computerId: string, path: string, at?: { line: number; column?: number }): void;
+  /** Opens the right panel on a registered right-panel tab (`registerRightPanelTab`), e.g. WS-14's voice dock. */
+  openRightPanel?(tabId: string): void;
 }
 
 export type StudioHostImpl = StudioHost;
@@ -22,7 +24,10 @@ export type StudioHostImpl = StudioHost;
 const MAX_PENDING = 20;
 const SETTINGS_PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-type Pending = { kind: "tab"; args: Parameters<StudioHost["openTab"]> } | { kind: "settings"; pageId: string } | { kind: "file"; args: [string, string, { line: number; column?: number }?] };
+const RIGHT_PANEL_TAB = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+type Pending = { kind: "tab"; args: Parameters<StudioHost["openTab"]> } | { kind: "settings"; pageId: string } | { kind: "file"; args: [string, string, { line: number; column?: number }?] }
+  | { kind: "right-panel"; tabId: string };
 
 export interface StudioHostHandle {
   host: StudioHost;
@@ -58,6 +63,14 @@ export function createStudioHost(): StudioHostHandle {
       if (impl) impl.openSettings(pageId);
       else enqueue({ kind: "settings", pageId });
     },
+    openRightPanel: (tabId) => {
+      if (!RIGHT_PANEL_TAB.test(tabId)) {
+        console.warn("[studio] openRightPanel ignored an invalid tab id");
+        return;
+      }
+      if (impl?.openRightPanel) impl.openRightPanel(tabId);
+      else if (!impl) enqueue({ kind: "right-panel", tabId });
+    },
   };
   return {
     host,
@@ -66,6 +79,7 @@ export function createStudioHost(): StudioHostHandle {
       for (const item of pending.splice(0)) {
         if (item.kind === "tab") next.openTab(...item.args);
         else if (item.kind === "file") next.openFile?.(...item.args);
+        else if (item.kind === "right-panel") next.openRightPanel?.(item.tabId);
         else next.openSettings(item.pageId);
       }
       return () => {
