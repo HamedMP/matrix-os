@@ -11,6 +11,7 @@ import { migrateDiscoveryVerifiedCohortsV9 } from "./migrations/v9-verified-coho
 import { migrateDiscoveryLengthLimitRepairV10 } from "./migrations/v10-length-limit-repair.js";
 import { migrateDiscoveryReminderAttemptsV11 } from "./migrations/v11-reminder-attempts.js";
 import { migrateDiscoveryCountedCompletionsV12 } from "./migrations/v12-counted-completions.js";
+import { migrateDiscoveryReminderClaimIndexV13 } from "./migrations/v13-reminder-claim-index.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -213,6 +214,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 10, up: migrateDiscoveryLengthLimitRepairV10 },
   { version: 11, up: migrateDiscoveryReminderAttemptsV11 },
   { version: 12, up: migrateDiscoveryCountedCompletionsV12 },
+  { version: 13, up: migrateDiscoveryReminderClaimIndexV13 },
 ];
 
 /**

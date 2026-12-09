@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { sql } from "kysely";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationBatchResultSchema, InvitationListSchema, RemindResultSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
@@ -399,6 +399,53 @@ describe("/api/discovery interviews and invitations", () => {
     expect(await replaced.remind(pid, interview.id, [row!.id])).toEqual({ reminded: [row!.id], skipped: [], delivered: 1, notDelivered: 0 });
     expect(keys).toHaveLength(3);
     expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("sweeps reminder claims it can act on before the batch limit, and continues after the last programme of a full batch", async () => {
+    const key = hostKeyFromBytes(randomBytes(32));
+    const warnings: string[] = [];
+    const service = new InterviewService({
+      db: handle.db as never, hostKey: async () => key, now: () => clock, warn: (event) => { warnings.push(event); },
+      mailer: { reminderIdempotencyScope: "mail-v2", sendInvite: async () => undefined },
+    });
+    // Six programmes, one unresolved claim each, attempted two days ago.
+    const first = pid;
+    const programmes: Array<{ pid: string; invitation: string }> = [];
+    for (let n = 0; n < 6; n += 1) {
+      if (n > 0) pid = (await (await app.request(req("/api/discovery/programmes", { method: "POST", body: { ...programmeBody, title: `Programme ${n}` } }))).json()).programme.id;
+      const interview = await published();
+      await service.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+      programmes.push({ pid, invitation: (await service.invitations(pid, interview.id)).items[0]!.id });
+    }
+    pid = first;
+    programmes.sort((a, b) => (a.pid < b.pid ? -1 : 1));
+    clock = new Date("2026-12-12T09:00:00.000Z");
+    const attempted = new Date("2026-12-10T09:00:00.000Z");
+    // In ID order: two claims in the current scope (only Remind can retry those), three from a
+    // replaced scope (settled by the sweep), and one more in the current scope.
+    for (const [n, programme] of programmes.entries()) {
+      await handle.db.updateTable("discovery_invitations").set({
+        reminder_claim_id: randomUUID(), reminder_claim_scope: n >= 2 && n <= 4 ? "mail-v1" : "mail-v2", reminder_unresolved_at: attempted, reminder_attempted_at: attempted,
+      }).where("id", "=", programme.invitation).execute();
+    }
+    // The first replaced-scope claim cannot be settled: its write fails every time.
+    await sql`ALTER TABLE discovery_invitations ADD CONSTRAINT test_stuck CHECK (id <> ${sql.lit(programmes[2]!.invitation)} OR remind_count = 0)`.execute(handle.db);
+    const reminded = async () => {
+      const rows = await handle.db.selectFrom("discovery_invitations").select(["id", "remind_count"]).execute();
+      return programmes.map(({ invitation }) => rows.find((row) => row.id === invitation)!.remind_count);
+    };
+
+    // Two programmes per sweep. The two it cannot act on are not allowed to fill the batch.
+    expect(await service.reconcileReminders(clock, 2)).toBe(1);
+    expect(await reminded()).toEqual([0, 0, 0, 1, 0, 0]);
+    expect(warnings).toEqual(["discovery_reminder_reconcile_failed"]);
+    // The next sweep continues after the last programme it read, not at the one that keeps failing.
+    expect(await service.reconcileReminders(clock, 2)).toBe(1);
+    expect(await reminded()).toEqual([0, 0, 0, 1, 1, 0]);
+    expect(warnings).toEqual(["discovery_reminder_reconcile_failed"]);
+    // Then it starts over, and the failing programme is tried and reported again.
+    expect(await service.reconcileReminders(clock, 2)).toBe(0);
+    expect(warnings).toEqual(["discovery_reminder_reconcile_failed", "discovery_reminder_reconcile_failed"]);
   });
 
   it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {

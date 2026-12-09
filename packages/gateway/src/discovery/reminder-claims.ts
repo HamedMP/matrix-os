@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { INTERVIEW_LIMITS, INVITATION_REVIEW_PROGRESS } from "@matrix-os/contracts/discovery";
 import { sql } from "kysely";
-import type { DiscoveryTrx } from "./database.js";
+import type { DiscoveryDb, DiscoveryTrx } from "./database.js";
 
 export const REMINDER_LEASE_MS = 5 * 60_000;
 /**
@@ -137,29 +137,50 @@ export async function settleReminders(trx: DiscoveryTrx, attempts: ReminderAttem
  * Returns the interviews whose invitations were settled.
  */
 export async function reconcileReminders(trx: DiscoveryTrx, programmeId: string, scopes: ReminderScopes, at: Date): Promise<string[]> {
-  const leaseCutoff = new Date(at.getTime() - REMINDER_LEASE_MS);
   const deadlineCutoff = new Date(at.getTime() - REMINDER_DELIVERY_DEADLINE_MS);
-  const latestAttempt = sql<Date>`COALESCE(reminder_attempted_at, reminder_unresolved_at)`;
-  const settled: string[] = [];
-  for (const kind of ["member", "external"] as const) {
-    const scope = scopes[kind];
-    const unconfirmable = () => trx.updateTable("discovery_invitations")
-      .where("programme_id", "=", programmeId)
-      .where("reminder_claim_id", "is not", null)
-      .where((eb) => eb.or([eb("reminder_claimed_at", "is", null), eb("reminder_claimed_at", "<=", leaseCutoff)]))
-      .where("participant_id", "in", (eb) => eb.selectFrom("discovery_participants").select("id").where("programme_id", "=", programmeId).where("kind", "=", kind))
-      .$if(scope !== null, (qb) => qb.where(sql<boolean>`reminder_claim_scope IS DISTINCT FROM ${scope}`));
-    // The lease timestamp stays, so a holder that returns late can still record its outcome.
-    await unconfirmable().where("reminder_unresolved_at", "is", null).set({ reminder_unresolved_at: at }).execute();
-    const rows = await unconfirmable().where("reminder_unresolved_at", "is not", null).where(latestAttempt, "<=", deadlineCutoff)
-      .set({
-        remind_count: sql<number>`LEAST(remind_count + 1, ${INTERVIEW_LIMITS.remindMaxPerPerson})`,
-        last_reminded_at: latestAttempt,
-        updated_at: at,
-        reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null, reminder_attempted_at: null,
-      })
-      .returning("interview_id").execute();
-    settled.push(...rows.map((row) => row.interview_id));
-  }
-  return settled;
+  const unconfirmable = () => trx.updateTable("discovery_invitations").where("programme_id", "=", programmeId).where(unconfirmableClaim(scopes, at));
+  // The lease timestamp stays, so a holder that returns late can still record its outcome.
+  await unconfirmable().where("reminder_unresolved_at", "is", null).set({ reminder_unresolved_at: at }).execute();
+  const rows = await unconfirmable().where("reminder_unresolved_at", "is not", null).where(LATEST_ATTEMPT, "<=", deadlineCutoff)
+    .set({
+      remind_count: sql<number>`LEAST(remind_count + 1, ${INTERVIEW_LIMITS.remindMaxPerPerson})`,
+      last_reminded_at: LATEST_ATTEMPT,
+      updated_at: at,
+      reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null, reminder_attempted_at: null,
+    })
+    .returning("interview_id").execute();
+  return rows.map((row) => row.interview_id);
+}
+
+const LATEST_ATTEMPT = sql<Date>`COALESCE(discovery_invitations.reminder_attempted_at, discovery_invitations.reminder_unresolved_at)`;
+
+/** A claim with no live lease whose key the adapter for its participant cannot confirm today. */
+function unconfirmableClaim(scopes: ReminderScopes, at: Date) {
+  const leaseCutoff = new Date(at.getTime() - REMINDER_LEASE_MS);
+  const replaced = (scope: string | null) => (scope === null ? sql<boolean>`TRUE` : sql<boolean>`discovery_invitations.reminder_claim_scope IS DISTINCT FROM ${scope}`);
+  return sql<boolean>`(
+    discovery_invitations.reminder_claim_id IS NOT NULL
+    AND (discovery_invitations.reminder_claimed_at IS NULL OR discovery_invitations.reminder_claimed_at <= ${leaseCutoff})
+    AND EXISTS (
+      SELECT 1 FROM discovery_participants p
+      WHERE p.id = discovery_invitations.participant_id
+        AND ((p.kind = 'member' AND ${replaced(scopes.member)}) OR (p.kind = 'external' AND ${replaced(scopes.external)}))
+    )
+  )`;
+}
+
+/**
+ * One page of programmes holding a claim reconcileReminders can act on now: one to mark
+ * unresolved, or one whose delivery deadline has passed. Claims it cannot settle (a live lease,
+ * the current scope, a deadline still running) are filtered out before the limit, so they
+ * cannot fill a page. Pages are in programme ID order and start after `after`.
+ */
+export async function reconcilableProgrammes(db: DiscoveryDb, scopes: ReminderScopes, at: Date, after: string | null, limit: number): Promise<string[]> {
+  const deadlineCutoff = new Date(at.getTime() - REMINDER_DELIVERY_DEADLINE_MS);
+  const rows = await db.selectFrom("discovery_invitations").select("programme_id").distinct()
+    .where(unconfirmableClaim(scopes, at))
+    .where((eb) => eb.or([eb("reminder_unresolved_at", "is", null), eb(LATEST_ATTEMPT, "<=", deadlineCutoff)]))
+    .$if(after !== null, (qb) => qb.where("programme_id", ">", after!))
+    .orderBy("programme_id", "asc").limit(limit).execute();
+  return rows.map((row) => row.programme_id);
 }

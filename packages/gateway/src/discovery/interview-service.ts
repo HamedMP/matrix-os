@@ -19,7 +19,7 @@ import { DiscoveryError } from "./errors.js";
 import { appendDiscoveryEvent } from "./events.js";
 import type { DiscoveryHostKey } from "./host-key.js";
 import { newDiscoveryId } from "./ids.js";
-import { claimReminders, reconcileReminders, REMINDER_LEASE_MS, settleReminders, type DeliveryOutcome } from "./reminder-claims.js";
+import { claimReminders, reconcilableProgrammes, reconcileReminders, REMINDER_LEASE_MS, settleReminders, type DeliveryOutcome, type ReminderScopes } from "./reminder-claims.js";
 
 interface ReminderDeliveryAdapter {
   /**
@@ -113,6 +113,8 @@ function respondentFacing(draft: InterviewDraft): string {
 export class InterviewService {
   private readonly now: () => Date;
   private readonly warn: (event: string, error: unknown) => void;
+  /** Where the next reconciliation sweep continues (the last programme of a full batch), or null. */
+  private reconcileAfter: string | null = null;
   constructor(private readonly options: InterviewServiceOptions) {
     this.now = options.now ?? (() => new Date());
     this.warn = options.warn ?? ((event, error) => console.warn(`[discovery] ${event}`, error instanceof Error ? error.name : "UnknownError"));
@@ -508,8 +510,12 @@ export class InterviewService {
   }
 
   /** Settles the programme's reminder claims that no adapter can confirm (see reconcileReminders). */
+  private reminderScopes(): ReminderScopes {
+    return { member: reminderScope(this.options.inbox), external: reminderScope(this.options.mailer) };
+  }
+
   private async reconcileProgrammeReminders(programmeId: string, at: Date): Promise<number> {
-    const scopes = { member: reminderScope(this.options.inbox), external: reminderScope(this.options.mailer) };
+    const scopes = this.reminderScopes();
     return this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, programmeId);
       const interviews = await reconcileReminders(trx, programmeId, scopes, at);
@@ -520,12 +526,26 @@ export class InterviewService {
     });
   }
 
-  /** Hourly reconciliation path for unresolved reminder claims. Bounded per call. */
+  /**
+   * Hourly reconciliation path for unresolved reminder claims. Bounded per call.
+   * Only programmes with a claim the sweep can act on are read, in programme ID order. A full
+   * batch is continued after its last programme on the next sweep, and a short one starts the
+   * next sweep from the beginning, so every such programme is reached within a round even when
+   * one of them fails each time. A failure is reported and the sweep moves on.
+   */
   async reconcileReminders(now: Date = this.now(), batch = 200): Promise<number> {
-    const programmes = await this.options.db.selectFrom("discovery_invitations").select("programme_id").distinct()
-      .where("reminder_claim_id", "is not", null).limit(batch).execute();
+    const scopes = this.reminderScopes();
+    let programmes = await reconcilableProgrammes(this.options.db, scopes, now, this.reconcileAfter, batch);
+    if (!programmes.length && this.reconcileAfter !== null) programmes = await reconcilableProgrammes(this.options.db, scopes, now, null, batch);
+    this.reconcileAfter = programmes.length === batch ? programmes.at(-1) ?? null : null;
     let settled = 0;
-    for (const { programme_id: programmeId } of programmes) settled += await this.reconcileProgrammeReminders(programmeId, now);
+    for (const programmeId of programmes) {
+      try {
+        settled += await this.reconcileProgrammeReminders(programmeId, now);
+      } catch (error: unknown) {
+        this.warn("discovery_reminder_reconcile_failed", error);
+      }
+    }
     return settled;
   }
 
