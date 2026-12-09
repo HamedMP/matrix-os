@@ -18,6 +18,7 @@ export * from "./mobile-agent-page.js";
 export * from "./mobile-capacity.js";
 export * from "./mobile-providers.js";
 export * from "./mobile-browser-runs.js";
+export * from "./mobile-academy.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";
