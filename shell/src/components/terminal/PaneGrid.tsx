@@ -89,7 +89,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: 
     window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "search" } }));
   }, [findRequest, focused, paneId]);
   return (
-    <div className="st-terminal-pane">
+    <div className="st-terminal-pane st-pane-card" data-focused={focused ? "true" : undefined}>
       <StudioPaneHeader
         title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
         onRename={chrome.rename && sessionId ? (name) => chrome.rename!(sessionId, name) : undefined}
@@ -115,7 +115,8 @@ function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFo
         className="h-full w-full min-h-0 min-w-0"
         data-terminal-session={node.sessionId}
         style={{
-          boxShadow: focused
+          // In Studio the pane card draws its own border and focus (Figma 3b.1 / 4.1).
+          boxShadow: studioChrome ? undefined : focused
             ? "inset 0 0 0 2px var(--primary), inset 0 0 0 3px color-mix(in srgb, var(--background) 68%, transparent)"
             : "inset 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent)",
           position: "relative",

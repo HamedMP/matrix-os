@@ -349,6 +349,9 @@
 .st-pane-header > .st-machine-chip, .st-pane-header > button, .st-pane-header > .st-status { flex: none; }
 .st-pane-hints { display: flex; align-items: center; gap: 16px; height: 26px; flex: none; padding: 0 4px; font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; }
 .st-pane-hints-spacer { flex: 1; min-width: 8px; }
+/* Web Studio split panes: separate rounded cards 8 px apart (Figma 3b.1 "Panes" `3035:639`, Dark 4.1). */
+.st-pane-card { box-sizing: border-box; width: calc(100% - 8px); height: calc(100% - 8px); margin: 4px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); overflow: hidden; background: var(--studio-surface-base); }
+.st-pane-card[data-focused="true"] { border-color: var(--studio-text-faint); }
 .st-terminal-pane-body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 
 /* Studio Chat tab subheader (D38, Figma 3b.2 `3036:826`): overlaid like the OSWindow top bar */
