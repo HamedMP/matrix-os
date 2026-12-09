@@ -4,7 +4,8 @@
 .sch-header-tools { min-height: 32px; gap: 20px; }
 .sch-header-tools .st-page-tabs { border-bottom: 0; align-self: stretch; }
 .sch-header-spacer { flex: 1; min-width: 0; }
-.sch-header-title { margin: 0; font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); color: var(--studio-text-primary); }
+/* Same title as the shared Studio page header (Agents, Figma 4.3). */
+.sch-header-title { margin: 0; font: var(--studio-text-heading); color: var(--studio-text-primary); white-space: nowrap; }
 .sch-header-count { font: var(--studio-text-body); color: var(--studio-text-faint); }
 .sch-header-subtitle { font: var(--studio-text-body); color: var(--studio-text-muted); }
 .sch-page { display: flex; flex-direction: column; color: var(--studio-text-primary); }
