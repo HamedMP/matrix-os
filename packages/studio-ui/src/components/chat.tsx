@@ -233,7 +233,8 @@ export function Composer({ value, onChange, onSend, onStop, state = "idle", plac
           <IconButton size="md" icon={AtSign} label="Mention a file" onClick={onMention} disabled={disabled || !onMention} />
           <span className="min-w-0 flex-1" />
           {model}
-          <IconButton size="md" icon={Mic} label="Dictate" onClick={onDictate} disabled={disabled || !onDictate} />
+          {/* No dictation where voice isn't available: a mic that does nothing is noise. */}
+          {onDictate ? <IconButton size="md" icon={Mic} label="Dictate" onClick={onDictate} disabled={disabled} /> : null}
           <button
             type="button"
             aria-label={streaming ? "Stop" : "Send"}
