@@ -376,3 +376,19 @@ it("says what is signed in on this computer and offers Sign in here", () => {
   fireEvent.click(within(codex).getByRole("button", { name: "Sign in to Codex here" }));
   expect(select).toHaveBeenCalledWith("codex_default");
 });
+
+// Fault seen live: a saved own-account source that is not ready read "Signed in here" next to "Sign in here", and a
+// harness that is not installed read "Signed in here".
+it("never says Signed in here without a ready login on an installed harness", () => {
+  const data = snapshot();
+  const own = { ...data.accessSources[0]!, id: "claude_acct", kind: "provider_account" as const, fundingKind: "owner_subscription" as const,
+    accountId: "acct", displayName: "Claude account", readiness: { ...data.accessSources[0]!.readiness, state: "unknown" as const } };
+  data.accessSources.push(own);
+  data.harnesses[0] = { ...data.harnesses[0]!, accessSourceId: own.id, authState: "unauthenticated" };
+  data.harnesses[1] = { ...data.harnesses[1]!, accessSourceId: own.id, installState: "missing" };
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const table = within(screen.getByRole("table", { name: "Harnesses on this computer" }));
+  expect(within(table.getByRole("row", { name: /^Claude Code/ })).getByText("Not signed in")).toBeTruthy();
+  expect(within(table.getByRole("row", { name: /^Codex/ })).queryByText(/Signed in here/)).toBeNull();
+});

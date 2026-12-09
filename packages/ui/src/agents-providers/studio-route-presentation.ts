@@ -48,7 +48,7 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
   return {
     status,
     paidThrough,
-    loginHere: loginHere(effective && !invalidEffective ? effective : undefined, paidThrough),
+    loginHere: harness.installState === "installed" ? loginHere(harness, effective && !invalidEffective ? effective : undefined, paidThrough) : undefined,
     signIn: harness.installState === "installed" && (status === "Not connected" || status === "Needs sign-in"),
     model: model?.displayName ?? harness.route.modelId,
     modelProvider: provider?.displayName ?? harness.route.providerId,
@@ -69,9 +69,11 @@ export function studioCatalogStatus(entry: ProviderHarnessCatalogEntry, operatio
  * Figma 93.6 "Login here": what this computer is signed in with. Matrix-funded routes name Matrix AI; an owner login
  * reads "Signed in here · <account>". Token sharing waits on WS-15 provenance and is never inferred.
  */
-function loginHere(effective: ProviderAccessSource | undefined, paidThrough: string | undefined): string {
+function loginHere(harness: ProviderHarnessInstance, effective: ProviderAccessSource | undefined, paidThrough: string | undefined): string {
   if (!effective) return paidThrough ?? "Not signed in";
   if (effective.kind === "matrix_gateway") return effective.displayName;
   if (effective.readiness.state === "expired" || effective.readiness.state === "auth_required") return "Sign-in expired";
-  return `Signed in here · ${effective.displayName}`;
+  // Only a ready source on a harness that reports its own sign-in is "signed in here"; anything else says so plainly.
+  const signedIn = effective.readiness.state === "ready" && (effective.kind === "harness_profile" || harness.authState === "authenticated");
+  return signedIn ? `Signed in here · ${effective.displayName}` : "Not signed in";
 }
