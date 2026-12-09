@@ -14,6 +14,7 @@ import {
   type ProviderSettingsMutationResponse,
   type ProviderSettingsSnapshot,
   type ProviderHarnessKind,
+  type ProviderTerminalSignIn,
 } from "@matrix-os/contracts";
 import { readProviderSettingsStream, githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
 import type {
@@ -193,9 +194,11 @@ export async function openDesktopProviderAgentSetup(
   api: ApiClient,
   harness: ProviderHarnessKind,
   isIdentityCurrent: () => boolean,
+  terminalSignIn?: ProviderTerminalSignIn,
 ): Promise<boolean> {
   return openProviderAgentSetup({
     harness,
+    terminalSignIn,
     getCatalog: () => api.get(canonicalChatProviderCatalogPath(true, true), {
       maxBytes: MAX_RESPONSE_BYTES, timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs,
       signal: AbortSignal.timeout(FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs),

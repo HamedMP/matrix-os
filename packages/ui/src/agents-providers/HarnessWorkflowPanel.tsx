@@ -34,9 +34,13 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
   const showConnectionChoices = harness.harness === "codex"
     ? !connectionPresent && (recoveringCodexSignIn || !onConnectSaved || (failed && !existingCodexOperation && !reconnectExistingCodex))
     : !adoptOption && (!connectionPresent || method !== null || failed);
-  const canChangeAccount = capability.connectionOptions
+  const signInAction = capability.terminalSignIn;
+  const openSignIn = props.onTerminalSignIn;
+  const openTerminalSignIn = harness.harness === "opencode" && harness.installState === "installed" && terminalAvailable && signInAction && openSignIn
+    ? () => openSignIn(signInAction) : undefined;
+  const canChangeAccount = Boolean(openTerminalSignIn) || (capability.connectionOptions
     ? capability.connectionOptions.some(option => option.availability === "available" && (option.authKind === "api_key" ? Boolean(client.submitConnectionKey) : Boolean(client.startConnection)))
-    : inlineLogin || terminalOnly || (capability.apiKeyProviders.length > 0 && Boolean(client.submitKey));
+    : inlineLogin || terminalOnly || (capability.apiKeyProviders.length > 0 && Boolean(client.submitKey)));
   const changeAccountAction =
     harness.harness !== "codex" && connected &&
     canChangeAccount ? (
@@ -162,7 +166,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
               ) : null}
             </div>
           ) : null}
-          {capability.connectionOptions ? (showConnectionChoices ? <WorkflowConnectionChooser state={state} codexFallbackOptions={codexFallbackOptions} /> : null) : (inlineLogin ||
+          {capability.connectionOptions ? (showConnectionChoices ? <WorkflowConnectionChooser state={state} codexFallbackOptions={codexFallbackOptions} onTerminalSignIn={openTerminalSignIn} /> : null) : (inlineLogin ||
             capability.apiKeyProviders.length > 0) &&
           showConnectionChoices ? (
             <div className="matrix-ap-login-choices">

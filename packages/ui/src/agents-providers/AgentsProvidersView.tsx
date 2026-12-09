@@ -69,6 +69,7 @@ function VerifiedAgentsProvidersView({
   onOpenBrowser,
   onAddCredit,
   onSetupHarness,
+  onTerminalSignIn,
   workflowClient,
   localChatgptClient,
   onLocalChatgptChanged,
@@ -133,10 +134,11 @@ function VerifiedAgentsProvidersView({
     });
     return () => controller.abort();
   }, [speechClient, speechRefreshRevision]);
+  const includeTerminalSignIn = Boolean(onTerminalSignIn);
   useEffect(() => {
     if (!workflowClient) return;
     const controller = new AbortController();
-    void workflowClient.capabilities(controller.signal).then(value => {
+    void workflowClient.capabilities(controller.signal, includeTerminalSignIn).then(value => {
       if (!controller.signal.aborted) {setWorkflowCapabilities(value.map(managedConnectionCapability)); setWorkflowPermission("available");}
     }).catch(caught => {
       if (controller.signal.aborted) return;
@@ -148,7 +150,7 @@ function VerifiedAgentsProvidersView({
       setWorkflowPermission(caught instanceof ProviderWorkflowClientError && caught.reason === "forbidden" ? "forbidden" : "unknown");
     });
     return () => controller.abort();
-  }, [workflowClient, capabilityRefreshKey]);
+  }, [workflowClient, capabilityRefreshKey, includeTerminalSignIn]);
   const rememberOperation = (id: string, operation: string | null) => setOperationIds(current => {
     const next = { ...current };
     if (operation === null) delete next[id];
@@ -363,6 +365,8 @@ function VerifiedAgentsProvidersView({
               (item) => item.harnessInstanceId === harness.id,
             );
             const guided = Boolean(workflowClient && capability);
+            const terminalSignInAvailable = Boolean(onTerminalSignIn && harness.harness === "opencode" && capability?.terminalSignIn);
+            const canConnectInSettings = capability && (terminalSignInAvailable || capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0);
             const { account: selectedAccount, source } = resolveHarnessConnection(harness, snapshot.accounts, snapshot.accessSources);
             const legacyNative = legacyClaudeNativeConnection(harness, snapshot.accounts, snapshot.accessSources, nativeObservationTime.now, nativeObservationTime.observedAt);
             const nativeSource = (harness.harness !== "claude" && harness.harness !== "codex") || isNativeAccountSource(harness.harness, source, selectedAccount);
@@ -395,7 +399,7 @@ function VerifiedAgentsProvidersView({
                   disabled={mutationsDisabled}
                   onMutate={onMutate}
                   onRefreshForConnection={onRefreshForConnection}
-                  onConnectSettings={capability && (capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0)
+                  onConnectSettings={canConnectInSettings
                     ? () => requestConnect(harness.id)
                     : undefined}
 
@@ -439,7 +443,7 @@ function VerifiedAgentsProvidersView({
                       <ConnectionChoices snapshot={snapshot} harness={harness} gatewaySource={gatewaySource}
                         gatewaySelected={gatewaySelected} onUseGateway={useGateway} canSetRoute={supports("set_route")}
                         disabled={mutationsDisabled} onMutate={onMutate} onRefreshForConnection={onRefreshForConnection}
-                        onConnectSettings={capability && (capability.loginMethods.some(method => method !== "terminal") || capability.apiKeyProviders.length > 0)
+                        onConnectSettings={canConnectInSettings
                           ? () => requestConnect(harness.id) : undefined} />
                       <HarnessEditor snapshot={snapshot} harness={harness} disabled={mutationsDisabled}
                         canUpdate={supports("update_harness")} canSetRoute={supports("set_route")}
@@ -451,7 +455,7 @@ function VerifiedAgentsProvidersView({
                     renderAccountActions={(operationDisabled) => harness.harness === "codex" ? <CodexAccountActions
                       account={nativeSource ? selectedAccount : undefined} harnessId={harness.id} scopeOwner={workflowClient}
                       disabled={operationDisabled || workflowPermission === "forbidden"}
-                      canLogout={supports("logout_account")} canChangeAccount={Boolean(capability?.connectionOptions?.some(option => option.availability === "available"
+                      canLogout={supports("logout_account")} canChangeAccount={terminalSignInAvailable || Boolean(capability?.connectionOptions?.some(option => option.availability === "available"
                         && (option.authKind === "api_key" ? workflowClient.submitConnectionKey : workflowClient.startConnection)))}
                       onMutate={onMutate} onRefresh={refreshSettings}/> : <AccountLifecycleActions
                       accounts={snapshot.accounts.filter(item => harness.accountIds.includes(item.id))}
@@ -476,6 +480,7 @@ function VerifiedAgentsProvidersView({
                     onOperationId={(id) => rememberOperation(harness.id, id)}
                     client={workflowClient}
                     disabled={mutationsDisabled}
+                    onTerminalSignIn={onTerminalSignIn}
                     onSetupHarness={onSetupHarness}
                     onRefresh={refreshSettings}
                     onRefreshAfterLogin={async (receipt) => {
