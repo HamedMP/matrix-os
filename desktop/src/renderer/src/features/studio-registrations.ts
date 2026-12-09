@@ -36,6 +36,7 @@ import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 
 import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 import { createAgentsMissionClient } from "@matrix-os/client";
 import { matrixClientFor } from "../lib/matrix-client";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 
 const host = studioHost.host;
 registerStudioBuiltins();
@@ -55,10 +56,11 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudio(host); // WS-9 agent browser use
 registerMissionControlStudio(host); // WS-4 mission control
-setMissionClientResolver(() => {
+// The signed-in computer's client, re-resolved on sign-in, reconnect and computer switch (useConnection notifies).
+setMissionClientResolver((computerId) => {
   const api = useConnection.getState().api;
-  return api ? createAgentsMissionClient(matrixClientFor(api)) : null;
-});
+  return api && computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(matrixClientFor(api)) : null;
+}, (onChange) => useConnection.subscribe(onChange));
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1

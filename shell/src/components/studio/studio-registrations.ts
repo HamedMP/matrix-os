@@ -27,6 +27,7 @@ import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 
 import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 import { createAgentsMissionClient } from "@matrix-os/client";
 import { getShellMatrixClient } from "@/lib/matrix-client";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
@@ -48,7 +49,8 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudio(host); // WS-9 agent browser use
 registerMissionControlStudio(host); // WS-4 mission control
-setMissionClientResolver(() => createAgentsMissionClient(getShellMatrixClient()));
+// The same-origin gateway is this window's computer; other computers' tabs fail closed until WS-3 maps ids to slots.
+setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient()) : null));
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1
