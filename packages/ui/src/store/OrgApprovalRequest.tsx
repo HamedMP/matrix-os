@@ -30,9 +30,12 @@ export function OrgApprovalRequest({ client, plan }: { client: StoreClient; plan
  * 79.25 for an update (Codex r7 P1-2): the org refused this exact release, so the member asks for
  * that release (its versionId), not the app in general. `conflict` means a newer release is live.
  */
-export function OrgReleaseRequest({ client, block, appName, version, onStale }: {
+export function OrgReleaseRequest({ client, block, appName, version, onStale, onRecheck, recheckBusy = false }: {
   client: StoreClient; block: StoreOrgApprovalBlock; appName: string; version: string; onStale(): void;
+  /** Tries the update again: after the org decides, it goes through (or is refused again). */
+  onRecheck(): void; recheckBusy?: boolean;
 }) {
+  const recheck = <Button variant="ghost" size="sm" disabled={recheckBusy} aria-busy={recheckBusy || undefined} onClick={onRecheck}>Check again</Button>;
   const [reason, setReason] = useState("");
   const [state, setState] = useState<{ kind: "idle" | "sending" | "sent" } | { kind: "error"; code: string }>({ kind: "idle" });
   const send = async () => {
@@ -46,7 +49,14 @@ export function OrgReleaseRequest({ client, block, appName, version, onStale }: 
       if (code === "conflict") onStale();
     }
   };
-  if (state.kind === "sent") return <p role="status" className="mxst-banner">Request sent. An admin at {block.org.name} will see it, and you&apos;ll get a notification when they decide.</p>;
+  if (state.kind === "sent") {
+    return (
+      <span className="mxst-installed__confirm">
+        <span role="status" className="mxst-muted">Request sent. An admin at {block.org.name} will see it, and you&apos;ll get a notification when they decide.</span>
+        {recheck}
+      </span>
+    );
+  }
   const label = `Ask ${block.org.name} to approve ${appName} ${version}`;
   return (
     <div role="group" aria-label={label} className="mxst-form mxst-org-ask">
@@ -55,7 +65,7 @@ export function OrgReleaseRequest({ client, block, appName, version, onStale }: 
         <textarea value={reason} maxLength={280} rows={2} onChange={event => setReason(event.target.value)} />
       </label>
       {state.kind === "error" ? <p className="mxst-inline-error" role="alert">{state.code === "conflict" ? "A newer version came out. Check its update again." : storeErrorCopy(state.code)}</p> : null}
-      <div className="mxst-dialog__actions"><Button variant="primary" size="sm" disabled={state.kind === "sending"} onClick={send}>Ask {block.org.name}</Button></div>
+      <div className="mxst-dialog__actions">{recheck}<Button variant="primary" size="sm" disabled={state.kind === "sending"} onClick={send}>Ask {block.org.name}</Button></div>
     </div>
   );
 }

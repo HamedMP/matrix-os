@@ -25,17 +25,18 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh, onUpdateSy
   // the access and version the server will actually install) is on screen.
   const [confirming, setConfirming] = useState<{ slug: string; staleList: StoreUpdate[] | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The org refused this release and said which: the row offers to ask for it.
-  const [asking, setAsking] = useState<{ slug: string; block: StoreOrgApprovalBlock } | null>(null);
+  // The org refused this release and said which: the row offers to ask for it. Keyed by the release
+  // it was refused for, so a newer release on refresh shows its own Update instead.
+  const [asking, setAsking] = useState<{ slug: string; toVersion: string; block: StoreOrgApprovalBlock } | null>(null);
   if (updates.length === 0) return null;
   const run = async (update: StoreUpdate, allow: boolean) => {
     setBusy(update.slug); setError(null);
     // Allow approves exactly the access listed on this row; anything else the server asks for again.
-    try { await client.updateApp(update.slug, allow, update.toVersion, allow ? update.newAccess : undefined); setConfirming(null); onUpdated(); }
+    try { await client.updateApp(update.slug, allow, update.toVersion, allow ? update.newAccess : undefined); setConfirming(null); setAsking(null); onUpdated(); }
     catch (failure) {
       const code = failure instanceof StoreRequestError ? failure.code : "unknown";
       if (code === "approval_required") { setConfirming({ slug: update.slug, staleList: updates }); onRefresh(); }
-      else if (code === "org_approval_required" && failure instanceof StoreRequestError && failure.block) setAsking({ slug: update.slug, block: failure.block });
+      else if (code === "org_approval_required" && failure instanceof StoreRequestError && failure.block) setAsking({ slug: update.slug, toVersion: update.toVersion, block: failure.block });
       // The release changed since this list was read: the refreshed row says what it needs.
       else if (code === "incompatible") { setError(storeErrorCopy(code)); onRefresh(); }
       else setError(code === "conflict" ? `${update.name} was edited on this computer. Update it manually.` : storeErrorCopy(code));
@@ -77,8 +78,9 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh, onUpdateSy
               {update.newAccess.length > 0 ? <span className="mxst-muted">Adds access to {update.newAccess.map(readable).join(", ")}</span> : null}
               {update.edited ? <span className="mxst-muted">Edited on this computer · Update manually</span> : null}
             </span>
-            {asking?.slug === update.slug ? (
-              <OrgReleaseRequest client={client} block={asking.block} appName={update.name} version={update.toVersion} onStale={() => { setAsking(null); onRefresh(); }} />
+            {asking?.slug === update.slug && asking.toVersion === update.toVersion ? (
+              <OrgReleaseRequest client={client} block={asking.block} appName={update.name} version={update.toVersion}
+                onStale={() => { setAsking(null); onRefresh(); }} onRecheck={() => run(update, false)} recheckBusy={busy === update.slug} />
             ) : update.edited ? null : update.incompatible ? (
               <StoreNeedsMatrix incompatible={update.incompatible} onUpdateSystem={onUpdateSystem} />
             ) : confirming?.slug === update.slug ? (

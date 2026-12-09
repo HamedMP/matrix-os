@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoreInstalledApp } from "../../../packages/contracts/src/store/index.js";
 import { MyApps } from "../../../packages/ui/src/store/MyApps.js";
+import { UpdatesPanel } from "../../../packages/ui/src/store/UpdatesPanel.js";
 import { createStoreClient, StoreRequestError, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -399,5 +400,34 @@ describe("an update the organization has not approved", () => {
     fireEvent.click(within((await screen.findByText("Garden")).closest("li")!).getByRole("button", { name: "Update" }));
     expect((await screen.findByRole("alert")).textContent).toBe("This needs your organization's approval first.");
     expect(screen.queryByRole("group", { name: /Ask / })).toBeNull();
+  });
+
+  // Codex r8 P1-5. Fault: after asking, "Request sent" replaced Update for good, even once the org
+  // approved or a newer release arrived.
+  it("after asking, Check again retries the update, and a newer release replaces the old request", async () => {
+    let refuse = true;
+    const calls: string[] = [];
+    const client = {
+      updateApp: async (_slug: string, _allow: boolean, version?: string) => { calls.push(version ?? ""); if (refuse) throw new StoreRequestError("org_approval_required", block); return { version: version ?? "" }; },
+      orgAction: async () => ({ id: "6a1b2c3d-1111-4222-8333-444455556666", created: true, versionId: block.versionId, version: "1.1.0", supersededRequestId: null }),
+    } as unknown as Parameters<typeof UpdatesPanel>[0]["client"];
+    const row = (toVersion: string) => [{ slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion, edited: false, newAccess: [] }];
+    const onUpdated = vi.fn();
+    const { rerender } = render(<UpdatesPanel client={client} updates={row("1.1.0")} onUpdated={onUpdated} onRefresh={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    const ask = await screen.findByRole("group", { name: "Ask Acme Studio to approve Garden 1.1.0" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Ask Acme Studio" }));
+    await screen.findByText(/Request sent/);
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(onUpdated).toHaveBeenCalledOnce());
+    expect(calls).toEqual(["1.1.0", "1.1.0"]);
+    // Asked about 1.1.0; the list now offers 1.2.0: its own Update shows, not the old request.
+    refuse = true;
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await screen.findByRole("group", { name: "Ask Acme Studio to approve Garden 1.1.0" });
+    rerender(<UpdatesPanel client={client} updates={row("1.2.0")} onUpdated={onUpdated} onRefresh={() => undefined} />);
+    expect(screen.queryByRole("group", { name: /Ask Acme Studio/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
   });
 });
