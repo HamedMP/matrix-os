@@ -13,8 +13,11 @@ const LIST_LIMIT = 100;
 const UNBOUND = new Proxy({}, { get: () => () => Promise.reject(new Error("unbound")) }) as BrowserRunsClient;
 
 export interface BrowserTabRuns {
-  /** The run driving this computer's window, with the client and the ControlBar's action handler. */
-  runFor(computerId: string): { run: BrowserRun; client: BrowserRunsClient; onAction: NonNullable<ControlBarProps["onAction"]> } | null;
+  /**
+   * The run driving this computer's window, with the client and the ControlBar's action handler. `null`
+   * means "this gateway's computer" on a single-computer host (Web), whose runs all belong to it.
+   */
+  runFor(computerId: string | null):{ run: BrowserRun; client: BrowserRunsClient; onAction: NonNullable<ControlBarProps["onAction"]> } | null;
 }
 
 /**
@@ -46,7 +49,7 @@ export function useBrowserTabRuns(client: BrowserRunsClient | null, refreshMs = 
     runFor(computerId) {
       // Runs belong to the client that listed them; a changed or missing binding shows none.
       if (!client || runs.client !== client) return null;
-      const run = runs.runs.find((candidate) => candidate.computerId === computerId);
+      const run = runs.runs.find((candidate) => computerId === null || candidate.computerId === computerId);
       return run ? { run, client, onAction: (action, target) => actions.run(action, target) } : null;
     },
   };

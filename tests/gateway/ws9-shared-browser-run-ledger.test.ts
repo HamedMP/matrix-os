@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSharedBrowserBroker, type SharedBrowserDriverResult } from "../../packages/gateway/src/shared-browser/broker.js";
-import { browserRunLedger, type SharedBrowserRunLedger } from "../../packages/gateway/src/shared-browser/run-ledger.js";
+import { createSharedBrowserBroker, SharedBrowserGateError, type SharedBrowserDriverResult } from "../../packages/gateway/src/shared-browser/broker.js";
+import { BrowserRunAccessDenied, browserRunLedger, type SharedBrowserRunLedger } from "../../packages/gateway/src/shared-browser/run-ledger.js";
 
 /**
  * Section 84 (spec 2787 browser-use): the shared Chrome broker records each agent run in the owner's
@@ -21,8 +21,63 @@ function setup(ledger: SharedBrowserRunLedger) {
 }
 
 function fakeLedger(overrides: Partial<SharedBrowserRunLedger> = {}): SharedBrowserRunLedger {
-  return { start: vi.fn(async () => "brun_1"), step: vi.fn(async () => {}), finish: vi.fn(async () => {}), ...overrides };
+  return {
+    computerName: "Main computer",
+    start: vi.fn(async () => "brun_1"),
+    awaitBrowsing: vi.fn(async () => "browsing" as const),
+    step: vi.fn(async () => {}),
+    finish: vi.fn(async () => {}),
+    ...overrides,
+  };
 }
+
+describe("never act unless the run holds a window (section 84 answers §1)", () => {
+  it("does nothing on the page while the owner hasn't allowed the browser, and says so as retryable", async () => {
+    const ledger = fakeLedger({ awaitBrowsing: vi.fn(async () => "pending" as const) });
+    const s = setup(ledger);
+    const error = await s.broker.execute(binding, { action: "snapshot" }, s.controller.signal).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(SharedBrowserGateError);
+    expect(error).toMatchObject({ gate: "queued", retryable: true, message: "Waiting for the owner to allow the browser on Main computer" });
+    expect(s.driver.execute).not.toHaveBeenCalled();
+    // A retry reuses the same run: start once, wait again.
+    await s.broker.execute(binding, { action: "snapshot" }, s.controller.signal).catch(() => {});
+    expect(ledger.start).toHaveBeenCalledOnce();
+    expect(ledger.awaitBrowsing).toHaveBeenCalledTimes(2);
+    await s.grant.close(); await s.broker.close();
+  });
+
+  it("refuses for good when the owner said Not now or denied agents on this computer", async () => {
+    for (const ledger of [
+      fakeLedger({ awaitBrowsing: vi.fn(async () => "stopped" as const) }),
+      fakeLedger({ start: vi.fn(async () => { throw new BrowserRunAccessDenied(); }) }),
+    ]) {
+      const s = setup(ledger);
+      const error = await s.broker.execute(binding, { action: "snapshot" }, s.controller.signal).catch((cause: unknown) => cause);
+      expect(error).toMatchObject({ gate: "no_access", retryable: false, message: "Agents can't use the browser on Main computer. Change it in Settings › Browser." });
+      expect(s.driver.execute).not.toHaveBeenCalled();
+      await s.grant.close(); await s.broker.close();
+    }
+  });
+
+  it("acts once the run is browsing", async () => {
+    const ledger = fakeLedger();
+    const s = setup(ledger);
+    expect(await s.broker.execute(binding, { action: "snapshot" }, s.controller.signal)).toMatchObject({ success: true });
+    expect(ledger.awaitBrowsing).toHaveBeenCalledWith("brun_1", expect.any(AbortSignal));
+    await s.grant.close(); await s.broker.close();
+  });
+
+  it("does not run the action when the ledger can't say whether the run may browse", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ledger = fakeLedger({ awaitBrowsing: vi.fn(async () => { throw new Error("db down"); }) });
+    const s = setup(ledger);
+    const error = await s.broker.execute(binding, { action: "snapshot" }, s.controller.signal).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ gate: "approval_unavailable", retryable: true });
+    expect(s.driver.execute).not.toHaveBeenCalled();
+    await s.grant.close(); await s.broker.close();
+    warn.mockRestore();
+  });
+});
 
 describe("shared browser run ledger (section 84)", () => {
   it("starts a run on the first action, records each step, and finishes on close", async () => {

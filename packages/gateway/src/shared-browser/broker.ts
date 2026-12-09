@@ -1,5 +1,5 @@
 import { authorizeSharedBrowserAction, type SharedBrowserSupervisedPolicy } from "./approval-policy.js";
-import type { SharedBrowserRunLedger } from "./run-ledger.js";
+import { BrowserRunAccessDenied, type SharedBrowserRunLedger } from "./run-ledger.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserActionSchema, SharedBrowserControlSchema, type SharedBrowserAction,
   type SharedBrowserActionResult, type SharedBrowserControl, type SharedBrowserState } from "@matrix-os/contracts";
@@ -21,6 +21,18 @@ export class SharedBrowserError extends Error {
       : code === "tab_limit" ? "The Browser has reached its agent tab limit. Switch to an existing tab, or ask the owner to close an unneeded tab before opening another."
       : "The browser action is unavailable.");
     this.name = "SharedBrowserError";
+  }
+}
+/**
+ * Section 84 run gate: the action did not reach the page because the owner hasn't allowed the browser, said
+ * no, or the gate couldn't decide. `retryable` tells the agent whether trying the same step again can work.
+ * The base code is `browser_changed`, so callers never mistake it for a stale run.
+ */
+export class SharedBrowserGateError extends SharedBrowserError {
+  constructor(readonly gate: "queued" | "no_access" | "approval_unavailable", message: string, readonly retryable: boolean) {
+    super("browser_changed");
+    this.message = message;
+    this.name = "SharedBrowserGateError";
   }
 }
 class SharedBrowserInterruptedError extends SharedBrowserError {
@@ -59,11 +71,30 @@ export function createSharedBrowserBroker(options: {
   // Section 84 ledger: one ordered chain per run, off the action path; a failure is reported and dropped.
   const ledger=options.runLedger;
   const reportLedger=(error:unknown)=>console.warn("[shared-browser] Run ledger unavailable",error instanceof Error?error.name:"UnknownError");
-  function ledgerStart(row:Registered){ if(ledger && !row.ledgerId)row.ledgerId=ledger.start({...row.binding}).catch((error:unknown)=>{reportLedger(error);return null;}); }
   function ledgerRecord(row:Registered,write:(id:string,runLedger:SharedBrowserRunLedger)=>Promise<void>){
     if(!ledger || !row.ledgerId)return;
     const id=row.ledgerId;
-    row.ledgerTail=(row.ledgerTail ?? Promise.resolve()).then(async()=>{const ledgerId=await id;if(ledgerId)await write(ledgerId,ledger);}).catch(reportLedger);
+    row.ledgerTail=(row.ledgerTail ?? Promise.resolve()).then(async()=>{const ledgerId=await id.catch(()=>null);if(ledgerId)await write(ledgerId,ledger);}).catch(reportLedger);
+  }
+  /**
+   * Section 84 answers §1: with a ledger run, no action reaches the page unless the run is browsing. One run
+   * per claim; a retry waits again. Without a ledger (no owner database, flag off) today's path is unchanged.
+   */
+  async function ensureLeased(row:Registered,signal:AbortSignal){
+    if(!ledger)return;
+    row.ledgerId ??= ledger.start({...row.binding}).catch((error:unknown)=>{
+      if(error instanceof BrowserRunAccessDenied)throw error;
+      reportLedger(error);return null;
+    });
+    const denied=()=>new SharedBrowserGateError("no_access",`Agents can't use the browser on ${ledger.computerName}. Change it in Settings › Browser.`,false);
+    let ledgerId:string|null;
+    try{ledgerId=await row.ledgerId;}catch{throw denied();}
+    if(!ledgerId)return;
+    let verdict:"browsing"|"pending"|"stopped";
+    try{verdict=await ledger.awaitBrowsing(ledgerId,signal);}
+    catch(error){reportLedger(error);throw new SharedBrowserGateError("approval_unavailable","Browser approvals are unavailable right now. Try this step again.",true);}
+    if(verdict==="pending")throw new SharedBrowserGateError("queued",`Waiting for the owner to allow the browser on ${ledger.computerName}`,true);
+    if(verdict==="stopped")throw denied();
   }
   const status=():SharedBrowserState=>({phase,revision,needsObservation,run:active?{chatId:active.binding.chatId,runId:active.binding.runId,harness:active.binding.harness}:null,...(handoff?{handoff}:{})});
   const currentDriver=()=>active?.publicDriver ?? options.driver;
@@ -186,6 +217,8 @@ export function createSharedBrowserBroker(options: {
     const parsed=SharedBrowserActionSchema.safeParse(raw);if(!parsed.success)throw new SharedBrowserError("invalid_action");
     const row=registered(binding,signal);
     if(parsed.data.action==="status")return{success:true,automation:status()};
+    // Only a ledger adds an await here, so the broker's ordering without one is unchanged.
+    if(ledger){await ensureLeased(row,signal);registered(binding,signal);}
     const policy = row.policy;
     if (policy?.authorizeAction === null) throw new SharedBrowserError("approval_unavailable");
     if(controls>0)throw new SharedBrowserError("browser_changed");
@@ -215,7 +248,7 @@ export function createSharedBrowserBroker(options: {
       runningControl=actionControl;
       const request=(async()=>{
         if(!active){active=row;changed("resuming");const claimRevision=revision;await gate(false);if(registered(binding,signal)!==row)throw new SharedBrowserError("run_unavailable");
-          if(revision!==claimRevision || phase!=="resuming")throw new SharedBrowserError("browser_changed");changed("agent");ledgerStart(row);}
+          if(revision!==claimRevision || phase!=="resuming")throw new SharedBrowserError("browser_changed");changed("agent");}
         if(needsObservation && ["click","type","select","wait","download"].includes(parsed.data.action))throw new SharedBrowserError("observe_again");
         if(parsed.data.action==="download" && row.artifacts.length>=64)throw new SharedBrowserError("browser_busy");
         let value:SharedBrowserDriverResult;

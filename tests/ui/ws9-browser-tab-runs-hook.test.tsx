@@ -42,6 +42,16 @@ describe("useBrowserTabRuns", () => {
     await waitFor(() => expect(screen.getByTestId("probe").textContent).toMatch(new RegExp(`^${holding.computerId}:(browsing|owner_control|waiting_approval|handoff)$`)));
   });
 
+  it("on a single-computer host, finds this gateway's run whatever its computer id (runFor(null))", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    function AnyRun() {
+      const runs = useBrowserTabRuns(client, 0);
+      return <p data-testid="probe">{runs.runFor(null) ? "run" : "none"}</p>;
+    }
+    render(<AnyRun />);
+    await waitFor(() => expect(screen.getByTestId("probe").textContent).toBe("run"));
+  });
+
   it("finds nothing for a computer whose runs are only queued or finished", async () => {
     const client = createBrowserRunsFixtureClient({ now });
     render(<Probe client={client} computerId="computer:nowhere" />);

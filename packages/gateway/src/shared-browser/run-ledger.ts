@@ -1,5 +1,6 @@
 import type { SharedBrowserAction } from "@matrix-os/contracts";
 import type { BrowserRunLifecycle } from "../browser-runs/run-lifecycle.js";
+import { BrowserRunsError } from "../browser-runs/store.js";
 import type { SharedBrowserBinding } from "./broker.js";
 
 /**
@@ -7,10 +8,19 @@ import type { SharedBrowserBinding } from "./broker.js";
  * Best-effort: the broker logs a failure and carries on; the ledger never decides what an agent may do.
  */
 export interface SharedBrowserRunLedger {
-  /** Opens a ledger run for this chat run; null when the owner database is unavailable. */
+  /** The computer's name, for the agent-facing access messages. */
+  computerName: string;
+  /** Opens a ledger run for this chat run; null when the owner database is unavailable. Throws `BrowserRunAccessDenied` when agents are denied. */
   start(binding: SharedBrowserBinding): Promise<string | null>;
+  /** Waits (bounded) while the run is in first use or queued (section 84 answers §1). */
+  awaitBrowsing(ledgerRunId: string, signal: AbortSignal): Promise<"browsing" | "pending" | "stopped">;
   step(ledgerRunId: string, action: SharedBrowserAction, outcome: { success: boolean; durationMs: number }): Promise<void>;
   finish(ledgerRunId: string, outcome: { ok: true } | { failed: string }): Promise<void>;
+}
+
+/** The owner denied agents on this computer (`startRun` refused with `no_access`). */
+export class BrowserRunAccessDenied extends Error {
+  constructor() { super("no_access"); this.name = "BrowserRunAccessDenied"; }
 }
 
 const HARNESS = { pi: "pi", openclaw: "openclaw", hermes: "hermes", codex: "codex", claude_code: "claude" } as const;
@@ -48,18 +58,29 @@ export function browserRunLedger(
   computer: { id: string; name: string },
 ): SharedBrowserRunLedger {
   return {
+    computerName: computer.name,
+    async awaitBrowsing(ledgerRunId, signal) {
+      const runs = await lifecycle();
+      if (!runs) throw new Error("ledger_unavailable");
+      return (await runs.awaitBrowsing(ledgerRunId, { signal })).kind;
+    },
     async start(binding) {
       const runs = await lifecycle();
       if (!runs) return null;
-      const run = await runs.startRun({
-        computerId: computer.id,
-        computerName: computer.name,
-        actor: { kind: "chat_agent", chatId: binding.chatId, turnId: binding.runId, harness: HARNESS[binding.harness] },
-        actorLabel: HARNESS[binding.harness],
-        title: "Browsing",
-        interactive: true,
-      });
-      return run.runId;
+      try {
+        const run = await runs.startRun({
+          computerId: computer.id,
+          computerName: computer.name,
+          actor: { kind: "chat_agent", chatId: binding.chatId, turnId: binding.runId, harness: HARNESS[binding.harness] },
+          actorLabel: HARNESS[binding.harness],
+          title: "Browsing",
+          interactive: true,
+        });
+        return run.runId;
+      } catch (error) {
+        if (error instanceof BrowserRunsError && error.code === "no_access") throw new BrowserRunAccessDenied();
+        throw error;
+      }
     },
     async step(ledgerRunId, action, outcome) {
       const runs = await lifecycle();

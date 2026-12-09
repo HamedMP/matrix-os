@@ -64,7 +64,9 @@ export function WebBrowserApp(props: BuiltinSurfaceProps) {
   // Section 84: the run driving this computer's window, only from a host-bound gateway client (never the fixture).
   useBrowserRunsClient();
   const tabRuns = useBrowserTabRuns(boundBrowserRunsClient());
-  const browserRunFor = (computer: BrowserComputer) => tabRuns.runFor(computer.id);
+  // Web lists this gateway's computer only; its runs are recorded under the runtime slot's Studio id
+  // (computer:<slot>), not the Browser's persisted "computer:main", so match this gateway's run.
+  const browserRunFor = () => tabRuns.runFor(null);
   const openCloudDesktop = () => useWindowManager.getState().openWindow("Cloud desktop", REMOTE_BROWSER_PATHS.desktop, 0);
 
   if (!flags?.studio_v2_ws9) {

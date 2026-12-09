@@ -62,6 +62,7 @@ import type { ChatExecutionRootResolver } from "./chat/execution-root.js";
 import type { createGatewayChatEventStream } from "./chat/gateway-event-stream.js";
 import { createSharedBrowserRuntime } from "./shared-browser/runtime.js";
 import { browserRunLedger } from "./shared-browser/run-ledger.js";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { withCanonicalIdleChat } from "./chat/idle-runtime-admission.js";
 import { createGatewayMatrixMcpCapabilities } from "./startup/matrix-mcp-capabilities.js";
 import { createPreviewDrivePlatformClient } from "./chat/preview-drive-platform-client.js";
@@ -450,7 +451,7 @@ export async function createGateway(config: GatewayConfig) {
   const supervisedBrowserRuntime = createSupervisedBrowserRuntime({ env: process.env, ownerId: terminalRuntimeOwnerId, clerkOwnerId: process.env.MATRIX_CLERK_USER_ID });
   let browserRunLifecycle: ReturnType<typeof registerPublicApi>["browserRunLifecycle"] | undefined; // bound once the public API is registered below
   const sharedBrowserRuntime = createSharedBrowserRuntime({ homePath, authorizeAction: supervisedBrowserRuntime?.control.authorizeAction,
-    runLedger: browserRunLedger(async () => (await browserRunLifecycle?.()) ?? null, { id: "computer:main", name: "Main computer" }),
+    runLedger: browserRunLedger(async () => (await browserRunLifecycle?.()) ?? null, { id: studioComputerIdForSlot(process.env.MATRIX_RUNTIME_SLOT || "primary"), name: "Main computer" }),
     supervisedRunExpiresAt: process.env.MATRIX_SUPERVISED_BROWSER_DEV_SCOPE === undefined
       ? undefined : supervisedBrowserRuntime?.supervisedRunExpiresAt ?? (() => 0),
     enabled: isBrowserRuntimeEnabled(process.env), ownerId: terminalRuntimeOwnerId,
