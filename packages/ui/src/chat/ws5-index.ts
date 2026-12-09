@@ -9,6 +9,7 @@ export {
 } from "./resolve-new-chat-selection.js";
 export { chatRowStatus, chatRowStatusKind, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
+export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
 export { MessageActionBar, type MessageActionBarProps } from "./MessageActionBar.js";
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";

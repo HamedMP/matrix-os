@@ -7,6 +7,7 @@
 import { createElement } from "react";
 import { OnboardingChatSlot } from "@matrix-os/ui";
 import { registerChatMemoryStudio } from "./memory/register-chat-memory-studio";
+import { registerDesktopSourceControlStudio } from "./source-control/register-source-control-studio";
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { desktopVoiceSettingsPage } from "./voice/voice-settings-page"; // WS-14 Settings · Voice (LC-11)
 import { registerStudioCommand } from "@matrix-os/ui/studio";
@@ -61,6 +62,7 @@ registerRabbitsDesktopStudio(host); // WS-6
 registerDiscoveryDesktopStudio(host);
 registerVoiceStudio(host, createElement(OnboardingChatSlot));
 registerChatMemoryStudio(host);
+registerDesktopSourceControlStudio(host);
 void host;
 registerBrainStudio(host);
 registerStoreStudio(host);

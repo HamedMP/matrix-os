@@ -2,6 +2,7 @@ import { ArrowTurnBackwardIcon, BubbleChatQuestionIcon, GitForkIcon, Reply } fro
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { ReactNode } from "react";
 import { Tooltip } from "../Tooltip.js";
+import { DANGER_TEXT_COLOR } from "../status-text.js";
 
 export interface MessageActionBarProps {
   /** Present only when `chats.fork` is available; absent hides the button. */
@@ -51,7 +52,7 @@ export function MessageActionBar({ onFork, onRewind, onReply, onAskSide, copy, b
       {onReply ? <ActionButton label="Reply" icon={Reply} onClick={onReply} busy={false} /> : null}
       {onAskSide ? <ActionButton label="Ask on the side" shortcut="⌘⇧F" icon={BubbleChatQuestionIcon} onClick={onAskSide} busy={false} /> : null}
       {copy}
-      {error ? <span role="alert" className="ml-1 text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{error}</span> : null}
+      {error ? <span role="alert" className="ml-1 text-xs" style={{ color: DANGER_TEXT_COLOR }}>{error}</span> : null}
     </div>
   );
 }

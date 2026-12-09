@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const inspectorProps = vi.hoisted(() => ({
   active: [] as boolean[],
+  showTabRequests: [] as Array<{ id: number; tab: string } | undefined>,
 }));
 const stableDraftClient = {};
 function DraftHarness({ chatId }: { chatId?: string }) {
@@ -149,6 +150,7 @@ vi.mock("@desktop/renderer/src/features/work/WorkFilesInspector", () => ({
     closeButtonRef,
     resolveDraftChatId,
     onDraftTerminalCreated,
+    showTabRequest,
   }: {
     active: boolean;
     onClose?: () => void;
@@ -156,8 +158,10 @@ vi.mock("@desktop/renderer/src/features/work/WorkFilesInspector", () => ({
     closeButtonRef?: React.Ref<HTMLButtonElement>;
     resolveDraftChatId?: () => Promise<string | null>;
     onDraftTerminalCreated?: (chatId: string, session: { id: string; name: string; status: "running"; attachable: true; createdAt: string; updatedAt: string }) => void;
+    showTabRequest?: { id: number; tab: string };
   }) => {
     inspectorProps.active.push(active);
+    inspectorProps.showTabRequests.push(showTabRequest);
     return (
       <aside aria-label="Chat inspector" data-active={String(active)}>
         <button type="button">Inspector action</button>
@@ -372,6 +376,7 @@ describe("WorkTab rail integration", () => {
     stopDesktopProviderCatalogCoordinator();
     resizeObserverEntries.length = 0;
     inspectorProps.active = [];
+    inspectorProps.showTabRequests = [];
     chatTabProps.tabIds = [];
     chatTabProps.contentClient = null;
     chatTabProps.bindingReporters = [];
@@ -994,6 +999,25 @@ describe("WorkTab rail integration", () => {
     view.rerender(<HostedChat active />);
     expect(screen.getByRole("complementary", { name: "Chat inspector" })).toBe(inspector);
     expect(inspector.getAttribute("data-active")).toBe("true");
+  });
+
+  // Fault (Figma 3b.2, D38): the Studio Chat header lacks the Files and Terminal icons, so neither is reachable from it.
+  it("opens the inspector on Files or a new terminal from the hosted header, one request per click", async () => {
+    function HostedChat() {
+      const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
+      const host = React.useMemo(() => ({ setChrome }), []);
+      return <SurfaceChromeContext.Provider value={host}><header>{chrome?.rightActions}</header>
+        <WorkTab route="chat" active visible initialChatId="chat_global" initialChatView="conversation" /></SurfaceChromeContext.Provider>;
+    }
+    const view = render(<HostedChat />);
+    const header = view.container.querySelector("header")!;
+    fireEvent.click(await within(header).findByRole("button", { name: "Files" }));
+    await waitFor(() => expect(inspectorProps.showTabRequests.at(-1)).toMatchObject({ tab: "files" }));
+    expect(inspectorProps.active.at(-1)).toBe(true);
+    const first = inspectorProps.showTabRequests.at(-1);
+    fireEvent.click(within(header).getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(inspectorProps.showTabRequests.at(-1)).toMatchObject({ tab: "new-terminal" }));
+    expect(inspectorProps.showTabRequests.at(-1)).not.toBe(first);
   });
 
   // Fault (visual QA, Figma 3b.2): opening a hosted new chat draws a focus ring on the header's inspector button.

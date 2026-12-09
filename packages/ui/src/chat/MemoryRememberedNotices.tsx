@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MemoryItem } from "@matrix-os/contracts";
 import type { MemoryClient } from "../memory/memory-client.js";
 import { ws5HttpStatus } from "./use-chat-branching.js";
+import { DANGER_TEXT_COLOR } from "../status-text.js";
 
 /** Notices show for memories learned in this chat within this window, once per memory (L12.2). */
 export const REMEMBERED_NOTICE_WINDOW_MS = 30 * 60_000;
@@ -96,7 +97,7 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
           <button type="button" aria-label="Dismiss" className="text-xs" style={{ color: "var(--text-secondary)" }} onClick={() => { if (item.state === "suggested") void act(item, "dismiss"); else dismiss(item.id); }}>✕</button>
         </div>
       ))}
-      {error ? <p role="alert" className="text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{error}</p> : null}
+      {error ? <p role="alert" className="text-xs" style={{ color: DANGER_TEXT_COLOR }}>{error}</p> : null}
     </div>
   );
 }
