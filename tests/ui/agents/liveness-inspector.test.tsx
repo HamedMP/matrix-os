@@ -81,6 +81,8 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   const card = await screen.findByTestId("deadlock-card");
   expect(within(card).getAllByText("c").length).toBeGreaterThan(0);
   expect(within(card).queryByText("a")).toBeNull();
+  const footer = within(card).getByRole("group", { name: "Cycle actions" });
+  expect(within(footer).getByRole("button", { name: "Dismiss" })).toBeVisible();
   const stop = vi.spyOn(store.clientFor("main")!.sessions, "stop");
   fireEvent.click(within(card).getByRole("button", { name: /^Stop / }));
   const confirmation = within(await screen.findByRole("dialog", { name: /^Stop / }));
@@ -105,6 +107,8 @@ it("shows the selected pane's stale status separately without adding a second st
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
   const list = within(await screen.findByRole("region", { name: "Activity items" }));
   const stale = within(await list.findByRole("group", { name: "Last reported status" }));
+  expect(list.getByText("No progress for 14 min")).toBeVisible();
+  expect(list.getByText(/^Idle since /)).toBeVisible();
   expect(stale.getByText("Release soak")).toBeVisible();
   expect(stale.getByText("Stale · 14m")).toBeVisible();
   expect(stale.getByText("Watchdog threshold: 10 min without output.")).toBeVisible();

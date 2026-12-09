@@ -1,3 +1,4 @@
+import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { StallInspector } from "./StallInspector.js";
 import type { AgentsClient } from "./agents-client.js";
 import { Fragment, useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -81,11 +82,16 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     const key = inboxRowKey(row);
     const select = () => setSelectedKey(key);
     if (isPreventedWait(row)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
-    if (expanded && isWatchdogRow(row)) return <Fragment key={key}><ActivityWatchdogRow row={row} now={now}
-      selected={row === selected} onSelect={select} cycleActionsRef={setCycleActionsTarget}
-      onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />
-      {row === selected && row.item.kind === "stalled" && <div className="contents" ref={setStallStatusTarget} />}
-    </Fragment>;
+    if (expanded && isWatchdogRow(row)) {
+      const computer = computers.find(entry => entry.computerId === row.computerId);
+      const node = row.item.sourceRef.startsWith("stall:") ? computer?.nodes[row.item.sourceRef.slice(6)] : undefined;
+      const progressAt = node?.state === "live" && node.agentStatus === "working" ? node.lastProgressAt : undefined;
+      return <Fragment key={key}><ActivityWatchdogRow row={row} now={row.lastSeenAt ?? now} progressAt={progressAt}
+        selected={row === selected} onSelect={select} cycleActionsRef={setCycleActionsTarget}
+        onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />
+        {row === selected && row.item.kind === "stalled" && <div className="contents" ref={setStallStatusTarget} />}
+      </Fragment>;
+    }
     return <InboxRow key={key} row={row} now={now} selected={row === selected} onSelect={select} />;
   }
 
@@ -103,7 +109,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
       </section>
       <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "min-h-0 overflow-y-auto p-4 outline-none"}>
         <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)} stallStatusTarget={stallStatusTarget}
-          approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget)} onAction={type => actions.run(selected, type)} />
+          approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget, () => actions.run(selected, "dismiss"))} onAction={type => actions.run(selected, type)} />
       </div>
     </div> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto"
       style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
@@ -132,7 +138,6 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget }: { r
   const deadlock = row.item.source === "watchdog" && row.item.kind === "deadlock" && approval;
   if (deadlock) return <article aria-label={row.item.title} className="rounded-xl border p-5" style={border}>
     {approval}
-    {row.item.actions.some(action => action.type === "dismiss") && <Button tone="studio" size="sm" variant="ghost" className="mt-2" onClick={() => void run("dismiss")}>Dismiss</Button>}
   </article>;
   return <article aria-label={row.item.title} className="flex flex-col gap-3 rounded-xl border p-4" style={waiting && !stalled ? { borderColor: DOT[pill] } : border}>
     {stalled && client ? <StallInspector key={row.item.id} client={client} itemId={row.item.id} statusTarget={stallStatusTarget}
@@ -157,7 +162,8 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget }: { r
         <Button tone="studio" variant="outline" size="sm" disabled aria-describedby={moveDescription}
           title="Switching this agent’s harness or account is unavailable on this computer.">Move…</Button>
         <span id={moveDescription} className="sr-only">Switching this agent’s harness or account is unavailable on this computer.</span>
-        <p className="text-xs" style={muted}>Re-pings once at 30m.</p>
+        <p className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
+          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." /></p>
       </>}
     </div>
   </article>;
