@@ -11,6 +11,7 @@ import { runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
+import { SwarmOverview } from "./SwarmOverview.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
 import { RunningTab, type RunningDisplay, type RunningView } from "./RunningTab.js";
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
@@ -76,7 +77,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
     trigger={<IconButton icon={MoreHorizontal} label="More agent views" size="md" />}
     sections={[{ id: "views", items: [
       { id: "tree", label: runningView === "tree" ? "Cards" : "Space tree", onSelect: () => { setSelecting(false); setRunningView(runningView === "tree" ? "cards" : "tree"); } },
-      { id: "several", label: "Send to several", disabled: runningView === "tree", onSelect: () => setSelecting(true) },
+      { id: "list", label: runningView === "list" ? "Cards" : "Swarm list", onSelect: () => { setSelecting(false); setRunningView(runningView === "list" ? "cards" : "list"); } },
+      { id: "several", label: "Send to several", disabled: runningView !== "cards", onSelect: () => setSelecting(true) },
     ] }, { id: "more", items: [
       { id: "races", label: "Races", onSelect: () => setTab("races") },
       { id: "open-new", label: "Open new…", onSelect: () => setSpawning(true) },
@@ -177,6 +179,10 @@ function AgentsTabBody({ tab, display, grouping, scope, store, onOpen, device, c
   };
   if (tab === "races" && client) {
     return <div className="min-h-0 flex-1 overflow-y-auto"><RacesTab client={client} version={version} onNewRace={onNewRace} onOpenEntry={openTab} /></div>;
+  }
+  if (tab === "running" && display.view === "list") {
+    // Figma 5.2: every agent as one list, grouped by computer, with inline answers.
+    return <div className="min-h-0 flex-1 overflow-y-auto"><SwarmOverview store={store} onOpen={onOpen} onNewTask={onNewAgent} /></div>;
   }
   if (tab === "running") {
     return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} /></div>;

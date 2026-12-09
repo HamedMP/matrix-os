@@ -22,7 +22,7 @@ import type { AgentsClient } from "./agents-client.js";
 import { muted } from "./agent-styles.js";
 import "./agents-page.css";
 
-export type RunningView = "cards" | "tree";
+export type RunningView = "cards" | "tree" | "list";
 
 const LAST_LINE: Record<ReturnType<typeof nodeAttention>, string> = { needs_you: "?", working: "✻", failed: "✗", done: "✓", idle: "·" };
 const BROADCAST_MAX = 20;
