@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronRight,
   Clock,
   Cloud,
   Columns3,
@@ -45,8 +46,12 @@ import { DesktopUndoToast } from "../desktop/DesktopDialogs";
 import { RenameInput } from "./RenameInput";
 import { BatchRenameDialog } from "./BatchRenameDialog";
 import { FilesWindowTopRow, useFolderTabs } from "./FilesWindowTopRow";
+import { IconButton } from "../studio/primitives/IconButton";
+import { SidebarSearch } from "../studio/primitives/SidebarSearch";
 
 export const FILES_ROW_HEIGHT = 28;
+/** Figma 36.1 list columns: name, Kind 90, Size 70, Modified 110. */
+const FILES_LIST_COLUMNS = "minmax(0,1fr) 90px 70px 110px";
 
 export interface FilesLocation {
   computerId: string;
@@ -102,8 +107,8 @@ const sidebarRow = "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left
 
 function SidebarSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="mb-2">
-      <p className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide opacity-55">{title}</p>
+    <div className="mb-2" data-files-section="">
+      <p data-files-section-title="" className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide opacity-55">{title}</p>
       {children}
     </div>
   );
@@ -174,14 +179,14 @@ function FileRow({
       className="grid cursor-default select-none items-center px-3 text-[13px]"
       style={{
         height: FILES_ROW_HEIGHT,
-        gridTemplateColumns: "minmax(0,1fr) 140px 90px 140px",
+        gridTemplateColumns: FILES_LIST_COLUMNS,
         background: selected ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined,
         opacity: dimmed ? 0.5 : 1,
       }}
       onClick={onClick}
       onDoubleClick={onOpen}
     >
-      <span role="gridcell" className="flex min-w-0 items-center gap-2">
+      <span role="gridcell" data-file-name="" className="flex min-w-0 items-center gap-2">
         {entry.type === "directory"
           ? <Folder size={15} aria-hidden="true" style={{ color: "var(--accent, #3b82f6)" }} />
           : <FileGlyph size={15} aria-hidden="true" className="opacity-60" />}
@@ -189,9 +194,9 @@ function FileRow({
         {tags && tags.length > 0 ? <span className="flex shrink-0 gap-0.5" data-file-tags={tags.join(",")}>{tags.map((tag) => <TagDot key={tag} tag={tag} />)}</span> : null}
         <GitMarker status={entry.gitStatus} />
       </span>
-      <span role="gridcell" className="truncate opacity-65">{fileKindLabel(entry)}</span>
-      <span role="gridcell" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
-      <span role="gridcell" className="truncate opacity-65">{formatModified(entry.modified)}</span>
+      <span role="gridcell" data-file-meta="" className="truncate opacity-65">{fileKindLabel(entry)}</span>
+      <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
+      <span role="gridcell" data-file-meta="" className="truncate opacity-65">{formatModified(entry.modified)}</span>
     </div>
   );
 }
@@ -268,8 +273,8 @@ function FilesList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" role="grid" aria-label="Files" aria-rowcount={entries.length} aria-multiselectable="true">
-      <div role="row" className="grid shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-wide opacity-55"
-        style={{ height: 26, gridTemplateColumns: "minmax(0,1fr) 140px 90px 140px", borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+      <div role="row" data-files-list-header="" className="grid shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-wide opacity-55"
+        style={{ height: 26, gridTemplateColumns: FILES_LIST_COLUMNS, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
         <span role="columnheader">Name</span><span role="columnheader">Kind</span><span role="columnheader">Size</span><span role="columnheader">Modified</span>
       </div>
       <div
@@ -535,16 +540,13 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   };
   const focusedEntry = entries.find((entry) => entry.name === visibleSelection.focus) ?? null;
   const searchBox = (
-    <div className="flex shrink-0 items-center gap-1">
-      <input
-        type="search"
-        aria-label="Search all computers"
+    <div className="flex shrink-0 items-center gap-1" data-files-search="">
+      <SidebarSearch
         placeholder="Search all computers"
+        shortcut=""
         value={searchInput}
-        onChange={(event) => setSearchInput(event.target.value)}
+        onChange={setSearchInput}
         onKeyDown={(event) => { if (event.key === "Escape") setSearchInput(""); }}
-        className="h-7 w-[200px] rounded-md px-2 text-[12px] outline-none focus-visible:ring-2"
-        style={{ background: "var(--bg-hover, rgba(0,0,0,.05))" }}
       />
       {searchInput ? (
         <button type="button" aria-pressed={searchContent} onClick={() => setSearchContent((value) => !value)} className="rounded px-1.5 text-[11px]"
@@ -556,18 +558,19 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   );
   // Figma 36.1: back/forward, the path from the computer, the view switcher and the preview toggle.
   const pathRow = (
-    <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-      <button type="button" aria-label="Back" disabled={history.back.length === 0} onClick={back} className="rounded p-1 disabled:opacity-30"><ArrowLeft size={15} /></button>
-      <button type="button" aria-label="Forward" disabled={history.forward.length === 0} onClick={forward} className="rounded p-1 disabled:opacity-30"><ArrowRight size={15} /></button>
+    <div data-files-pathbar="" className="flex h-10 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+      <IconButton icon={ArrowLeft} label="Back" disabled={history.back.length === 0} onClick={back} />
+      <IconButton icon={ArrowRight} label="Forward" disabled={history.forward.length === 0} onClick={forward} />
       <nav aria-label="Path" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-        <button type="button" className="flex shrink-0 items-center gap-1 rounded px-1 opacity-70 hover:opacity-100" onClick={() => go({ computerId: computer.id, path: "" })}>
+        <button type="button" data-files-crumb="" aria-current={crumbs.length === 0 ? "page" : undefined} className="flex shrink-0 items-center gap-1 rounded px-1 opacity-70 hover:opacity-100" onClick={() => go({ computerId: computer.id, path: "" })}>
           <ComputerGlyph computer={computer} />{computer.name}
         </button>
         {crumbs.map((crumb, index) => (
           <span key={crumb.path} className="flex min-w-0 items-center gap-1">
-            <span aria-hidden="true" className="opacity-40">›</span>
+            <span aria-hidden="true" data-files-crumb-sep="" className="opacity-40"><ChevronRight size={12} /></span>
             <button
               type="button"
+              data-files-crumb=""
               aria-current={index === crumbs.length - 1 ? "page" : undefined}
               className="truncate rounded px-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.05))]"
               onClick={() => go({ computerId: computer.id, path: crumb.path })}
@@ -578,7 +581,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
         ))}
       </nav>
       {variant === "window" ? (
-        <div role="group" aria-label="View" className="flex items-center">
+        <div role="group" aria-label="View" data-files-views="" className="flex items-center">
           {VIEW_BUTTONS.map(({ mode: buttonMode, label, Icon }) => (
             <button key={buttonMode} type="button" aria-label={label} aria-pressed={mode === buttonMode} onClick={() => setMode(buttonMode)}
               className="rounded p-1" style={{ background: mode === buttonMode ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}>
@@ -589,10 +592,10 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       ) : null}
       {variant === "window" ? (
         <>
-          <button type="button" aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} aria-pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)} className="rounded p-1"><PanelLeft size={15} /></button>
-          <button type="button" aria-label={previewOpen ? "Hide preview" : "Show preview"} aria-pressed={previewOpen} onClick={() => setPreviewOpen((open) => !open)} className="rounded p-1"><PanelRight size={15} /></button>
+          <IconButton icon={PanelLeft} label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} aria-pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)} />
+          <IconButton icon={PanelRight} label={previewOpen ? "Hide preview" : "Show preview"} aria-pressed={previewOpen} onClick={() => setPreviewOpen((open) => !open)} />
           <DesktopDropdownMenu items={folderMenuItems} label="Folder actions" zIndex={1000}>
-            <button type="button" aria-label="More folder actions" className="rounded p-1"><MoreHorizontal size={15} /></button>
+            <IconButton icon={MoreHorizontal} label="More folder actions" />
           </DesktopDropdownMenu>
         </>
       ) : null}
@@ -630,15 +633,15 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
       {variant === "window" ? pathRow : null}
       <div className="flex min-h-0 min-w-0 flex-1">
       {variant === "window" && sidebarOpen ? (
-        <nav aria-label="Files sidebar" className="w-[200px] shrink-0 overflow-y-auto border-r p-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))", background: "var(--bg-sidebar, transparent)" }}>
+        <nav aria-label="Files sidebar" data-files-sidebar="" className="w-[200px] shrink-0 overflow-y-auto border-r p-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))", background: "var(--bg-sidebar, transparent)" }}>
           <SidebarSection title="Favorites">
-            <button type="button" className={sidebarRow} data-active={location.path === "" || undefined} onClick={() => go({ computerId: computer.id, path: "" })}>
+            <button type="button" data-files-side-row="" className={sidebarRow} data-active={location.path === "" || undefined} onClick={() => go({ computerId: computer.id, path: "" })}>
               <Home size={14} aria-hidden="true" />Home
             </button>
           </SidebarSection>
           {computer.provider?.recents ? (
             <SidebarSection title="Recent">
-              <button type="button" className={sidebarRow} data-active={collection?.kind === "recents" || undefined} onClick={() => setCollection({ kind: "recents" })}>
+              <button type="button" data-files-side-row="" className={sidebarRow} data-active={collection?.kind === "recents" || undefined} onClick={() => setCollection({ kind: "recents" })}>
                 <Clock size={14} aria-hidden="true" />Recent files
               </button>
             </SidebarSection>
@@ -648,7 +651,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
               <button
                 key={candidate.id}
                 type="button"
-                className={sidebarRow}
+                data-files-side-row="" className={sidebarRow}
                 data-active={candidate.id === computer.id || undefined}
                 aria-label={`${candidate.name}, ${candidate.status}`}
                 onClick={() => go({ computerId: candidate.id, path: "" })}
@@ -662,14 +665,14 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
           {computer.provider?.tags ? (
             <SidebarSection title="Tags">
               {FILE_TAGS.map((tag) => (
-                <button key={tag} type="button" className={sidebarRow} data-active={(collection?.kind === "tag" && collection.tag === tag) || undefined} onClick={() => setCollection({ kind: "tag", tag })}>
+                <button key={tag} type="button" data-files-side-row="" className={sidebarRow} data-active={(collection?.kind === "tag" && collection.tag === tag) || undefined} onClick={() => setCollection({ kind: "tag", tag })}>
                   <span aria-hidden="true" className="inline-block size-2 rounded-full" style={{ background: TAG_COLORS[tag] }} />{TAG_LABELS[tag]}
                 </button>
               ))}
             </SidebarSection>
           ) : null}
           {computer.provider?.trash ? (
-            <button type="button" className={sidebarRow} data-active={collection?.kind === "trash" || undefined} onClick={() => setCollection({ kind: "trash" })}>
+            <button type="button" data-files-side-row="" className={sidebarRow} data-active={collection?.kind === "trash" || undefined} onClick={() => setCollection({ kind: "trash" })}>
               <Trash2 size={14} aria-hidden="true" />Trash
             </button>
           ) : null}
