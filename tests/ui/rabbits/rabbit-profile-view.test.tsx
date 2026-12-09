@@ -34,6 +34,11 @@ function client(update: (patch: RabbitPatchRequest) => Promise<RabbitMutation>) 
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+/** The R.2 profile is read-only until the header's Edit opens today's editors. */
+async function openEditor() {
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+}
+
 describe("RabbitProfileView (R.2)", () => {
   it("renders identity, traits, honest empty needs and skills, and life events", async () => {
     render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
@@ -42,6 +47,8 @@ describe("RabbitProfileView (R.2)", () => {
     expect(screen.getByText("Autonomy · Act and report")).toBeTruthy();
     expect(await screen.findByText("Level 1 · No measured results yet")).toBeTruthy();
     expect(screen.getByText("Not measured yet.")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Traits" })).getByText("Mostly careful")).toBeTruthy();
+    await openEditor();
     expect(screen.getByRole("slider", { name: "Careful to Bold" }).getAttribute("aria-valuetext")).toBe("Mostly careful");
     expect(await screen.findByText(/^Hatched ·/)).toBeTruthy();
   });
@@ -72,6 +79,7 @@ describe("RabbitProfileView (R.2)", () => {
   it("applies a slider edit at once and saves it once after the debounce", async () => {
     const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     const slider = await screen.findByRole("slider", { name: "Careful to Bold" });
     fireEvent.change(slider, { target: { value: "90" } });
     expect(slider.getAttribute("aria-valuetext")).toBe("Very bold");
@@ -84,6 +92,7 @@ describe("RabbitProfileView (R.2)", () => {
   it("still saves an edit when the view closes inside the debounce", async () => {
     const view = client(async (patch) => ({ ok: true, profile: profile(4, { sliders: patch.sliders! }) }));
     const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
     unmount();
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -94,6 +103,7 @@ describe("RabbitProfileView (R.2)", () => {
   it("does not save on leave while a conflict is unresolved", async () => {
     const view = client(async () => ({ ok: false, conflict: profile(9) }));
     const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); await Promise.resolve(); });
     expect(await screen.findByText(/changed somewhere else/)).toBeTruthy();
@@ -105,6 +115,7 @@ describe("RabbitProfileView (R.2)", () => {
   it("brings unsaved edits back as a conflict when the profile is opened again (Codex P1)", async () => {
     const view = client(async () => ({ ok: false, conflict: profile(9) }));
     const first = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); await Promise.resolve(); });
     await screen.findByText(/changed somewhere else/);
@@ -112,6 +123,9 @@ describe("RabbitProfileView (R.2)", () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
     expect(await screen.findByText(/changed somewhere else/)).toBeTruthy();
+    // The reopened profile is read-only but still shows the unsaved value; Edit brings the slider back on it.
+    expect(within(screen.getByRole("region", { name: "Traits" })).getByText("Very bold")).toBeTruthy();
+    await openEditor();
     expect(screen.getByRole("slider", { name: "Careful to Bold" }).getAttribute("value")).toBe("90");
     expect(view.update).toHaveBeenCalledTimes(1);
   });
@@ -122,6 +136,7 @@ describe("RabbitProfileView (R.2)", () => {
       finish = () => resolve({ ok: true, profile: profile(4, { sliders: patch.sliders! }) });
     }));
     const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     const slider = await screen.findByRole("slider", { name: "Careful to Bold" });
     fireEvent.change(slider, { target: { value: "90" } });
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
@@ -139,6 +154,7 @@ describe("RabbitProfileView (R.2)", () => {
       finish = () => resolve({ ok: true, profile: profile(5, { sliders: { careful_bold: 40, concise_thorough: 70, asks_does: 60, formal_casual: 80 } }) });
     }));
     const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
     unmount();
@@ -153,6 +169,7 @@ describe("RabbitProfileView (R.2)", () => {
       : { ok: false as const, conflict: profile(4) });
     Object.assign(view, { pause });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
@@ -166,6 +183,7 @@ describe("RabbitProfileView (R.2)", () => {
       ? { ok: false, conflict: profile(5, { sliders: { careful_bold: 10, concise_thorough: 70, asks_does: 60, formal_casual: 80 } }) }
       : { ok: true, profile: profile(6, { sliders: patch.sliders! }) });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     const slider = await screen.findByRole("slider", { name: "Careful to Bold" });
     fireEvent.change(slider, { target: { value: "90" } });
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
@@ -175,6 +193,76 @@ describe("RabbitProfileView (R.2)", () => {
     await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
     expect(view.update).toHaveBeenCalledTimes(2);
     expect(view.update.mock.calls[1]![1]).toMatchObject({ baseRevision: 5, sliders: { careful_bold: 90 } });
+  });
+});
+
+describe("R.2 profile is read-only until Edit (visual QA P1)", () => {
+  const pinned = { itemId: "mem_0123456789abcdef", kind: "fact", content: "Prefers 2-column cards on mobile", source: "chat", confirmed: true, pinned: true, revision: 1, updatedAt: at };
+  const plain = { itemId: "mem_0123456789abcdee", kind: "fact", content: "Hero image under 200 KB", source: "web", confirmed: true, pinned: false, revision: 1, updatedAt: at };
+  const working = profile(3, { role: "Landing page owner", reportsTo: { kind: "person", ref: "Hamed" },
+    workHours: { days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", tz: "Europe/Berlin" } });
+  function readOnlyClient() {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    vi.mocked(view.profile).mockResolvedValue(working);
+    Object.assign(view, { memory: { list: vi.fn(async () => [pinned, plain]), edit: vi.fn(), pin: vi.fn() } });
+    return view;
+  }
+  function expectNoEditors() {
+    expect(screen.queryAllByRole("slider")).toEqual([]);
+    expect(screen.queryAllByRole("textbox")).toEqual([]);
+    expect(screen.queryAllByRole("combobox")).toEqual([]);
+    expect(screen.queryByRole("radiogroup", { name: "Autonomy level" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Pin|Unpin)$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Tidy" })).toBeNull();
+  }
+
+  it("shows traits, autonomy, work and memories as text with no editors", async () => {
+    render(<RabbitProfileView client={readOnlyClient()} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    expect(await screen.findByText("Prefers 2-column cards on mobile")).toBeTruthy();
+    expectNoEditors();
+    expect(screen.getByRole("button", { name: "Edit" }).getAttribute("aria-pressed")).toBe("false");
+    const traits = screen.getByRole("region", { name: "Traits" });
+    expect(within(traits).getByText("Tidy")).toBeTruthy();
+    expect(within(traits).getByText("Mostly careful")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Autonomy" })).getByText("Act and report")).toBeTruthy();
+    const work = screen.getByRole("region", { name: "Work" });
+    expect(work.textContent).toContain("Landing page owner");
+    expect(work.textContent).toContain("Weekdays 9:00–18:00");
+    expect(work.textContent).toContain("Hamed");
+    const memories = screen.getByRole("region", { name: "Memories" });
+    expect(within(memories).getAllByRole("listitem")[0]!.textContent).toContain("Pinned");
+    expect(within(memories).getAllByRole("listitem")[1]!.textContent).not.toContain("Pinned");
+  });
+
+  it("hides Work when nothing about the work is set", async () => {
+    render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByRole("button", { name: "Edit" });
+    expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
+  });
+
+  it("Edit reveals today's editors and Done puts the read-only profile back", async () => {
+    render(<RabbitProfileView client={readOnlyClient()} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByText("Prefers 2-column cards on mobile");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const done = screen.getByRole("button", { name: "Done" });
+    expect(done.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("slider", { name: "Careful to Bold" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Add a trait" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Role" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Works" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Autonomy level" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Unpin" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pin" })).toBeTruthy();
+    fireEvent.click(done);
+    expectNoEditors();
+    expect(screen.getByRole("button", { name: "Edit" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("offers Edit only on the Profile tab", async () => {
+    render(<RabbitProfileView client={readOnlyClient()} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByRole("button", { name: "Edit" });
+    fireEvent.click(screen.getByRole("tab", { name: "Simple" }));
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 });
 
@@ -189,6 +277,7 @@ describe("Rabbit profile work fields", () => {
     const view = client((patch) => transport.update("bot_0123456789abcdef", patch));
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
 
+    await openEditor();
     fireEvent.change(await screen.findByLabelText("Role"), { target: { value: "Support lead" } });
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "pixel@example.com" } });
     fireEvent.change(screen.getByLabelText("Slack"), { target: { value: "@pixel" } });
@@ -213,6 +302,7 @@ describe("Rabbit profile work fields", () => {
     const view = client(async ({ baseRevision, ...fields }) => ({ ok: true, profile: profile(baseRevision + 1, { home: starting.home, ...fields }) }));
     vi.mocked(view.profile).mockResolvedValue(starting);
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     const slack = await screen.findByLabelText("Slack");
     expect(screen.getByText("Own computer")).toBeTruthy();
     expect(screen.queryByRole("switch")).toBeNull();
@@ -231,6 +321,7 @@ describe("Rabbit profile work fields", () => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
     view.profile = async () => profile(3, { home: { computerId: null, label: "Main", kind: "matrix", dedicated: true } });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     expect(await screen.findByText("Shared computer")).toBeTruthy();
   });
 });
@@ -241,6 +332,7 @@ describe("AutonomyControl matches live Figma R.11", () => {
     const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { actionOverrides: { push_main: { rule: "deny" } } }) }));
     (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     await screen.findByRole("combobox", { name: "Merge a PR" });
     expect(screen.getAllByRole("radio").map((radio) => radio.textContent))
       .toEqual(["Ask before everything", "Ask before risky", "Act and report", "Full autonomy"]);
@@ -257,6 +349,7 @@ describe("AutonomyControl (R.11)", () => {
     const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { autonomy: "act_report", actionOverrides: { merge_pr: { rule: "ask" } } }) }));
     (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     await screen.findByRole("combobox", { name: "Merge a PR" });
     await chooseOption("Merge a PR", "Ask before");
     await act(async () => { await Promise.resolve(); });
@@ -275,6 +368,7 @@ describe("quick changes and failed saves (round 2)", () => {
     });
     (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     await screen.findByRole("combobox", { name: "Merge a PR" });
     await chooseOption("Merge a PR", "Ask before");
     await chooseOption("Push to main", "Ask before");
@@ -286,6 +380,7 @@ describe("quick changes and failed saves (round 2)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const view = client(async () => { throw new Error("offline"); });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
     await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS * 6); });
     expect(view.update).toHaveBeenCalledTimes(1);
@@ -302,7 +397,9 @@ describe("memory edits (round 4)", () => {
     const item = { itemId: "mem_0123456789abcdef", kind: "fact", content: "Prefers Tuesday releases", source: "chat", confirmed: true, pinned: false, revision: 1, updatedAt: at };
     Object.assign(view, { memory: { list: vi.fn(async () => [item]), edit: vi.fn(async () => { throw new Error("offline"); }), pin: vi.fn() } });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await screen.findByText("Prefers Tuesday releases");
+    await openEditor();
+    fireEvent.click(within(screen.getByRole("region", { name: "Memories" })).getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Edit memory" }), { target: { value: "Prefers Wednesday releases" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
     expect((screen.getByRole("textbox", { name: "Edit memory" }) as HTMLInputElement).value).toBe("Prefers Wednesday releases");
@@ -316,6 +413,9 @@ describe("The rabbit (Codex P1)", () => {
     (view as unknown as { profile: () => Promise<RabbitProfile> }).profile = vi.fn(async () => profile(3, { isMatrixRabbit: true, rabbitId: "bot_matrixrabbit", name: "The rabbit" }));
     render(<RabbitProfileView client={view} rabbitId="bot_matrixrabbit" onBack={() => undefined} />);
     expect(await screen.findByText(/Its personality and autonomy are built in/)).toBeTruthy();
+    // Edit for the rabbit opens nothing it could not honour either.
+    await openEditor();
+    expect(screen.getByText(/Its personality and autonomy are built in/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
     expect(screen.queryByRole("slider", { name: "Careful to Bold" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Autonomy level" })).toBeNull();
@@ -326,9 +426,11 @@ describe("The rabbit (Codex P1)", () => {
     vi.mocked(view.profile).mockResolvedValueOnce(profile(3, { isMatrixRabbit: true, rabbitId: "bot_matrixrabbit", name: "The rabbit" }));
     const builtIn = render(<RabbitProfileView client={view} rabbitId="bot_matrixrabbit" onBack={() => undefined} />);
     await screen.findByRole("heading", { name: "The rabbit they/them" });
+    await openEditor();
     expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
     builtIn.unmount();
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await openEditor();
     expect(await screen.findByRole("region", { name: "Work" })).toBeTruthy();
   });
 });

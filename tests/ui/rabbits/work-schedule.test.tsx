@@ -95,6 +95,11 @@ describe("profile Work section (M6.10 parity)", () => {
       update: async (_id: string, patch: Record<string, unknown>) => { patches.push(patch); return { ok: true, profile: { ...profile, ...patch, revision: 4 } }; },
     };
     render(<RabbitProfileView client={client as never} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    // Read-only first (R.2): the saved hours and manager as text, then Edit opens the pickers.
+    const work = await screen.findByRole("region", { name: "Work" });
+    expect(work.textContent).toContain("Weekdays 9:00–18:00");
+    expect(work.textContent).toContain("Hamed");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect((await screen.findByRole("combobox", { name: "Works" })).textContent).toContain("Weekdays 9:00–18:00");
     expect(screen.getByRole("combobox", { name: "Reports to" }).textContent).toContain("A person…");
     expect((screen.getByLabelText("Person's name") as HTMLInputElement).value).toBe("Hamed");

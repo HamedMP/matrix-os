@@ -229,6 +229,14 @@
 .matrix-rabbit-chips input { width: 90px; border: 0; background: transparent; color: inherit; font-size: 12px; }
 .matrix-rabbit-slider { display: grid; grid-template-columns: 80px 1fr 80px; align-items: center; gap: 8px; font-size: 12px; color: var(--muted-foreground); }
 .matrix-rabbit-slider span:first-child { text-align: right; }
+/* Read-only R.2 profile: trait positions as accent bars, work and autonomy as plain lines. */
+.matrix-rabbit-trait-bars { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-trait-bars .matrix-rabbit-needs-track { grid-column: auto; height: 4px; }
+.matrix-rabbit-trait-bars .matrix-rabbit-needs-fill { background: var(--primary-accent, var(--ring)); }
+.matrix-rabbit-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 13px; }
+.matrix-rabbit-facts dt { color: var(--muted-foreground); }
+.matrix-rabbit-facts dd { margin: 0; }
+.matrix-rabbit-fact-line { margin: 0; font-size: 13px; }
 .matrix-rabbit-memories, .matrix-rabbit-events, .matrix-rabbit-inventory, .matrix-rabbit-aspirations { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .matrix-rabbit-memories li { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 8px; align-items: center; }
 .matrix-rabbit-memories li[data-pinned] .matrix-rabbit-memory-text { font-weight: 500; }
