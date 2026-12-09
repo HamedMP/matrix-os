@@ -1,3 +1,4 @@
+import { timeSettingsStage } from "./settings-timing.js";
 import { createGenericNativeProfileObserver } from "./generic-native-profile-observation.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -286,7 +287,7 @@ export function createGenericHarnessModelCatalogReader(options: {
           "--list-models", "--offline", "--no-extensions", "--no-skills",
           "--no-prompt-templates", "--no-context-files", "--no-approve",
         ] : ["models"];
-        const result = await run(command, args, {
+        const result = await timeSettingsStage(harness === "pi" ? "pi_models" : "opencode_models", () => run(command, args, {
           cwd: options.homePath,
           timeoutMs: COMMAND_TIMEOUT_MS,
           maxOutputBytes: MAX_OUTPUT_BYTES,
@@ -296,7 +297,7 @@ export function createGenericHarnessModelCatalogReader(options: {
             OPENCODE_DISABLE_PROJECT_CONFIG: "1",
             OPENCODE_DISABLE_AUTOUPDATE: "1",
           } : env,
-        });
+        }));
         return {
           harness,
           routes: harness === "pi"

@@ -1,3 +1,4 @@
+import { timeSettingsStage } from "./settings-timing.js";
 import { createSettingsAllowanceObservations } from "./settings-allowance-observations.js";
 import { readCollaborationNativeAccounts, qualifyNativeCodexCollaborationRoute, qualifyNativeClaudeCollaborationRoute } from "./collaboration-native-accounts.js";
 import { timeChatSendStage } from "../chat/send-timing.js";
@@ -224,7 +225,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
 
   async #configuration(canonical: AiProviderSnapshotV3, enrichment?: ProviderSettingsEnrichment): Promise<ProviderSettingsConfiguration> {
     try {
-      return await readProviderSettingsConfiguration(this.configurationPath, canonical, enrichment?.genericModelCatalog, this.#now());
+      return await timeSettingsStage("saved_configuration", () => readProviderSettingsConfiguration(this.configurationPath, canonical, enrichment?.genericModelCatalog, this.#now()));
     } catch (error) {
       console.warn(
         "[provider-settings] Owner provider configuration unavailable:",
@@ -246,7 +247,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
             : []))],
       });
       const { fundingSummary, fundedPolicy, chatAvailability, genericModelCatalog } = resolvedEnrichment;
-      return await this.#projectSettings({
+      return await timeSettingsStage("snapshot_projection", () => this.#projectSettings({
         canonical,
         config,
         claudeNativeAccountMetadata,
@@ -267,7 +268,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
           harness,
           canonical,
         }),
-      });
+      }));
     } catch (error) {
       if (error instanceof ProviderSettingsStoreError) throw error;
       console.warn(
@@ -367,7 +368,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
     const refresh = options.refresh === true;
     const observationScope = { signal: options.signal, deadline: Math.min(+this.#now() + FUNDED_AI_READINESS_TIMEOUTS.gatewayObservationMs,
       Number.isFinite(options.nativeObservationDeadline) ? options.nativeObservationDeadline! : Infinity) };
-    await this.#serialize(() => this.#readRuntimeRecovery(refresh));
+    await timeSettingsStage("runtime_recovery", () => this.#serialize(() => this.#readRuntimeRecovery(refresh)));
     // All inventory, funding, catalog and native probes run outside mutation
     // admission. Only configuration reconciliation and the final cheap fence
     // serialize with writes. A raced read drops optional metadata unless an
@@ -378,8 +379,8 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
       // Sample only after prior admissions drain, never in the middle of one.
       const generation = await this.#serialize(async () => this.#mutationGeneration);
       const read = async () => {
-        const inventory = this.#canonical({ ...options, refresh: refresh && attempt === 0,
-          nativeObservationDeadline: observationScope.deadline });
+        const inventory = timeSettingsStage("canonical_snapshot", () => this.#canonical({ ...options, refresh: refresh && attempt === 0,
+          nativeObservationDeadline: observationScope.deadline }));
         const [canonical, enrichment] = await Promise.all([inventory, readProviderSettingsEnrichment({
           canonical: inventory, fundingSummary: options.suppressFundedProbes === true ? undefined : this.#fundingSummary,
           genericModelCatalog: this.#genericModelCatalog, refresh: refresh && attempt === 0, catalogFailureHarnesses: ["pi", "opencode"],
