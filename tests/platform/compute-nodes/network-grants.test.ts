@@ -7,13 +7,14 @@ import { bindApprovedNetwork, bindProviderUser, claimNetworkKey, finishNetworkKe
 
 describe("approved compute enrollment network grants", () => {
   let db: PlatformDB;
-  const at = new Date("2026-12-09T12:00:00Z");
+  let at: Date;
   function approval(owner = "test_owner") {
     return { owner, nodeId: randomUUID(), enrollmentId: randomUUID(), revision: 1 };
   }
   beforeEach(async () => {
     ({ db } = await createTestPlatformDb());
     await migrateComputeNetwork(db.executor);
+    at = new Date();
   });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
@@ -60,7 +61,7 @@ describe("approved compute enrollment network grants", () => {
     await bindProviderUser(db, binding.owner, "17");
     await db.transaction(trx => retireNetworkBinding(trx, binding));
     expect(await finishNetworkKey(db, claim.attemptId, "17", "31", at)).toBe(false);
-    expect(await nextNetworkCleanup(db, at)).toMatchObject({ attemptId: claim.attemptId, userId: "17", keyId: "31" });
+    expect(await nextNetworkCleanup(db, new Date())).toMatchObject({ attemptId: claim.attemptId, userId: "17", keyId: "31" });
     expect(await claimNetworkKey(db, binding, at)).toMatchObject({ status: "denied" });
     expect(await claimNetworkKey(db, sibling, at)).toMatchObject({ status: "claimed" });
   });
