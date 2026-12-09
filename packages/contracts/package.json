@@ -45,7 +45,8 @@
     "./office-documents": "./src/office-documents.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
-    "./onboarding-guardian": "./src/onboarding-guardian.ts"
+    "./onboarding-guardian": "./src/onboarding-guardian.ts",
+    "./studio": "./src/studio/index.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
@@ -193,7 +194,8 @@
     "#routine-origin-proof": "./src/routine-origin-proof.ts",
     "#runtime-substrate": "./src/runtime-substrate.ts",
     "#hostd-api": "./src/hostd-api.ts",
-    "#owned-machine": "./src/owned-machine.ts"
+    "#owned-machine": "./src/owned-machine.ts",
+    "#studio/*": "./src/studio/*.ts"
   },
   "main": "src/index.ts",
   "types": "src/index.ts",
