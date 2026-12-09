@@ -70,7 +70,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
       { id: "several", label: "Send to several", disabled: runningView === "tree", onSelect: () => setSelecting(true) },
     ] }, { id: "races", items: [{ id: "races", label: "Races", onSelect: () => setTab("races") }] }]} /> : null;
 
-  return <section aria-label="Agents" className="agents-page relative flex h-full min-h-0 flex-col" data-testid="agents-page"
+  return <section aria-label="Agents" className="agents-page relative flex h-full min-h-0 flex-col" data-testid="agents-page" data-tab={activeTab}
     style={{ background: "var(--studio-surface-base, var(--card))", color: "var(--studio-text-primary, var(--foreground))" }}>
     <header className="agents-page-header">
       {windowTitled ? null : <h1>Agents</h1>}
