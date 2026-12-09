@@ -81,7 +81,10 @@ Install and typecheck through the swarm gate only:
 ```bash
 /home/hamed/projects/studio-v2-swarm/heavy.sh --owned studio-next-<you> pnpm install
 /home/hamed/projects/studio-v2-swarm/heavy.sh --owned studio-next-<you>-tc pnpm --filter @matrix-os/studio-next typecheck
+/home/hamed/projects/studio-v2-swarm/heavy.sh --owned studio-next-<you>-ui pnpm --filter @matrix-os/studio-ui typecheck
 ```
+
+Design-system tests (tokens in step, no hex in components): `cd packages/studio-ui && pnpm exec vitest run --config vitest.config.ts src/tokens.test.ts`.
 
 - Web page: `STUDIO_WEB_PORT=53xx pnpm --filter @matrix-os/studio-next dev:web`, then open `http://127.0.0.1:53xx/?fixture=figma`. Stop it by PID when done.
 - Electron: `STUDIO_WEB_PORT=53xx STUDIO_CDP_PORT=9230 OPERATOR_USER_DATA_DIR=~/pr-evidence/studio-app/userdata pnpm --filter @matrix-os/studio-next dev`.
