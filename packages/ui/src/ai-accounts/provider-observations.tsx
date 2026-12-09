@@ -29,7 +29,7 @@ export function providerPoolObservations(snapshot: ProviderSettingsSnapshot, now
     if (identityExpiry && now >= Date.parse(identityExpiry)) continue;
 
     const percent = usage.usedBasisPoints / 100;
-    observations[account.id] = { windows: [{ label: "Allowance", percent, detail: percent + "% used" }] };
+    observations[account.id] = { windows: [{ label: "Allowance", percent, detail: Math.round(percent) + "% used" }] };
   }
   return observations;
 }
