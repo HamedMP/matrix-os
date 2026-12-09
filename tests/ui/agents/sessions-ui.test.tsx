@@ -34,7 +34,7 @@ describe("agent-session menu (L10.2) and space tree (80.7)", () => {
     expect(treeRows(nodes).map((row) => [row.node.id, row.depth])).toEqual([["root", 0], ["child", 1], ["grand", 2]]);
     const onOpen = vi.fn();
     render(<SpaceTree nodes={nodes} computerName="Main computer" now={NOW} onOpen={onOpen} />);
-    fireEvent.click(screen.getByRole("treeitem", { name: /child/ }).querySelector("button")!);
+    fireEvent.click(screen.getByRole("treeitem", { name: /child/ }));
     const details = screen.getByLabelText("child details");
     expect(details).toHaveTextContent("Parentroot");
     expect(details).toHaveTextContent("team=ux");
@@ -61,6 +61,28 @@ describe("agent-session menu (L10.2) and space tree (80.7)", () => {
     expect(screen.getByText("1 finished")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show" }));
     expect(screen.getByRole("treeitem", { name: /lint/ })).toHaveTextContent("Exited 0");
+  });
+
+  // Fault (review): a role=tree without arrow keys; Enter must open like double-click.
+  it("moves through rows with the arrow keys, Home and End, and opens the focused row on Enter", () => {
+    const nodes = [node("root"), node("a", { parentNodeId: "root", depth: 1 }), node("b", { parentNodeId: "root", depth: 1, createdAt: new Date(NOW).toISOString() })];
+    const onOpen = vi.fn();
+    render(<SpaceTree nodes={nodes} computerName="Main computer" now={NOW} onOpen={onOpen} />);
+    const [root, a, b] = screen.getAllByRole("treeitem");
+    expect(root!.tabIndex).toBe(0);
+    expect(a!.tabIndex).toBe(-1);
+    root!.focus();
+    fireEvent.keyDown(root!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(a);
+    expect(a).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(a!, { key: "End" });
+    expect(document.activeElement).toBe(b);
+    fireEvent.keyDown(b!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(a);
+    fireEvent.keyDown(a!, { key: "Home" });
+    expect(document.activeElement).toBe(root);
+    fireEvent.keyDown(root!, { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "root" }));
   });
 
   it("says when nothing was spawned", () => {

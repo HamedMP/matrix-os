@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CheckCheck } from "lucide-react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge } from "./inbox-model.js";
@@ -37,16 +37,33 @@ export function SpaceTree({ nodes, computerName, now, onOpen }: { nodes: readonl
   const visible = showFinished ? rows : rows.filter((row) => !finished.includes(row));
   const selected = visible.find((row) => row.node.id === selectedId)?.node ?? visible[0]?.node ?? null;
   const parent = selected?.parentNodeId ? nodes.find((node) => node.id === selected.parentNodeId) : null;
+  const list = useRef<HTMLUListElement>(null);
+  // Tree keyboard model: one row in the Tab order (the selected one); arrows, Home and End move; Enter opens.
+  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    const index = visible.findIndex((row) => row.node.id === selected?.id);
+    const next = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : null;
+    if (event.key === "Enter" && selected) {
+      event.preventDefault();
+      onOpen(selected);
+      return;
+    }
+    if (next === null || next < 0 || next >= visible.length) return;
+    event.preventDefault();
+    const id = visible[next]!.node.id;
+    setSelectedId(id);
+    list.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.focus();
+  };
   if (rows.length === 0) return <p role="status" className="sx-meta st-space-empty">Nothing spawned yet</p>;
   return (
     <div className="st-space" data-testid="space-tree">
       <div className="st-space-list">
-        <ul role="tree" aria-label="Space tree">
+        <ul role="tree" aria-label="Space tree" ref={list} onKeyDown={onKeyDown}>
           {visible.map(({ node, depth }) => {
             const attention = nodeAttention(node);
             return (
-              <li key={node.id} role="treeitem" aria-selected={node.id === selected?.id} aria-level={depth + 1}>
-                <button type="button" className="st-space-row" data-selected={node.id === selected?.id ? "" : undefined} style={{ paddingLeft: 12 + depth * 24 }}
+              <li key={node.id} role="none">
+                <button type="button" role="treeitem" aria-selected={node.id === selected?.id} aria-level={depth + 1} tabIndex={node.id === selected?.id ? 0 : -1} data-node-id={node.id}
+                  className="st-space-row" data-selected={node.id === selected?.id ? "" : undefined} style={{ paddingLeft: 12 + depth * 24 }}
                   onClick={() => setSelectedId(node.id)} onDoubleClick={() => onOpen(node)}>
                   {depth > 0 ? <span className="st-space-branch" aria-hidden /> : null}
                   {node.harness && isAgentMarkKind(node.harness) ? <AgentMark agent={node.harness} /> : <AgentMark agent="shell" />}
