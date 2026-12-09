@@ -254,6 +254,40 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
         ON bot_tool_checkpoints(owner_id, task_id, created_at, checkpoint_id)`.execute(trx);
     },
   },
+  {
+    version: 12,
+    name: "rabbit_work_hours",
+    // Additive and nullable: older bundles ignore the column, and existing rabbits keep working at any time.
+    async up(trx) {
+      // { days, start, end, tz }, validated by RabbitWorkHoursSchema on write. The routine scheduler reads it in SQL,
+      // so the check keeps every stored value the shape that read expects. IS TRUE: a missing key compares as NULL.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN IF NOT EXISTS work_hours JSONB CHECK (work_hours IS NULL OR (
+        jsonb_typeof(work_hours) = 'object' AND octet_length(work_hours::text) <= 512
+        AND jsonb_typeof(work_hours -> 'days') = 'array' AND jsonb_typeof(work_hours -> 'start') = 'string'
+        AND jsonb_typeof(work_hours -> 'end') = 'string' AND jsonb_typeof(work_hours -> 'tz') = 'string') IS TRUE)`.execute(trx);
+    },
+  },
+  {
+    version: 13,
+    name: "rabbit_need_snoozes",
+    // A new table: older bundles never read it, so they keep showing every Needs you item.
+    async up(trx) {
+      // R.10 "Ask me later": the owner's Needs you list leaves the item out until `snoozed_until`. What the item
+      // stands for (a pending approval, a blocked task) is not touched. A row is written only for an item that is
+      // listed at that moment, and every write deletes the rows that have run out, so the table stays small.
+      await sql`
+        CREATE TABLE IF NOT EXISTS rabbit_need_snoozes (
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 160),
+          rabbit_id TEXT NOT NULL CHECK (rabbit_id ~ '^bot_[a-z0-9]{8,64}$'),
+          item_id TEXT NOT NULL CHECK (item_id ~ '^(in|task)_[A-Za-z0-9_-]{8,64}$'),
+          snoozed_until TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (owner_id, rabbit_id, item_id)
+        )
+      `.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS rabbit_need_snoozes_until ON rabbit_need_snoozes(snoozed_until)`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";
