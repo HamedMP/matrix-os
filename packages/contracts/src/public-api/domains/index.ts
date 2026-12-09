@@ -18,6 +18,7 @@ import * as browserRuns from "#public-api/domains/browser-runs";
 import * as computeNodes from "#public-api/domains/compute-nodes";
 import * as setupImport from "#public-api/domains/setup-import";
 import * as rabbits from "#public-api/domains/rabbits";
+import * as studioRail from "#public-api/domains/studio-rail";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
@@ -29,6 +30,7 @@ export const DOMAIN_SCOPES = {
   ...computeNodes.SCOPES,
   ...setupImport.SCOPES,
   ...rabbits.SCOPES,
+  ...studioRail.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
@@ -41,6 +43,7 @@ export const DOMAIN_OPERATIONS = {
   ...computeNodes.OPERATIONS,
   ...setupImport.OPERATIONS,
   ...rabbits.OPERATIONS,
+  ...studioRail.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
@@ -53,4 +56,5 @@ export const DOMAIN_BINDINGS = {
   ...computeNodes.BINDINGS,
   ...setupImport.BINDINGS,
   ...rabbits.BINDINGS,
+  ...studioRail.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;
