@@ -40,6 +40,17 @@ afterEach(() => {
 });
 
 describe("mos setup poll loop", () => {
+  it("shows owner setup without starting cloud provisioning or electing from the CLI", async () => {
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      requests.push(`${init?.method ?? "GET"} ${url}`);
+      return Response.json({ host: null, setupUrl: "/connect?host=1" });
+    });
+    await runSetup({ host: true, json: true });
+    expect(requests).toEqual(["GET https://platform.example/api/auth/workspace-host"]);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("https://platform.example/connect?host=1"));
+  });
+
   it("says the Free plan is at capacity when the platform reports it full (ENG-520)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "busy" }, { status: 503 })));
 
@@ -101,8 +112,8 @@ describe("mos setup poll loop", () => {
     await runSetup({ json: true, "poll-interval-ms": "1" });
 
     expect(process.exitCode).toBe(1);
-    // Only retry-provision runs; the journey is not fetched in JSON mode.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The hosted plan response also checks whether the owner has a self-host option.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(lastJsonError()).toMatchObject({
       code: "billing_required",
       message: "Choose a plan before running setup. Visit https://app.matrix-os.com/?plans=1.",
