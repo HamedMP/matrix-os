@@ -467,7 +467,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   useEffect(() => {
     const openProviderSettings = () => {
-      openSettings();
+      openSettings("agents-providers");
       setTaskBoardOpen(false);
     };
     const openProviderTerminal = (event: Event) => {

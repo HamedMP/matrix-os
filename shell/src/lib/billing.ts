@@ -123,6 +123,11 @@ function shellLifecycleFlagSource(): FeatureFlagSource | undefined {
   return shellFlagSource;
 }
 
+/** The shell's PostHog flag source (undefined without PostHog), for the shared Settings flag reader. */
+export function shellSettingsFlagSource(): FeatureFlagSource | undefined {
+  return shellLifecycleFlagSource();
+}
+
 /** Studio v2 lifecycle UI: installed capability AND the PostHog switch (repo rule; swarm-stub for WS-2 client.flags). */
 export function useStudioLifecycleEnabled(): boolean {
   return useLifecycleFlag(shellLifecycleFlagSource(), process.env.NEXT_PUBLIC_MATRIX_FLAGS);

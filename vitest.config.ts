@@ -55,6 +55,7 @@ export default defineConfig({
       "@matrix-os/ui/collaborative-app-sharing": path.resolve(__dirname, "packages/ui/src/collaboration/collaborative-app-sharing.ts"),
       "@matrix-os/ui/feature-flags": path.resolve(__dirname, "packages/ui/src/feature-flags.ts"),
       "@matrix-os/ui/billing": path.resolve(__dirname, "packages/ui/src/billing/index.ts"),
+      "@matrix-os/ui/settings": path.resolve(__dirname, "packages/ui/src/settings/index.ts"),
       "@matrix-os/ui/random-uuid": path.resolve(__dirname, "packages/ui/src/random-uuid.ts"),
       "@matrix-os/brand/boot-screen": path.resolve(__dirname, "packages/brand/src/boot-screen.ts"),
       "vitest-environment-gateway-renderer": path.resolve(__dirname, "tests/helpers/gateway-renderer-environment.ts"),

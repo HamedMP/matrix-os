@@ -1,7 +1,7 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
@@ -54,6 +54,12 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
+import { SettingsFrame as StudioSettingsFrame, useSettingsFlagReader } from "@matrix-os/ui/settings";
+import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
+import { shellSettingsFlagSource, useStudioLifecycleEnabled } from "@/lib/billing";
+
+// Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
+ensureShellSettingsPages();
 
 
 const sections = [
@@ -204,7 +210,7 @@ interface SettingsFrameProps extends SettingsProps {
 function SettingsFrame({
   open,
   onOpenChange,
-  defaultSection = "agents-providers",
+  defaultSection,
   navigationRequestId = 0,
   lockedSection,
   closeDisabled = false,
@@ -220,9 +226,10 @@ function SettingsFrame({
   billingActive,
   showBillingSection,
 }: SettingsFrameProps) {
+  const studioLifecycle = useStudioLifecycleEnabled();
   const onboardingMode = onboardingDefaultInstalls !== undefined;
   const mobile=useMobileViewport();
-  const canonicalDefaultSection = normalizeSettingsSectionId(defaultSection);
+  const canonicalDefaultSection = normalizeSettingsSectionId(defaultSection ?? "agents-providers");
   const canonicalLockedSection = lockedSection === undefined
     ? undefined
     : normalizeSettingsSectionId(lockedSection);
@@ -243,11 +250,9 @@ function SettingsFrame({
   // BillingGate uses lockedSection for setup admission. Inactive billing only
   // redirects a generic opening; an explicit Settings link such as the owner
   // write-approval pill must keep its destination.
-  const openingSection = resolvedLockedSection ?? (
-    showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers"
-      ? "billing"
-      : resolvedDefaultSection
-  );
+  const redirectToBilling = showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers"
+    && (!studioLifecycle || defaultSection === undefined);
+  const openingSection = resolvedLockedSection ?? (redirectToBilling ? "billing" : resolvedDefaultSection);
   const [mobileDetail, setMobileDetail] = useState(openingSection !== "appearance");
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
@@ -264,6 +269,12 @@ function SettingsFrame({
       }, [])
     : standardFrameSections;
   const [activeSection, setActiveSection] = useState<SectionId>(openingSection);
+  // Studio v2 frame: registered pages only. Onboarding and locked billing keep today's frame.
+  const studioFrame = studioLifecycle && !onboardingMode && !resolvedLockedSection;
+  // Fail closed (WS-7): hosted-only pages follow this runtime; every other page flag needs capability AND PostHog.
+  const hostFlags = useMemo(() => ({ [HOSTED_ONLY_FLAG]: showBillingSection }), [showBillingSection]);
+  const settingsFlagOn = useSettingsFlagReader({ source: shellSettingsFlagSource(), raw: process.env.NEXT_PUBLIC_MATRIX_FLAGS, local: hostFlags });
+  const [studioSection, setStudioSection] = useState<string>(openingSection);
   // Tracks prior open/link state so section adjustment below can detect an
   // explicit navigation request. Uses the React-documented "store previous
   // prop in state" pattern (state, not a ref): reading/writing a ref during
@@ -271,7 +282,7 @@ function SettingsFrame({
   // setState during render is the supported pattern.
   // react-doctor-disable-next-line react-doctor/no-derived-useState -- transition tracker for prior open/link state so the guarded render-time adjustment detects a new request
   // react-doctor-disable-next-line react-doctor/rerender-state-only-in-handlers -- intentionally state, not a ref: it IS read during render (in `justOpened` below) to drive the adjustment; the rule's "use useRef" advice would force ref reads/writes during render, which React Compiler flags as unoptimizable
-  const [previousNavigation, setPreviousNavigation] = useState({ open, requestId: navigationRequestId });
+  const [previousNavigation, setPreviousNavigation] = useState({ open, requestId: navigationRequestId, defaultSection });
   // Delayed unmount so the exit animation has time to play. `visible`
   // flips one frame after mount so the enter transition has a distinct
   // "from" state to animate out of. Same pattern as VocalPanel.
@@ -314,13 +325,22 @@ function SettingsFrame({
   // it — so it cannot be a pure render-time derivation.
   const justOpened = open && !previousNavigation.open;
   const sectionRequested = navigationRequestId !== previousNavigation.requestId;
-  if (open !== previousNavigation.open || sectionRequested) setPreviousNavigation({ open, requestId: navigationRequestId });
+  const defaultChanged = defaultSection !== previousNavigation.defaultSection;
+  if (open !== previousNavigation.open || sectionRequested || defaultChanged) {
+    setPreviousNavigation({ open, requestId: navigationRequestId, defaultSection });
+  }
   if (open && resolvedLockedSection) {
     if (activeSection !== resolvedLockedSection) setActiveSection(resolvedLockedSection);
     if (!mobileDetail) setMobileDetail(true);
-  } else if (open && (justOpened || sectionRequested)) {
-    setMobileDetail(openingSection !== "appearance");
-    if (activeSection !== openingSection) setActiveSection(openingSection);
+  } else if (open && (justOpened || sectionRequested || (defaultChanged && defaultSection !== undefined))) {
+    if (studioFrame) {
+      if ((defaultSection !== undefined || (justOpened && redirectToBilling)) && studioSection !== openingSection) {
+        setStudioSection(openingSection);
+      }
+    } else {
+      setMobileDetail(openingSection !== "appearance");
+      if (activeSection !== openingSection) setActiveSection(openingSection);
+    }
   } else if (!open) {
     if (activeSection !== resolvedDefaultSection) setActiveSection(resolvedDefaultSection);
   }
@@ -375,7 +395,11 @@ function SettingsFrame({
             className="flex items-center gap-3 px-4 py-3 border-b border-border/40 select-none"
             style={designTitleBarContainerStyle(titleBarVariant)}
           >
-            {mobile ? <>
+            {mobile && studioFrame ? <>
+              {/* The shared frame owns page navigation on Web Mobile; the header only closes. */}
+              <h1 className="flex-1 text-base font-semibold">Settings</h1>
+              <button type="button" className="min-h-11 min-w-11 text-sm" disabled={closeDisabled} aria-label="Done with settings" onClick={()=>onOpenChange(false)}>Done</button>
+            </> : mobile ? <>
               <button type="button" className="min-h-11 min-w-11 text-sm" aria-label={mobileDetail && !resolvedLockedSection && !onboardingMode ? 'Back to settings' : 'Close settings'} disabled={closeDisabled}
                 onClick={()=>{if(mobileDetail && !resolvedLockedSection && !onboardingMode)setMobileDetail(false);else onOpenChange(false);}}>{mobileDetail && !resolvedLockedSection && !onboardingMode ? '← Back' : 'Close'}</button>
               <h1 className="flex-1 text-center text-base font-semibold">{mobileDetail ? frameVisibleSections.find(section=>section.id===activeSection)?.label ?? 'Settings' : 'Settings'}</h1>
@@ -398,6 +422,21 @@ function SettingsFrame({
             )}
           </header>
 
+          {studioFrame ? (
+            <div className="min-h-0 flex-1">
+              <StudioSettingsFrame
+                activeId={studioSection}
+                onNavigate={setStudioSection}
+                flagOn={settingsFlagOn}
+                navFooter={<SettingsAccountFooter />}
+                context={{
+                  open, mobile, billingActive, billingMode,
+                  onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
+                  onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
+                }}
+              />
+            </div>
+          ) : (
           <div className={`flex min-h-0 flex-1 ${mobile ? "flex-col" : "flex-row"}`}>
             <aside hidden={mobile && mobileDetail} className={mobile ? 'min-h-0 flex-1 overflow-y-auto bg-card' : 'flex w-full shrink-0 flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground p-2 sm:w-52 sm:border-b-0 sm:border-r'}>
               <SettingsNavigation sections={frameVisibleSections} activeSection={activeSection} mobile={mobile} onboarding={onboardingMode} freePlan={onboardingDefaultInstalls?.freePlan === true} lockedSection={resolvedLockedSection}
@@ -441,6 +480,7 @@ function SettingsFrame({
             </main>
             {showMobileAccountFooter && <SettingsAccountFooter />}
           </div>
+          )}
         </div>
       </div>
     </div>
