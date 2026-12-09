@@ -256,6 +256,16 @@ export function AccountScreen({ email, onBack }: { email: string | null; onBack:
         {signOut.signingOut ? "Signing out…" : "Sign out"}
       </Button>
       {signOut.error ? <p role="alert" className="mx-4 mt-2 text-sm text-destructive">{signOut.error}</p> : null}
+      {/* M12.10/M12.11: export and deletion live on the platform's own page, the one Web Desktop's account menu opens. */}
+      <a
+        href="https://app.matrix-os.com/account/delete"
+        target="_blank"
+        rel="noreferrer"
+        className="mx-4 mt-3 flex min-h-12 flex-col justify-center rounded-[12px] border border-border px-4 py-2"
+      >
+        <span className="text-base">Export or delete your account</span>
+        <span className="text-xs text-muted-foreground">Download your data, or schedule deletion. Opens your account page.</span>
+      </a>
     </div>
   );
 }

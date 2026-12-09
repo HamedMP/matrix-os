@@ -205,4 +205,13 @@ describe("Web Mobile Account) (M12.10 3233:11519)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(mockSignOut).toHaveBeenCalled();
   });
+
+  it("M12.10: opens account export and deletion on the platform page Web Desktop uses", async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /^Account/ }));
+    const link = await screen.findByRole("link", { name: /Export or delete your account/ });
+    expect(link).toHaveAttribute("href", "https://app.matrix-os.com/account/delete");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noreferrer");
+  });
 });
