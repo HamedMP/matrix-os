@@ -84,12 +84,12 @@ describe("rabbit schema ledger", () => {
     await expect(sql`UPDATE rabbit_profiles SET home_dedicated = NULL`.execute(harness.db)).rejects.toThrow();
   });
 
-  it("upgrades version 11 profiles with no working hours, a checked column, and a rerun that changes nothing", async () => {
-    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 11)) });
+  it("upgrades version 13 profiles with no working hours, a checked column, and a rerun that changes nothing", async () => {
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 13)) });
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
     await seedOldProfile(harness, pixel.id);
-    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [12], mode: "current" });
-    expect(RABBIT_MIGRATIONS[11]).toMatchObject({ version: 12, name: "rabbit_work_hours" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 14))).toEqual({ applied: [14], mode: "current" });
+    expect(RABBIT_MIGRATIONS[13]).toMatchObject({ version: 14, name: "rabbit_work_hours" });
     const read = () => sql`SELECT work_hours, revision FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness!.db);
     expect((await read()).rows).toEqual([{ work_hours: null, revision: 1 }]);
     const hours = { days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", tz: "Europe/Stockholm" };
@@ -99,9 +99,9 @@ describe("rabbit schema ledger", () => {
       await expect(save(bad)).rejects.toThrow();
     }
     // The ledger makes a second run a no-op; the statement itself is also safe to run again (a restore that lost the ledger row).
-    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [], mode: "current" });
-    await sql`DELETE FROM rabbit_schema_migrations WHERE version = 12`.execute(harness.db);
-    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [12], mode: "current" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 14))).toEqual({ applied: [], mode: "current" });
+    await sql`DELETE FROM rabbit_schema_migrations WHERE version = 14`.execute(harness.db);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 14))).toEqual({ applied: [14], mode: "current" });
     expect((await read()).rows).toEqual([{ work_hours: hours, revision: 1 }]);
   });
 
@@ -132,11 +132,11 @@ describe("rabbit schema ledger", () => {
   });
 
   it("adds an explicit organization binding without sharing any legacy rabbit", async () => {
-    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 13)) });
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 11)) });
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
     await gallery(harness);
-    expect(RABBIT_MIGRATIONS[13]).toMatchObject({ version: 14, name: "rabbit_organization_binding" });
-    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 14))).toEqual({ applied: [14], mode: "current" });
+    expect(RABBIT_MIGRATIONS[11]).toMatchObject({ version: 12, name: "rabbit_organization_binding" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [12], mode: "current" });
     const result = await sql`SELECT scope, organization_id FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness.db);
     expect(result.rows).toEqual([{ scope: "personal", organization_id: null }]);
     await expect(sql`UPDATE rabbit_profiles SET organization_id = 'org_alpha' WHERE rabbit_id = ${pixel.id}`.execute(harness.db)).rejects.toThrow();
