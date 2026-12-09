@@ -1,6 +1,7 @@
 import type { z } from "zod/v4";
 import type { LocalTerminalFact, LOCAL_TERMINAL_INVOKE } from "./local-terminals";
 import type { LocalTerminalDisplayFacts } from "./local-terminal-stream-bridge";
+import type { AppIntent } from "./window-channels";
 
 /**
  * What the Electron preload exposes as `window.studioHost`. Absent when the
@@ -38,6 +39,11 @@ export interface StudioAppsBridge {
    * Null for an invalid slug or slot. Query keys such as `path` and `template` pass through.
    */
   frame(app: string, computer?: string, query?: Record<string, string>): { partition: string; src: string } | null;
+  /**
+   * An app asked the host to act: `open-app` (MatrixOS.openApp name/path), `generate` (ask an agent
+   * with context) or `navigate`. App and computer come from the app's origin, never the page.
+   */
+  onIntent(listener: (intent: AppIntent) => void): () => void;
 }
 
 // ---- Browser -----------------------------------------------------------------

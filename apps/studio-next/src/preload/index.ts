@@ -12,7 +12,10 @@ import { LOCAL_TERMINAL_EVENTS, LOCAL_TERMINAL_INVOKE, type LocalTerminalFact } 
 import {
   SSH_CHANNELS, SshConfigHostsResponseSchema, SshInstallResponseSchema, SshProbeResponseSchema, SshProgressSchema, StudioSshTargetSchema,
 } from "../shared/ssh";
-import { keyEventInit, STUDIO_COMMAND_CHANNEL, STUDIO_DEEP_LINK_CHANNEL, STUDIO_DEEP_LINK_READY, StudioMenuCommandSchema } from "../shared/window-channels";
+import {
+  AppIntentSchema, keyEventInit, STUDIO_APP_INTENT_CHANNEL, STUDIO_COMMAND_CHANNEL, STUDIO_DEEP_LINK_CHANNEL, STUDIO_DEEP_LINK_READY,
+  STUDIO_THEME_CHANNEL, StudioMenuCommandSchema,
+} from "../shared/window-channels";
 
 /**
  * The only bridge between the renderer and Electron main. Requests are checked
@@ -156,6 +159,10 @@ const bridge: StudioHostBridge = {
       const src = appUrl(app, computer, query && typeof query === "object" ? query : {});
       return src ? { partition: APPS_PARTITION, src } : null;
     },
+    onIntent: (listener) => listen(STUDIO_APP_INTENT_CHANNEL, (payload) => {
+      const parsed = AppIntentSchema.safeParse(payload);
+      return parsed.success ? parsed.data : null;
+    }, listener),
   },
 
   onDeepLink(listener) {
@@ -167,3 +174,22 @@ const bridge: StudioHostBridge = {
 };
 
 contextBridge.exposeInMainWorld("studioHost", bridge);
+
+// The window's background and next launch's first paint follow the theme the page shows
+// (<html data-theme>), so Dark never flashes white. No page code needed.
+function followTheme(): void {
+  const root = document.documentElement;
+  if (!root) return;
+  let last = "";
+  const report = () => {
+    const theme = root.dataset.theme;
+    if ((theme === "light" || theme === "dark") && theme !== last) {
+      last = theme;
+      void ipcRenderer.invoke(STUDIO_THEME_CHANNEL, theme);
+    }
+  };
+  new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  report();
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", followTheme, { once: true });
+else followTheme();

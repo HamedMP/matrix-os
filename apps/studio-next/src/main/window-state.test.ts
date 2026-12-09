@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { studioCsp } from "./csp";
-import { createStateSaver, loadWindowState, restorableBounds, saveWindowState, type WindowState } from "./window-state";
+import {
+  createStateSaver, loadAppearance, loadWindowState, restorableBounds, saveAppearance, saveWindowState, type WindowState,
+} from "./window-state";
 
 const state: WindowState = { x: 100, y: 80, width: 1440, height: 900, maximized: false, fullScreen: false };
 const laptop = { x: 0, y: 0, width: 1512, height: 944 };
@@ -28,6 +30,13 @@ describe("window state file", () => {
     expect(await loadWindowState(dir)).toEqual(state);
     await writeFile(join(dir, "window-state.json"), "{not json");
     expect(await loadWindowState(dir)).toBeNull();
+  });
+
+  it("remembers the page's theme for the next first paint", async () => {
+    dir = await mkdtemp(join(tmpdir(), "studio-ws-"));
+    expect(await loadAppearance(dir)).toBeNull();
+    await saveAppearance(dir, "dark");
+    expect(await loadAppearance(dir)).toBe("dark");
   });
 
   it("debounces saves and flushes the pending one", async () => {

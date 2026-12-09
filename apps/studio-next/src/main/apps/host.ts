@@ -9,6 +9,7 @@
 //   /__studio/bridge-data    readData / writeData
 // Everything else is 404. The app never sees the bearer; the origin, not the request, names the app.
 import { appTargetFromHost, type AppTarget } from "../../shared/apps";
+import { AppIntentSchema, type AppIntent } from "../../shared/window-channels";
 import { buildBridgeScript, prepareBridgeFetchRequest, appBridgeTimeoutMs, readAppBridgeResponse } from "./shell-bridge";
 
 const MAX_BRIDGE_BODY = 12 * 1024 * 1024;
@@ -52,13 +53,36 @@ export const BRIDGE_SHIM = String.raw`(function(){
     else if (data.type === "os:write-data") reply(port, post("/__studio/bridge-data", { action: "write", key: data.payload && data.payload.key, value: data.payload && data.payload.value }, 15000));
     else if (data.type === "os:collaboration-request") { port.postMessage({ ok: false }); port.close(); }
   });
+  // Intents without a reply port: open another app, ask an agent, navigate.
+  var intents = { "os:open-app": "open-app", "os:generate": "generate", "os:navigate": "navigate" };
+  window.addEventListener("message", function(event) {
+    var data = event.data;
+    if (event.source !== window || !data || !intents[data.type] || !data.payload) return;
+    fetch("/__studio/intent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: intents[data.type], payload: data.payload }), signal: AbortSignal.timeout(5000) })
+      .catch(function() { console.warn("[MatrixOS bridge] intent not delivered"); });
+  });
 })();
 `;
+
+/** An intent from the page, bounded; the app and computer come from the origin. */
+export function appIntentFrom(target: AppTarget, input: unknown): AppIntent | null {
+  const { type, payload } = (input ?? {}) as { type?: unknown; payload?: Record<string, unknown> };
+  if (!payload || typeof payload !== "object") return null;
+  const base = { app: target.slug, computer: target.computer };
+  const candidate = type === "open-app" ? { ...base, type, name: payload.name, path: payload.path }
+    : type === "generate" ? { ...base, type, context: payload.context }
+      : type === "navigate" ? { ...base, type, route: payload.route, ...(payload.context === undefined ? {} : { context: payload.context }) }
+        : null;
+  const parsed = AppIntentSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
 
 export interface AppHostDeps {
   gatewayOrigin(): string;
   bearer(): Promise<string>;
   fetch(url: string, init: RequestInit): Promise<Response>;
+  /** A page asked the host to open an app, ask an agent or navigate. */
+  onIntent?(intent: AppIntent): void;
 }
 
 async function readLimited(request: Request, limit: number): Promise<unknown> {
@@ -141,6 +165,12 @@ export function createAppHost(deps: AppHostDeps) {
         }
         if (url.pathname === "/__studio/bridge-fetch" && request.method === "POST") return await bridgeFetch(target, request);
         if (url.pathname === "/__studio/bridge-data" && request.method === "POST") return await bridgeData(target, request);
+        if (url.pathname === "/__studio/intent" && request.method === "POST") {
+          const intent = appIntentFrom(target, await readLimited(request, 16 * 1024));
+          if (!intent) return json({ ok: false }, 400);
+          deps.onIntent?.(intent);
+          return json({ ok: true });
+        }
         if (url.pathname === `/apps/${target.slug}` || url.pathname.startsWith(`/apps/${target.slug}/`)) {
           if (url.pathname.includes("..") || url.pathname.includes("%2e") || url.pathname.includes("%2E")) return new Response("Not found", { status: 404 });
           return await serveApp(target, url, request);

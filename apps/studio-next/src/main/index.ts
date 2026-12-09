@@ -9,7 +9,9 @@ import { APPS_PARTITION, APPS_SCHEME, isAppUrl } from "../shared/apps";
 import { BROWSER_CHANNELS } from "../shared/browser";
 import { deepLinkFromArgv, DEEP_LINK_SCHEMES } from "../shared/deep-links";
 import { LOCAL_TERMINAL_VERSION, type LocalTerminalFact } from "../shared/local-terminals";
-import { STUDIO_COMMAND_CHANNEL, STUDIO_DEEP_LINK_CHANNEL, STUDIO_DEEP_LINK_READY } from "../shared/window-channels";
+import {
+  STUDIO_APP_INTENT_CHANNEL, STUDIO_COMMAND_CHANNEL, STUDIO_DEEP_LINK_CHANNEL, STUDIO_DEEP_LINK_READY, STUDIO_THEME_CHANNEL,
+} from "../shared/window-channels";
 import { DOOR_URL, obtainBearer } from "./auth";
 import { createAppHost } from "./apps/host";
 import { registerBrowser } from "./browser";
@@ -22,7 +24,9 @@ import { createLocalTerminalStreams } from "./local-terminals/streams";
 import { buildMenuTemplate, type MenuCommand } from "./menu";
 import { registerSshIpc } from "./ssh/ipc";
 import { createSshService } from "./ssh/service";
-import { createStateSaver, loadWindowState, restorableBounds, saveWindowState, type WindowState } from "./window-state";
+import {
+  createStateSaver, loadAppearance, loadWindowState, restorableBounds, saveAppearance, saveWindowState, type WindowState,
+} from "./window-state";
 
 /**
  * Matrix Studio main process. It owns the windows, the bearer for the dev door,
@@ -218,6 +222,7 @@ function startBrowser(): void {
     gatewayOrigin: () => DOOR_URL,
     bearer: currentBearer,
     fetch: (url, init) => net.fetch(url, init),
+    onIntent: (intent) => broadcast(STUDIO_APP_INTENT_CHANNEL, intent),
   });
   session.fromPartition(APPS_PARTITION).protocol.handle(APPS_SCHEME, (request) => apps.handle(request));
   browser = registerBrowser({
@@ -266,6 +271,9 @@ function installMenu(): void {
 // ---- Window ---------------------------------------------------------------------
 
 let savedState: WindowState | null = null;
+// The theme the page showed last, so a new window's first paint matches it (no white flash in Dark).
+let pageTheme: "light" | "dark" | null = null;
+const windowBackground = () => ((pageTheme ?? (nativeTheme.shouldUseDarkColors ? "dark" : "light")) === "dark" ? "#161616" : "#f5f5f5");
 
 function createWindow(): BrowserWindow {
   const isMac = process.platform === "darwin";
@@ -280,7 +288,7 @@ function createWindow(): BrowserWindow {
     minHeight: 600,
     show: false,
     title: "Matrix",
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#161616" : "#f5f5f5",
+    backgroundColor: windowBackground(),
     // Traffic lights sit inside the 36px titlebar, 14px from the left (Figma 3b.13).
     ...(isMac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 12 } } : { frame: false }),
     webPreferences: {
@@ -357,6 +365,14 @@ ipcMain.handle("studio:window", (event, action: unknown) => {
   else if (action === "minimize") win.minimize();
   else if (action === "zoom") (win.isMaximized() ? win.unmaximize() : win.maximize());
 });
+ipcMain.handle(STUDIO_THEME_CHANNEL, async (event, theme: unknown) => {
+  if (!authorizeSender(event) || (theme !== "light" && theme !== "dark")) return false;
+  if (pageTheme === theme) return true;
+  pageTheme = theme;
+  for (const win of windows) if (!win.isDestroyed()) win.setBackgroundColor(windowBackground());
+  await saveAppearance(app.getPath("userData"), theme).catch((error: unknown) => console.warn("[studio] theme not saved:", error instanceof Error ? error.name : "unknown"));
+  return true;
+});
 ipcMain.handle(STUDIO_DEEP_LINK_READY, (event) => {
   if (!authorizeSender(event)) return false;
   linkReceiver = event.sender;
@@ -368,7 +384,7 @@ ipcMain.handle(STUDIO_DEEP_LINK_READY, (event) => {
 
 if (primary) {
   void app.whenReady().then(async () => {
-    savedState = await loadWindowState(app.getPath("userData"));
+    [savedState, pageTheme] = await Promise.all([loadWindowState(app.getPath("userData")), loadAppearance(app.getPath("userData"))]);
     registerStudioProtocol();
     installHeaderPolicy();
     startLocalTerminals();

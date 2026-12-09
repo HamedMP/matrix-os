@@ -61,6 +61,20 @@ describe("app document", () => {
   });
 });
 
+describe("app intents", () => {
+  it("passes open-app and generate to the host with the app named by the origin", async () => {
+    const intents: unknown[] = [];
+    const app = createAppHost({ gatewayOrigin: () => "http://door", bearer: async () => "tok", fetch: vi.fn(), onIntent: (intent) => intents.push(intent) });
+    await app.handle(post("studio-app://docs.primary/__studio/intent", { type: "open-app", payload: { name: "Sheets", path: "apps/sheets/", app: "evil" } }));
+    await app.handle(post("studio-app://mail.owned-1/__studio/intent", { type: "generate", payload: { context: "Draft a reply" } }));
+    expect(intents).toEqual([
+      { type: "open-app", app: "docs", computer: "primary", name: "Sheets", path: "apps/sheets/" },
+      { type: "generate", app: "mail", computer: "owned-1", context: "Draft a reply" },
+    ]);
+    expect((await app.handle(post("studio-app://docs.primary/__studio/intent", { type: "shell", payload: {} }))).status).toBe(400);
+  });
+});
+
 describe("bridge requests", () => {
   it("binds the app identity from the origin, not the request", async () => {
     const { app, calls } = host();

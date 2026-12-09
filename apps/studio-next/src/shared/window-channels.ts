@@ -7,6 +7,18 @@ export const STUDIO_DEEP_LINK_CHANNEL = "studio:deep-link";
 /** Page -> main: a deep-link listener is ready; main flushes links held since cold start. */
 export const STUDIO_DEEP_LINK_READY = "studio:deep-link-ready";
 
+/** Page -> main: the theme the page shows now ("light" | "dark"), for the window's first paint and background. */
+export const STUDIO_THEME_CHANNEL = "studio:theme";
+/** Main -> page: a gateway app asked the host to do something (open an app, ask an agent). */
+export const STUDIO_APP_INTENT_CHANNEL = "studio:app-intent";
+
+export const AppIntentSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("open-app"), app: z.string().max(64), computer: z.string().max(64), name: z.string().max(128), path: z.string().max(512) }),
+  z.strictObject({ type: z.literal("generate"), app: z.string().max(64), computer: z.string().max(64), context: z.string().max(4000) }),
+  z.strictObject({ type: z.literal("navigate"), app: z.string().max(64), computer: z.string().max(64), route: z.string().max(512), context: z.string().max(4000).optional() }),
+]);
+export type AppIntent = z.infer<typeof AppIntentSchema>;
+
 export const StudioCommandIdSchema = z.string().max(64).regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/);
 export const StudioMenuCommandSchema = z.strictObject({
   id: StudioCommandIdSchema,

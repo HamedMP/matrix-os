@@ -48,6 +48,25 @@ export async function saveWindowState(userData: string, state: WindowState): Pro
   await rename(temporary, join(userData, FILE));
 }
 
+const APPEARANCE_FILE = "appearance.json";
+
+/** The theme the page last showed ("light" | "dark"), or null. */
+export async function loadAppearance(userData: string): Promise<"light" | "dark" | null> {
+  try {
+    const value = (JSON.parse(await readFile(join(userData, APPEARANCE_FILE), "utf8")) as { theme?: unknown }).theme;
+    return value === "light" || value === "dark" ? value : null;
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("[studio] appearance unreadable:", error instanceof Error ? error.name : "unknown");
+    return null;
+  }
+}
+
+export async function saveAppearance(userData: string, theme: "light" | "dark"): Promise<void> {
+  const temporary = join(userData, `${APPEARANCE_FILE}.${process.pid}.tmp`);
+  await writeFile(temporary, JSON.stringify({ theme }), { mode: 0o600 });
+  await rename(temporary, join(userData, APPEARANCE_FILE));
+}
+
 /** Debounces saves while the window moves or resizes; `flush` runs the pending one at once (on close). */
 export function createStateSaver(save: () => Promise<void>, delayMs = 400) {
   let timer: ReturnType<typeof setTimeout> | null = null;
