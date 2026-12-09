@@ -52,11 +52,11 @@ export const CHAT_FIXTURES: Record<FixtureState, ChatFixture> = {
       {
         kind: "diff", id: "d1", path: "packages/gateway/src/terminal/reconnect.ts", adds: 2, dels: 1,
         lines: [
-          { kind: "context", number: 41, text: "const socket = connect(url);" },
-          { kind: "del", number: 42, text: "setTimeout(reconnect, 2000);" },
-          { kind: "add", number: 42, text: "const timer = deps.timer ?? setTimeout;" },
-          { kind: "add", number: 43, text: "socket.once(\"close\", () => timer(reconnect, 2000));" },
-          { kind: "context", number: 44, text: "return socket;" },
+          { kind: "context", number: 41, text: "  const socket = connect(url);" },
+          { kind: "del", number: 42, text: "  setTimeout(reconnect, 2000);" },
+          { kind: "add", number: 42, text: "  const timer = deps.timer ?? setTimeout;" },
+          { kind: "add", number: 43, text: "  socket.once(\"close\", () => timer(reconnect, 2000));" },
+          { kind: "context", number: 44, text: "  return socket;" },
         ],
       },
       { kind: "assistant", id: "a2", streaming: false, meta: "Opus 5 · 14s", text: "I want to run the reconnect suite 20 times to confirm it is stable." },
