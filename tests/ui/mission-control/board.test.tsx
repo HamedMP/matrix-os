@@ -91,15 +91,35 @@ describe("85.13 Board · stale GitHub data, an unreachable computer and an empty
   it("keeps the program picker above an empty program", () => {
     const program = { id: "p2", name: "Empty", goalCount: 0, agentCount: 0, computerCount: 0, counts: { on_track: 0, stalled: 0, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
     render(<MissionBoard data={{ programs: [program], program, goals: [], nextCursor: null }} onOpenGoal={vi.fn()} onProgram={vi.fn()} now={NOW} />);
-    expect(screen.getByText("No goals in this program")).toBeTruthy();
+    expect(screen.getByText('"Empty" has no goals yet')).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Program" })).toBeTruthy();
+  });
+
+  // Figma 85.13: the empty card names the space and offers Add a goal, plus New chat / New terminal when the host
+  // provides them. It never advertises a CLI command that doesn't exist.
+  it("offers Add a goal, and New chat / New terminal only when the host wires them", () => {
+    const program = { id: "p2", name: "kiki launch", goalCount: 0, agentCount: 0, computerCount: 0, counts: { on_track: 0, stalled: 0, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
+    const data = { programs: [program], program, goals: [], nextCursor: null };
+    const onNewGoal = vi.fn(); const onNewChat = vi.fn(); const onNewTerminal = vi.fn();
+    render(<MissionBoard data={data} onOpenGoal={vi.fn()} onProgram={vi.fn()} onNewGoal={onNewGoal} onNewChat={onNewChat} onNewTerminal={onNewTerminal} now={NOW} />);
+    const card = screen.getByRole("region", { name: '"kiki launch" has no goals yet' });
+    fireEvent.click(within(card).getByRole("button", { name: "Add a goal" }));
+    fireEvent.click(within(card).getByRole("button", { name: "New chat" }));
+    fireEvent.click(within(card).getByRole("button", { name: "New terminal" }));
+    expect([onNewGoal, onNewChat, onNewTerminal].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(document.body.textContent).not.toContain("matrix agents goal add");
+    cleanup();
+    render(<MissionBoard data={{ ...data, program: null, programs: [] }} onOpenGoal={vi.fn()} onProgram={vi.fn()} now={NOW} />);
+    expect(screen.getByText("Your Board has no goals yet")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    expect(document.body.textContent).not.toContain("matrix agents goal add");
   });
 
   it("explains an empty program and keeps cached rows out of an error", async () => {
     render(<MissionControlApp client={client({ scenario: "empty" })} now={NOW} />);
     // With goals.create available, an empty Board starts the first goal instead of pointing at the CLI (93.8).
-    expect(await screen.findByText("No goals yet")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "New goal" })).toBeTruthy();
+    expect(await screen.findByText("Your Board has no goals yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add a goal" })).toBeTruthy();
     expect(screen.queryByTestId("fleet-strip")).toBeNull();
     cleanup();
     render(<MissionControlApp client={client({ scenario: "error" })} now={NOW} />);
