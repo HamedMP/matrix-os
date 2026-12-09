@@ -32,7 +32,6 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/slack-mention-summary-integration.test.ts',
   'tests/gateway/slack-mention-summary.test.ts',
   'tests/gateway/slack-native-read.test.ts',
-  'tests/gateway/slack-owner-rule-integration.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
   'tests/gateway/slack-rule-broker.test.ts',
   'tests/gateway/slack-rule-publication.test.ts',
