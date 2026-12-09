@@ -1,5 +1,6 @@
 import { authorizeSharedBrowserAction, type SharedBrowserSupervisedPolicy } from "./approval-policy.js";
 import { BrowserRunAccessDenied, type SharedBrowserRunLedger } from "./run-ledger.js";
+import type { TargetFacts } from "./risk-rules.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserActionSchema, SharedBrowserControlSchema, type SharedBrowserAction,
   type SharedBrowserActionResult, type SharedBrowserControl, type SharedBrowserState } from "@matrix-os/contracts";
@@ -12,6 +13,8 @@ export interface SharedBrowserDriver {
   detach(): Promise<void>;
   agentTabIds?(): readonly string[];
   subscribeAgentTabs?(listener: () => void): () => void;
+  /** G3: the action's target facts, page origin and title at the effect boundary; facts null when unreadable. */
+  describeTarget?(input: SharedBrowserAction, signal: AbortSignal): Promise<{ facts: TargetFacts | null; origin: string; page: string }>;
 }
 export class SharedBrowserError extends Error {
   constructor(readonly code: "run_unavailable" | "browser_busy" | "browser_changed" | "observe_again" | "browser_unavailable" | "approval_unavailable" | "invalid_action" | "tab_limit", readonly dispatched = false) {

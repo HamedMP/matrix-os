@@ -4,6 +4,8 @@ import { SharedBrowserError, type SharedBrowserDriver, type SharedBrowserDriverR
 import { BrowserCdpMissingObjectError, BrowserCdpMissingTargetError, connectBrowserCdp, type BrowserCdpClient, type CdpConnectOptions, type CdpEvent } from './cdp-client.js';
 import { CURSOR_ACTION_FUNCTION, CLEAR_CURSOR_FUNCTION } from './cdp-cursor.js';
 import { ACTION_FUNCTION, SNAPSHOT_FUNCTION } from './cdp-dom.js';
+import { DESCRIBE_FUNCTION, originOf } from './cdp-describe.js';
+import type { TargetFacts } from './risk-rules.js';
 import { collectChromeDownload, cleanupDownloadTemps } from './cdp-downloads.js';
 import { validateBrowserUrl, type BrowserResolver } from './url-policy.js';
 
@@ -599,6 +601,21 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
     subscribeAgentTabs(listener) {
       onAgentTabsChanged = listener;
       return () => { if (onAgentTabsChanged === listener) onAgentTabsChanged = undefined; };
+    },
+    /** G3: read the target's risk facts in the page; facts are null when the observation is stale or unreadable. */
+    async describeTarget(input, signal) {
+      const current = observation;
+      const origin = current ? originOf(current.url) : '';
+      if (!current || !('ref' in input)) return { facts: null, origin, page: '' };
+      try {
+        const value = await call(current.document, DESCRIBE_FUNCTION, [current.id, input.ref], signal);
+        if (value.ok !== true || !value.facts || typeof value.facts !== 'object') return { facts: null, origin, page: '' };
+        return { facts: value.facts as TargetFacts, origin, page: typeof value.title === 'string' ? value.title.slice(0, 80) : '' };
+      } catch (error) {
+        // Unreadable target: the gate classifies it as unknown and asks.
+        report(error);
+        return { facts: null, origin, page: '' };
+      }
     },
   };
 }
