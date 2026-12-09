@@ -75,12 +75,12 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
 }
 
 /** The bound approval card for an approval item, on the computer that raised it. */
-export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device: string, autoFocus = false, onSpaceTree?: (computerId: string) => void) {
+export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device: string, autoFocus = false, onSpaceTree?: (computerId: string) => void, cycleActionsTarget?: HTMLElement | null) {
   const client = store.clientFor(row.computerId);
   // 80.8: a deadlock item shows the cycle and how to break it.
   if (row.item.kind === "deadlock" && client) {
     const cycle = /^deadlock:([0-9a-f]{32})$/.exec(row.item.sourceRef);
-    if (row.item.source === "watchdog" && cycle) return <DeadlockCard key={cycle[1]} client={client} cycleId={cycle[1]} computer={store.getSnapshot().find(c => c.computerId === row.computerId)}
+    if (row.item.source === "watchdog" && cycle) return <DeadlockCard key={cycle[1]} client={client} cycleId={cycle[1]} actionsTarget={cycleActionsTarget ?? null} detectedAt={row.item.createdAt} computer={store.getSnapshot().find(c => c.computerId === row.computerId)}
       onSpaceTree={onSpaceTree ? () => onSpaceTree(row.computerId) : undefined} />;
   }
   // 13.6: a decision gate shows its question and options.
