@@ -100,6 +100,11 @@ it("delivers a single-use key only after human approval and node signature, then
   expect(start.status).toBe(200);
   const { userCode, deviceCode } = await start.json();
   const approval = { userCode, networkMode: "matrix_headscale" };
+  const studioCode = (code: string) => code.replace("-", "").replace(/^(.{4})(.{4})$/, "$1-$2");
+  const studioLookup = { userCode: studioCode(userCode), includeNetworkOffer: true };
+  const studio = "/api/auth/compute-enrollments/studio";
+  expect(await (await post(`${studio}/lookup`, studioLookup, human)).json()).toMatchObject({ networkMode: "matrix_headscale" });
+  expect(await (await post(`${studio}/lookup`, { userCode: studioLookup.userCode }, human)).json()).not.toHaveProperty("networkMode");
   expect((await post("/api/auth/compute-enrollments/approve", approval)).status).toBe(401);
   const lookup = await post("/api/auth/compute-enrollments/lookup", { userCode }, human);
   expect(lookup.status).toBe(200);
@@ -117,6 +122,10 @@ it("delivers a single-use key only after human approval and node signature, then
   // A node explicitly requiring managed networking cannot be approved as ordinary.
   const required = await (await post("/api/compute-nodes/enroll/start", { ...startBody, publicKey: secondKey(), networkMode: "matrix_headscale" })).json();
   expect((await post("/api/auth/compute-enrollments/approve", { userCode: required.userCode }, human)).status).toBe(409);
+  expect((await post(`${studio}/decide`, { userCode: studioCode(required.userCode), decision: "approve" }, human)).status).toBe(409);
+  expect((await post(`${studio}/decide`, { userCode: studioCode(required.userCode), decision: "deny", networkMode: "matrix_headscale" }, human)).status).toBe(400);
+  expect((await post(`${studio}/decide`, { userCode: studioCode(required.userCode), decision: "approve", networkMode: "matrix_headscale" }, human)).status).toBe(200);
+  expect(await (await post("/api/compute-nodes/enroll/poll", { deviceCode: required.deviceCode })).json()).toMatchObject({ status: "ready", tailscaleLoginServer: loginServer });
   expect((await post("/api/auth/compute-enrollments/approve", approval, human)).ok).toBe(true);
   const readyResponse = await post("/api/compute-nodes/enroll/poll", { deviceCode });
   const ready = await readyResponse.json();

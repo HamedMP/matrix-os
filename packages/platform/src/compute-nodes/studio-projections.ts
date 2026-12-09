@@ -7,7 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 import { sql } from "kysely";
 import { z } from "zod/v4";
 import {
-  ComputeNodeIdSchema, EnrollmentDecisionRequestSchema, EnrollmentLookupRequestSchema, fromNodeHost,
+  ComputeNodeIdSchema, StudioEnrollmentDecisionRequestSchema, StudioEnrollmentLookupRequestSchema, fromNodeHost,
   type CapacitySample, type ComputeNode, type ComputeNodeCapacityReport, type ComputeNodeHostReport, type PendingEnrollment,
 } from "@matrix-os/contracts/compute-nodes";
 import type { PlatformDB } from "../db.js";
@@ -79,12 +79,12 @@ async function nodeForCode(db: PlatformDB, owner: string, userCode: string): Pro
 }
 
 /** Registers the Studio projections on the enrollment app, behind its owner mount. */
-export function registerStudioComputeProjections(app: Hono, deps: { db: PlatformDB; owner: Owner; now?: () => number }) {
+export function registerStudioComputeProjections(app: Hono, deps: { db: PlatformDB; owner: Owner; managedNetworkAvailable: boolean; now?: () => number }) {
   const now = deps.now ?? Date.now;
   app.post("/api/auth/compute-enrollments/studio/lookup", limit(4096), async c => {
     const who = await deps.owner(c);
     if (typeof who !== "string") return who;
-    const request = EnrollmentLookupRequestSchema.safeParse(await json(c));
+    const request = StudioEnrollmentLookupRequestSchema.safeParse(await json(c));
     if (!request.success) return c.json({ error: "invalid_request" }, 400);
     // Stored without the dash, as the plain owner routes store and read it.
     const row = await pendingComputeEnrollment(deps.db, userCodeSchema.parse(request.data.userCode), who);
@@ -96,6 +96,8 @@ export function registerStudioComputeProjections(app: Hono, deps: { db: Platform
       userCode: request.data.userCode, hostname: host.hostname.slice(0, 64), os: fromNodeHost(host), osLabel: null, arch: host.arch,
       cpuCores: host.cpus ?? null, ramBytes: host.ramBytes, diskFreeBytes: host.diskFreeBytes, uid: host.uid, transport: row.transport,
       reachAddress: null, fingerprint: fingerprint(row.public_key), handshakeVerified: null,
+      ...(request.data.includeNetworkOffer && deps.managedNetworkAvailable && row.transport === "tailscale"
+        ? { networkMode: "matrix_headscale" as const } : {}),
       ipPrefix: row.requester_prefix ?? "Unavailable", status: "pending", expiresAt: row.expires_at.toISOString(),
     };
     return c.json(pending);
@@ -103,14 +105,16 @@ export function registerStudioComputeProjections(app: Hono, deps: { db: Platform
   app.post("/api/auth/compute-enrollments/studio/decide", limit(4096), async c => {
     const who = await deps.owner(c);
     if (typeof who !== "string") return who;
-    const request = EnrollmentDecisionRequestSchema.safeParse(await json(c));
+    const request = StudioEnrollmentDecisionRequestSchema.safeParse(await json(c));
     if (!request.success) return c.json({ error: "invalid_request" }, 400);
     const { decision } = request.data;
     const userCode = userCodeSchema.parse(request.data.userCode);
     if (decision === "deny") {
       return await denyComputeEnrollment(deps.db, who, userCode) ? c.json({ status: "denied", nodeId: null }) : c.json({ error: "not_found" }, 404);
     }
-    const result = await approveComputeEnrollment(deps.db, who, userCode, false);
+    const managed = request.data.networkMode === "matrix_headscale";
+    if (managed && !deps.managedNetworkAvailable) return c.json({ error: "unavailable" }, 503);
+    const result = await approveComputeEnrollment(deps.db, who, userCode, managed);
     if (result !== "approved") return c.json({ error: result }, result === "not_found" ? 404 : 409);
     return c.json({ status: "approved", nodeId: await nodeForCode(deps.db, who, userCode) });
   });
