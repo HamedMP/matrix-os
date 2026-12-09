@@ -49,6 +49,8 @@ Commands:
   power [--json] [--keep-awake-ac on|off]
                     Show the power source; keep this machine awake while
                     it is plugged in and the node runs
+  herdr-core [--json]
+                    Show the terminal engine this node keeps running
   device-policy [--json]
                     Show what an administrator's device policy allows here
   self-check        Verify this binary runs here and its config is readable
@@ -82,6 +84,10 @@ pub enum Command {
     },
     /// Show the administrator's device policy on this machine, if any.
     DevicePolicy {
+        json: bool,
+    },
+    /// Show the terminal engine's state.
+    HerdrCore {
         json: bool,
     },
     /// Show the power source, or switch `keep awake on AC`.
@@ -148,7 +154,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Long("json")
                 if matches!(
                     command,
-                    Some("status" | "pair" | "capacity" | "health" | "device-policy" | "power")
+                    Some(
+                        "status" | "pair" | "capacity" | "health" | "device-policy" | "power" | "herdr-core"
+                    )
                 ) =>
             {
                 json = true
@@ -199,6 +207,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("run") => Command::Run,
         Some("health") => Command::Health { json },
         Some("device-policy") => Command::DevicePolicy { json },
+        Some("herdr-core") => Command::HerdrCore { json },
         Some("power") => Command::Power { json, keep_awake_ac },
         Some("install") => Command::Install,
         Some("start") => Command::Start,
@@ -353,6 +362,7 @@ fn execute(
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
         Command::DevicePolicy { json } => crate::policy::command(ctx.env, json, stdout),
+        Command::HerdrCore { json } => crate::herdr::command(&ctx.paths, ctx.env, json, stdout),
         Command::Power { json, keep_awake_ac } => crate::power::command(&ctx, keep_awake_ac, json, stdout),
         Command::Install => install::install(&ctx, stdout),
         Command::Start => install::start(&ctx, stdout),

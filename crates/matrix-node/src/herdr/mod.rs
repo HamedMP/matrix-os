@@ -254,6 +254,181 @@ impl CoreState {
     }
 }
 
+/// What install knows about the core it put on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreRecord {
+    pub file: PathBuf,
+    /// SHA-256 of the installed binary: the proof that the file is ours.
+    pub sha256: String,
+    pub version: String,
+}
+
+/// Brings the installed core to the pinned release. Returns the record to
+/// keep and, when the core is not there afterwards, a note for the owner.
+/// Never fatal: a node without terminals still pairs and reports capacity.
+pub fn install(env: EnvLookup<'_>, previous: Option<&CoreRecord>) -> (Option<CoreRecord>, Option<String>) {
+    let keep = previous.cloned();
+    let Some(pin) = pin(env) else {
+        return (
+            keep,
+            Some(
+                "herdr-core has no build for this kind of machine (32-bit ARM, for example), so terminals are \
+                 not available here. Pairing and capacity reporting work."
+                    .to_string(),
+            ),
+        );
+    };
+    let file = match previous {
+        Some(previous) => previous.file.clone(),
+        None => match default_binary(env) {
+            Ok(file) => file,
+            Err(err) => return (keep, Some(err.to_string())),
+        },
+    };
+    let found = match std::fs::symlink_metadata(&file) {
+        Ok(_) => fsutil::sha256_file(&file).ok().or(Some(String::new())),
+        Err(_) => None,
+    };
+    match (&found, previous) {
+        // Ours, and already the pinned release.
+        (Some(found), Some(previous)) if *found == previous.sha256 && previous.version == pin.version => {
+            return (keep, None)
+        }
+        // Ours, of another release: replace it below.
+        (Some(found), Some(previous)) if *found == previous.sha256 => {}
+        (None, _) => {}
+        // Something this installation did not put there.
+        (Some(_), _) => {
+            return (
+                keep,
+                Some(format!(
+                    "{} already exists and was not installed by matrix-node, so it was left alone and \
+                     herdr-core was not installed.",
+                    file.display()
+                )),
+            )
+        }
+    }
+    match fetch(&pin, &file) {
+        Ok(sha256) => (Some(CoreRecord { file, sha256, version: pin.version }), None),
+        Err(err) => (
+            keep,
+            Some(format!(
+                "{err} Terminals are unavailable until `matrix-node install` can fetch herdr-core."
+            )),
+        ),
+    }
+}
+
+/// Removes the core install put here, if it is still that file. Returns a
+/// note when something else is at its path.
+pub fn uninstall(record: &CoreRecord) -> Result<Option<String>> {
+    let note = match std::fs::symlink_metadata(&record.file) {
+        Err(_) => None,
+        Ok(_) if fsutil::sha256_file(&record.file).is_ok_and(|found| found == record.sha256) => {
+            fsutil::remove_file_if_exists(&record.file)?;
+            None
+        }
+        Ok(_) => Some(format!(
+            "{} was not installed by matrix-node, so it was left in place.",
+            record.file.display()
+        )),
+    };
+    // Only removed when nothing else is in them.
+    if let Some(dir) = record.file.parent() {
+        let _ = std::fs::remove_dir(dir);
+        if let Some(parent) = dir.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    Ok(note)
+}
+
+/// The chore a running node does about once a minute: after a matrix-node
+/// update that pins a newer core, fetch it; then make sure the pinned core
+/// is up, handing an older one over. Returns the state when it changed.
+pub struct Upkeep<'a> {
+    paths: NodePaths,
+    env: EnvLookup<'a>,
+    keeper: Option<(CoreRecord, Keeper)>,
+    last: Option<CoreState>,
+}
+
+impl<'a> Upkeep<'a> {
+    pub fn new(paths: &NodePaths, env: EnvLookup<'a>) -> Upkeep<'a> {
+        Upkeep { paths: paths.clone(), env, keeper: None, last: None }
+    }
+
+    pub fn tick(&mut self, now_ms: u64) -> Option<CoreState> {
+        let state = self.run(now_ms).unwrap_or(CoreState::Failing);
+        if self.last.as_ref() == Some(&state) {
+            return None;
+        }
+        self.last = Some(state.clone());
+        Some(state)
+    }
+
+    fn run(&mut self, now_ms: u64) -> Result<CoreState> {
+        use crate::install::InstallRecord;
+        let Some(record) = InstallRecord::load(&self.paths)? else {
+            return Ok(CoreState::NotInstalled);
+        };
+        let mut core = record.herdr_core.clone();
+        let outdated =
+            pin(self.env).is_some_and(|pin| core.as_ref().is_some_and(|core| core.version != pin.version));
+        if outdated {
+            // The install record changes, so this takes the same lock the
+            // setup commands take. If one of them is running, next time.
+            if let Some(_lock) = fsutil::try_flock(&self.paths.lifecycle_lock_file())? {
+                if let Some(mut fresh) = InstallRecord::load(&self.paths)? {
+                    let (updated, _) = install(self.env, fresh.herdr_core.as_ref());
+                    if updated != fresh.herdr_core {
+                        fresh.herdr_core = updated.clone();
+                        fresh.save(&self.paths)?;
+                    }
+                    core = updated;
+                }
+            }
+        }
+        let Some(core) = core else {
+            return Ok(CoreState::NotInstalled);
+        };
+        if self.keeper.as_ref().is_none_or(|(known, _)| *known != core) {
+            let core_paths = CorePaths::resolve(&self.paths, self.env, Some(&core.file))?;
+            let keeper = Keeper::new(core_paths, &core.version, Box::new(SystemStarter));
+            self.keeper = Some((core, keeper));
+        }
+        match &mut self.keeper {
+            Some((_, keeper)) => keeper.ensure(now_ms),
+            None => Ok(CoreState::NotInstalled),
+        }
+    }
+}
+
+/// `matrix-node herdr-core [--json]`: what is installed and running.
+pub fn command(
+    paths: &NodePaths,
+    env: EnvLookup<'_>,
+    json: bool,
+    out: &mut dyn std::io::Write,
+) -> Result<()> {
+    let record = crate::install::InstallRecord::load(paths)?.and_then(|record| record.herdr_core);
+    let state = match &record {
+        None => CoreState::NotInstalled,
+        Some(record) => inspect(&CorePaths::resolve(paths, env, Some(&record.file))?, &record.version)?,
+    };
+    let text = if json {
+        let mut text = serde_json::to_string_pretty(&state)
+            .map_err(|err| Error::local(format!("Could not encode the herdr-core state: {err}")))?;
+        text.push('\n');
+        text
+    } else {
+        format!("{}\n", state.to_text())
+    };
+    out.write_all(text.as_bytes()).map_err(|err| Error::local(format!("Could not write output: {err}")))
+}
+
 /// Looks, and changes nothing.
 pub fn inspect(core: &CorePaths, pinned: &str) -> Result<CoreState> {
     if !fsutil::regular_file_exists(&core.binary)? {

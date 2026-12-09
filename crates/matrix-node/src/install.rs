@@ -50,6 +50,9 @@ pub struct InstallRecord {
     /// command about the installed node uses it too.
     #[serde(default)]
     pub state_dir: Option<PathBuf>,
+    /// The herdr-core binary this installation fetched, if it did.
+    #[serde(default)]
+    pub herdr_core: Option<crate::herdr::CoreRecord>,
 }
 
 /// `paths` with the state directory of the installed service, if there is
@@ -251,8 +254,16 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
         pending_sha256: None,
         pending_version: None,
         state_dir: Some(ctx.paths.state_dir.clone()),
+        herdr_core: record.as_ref().and_then(|record| record.herdr_core.clone()),
     };
     installed.save(&ctx.paths)?;
+    // Before the service starts, so the node finds its terminal engine. A
+    // machine herdr-core cannot be fetched for still becomes a node.
+    let (herdr_core, herdr_note) = crate::herdr::install(ctx.env, installed.herdr_core.as_ref());
+    if herdr_core != installed.herdr_core {
+        installed.herdr_core = herdr_core;
+        installed.save(&ctx.paths)?;
+    }
     let mut service =
         ServiceEnv { paths: &ctx.paths, env: ctx.env, uid: privilege::current_uid(), runner: &mut runner };
     let outcome = service::install(&mut service, manager);
@@ -279,7 +290,7 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
         manager.describe(),
         ctx.paths.binary().display()
     );
-    for note in notes {
+    for note in notes.into_iter().chain(herdr_note) {
         text.push_str(&format!("Note: {note}\n"));
     }
     if !on_path(ctx.env, &ctx.paths.bin_dir) {
@@ -413,6 +424,23 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     for name in SCRATCH_BINARY_FILES {
         fsutil::remove_file_if_exists(&ctx.paths.bin_dir.join(name))?;
     }
+    if let Some(core) = &record.herdr_core {
+        // Terminals are the owner's running work: a core that is up is not
+        // stopped here. Removing its file does not disturb it.
+        let core_paths = crate::herdr::CorePaths::resolve(&ctx.paths, ctx.env, Some(&core.file))?;
+        if matches!(
+            crate::herdr::inspect(&core_paths, &core.version),
+            Ok(crate::herdr::CoreState::Running { .. } | crate::herdr::CoreState::OtherVersion { .. })
+        ) {
+            text.push_str(
+                "herdr-core is still running your terminals. They keep running until they end; nothing \
+                 restarts it after that.\n",
+            );
+        }
+        if let Some(note) = crate::herdr::uninstall(core)? {
+            text.push_str(&format!("{note}\n"));
+        }
+    }
     // A name alone does not make a file ours. `state.json` is removed only
     // if it is a state file this program wrote; the supervisor's files only
     // if its lock shows the supervisor ran in this directory.
@@ -475,6 +503,7 @@ mod tests {
             pending_sha256: None,
             pending_version: None,
             state_dir: None,
+            herdr_core: None,
         }
     }
 

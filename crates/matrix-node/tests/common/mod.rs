@@ -119,6 +119,9 @@ pub fn node(home: &Path, platform_url: &str) -> Command {
         .env_clear()
         .env("HOME", home)
         .env("MATRIX_NODE_ALLOW_ROOT", "1")
+        // No test may reach the real herdr-core release host. A test that
+        // wants a core sets its own pin (debug builds only).
+        .env("MATRIX_NODE_HERDR_CORE_PIN", "none")
         .env("MATRIX_PLATFORM_URL", platform_url);
     command
 }

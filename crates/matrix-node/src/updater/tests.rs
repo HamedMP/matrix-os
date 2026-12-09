@@ -357,6 +357,7 @@ fn interrupted_update(root: &Path) -> NodePaths {
         pending_sha256: Some(sha("new")),
         pending_version: Some("0.2.0".to_string()),
         state_dir: None,
+        herdr_core: None,
     }
     .save(&paths)
     .unwrap();
