@@ -32,7 +32,25 @@ export type CanonicalNativeHarnessCatalogReader = ((refresh: boolean, scope?: Na
 export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarnessModelCatalogReader,
   options: { hermesRuntimeSource?: AgentRuntimeSource; openclawRuntimeSource?: AgentRuntimeSource; now?: () => Date } = {},
 ): CanonicalNativeHarnessCatalogReader {
-  let pending: { coding: Promise<Catalog>; hermes: Promise<Catalog>; openclaw: Promise<Catalog> } | null = null;
+  let pending: { hermes: Promise<Catalog>; openclaw: Promise<Catalog> } | null = null;
+  // Two modes at most. A cold reader shares its observation in either mode, even after
+  // a foreground timeout. Once models exist, a cached read can pass a waiting forced read.
+  const codingReads = new Map<boolean, Promise<Catalog>>();
+  let hasListedModels = false;
+  function readCoding(refresh: boolean): Promise<Catalog> {
+    const active = codingReads.get(refresh) ?? (!hasListedModels ? codingReads.get(!refresh) : undefined);
+    if (active) return active;
+    const result = Promise.resolve().then(() => reader.getCatalog({ refresh })).then(canonicalCatalog)
+      .then(catalog => {
+        hasListedModels = catalog.profiles.length > 0;
+        return catalog;
+      }).catch((error: unknown): Catalog => {
+        console.warn("[ai-providers] Native catalog unavailable", { errorClass: error instanceof Error ? error.name : "Unknown" });
+        return { profiles: [], failures: ["pi", "opencode"] };
+      }).finally(() => codingReads.delete(refresh));
+    codingReads.set(refresh, result);
+    return result;
+  }
   const now = options.now ?? (() => new Date());
   const renewStale = async (catalog: Catalog, scope: NativeObservationReadScope): Promise<Catalog> => {
     scope.signal?.throwIfAborted();
@@ -81,11 +99,8 @@ export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarness
   };
   const read = async (refresh: boolean, scope: NativeObservationReadScope = { deadline: +now() + 13000 }) => {
     scope.signal?.throwIfAborted();
+    const codingRead = readCoding(refresh);
     if (!pending) {
-      const coding = Promise.resolve().then(() => reader.getCatalog({ refresh })).then(canonicalCatalog).catch((error: unknown): Catalog => {
-        console.warn("[ai-providers] Native catalog unavailable", { errorClass: error instanceof Error ? error.name : "Unknown" });
-        return { profiles: [], failures: ["pi", "opencode"] };
-      });
       const hermes = options.hermesRuntimeSource
         ? Promise.resolve().then(() => {
           // A cached observation can expire during the other bounded catalog
@@ -105,9 +120,9 @@ export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarness
       }).then(snapshot => projectOpenClawNativeCatalog(snapshot, (options.now ?? (() => new Date()))()))
         .catch((error: unknown): Catalog => { console.warn("[ai-providers] OpenClaw native catalog unavailable", { errorClass: error instanceof Error ? error.name : "Unknown" }); return { profiles: [], failures: ["openclaw"] }; })
         : Promise.resolve<Catalog>({ profiles: [], failures: [] });
-      const attempt = { coding, hermes, openclaw };
+      const attempt = { hermes, openclaw };
       pending = attempt;
-      void Promise.allSettled([coding, hermes, openclaw]).then(() => { if (pending === attempt) pending = null; });
+      void Promise.allSettled([hermes, openclaw]).then(() => { if (pending === attempt) pending = null; });
     }
     const bounded = async (attempt: Promise<Catalog>, failures: Catalog["failures"]): Promise<Catalog> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -122,7 +137,7 @@ export function createCanonicalNativeHarnessCatalogReader(reader: GenericHarness
         })]);
       } finally { if (timer) clearTimeout(timer); if (onAbort) scope.signal?.removeEventListener("abort", onAbort); }
     };
-    const [coding, hermes, openclaw] = await Promise.all([bounded(pending.coding, ["pi", "opencode"]), bounded(pending.hermes, ["hermes"]), bounded(pending.openclaw, ["openclaw"])]);
+    const [coding, hermes, openclaw] = await Promise.all([bounded(codingRead, ["pi", "opencode"]), bounded(pending.hermes, ["hermes"]), bounded(pending.openclaw, ["openclaw"])]);
     const hasRoom = coding.profiles.length + hermes.profiles.length <= 48;
     const profiles = [...coding.profiles, ...(hasRoom ? hermes.profiles : [])];
     const openclawHasRoom = profiles.length + openclaw.profiles.length <= 48;
