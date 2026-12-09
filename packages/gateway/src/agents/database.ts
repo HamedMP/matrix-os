@@ -324,6 +324,10 @@ interface AgentsSchemaMigrationsTable {
 }
 
 export interface AgentsDatabase {
+  agent_account_limit_pauses: {
+    owner_id: string; limit_event_id: string; decision_id: string | null;
+    signal: ColumnType<unknown, string, never>; origin: ColumnType<unknown, string, never>;
+  };
   agent_account_resumes: {
     owner_id: string;
     event_id: string;
@@ -773,6 +777,12 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
     await sql`CREATE TABLE agent_account_resumes (
       owner_id text NOT NULL, event_id uuid NOT NULL, offer jsonb NOT NULL, origin jsonb NOT NULL,
       attempted_at timestamptz NOT NULL, receipt jsonb, PRIMARY KEY (owner_id, event_id)
+    )`.execute(trx);
+  } },
+  { version: 22, name: "account_limit_pause_origins", up: async (trx) => {
+    await sql`CREATE TABLE agent_account_limit_pauses (
+      owner_id text NOT NULL, limit_event_id uuid NOT NULL, decision_id uuid,
+      signal jsonb NOT NULL, origin jsonb NOT NULL, PRIMARY KEY (owner_id, limit_event_id), UNIQUE (owner_id, decision_id)
     )`.execute(trx);
   } },
 ];

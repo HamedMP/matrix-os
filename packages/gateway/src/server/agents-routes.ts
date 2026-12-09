@@ -7,6 +7,8 @@ import type { TerminalEventHub } from "../terminal-agent/events.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { AgentsDatabase } from "../agents/database.js";
 import { createAccountResume, type AccountResumeOffers, type PausedAccountRuntime } from "../agents/account-resume.js";
+import { createAccountLimitPauses, type AccountLimitPauses } from "../agents/account-limit-pauses.js";
+import type { AccountSwitchPort } from "../ai-accounts/switch-events.js";
 import { readAgentsFlags } from "../agents/flags.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../agents/services.js";
 import { createAgentsRouteContext } from "../agents/routes/context.js";
@@ -33,7 +35,8 @@ import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext,
 /** D20: WS-15 5.6b Wait (LC-19) resumes a paused agent session through this. */
 export const AGENT_SESSION_CONTROL_PORT = defineStudioV2Port<AgentSessionControl>("agents.sessionControl");
 export const TERMINAL_ACCOUNT_RESUME_PORT = defineStudioV2Port<PausedAccountRuntime>("terminal.pausedAccountRuns");
-const RESUME_OFFERS_PORT = defineStudioV2Port<Partial<AccountResumeOffers>>("lifecycle.accountSwitch");
+const RESUME_OFFERS_PORT = defineStudioV2Port<Partial<AccountResumeOffers & Pick<AccountSwitchPort, "onLimitSignal">>>("lifecycle.accountSwitch");
+export const AGENT_ACCOUNT_LIMIT_PAUSES_PORT = defineStudioV2Port<AccountLimitPauses>("agents.accountLimitPauses");
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort, gateAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
@@ -313,6 +316,16 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   const unbindNotifications = bindAgentNotificationGate(mount.enabledRecently);
   // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
   const activeServices = async () => await mount.enabled() ? mount.services() : null;
+  const limitPauses = async () => {
+    const services = await activeServices();
+    const db = ctx.kysely as Kysely<AgentsDatabase> | null;
+    const lifecycle = ctx.ports.get(RESUME_OFFERS_PORT);
+    return services && db ? createAccountLimitPauses(db, services.ownerId, lifecycle?.onLimitSignal?.bind(lifecycle)) : null;
+  };
+  ctx.ports.provide(AGENT_ACCOUNT_LIMIT_PAUSES_PORT, {
+    recordAtBoundary: async (signal, origin) => (await limitPauses())?.recordAtBoundary(signal, origin) ?? null,
+    getByDecisionId: async (ownerId, id) => (await limitPauses())?.getByDecisionId(ownerId, id) ?? null,
+  });
   ctx.ports.provide(AGENT_SESSION_CONTROL_PORT, createSessionControl({
     services: activeServices,
     accountResume: () => {
@@ -324,7 +337,10 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
       return async input => {
         try {
           const services = await activeServices();
-          return services ? await createAccountResume({ db, ownerId: services.ownerId, runtime, getResumeOffer })(input) : false;
+          if (!services) return false;
+          const pauses = createAccountLimitPauses(db, services.ownerId);
+          return await createAccountResume({ db, ownerId: services.ownerId, runtime, getResumeOffer,
+            readBoundOrigin: async (ownerId, id) => (await pauses.getByDecisionId(ownerId, id))?.origin ?? null })(input);
         } catch (error: unknown) {
           console.warn("[agents] account resume startup unavailable:", error instanceof Error ? error.name : "unknown_error");
           return false;

@@ -13,6 +13,8 @@ const OriginSchema = z.strictObject({
   incarnation: Ref, physicalPaneId: Ref, runId: Ref, contextRef: Ref, worktreeRef: Ref,
 });
 export type PausedAccountOrigin = z.infer<typeof OriginSchema>;
+export const AccountPauseEvidenceSchema = OriginSchema.omit({ eventId: true });
+export type AccountPauseEvidence = z.infer<typeof AccountPauseEvidenceSchema>;
 const ReceiptSchema = z.strictObject({ origin: OriginSchema, offer: OfferSchema, runId: Ref, workspaceId: Ref, tabId: Ref, incarnation: Ref });
 export type AccountRunReceipt = z.infer<typeof ReceiptSchema>;
 
@@ -30,9 +32,22 @@ export interface AccountResumeOffers {
 
 const RETRY_AFTER_MS = 60_000;
 
-export function createAccountResume({ db, ownerId, runtime, getResumeOffer }: {
+/** Match the observed physical incarnation to the owner's current registered terminal. */
+export async function isLiveAccountOrigin(db: Kysely<AgentsDatabase>, ownerId: string, origin: AccountPauseEvidence,
+  request: Pick<AccountResumeRequest, "sessionRef" | "harness">): Promise<boolean> {
+  if (origin.ownerId !== ownerId || origin.sessionRef !== request.sessionRef
+    || (request.sessionRef.startsWith("terminal:") && request.sessionRef !== `terminal:${origin.workspaceId}:${origin.tabId}`)) return false;
+  const node = await db.selectFrom("agent_nodes").select("id").where("owner_id", "=", ownerId).where("id", "=", origin.nodeId)
+    .where("computer_id", "=", origin.computerId).where("workspace_id", "=", origin.workspaceId).where("tab_id", "=", origin.tabId)
+    .where("incarnation", "=", origin.incarnation).where("harness", "=", request.harness === "antigravity" ? "agy" : request.harness)
+    .where("state", "=", "live").where("deleted_at", "is", null).where("archived_at", "is", null).executeTakeFirst();
+  return !!node;
+}
+
+export function createAccountResume({ db, ownerId, runtime, getResumeOffer, readBoundOrigin }: {
   db: Kysely<AgentsDatabase>; ownerId: string; runtime: PausedAccountRuntime;
   getResumeOffer: AccountResumeOffers["getResumeOffer"];
+  readBoundOrigin(ownerId: string, decisionId: string): Promise<PausedAccountOrigin | null>;
 }): (offer: AccountResumeRequest) => Promise<boolean> {
   return async input => {
     try {
@@ -63,14 +78,9 @@ export function createAccountResume({ db, ownerId, runtime, getResumeOffer }: {
       const paused = OriginSchema.safeParse(await runtime.resolvePaused(ownerId, offer));
       if (!paused.success) return false;
       const origin = paused.data;
-      if (origin.ownerId !== ownerId || origin.eventId !== offer.eventId || origin.sessionRef !== offer.sessionRef
-        || (row && !isDeepStrictEqual(row.origin, origin))
-        || (offer.sessionRef.startsWith("terminal:") && offer.sessionRef !== `terminal:${origin.workspaceId}:${origin.tabId}`)) return false;
-      const node = await db.selectFrom("agent_nodes").select("id").where("owner_id", "=", ownerId).where("id", "=", origin.nodeId)
-        .where("computer_id", "=", origin.computerId).where("workspace_id", "=", origin.workspaceId).where("tab_id", "=", origin.tabId)
-        .where("incarnation", "=", origin.incarnation).where("harness", "=", offer.harness === "antigravity" ? "agy" : offer.harness)
-        .where("state", "=", "live").where("deleted_at", "is", null).where("archived_at", "is", null).executeTakeFirst();
-      if (!node) return false;
+      if (origin.eventId !== offer.eventId || (row && !isDeepStrictEqual(row.origin, origin))
+        || !isDeepStrictEqual(await readBoundOrigin(ownerId, offer.eventId), origin)
+        || !await isLiveAccountOrigin(db, ownerId, origin, offer)) return false;
 
       // Only a claimant dispatches. Recovery first looks for the physical launch receipt. A lost
       // claimant can retry the identical launch after the lease because the terminal also deduplicates.

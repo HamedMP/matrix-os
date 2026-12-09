@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAccountResume, type PausedAccountOrigin, type AccountRunReceipt } from "../../../packages/gateway/src/agents/account-resume.js";
+import { createAccountLimitPauses } from "../../../packages/gateway/src/agents/account-limit-pauses.js";
 import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes } from "../../../packages/gateway/src/ai-accounts/switch-events.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
@@ -55,26 +56,40 @@ describe("agents.sessionControl.continueSession", () => {
     const env = { MATRIX_FLAGS: "all" };
     const switcher = createAccountSwitcher({ homePath: "/tmp/unused", pool: async () => pool, events: async () => events, env });
     const [source, target] = (await pool.get("claude")).members;
-    const event = await switcher.onLimitSignal({ sessionRef: "session/older", harness: "claude", memberId: source!.id,
-      limitEventId: "5ece345d-503b-4ee3-b42e-fd8f8ffe666c", window: "5h", resetsAt: null, model: "fixture-model", observedAt: new Date().toISOString() });
-    const origin: PausedAccountOrigin = { ownerId: OWNER, eventId: event.id, sessionRef: event.sessionRef, nodeId: node.id, computerId: node.computerId!,
+    const signal = { sessionRef: "session/older", harness: "claude" as const, memberId: source!.id,
+      limitEventId: "5ece345d-503b-4ee3-b42e-fd8f8ffe666c", window: "5h" as const, resetsAt: null, model: "fixture-model", observedAt: new Date().toISOString() };
+    const observed = { ownerId: OWNER, sessionRef: signal.sessionRef, nodeId: node.id, computerId: node.computerId!,
       workspaceId: node.workspaceId, tabId: node.tabId, incarnation: `ti_${"1".repeat(32)}`, physicalPaneId: "older-pane",
       runId: "older-run", contextRef: "older-conversation", worktreeRef: "shared-worktree" };
+    const openPauses = () => createAccountLimitPauses(fixture.db, OWNER, switcher.onLimitSignal);
+    expect(await openPauses().recordAtBoundary(signal, { ...observed, ownerId: "other" })).toBeNull();
+    expect(await events.recent()).toHaveLength(0);
+    const decisionId = await openPauses().recordAtBoundary(signal, observed);
+    expect(decisionId).toBeTruthy();
+    expect(decisionId).not.toBe(signal.limitEventId);
+    expect(await openPauses().recordAtBoundary(signal, observed)).toBe(decisionId);
+    expect(await openPauses().recordAtBoundary(signal, { ...observed, contextRef: "sibling-conversation" })).toBeNull();
+    expect(await openPauses().getByDecisionId(OWNER, signal.limitEventId)).toBeNull();
+    expect(await openPauses().getByDecisionId("other", decisionId!)).toBeNull();
+    const recorded = await openPauses().getByDecisionId(OWNER, decisionId!);
+    expect(recorded).toMatchObject({ signal, origin: { ...observed, eventId: decisionId } });
+    const origin = recorded!.origin;
     const startFresh = vi.fn(async (paused: PausedAccountOrigin, offer: NonNullable<Awaited<ReturnType<typeof switcher.getResumeOffer>>>) =>
       ({ origin: paused, offer, runId: "fresh-run", workspaceId: node.workspaceId, tabId: "new-tab", incarnation: "new-incarnation" }));
     const runtime = { resolvePaused: async () => origin, findStarted: async () => null, startFresh };
-    const resume = createAccountResume({ db: fixture.db, ownerId: OWNER, runtime, getResumeOffer: switcher.getResumeOffer });
+    const resume = createAccountResume({ db: fixture.db, ownerId: OWNER, runtime, getResumeOffer: switcher.getResumeOffer,
+      readBoundOrigin: async (ownerId, id) => (await openPauses().getByDecisionId(ownerId, id))?.origin ?? null });
     const control = createSessionControl({ services: async () => services, accountResume: () => resume });
     const app = createSwitchRoutes({ events: async () => events, runtimeOwnerId: OWNER, getOwnerId: () => OWNER, env,
       getResumeOffer: switcher.getResumeOffer, resumeExecutor: () => control.resumeOnAccount });
-    const post = () => app.request(`/api/ai/accounts/switches/${event.id}/resume`, {
+    const post = () => app.request(`/api/ai/accounts/switches/${decisionId}/resume`, {
       method: "POST", headers: { "content-type": "application/json" }, body: "{}",
     });
     expect((await post()).status).toBe(200);
     expect((await post()).status).toBe(200);
     expect(sibling.workspaceId).toBe(node.workspaceId);
     expect(startFresh).toHaveBeenCalledOnce();
-    expect(startFresh).toHaveBeenCalledWith(origin, { eventId: event.id, sessionRef: "session/older", harness: "claude", memberId: target!.id, model: "fixture-model" });
+    expect(startFresh).toHaveBeenCalledWith(origin, { eventId: decisionId, sessionRef: "session/older", harness: "claude", memberId: target!.id, model: "fixture-model" });
     expect(sent).toEqual([]);
   });
 
@@ -99,10 +114,13 @@ describe("agents.sessionControl.continueSession", () => {
     });
     const resolvePaused = vi.fn(async () => origin);
     const runtime = { resolvePaused, startFresh, findStarted: async () => receipt };
-    const open = () => createAccountResume({ db: fixture.db, ownerId: OWNER, runtime, getResumeOffer: async () => offer });
+    const open = () => createAccountResume({ db: fixture.db, ownerId: OWNER, runtime, getResumeOffer: async () => offer,
+      readBoundOrigin: async () => origin });
     expect(createSessionControl({ services: async () => services }).resumeOnAccount).toBeUndefined();
     expect(await open()({ ...offer, model: "different" })).toBe(false);
     resolvePaused.mockResolvedValueOnce({ ...origin, ownerId: "foreign-owner" });
+    expect(await open()(offer)).toBe(false);
+    resolvePaused.mockResolvedValueOnce({ ...origin, contextRef: "sibling-conversation" });
     expect(await open()(offer)).toBe(false);
     resolvePaused.mockResolvedValueOnce({ ...origin, incarnation: "reused-pane" });
     expect(await open()(offer)).toBe(false);
