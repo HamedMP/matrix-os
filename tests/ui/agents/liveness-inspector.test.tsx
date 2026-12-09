@@ -57,7 +57,8 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   const filters = within(screen.getByRole("group", { name: "Activity filters" }));
   fireEvent.click(filters.getByRole("button", { name: "Deadlock" }));
   expect(filters.getByRole("button", { name: "Deadlock · 2" })).toBeVisible();
-  const prevented = within(screen.getByRole("button", { name: /Wait blocked · 409 wait_cycle/ }));
+  // The row is a container (its info tip cannot sit inside the select button); "Prevented" labels the row.
+  const prevented = within(screen.getByRole("button", { name: /Wait blocked · 409 wait_cycle/ }).closest<HTMLElement>("[data-prevented-row]")!);
   expect(prevented.getByText("Prevented")).toBeVisible();
   expect(prevented.getByText(/Another agent → Another agent/)).toBeVisible();
   const selectedRow = inboxRows(store.getSnapshot()).find(entry => /c → d|d → c/.test(entry.item.preview ?? ""))!;

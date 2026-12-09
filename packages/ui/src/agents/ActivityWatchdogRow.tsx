@@ -12,7 +12,7 @@ export function isPreventedWait({ item }: InboxRowModel): boolean {
 }
 
 export function PreventedWaitRow({ row, selected, onSelect }: { row: InboxRowModel; selected: boolean; onSelect(): void }) {
-  return <div className="relative flex flex-col gap-2 rounded-[10px] border p-4 text-xs" style={border}>
+  return <div data-prevented-row className="relative flex flex-col gap-2 rounded-[10px] border p-4 text-xs" style={border}>
     <div className="flex items-center gap-2">
       <CircleAlert aria-hidden size={14} style={{ color: DOT.stalled }} />
       <button type="button" onClick={onSelect} aria-current={selected ? "true" : undefined}
