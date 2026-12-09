@@ -34,7 +34,7 @@ export function createMissionFixtureClient(options: MissionFixtureOptions = {}):
   const fleet = () => {
     const snapshot = fixtureFleet(now, story);
     if (!empty) return snapshot;
-    return { computers: story === "first-goal" ? snapshot.computers.slice(0, 1) : [], accounts: [], creditMinor: null,
+    return { accountsSource: snapshot.accountsSource, computers: story === "first-goal" ? snapshot.computers.slice(0, 1) : [], accounts: [], creditMinor: null,
       creditLimitMinor: null, agents: [], limits: [], warning: false, observedAt: now().toISOString() };
   };
   let rules: PermissionRule[] = empty ? [] : fixtureRules(now);

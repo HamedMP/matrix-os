@@ -143,7 +143,10 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
     fleet: {
       async get(o) {
         const bound = localComputer();
-        const fleet = await a.fleet.get({}, o);
+        const snapshot = await a.fleet.get({}, o);
+        const fleet: FleetSnapshot = { ...snapshot,
+          accountsSource: snapshot.accountsSource ?? (snapshot.accounts.length > 0 ? "ok" : "unavailable"),
+        };
         const [row] = fleet.computers;
         // The current gateway sampler emits one row keyed by MATRIX_HANDLE. Preserve fleet
         // providers' named rows and the standalone sampler when no matching inventory row exists.

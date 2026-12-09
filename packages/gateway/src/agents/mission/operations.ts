@@ -38,7 +38,7 @@ export function localFleetSource(computerId: string | null, sample: () => { load
       return [{ computerId: computerId ?? "local", name: runtimeSlot === "primary" ? "Main computer" : "This computer", state, cpuPct, ramPct, lastSeenAt: new Date().toISOString(), queuedCount: 0, saturatedSince: null }];
     },
     async accounts() {
-      return [];
+      return null;
     },
   };
 }

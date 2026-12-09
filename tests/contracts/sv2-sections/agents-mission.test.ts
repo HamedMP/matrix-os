@@ -94,6 +94,9 @@ describe("agents-mission contracts", () => {
     const computer = { computerId: "c", name: "Main", state: "offline", cpuPct: null, ramPct: null, lastSeenAt: null, queuedCount: 0, saturatedSince: null };
     const fleet = { computers: [computer], accounts: [], creditMinor: null, creditLimitMinor: null, agents: [], limits: [], warning: false, observedAt: at };
     expect(FleetSnapshotSchema.safeParse(fleet).success).toBe(true);
+    for (const accountsSource of ["ok", "unavailable"])
+      expect(FleetSnapshotSchema.parse({ ...fleet, accountsSource }).accountsSource).toBe(accountsSource);
+    expect(FleetSnapshotSchema.safeParse({ ...fleet, accountsSource: "unknown" }).success).toBe(false);
     // Fault: an unknown load reported as 0 instead of null.
     expect(FleetSnapshotSchema.safeParse({ ...fleet, computers: [{ ...computer, cpuPct: undefined }] }).success).toBe(false);
     expect(CapacityOverviewSchema.safeParse({ reclaim: [], jobComputers: [{ id: "j1", goalId: "g1", label: "job · ws9-race", state: "archive_failed", archiveExpiresAt: null }], pausedComputerIds: [], plan: null }).success).toBe(true);
