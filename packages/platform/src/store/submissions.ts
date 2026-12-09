@@ -134,9 +134,16 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
   });
 }
 
+/**
+ * A publisher's listings. `live` is the release `live_version_id` points at, with the time it went
+ * live (the version's decision time); `latest` is the newest submission, whatever its state. They
+ * differ whenever a later version is pending or was rejected.
+ */
 export async function listPublisherListings(db: PlatformDB, ownerId: string): Promise<StorePublisherListing[]> {
   const listings = await db.executor.selectFrom('store_listings as l').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
-    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.status', 'l.install_count', 'l.rating_sum', 'l.rating_count'])
+    .leftJoin('store_listing_versions as lv', join => join.onRef('lv.id', '=', 'l.live_version_id').onRef('lv.listing_id', '=', 'l.id').on('lv.state', '=', 'live'))
+    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.status', 'l.install_count', 'l.rating_sum', 'l.rating_count',
+      'lv.id as live_id', 'lv.version as live_version', 'lv.decided_at as live_decided_at', 'lv.submitted_at as live_submitted_at'])
     .where('p.owner_clerk_id', '=', ownerId).orderBy('l.updated_at', 'desc').limit(50).execute();
   const result: StorePublisherListing[] = [];
   for (const l of listings) {
@@ -146,6 +153,9 @@ export async function listPublisherListings(db: PlatformDB, ownerId: string): Pr
     result.push({
       listingId: l.id, slug: l.slug, name: l.name, visibility: l.visibility, status: l.status, installCount: l.install_count,
       rating: { average: l.rating_count ? Math.round((l.rating_sum / l.rating_count) * 10) / 10 : 0, count: l.rating_count },
+      live: l.status === 'live' && l.live_id !== null && l.live_version !== null && l.live_submitted_at !== null
+        ? { versionId: l.live_id, version: l.live_version, publishedAt: l.live_decided_at ?? l.live_submitted_at }
+        : null,
       latest: v ? {
         versionId: v.id, version: v.version, state: v.state, reviewRequired: v.review_required, submittedAt: v.submitted_at, decidedAt: v.decided_at,
         checks: checks.map(c => ({ checkId: c.check_id as StoreCheckId, status: c.status, detail: c.detail_code })),
