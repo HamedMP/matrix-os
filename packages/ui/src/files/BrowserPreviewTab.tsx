@@ -1,0 +1,94 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { ArrowLeft, ChevronDown, ExternalLink, Lock, Monitor, RotateCw, Smartphone, SquareTerminal } from "lucide-react";
+import { DesktopDropdownMenu } from "../desktop/DesktopContextMenu";
+
+/** A dev server on the active computer (ports from WS-3's 17.3 status segment). */
+export interface PreviewPort {
+  port: number;
+  label: string;
+  url: string;
+}
+
+/** What a host supplies to the Browser preview tab (B-14). The context is WS-3's right-panel context. */
+export interface Ws9BrowserPreviewSource<Context = unknown> {
+  ports(context: Context): readonly PreviewPort[];
+  /** The preview page: routed through the port's computer on Electron, streamed on Web (PE-1). */
+  renderPage(context: Context, url: string): ReactNode;
+  /** ⌘↵: promote the preview to a full Browser tab. */
+  onPromote(context: Context, url: string): void;
+  /** The page's console counts, when the host can read them. */
+  console?(context: Context, url: string): { errors: number; warnings: number } | null;
+  /**
+   * 17.5, Electron only: WS-15's local simulator. Only `active` crosses into local IPC; Web passes
+   * nothing, so the target never appears there (spec 2787 B-14 platform limitation).
+   */
+  renderLocalSimulator?: (props: { active: boolean }) => ReactNode;
+}
+
+const ICON = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
+const MUTED = { color: "var(--text-secondary, var(--muted-foreground))" };
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+/** Studio right panel · Browser preview (Figma 3b.15 `3062:17329`). */
+export function BrowserPreviewTab<Context>({ context, source }: { context: Context; source: Ws9BrowserPreviewSource<Context> }) {
+  const ports = source.ports(context);
+  const [selectedPort, setSelectedPort] = useState<number | null>(null);
+  const [simulator, setSimulator] = useState(false);
+  const port = ports.find((entry) => entry.port === selectedPort) ?? ports[0] ?? null;
+  const showSimulator = simulator && Boolean(source.renderLocalSimulator);
+  const counts = port && !showSimulator ? source.console?.(context, port.url) ?? null : null;
+  const promote = () => { if (port && !showSimulator) source.onPromote(context, port.url); };
+
+  return (
+    <section aria-label="Browser preview" className="flex h-full min-h-0 flex-col text-[13px]"
+      onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); promote(); } }}>
+      <div role="toolbar" aria-label="Preview" className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+        <button type="button" aria-label="Back" className={ICON} disabled><ArrowLeft size={14} /></button>
+        <button type="button" aria-label="Reload" className={ICON} disabled={!port || showSimulator}><RotateCw size={14} /></button>
+        <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
+          <Lock size={12} aria-hidden="true" className="shrink-0 opacity-60" />
+          <span className="min-w-0 flex-1 truncate">{showSimulator ? "Local simulator" : port ? port.url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "No dev server"}</span>
+          {port && ports.length > 1 ? (
+            <DesktopDropdownMenu
+              label="Dev servers"
+              items={ports.map((entry) => ({
+                kind: "radio" as const,
+                id: `port-${entry.port}`,
+                label: `${entry.label} · localhost:${entry.port}`,
+                checked: entry.port === port.port,
+                onSelect: () => { setSelectedPort(entry.port); setSimulator(false); },
+              }))}
+            >
+              <button type="button" aria-label={`Dev server: ${port.label}`} className="inline-flex shrink-0 items-center gap-0.5 text-[11px]" style={MUTED}>
+                {port.label}<ChevronDown size={11} aria-hidden="true" />
+              </button>
+            </DesktopDropdownMenu>
+          ) : port ? <span className="shrink-0 text-[11px]" style={MUTED}>{port.label}</span> : null}
+        </div>
+        {source.renderLocalSimulator ? (
+          <button type="button" aria-label="Local simulator" aria-pressed={simulator} className={ICON} onClick={() => setSimulator((on) => !on)}
+            style={simulator ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}>
+            {simulator ? <Smartphone size={14} /> : <Monitor size={14} />}
+          </button>
+        ) : null}
+        <button type="button" aria-label="Open in a Browser tab" className={ICON} disabled={!port || showSimulator} onClick={promote}><ExternalLink size={14} /></button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {showSimulator && source.renderLocalSimulator ? source.renderLocalSimulator({ active: true })
+          : port ? source.renderPage(context, port.url)
+          : <p role="status" className="p-4 text-[12px]" style={MUTED}>No dev server is running on this computer.</p>}
+      </div>
+      <div className="flex h-7 shrink-0 items-center gap-2 border-t px-3 text-[11px]" style={{ ...MUTED, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+        <SquareTerminal size={12} aria-hidden="true" />
+        <span className="font-medium" style={{ color: "var(--text-primary, var(--foreground))" }}>Console</span>
+        {counts ? <span>{plural(counts.errors, "error")} · {plural(counts.warnings, "warning")}</span> : null}
+        <span className="ml-auto">Opens in a tab with ⌘↵</span>
+      </div>
+    </section>
+  );
+}
