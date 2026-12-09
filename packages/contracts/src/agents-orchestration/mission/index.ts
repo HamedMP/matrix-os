@@ -13,7 +13,7 @@ import { z } from "zod/v4";
 
 export const MISSION_ERROR_CODES = [
   "not_found", "forbidden", "not_ruleable", "rule_cap", "move_in_progress", "move_failed", "github_unavailable", "unavailable",
-  "insufficient_capacity", "budget_exceeded", "archive_failed", "not_reclaimable",
+  "insufficient_capacity", "budget_exceeded", "archive_failed", "not_reclaimable", "slot_limit",
 ] as const;
 export const MissionErrorCodeSchema = z.enum(MISSION_ERROR_CODES);
 export type MissionErrorCode = z.infer<typeof MissionErrorCodeSchema>;

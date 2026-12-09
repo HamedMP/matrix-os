@@ -1,100 +1,120 @@
 import { useState } from "react";
-import { ChevronRight, FileText, GitPullRequest, LayoutList, Target } from "lucide-react";
-import type { AgentsMissionClient } from "@matrix-os/client";
-import type { GoalSummary, ProgramSummary } from "@matrix-os/contracts/agents-mission";
+import { ChevronRight, FileText, GitPullRequest, LayoutList, Network } from "lucide-react";
+import type { GoalSummary, GoalsListResponse, ProgramSummary } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Status } from "../studio/primitives/Status.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
-import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from "../studio-section/SectionStates.js";
-import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { GOAL_STATE_STATUS, GOAL_STATE_TONE, programCountPills, sortGoals } from "./board-model.js";
-import { FleetDrawer } from "./FleetDrawer.js";
-import { FleetStrip } from "./FleetStrip.js";
-import { GoalDrawer } from "./GoalDrawer.js";
-import { MoveDialog } from "./MoveDialog.js";
+import { InfoTip } from "../studio-section/SectionStates.js";
+import { age, BOARD_VISIBLE_ROWS, GOAL_STATE_STATUS, GOAL_STATE_TONE, hiddenGoalsLine, programCountPills, sortGoals } from "./board-model.js";
 
-type Drawer = { kind: "goal"; goalId: string } | { kind: "fleet" } | null;
+const SPEC_TEXT = { ok: "spec ✓", changed: "spec · change", missing: "—" } as const;
 
-function GoalRow({ goal, onOpen }: { goal: GoalSummary; onOpen: () => void }) {
-  const tone = goal.state === "stalled" ? "stalled" : undefined;
+const ALERT_STATES: ReadonlySet<GoalSummary["state"]> = new Set(["stalled", "failed"]);
+const QA_TONE = { pass: "done", fail: "failed", not_reported: "neutral" } as const;
+const QA_TEXT = { pass: "QA pass", fail: "QA fail", not_reported: "QA —" } as const;
+
+function LayersCell({ goal }: { goal: GoalSummary }) {
+  const ratio = goal.layersPlanned === 0 ? 0 : (goal.layersDone / goal.layersPlanned) * 100;
+  return (
+    <div className="mc-layers">
+      <span className="sx-meter" data-level={ALERT_STATES.has(goal.state) ? goal.state : undefined}><span style={{ width: `${ratio}%` }} /></span>
+      <span className="sx-meta">{goal.layersDone} of {goal.layersPlanned} layers</span>
+    </div>
+  );
+}
+
+function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void; now: Date }) {
+  const tone = ALERT_STATES.has(goal.state) ? goal.state : undefined;
+  const stale = goal.stamp.stale;
   return (
     <tr data-tone={tone} data-testid="board-row">
       <td>
-        <button type="button" className="sx-choice sx-list-row" style={{ background: "none", border: 0, padding: 0 }} onClick={onOpen}>
-          <Status status={GOAL_STATE_STATUS[goal.state]} stale={goal.stamp.stale} />
-          <span className="sx-card-title">{goal.title}</span>
+        <button type="button" className="mc-goal-button" data-mc-sheet-toggle="" onClick={onOpen}>
+          <Status status={GOAL_STATE_STATUS[goal.state]} stale={stale} />
+          <span>{goal.title}</span>
         </button>
         <div className="sx-meta">{goal.subtitle}</div>
       </td>
-      <td className="sx-meta"><FileText aria-hidden size={12} /> {goal.specPath ? "spec" : "—"}</td>
-      <td>
-        <span className="sx-meter" data-level={goal.state === "failed" ? "failed" : goal.state === "stalled" ? "stalled" : undefined}>
-          <span style={{ width: `${goal.layersPlanned === 0 ? 0 : (goal.layersDone / goal.layersPlanned) * 100}%` }} />
-        </span>
-        <div className="sx-meta">{goal.layersDone} of {goal.layersPlanned} layers</div>
+      <td><span className="mc-inline sx-meta"><FileText aria-hidden />{SPEC_TEXT[goal.specState]}</span></td>
+      <td><LayersCell goal={goal} /></td>
+      <td className={stale ? "mc-dim" : undefined}>
+        <span className="mc-inline"><GitPullRequest aria-hidden />{goal.prLine ?? "—"}</span>
+        {stale ? <div className="sx-meta">GitHub · {age(goal.stamp.observedAt, now)} ago</div> : null}
       </td>
-      <td className="sx-meta"><GitPullRequest aria-hidden size={12} /> {goal.prLine ?? "—"}</td>
-      <td className="sx-meta">{goal.findingsLine ?? "0 open"}</td>
-      <td><Pill tone={goal.qa === "pass" ? "done" : goal.qa === "fail" ? "failed" : "neutral"}>{goal.qa === "not_reported" ? "QA —" : `QA ${goal.qa}`}</Pill></td>
-      <td className="sx-meta">{goal.lastActivity}</td>
-      <td>{goal.needsYouCount > 0 ? <Pill tone="needs-you">{goal.needsYouCount} needs you</Pill> : <ChevronRight aria-hidden size={14} />}</td>
+      <td className={goal.state === "failed" && goal.findingsLine ? "mc-alert-text" : undefined}>{goal.findingsLine ?? "0 open"}</td>
+      <td><Pill tone={QA_TONE[goal.qa]}>{QA_TEXT[goal.qa]}</Pill></td>
+      <td className="mc-last">{goal.lastActivity}</td>
+      <td>{goal.needsYouCount > 0 ? <Pill tone="needs-you">{goal.needsYouCount} needs you</Pill> : null}</td>
+      <td aria-hidden><ChevronRight size={14} /></td>
     </tr>
   );
 }
 
-function ProgramHeader({ program }: { program: ProgramSummary }) {
+function ProgramHeader({ program, programs, onProgram }: { program: ProgramSummary; programs: readonly ProgramSummary[]; onProgram: (id: string) => void }) {
   return (
-    <div className="sx-list-row">
-      <Target aria-hidden size={16} />
-      <h2 className="sx-section-title">{program.name}</h2>
-      <span className="sx-meta">{program.goalCount} goals · {program.agentCount} agents on {program.computerCount} computers</span>
+    <div className="mc-program">
+      <Network aria-hidden size={16} strokeWidth={1.75} />
+      <h2 className="mc-program-name">{program.name}</h2>
+      <span className="sx-meta">space · {program.goalCount} goals · {program.agentCount} agents on {program.computerCount} computers</span>
       <span className="sx-spacer" />
       {programCountPills(program).map((pill) => <Pill key={pill.state} tone={GOAL_STATE_TONE[pill.state]}>{pill.text}</Pill>)}
-      {program.githubConnected ? null : <Button tone="studio" variant="secondary" size="sm" disabled>Connect GitHub</Button>}
+      {programs.length > 0 ? (
+        <Select value={program.id} onValueChange={onProgram}>
+          <SelectTrigger tone="studio" aria-label="Program"><SelectValue /></SelectTrigger>
+          <SelectContent>{programs.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.name}</SelectItem>)}</SelectContent>
+        </Select>
+      ) : null}
     </div>
   );
 }
 
 export interface MissionBoardProps {
-  client: AgentsMissionClient;
-  onOpenAgent: (lineageId: string) => void;
+  data: GoalsListResponse;
+  onOpenGoal: (goalId: string) => void;
+  onProgram: (programId: string) => void;
+  now?: Date;
 }
 
-/** Agents › Board (Figma 85.1, 85.12, 85.13): fleet strip, program header and goal rows, worst first. */
-export function MissionBoard({ client, onOpenAgent }: MissionBoardProps) {
-  const board = useSectionResource((signal) => client.goals.list({}, { signal }), "board");
-  const fleet = useSectionResource((signal) => client.fleet.get({ signal }), "fleet-strip");
-  const [drawer, setDrawer] = useState<Drawer>(null);
-  const [moving, setMoving] = useState<string | null>(null);
-
-  let body;
-  if (!board.data) body = board.status === "error" ? <SectionError title="Board unavailable" onRetry={board.reload} /> : <SectionLoading slow={board.slow} label="Loading board" />;
-  else if (!board.data.program || board.data.goals.length === 0) {
-    body = <EmptyState icon={LayoutList} title="No goals yet" description="Group agents into a program to track goals" actions={<Button tone="studio" size="sm" disabled>Add a goal</Button>} />;
-  } else {
-    body = (
+/** Agents › Board (Figma 85.1, 85.12 dark, 85.13): program header and goal rows, worst first, then a summary footer. */
+export function MissionBoard({ data, onOpenGoal, onProgram, now = new Date() }: MissionBoardProps) {
+  const [expanded, setExpanded] = useState(false);
+  if (!data.program || data.goals.length === 0) {
+    return (
       <>
-        <ProgramHeader program={board.data.program} />
-        <table className="sx-table" aria-label="Goals">
-          <thead><tr><th>Goal</th><th>Spec</th><th>Layers</th><th>PR stack · review · CI</th><th>Findings</th><th>Visual QA</th><th>Last activity</th><th><span className="sr-only">Open</span></th></tr></thead>
-          <tbody>{sortGoals(board.data.goals).map((goal) => <GoalRow key={goal.id} goal={goal} onOpen={() => setDrawer({ kind: "goal", goalId: goal.id })} />)}</tbody>
-        </table>
+        {/* The program picker stays, so an empty program never strands the owner (85.13). */}
+        {data.program ? <ProgramHeader program={data.program} programs={data.programs} onProgram={onProgram} /> : null}
+        <EmptyState icon={LayoutList} title={data.program ? "No goals in this program" : "No goals yet"} description="Group agents into a program to track goals"
+          actions={<span className="sx-meta sx-mono">matrix agents goal add &lt;title&gt; --space &lt;s&gt;</span>} />
       </>
     );
   }
-
-  const aside = drawer?.kind === "goal"
-    ? <GoalDrawer client={client} goalId={drawer.goalId} onOpenAgent={onOpenAgent} onMove={setMoving} />
-    : drawer?.kind === "fleet" ? <FleetDrawer client={client} /> : undefined;
-
+  const program = data.program;
+  const sorted = sortGoals(data.goals);
+  const rows = expanded ? sorted : sorted.slice(0, BOARD_VISIBLE_ROWS);
+  const hidden = expanded ? null : hiddenGoalsLine(sorted, BOARD_VISIBLE_ROWS);
+  const newest = data.goals.reduce((latest, goal) => (goal.stamp.observedAt > latest ? goal.stamp.observedAt : latest), data.goals[0]!.stamp.observedAt);
   return (
-    <SectionPage icon={LayoutList} title="Board" subtitle={board.data?.program ? `${board.data.program.goalCount} goals` : undefined}
-      info="Goals update from GitHub and from what agents report. Unknown values show —." testId="mission-board" aside={aside}>
-      {fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0) ? <FleetStrip fleet={fleet.data} onOpen={() => setDrawer({ kind: "fleet" })} /> : null}
-      {board.status === "error" && board.data ? <SectionStaleBanner text="Board unavailable · showing cached rows" onRetry={board.reload} /> : null}
-      {body}
-      <MoveDialog client={client} nodeId={moving} onClose={() => setMoving(null)} onMoved={() => { setMoving(null); board.reload(); }} />
-    </SectionPage>
+    <>
+      <ProgramHeader program={program} programs={data.programs} onProgram={onProgram} />
+      <div className="mc-table-wrap">
+        <table className="sx-table mc-board-table" aria-label="Goals">
+          <thead>
+            <tr>
+              <th>Goal</th><th>Spec</th><th>Layers</th>
+              <th>{program.githubConnected ? "PR stack · review · CI" : <span className="mc-inline">PR stack · <span className="mc-alert-text">Connect GitHub</span><InfoTip label="Run gh auth login in a terminal on this program's computer." /></span>}</th>
+              <th>Findings</th><th>Visual QA</th><th>Last activity</th><th><span className="sr-only">Needs you</span></th><th><span className="sr-only">Open</span></th>
+            </tr>
+          </thead>
+          <tbody>{rows.map((goal) => <GoalRow key={goal.id} goal={goal} now={now} onOpen={() => onOpenGoal(goal.id)} />)}</tbody>
+        </table>
+        <div className="mc-footer-row">
+          {hidden ? <Button tone="studio" variant="ghost" size="sm" onClick={() => setExpanded(true)}>{hidden}</Button> : null}
+          <span>GitHub {age(newest, now)} ago</span>
+          <InfoTip label="Goals update from GitHub and from what agents report. Unknown values show —; GitHub data older than 10 minutes is dimmed." />
+        </div>
+      </div>
+    </>
   );
 }
