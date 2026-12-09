@@ -3,9 +3,13 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BRAIN_ASK_TIMEOUT_MS } from "../../../packages/contracts/src/brain/index";
+import { BrainRequestError } from "../../../packages/ui/src/brain/brain-client";
 import { ResearchView } from "../../../packages/ui/src/office-research/ResearchView";
 import {
   createFixtureResearchClient,
+  RESEARCH_DEADLINE_MS,
+  RESEARCH_FIGMA_PRESENTATION,
   RESEARCH_FIXTURE_QUESTION,
   RESEARCH_FIXTURE_RESULT,
   type ResearchClient,
@@ -16,6 +20,7 @@ void React;
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const FIGMA_PROSE = "Across 3 sources: the MSA v4 (§7) promises 99.9% monthly uptime with service credits; a Sep email from Rosa asked for 99.95%, which we declined; ticket OPS-188 tracks two outages in Nov (total 41 min, within SLA).";
+const LIVE_PROSE = "The review is on Friday. Maya joins.";
 
 /** A live-shaped BrainAskResult (WS-7 example) with no seeded presentation. */
 function live(patch: Partial<ResearchResult> = {}): ResearchResult {
@@ -30,37 +35,48 @@ function live(patch: Partial<ResearchResult> = {}): ResearchResult {
   };
 }
 
-function scriptedClient(...replies: Array<() => Promise<unknown>>): ResearchClient & { ask: ReturnType<typeof vi.fn> } {
+const never = () => new Promise<never>(() => undefined);
+
+/** `Pick<BrainClient, "ask" | "askSources">` scripted per call; askSources never answers unless given. */
+function scripted(asks: Array<() => Promise<unknown>>, sources: () => Promise<unknown> = never) {
   let call = 0;
-  const ask = vi.fn((_request: { question: string }, _signal?: AbortSignal) => {
-    const reply = replies[Math.min(call, replies.length - 1)]!;
-    call += 1;
-    return reply();
-  });
-  return { available: () => true, ask };
+  const ask = vi.fn((_request: unknown) => asks[Math.min(call++, asks.length - 1)]!());
+  const askSources = vi.fn((_request: unknown) => sources());
+  return { ask, askSources } as unknown as ResearchClient & { ask: typeof ask; askSources: typeof askSources };
 }
 
 const searched = () => screen.getByRole("region", { name: "Searched" });
 const rows = () => within(searched()).queryAllByRole("listitem");
+const input = () => screen.getByRole("textbox", { name: "Ask a research question" });
 
 async function askFixture() {
-  render(<ResearchView client={createFixtureResearchClient({ available: true, delayMs: 0 })} />);
-  const input = screen.getByRole("textbox", { name: "Ask a research question" });
-  fireEvent.change(input, { target: { value: RESEARCH_FIXTURE_QUESTION } });
-  fireEvent.keyDown(input, { key: "Enter" });
+  render(<ResearchView client={createFixtureResearchClient({ delayMs: 0 })} presentation={RESEARCH_FIGMA_PRESENTATION} />);
+  fireEvent.change(input(), { target: { value: RESEARCH_FIXTURE_QUESTION } });
+  fireEvent.keyDown(input(), { key: "Enter" });
   await screen.findByText(FIGMA_PROSE);
 }
 
-describe("ResearchView (38.7 Research, WS-7 BrainAskResult)", () => {
-  it("starts on the first-run state with the question input", () => {
-    render(<ResearchView client={createFixtureResearchClient({ available: true })} />);
-    expect(screen.getByText("Research")).toBeInTheDocument();
-    expect(screen.getByText("Files, mail and connected knowledge")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Ask across your work" })).toBeInTheDocument();
+describe("ResearchView (38.7 Research, WS-7 BrainAsk)", () => {
+  it("keeps the whole surface out of session replay", () => {
+    render(<ResearchView client={scripted([never])} />);
+    expect(screen.getByRole("region", { name: "Research" })).toHaveClass("ph-no-capture");
   });
 
-  it("renders the Figma answer from the seeded fixture: prose, route line, 3 chips and 4 connector rows", async () => {
+  it("starts on the first-run state with the shared prompt input", () => {
+    render(<ResearchView client={scripted([never])} />);
+    expect(screen.getByText("Files, mail and connected knowledge")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ask across your work" })).toBeInTheDocument();
+    expect(input().closest(".prompt-card")).not.toBeNull();
+    expect(screen.queryByText("Sample answer")).not.toBeInTheDocument();
+  });
+
+  it("uses WS-7's 30 s ask timeout as its deadline", () => {
+    expect(RESEARCH_DEADLINE_MS).toBe(BRAIN_ASK_TIMEOUT_MS);
+  });
+
+  it("renders the Figma answer from the seeded fixture and marks it as a sample", async () => {
     await askFixture();
+    expect(screen.getByText("Sample answer")).toBeInTheDocument();
     expect(screen.getByText(RESEARCH_FIXTURE_QUESTION)).toBeInTheDocument();
     expect(screen.getByText("Opus 5 · 14s")).toBeInTheDocument();
     const chips = within(screen.getByRole("list", { name: "Citations" })).getAllByRole("button");
@@ -71,16 +87,30 @@ describe("ResearchView (38.7 Research, WS-7 BrainAskResult)", () => {
     expect(within(searched()).getByText("Agentic retrieval: plans queries, reads, and cites every claim.")).toBeInTheDocument();
   });
 
-  it("asks WS-7 with { question } and sends the question it was given", async () => {
-    const client = scriptedClient(() => Promise.resolve(live()));
+  it("draws the Mail, Jira and Notion marks from the shared MCP catalog", async () => {
+    await askFixture();
+    expect(rows().map((row) => row.querySelector("[data-mark]")?.getAttribute("data-mark") ?? null)).toEqual([null, "gmail", "jira", "notion"]);
+  });
+
+  it("asks WS-7 with { question, scope } through ask and askSources", async () => {
+    const client = scripted([() => Promise.resolve(live())]);
     render(<ResearchView client={client} initialQuery="When is the review?" />);
-    await screen.findByText("The review is on Friday. Maya joins.");
-    expect(client.ask.mock.calls[0]![0]).toEqual({ question: "When is the review?" });
+    await screen.findByText(LIVE_PROSE);
+    expect(client.ask).toHaveBeenCalledWith({ question: "When is the review?", scope: { kind: "all" } });
+    expect(client.askSources).toHaveBeenCalledWith({ question: "When is the review?", scope: { kind: "all" } });
+  });
+
+  it("shows the retrieved sources while the answer is still on its way", async () => {
+    const client = scripted([never], () => Promise.resolve({ sources: live().sources, searched: { note: 312 } }));
+    render(<ResearchView client={client} initialQuery="q" />);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(screen.getByLabelText("Researching")).toBeInTheDocument();
+    expect(within(searched()).getByText("312 notes searched")).toBeInTheDocument();
   });
 
   it("renders a live result: chips from the [n] markers, real source rows, searched count", async () => {
-    render(<ResearchView client={scriptedClient(() => Promise.resolve(live()))} initialQuery="When is the review?" />);
-    await screen.findByText("The review is on Friday. Maya joins.");
+    render(<ResearchView client={scripted([() => Promise.resolve(live())])} initialQuery="When is the review?" />);
+    await screen.findByText(LIVE_PROSE);
     expect(screen.getByText("Matrix AI · 2s")).toBeInTheDocument();
     const chips = within(screen.getByRole("list", { name: "Citations" })).getAllByRole("button");
     expect(chips.map((chip) => chip.textContent)).toEqual(["Project review", "Email · Sep 14"]);
@@ -90,126 +120,179 @@ describe("ResearchView (38.7 Research, WS-7 BrainAskResult)", () => {
   });
 
   it("says how many Google snippets were held back", async () => {
-    render(<ResearchView client={scriptedClient(() => Promise.resolve(live({ scope: { searched: { note: 3 }, droppedGoogle: 2 } })))} initialQuery="q" />);
+    render(<ResearchView client={scripted([() => Promise.resolve(live({ scope: { searched: { note: 3 }, droppedGoogle: 2 } }))])} initialQuery="q" />);
     expect(await within(searched()).findByText("2 Google snippets were not sent to Matrix AI.")).toBeInTheDocument();
   });
 
   it("hides the route line when no model was called", async () => {
-    render(<ResearchView client={scriptedClient(() => Promise.resolve(live({ route: null })))} initialQuery="q" />);
-    await screen.findByText("The review is on Friday. Maya joins.");
+    render(<ResearchView client={scripted([() => Promise.resolve(live({ route: null }))])} initialQuery="q" />);
+    await screen.findByText(LIVE_PROSE);
     expect(screen.queryByText(/ · \d/)).not.toBeInTheDocument();
   });
 
-  it("highlights the cited source row when its chip is clicked", async () => {
-    await askFixture();
-    expect(rows().some((row) => row.getAttribute("aria-current") === "true")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Email · Sep 14" }));
-    expect(rows()[1]).toHaveAttribute("aria-current", "true");
-    fireEvent.click(screen.getByRole("button", { name: "OPS-188" }));
-    expect(rows()[2]).toHaveAttribute("aria-current", "true");
-    expect(rows()[1]).not.toHaveAttribute("aria-current");
+  describe("citation chips", () => {
+    it("toggle their source's highlight and scroll it into view", async () => {
+      const scrollIntoView = vi.fn();
+      Element.prototype.scrollIntoView = scrollIntoView;
+      await askFixture();
+      const chip = screen.getByRole("button", { name: "Email · Sep 14" });
+      fireEvent.click(chip);
+      expect(rows()[1]).toHaveAttribute("aria-current", "true");
+      expect(chip).toHaveAttribute("aria-pressed", "true");
+      expect(scrollIntoView.mock.contexts.at(-1)).toBe(rows()[1]);
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+      fireEvent.click(chip);
+      expect(rows()[1]).not.toHaveAttribute("aria-current");
+      expect(chip).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("move the highlight to another source", async () => {
+      Element.prototype.scrollIntoView = vi.fn();
+      await askFixture();
+      fireEvent.click(screen.getByRole("button", { name: "Email · Sep 14" }));
+      fireEvent.click(screen.getByRole("button", { name: "OPS-188" }));
+      expect(rows()[2]).toHaveAttribute("aria-current", "true");
+      expect(rows()[1]).not.toHaveAttribute("aria-current");
+    });
   });
 
-  it("copies the answer prose", async () => {
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    await askFixture();
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy answer" })); });
-    expect(writeText).toHaveBeenCalledWith(FIGMA_PROSE);
+  describe("copy", () => {
+    it("copies the answer prose", async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      await askFixture();
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy answer" })); });
+      expect(writeText).toHaveBeenCalledWith(FIGMA_PROSE);
+      expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    });
+
+    it("says so when copying fails", async () => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) }, configurable: true });
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await askFixture();
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy answer" })); });
+      expect(screen.getByRole("button", { name: "Couldn't copy" })).toBeInTheDocument();
+    });
+
+    it("hides the copy button when the clipboard is unavailable", async () => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+      await askFixture();
+      expect(screen.queryByRole("button", { name: "Copy answer" })).not.toBeInTheDocument();
+    });
   });
 
   it("names the tab after the topic once answered", async () => {
     const onTitleChange = vi.fn();
-    render(<ResearchView client={createFixtureResearchClient({ available: true, delayMs: 0 })} initialQuery={RESEARCH_FIXTURE_QUESTION} onTitleChange={onTitleChange} />);
+    render(<ResearchView client={createFixtureResearchClient({ delayMs: 0 })} presentation={RESEARCH_FIGMA_PRESENTATION}
+      initialQuery={RESEARCH_FIXTURE_QUESTION} onTitleChange={onTitleChange} />);
     await screen.findByText(FIGMA_PROSE);
     expect(onTitleChange).toHaveBeenLastCalledWith("Research · Acme uptime");
   });
 
   describe("every WS-7 status", () => {
     it("no_sources: nothing matched, no answer, no chips", async () => {
-      render(<ResearchView client={scriptedClient(() => Promise.resolve(live({ status: "no_sources", answer: null, cited: [], sources: [], route: null })))} initialQuery="q" />);
+      render(<ResearchView client={scripted([() => Promise.resolve(live({ status: "no_sources", answer: null, cited: [], sources: [], route: null }))])} initialQuery="q" />);
       expect(await screen.findByText("Nothing you can search matched that question.")).toBeInTheDocument();
       expect(screen.queryByRole("list", { name: "Citations" })).not.toBeInTheDocument();
       expect(within(searched()).getByText("No sources matched.")).toBeInTheDocument();
     });
 
     it("ungrounded: says so and keeps the closest sources", async () => {
-      render(<ResearchView client={scriptedClient(() => Promise.resolve(live({ status: "ungrounded", answer: null, cited: [] })))} initialQuery="q" />);
+      render(<ResearchView client={scripted([() => Promise.resolve(live({ status: "ungrounded", answer: null, cited: [] }))])} initialQuery="q" />);
       expect(await screen.findByText("Couldn't ground an answer in your sources. The closest matches are under Searched.")).toBeInTheDocument();
       expect(rows()).toHaveLength(3);
     });
 
     it("no_route: points to Agents & providers", async () => {
       const onOpenSettings = vi.fn();
-      render(<ResearchView client={scriptedClient(() => Promise.resolve(live({ status: "no_route", answer: null, cited: [], route: null })))} initialQuery="q" onOpenSettings={onOpenSettings} />);
+      render(<ResearchView client={scripted([() => Promise.resolve(live({ status: "no_route", answer: null, cited: [], route: null }))])} initialQuery="q" onOpenSettings={onOpenSettings} />);
       expect(await screen.findByText(/Answering needs an AI route/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Open Agents & providers" }));
       expect(onOpenSettings).toHaveBeenCalledTimes(1);
     });
 
-    it("timed_out: No answer with Retry", async () => {
-      const client = scriptedClient(() => Promise.resolve(live({ status: "timed_out", answer: null, cited: [] })), () => Promise.resolve(live()));
+    it("timed_out: Answer timed out with Retry", async () => {
+      const client = scripted([() => Promise.resolve(live({ status: "timed_out", answer: null, cited: [] })), () => Promise.resolve(live())]);
       render(<ResearchView client={client} initialQuery="q" />);
       const alert = await screen.findByRole("alert");
-      expect(alert).toHaveTextContent("No answer");
+      expect(alert).toHaveTextContent("Answer timed out");
       fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-      await screen.findByText("The review is on Friday. Maya joins.");
+      await screen.findByText(LIVE_PROSE);
     });
 
-    it("failed: the failure alert with Retry", async () => {
-      render(<ResearchView client={scriptedClient(() => Promise.resolve(live({ status: "failed", answer: null, cited: [], route: null })))} initialQuery="q" />);
-      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't research that. Try again.");
+    it("failed: Couldn't research that right now, with Retry", async () => {
+      render(<ResearchView client={scripted([() => Promise.resolve(live({ status: "failed", answer: null, cited: [], route: null }))])} initialQuery="q" />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't research that right now");
     });
   });
 
-  it("shows a skeleton while researching", async () => {
-    render(<ResearchView client={scriptedClient(() => new Promise(() => undefined))} initialQuery="Where is the Q3 plan?" />);
-    expect(await screen.findByLabelText("Researching")).toBeInTheDocument();
-    expect(screen.getByText("Where is the Q3 plan?")).toBeInTheDocument();
+  it("shows WS-7's own copy for a Brain request error, never the raw error", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<ResearchView client={scripted([() => Promise.reject(new BrainRequestError(503, "unavailable"))])} initialQuery="q" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Brain isn't available right now.");
   });
 
-  it("on a transport failure shows the alert without the raw error, and Retry asks again", async () => {
-    const client = scriptedClient(() => Promise.reject(new Error("bridge down")), () => Promise.resolve(live()));
+  it("on a transport failure shows the generic alert, and Retry asks again and moves focus to the answer", async () => {
+    const client = scripted([() => Promise.reject(new Error("bridge down")), () => Promise.resolve(live())]);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<ResearchView client={client} initialQuery="When is the review?" />);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Couldn't research that. Try again.");
+    expect(alert).toHaveTextContent("Couldn't research that right now");
     expect(alert).not.toHaveTextContent("bridge down");
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    await screen.findByText("The review is on Friday. Maya joins.");
-    expect(client.ask.mock.calls[1]![0]).toEqual({ question: "When is the review?" });
+    expect(screen.getByRole("region", { name: "Research answer" })).toHaveFocus();
+    await screen.findByText(LIVE_PROSE);
+    expect(client.ask).toHaveBeenCalledTimes(2);
   });
 
   it("a result the bridge mangles counts as a failure, never renders", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    render(<ResearchView client={scriptedClient(() => Promise.resolve({ ...live(), sources: "nope" }))} initialQuery="q" />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't research that. Try again.");
+    render(<ResearchView client={scripted([() => Promise.resolve({ ...live(), sources: "nope" })])} initialQuery="q" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't research that right now");
   });
 
-  it("Cancel stops the request and puts the question back", async () => {
-    const client = scriptedClient(() => new Promise(() => undefined));
-    render(<ResearchView client={client} initialQuery="Where is the Q3 plan?" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
-    expect((client.ask.mock.calls[0]![1] as AbortSignal).aborted).toBe(true);
-    expect(screen.queryByLabelText("Researching")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Ask a research question" })).toHaveValue("Where is the Q3 plan?");
+  describe("stopping", () => {
+    it("Stop ends the request, ignores its late answer, puts the question back and focuses the input", async () => {
+      let settle!: (value: unknown) => void;
+      const client = scripted([() => new Promise((resolve) => { settle = resolve; })]);
+      render(<ResearchView client={client} initialQuery="Where is the Q3 plan?" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+      expect(screen.queryByLabelText("Researching")).not.toBeInTheDocument();
+      expect(input()).toHaveValue("Where is the Q3 plan?");
+      await waitFor(() => expect(input()).toHaveFocus());
+      await act(async () => { settle(live()); });
+      expect(screen.queryByText(LIVE_PROSE)).not.toBeInTheDocument();
+    });
+
+    it("Escape stops a running request", async () => {
+      render(<ResearchView client={scripted([never])} initialQuery="Where is the Q3 plan?" />);
+      await screen.findByLabelText("Researching");
+      fireEvent.keyDown(input(), { key: "Escape" });
+      expect(screen.queryByLabelText("Researching")).not.toBeInTheDocument();
+    });
+
+    it("keeps a draft typed while the request ran", async () => {
+      render(<ResearchView client={scripted([never])} initialQuery="Where is the Q3 plan?" />);
+      fireEvent.change(input(), { target: { value: "and the Q4 plan?" } });
+      fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+      expect(input()).toHaveValue("and the Q4 plan?");
+    });
   });
 
-  it("past the deadline shows No answer with Retry, and aborts the request", async () => {
-    const client = scriptedClient(() => new Promise(() => undefined), () => Promise.resolve(RESEARCH_FIXTURE_RESULT));
+  it("past the deadline shows Answer timed out with Retry", async () => {
+    const client = scripted([never, () => Promise.resolve(RESEARCH_FIXTURE_RESULT)]);
     render(<ResearchView client={client} initialQuery={RESEARCH_FIXTURE_QUESTION} deadlineMs={30} />);
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("No answer");
-    expect((client.ask.mock.calls[0]![1] as AbortSignal).aborted).toBe(true);
+    expect(alert).toHaveTextContent("Answer timed out");
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByText(FIGMA_PROSE)).toBeInTheDocument());
   });
 
   it("ignores a late answer after the deadline", async () => {
     let settle!: (result: unknown) => void;
-    render(<ResearchView client={scriptedClient(() => new Promise((resolve) => { settle = resolve; }))} initialQuery="q" deadlineMs={20} />);
+    render(<ResearchView client={scripted([() => new Promise((resolve) => { settle = resolve; })])} initialQuery="q" deadlineMs={20} />);
     await screen.findByRole("alert");
     await act(async () => { settle(live()); });
-    expect(screen.queryByText("The review is on Friday. Maya joins.")).not.toBeInTheDocument();
+    expect(screen.queryByText(LIVE_PROSE)).not.toBeInTheDocument();
   });
 });

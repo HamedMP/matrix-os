@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { resolveStudioV2Flags, STUDIO_V2_FLAGS, studioV2FlagChain } from "@matrix-os/contracts/public-api";
 import {
   createFixtureResearchClient,
+  RESEARCH_FIXTURE_FLAG,
+  RESEARCH_FLAG,
   formatResearchMeta,
   parseResearchResult,
   RESEARCH_FIGMA_PRESENTATION,
@@ -116,9 +119,32 @@ describe("research availability (hidden without WS-7)", () => {
   it("stays off when Research is forced off", () => {
     expect(researchFixtureAvailable("all,-studio_v2_research", true)).toBe(false);
   });
-  it("the fixture client reports what it was built with", () => {
-    expect(createFixtureResearchClient({ available: false }).available()).toBe(false);
-    expect(createFixtureResearchClient({ available: true }).available()).toBe(true);
+  it("stays off when the Office parent is forced off", () => {
+    expect(researchFixtureAvailable("all,-studio_v2_office", true)).toBe(false);
+    expect(researchFixtureAvailable("studio_v2,studio_v2_research_fixture,-studio_v2_office", false)).toBe(false);
+  });
+});
+
+describe("program flag registry", () => {
+  it("nests studio_v2_research under studio_v2_office, and the fixture flag under it", () => {
+    expect(studioV2FlagChain(RESEARCH_FLAG)).toEqual(["studio_v2_research", "studio_v2_office", "studio_v2"]);
+    expect(studioV2FlagChain(RESEARCH_FIXTURE_FLAG)).toEqual(["studio_v2_research_fixture", "studio_v2_research", "studio_v2_office", "studio_v2"]);
+    expect(STUDIO_V2_FLAGS.studio_v2_research.workstream).toBe(10);
+  });
+
+  it("needs the whole chain on when the snapshot resolves", () => {
+    const none = { env: {}, platform: null, devOverride: {} };
+    expect(resolveStudioV2Flags({ ...none, platform: { studio_v2: true, studio_v2_research: true } }).studio_v2_research).toBe(false);
+    expect(resolveStudioV2Flags({ ...none, platform: { studio_v2: true, studio_v2_office: true, studio_v2_research: true } }).studio_v2_research).toBe(true);
+  });
+});
+
+describe("fixture client (Pick<BrainClient, \"ask\" | \"askSources\">)", () => {
+  it("returns the seeded sources first, then the seeded result", async () => {
+    const client = createFixtureResearchClient({ delayMs: 0 });
+    const request = { question: RESEARCH_FIXTURE_QUESTION };
+    expect((await client.askSources(request)).sources).toHaveLength(4);
+    expect(parseResearchResult(await client.ask(request)).route).toEqual({ label: "Opus 5" });
   });
 });
 

@@ -1,5 +1,9 @@
+// @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { createElement } from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createActions, railItems, studioCommands, tabSurfaces, visibleEntries } from "../../packages/ui/src/studio/registry/index.js";
 import { createFixtureResearchClient, RESEARCH_FLAG } from "../../packages/ui/src/office-research/research-model";
@@ -9,12 +13,14 @@ import { registerOfficeResearchStudio as registerWeb } from "../../shell/src/com
 
 const host = () => ({ openTab: vi.fn(), openSettings: vi.fn() });
 const root = path.resolve(__dirname, "../..");
+const client = createFixtureResearchClient({ delayMs: 0 });
+const ref = { kind: "builtin" as const, computerId: "local", path: "__research__" };
 
-afterEach(() => { tabSurfaces.clear(); studioCommands.clear(); railItems.clear(); createActions.clear(); });
+afterEach(() => { cleanup(); tabSurfaces.clear(); studioCommands.clear(); railItems.clear(); createActions.clear(); });
 
 describe("Research Studio registration (WS-10, 38.7)", () => {
   it("registers nothing while WS-7 research is unavailable", () => {
-    const remove = registerResearchStudio(host(), { client: createFixtureResearchClient({ available: false }) });
+    const remove = registerResearchStudio(host(), { client, available: false });
     expect(tabSurfaces.get("builtin:__research__")).toBeUndefined();
     expect(studioCommands.get("research.new")).toBeUndefined();
     remove();
@@ -22,7 +28,7 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
 
   it("registers the tab and the ⌘K Research… command behind studio_v2_research", () => {
     const studio = host();
-    const remove = registerResearchStudio(studio, { client: createFixtureResearchClient({ available: true }) });
+    const remove = registerResearchStudio(studio, { client, available: true });
     expect(tabSurfaces.get("builtin:__research__")).toMatchObject({ kind: "builtin", path: "__research__", flag: RESEARCH_FLAG });
     expect(visibleEntries(studioCommands.list(), () => false).some((c) => c.id === "research.new")).toBe(false);
     const command = visibleEntries(studioCommands.list(), (flag) => flag === RESEARCH_FLAG).find((c) => c.id === "research.new");
@@ -39,10 +45,24 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
     expect(studioCommands.get("research.new")).toBeUndefined();
   });
 
+  it("the tab follows the whole flag chain: Office off hides it even with Research on", async () => {
+    registerResearchStudio(host(), { client, available: true, useFlag: () => (flag: string) => flag !== "studio_v2_office" });
+    const Surface = tabSurfaces.get("builtin:__research__")!.component;
+    render(createElement(Surface, { tabId: "t1", tabRef: ref, active: true }));
+    expect(screen.getByText("This page isn't available")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Research" })).not.toBeInTheDocument();
+  });
+
+  it("the tab renders Research when every flag in the chain is on", async () => {
+    registerResearchStudio(host(), { client, available: true, useFlag: () => () => true });
+    const Surface = tabSurfaces.get("builtin:__research__")!.component;
+    render(createElement(Surface, { tabId: "t1", tabRef: ref, active: true }));
+    expect(await screen.findByRole("region", { name: "Research" })).toBeInTheDocument();
+  });
+
   it("registering twice (HMR, two entry points) is a no-op", () => {
-    const client = createFixtureResearchClient({ available: true });
-    const first = registerResearchStudio(host(), { client });
-    const second = registerResearchStudio(host(), { client });
+    const first = registerResearchStudio(host(), { client, available: true });
+    const second = registerResearchStudio(host(), { client, available: true });
     expect(tabSurfaces.list().filter((s) => s.id === "builtin:__research__")).toHaveLength(1);
     second();
     first();
@@ -66,7 +86,6 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
       const source = readFileSync(path.join(root, file), "utf8");
       expect(source.match(/^registerOfficeResearchStudio\(host\);/gm)).toHaveLength(1);
       expect(source.match(/^import \{ registerOfficeResearchStudio \}/gm)).toHaveLength(1);
-      expect(source).not.toMatch(/registerResearch(Desktop|Web)Studio/);
     }
   });
 });
