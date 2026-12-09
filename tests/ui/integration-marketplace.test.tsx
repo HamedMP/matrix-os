@@ -83,3 +83,25 @@ describe("integration marketplace", () => {
     expect(screen.getByText("No integrations found")).toBeTruthy();
   });
 });
+
+// Figma 3g.4 `3048:12110` (Studio Settings › Connect apps): a flat "Search N apps" field, a Connected card first,
+// then category cards of one-line rows with a Connect button. Fault: Studio showed the pill search, filter pills
+// and the two-column tile grid of the old Connect Apps window.
+describe("Studio Connect apps", () => {
+  it("leads with Connected, lists the rest as rows, and keeps search", () => {
+    const onConnect = vi.fn();
+    render(<IntegrationMarketplace variant="studio" services={services} connectedIds={["gmail"]} onConnect={onConnect} />);
+    const search = screen.getByRole("searchbox", { name: "Search apps" });
+    expect(search.getAttribute("placeholder")).toBe("Search 3 apps");
+    expect(screen.queryByRole("button", { name: "All apps" })).toBeNull();
+    const connected = screen.getByRole("region", { name: "Connected" });
+    expect(within(connected).getByText("Gmail")).toBeTruthy();
+    expect(within(connected).getByText("Connected", { selector: ".st-pill" })).toBeTruthy();
+    const productivity = screen.getByRole("region", { name: "Productivity" });
+    fireEvent.click(within(productivity).getByRole("button", { name: "Connect Asana" }));
+    expect(onConnect).toHaveBeenCalledWith("asana");
+    fireEvent.change(search, { target: { value: "stripe" } });
+    expect(screen.queryByRole("region", { name: "Productivity" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Finance" })).toBeTruthy();
+  });
+});
