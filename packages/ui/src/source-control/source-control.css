@@ -59,9 +59,10 @@
 .st-sc-diff-note { margin: 0; padding: 8px 14px; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-sc-hunk { padding: 4px 0; }
 .st-sc-hunk-header { height: 24px; padding: 3px 14px; background: var(--studio-tint-info); color: var(--studio-tint-text-info); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-.st-sc-line { display: grid; grid-template-columns: 44px 44px 18px minmax(0, 1fr); min-height: 22px; line-height: 22px; }
+/* Figma 3h.1 gutter: old number ends at 36, new at 74, the sign centred at 94, code from 107. */
+.st-sc-line { display: grid; grid-template-columns: 44px 38px 25px minmax(0, 1fr); min-height: 22px; line-height: 22px; }
 .st-sc-num { padding-right: 8px; text-align: right; color: var(--studio-text-faint); user-select: none; font-variant-numeric: tabular-nums; }
-.st-sc-sign { user-select: none; }
+.st-sc-sign { user-select: none; text-align: center; }
 .st-sc-code { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .st-sc-line[data-kind="add"], .st-sc-half[data-kind="add"] { background: var(--studio-diff-add-bg); color: var(--studio-diff-add-fg); }
 .st-sc-line[data-kind="del"], .st-sc-half[data-kind="del"] { background: var(--studio-diff-del-bg); color: var(--studio-diff-del-fg); }
@@ -84,7 +85,7 @@
 .st-sc-branch-sync { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-sc-commit { display: flex; flex-direction: column; gap: 8px; padding: 4px 6px 8px; }
 .st-sc-commit .st-input, .st-sc-panel-commit .st-input { box-sizing: border-box; }
-.st-input.st-sc-message { height: auto; min-height: 64px; padding: 8px 10px; resize: vertical; border-radius: var(--studio-radius-lg); }
+.st-input.st-sc-message { height: auto; min-height: 64px; padding: 8px 10px; resize: none; border-radius: var(--studio-radius-lg); }
 .st-sc-commit-row { display: flex; align-items: center; gap: 8px; }
 .st-sc-suggest { align-self: flex-start; }
 .st-sc-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
