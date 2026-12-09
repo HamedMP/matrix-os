@@ -249,10 +249,25 @@ describe("StoreView search (79.2, 79.26)", () => {
     fireEvent.change(box, { target: { value: "stripe chess" } });
     await screen.findByRole("heading", { name: /No exact matches for “stripe chess” · Close matches/ });
     fireEvent.change(box, { target: { value: "qqqzzz" } });
-    await screen.findByRole("heading", { name: "Nothing matches “qqqzzz”" });
+    await screen.findByRole("heading", { name: "No apps for “qqqzzz”" });
+    // Figma 79.26 copy; Clear filters only appears when a filter is on.
+    expect(screen.getByText("Try fewer words, clear filters, or build it.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Build it with Matrix" }));
     expect(built).toHaveLength(1);
     expect(built[0]).toContain("[BUILD] Build an app for my Matrix computer: qqqzzz.");
+  });
+
+  it("an empty search with a filter on offers Clear filters, which turns the filter off (79.26)", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the Matrix Store" }), { target: { value: "qqqzzz" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Works with gmail", pressed: false }));
+    await screen.findByRole("button", { name: "Works with gmail", pressed: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("button", { name: "Works with gmail", pressed: false })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 
   // Codex r4 P1-13. Fault: a platform outage shown as "No app does this yet" with a pitch to build one.
@@ -268,7 +283,7 @@ describe("StoreView search (79.2, 79.26)", () => {
     expect(screen.queryByRole("button", { name: "Build it with Matrix" })).toBeNull();
     options.platform = "up";
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("heading", { name: "Nothing matches “qqqzzz”" });
+    await screen.findByRole("heading", { name: "No apps for “qqqzzz”" });
     expect(screen.getByRole("button", { name: "Build it with Matrix" })).toBeTruthy();
   });
 
