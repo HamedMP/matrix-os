@@ -29,7 +29,7 @@ export interface ScheduleRow {
 /** One run (3e.4). Gateway cron keeps only the latest run per schedule, so live rows are one per schedule. */
 export interface RunRow { key: string; name: string; at: string; duration: string; status: RunTone; computer: string; summary: string; open: string | null }
 
-export type SchedulesView = "schedules" | "runs" | "tasks";
+export type SchedulesView = "schedules" | "runs";
 export interface Draft { name: string; message: string; schedule?: CronScheduleInput; slot?: string }
 
 interface SchedulesUi {

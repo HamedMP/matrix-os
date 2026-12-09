@@ -1,6 +1,7 @@
 import type { MatrixClient } from "@matrix-os/client";
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
+import { isGatewayPath, joinGatewayPath } from "@/platform/gateway-path";
 
 /**
  * A computer's schedules: the gateway's cron jobs (`/api/cron`). A job sends its message to the Matrix
@@ -37,7 +38,7 @@ export function computerBase(client: MatrixClient, slot: string): Promise<string
   if (!base) {
     base = client.computers.get(slot).then((item) => {
       const path = (item as { gatewayPath?: string | null }).gatewayPath ?? "";
-      if (!/^\/vm\/[a-z0-9-]{1,64}(\?runtime=[a-z0-9-]{1,64})?$/.test(path)) throw new Error("computer has no gateway path");
+      if (!path || !isGatewayPath(path)) throw new Error("computer has no gateway path");
       return path;
     });
     base.catch(() => bases.delete(slot));
@@ -49,8 +50,7 @@ export function computerBase(client: MatrixClient, slot: string): Promise<string
 
 /** `/vm/alice?runtime=laptop` + `/1` -> `/vm/alice/api/cron/1?runtime=laptop`: the path goes before the base's query. */
 export function cronUrl(base: string, path: string): string {
-  const [pathname = "", query] = base.split("?");
-  return `${pathname}/api/cron${path}${query ? `?${query}` : ""}`;
+  return base ? joinGatewayPath(base, `/api/cron${path}`) : `/api/cron${path}`;
 }
 
 async function request(base: string, path: string, init: RequestInit = {}): Promise<Response> {

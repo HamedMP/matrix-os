@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, ListChecks, Play, Plug } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useClient } from "@/platform/client";
+import { useWorkspace } from "@/platform/workspace";
 import { fixtureActive } from "@/platform/launch";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
@@ -18,6 +19,9 @@ type Source = "all" | "linear" | "github";
  */
 export function TasksPage() {
   const client = useClient();
+  useLayoutEffect(() => {
+    useWorkspace.setState({ sidebarOpen: false });
+  }, []);
   const tasks: TaskItem[] = fixtureActive("figma") ? FIXTURE_TASKS : [];
   const [source, setSource] = useState<Source>("all");
   const [query, setQuery] = useState("");

@@ -10,7 +10,6 @@ import { computerBase, cronErrorMessage, deleteJob, setPaused } from "./cron-api
 import { LOCAL_ZONE, useSchedules, useSchedulesUi, type RunTone, type ScheduleRow, type SchedulesView } from "./data";
 import { NewScheduleDialog } from "./NewScheduleDialog";
 import { describeSchedule, nextRun, whenLabel } from "./schedule-time";
-import { TasksPage } from "./TasksPage";
 import { TEMPLATES } from "./templates";
 
 const DOT: Record<RunTone, "done" | "failed" | "needs-you" | "working" | "idle"> = { done: "done", failed: "failed", "needs-you": "needs-you", working: "working", idle: "idle" };
@@ -24,13 +23,13 @@ export function SchedulesPage() {
   }, []);
   return (
     <>
-      {view === "tasks" ? <TasksPage /> : <Schedules view={view} />}
+      <Schedules view={view} />
       <NewScheduleDialog />
     </>
   );
 }
 
-function Schedules({ view }: { view: Exclude<SchedulesView, "tasks"> }) {
+function Schedules({ view }: { view: SchedulesView }) {
   const client = useClient();
   const data = useSchedules();
   const { setView, openDraft } = useSchedulesUi();
@@ -67,7 +66,7 @@ function Schedules({ view }: { view: Exclude<SchedulesView, "tasks"> }) {
         <Button variant="primary" icon={Plus} onClick={() => openDraft()}>New schedule</Button>
       </header>
       <div className="flex h-[38px] shrink-0 items-end gap-2 border-b border-border-default px-7">
-        <PageTabs<Exclude<SchedulesView, "tasks">> label="Schedules" value={view} onChange={setView}
+        <PageTabs<SchedulesView> label="Schedules" value={view} onChange={setView}
           tabs={[{ value: "schedules", label: "Schedules" }, { value: "runs", label: "Runs" }]} />
         <span className="min-w-0 flex-1" />
         <span className="flex items-center gap-5 pb-[3px]">
