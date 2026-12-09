@@ -32,7 +32,12 @@ describe("Studio pane header and hints", () => {
       { keys: "⌘⌥←→", label: "move focus" },
       { keys: "⌘⇧↵", label: "zoom pane" },
     ]);
-    expect(studioPaneHints(false)[0]).toEqual({ keys: "Ctrl+D", label: "split right" });
+    expect(studioPaneHints(false)).toEqual([
+      { keys: "Ctrl+Shift+D", label: "split right" },
+      { keys: "Ctrl+Shift+E", label: "split down" },
+      { keys: "Ctrl+Shift+←→", label: "move focus" },
+      { keys: "Ctrl+Shift+Enter", label: "zoom pane" },
+    ]);
   });
 
   it("renders the hint row with its summary on the right", () => {

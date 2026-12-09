@@ -1,4 +1,5 @@
 import { SquareTerminal, X } from "lucide-react";
+import { terminalDefaultBindings } from "@matrix-os/contracts";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { MachineChip } from "../primitives/MachineChip.js";
@@ -33,17 +34,30 @@ export function StudioPaneHeader({ title, path, status, computer, controlsRef, f
   );
 }
 
+/** Figma writes the command key first ("⌘⇧D", "⌘⌥←→"); elsewhere Ctrl leads ("Ctrl+Shift+D"). */
+function paneKeys(binding: string | undefined, mac: boolean, key?: string): string | null {
+  if (!binding) return null;
+  const parts = binding.split("+");
+  const last = key ?? parts.pop()!;
+  const mods = ["Meta", "Ctrl", "Alt", "Shift"].filter((mod) => parts.includes(mod));
+  const head = mods.length > 0 ? formatShortcut(mods.join("+"), mac) : "";
+  const tail = last === "Enter" ? formatShortcut("Enter", mac) : last;
+  return mac || !head ? `${head}${tail}` : `${head}+${tail}`;
+}
+
 /**
- * The pane keys under the panes (Figma "Pane hints" `3035:638`). Keys follow the Herdr keymap
- * (spec 2706 "Shortcuts (macOS)", `packages/contracts/src/terminal-keyboard.ts`): ⌘⌥ arrows move focus.
+ * The pane keys under the panes (Figma "Pane hints" `3035:638`), read from the Herdr terminal keymap
+ * (spec 2706 "Shortcuts (macOS)", `terminalDefaultBindings`), so the hint always names the key that works.
  */
 export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; label: string }> {
-  return [
-    { keys: formatShortcut("Mod+D", mac), label: "split right" },
-    { keys: formatShortcut("Mod+Shift+D", mac), label: "split down" },
-    { keys: `${formatShortcut("Mod+Alt", mac)}${mac ? "" : "+"}←→`, label: "move focus" },
-    { keys: formatShortcut("Mod+Shift+Enter", mac), label: "zoom pane" },
+  const bindings = terminalDefaultBindings("mac", mac);
+  const hints = [
+    { keys: paneKeys(bindings["split-right"], mac), label: "split right" },
+    { keys: paneKeys(bindings["split-down"], mac), label: "split down" },
+    { keys: paneKeys(bindings["focus-left"], mac, "←→"), label: "move focus" },
+    { keys: paneKeys(bindings.fullscreen, mac), label: "zoom pane" },
   ];
+  return hints.flatMap((hint) => (hint.keys ? [{ keys: hint.keys, label: hint.label }] : []));
 }
 
 export function StudioPaneHints({ summary, mac }: { summary?: string; mac?: boolean }) {
