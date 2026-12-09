@@ -12,7 +12,7 @@ import { Button } from "../Button.js";
 import { HARNESS_LABELS } from "./harness-labels.js";
 import { AccountQuotaList, type AccountObservation } from "./AccountQuotaList.js";
 import { PoolConflictError, type AccountPoolClient } from "./pool-client.js";
-import { PoolFallbackOrder } from "./PoolFallbackOrder.js";
+import { PoolFallbackOrder, type ObservedLimit } from "./PoolFallbackOrder.js";
 import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { Switch } from "../studio/primitives/Switch.js";
@@ -143,6 +143,21 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     }
   };
   const addable = candidates.filter((candidate) => !members.some((member) => member.accountRef === candidate.accountRef));
+  // WS-15 reset contract: optional until every gateway serves it. Success and a 409 (a newer limit) both re-read.
+  const resetClient = client as AccountPoolClient & { resetLimit?(memberId: string, observationId: string): Promise<unknown> };
+  const [resetting, setResetting] = useState<string | null>(null);
+  const resetLimit = async (member: Members[number], limit: ObservedLimit) => {
+    if (!resetClient.resetLimit) return;
+    setResetting(member.id);
+    try {
+      await resetClient.resetLimit(member.id, limit.id);
+    } catch (failure: unknown) {
+      console.warn("[ai-accounts] reset limit failed", failure instanceof Error ? failure.name : typeof failure);
+    } finally {
+      await load();
+      setResetting(null);
+    }
+  };
 
   return (
     <section className="mx-pool" aria-label="Account pool">
@@ -193,6 +208,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
       {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}
       {pool ? <PoolFallbackOrder members={members} observations={observations ?? liveObservations} now={provider?.now}
         onReorder={next => void save(next)} onRemove={removeMember}
+        onResetLimit={resetClient.resetLimit ? (member, limit) => void resetLimit(member, limit) : undefined} resetting={resetting}
         footer={provider && members.length < 8 && addable.length > 0 ? (
           <div className="mx-pool__add-row">
             <Menu label="Add to fallback order" align="start" trigger={

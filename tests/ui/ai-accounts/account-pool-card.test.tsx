@@ -142,6 +142,24 @@ describe("AccountPoolCard", () => {
     await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith("codex", expect.anything()));
   });
 
+  // Figma 34.11 "Reset now" (WS-15 contract): shown only while the pool read carries a local observedLimit for the
+  // member; it calls resetLimit(member.id, observedLimit.id) and re-reads the pool, on success or conflict.
+  it("offers Reset now for an observed local limit and re-reads the pool", async () => {
+    const limited = () => {
+      const value = pool(3, ["key-a", "key-b"]);
+      (value.members[0] as typeof value.members[0] & { observedLimit?: unknown }).observedLimit =
+        { id: "obs-1", observedAt: new Date().toISOString(), cooldownUntil: new Date(Date.now() + 3_600_000).toISOString() };
+      return value;
+    };
+    const resetLimit = vi.fn(async () => ({ memberId: id(1), observationId: "obs-1", resetAt: new Date().toISOString() }));
+    const api = Object.assign(client({ get: vi.fn().mockResolvedValueOnce(limited()).mockResolvedValue(pool(4, ["key-a", "key-b"])) }), { resetLimit });
+    render(<AccountPoolCard client={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reset now: key-a" }));
+    await vi.waitFor(() => expect(resetLimit).toHaveBeenCalledWith(id(1), "obs-1"));
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Reset now: key-a" })).toBeNull());
+    expect(screen.queryByRole("button", { name: /Reset now: key-b/ })).toBeNull();
+  });
+
   it("adds Matrix AI credit from the candidates", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
