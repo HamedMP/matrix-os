@@ -126,11 +126,13 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   // Grid events can still display while the home's read catches up, without vouching for free time.
   const [retryKey, setRetryKey] = useState(0);
   const homeRead = useHomeEvents(readEvents, state, now, retryKey);
-  // Retry reads the accounts again when they failed, otherwise the home's own window.
-  const retry = () => (state.accountsStatus === "error" && onRecheckAccounts ? onRecheckAccounts() : setRetryKey((value) => value + 1));
+  // Retry lists the accounts again when that failed (for all or some), otherwise reads the home's own window.
+  const retry = () => ((state.accountsStatus === "error" || state.unreadAccounts.length > 0) && onRecheckAccounts ? onRecheckAccounts() : setRetryKey((value) => value + 1));
   const readOk = homeRead !== null && homeRead !== "failed";
   const events = readOk ? homeRead.events : state.events;
   const uncovered = readOk ? homeRead.uncovered : null;
+  // Accounts whose read failed get a Retry; the loaded events stay (a hidden calendar needs none).
+  const retryButton = <button type="button" className="oui-button oui-button--ghost" onClick={retry}>Retry</button>;
   // A declined proposal waiting out its Undo is gone from every surface (Codex P1).
   const proposals = useMemo(() => state.proposals.filter((proposal) => !declining.includes(proposal.id)), [state.proposals, declining]);
   // An account counts as checked only when every one of its calendars is shown and its events loaded.
@@ -232,13 +234,14 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           <h2 id="cal-home-today" className="oui-home__heading">Today <span className="oui-home__muted">{todayLabel}</span></h2>
           {homeStatus === "error" ? (
             <p className="oui-home__muted cal-home__error" role="alert">
-              Couldn&apos;t load events. <button type="button" className="oui-button oui-button--ghost" onClick={retry}>Retry</button>
+              Couldn&apos;t load events. {retryButton}
             </p>
           ) : (
             <ol className="cal-home__timeline" aria-busy={homeStatus === "loading"}>{timeline.map(row)}</ol>
           )}
           {!answered && homeStatus === "ready" && unchecked.length > 0 && (
-            <p className="oui-home__muted">Free time isn't shown: {unchecked.length === 1 ? "one account" : `${unchecked.length} accounts`} couldn't be fully checked (a calendar is hidden or couldn't be read).</p>
+            <p className="oui-home__muted">Free time isn't shown: {unchecked.length === 1 ? "one account" : `${unchecked.length} accounts`} couldn't be fully checked (a calendar is hidden or couldn't be read).
+              {(uncovered?.length ?? 0) > 0 && <> {retryButton}</>}</p>
           )}
           {!answered && homeStatus === "ready" && unchecked.length === 0 && state.accountsOmitted && (
             <p className="oui-home__muted">Free time isn't shown: some connected accounts are past the limit Calendar reads.</p>
