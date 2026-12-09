@@ -401,7 +401,9 @@ function ListingBody({
 export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
-  const [, setPreferenceRevision] = useState(0);
+  // The view picked in this folder. Held in state (not only in the preferences store) so the React
+  // Compiler, which memoizes `preferences.get(...)` on its arguments, still re-renders the new view.
+  const [viewChoice, setViewChoice] = useState<{ key: string; mode: FilesViewMode } | null>(null);
   const [quickLook, setQuickLook] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -538,10 +540,12 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   }
 
   const crumbs = filePathCrumbs(location.path);
-  const mode: FilesViewMode = variant === "panel" ? "list" : preferences.get(computer.id, location.path);
+  const folderKey = `${computer.id}\u0000${location.path}`;
+  const mode: FilesViewMode = variant === "panel" ? "list"
+    : viewChoice?.key === folderKey ? viewChoice.mode : preferences.get(computer.id, location.path);
   const setMode = (next: FilesViewMode) => {
     preferences.set(computer.id, location.path, next);
-    setPreferenceRevision((revision) => revision + 1);
+    setViewChoice({ key: folderKey, mode: next });
   };
   const focusedEntry = entries.find((entry) => entry.name === visibleSelection.focus) ?? null;
   const searchBox = (
