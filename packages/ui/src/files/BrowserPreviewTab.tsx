@@ -57,6 +57,24 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
   const showSimulator = simulator && Boolean(source.renderLocalSimulator);
   const counts = port && !showSimulator ? source.console?.(context, port.url) ?? null : null;
   const promote = () => { if (port && !showSimulator) source.onPromote(context, port.url); };
+  const targetToggle = source.renderLocalSimulator ? (
+    <button type="button" aria-label="Local simulator" aria-pressed={simulator} className={ICON} onClick={() => setSimulator((on) => !on)}
+      style={simulator ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}>
+      {simulator ? <Smartphone size={14} /> : <Monitor size={14} />}
+    </button>
+  ) : null;
+
+  // 17.5: the simulator's own header (device, OS, "Simulator · This Mac", capture refresh) is the only
+  // header. B-14 keeps just the target toggle, pinned in that header's top-right corner (36 px row);
+  // WS-15's header reserves the space.
+  if (showSimulator && source.renderLocalSimulator) {
+    return (
+      <section aria-label="Browser preview" className="relative flex h-full min-h-0 flex-col text-[13px]">
+        <div className="min-h-0 flex-1">{source.renderLocalSimulator({ active: true })}</div>
+        <div data-preview-target-toggle className="absolute right-2 top-1 z-10 flex h-7 items-center">{targetToggle}</div>
+      </section>
+    );
+  }
 
   return (
     <section aria-label="Browser preview" className="flex h-full min-h-0 flex-col text-[13px]"
@@ -84,12 +102,7 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
             </DesktopDropdownMenu>
           ) : port ? <span className="shrink-0 text-[11px]" style={MUTED}>{port.label}</span> : null}
         </div>
-        {source.renderLocalSimulator ? (
-          <button type="button" aria-label="Local simulator" aria-pressed={simulator} className={ICON} onClick={() => setSimulator((on) => !on)}
-            style={simulator ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}>
-            {simulator ? <Smartphone size={14} /> : <Monitor size={14} />}
-          </button>
-        ) : null}
+        {targetToggle}
         <button type="button" aria-label="Open in a Browser tab" className={ICON} disabled={!port || showSimulator} onClick={promote}><ExternalLink size={14} /></button>
       </div>
       <div className="relative min-h-0 flex-1">

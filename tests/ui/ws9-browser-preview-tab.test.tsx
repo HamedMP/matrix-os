@@ -74,18 +74,32 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     render(<Tab context={context} />);
     await screen.findByTestId("preview-page");
 
-    const toggle = screen.getByRole("button", { name: "Local simulator" });
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const toggle = () => screen.getByRole("button", { name: "Local simulator" });
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("simulator").textContent).toBe("true");
     expect(screen.queryByTestId("preview-page")).toBeNull();
     // Only `active` crosses to the local renderer: no computer, project or URL.
     expect(renderLocalSimulator).toHaveBeenLastCalledWith({ active: true });
     // Back to the dev server: the simulator unmounts.
-    fireEvent.click(toggle);
+    fireEvent.click(toggle());
     expect(screen.queryByTestId("simulator")).toBeNull();
     expect(screen.getByTestId("preview-page")).toBeTruthy();
+  });
+
+  it("leaves the simulator's own header as the only header, with just the target toggle beside it (17.5)", async () => {
+    const Tab = previewTab(source({ renderLocalSimulator: () => <header data-testid="sim-header">iPhone 16 · iOS 18.2</header> }))!.component;
+    render(<Tab context={context} />);
+    await screen.findByTestId("preview-page");
+
+    fireEvent.click(screen.getByRole("button", { name: "Local simulator" }));
+    expect(screen.queryByRole("toolbar", { name: "Preview" })).toBeNull();
+    for (const name of ["Back", "Reload", "Open in a Browser tab"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByText("Opens in a tab with ⌘↵")).toBeNull();
+    const toggle = screen.getByRole("button", { name: "Local simulator" });
+    expect(toggle.closest("[data-preview-target-toggle]")?.className).toContain("right-2");
+    expect(screen.getByTestId("sim-header")).toBeTruthy();
   });
 
   it("has no local simulator target on Web", async () => {
