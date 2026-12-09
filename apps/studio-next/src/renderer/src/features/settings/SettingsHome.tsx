@@ -5,6 +5,8 @@ import { pageById, type NavPage, type PageId } from "./nav";
 import { AiUsagePage } from "./pages/AiUsage";
 import { ComputerDetail } from "./pages/ComputerDetail";
 import { ShortcutsPage } from "./pages/Shortcuts";
+import { CliPage } from "./pages/Cli";
+import { McpPage } from "./pages/Mcp";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
@@ -77,6 +79,10 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <AppearancePage />;
     case "shortcuts":
       return <ShortcutsPage />;
+    case "cli":
+      return <CliPage />;
+    case "mcp":
+      return <McpPage />;
     case "computers":
       return harness ? <ComputerDetail cardId={harness} /> : <ComputersPage />;
     default:

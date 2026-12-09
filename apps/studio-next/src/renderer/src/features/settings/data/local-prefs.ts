@@ -34,6 +34,10 @@ export interface LocalPrefs {
   cliShellIntegration: boolean;
   /** 3g.11 rebinding: command id -> keys ("" = unbound). Needs a keybindings route to follow the owner across devices. */
   shortcuts: Record<string, string>;
+  /** 3g.19 MCP approvals: needs an owner MCP approval-policy route (today per tool on each server). */
+  mcpAskWrites: boolean;
+  mcpAutoReadOnly: boolean;
+  mcpCoordinators: boolean;
   set<K extends Exclude<keyof LocalPrefs, "set">>(key: K, value: LocalPrefs[K]): void;
 }
 
@@ -56,5 +60,8 @@ export const useLocalPrefs = create<LocalPrefs>()(persist((set) => ({
   cliOpenLinks: true,
   cliShellIntegration: true,
   shortcuts: {},
+  mcpAskWrites: true,
+  mcpAutoReadOnly: true,
+  mcpCoordinators: false,
   set: (key, value) => set({ [key]: value } as Partial<LocalPrefs>),
 }), { name: "studio-next.settings.local", version: 1 }));
