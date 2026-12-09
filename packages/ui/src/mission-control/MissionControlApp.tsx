@@ -102,10 +102,9 @@ export interface MissionControlAppProps {
  * (approvals, blocked states, memory pressure), plus agent pages opened from any of them. Every tab refreshes while visible.
  * WS-4 follow-up: fold Board, the queue and the new Activity rows into the Agents page tabs (Running · Board · Rabbits · Activity).
  */
-/** WS-4's `goals.create` (93.8), when the client carries it; New goal stays hidden until then. */
+/** WS-4's `goals.create` (93.8); a host client without it (older computer) keeps New goal hidden. */
 function goalCreator(client: AgentsMissionClient): ((input: NewGoalInput) => Promise<unknown>) | null {
-  const goals = client.goals as AgentsMissionClient["goals"] & { create?: (input: NewGoalInput) => Promise<unknown> };
-  return typeof goals.create === "function" ? (input) => goals.create!(input) : null;
+  return typeof client.goals.create === "function" ? (input) => client.goals.create(input) : null;
 }
 
 export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now }: MissionControlAppProps) {
