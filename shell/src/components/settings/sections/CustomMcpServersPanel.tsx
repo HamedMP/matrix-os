@@ -19,7 +19,8 @@ import {
 } from "@matrix-os/ui";
 import type { ConnectedService } from "./integrations-helpers";
 
-import { CUSTOM_MCP_UNAVAILABLE, CUSTOM_MCP_UNAVAILABLE_MESSAGE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
+import { CUSTOM_MCP_UNAVAILABLE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
+import { MCP_SERVERS_UNAVAILABLE_COPY } from "@matrix-os/ui/mcp-settings";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 
@@ -176,7 +177,7 @@ export function CustomMcpServersPanel({ connectedApps = [], appNames = {}, view 
       setError(null);
     } catch (loadError: unknown) {
       setError(loadError instanceof Error && loadError.message === CUSTOM_MCP_UNAVAILABLE
-        ? CUSTOM_MCP_UNAVAILABLE_MESSAGE : "Could not load Custom MCP servers.");
+        ? MCP_SERVERS_UNAVAILABLE_COPY : "Could not load Custom MCP servers.");
       throw loadError;
     } finally {
       setLoading(false);

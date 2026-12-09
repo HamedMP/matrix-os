@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { McpServerSummary } from "@matrix-os/contracts/public-api/mcp";
-import { canRetry, describeMcpServer, MCP_REASON_COPY, redactLogLines } from "./model";
+import { canRetry, describeMcpServer, MCP_CONNECTED_SERVERS_UNAVAILABLE_COPY, MCP_REASON_COPY, redactLogLines } from "./model";
 import { codingAgentArtworkSrc } from "../coding-agent-artwork.js";
 import { Pill } from "../studio/primitives/Pill.js";
 
@@ -49,7 +49,7 @@ export function McpServerStatus({ coreToolCount, servers, error, logs, onRetry }
           <Pill tone={coreToolCount === null ? "neutral" : "done"}>{coreToolCount === null ? "Unavailable" : "Running"}</Pill>
         </div>
         {/* The list below is connected servers; failing to read it says nothing about Core MCP. */}
-        {error ? <p role="status" className="mx-mcp__note">Connected servers didn't load right now.</p> : null}
+        {error ? <p role="status" className="mx-mcp__note">{MCP_CONNECTED_SERVERS_UNAVAILABLE_COPY}</p> : null}
         {servers === null && !error ? <p className="mx-mcp__note">Loading connected servers…</p> : null}
         {servers?.map((server) => (
           <ServerRow key={`${generation}:${server.id}`} server={server} logs={logs?.[server.id]} onRetry={onRetry} />
