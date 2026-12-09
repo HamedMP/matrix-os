@@ -12,6 +12,7 @@ export * from "./mobile-rows.js";
 export * from "./mobile-more.js";
 export * from "./mobile-settings-computers.js";
 export * from "./mobile-fleet.js";
+export * from "./mobile-needs-you.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";
