@@ -466,6 +466,12 @@ pub fn command(
                     return write(out, "Nothing was changed.\n");
                 }
             }
+            // Before anything is sent: an approval that could not be kept
+            // here is not asked for.
+            fsutil::ensure_private_dir(&ctx.paths.config_dir)?;
+            if !storage_is_safe(&ctx.paths) {
+                return Err(unsafe_storage(&ctx.paths));
+            }
             let (node, reply) = signed_post(&ctx.paths, REQUEST_PATH, br#"{"profile":"full"}"#)?;
             let answer = match reply.status {
                 200 | 202 => read_grant(&node, &reply),
@@ -510,7 +516,14 @@ pub fn command(
             HostRecord::remove(&ctx.paths)?;
             // Removed all the same; but where the directory itself can be
             // swapped, a copy someone set aside could come back.
-            if fsutil::is_real_dir(&ctx.paths.config_dir) && !storage_is_safe(&ctx.paths) {
+            // A directory that is gone is judged by the one it was in.
+            let uid = crate::privilege::current_uid();
+            let protected = if fsutil::is_real_dir(&ctx.paths.config_dir) {
+                storage_is_safe(&ctx.paths)
+            } else {
+                ctx.paths.config_dir.parent().is_some_and(|above| fsutil::dir_is_unreplaceable(above, uid))
+            };
+            if !protected {
                 return Err(unsafe_storage(&ctx.paths));
             }
             "This machine no longer asks to be, or acts as, a full Matrix computer. To withdraw the approval \

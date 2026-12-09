@@ -278,10 +278,8 @@ pub fn dir_is_unreplaceable(dir: &Path, uid: u32) -> bool {
     let Some(real) = resolve_through_closed_dirs(dir, uid) else {
         return false;
     };
-    let owned_and_closed = fs::symlink_metadata(&real)
-        .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0);
-    // On macOS a rule can open what the mode bits close.
-    owned_and_closed && !crate::acl::grants_access(&real.ancestors().collect::<Vec<_>>())
+    fs::symlink_metadata(&real)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
 }
 
 /// Follows `path` one name at a time, the way the kernel will, and
@@ -313,6 +311,9 @@ fn resolve_through_closed_dirs(path: &Path, uid: u32) -> Option<std::path::PathB
     if !closed(&current) {
         return None;
     }
+    // Every directory passed, the ones a link or `..` leaves behind too:
+    // on macOS each is also asked for access rules at the end.
+    let mut passed = vec![current.clone()];
     while let Some(name) = pending.pop_front() {
         match Path::new(&name).components().next() {
             Some(Component::RootDir) => current = std::path::PathBuf::from("/"),
@@ -333,6 +334,7 @@ fn resolve_through_closed_dirs(path: &Path, uid: u32) -> Option<std::path::PathB
                     target.append(&mut pending);
                     pending = target;
                 } else if closed(&next) {
+                    passed.push(next.clone());
                     current = next;
                 } else {
                     return None;
@@ -340,7 +342,8 @@ fn resolve_through_closed_dirs(path: &Path, uid: u32) -> Option<std::path::PathB
             }
         }
     }
-    Some(current)
+    let passed: Vec<&Path> = passed.iter().map(std::path::PathBuf::as_path).collect();
+    (!crate::acl::grants_access(&passed)).then_some(current)
 }
 
 /// True when another process holds the lock on `path`. Never creates it.

@@ -136,6 +136,18 @@ fn may_run(program: &Path) -> bool {
     installed_by_root_or_owner(program).as_deref() == Some(program)
 }
 
+/// True when a connection to `socket` is accepted, or is still waiting
+/// after two seconds (a listener whose queue is full). False only for a
+/// missing socket or a refused connection.
+fn something_listens(socket: &Path) -> bool {
+    let (answer, waiting) = std::sync::mpsc::channel();
+    let socket = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = answer.send(std::os::unix::net::UnixStream::connect(socket).is_ok());
+    });
+    waiting.recv_timeout(Duration::from_secs(2)).unwrap_or(true)
+}
+
 /// The user-space daemon's own files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TsPaths {
@@ -724,7 +736,7 @@ pub fn command(
             // not it answered just now: a daemon that is busy must not be
             // mistaken for none, or its later answer would be taken for
             // the answer of the one started here.
-            let listening = std::os::unix::net::UnixStream::connect(ts.socket()).is_ok();
+            let listening = something_listens(&ts.socket());
             let own = match status(&cli, Some(&ts.socket())) {
                 Some(_) => None,
                 None if listening => None,
