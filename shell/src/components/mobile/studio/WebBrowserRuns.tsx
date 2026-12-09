@@ -40,9 +40,8 @@ function WebBrowserRun({ home, runId, onBack }: { home: StudioComputer; runId: s
     } catch (cause: unknown) {
       console.warn("[web-mobile] browser run action failed", cause instanceof Error ? cause.name : typeof cause);
       setError(failure);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   if (!run.data) {

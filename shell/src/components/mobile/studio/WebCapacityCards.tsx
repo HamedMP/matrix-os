@@ -44,9 +44,8 @@ export function WebCapacityCards({ home }: { home: StudioComputer }) {
     } catch (cause: unknown) {
       console.warn("[web-mobile] capacity action failed", cause instanceof Error ? cause.name : typeof cause);
       setError(failure);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return (

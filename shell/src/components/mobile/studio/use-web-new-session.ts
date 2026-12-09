@@ -32,25 +32,31 @@ export function useWebNewSession({ gatewayUrl, computerLabel, openSession, openC
     }
     setBusy(true);
     setError(null);
+    // Only the request sits in the try: the React Compiler can't lower `finally` or a `throw` inside `try`.
+    let ref: string | null = null;
     try {
-      const ref = kind === "agent"
+      ref = kind === "agent"
         ? await spawnWebAgent(gatewayUrl, { harness, task, name: createShellSessionName() })
         : await createWebTerminal(gatewayUrl);
-      if (kind === "terminal" && (!ref || !parseTerminalRefKey(ref))) throw new Error("No terminal tab");
-      setOpen(false);
-      refresh();
-      // An agent whose tab is not known yet still shows in the list after the refresh.
-      if (ref && parseTerminalRefKey(ref)) openSession(`here/${ref}`);
     } catch (failure: unknown) {
       console.warn("[web-mobile] new session failed", kind, failure instanceof Error ? failure.name : typeof failure);
-      if (kind === "agent") {
-        setError(failure instanceof WebFeatureUnsupportedError ? `Update Matrix on ${computerLabel} to start agents from the phone.` : "Couldn't start the agent. Try again.");
-      } else {
-        setError("Couldn't start a terminal. Try again.");
-      }
-    } finally {
+      setError(kind === "agent"
+        ? failure instanceof WebFeatureUnsupportedError ? `Update Matrix on ${computerLabel} to start agents from the phone.` : "Couldn't start the agent. Try again."
+        : "Couldn't start a terminal. Try again.");
       setBusy(false);
+      return;
     }
+    setBusy(false);
+    const opened = ref !== null && Boolean(parseTerminalRefKey(ref));
+    if (kind === "terminal" && !opened) {
+      console.warn("[web-mobile] new session failed", kind, "NoTerminalTab");
+      setError("Couldn't start a terminal. Try again.");
+      return;
+    }
+    setOpen(false);
+    refresh();
+    // An agent whose tab is not known yet still shows in the list after the refresh.
+    if (ref && opened) openSession(`here/${ref}`);
   };
 
   return {

@@ -148,9 +148,8 @@ function SteerDrawer({ open, onOpenChange, name, childNodes, initialMode, onSend
       setPicked(null);
     } catch (failure: unknown) {
       setError(failureText(failure));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   return (
     <Drawer open={open} onOpenChange={(next) => { if (!next) setPicked(null); onOpenChange(next); }}>
@@ -208,9 +207,8 @@ function SpawnDrawer({ open, onOpenChange, onSpawn }: {
       setTask("");
     } catch (failure: unknown) {
       setError(failureText(failure));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>

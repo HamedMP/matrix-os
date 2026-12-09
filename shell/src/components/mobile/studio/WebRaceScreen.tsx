@@ -32,15 +32,15 @@ export function WebRaceScreen({ computer, raceId, onBack, onPicked }: {
     if (!race.data) return;
     setBusy(entryId);
     setFailure(null);
+    // No `finally`: the React Compiler can't lower one, so busy is cleared after the catch.
     try {
       queryClient.setQueryData(key, await pickRaceWinner(computer, race.data, entryId));
       onPicked();
     } catch (cause: unknown) {
       console.warn("[web-mobile] race pick failed", cause instanceof Error ? cause.name : typeof cause);
       setFailure("Couldn't pick it. The race may have changed; look again.");
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   };
 
   return (

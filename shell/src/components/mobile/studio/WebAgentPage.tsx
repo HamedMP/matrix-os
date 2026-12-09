@@ -120,9 +120,8 @@ export function WebAgentPage({ home, lineageId, onBack, onOpenAgent }: {
     } catch (failure: unknown) {
       console.warn("[web-mobile] page send failed", failure instanceof Error ? failure.name : typeof failure);
       setError("Couldn't send. Your message is still here.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   const header = page.data ? agentPageHeader(page.data) : null;

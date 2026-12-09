@@ -45,9 +45,8 @@ export function WebMoveSheet({ home, nodeId, open, onOpenChange, onMoved }: {
     } catch (failure: unknown) {
       console.warn("[web-mobile] move failed", failure instanceof Error ? failure.name : typeof failure);
       setError("Couldn't move it. Try again.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return (

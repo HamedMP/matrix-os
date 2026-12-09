@@ -38,9 +38,8 @@ export function WebAcademyHome({ home, onBack }: { home: StudioComputer; onBack:
     } catch (cause: unknown) {
       console.warn("[web-mobile] lesson start failed", cause instanceof Error ? cause.name : typeof cause);
       setNotice("Couldn't start the lesson. Try again.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const dismiss = async (id: string) => {
     try {

@@ -33,9 +33,8 @@ export function WebAlwaysAllowSheet({ home, pending, open, onOpenChange, onDone 
     } catch (failure: unknown) {
       console.warn("[web-mobile] always allow failed", failure instanceof Error ? failure.name : typeof failure);
       setError("Couldn't save the rule. Try again.");
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return (
