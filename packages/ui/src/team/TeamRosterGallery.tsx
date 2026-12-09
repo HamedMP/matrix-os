@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "../Button.js";
 import { TeamPage } from "./TeamPage.js";
+import { TeamTicketBoardPreview } from "./assignment/TeamTicketBoardPreview.js";
 import type { TeamRosterDetails } from "./TeamRoster.js";
 import type { TeamPageView } from "./team-roster-model.js";
 
@@ -49,7 +50,7 @@ export function TeamRosterGallery() {
           if (employee) setDestination(employee.computer.name);
         },
         tickets: { sources: ["Linear", "GitHub", "GitLab", "Jira"], open: 23, onRabbits: 9,
-          content: <section><h2>Tickets</h2><p>ENG-732 · Yuhan</p></section> },
+          content: <TeamTicketBoardPreview /> },
       }} />
   </section>;
 }
