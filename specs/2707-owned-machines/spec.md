@@ -642,6 +642,17 @@ transaction as election. Never switch to a different writer on heartbeat loss.
 Test simultaneous claims, retries, foreign IDs, offline hosts, fresh sign-in
 without an entitlement, and a second client resolving the same route.
 
+### Studio host selection
+
+Settings → Computers → Host (section 93.1) shows the authenticated owner's
+enrolled computers, their reported availability and the current host. A fresh
+owner can confirm an online computer by name through the same election as
+onboarding. Read the resulting platform selection before displaying the Host
+badge. Keep the existing selection visible when its computer goes offline.
+A transfer requires a separate data operation and cannot use first election.
+Both shells use the shared Settings panel. An enrolled Web shell that only
+has a routing cookie opens the owner approval page for its explicit bearer.
+
 ### Signed full-computer request and grant
 
 A paired matrix-node posts `{"profile":"full"}` to `/api/compute-nodes/host/request`.
@@ -666,6 +677,12 @@ and owner approval issue a new slot and epoch. Pairing revocation invalidates
 both collection and readiness. Remote
 routing also requires a verified ingress bound to the same full computer. A
 signed self-report alone does not establish an HTTP route to a user's gateway.
+
+Studio frame 93.3 uses the Electron updater snapshot for the download version
+and restart action. Show the count of observed running terminal agents only
+when their engine reports it. A completed host upgrade or preserved scrollback
+requires a corresponding runtime observation. Closing the panel leaves the
+update staged. A restart always goes through the existing provider drain.
 
 ### Update acceptance
 

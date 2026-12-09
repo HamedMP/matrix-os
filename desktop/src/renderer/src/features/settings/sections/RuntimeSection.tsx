@@ -1,6 +1,7 @@
 import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons";
 import { useMemo, useEffect } from "react";
-import { OwnedComputersPanel, type OwnedComputersTransport } from "@matrix-os/ui/owned-computers";
+import { createOwnedComputersTransport } from "../owned-computers-transport";
+import { OwnedComputersPanel } from "@matrix-os/ui/owned-computers";
 import {
   matrixComputerAvailabilityLabel,
   type MatrixComputer,
@@ -92,16 +93,7 @@ export default function RuntimeSection() {
   const selectedSlot = serverSelectedSlot ?? runtimeSlot;
   const api = useConnection((state) => state.api);
   const userId = useConnection((state) => state.userId);
-  // Owned computers are account-scoped platform routes; never add a runtime selector.
-  const ownedTransport = useMemo<OwnedComputersTransport | null>(() => {
-    if (!api) return null;
-    const platform = api.forRuntime("primary");
-    return {
-      get: (path) => platform.get<unknown>(path, { maxBytes: 16_384 }),
-      patch: (path, body) => platform.patch<unknown>(path, body, { maxBytes: 4_096 }),
-      remove: async (path) => { await platform.delete<unknown>(path, undefined, { omitErrorBody: true }); },
-    };
-  }, [api]);
+  const ownedTransport = useMemo(() => api && createOwnedComputersTransport(api), [api]);
 
   useEffect(() => {
     void refresh();

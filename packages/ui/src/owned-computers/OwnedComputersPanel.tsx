@@ -5,6 +5,7 @@ import { Button } from "../Button";
 import { Input } from "../Input";
 import { Dialog } from "../Dialog";
 import { DialogFooter } from "../DialogFooter";
+import { HostComputerPanel } from "./HostComputerPanel";
 import { DialogTitle } from "../DialogTitle";
 import { InstallCommand, OwnedStatusDot } from "./owned-computer-controls";
 import {
@@ -64,6 +65,7 @@ function OwnedComputersContent({ transport, onChanged }: { transport: OwnedCompu
     window.addEventListener("keydown", swallowEscape, true);
     return () => window.removeEventListener("keydown", swallowEscape, true);
   }, [confirmOpen]);
+  const [showHost, setShowHost] = useState(false);
   const [showInstall, setShowInstall] = useState(false);
   // List loads never race changes: a load is applied only if no change was in
   // flight or started while it ran. A discarded load is retried once all
@@ -203,6 +205,7 @@ function OwnedComputersContent({ transport, onChanged }: { transport: OwnedCompu
   }
 
   const { list } = state;
+  if (showHost) return <HostComputerPanel now={now} transport={transport} computers={list.computers} onBack={() => setShowHost(false)} />;
   const atLimit = ownedComputersAtLimit(list);
   return (
     <section aria-label="Your own computers" className="flex flex-col gap-3">
@@ -212,6 +215,7 @@ function OwnedComputersContent({ transport, onChanged }: { transport: OwnedCompu
           <p className="text-xs opacity-70">Free Matrix computers on your laptop or server. {list.computers.length} of {list.limit} used.</p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setShowHost(true)}>Host computer</Button>
           <Button variant="ghost" size="sm" onClick={() => load("background")}>Refresh</Button>
           {list.computers.length > 0 ? (
             <Button

@@ -1,3 +1,4 @@
+import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
@@ -335,6 +336,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           <Titlebar
             trafficLights={desktopTrafficLights()}
             signedIn={status === "signed-in"}
+            actions={<StudioUpdateButton api={api} activeAgents={local.state.status === "ready"
+              ? localFacts.filter(fact => fact.agent && !fact.finished && (fact.status === "working" || fact.status === "blocked")).length : null} />}
             agentSlot={<DesktopRabbitMark part="talk" />}
             brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} agentMark={agentEnabled ? <DesktopRabbitMark part="rabbit" /> : undefined} />}
             sidebarCollapsed={layout.sidebarCollapsed}
