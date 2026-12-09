@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
 import {
   OWNED_MACHINE_LIMIT_PER_ACCOUNT,
+  WORKSPACE_HOST_PATH,
   OwnedComputerUpdateRequestSchema,
   OwnedEnrollApproveRequestSchema,
   OwnedMachineUserCodeSchema,
@@ -175,7 +176,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     }
   });
 
-  routes.get('/api/auth/workspace-host', async (c) => {
+  routes.get(WORKSPACE_HOST_PATH, async (c) => {
     const owner = await guard(c, true);
     if (typeof owner !== 'string') return owner;
     try {
@@ -186,7 +187,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     }
   });
 
-  routes.put('/api/auth/workspace-host', limit, async (c) => {
+  routes.put(WORKSPACE_HOST_PATH, limit, async (c) => {
     const owner = await guard(c, false);
     if (typeof owner !== 'string') return owner;
     const body = MachineIdParamSchema.strict().safeParse(await readOwnedJson(c));

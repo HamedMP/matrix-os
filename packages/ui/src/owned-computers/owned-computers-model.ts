@@ -16,6 +16,7 @@ export const OWNED_COMPUTER_INSTALL_COMMAND =
 export interface OwnedComputersTransport {
   /** `init.signal` aborts a list load the panel no longer needs (unmount or a newer load). */
   get(path: string, init?: { signal?: AbortSignal }): Promise<unknown>;
+  put?(path: string, body: unknown): Promise<unknown>;
   patch(path: string, body: unknown): Promise<unknown>;
   remove(path: string): Promise<void>;
 }
