@@ -46,6 +46,9 @@ Commands:
                     Install the newest signed release; goes back by itself if
                     the new version is not healthy within the wait (default 30)
   rollback          Go back to the version that ran before the last update
+  power [--json] [--keep-awake-ac on|off]
+                    Show the power source; keep this machine awake while
+                    it is plugged in and the node runs
   device-policy [--json]
                     Show what an administrator's device policy allows here
   self-check        Verify this binary runs here and its config is readable
@@ -80,6 +83,11 @@ pub enum Command {
     /// Show the administrator's device policy on this machine, if any.
     DevicePolicy {
         json: bool,
+    },
+    /// Show the power source, or switch `keep awake on AC`.
+    Power {
+        json: bool,
+        keep_awake_ac: Option<bool>,
     },
     Install,
     Start,
@@ -119,6 +127,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut name: Option<String> = None;
     let (mut json, mut qr, mut tailscale, mut yes, mut local) = (false, false, false, false, false);
     let mut keep_pairing = false;
+    let mut keep_awake_ac = None;
     let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
 
@@ -128,8 +137,19 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Short('h') | Long("help") => return Ok(Invocation { command: Command::Help, allow_root }),
             Short('V') | Long("version") => return Ok(Invocation { command: Command::Version, allow_root }),
             Long("allow-root") => allow_root = true,
+            Long("keep-awake-ac") if command == Some("power") => {
+                let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
+                keep_awake_ac = Some(match raw.to_str() {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => return Err(Error::usage("--keep-awake-ac takes `on` or `off`.")),
+                });
+            }
             Long("json")
-                if matches!(command, Some("status" | "pair" | "capacity" | "health" | "device-policy")) =>
+                if matches!(
+                    command,
+                    Some("status" | "pair" | "capacity" | "health" | "device-policy" | "power")
+                ) =>
             {
                 json = true
             }
@@ -179,6 +199,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("run") => Command::Run,
         Some("health") => Command::Health { json },
         Some("device-policy") => Command::DevicePolicy { json },
+        Some("power") => Command::Power { json, keep_awake_ac },
         Some("install") => Command::Install,
         Some("start") => Command::Start,
         Some("stop") => Command::Stop,
@@ -274,6 +295,7 @@ fn execute(
         | Command::Stop
         | Command::Uninstall { .. }
         | Command::Update(_)
+        | Command::Power { keep_awake_ac: Some(_), .. }
         | Command::Rollback => Some(paths.lock_lifecycle()?),
         _ => None,
     };
@@ -331,6 +353,7 @@ fn execute(
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
         Command::DevicePolicy { json } => crate::policy::command(ctx.env, json, stdout),
+        Command::Power { json, keep_awake_ac } => crate::power::command(&ctx, keep_awake_ac, json, stdout),
         Command::Install => install::install(&ctx, stdout),
         Command::Start => install::start(&ctx, stdout),
         Command::Stop => install::stop(&ctx, stdout),

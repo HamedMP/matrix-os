@@ -34,11 +34,18 @@ impl Channel {
 pub struct Config {
     pub platform_url: String,
     pub channel: Channel,
+    /// Ask the system not to sleep while this machine is plugged in and
+    /// the node runs. Off unless the owner switches it on.
+    pub keep_awake_on_ac: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { platform_url: DEFAULT_PLATFORM_URL.to_string(), channel: Channel::Stable }
+        Config {
+            platform_url: DEFAULT_PLATFORM_URL.to_string(),
+            channel: Channel::Stable,
+            keep_awake_on_ac: false,
+        }
     }
 }
 
@@ -162,7 +169,11 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let root = tempfile::tempdir().unwrap();
         let paths = paths(root.path());
-        let config = Config { platform_url: "https://example.test".into(), channel: Channel::Preview };
+        let config = Config {
+            platform_url: "https://example.test".into(),
+            channel: Channel::Preview,
+            keep_awake_on_ac: true,
+        };
         config.save(&paths).unwrap();
         assert_eq!(Config::load(&paths, &env_of(&[])).unwrap(), config);
         assert_eq!(std::fs::metadata(&paths.config_dir).unwrap().mode() & 0o777, 0o700);
