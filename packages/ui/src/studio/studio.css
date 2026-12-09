@@ -21,7 +21,7 @@
   --studio-focus-color: var(--studio-ring);
   --studio-focus-outline: 1px solid var(--studio-focus-color);
   --studio-focus-offset: 1px;
-  --studio-selected-bg: var(--studio-sidebar-selected);
+  --studio-selected-bg: var(--studio-surface-hover); /* selected rows on cards; sidebars keep --studio-sidebar-selected */
 }
 /* Theme scripts set --ring inline on <html>; body re-scopes the shadcn and legacy ring names to the Studio ring. */
 [data-studio-v2] body {
