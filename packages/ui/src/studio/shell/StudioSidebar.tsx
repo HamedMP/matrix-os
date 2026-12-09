@@ -177,6 +177,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
         <SectionHeader
           label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
           note={selection === "all" ? "grouped by computer" : undefined}
+          emphasis="strong"
           actions={<IconButton icon={ListFilter} label="Filter sessions" onClick={focusSearch} />}
         />
         {notice}

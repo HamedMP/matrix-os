@@ -142,7 +142,13 @@
 .st-section-header-label { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .st-section-header-count { font: var(--studio-text-caption); color: var(--studio-text-faint); flex: none; }
 .st-section-header-note { font: var(--studio-text-caption); color: var(--studio-text-faint); flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.st-section-header-spacer { flex: 1; min-width: 4px; }
+.st-section-header-spacer { flex: 1; min-width: 1px; }
+.st-section-header[data-emphasis="strong"] .st-section-header-label { color: var(--studio-text-primary); }
+/* "All computers · grouped by computer" is a few px wider in Matrix Geist than in Figma: give the note the right inset. */
+.st-section-header:has(.st-section-header-note) { padding-right: 0; }
+.st-section-header:has(.st-section-header-note) .st-section-header-spacer { min-width: 0; }
+/* Chats group `3191:174210`: a hairline above the header. */
+.st-section-header[data-section="chats"] { border-top: 1px solid var(--studio-border-default); border-radius: 0; }
 .st-section-header > button, .st-section-header > .st-icon-btn { flex: none; }
 
 /* Rows: project `3031:122`, session `3031:150`, sidebar item `3179:121530` */
@@ -154,8 +160,7 @@
 .st-row:hover { background: var(--studio-sidebar-hover); }
 .st-row[aria-selected="true"] { background: var(--studio-sidebar-selected); }
 .st-row:focus-visible { box-shadow: inset 0 0 0 1px var(--studio-ring); }
-.st-row[data-dim="true"] { color: var(--studio-text-muted); }
-.st-row[data-dim="true"] .st-status { opacity: 0.5; }
+.st-row[data-dim="true"] { opacity: 0.6; }
 .st-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-row-label[data-weight="medium"] { font: var(--studio-text-body-medium); }
 .st-row-meta { flex: none; font: var(--studio-text-caption); color: var(--studio-text-faint); white-space: nowrap; }
@@ -163,6 +168,15 @@
 .st-row-meta[data-tone="failed"] { color: var(--studio-tint-text-failed); }
 .st-row-meta[data-tone="working"] { color: var(--studio-tint-text-working); }
 .st-row svg { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
+/* Status keeps its own tone and size (Figma 3030:9: 12 px spinner, 14 px dot box). */
+.st-row .st-status svg { color: inherit; width: 12px; height: 12px; }
+.st-row .st-status svg.st-status-dot { width: 14px; height: 14px; }
+/* Computer rows (Figma 3191:174125 / 3088:39545): the dot follows the name; meta sits next to it in the tree. */
+.st-row[data-computer] .st-row-label { flex: 0 1 auto; }
+.st-row[data-computer] .st-row-spacer { flex: 1; min-width: 1px; }
+.st-row[data-computer="option"] > svg:first-child { width: 16px; height: 16px; }
+.st-row[data-computer="tree"] { gap: 7px; padding-right: 4px; }
+.st-row[data-computer="tree"] .st-row-hover-action { display: inline-flex; }
 .st-row-chevron { width: 12px; height: 12px; transition: transform var(--studio-motion-status) linear; }
 .st-row-chevron[data-expanded="false"] { transform: rotate(-90deg); }
 .st-row-tile {

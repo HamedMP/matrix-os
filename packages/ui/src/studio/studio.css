@@ -22,6 +22,7 @@
 /* Status glyph `3030:9` */
 .st-status { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; }
 .st-status svg { width: 12px; height: 12px; }
+.st-status svg.st-status-dot { width: 14px; height: 14px; }
 .st-status[data-status="working"] { color: var(--studio-status-working); }
 .st-status[data-status="working"] svg { animation: st-spin var(--studio-motion-spinner) linear infinite; }
 .st-status[data-status="needs-you"] { color: var(--studio-status-needs-you); }
@@ -38,7 +39,7 @@
 .st-dot { width: 6px; height: 6px; border-radius: var(--studio-radius-full); flex: none; background: var(--studio-status-idle); }
 .st-dot[data-state="connected"] { background: var(--studio-status-done); }
 .st-dot[data-state="reconnecting"] { background: var(--studio-status-working); }
-.st-dot[data-state="offline"], .st-dot[data-state="unavailable"] { background: var(--studio-status-failed); }
+.st-dot[data-state="offline"], .st-dot[data-state="unavailable"] { background: var(--studio-status-idle); }
 .st-dot[data-state="signed-out"] { background: var(--studio-status-idle); }
 .st-dot[data-stale="true"] { background: transparent; box-shadow: inset 0 0 0 1px var(--studio-status-idle); }
 
