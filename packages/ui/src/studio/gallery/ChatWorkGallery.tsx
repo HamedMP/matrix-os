@@ -4,6 +4,8 @@ import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCar
 import { ChatNoticeCard } from "../../chat/ChatNoticeCard.js";
 import { ChatDiffCard } from "../../chat/ChatDiffCard.js";
 import { ChatPlanCard } from "../../chat/ChatPlanCard.js";
+import { ChatRunOnMenu } from "../../chat/composer/ChatRunOnMenu.js";
+import { ComputerMark } from "../primitives/ComputerMark.js";
 import { StudioModelPickerContent } from "../../chat/composer/StudioModelPicker.js";
 import { STUDIO_PICKER_FIXTURE } from "./studio-picker-fixture.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
@@ -54,6 +56,19 @@ export function ChatWorkGallery() {
           context="in matrix-os · Main computer"
           onDecision={() => undefined}
         />
+        <div style={{ width: 360, alignSelf: "flex-end", border: "1px solid var(--studio-border-default)", borderRadius: 12, background: "var(--studio-surface-raised)", boxShadow: "var(--studio-shadow-dialog)" }}>
+          <ChatRunOnMenu selectedId="mac" onSelect={() => undefined} localLabel="this Mac" computers={[
+            { id: "mac", name: "This Mac", harnesses: ["Claude", "Codex", "Pi"], mark: <ComputerMark identity={{ emoji: "💻", color: "cyan" }} /> },
+            { id: "main", name: "Main computer", harnesses: ["Matrix AI", "Claude"], mark: <ComputerMark identity={{ emoji: "🐇", color: "violet" }} /> },
+            { id: "build", name: "build-server", harnesses: ["Codex", "OpenCode"], mark: <ComputerMark identity={{ emoji: "🛠", color: "lime" }} /> },
+            { id: "laptop", name: "old-laptop", harnesses: [], disabledReason: "Offline", mark: <ComputerMark identity={{ emoji: "📦", color: "slate" }} /> },
+          ]} localHarnesses={[
+            { id: "claude", name: "Claude", agent: "claude", state: "signed_in" },
+            { id: "codex", name: "Codex", agent: "codex", state: "signed_in" },
+            { id: "pi", name: "Pi", agent: "pi", state: "token_shared" },
+            { id: "opencode", name: "OpenCode", agent: "opencode", state: "sign_in", onSignIn: () => undefined },
+          ]} />
+        </div>
         <div style={{ width: 380, alignSelf: "flex-end", border: "1px solid var(--studio-border-default)", borderRadius: 14, background: "var(--studio-surface-raised)", boxShadow: "var(--studio-shadow-float)" }}>
           <StudioModelPickerContent {...STUDIO_PICKER_FIXTURE} selected={STUDIO_PICKER_FIXTURE.choices[0]!} onSelect={() => undefined}
             computerLabel="Main computer" paidThrough="Claude Max · hamed@" effort={{ value: "high", options: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }], onChange: () => undefined }} />
