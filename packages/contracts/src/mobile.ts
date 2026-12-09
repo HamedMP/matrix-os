@@ -9,6 +9,7 @@ import { computerDisplayName } from "./mobile-rows.js";
  */
 
 export * from "./mobile-rows.js";
+export * from "./mobile-more.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";

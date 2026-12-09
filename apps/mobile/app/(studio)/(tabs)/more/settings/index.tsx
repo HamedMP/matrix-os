@@ -11,6 +11,8 @@ import RabbitIcon from "@hugeicons/core-free-icons/RabbitIcon";
 import RoboticIcon from "@hugeicons/core-free-icons/RoboticIcon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
 
+import { profileDetail, profileInitials } from "@matrix-os/contracts/mobile";
+
 import { SettingsCard, SettingsLinkRow, StudioSettingsScreen } from "@/components/studio-settings/SettingsChrome";
 import {
   THEME_LABELS,
@@ -21,12 +23,6 @@ import {
 } from "@/lib/studio/settings-queries";
 
 const SETTINGS = "/(studio)/(tabs)/more/settings";
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const letters = parts.length > 1 ? `${parts[0]![0]}${parts[parts.length - 1]![0]}` : (parts[0] ?? "").slice(0, 2);
-  return letters.toUpperCase() || "?";
-}
 
 /**
  * M12.2 Settings home `3233:10423` (dark `3233:10608`). The sections hidden on
@@ -44,7 +40,7 @@ export default function StudioSettingsIndex() {
   const name = user?.fullName ?? user?.firstName ?? user?.username ?? null;
   const email = user?.primaryEmailAddress?.emailAddress ?? null;
   const plan = billing.data?.plan ?? null;
-  const profileDetail = [email, plan ? `${plan} plan` : null].filter(Boolean).join(" · ");
+  const detail = profileDetail(email, plan);
   const ready = providers.data?.harnesses.filter((harness) => harness.status === "Ready").length;
   const computerCount = computers.data?.computers.length;
 
@@ -54,10 +50,10 @@ export default function StudioSettingsIndex() {
         <SettingsCard>
           <SettingsLinkRow
             label={name ?? email ?? "Account"}
-            detail={name ? profileDetail : plan ? `${plan} plan` : undefined}
+            detail={name ? detail : plan ? `${plan} plan` : undefined}
             leading={(
               <View style={styles.avatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                <Text style={styles.initials}>{initialsOf(name ?? email ?? "")}</Text>
+                <Text style={styles.initials}>{profileInitials(name ?? email ?? "")}</Text>
               </View>
             )}
             accessibilityLabel="Open your profile"
