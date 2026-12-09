@@ -9,6 +9,9 @@ import type { AccountObservation } from "./AccountQuotaList.js";
 /** Opens a harness's sign-in on this computer; provided by the Agents & providers view. */
 export const AccountSignInContext = createContext<((harnessInstanceId: string, kind: ProviderHarnessKind) => void) | undefined>(undefined);
 
+/** The Accounts card's Add account control; provided by the Agents & providers view. */
+export const AccountAddContext = createContext<ReactNode>(null);
+
 /** "resets in 1h 12m" from a reset time; null once it has passed. */
 export function resetsIn(resetsAt: string | null | undefined, now: number): string | null {
   if (!resetsAt) return null;
@@ -69,6 +72,7 @@ export function AccountsOverview({ snapshot, observations, now, ranks = {}, acti
   rowMenu?: (account: ProviderAccount) => ReactNode;
 }) {
   const signIn = useContext(AccountSignInContext);
+  const addAccount = useContext(AccountAddContext);
   const harnessesOf = (account: ProviderAccount) => snapshot.harnesses.filter((harness) => harness.accountIds.includes(account.id));
   // The same balance the Chat credit card shows (chat availability within the monthly budget).
   const credit = snapshot.accessSources.find((source) => source.kind === "matrix_gateway" && source.usage.kind === "managed_credit");
@@ -80,7 +84,7 @@ export function AccountsOverview({ snapshot, observations, now, ranks = {}, acti
     <section className="mx-settings-card mx-account-quotas" aria-label="Accounts">
       <header className="mx-settings-card__head">
         <h3 className="mx-settings-card__title">Accounts <small>{count}</small></h3>
-        {actions}
+        {actions ?? addAccount}
       </header>
       {count === 0 ? <p className="mx-account-quotas__empty">No accounts on this computer yet. Add a subscription or API key.</p> : null}
       {snapshot.accounts.map((account) => {

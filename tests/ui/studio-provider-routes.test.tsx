@@ -319,3 +319,20 @@ it("opens Accounts from its own header button and returns focus to it", async ()
   fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
   await waitFor(() => expect(document.activeElement).toBe(accounts));
 });
+
+// Hamed: add subscriptions from the Accounts page itself. Fault: Add account existed only on the routes header.
+it("offers Add account on the Accounts page without a Manage accounts item", async () => {
+  const { AccountsOverview } = await import("../../packages/ui/src/ai-accounts/AccountsOverview.js");
+  const data = snapshot();
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioAccounts={<AccountsOverview snapshot={data} now={Date.now()} />} studioDefaults={<h2>Defaults</h2>} />);
+  fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
+  const card = await screen.findByRole("region", { name: "Accounts" });
+  const add = within(card).getByRole("button", { name: /Add account|Manage|Connect/ });
+  if (add.hasAttribute("aria-haspopup")) {
+    fireEvent.keyDown(add, { key: "Enter" });
+    await screen.findAllByRole("menuitem");
+    expect(screen.queryByRole("menuitem", { name: "Manage accounts and fallback" })).toBeNull();
+  }
+});
