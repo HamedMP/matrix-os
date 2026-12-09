@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
+// Static, not per-test dynamic imports: the launch modules pull in the shell stores, and compiling that graph
+// (MATRIX_TEST_REACT_COMPILER=1) took ~40 s inside whichever case imported first, past the 20 s test timeout.
+import { resolveAppBridgeLaunch } from "../../shell/src/lib/app-bridge-launch";
+import { catalogAppLaunchPath } from "../../shell/src/lib/app-catalog-launch";
 describe("gallery bridge permission", () => {
   it("grants only exact catalog GET and safe install POST to gallery", () => {
     expect(
@@ -57,8 +61,6 @@ describe("gallery bridge permission", () => {
 });
 
 it.each([2049,4096])("opens a catalog-verified long owner root at %i characters through its manifest identity",async length=>{
- const {resolveAppBridgeLaunch}=await import("../../shell/src/lib/app-bridge-launch");
- const {catalogAppLaunchPath}=await import("../../shell/src/lib/app-catalog-launch");
  const count=Math.ceil((length-4)/256);
  const path="apps/"+Array.from({length:count},(_,i)=>"a".repeat(i===count-1?length-5-(count-1)*256:255)).join("/");
  const row={slug:"folio",name:"Owner Folio",path:`/files/${path}/index.html`};
