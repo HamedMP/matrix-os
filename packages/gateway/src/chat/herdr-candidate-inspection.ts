@@ -1,9 +1,12 @@
 import { z } from "zod/v4";
 import { desktopLinkWorkspaceId } from "@matrix-os/contracts/desktop-link";
 import { HERDR_TERMINAL_WORKSPACE_ID, HerdrCandidateInputSchema, type HerdrSession } from "@matrix-os/contracts/herdr-terminals";
+import { HcCallError, HcProtocolError } from "@matrix-os/herdr-core-client/client";
+import { HerdrTransportError } from "@matrix-os/herdr-core-client/session-host";
 import type { DesktopLinkRegistry } from "../desktop-link/registry.js";
-import type { HerdrAdapter } from "../herdr/adapter.js";
+import { HerdrAdapterError, type HerdrAdapter } from "../herdr/adapter.js";
 import type { TerminalInputActivity } from "../terminal-agent/input-activity.js";
+import { TerminalAgentVerbError } from "../terminal-agent/verbs.js";
 import type { HerdrChatInspection } from "./herdr-chat-target.js";
 import type { ManagedTerminalBroker } from "./managed-terminal-source.js";
 
@@ -22,6 +25,13 @@ const MAX_CONTEXT_CHARS = 1600;
 function excerptFromRead({ history, screen }: { history: string; screen: string }) {
   const text = history ? history + "\n" + screen : screen;
   return text.trimEnd().split("\n").slice(-CONTEXT_LINES).join("\n").slice(-MAX_CONTEXT_CHARS);
+}
+
+function optionalReadUnavailable(error: unknown): boolean {
+  if (error instanceof HerdrAdapterError || error instanceof HerdrTransportError || error instanceof HcProtocolError) return true;
+  if (error instanceof TerminalAgentVerbError) return error.code === "not_found" || error.code === "finished";
+  // Core's `denied` and unrecognized errors still fail the request.
+  return error instanceof HcCallError && ["not_found", "finished", "unavailable", "capacity"].includes(error.kind);
 }
 
 /** A confirmed inventory row makes a proposal possible; it confers no attach authority. */
@@ -102,15 +112,18 @@ export function createHerdrCandidateInspection(options: Parameters<typeof resolv
     const { candidate, ref } = match;
     let excerpt: string | undefined;
     if (match.canBindForRead && inspection && options.adapter) {
-      const handle = await options.adapter.bindChatTerminal(ref, inspection.executionRoot, {
-        worktreeId: inspection.worktreeId, revision: candidate.revision, signal, inputActivity: options.inputActivity,
-      });
-      if (handle) {
-        try {
-          excerpt = excerptFromRead(await handle.read(CONTEXT_LINES));
-        } finally {
-          handle.close();
-        }
+      let handle: Awaited<ReturnType<CandidateAdapter["bindChatTerminal"]>> | undefined;
+      try {
+        handle = await options.adapter.bindChatTerminal(ref, inspection.executionRoot, {
+          worktreeId: inspection.worktreeId, revision: candidate.revision, signal, inputActivity: options.inputActivity,
+        });
+        signal.throwIfAborted();
+        if (handle) excerpt = excerptFromRead(await handle.read(CONTEXT_LINES));
+      } catch (error: unknown) {
+        signal.throwIfAborted();
+        if (!optionalReadUnavailable(error)) throw error;
+      } finally {
+        handle?.close();
       }
     }
     signal.throwIfAborted();
