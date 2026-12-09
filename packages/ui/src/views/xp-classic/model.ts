@@ -8,7 +8,8 @@ export type XpItemRef =
   | { kind: "chat"; id: string }
   | { kind: "terminal"; id: string; workspaceId: string };
 
-export interface XpWindow { key: string; ref: XpItemRef; x: number; y: number; w: number; h: number; minimized: boolean }
+export type WindowBounds = { x: number; y: number; w: number; h: number };
+export interface XpWindow extends WindowBounds { key: string; ref: XpItemRef; minimized: boolean }
 /** `windows` is in z-order (last on top); `opened` is first-open order, for the taskbar. */
 export interface XpLayout { version: 1; windows: XpWindow[]; opened: string[]; focused: string | null }
 
@@ -22,11 +23,12 @@ export const emptyLayout = (): XpLayout => ({ version: 1, windows: [], opened: [
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));
 
 /** Opens a window for the item, or brings its window to the front. */
-export function openWindow(layout: XpLayout, ref: XpItemRef): XpLayout {
+export function openWindow(layout: XpLayout, ref: XpItemRef, initialBounds?: WindowBounds): XpLayout {
   const key = keyOf(ref);
   if (layout.windows.some((w) => w.key === key)) return focusWindow(layout, key);
   const offset = (layout.windows.length % 8) * 28;
-  const next: XpWindow = { key, ref, x: 80 + offset, y: 60 + offset, w: ref.kind === "terminal" ? 720 : 560, h: 440, minimized: false };
+  const bounds = initialBounds ?? { x: 80 + offset, y: 60 + offset, w: ref.kind === "terminal" ? 720 : 560, h: 440 };
+  const next: XpWindow = { key, ref, ...bounds, minimized: false };
   // Past the cap the oldest window closes; it stays available from the Start menu.
   const windows = [...layout.windows, next].slice(-MAX_XP_WINDOWS);
   const kept = new Set(windows.map((w) => w.key));

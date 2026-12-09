@@ -45,6 +45,16 @@ function renderView(gateway: ReturnType<typeof fakeGateway>) {
 }
 
 describe("XP Classic view (B3, E6)", () => {
+  it("opens a terminal from the desktop and restores a maximized window", async () => {
+    renderView(fakeGateway());
+    fireEvent.click(screen.getByRole("button", { name: "Terminals" }));
+    fireEvent.click(await screen.findByRole("button", { name: "zsh" }));
+    const content = screen.getByTestId(`content-terminal-${TAB}`);
+    fireEvent.click(screen.getByRole("button", { name: "Maximize zsh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore zsh" }));
+    expect(screen.getByTestId(`content-terminal-${TAB}`)).toBe(content);
+  });
+
   // Fault: XP Classic shows its own copies instead of the same chats and terminals as Studio.
   it("opens the same chat and terminal ids as Studio, through the host's own surfaces", async () => {
     const gateway = fakeGateway();
