@@ -28,6 +28,7 @@ import { ConnectionFallback } from "./ConnectionFallback.js";
 import { useGatewaySelection } from "./use-gateway-selection.js";
 import { HarnessEditor } from "./HarnessEditor.js";
 import { ProviderPoolObservations } from "../ai-accounts/provider-observations.js";
+import { AccountSignInContext } from "../ai-accounts/AccountsOverview.js";
 import { HarnessRail } from "./HarnessRail.js";
 import { ConnectionChoices } from "./ConnectionChoices.js";
 import { settingsErrorPresentation } from "./settings-error-presentation.js";
@@ -520,7 +521,9 @@ export function AgentsProvidersView({
         }} hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
           {accountPage && <>
             <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers" onClick={closeAccounts}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
-            <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
+            <AccountSignInContext.Provider value={(id, kind) => { setAccountPage(null); openHarness(id, kind); }}>
+              <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
+            </AccountSignInContext.Provider>
           </>}
           {gatewayPanel}
         </div>}

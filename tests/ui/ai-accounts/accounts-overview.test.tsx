@@ -32,6 +32,11 @@ function fixture() {
     { ...base, id: "codex-pro", displayName: "ChatGPT Pro", providerId: "openai", authState: "expired", accessSourceId: "codex-pro" },
   ];
   data.accounts = accounts;
+  const credit = data.accessSources[0]!;
+  if (credit.usage.kind === "managed_credit") {
+    const asOf = new Date(now - 1000).toISOString();
+    credit.usage = { ...credit.usage, asOf, chatAvailability: { ...credit.usage.chatAvailability!, asOf } };
+  }
   data.accessSources = [...data.accessSources, claudeSource, codexSource];
   data.harnesses = data.harnesses.map((harness) => ({ ...harness,
     accountIds: harness.harness === "claude" ? ["claude-max"] : ["codex-pro"] }));
@@ -50,11 +55,11 @@ it("lists every account on this computer with its usage, reset time and sign-in 
 
   const codex = within(list).getByRole("group", { name: "ChatGPT Pro" });
   expect(within(codex).getByText("Sign in again")).toBeInTheDocument();
-  expect(within(codex).getByText("Codex · subscription · not signed in here")).toBeInTheDocument();
+  expect(within(codex).getByText("Codex · subscription")).toBeInTheDocument();
   expect(within(codex).queryByRole("progressbar")).toBeNull();
 
   const credit = within(list).getByRole("group", { name: "Matrix AI credit" });
-  expect(within(credit).getByText("$4.00 of $5.00 left")).toBeInTheDocument();
+  expect(within(credit).getByText("$4.00 left")).toBeInTheDocument();
   expect(within(list).getByText("3", { selector: "small" })).toBeInTheDocument();
 });
 
@@ -65,4 +70,17 @@ it("shows no usage once the allowance reading has gone stale", () => {
   const claude = screen.getByRole("group", { name: "Claude Max · personal" });
   expect(within(claude).queryByRole("progressbar")).toBeNull();
   expect(within(claude).getByText("No usage reading yet")).toBeInTheDocument();
+});
+
+// "Sign in here" is actionable: it opens that harness's sign-in on this computer (Hamed's per-computer state).
+it("opens the harness sign-in from a signed-out account", async () => {
+  const { AccountSignInContext } = await import("../../../packages/ui/src/ai-accounts/AccountsOverview.js");
+  const { fireEvent } = await import("@testing-library/react");
+  const data = fixture();
+  const signIn = (await import("vitest")).vi.fn();
+  render(<AccountSignInContext.Provider value={signIn}>
+    <AccountsOverview snapshot={data} observations={providerPoolObservations(data, now)} now={now} />
+  </AccountSignInContext.Provider>);
+  fireEvent.click(within(screen.getByRole("group", { name: "ChatGPT Pro" })).getByRole("button", { name: "Sign in again" }));
+  expect(signIn).toHaveBeenCalledWith("codex_default", "codex");
 });

@@ -219,7 +219,7 @@
 /* 5.5 · accounts and limits */
 .mx-account-quotas .mx-settings-card__head { align-items: center; padding: 10px 14px; }
 .mx-account-quotas h3 small { display: inline; font-weight: normal; color: var(--studio-text-muted); margin-inline-start: 4px; }
-.mx-account-quotas__row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(290px, 1.7fr) 132px; align-items: center; gap: 10px; min-height: 60px; padding: 8px 14px; border-top: 1px solid var(--studio-border-default); }
+.mx-account-quotas__row { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(260px, 1.5fr) 132px; align-items: center; gap: 10px; min-height: 60px; padding: 8px 14px; border-top: 1px solid var(--studio-border-default); }
 .mx-account-quotas__name { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .mx-account-quotas__name strong { font-size: 13px; font-weight: 500; }
 .mx-account-quotas small, .mx-pool__policies small { display: block; color: var(--studio-text-muted); font-size: 12px; }
@@ -244,5 +244,11 @@
 .mx-account-quotas { container-type: inline-size; }
 
 .mx-account-quotas__actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.mx-account-quotas__signin {
+  height: 24px; padding: 0 8px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-base); color: var(--studio-text-primary); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.mx-account-quotas__signin:hover { background: var(--studio-sidebar-hover); }
+.mx-account-quotas__signin:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
 .mx-account-quotas__empty { margin: 0; padding: 14px; border-top: 1px solid var(--studio-border-default); font-size: 13px; color: var(--studio-text-muted); }
 .matrix-ap-accounts-back { gap: 6px; margin-inline-start: -8px; margin-bottom: 4px; color: var(--studio-text-muted); }
