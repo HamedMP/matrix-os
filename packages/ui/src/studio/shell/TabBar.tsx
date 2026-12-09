@@ -9,6 +9,7 @@ import { MachineChip, shortComputerName } from "../primitives/MachineChip.js";
 import { machineConnectionLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import { ComputerHoverCard } from "./ComputerHoverCard.js";
+import { Menu, type MenuSection } from "./Menu.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 
@@ -144,12 +145,14 @@ export interface TabBarProps {
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
   onNew?: () => void;
+  /** Figma L7.1: when given, + opens this New… menu (see `useNewMenuSections`) instead of running `onNew`. */
+  newMenu?: readonly MenuSection[];
   onMove?: (id: string, toIndex: number) => void;
   trailing?: ReactNode;
 }
 
 /** Figma Tab bar `3097:51103`. Arrow keys move between tabs; drag reorders. */
-export function TabBar({ tabs, activeId, onActivate, onClose, onNew, onMove, trailing }: TabBarProps) {
+export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, onMove, trailing }: TabBarProps) {
   const dragging = useRef<string | null>(null);
   // Titles come first: the computer is named on tabs only when they span more than one computer.
   const mixedComputers = new Set(tabs.map((tab) => tab.computer.name)).size > 1;
@@ -179,7 +182,9 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, onMove, tra
           />
         ))}
       </div>
-      {onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
+      {newMenu && newMenu.length > 0
+        ? <Menu sections={newMenu} label="New" trigger={<IconButton icon={Plus} label="New…" />} />
+        : onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
       <span className="st-tabbar-spacer" />
       {trailing}
     </div>

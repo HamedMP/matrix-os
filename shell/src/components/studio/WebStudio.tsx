@@ -5,7 +5,7 @@ import { OnboardingChatSlot } from "@matrix-os/ui";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   isMacPlatform, sessionStatus, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -251,6 +251,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   const newTerminal = () => open("Terminal", "__terminal__");
+  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
+  const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" } });
   const agentEnabled = useShellMatrixAgentEnabled();
   const viewMenu = (
     <StudioViewMenu
@@ -297,7 +299,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onBuild={() => { setPage(null); openMatrixChat(); }} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={page !== null || settingsTakeover} aria-hidden={page !== null || settingsTakeover ? true : undefined}>
-            <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
+            <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} newMenu={newMenu} />
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (

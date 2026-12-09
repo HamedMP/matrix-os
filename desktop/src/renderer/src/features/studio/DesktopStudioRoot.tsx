@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -240,6 +240,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
   const addProject = () => useUi.getState().setCreateProjectOpen(true);
+  // Figma L7.1 New… menu on the tab-strip +.
+  const newMenu = useNewMenuSections({ isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T" }, newProject: { run: addProject } });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Live Figma 3a.9: each Set up Matrix row carries its action ("Manage" once done).
   const checklistActions = {
@@ -260,6 +262,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onActivate={activateStudioTab}
         onClose={closeStudioTab}
         onNew={newTerminal}
+        newMenu={newMenu}
         onMove={(id, to) => useTabs.setState((state) => {
           // `to` indexes the visible strip; hidden Chat/Files tabs keep their place in the full list.
           const target = visibleTabs[to];
