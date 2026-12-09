@@ -143,8 +143,8 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     }
   };
   const addable = candidates.filter((candidate) => !members.some((member) => member.accountRef === candidate.accountRef));
-  // WS-15 reset contract: optional until every gateway serves it. Success and a 409 (a newer limit) both re-read.
-  const resetClient = client as AccountPoolClient & { resetLimit?(memberId: string, observationId: string): Promise<unknown> };
+  // WS-15 reset contract (fccf42bd33): resetLimit is optional on the client. Success and a 409 (a newer limit) both re-read.
+  const resetClient = client;
   const [failedResetLabel, setFailedResetLabel] = useState<string | null>(null);
   const [resetting, setResetting] = useState<string | null>(null);
   const resetLimit = async (member: Members[number], limit: ObservedLimit) => {

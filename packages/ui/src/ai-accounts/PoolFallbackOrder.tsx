@@ -25,9 +25,8 @@ function tightest(observation?: AccountObservation) {
  * window and a state: Limit reached, Next (where new runs start) or Standby. Rows reorder by drag or arrow keys.
  */
 /** WS-15 pool read: present only while a Matrix-local limit observation applies to the member. */
-export type ObservedLimit = { id: string; observedAt: string; cooldownUntil: string | null };
-export const observedLimitOf = (member: PoolMember): ObservedLimit | undefined =>
-  (member as PoolMember & { observedLimit?: ObservedLimit }).observedLimit;
+export type ObservedLimit = NonNullable<PoolMember["observedLimit"]>;
+export const observedLimitOf = (member: PoolMember): ObservedLimit | undefined => member.observedLimit;
 
 export function PoolFallbackOrder({ members, observations, onReorder, onRemove, now = Date.now(), footer, onResetLimit, resetting = null }: {
   members: PoolMember[];
