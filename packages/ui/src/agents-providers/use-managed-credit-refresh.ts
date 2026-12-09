@@ -34,7 +34,10 @@ export function useManagedCreditRefresh(
         else if (result === "updated") { state.failures = 0; state.nextAt = Date.now() + CADENCE_MS; }
         // A visibility/online pause is not a failed observation. Keep its due
         // deadline so a quick return reconciles as soon as cancellation settles.
-        else if (result !== "aborted") { state.nextAt = Date.now() + RETRY_MS[Math.min(state.failures++, RETRY_MS.length - 1)]!; }
+        else if (result !== "aborted") {
+          state.nextAt = Date.now() + RETRY_MS[Math.min(state.failures, RETRY_MS.length - 1)]!;
+          state.failures += 1;
+        }
         check();
       });
     };
