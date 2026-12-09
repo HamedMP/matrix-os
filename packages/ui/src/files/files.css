@@ -177,3 +177,20 @@
 [data-studio-v2] [data-transfer-track] { height: 6px; background: var(--studio-surface-sunken); }
 [data-studio-v2] [data-transfer-bar] { background: var(--studio-status-info); }
 [data-studio-v2] [data-transfer-meta] { font: var(--studio-text-caption); color: var(--studio-text-muted); opacity: 1; }
+
+/* Search 36.4: flat result rows with hairline dividers, 12 px medium name, "computer › folder" path, snippet. */
+[data-studio-v2] [data-files-search-results] { padding: 0; }
+[data-studio-v2] [data-files-search-results] > section { margin: 0; }
+[data-studio-v2] [data-search-group] {
+  padding: 8px 12px; border-bottom: 1px solid var(--studio-border-default);
+  font: var(--studio-text-small-medium); color: var(--studio-text-primary);
+}
+[data-studio-v2] [data-search-group] [data-search-status] { font: var(--studio-text-small); color: var(--studio-text-muted); opacity: 1; }
+[data-studio-v2] [data-search-result] {
+  gap: 8px; padding: 10px 12px; border-radius: 0; border-bottom: 1px solid var(--studio-border-default);
+}
+[data-studio-v2] [data-search-result]:hover { background: var(--studio-surface-hover); }
+[data-studio-v2] [data-search-result] > svg { width: 14px; height: 14px; margin-top: 1px; color: var(--studio-text-muted); opacity: 1; }
+[data-studio-v2] [data-search-result-name] { font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+[data-studio-v2] [data-search-result-path] { margin-top: 2px; font: var(--studio-text-caption); color: var(--studio-text-muted); opacity: 1; }
+[data-studio-v2] [data-search-result-snippet] { margin-top: 2px; font: var(--studio-text-small); color: var(--studio-text-primary); opacity: 1; }
