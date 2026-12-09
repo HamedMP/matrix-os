@@ -88,6 +88,7 @@ import {
   terminalWebSocketPathForSession,
 } from "./terminal-session-id";
 import { createXtermLogger } from "./xterm-logger";
+import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
 import { buildTerminalConnectionQuery } from "./terminal-connection-query";
 import { createColdReplayVisibility, type ColdReplayVisibility } from "./cold-replay-visibility";
 import { parseTerminalServerMessage, stripTerminalControls } from "./terminal-server-message";
@@ -204,6 +205,8 @@ export function TerminalPane({
   const webglAddonRef = useRef<DisposableWebglAddon | null>(null);
   const webglContextLossDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const webglRecreateAttemptedRef = useRef(false);
+  // One of the window's bounded WebGL contexts (spec 2772 P9); evicted, the pane draws with the DOM renderer.
+  const webglLeaseRef = useRef<WebglLease | null>(null);
   const onDataDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const onBinaryDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const binaryInputSupportedRef = useRef(false);
@@ -605,6 +608,8 @@ export function TerminalPane({
       // renderer (the default once no WebGL addon is loaded).
       const disposeWebgl = () => {
         teardownWebglSubscription();
+        webglLeaseRef.current?.release();
+        webglLeaseRef.current = null;
         const addon = webglAddonRef.current;
         webglAddonRef.current = null;
         if (addon) {
@@ -646,6 +651,7 @@ export function TerminalPane({
       let fitAddon: FitAddon;
       let searchAddon: unknown = null;
       let webglAddon: unknown = null;
+      let cancelWebglAfterPaint: (() => void) | null = null;
       let coldReplayVisibility: ColdReplayVisibility | null = null;
       let webSocketConnectPending = false;
       const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
@@ -742,6 +748,12 @@ export function TerminalPane({
           const addon = new WebglAddon();
           term.loadAddon(addon);
           webglAddonRef.current = addon;
+          webglLeaseRef.current?.release();
+          webglLeaseRef.current = terminalWebglPool.acquire(() => {
+            log("webgl-evicted");
+            webglLeaseRef.current = null;
+            disposeWebgl();
+          });
           wireWebglContextLoss(addon);
           log("webgl-enabled");
           return addon;
@@ -858,10 +870,17 @@ export function TerminalPane({
         applyAccountAppearanceRef.current();
         scheduleStableFit();
 
-        // GPU renderer — instantiated after open() + initial fit(). Falls back
-        // to the DOM renderer automatically if WebGL is unavailable or the GL
-        // context is later lost (see enableWebgl / wireWebglContextLoss).
-        webglAddon = await enableWebgl();
+        // GPU renderer — after open(), the initial fit() and the first paint,
+        // so it never delays a terminal opening (spec 2772 P9). Falls back to
+        // the DOM renderer if WebGL is unavailable, evicted from the pool or
+        // its context is lost (see enableWebgl / wireWebglContextLoss).
+        if (!webglDisabled) {
+          cancelWebglAfterPaint = afterFirstPaint(() => {
+            void enableWebgl().then((addon) => {
+              webglAddon = addon;
+            });
+          });
+        }
 
         // Search addon
         try {
@@ -1636,7 +1655,11 @@ export function TerminalPane({
         // Drop the context-loss subscription on every path. Cache paths dispose
         // the live WebGL renderer before detaching the retained xterm element;
         // destroy paths let term.dispose() dispose loaded addons.
+        cancelWebglAfterPaint?.();
         teardownWebglSubscription();
+        // Every path gives the pool slot back; the addon itself goes with the terminal or below.
+        webglLeaseRef.current?.release();
+        webglLeaseRef.current = null;
         onDataDisposableRef.current?.dispose();
         onDataDisposableRef.current = null;
         onBinaryDisposableRef.current?.dispose();
