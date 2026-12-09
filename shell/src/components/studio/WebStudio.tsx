@@ -29,7 +29,8 @@ import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
-import { openWebTerminalRef, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { toast } from "sonner";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
@@ -84,10 +85,25 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
+  const [renameRequest, setRenameRequest] = useState(0);
+  const refreshTerminals = terminals.refresh;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
-    const titles = new Map(terminals.sessions.map((session) => [session.name, session.title ?? session.name]));
-    return { computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection }, titleOf: (sessionId) => (sessionId ? titles.get(sessionId) ?? null : null) };
-  }, [terminals.sessions, chip.connection]);
+    const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
+    return {
+      computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
+      titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
+      renameRequest,
+      rename: (sessionId, name) => {
+        const revision = byName.get(sessionId)?.revision;
+        if (revision === undefined) { toast.error("Couldn't rename this terminal."); return; }
+        renameWebTerminal(sessionId, name, revision).then(refreshTerminals, (error: unknown) => {
+          console.warn("[studio] terminal rename failed:", error instanceof Error ? error.message : "unknown");
+          toast.error("Couldn't rename this terminal. Try again.");
+          refreshTerminals();
+        });
+      },
+    };
+  }, [terminals.sessions, chip.connection, renameRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
@@ -181,6 +197,19 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       setSheetOpen(true);
     }
   });
+  // Herdr F2 renames the focused terminal pane; capture phase, so it works while the terminal has focus.
+  const onRenameKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "F2" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (activeWindow?.path !== "__terminal__") return;
+    event.preventDefault();
+    event.stopPropagation();
+    setRenameRequest((n) => n + 1);
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onRenameKey(event);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, []);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onKeyDown(event);
     window.addEventListener("keydown", listener);

@@ -1,3 +1,4 @@
+import { useState, type KeyboardEvent } from "react";
 import { SquareTerminal, X } from "lucide-react";
 import { terminalDefaultBindings } from "@matrix-os/contracts";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
@@ -17,14 +18,57 @@ export interface StudioPaneHeaderProps {
   controlsRef?: (element: HTMLElement | null) => void;
   focused?: boolean;
   onClose?: () => void;
+  /** Herdr F2 rename: the new name, trimmed and non-empty. Without it the title is plain text. */
+  onRename?: (name: string) => void;
+  /** Bumped by the host (F2) to start renaming this pane. */
+  renameRequest?: number;
+}
+
+const MAX_TERMINAL_NAME = 120;
+
+function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeaderProps, "title" | "onRename" | "renameRequest">) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const [seenRequest, setSeenRequest] = useState(renameRequest);
+  // A new F2 request opens the field (adjusting state during render, not in an effect).
+  if (renameRequest !== seenRequest) {
+    setSeenRequest(renameRequest);
+    if (onRename && renameRequest > seenRequest) { setDraft(title); setEditing(true); }
+  }
+  if (!editing || !onRename) {
+    return <span className="st-pane-header-title" onDoubleClick={onRename ? () => { setDraft(title); setEditing(true); } : undefined}>{title}</span>;
+  }
+  const commit = () => {
+    setEditing(false);
+    const next = draft.trim().slice(0, MAX_TERMINAL_NAME);
+    if (next && next !== title) onRename(next);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.key === "Enter") { event.preventDefault(); commit(); }
+    if (event.key === "Escape") { event.preventDefault(); setEditing(false); }
+  };
+  return (
+    <input
+      className="st-pane-header-title st-pane-header-rename"
+      aria-label="Terminal name"
+      value={draft}
+      maxLength={MAX_TERMINAL_NAME}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setDraft(event.target.value)}
+      onKeyDown={onKeyDown}
+      onBlur={commit}
+    />
+  );
 }
 
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
-export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose }: StudioPaneHeaderProps) {
+export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
       {status ? <Status status={status} /> : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
-      <span className="st-pane-header-title">{title}</span>
+      <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
       {path ? <span className="st-pane-header-context">{path}</span> : null}
       <span className="st-pane-header-spacer" />
       {computer ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} /> : null}

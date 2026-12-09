@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
@@ -32,12 +33,27 @@ export function useWebStudioTerminals() {
     refetchIntervalInBackground: false,
     retry: 1,
   });
+  const refetch = sessions.refetch;
+  const refresh = useCallback(() => { void refetch(); }, [refetch]);
   return {
     sessions: sessions.data ?? [],
     projects: projects.data ?? [],
     failed: sessions.isError,
-    refresh: () => { void sessions.refetch(); },
+    refresh,
   };
+}
+
+/** Herdr F2: renames a terminal tab (`workspaceId:tabId`) at the revision the sidebar last read. */
+export async function renameWebTerminal(terminalRef: string, name: string, baseRevision: number): Promise<void> {
+  const [workspaceId, tabId] = terminalRef.split(":");
+  if (!workspaceId || !tabId) throw new Error("Not a terminal reference");
+  const response = await fetch(`${getGatewayUrl()}/api/terminal/workspaces/${encodeURIComponent(workspaceId)}/tabs/${encodeURIComponent(tabId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, baseRevision }),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`Rename failed (${response.status})`);
 }
 
 /** The Terminal tab that hosts attached terminals (not a shared-app or ephemeral setup one). */

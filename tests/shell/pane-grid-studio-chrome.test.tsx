@@ -4,7 +4,7 @@
 // Fault detected: the Studio Terminal tab showing the legacy floating bar with no title, path or computer.
 import React, { useContext } from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PaneNode } from "../../shell/src/stores/terminal-store.js";
 import { PaneControlsHostContext, StudioPaneChromeContext } from "../../shell/src/components/terminal/studio-pane-chrome.js";
@@ -41,6 +41,19 @@ describe("PaneGrid in Studio", () => {
     expect(within(first).getByText("Main computer")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("/srv/app");
     expect(screen.getAllByTestId("pane").map((el) => el.textContent)).toEqual(["slot:warm-tide pane", "slot:Terminal pane"]);
+  });
+
+  // Herdr F2: only the focused pane starts renaming; Enter renames that pane's terminal.
+  it("an F2 request renames the focused pane's terminal", () => {
+    const rename = vi.fn();
+    const view = (n: number) => <StudioPaneChromeContext.Provider value={{ ...chrome, rename, renameRequest: n }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p2" /></StudioPaneChromeContext.Provider>;
+    const { rerender } = render(view(0));
+    rerender(view(1));
+    const field = within(screen.getByRole("group", { name: "Terminal pane" })).getByRole("textbox", { name: "Terminal name" });
+    expect(screen.getAllByRole("textbox", { name: "Terminal name" })).toHaveLength(1);
+    fireEvent.change(field, { target: { value: "deploy" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(rename).toHaveBeenCalledWith("tws_a:tt_2", "deploy");
   });
 
   it("keeps the floating controls and no header outside Studio", () => {

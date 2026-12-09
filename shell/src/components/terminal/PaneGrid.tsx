@@ -80,7 +80,11 @@ function StudioPaneFrame({ chrome, sessionId, cwd, focused, children }: { chrome
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   return (
     <div className="st-terminal-pane">
-      <StudioPaneHeader title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost} />
+      <StudioPaneHeader
+        title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
+        onRename={chrome.rename && sessionId ? (name) => chrome.rename!(sessionId, name) : undefined}
+        renameRequest={focused ? chrome.renameRequest : undefined}
+      />
       <PaneControlsHostContext.Provider value={controlsHost}>
         <div className="st-terminal-pane-body">{children}</div>
       </PaneControlsHostContext.Provider>

@@ -12,6 +12,10 @@ export interface StudioPaneChrome {
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
   /** The user's name for a pane's terminal (`workspaceId:tabId`), when known. */
   titleOf: (sessionId: string | undefined) => string | null;
+  /** Herdr F2: renames a pane's terminal; omitted where renaming is unavailable. */
+  rename?: (sessionId: string, name: string) => void;
+  /** Bumped by F2; the focused pane's header starts renaming. */
+  renameRequest?: number;
 }
 
 export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);
