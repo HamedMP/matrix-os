@@ -1,3 +1,5 @@
+import { createHeavySlot, lockHeavyCapacity } from "./heavy-slot.js";
+export { HEAVY_SLOT_HOLD_MS } from "./heavy-slot.js";
 import { createJobComputerService } from "./job-computers.js";
 import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { randomUUID } from "node:crypto";
@@ -14,8 +16,6 @@ import type { MissionDatabase, MissionGoalsTable, MissionHeavyJobsTable, Mission
 export const GITHUB_STALE_MS = 10 * 60_000;
 /** Heavy jobs one computer runs at once while saturated, including "Start anyway" (MC-6.2). */
 export const DEFAULT_HEAVY_SLOTS = 2;
-/** A started heavy job holds its slot this long without a finish signal (the held-hook timeout). */
-export const HEAVY_SLOT_HOLD_MS = 10 * 60_000;
 const MOVE_TERMINAL = ["done", "failed", "cancelled"] as const;
 const MOVE_CANCELLABLE = ["requested", "summarizing", "approvals_cancelled", "starting", "verifying"];
 
@@ -262,6 +262,7 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     queued,
+    heavy: createHeavySlot(db, now, slots),
 
     async enqueueHeavy(ownerId: string, job: { computerId: string; kind: HeavyQueueItem["kind"]; label: string; detail: string; estimate: string | null; runOn: { computerId: string; name: string } | null }): Promise<HeavyQueueItem> {
       const row = await db.insertInto("mission_heavy_jobs").values({
@@ -278,10 +279,8 @@ export function createBoardService(deps: BoardServiceDeps) {
         if (!job) throw new AgentsError("not_found");
         if (job.state !== "queued") throw new AgentsError("conflict");
         // Serialize admissions per computer so two "Start anyway" taps cannot both take the last slot.
-        await sql`SELECT pg_advisory_xact_lock(hashtext(${`mission_heavy:${ownerId}:${job.computer_id}`}))`.execute(trx);
-        const running = await trx.selectFrom("mission_heavy_jobs").select(sql<number>`count(*)::int`.as("n")).where("owner_id", "=", ownerId).where("computer_id", "=", job.computer_id)
-          .where("state", "in", ["admitted", "started_anyway"]).where("started_at", ">", new Date(now().getTime() - HEAVY_SLOT_HOLD_MS)).executeTakeFirstOrThrow();
-        if (running.n >= slots) throw new AgentsError("rate_limited");
+        const { occupied } = await lockHeavyCapacity(trx, ownerId, job.computer_id, now());
+        if ((await occupied.executeTakeFirstOrThrow()).n >= slots) throw new AgentsError("rate_limited");
         const row = await trx.updateTable("mission_heavy_jobs").set({ state: "started_anyway", started_at: now() }).where("owner_id", "=", ownerId).where("id", "=", id).where("state", "=", "queued")
           .returningAll().executeTakeFirstOrThrow();
         return toQueueItem(row, 1);

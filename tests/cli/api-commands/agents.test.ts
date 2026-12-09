@@ -1,0 +1,47 @@
+import { runCommand, type CommandDef } from "citty";
+import { afterEach, expect, it, vi } from "vitest";
+import { subCommands } from "../../../packages/sync-client/src/cli/commands-table.js";
+
+vi.mock("../../../packages/sync-client/src/cli/profiles.js", () => ({
+  resolveCliProfile: async () => ({ platformUrl: "https://app.example", gatewayUrl: "https://unused.example" }),
+}));
+vi.mock("../../../packages/sync-client/src/cli/auth-state.js", () => ({
+  requireCliAuthToken: async () => "fixture-session",
+}));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  process.exitCode = undefined;
+});
+
+it.each(["profile", "token"])("sends a structured request to the selected computer using the %s credential", async (mode) => {
+  if (mode === "token") vi.stubEnv("MATRIX_TOKEN", `mtx_live_${"a".repeat(52)}00000000`);
+  else vi.stubEnv("MATRIX_TOKEN", undefined);
+  const calls: string[] = [];
+  const ok = (result: unknown) => Response.json({ ok: true, result });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const target = new URL(url);
+    calls.push(target.pathname);
+    if (target.pathname === "/api/tokens/exchange") return Response.json({
+      accessToken: "fixture-access-token", scopes: ["agents.write", "computers.read"], computers: null, expiresAt: Date.now() + 300_000,
+    });
+    if (target.pathname === "/api/v1/computers.get") return ok({
+      handle: "alice", availability: "available", kind: "customer", capabilities: [],
+      label: "Additional Computer", runtimeSlot: "build", gatewayPath: "/vm/alice?runtime=build",
+    });
+    expect(target.hostname).toBe("app.example");
+    expect(target.searchParams.get("runtime")).toBe("build");
+    expect(target.pathname).toBe("/vm/alice/api/v1/agents.nodes.send");
+    expect(JSON.parse(String(init?.body))).toEqual({ nodeId: "worker", text: "read the test results" });
+    return ok({ sent: true });
+  });
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const command = (subCommands as Record<string, CommandDef>).agents;
+  expect(command).toBeDefined();
+  await runCommand(command!, { rawArgs: ["send", "worker", "read the test results", "--computer", "build", "--json"] });
+  expect(calls.at(-1)).toBe("/vm/alice/api/v1/agents.nodes.send");
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('"sent":true'));
+  expect(process.exitCode).toBeUndefined();
+});

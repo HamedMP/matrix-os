@@ -19,6 +19,7 @@ const APP_OS_CODE: Record<AgentsErrorCode, "not_found" | "conflict" | "busy" | "
 
 export interface MissionServices {
   ownerId: string;
+  computerId?: string;
   board: BoardService;
   rules: RulesService;
   pages: PagesService;
@@ -60,7 +61,7 @@ export function missionServicesFactory(deps: {
       const db = deps.db as Kysely<MissionDatabase>;
       await bootstrapMissionDatabase(db);
       return {
-        ownerId: agents.ownerId,
+        ownerId: agents.ownerId, computerId: agents.computerId ?? "local",
         board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
         pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
@@ -115,6 +116,7 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
     return s.pages.activity(s.ownerId, { count: rules.length, uses: rules.reduce((sum, rule) => sum + rule.useCount, 0) });
   }));
   registerOperationHandler("agents.activity.decide", (p, input, ctx) => run(p, ctx, true, (s) => s.pages.decide(s.ownerId, input.approvalId, input.decision)));
+  registerOperationHandler("agents.heavy", (p, input, ctx) => run(p, ctx, false, (s) => s.board.heavy(s.ownerId, s.computerId ?? "local", input)));
   registerOperationHandler("agents.heavyQueue.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ items: await s.board.queued(s.ownerId, input.computerId) })));
   registerOperationHandler("agents.heavyQueue.startAnyway", (p, input, ctx) => run(p, ctx, true, (s) => s.board.startAnyway(s.ownerId, input.id)));
   registerOperationHandler("agents.heavyQueue.runElsewhere", (p, input, ctx) => run(p, ctx, true, (s) => s.board.runElsewhere(s.ownerId, input.id)));

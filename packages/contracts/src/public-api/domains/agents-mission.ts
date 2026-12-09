@@ -4,7 +4,7 @@ import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
   AgentPageSchema, BacklinkSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalDetailSchema, GoalsListRequestSchema, GoalsListResponseSchema,
-  HeavyQueueItemSchema, JobComputerCreateRequestSchema, JobComputerQuoteSchema, JobComputerSchema, MentionTargetSchema, MissionActivitySchema, MissionId,
+  HeavySlotInputSchema, HeavySlotResultSchema, HeavyQueueItemSchema, JobComputerCreateRequestSchema, JobComputerQuoteSchema, JobComputerSchema, MentionTargetSchema, MissionActivitySchema, MissionId,
   MoveOptionsResponseSchema, MoveRequestSchema, MoveSchema, PageSendRequestSchema, PermissionRuleCreateRequestSchema, PermissionRuleRevokeRequestSchema,
   PermissionRuleSchema, PermissionRulesResponseSchema, ReclaimProposalSchema, ReclaimRequestSchema,
 } from "../../agents-orchestration/mission/index.js";
@@ -22,6 +22,7 @@ const call = { since: 1, kind: "call", target: "gateway", surfaces: "all" } as c
 const Rev = z.number().int().nonnegative();
 
 export const OPERATIONS = {
+  "agents.heavy": { ...call, scope: "agents.write", input: HeavySlotInputSchema, output: HeavySlotResultSchema },
   "agents.goals.list": { ...call, scope: "agents.read", input: GoalsListRequestSchema, output: GoalsListResponseSchema },
   "agents.goals.get": { ...call, scope: "agents.read", input: z.strictObject({ goalId: MissionId }), output: GoalDetailSchema },
   "agents.fleet.get": { ...call, scope: "agents.read", input: empty, output: FleetSnapshotSchema },
@@ -62,6 +63,7 @@ export const OPERATIONS = {
 const read = ["app", "view", "token"] as const;
 const b = (title: string, grantableTo: readonly ("app" | "view" | "token")[]) => ({ title, stability: "beta", grantableTo, http: true }) as const;
 export const BINDINGS = {
+  "agents.heavy": { ...b("Acquire, renew or release a heavy capacity slot", ["token"]), cli: { group: "agents", verb: "heavy" }, mcp: { server: "agents", name: "heavy" } },
   "agents.goals.list": b("List the Board's goals", read),
   "agents.goals.get": b("Show a goal", read),
   "agents.fleet.get": b("Show computer health and usage left", read),

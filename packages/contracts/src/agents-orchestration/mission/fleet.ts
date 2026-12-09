@@ -164,3 +164,13 @@ export const HeavyQueueItemSchema = z.strictObject({
   queuedAt: MissionTimestamp,
 });
 export type HeavyQueueItem = z.infer<typeof HeavyQueueItemSchema>;
+
+/** One lease for one local command. A retry of acquire returns the original deadline. */
+export const HeavySlotInputSchema = z.strictObject({
+  action: z.enum(["acquire", "renew", "release"]), requestId: z.string().uuid(), label: z.string().trim().min(1).max(120).optional(),
+}).refine((value) => (value.action === "acquire") === (value.label !== undefined), "Only acquire requires a label");
+export type HeavySlotInput = z.infer<typeof HeavySlotInputSchema>;
+export const HeavySlotResultSchema = z.strictObject({
+  requestId: z.string().uuid(), state: z.enum(["admitted", "busy", "expired", "released"]), expiresAt: z.iso.datetime().nullable(),
+});
+export type HeavySlotResult = z.infer<typeof HeavySlotResultSchema>;
