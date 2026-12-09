@@ -54,6 +54,11 @@ function RailButton({ item, active }: { item: RailItem; active: boolean }) {
 function MoreButton({ item }: { item: RailItem }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  // A page that isn't pinned (Tasks, Files …) shows More as the place you are (Figma 3e.5).
+  const rail = useWorkspace((state) => state.rail);
+  const order = useRailPrefs((state) => state.order);
+  const pinnedMap = useRailPrefs((state) => state.pinned);
+  const onUnpinned = registry.rail.some((entry) => entry.featureId === rail && entry.position !== "bottom" && !isPinned(entry, { order, pinned: pinnedMap }));
   return (
     <>
       <button
@@ -64,19 +69,19 @@ function MoreButton({ item }: { item: RailItem }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className={cx(BUTTON, open && "bg-sidebar-selected")}
+        className={cx(BUTTON, (open || onUnpinned) && "bg-sidebar-selected")}
       >
         <GlyphIcon glyph={item.icon} size={16} />
       </button>
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} label="Customize the rail" side="right" width={272}>
-        <RailPicker />
+        <RailPicker onGo={() => setOpen(false)} />
       </Popover>
     </>
   );
 }
 
 /** The Customize the rail list (91.1–91.3). Drag a grip, or Alt+↑/↓ on a focused row, to reorder. */
-function RailPicker() {
+function RailPicker({ onGo }: { onGo(): void }) {
   const order = useRailPrefs((state) => state.order);
   const pinnedMap = useRailPrefs((state) => state.pinned);
   const prefs = { order, pinned: pinnedMap };
@@ -126,8 +131,16 @@ function RailPicker() {
         <span aria-hidden className={cx("flex w-1.5 justify-center text-text-faint", draggable ? "cursor-grab" : "invisible")}>
           <Icon icon={GripVertical} size={12} />
         </span>
-        <GlyphIcon glyph={item.icon} size={16} className="shrink-0 text-text-muted" />
-        <span className="type-body min-w-0 flex-1 truncate text-text-primary">{item.label}</span>
+        {/* The name opens the page, so a destination that isn't pinned is still one click away. */}
+        <button
+          type="button"
+          onClick={() => { onGo(); useWorkspace.getState().showRailHome(item.featureId); }}
+          title={`Open ${item.label}`}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left"
+        >
+          <GlyphIcon glyph={item.icon} size={16} className="shrink-0 text-text-muted" />
+          <span className="type-body min-w-0 flex-1 truncate text-text-primary">{item.label}</span>
+        </button>
         {locked ? (
           <span title="Always pinned" className="flex size-4 items-center justify-center text-text-faint"><Icon icon={Lock} size={14} /></span>
         ) : (
