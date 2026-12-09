@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionControlApp, createMissionFixtureClient } from "../../../packages/ui/src/mission-control/index.js";
 
@@ -9,7 +9,31 @@ beforeAll(() => {
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("agent page review fixes (P1, P2-5)", () => {
+  it("shows the agent's newer blocks without the owner sending anything", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fixture = createMissionFixtureClient({ now });
+    const first = await fixture.pages.get({ lineageId: "coordinator" });
+    const get = vi.spyOn(fixture.pages, "get");
+    render(<MissionControlApp client={fixture} initialAgent="coordinator" />);
+    await screen.findByText("Plan WS-9 D2, split it into D2a and D2b, and spawn the agents.");
+    get.mockResolvedValue({ ...first, blocks: [...first.blocks, { id: "b-co-99", position: "z9", revision: 0, createdAt: first.blocks[0]!.createdAt, kind: "note", text: "D2a restacked" }] });
+    await act(async () => { vi.advanceTimersByTime(6_000); });
+    expect(await screen.findByText(/D2a restacked/)).toBeTruthy();
+  });
+
+  // Fault: transcripts and terminal snapshots captured by session replay.
+  it("keeps the whole agent page out of session replay", async () => {
+    render(<MissionControlApp client={createMissionFixtureClient({ now })} initialAgent="ws9-d1-broker" />);
+    const page = await screen.findByTestId("agent-page");
+    expect(page.classList.contains("ph-no-capture")).toBe(true);
+  });
+});
 
 describe("85.14 Agent page · the coordinator as ordered blocks (and 85.4 results routed to the parent)", () => {
   it("renders messages, tools, the child-agent group, a delivered child result, a live embed and the rail", async () => {
