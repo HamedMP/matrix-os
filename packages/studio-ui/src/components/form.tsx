@@ -1,6 +1,6 @@
 import { Check, ChevronDown, Search } from "lucide-react";
 import { forwardRef, useId, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { Icon } from "../foundations/icons";
+import { GlyphIcon, Icon, type Glyph } from "../foundations/icons";
 import { cx } from "../lib/cx";
 import { Kbd } from "./badges";
 import { MenuItem, Popover } from "./popover";
@@ -211,13 +211,17 @@ export function Select<T extends string>({ value, options, onChange, label, widt
   );
 }
 
-/** Segmented control (Model menu effort): secondary track, selected segment raised with the card shadow. */
-export function SegmentedControl<T extends string>({ value, options, onChange, label, size = "sm" }: {
+/**
+ * Segmented control (Model menu effort): secondary track, selected segment raised with the card shadow.
+ * `lg` is the launch picker's kind switch (3b.16 `3090:46104`): 28px segments with a 14px icon, full width.
+ */
+export function SegmentedControl<T extends string>({ value, options, onChange, label, size = "sm", className }: {
   value: T;
-  options: ReadonlyArray<{ value: T; label: string }>;
+  options: ReadonlyArray<{ value: T; label: string; icon?: Glyph }>;
   onChange(next: T): void;
   label: string;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
+  className?: string;
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
@@ -227,7 +231,7 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
     if (next) onChange(next.value);
   };
   return (
-    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className="inline-flex gap-0.5 rounded-md bg-action-secondary p-0.5">
+    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className={cx("inline-flex gap-0.5 rounded-md bg-action-secondary p-0.5", className)}>
       {options.map((option) => {
         const selected = option.value === value;
         return (
@@ -239,11 +243,12 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(option.value)}
             className={cx(
-              "type-small-medium flex items-center rounded-sm px-2.5",
-              size === "sm" ? "h-[22px]" : "h-6",
+              "type-small-medium flex items-center gap-1.5 px-2.5",
+              size === "sm" ? "h-[22px] rounded-sm" : size === "md" ? "h-6 rounded-sm" : "h-7 rounded-md",
               selected ? "bg-surface-raised text-text-primary shadow-[var(--shadow-card)]" : "text-text-muted hover:text-text-primary",
             )}
           >
+            {option.icon ? <GlyphIcon glyph={option.icon} size={14} /> : null}
             {option.label}
           </button>
         );

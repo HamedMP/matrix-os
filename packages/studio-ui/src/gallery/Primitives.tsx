@@ -1,4 +1,5 @@
-import { ClipboardCopy, Columns2, ExternalLink, MessageSquare, Pencil, Plus, Terminal, X } from "lucide-react";
+import { ClipboardCopy, Columns2, ExternalLink, MessageSquare, Pencil, Plus, SquareTerminal, Terminal, X } from "lucide-react";
+import { SwarmIcon } from "../foundations/icons";
 import { useRef, useState } from "react";
 import { Button, IconButton } from "../components/button";
 import { Kbd, Pill } from "../components/badges";
@@ -23,6 +24,7 @@ export function Primitives({ notify }: { notify(message: string): void }) {
   const [sort, setSort] = useState<"recent" | "name" | "status">("recent");
   const [page, setPage] = useState<"schedules" | "runs">("schedules");
   const [effort, setEffort] = useState<"low" | "medium" | "high">("high");
+  const [launch, setLaunch] = useState<"terminal" | "agent" | "chat">("terminal");
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const menuAnchor = useRef<HTMLButtonElement>(null);
