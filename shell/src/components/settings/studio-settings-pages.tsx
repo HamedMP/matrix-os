@@ -54,8 +54,7 @@ const PAGES: SettingsPage[] = [
         const host = ctx(context);
         return (
           <SettingsComputerBoundary>
-            <AgentSection studioRoutes automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
-            <AccountPoolSection />
+            <AgentSection studioRoutes studioAccounts={<AccountPoolSection />} automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
           </SettingsComputerBoundary>
         );
       };

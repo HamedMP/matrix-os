@@ -19,9 +19,11 @@ const WebChatDefaults = lazy(() => import("./WebChatDefaults"));
 export function AgentSection({
   onOpenTerminal,
   studioRoutes,
+  studioAccounts,
   automaticCreditRefreshEnabled = false,
 }: {
   studioRoutes?: boolean;
+  studioAccounts?: React.ReactNode;
   automaticCreditRefreshEnabled?: boolean;
   onOpenTerminal?: OpenSettingsTerminal;
 }) {
@@ -116,6 +118,7 @@ export function AgentSection({
     <div className={studioRoutes ? undefined : "px-5 py-6"} data-provider-settings-adapter="shared">
       <AgentsProvidersView
         studioRoutes={studioRoutes}
+        studioAccounts={studioAccounts}
         studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision} /></Suspense>}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}
@@ -158,7 +161,7 @@ export function AgentSection({
         speechClient={speechClient}
         onAddCredit={addCredit}
       />
-      <WebChatUsageSettings />
+      {!studioRoutes && <WebChatUsageSettings />}
     </div>
   );
 }

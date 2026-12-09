@@ -6,7 +6,7 @@ import { Button } from "../Button.js";
 import { Menu } from "../studio/shell/Menu.js";
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability } from "./types.js";
 
-export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open }: {
+export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open, onAccounts }: {
   capabilities: ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
   personal: readonly (StudioAccountTarget | null)[];
@@ -14,6 +14,7 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
   accounts: readonly ProviderAccount[];
   legacyLogin: boolean;
   disabled: boolean;
+  onAccounts?: (target?: HTMLElement) => void;
   open: (id: string, kind: ProviderHarnessInstance["harness"]) => void;
 }) {
   const frame = useRef<number | null>(null);
@@ -23,6 +24,7 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
     const {label, element: action} = target;
     return [{ id: label, label, onSelect: () => {
       if (!action.isConnected || action.matches(":disabled")) return;
+      if (onAccounts) { onAccounts(action); return; }
       const disclosure = action.closest("details");
       if (disclosure) disclosure.open = true;
       action.focus();
@@ -48,10 +50,11 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
     if (saved.length && saved.every(account => account.authState === "authenticated")) continue;
     choices.push({id: harness.id, label: `Connect ${harness.displayName}`, onSelect: () => open(harness.id, harness.harness)});
   }
+  if (onAccounts) choices.push({ id: "studio-account-pool", label: "Manage accounts and fallback", onSelect: () => onAccounts() });
   const single = choices.length === 1 ? choices[0] : undefined;
   const trigger = <Button tone="studio" variant="secondary" size="sm" disabled={disabled || choices.length === 0}
     title={!choices.length ? "No supported account connection on this computer" : undefined}
-    onClick={single?.onSelect}><Plus size={12} aria-hidden />{single?.label.startsWith("Manage ") ? single.label : "Add account"}</Button>;
+    onClick={single?.onSelect}><Plus size={12} aria-hidden />{single?.id !== "studio-account-pool" && single?.label.startsWith("Manage ") ? single.label : "Add account"}</Button>;
   if (choices.length < 2) return trigger;
   const menuItems = choices.map(choice => {
     const peers = choices.filter(item => item.label === choice.label);

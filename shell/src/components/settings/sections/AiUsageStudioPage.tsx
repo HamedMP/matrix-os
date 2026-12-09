@@ -1,4 +1,5 @@
 "use client";
+import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { useCallback, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
 import { AiUsagePage, BudgetsPanel, createBudgetsClient } from "@matrix-os/ui/settings";
@@ -33,6 +34,7 @@ function StudioUsage({ owner }: { owner: string | null }) {
     <div className="p-4">
       <AiUsagePage computers={COMPUTERS} load={load} />
       <BudgetsPanel client={budgets} />
+      <WebChatUsageSettings />
     </div>
   );
 }

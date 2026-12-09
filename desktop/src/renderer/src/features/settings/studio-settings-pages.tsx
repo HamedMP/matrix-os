@@ -46,8 +46,7 @@ const PAGES: SettingsPage[] = [
       return function AgentsPage({ context }) {
         return (
           <>
-            <AgentsProvidersAdapter studioRoutes automaticCreditRefreshEnabled={ctx(context).automaticCreditRefreshEnabled} />
-            <DesktopAccountPool />
+            <AgentsProvidersAdapter studioRoutes studioAccounts={<DesktopAccountPool />} automaticCreditRefreshEnabled={ctx(context).automaticCreditRefreshEnabled} />
           </>
         );
       };

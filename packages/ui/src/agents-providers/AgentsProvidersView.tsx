@@ -46,6 +46,7 @@ export function AgentsProvidersView({
   snapshot,
   studioRoutes = false,
   studioDefaults,
+  studioAccounts,
   capabilityRefreshRevision,
   selectedHarnessId,
   connectionAttempt = null,
@@ -68,6 +69,14 @@ export function AgentsProvidersView({
   speechClient,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
+  const [accountPage, setAccountPage] = useState<{ target?: HTMLElement } | null>(null);
+  useEffect(() => {
+    const target = accountPage?.target;
+    if (!target?.isConnected || target.matches(":disabled")) return;
+    const disclosure = target.closest("details");
+    if (disclosure) disclosure.open = true;
+    target.focus();
+  }, [accountPage]);
   const [chatgptAction, setChatgptAction] = useState<StudioAccountTarget | null>(null);
   const [anthropicAction, setAnthropicAction] = useState<StudioAccountTarget | null>(null);
   const [openaiAction, setOpenaiAction] = useState<StudioAccountTarget | null>(null);
@@ -188,6 +197,7 @@ export function AgentsProvidersView({
   const errorPresentation = settingsErrorPresentation(gatewayError ? null : visibleError);
 
   const openHarness = (id: string, kind: ProviderWorkflowUICapability["harness"]) => {
+    setAccountPage(null);
     setExpandedRowId(id);
     setExpandedRowKind(kind);
     setSubscriptionTarget(id);
@@ -211,7 +221,7 @@ export function AgentsProvidersView({
       isSelected={gatewaySelected}
       savedRouteUnavailable={gatewaySource !== null && harness?.accessSourceId === gatewaySource.id && !gatewaySelected}
       compatibleAgents={compatibleGatewayAgents}
-      onChooseAgent={(id) => { setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
+      onChooseAgent={(id) => { setAccountPage(null); setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
       onUseGateway={useGateway}
       studioControls={studioRoutes ? <div className="matrix-ap-refresh">
         <CheckedAt key={snapshot.refreshedAt} value={snapshot.refreshedAt} />
@@ -254,13 +264,15 @@ export function AgentsProvidersView({
       {historyLoader && historyLoader === onLoadUsageHistory ? <UsageHistoryDialog load={historyLoader} onClose={() => setHistoryLoader(undefined)} /> : null}
       <div className="matrix-ap-workspace">
         {!studioRoutes && gatewayPanel}
+        <div hidden={accountPage !== null} style={accountPage ? undefined : { display: "contents" }}>
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
           studioActions={studioRoutes && !readOnly ? <StudioAddAccount
             capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
             client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
             personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
-            legacyLogin={supports("start_login")} open={openHarness} /> : null}
+            legacyLogin={supports("start_login")} open={openHarness}
+            onAccounts={studioAccounts ? target => setAccountPage({ target }) : undefined} /> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
           catalog={(snapshot.harnessCatalog ?? []).filter((entry) => !snapshot.harnesses.some((item) => item.harness === entry.harness) && !inventoryHarnesses.some((item) => item.harness === entry.harness))}
@@ -470,7 +482,14 @@ export function AgentsProvidersView({
           </div>
         ) : null}
         {studioRoutes && !readOnly && studioDefaults}
-        {studioRoutes && gatewayPanel}
+        </div>
+        {studioRoutes && <div hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
+          {accountPage && <>
+            <Button tone="studio" size="sm" variant="ghost" onClick={() => setAccountPage(null)}>Back to agents and providers</Button>
+            {studioAccounts}
+          </>}
+          {gatewayPanel}
+        </div>}
       </div>
 
       {addOpen && supports("add_harness") ? (

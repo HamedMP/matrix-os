@@ -79,6 +79,7 @@ function ConnectedAgentsProvidersAdapter({
   api,
   authGeneration,
   studioRoutes,
+  studioAccounts,
   identityKey,
   platformHost,
   runtimeSlot,
@@ -87,6 +88,7 @@ function ConnectedAgentsProvidersAdapter({
   api: ApiClient;
   authGeneration: number;
   studioRoutes?: boolean;
+  studioAccounts?: React.ReactNode;
   identityKey: string;
   platformHost: string;
   runtimeSlot: string;
@@ -184,10 +186,13 @@ function ConnectedAgentsProvidersAdapter({
     />;
   }
 
+  const creditDiagnostics = <CreditDiagnosticDisclosure api={runtimeApi} snapshot={controller.snapshot}
+      selectedHarnessId={controller.selectedHarnessId} identityKey={identityKey} />;
   return (
     <>
     <AgentsProvidersView
       studioRoutes={studioRoutes}
+      studioAccounts={studioAccounts && <>{studioAccounts}{creditDiagnostics}</>}
       studioDefaults={studioRoutes && <Suspense fallback={null}><DesktopChatDefaults key={controller.capabilityRefreshRevision}
         api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
       snapshot={controller.snapshot}
@@ -234,14 +239,13 @@ function ConnectedAgentsProvidersAdapter({
       speechClient={speechClient}
       onAddCredit={addCredit}
     />
-    <CreditDiagnosticDisclosure api={runtimeApi} snapshot={controller.snapshot}
-      selectedHarnessId={controller.selectedHarnessId} identityKey={identityKey} />
-    <ChatUsagePanel client={chatUsageClient} identityKey={identityKey} />
+    {!studioAccounts && creditDiagnostics}
+    {!studioRoutes && <ChatUsagePanel client={chatUsageClient} identityKey={identityKey} />}
     </>
   );
 }
 
-export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled = false, studioRoutes }: { automaticCreditRefreshEnabled?: boolean; studioRoutes?: boolean }) {
+export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled = false, studioRoutes, studioAccounts }: { automaticCreditRefreshEnabled?: boolean; studioRoutes?: boolean; studioAccounts?: React.ReactNode }) {
   const status = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const userId = useConnection((state) => state.userId);
@@ -265,6 +269,7 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
   return (
     <ConnectedAgentsProvidersAdapter
       studioRoutes={studioRoutes}
+      studioAccounts={studioAccounts}
       key={identityKey}
       api={api}
       authGeneration={authGeneration}

@@ -284,3 +284,22 @@ it("identifies which of two identically named harnesses Add account will open", 
   fireEvent.click(await screen.findByRole("menuitem", {name:/Connect Claude Code.*opus/}));
   await waitFor(() => expect(open).toHaveBeenCalledWith("opus", "claude"));
 });
+
+it("opens the account pool from the Studio route table and returns to Defaults", async () => {
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioAccounts={<h2>Account pool</h2>} studioDefaults={<h2>Defaults</h2>} />);
+  expect(screen.getByRole("heading", { name: "Defaults" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Account pool" })).toBeNull();
+  const add = screen.getByRole("button", { name: "Add account" });
+  if (add.hasAttribute("aria-haspopup")) {
+    fireEvent.keyDown(add, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage accounts and fallback" }));
+  } else {
+    fireEvent.click(add);
+  }
+  expect(await screen.findByRole("heading", { name: "Account pool" })).toBeTruthy();
+  expect(screen.queryByRole("table", { name: "Harnesses and model routes" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  expect(screen.getByRole("table", { name: "Harnesses and model routes" })).toBeTruthy();
+});
