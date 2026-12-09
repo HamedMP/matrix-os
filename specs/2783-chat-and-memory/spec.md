@@ -443,6 +443,45 @@ Journey e2e tests run on Web Desktop and Electron Desktop. Web Canvas and Web Mo
 | Owner after a seeded upkeep run | Undo one change, Undo all | Memory equals pre-run state | Stale run becomes `failed` | — | `memory-upkeep-undo.e2e` (34.10) |
 | Owner editing offline | Rename and edit memory offline, reconnect | Both edits land once | Duplicate requests return the original result | — | `chat-reconnect-no-lost-edit.e2e` (ENG-761 "no edits lost on reconnect") |
 
+## OpenCode supervised approvals (Phase 1 journey check 3)
+
+The same prompt on Claude, Codex, OpenCode and Pi must stream a reply with tool calls and an approval card. Before this change, OpenCode "supervised" ran read-only, so a shell request got "no bash tool" and no card appeared. The spike (OpenCode 1.19.6, `studio-v2-swarm/handoff/ws5-opencode-approvals-spike.md`) proved a live ask/reply round trip.
+
+- **Mode mapping.** Chat `supervised` on OpenCode maps to `approvalPolicy: on_request`, `sandboxMode: workspace_write`. Plan (`review`) mode and setup drafts stay `read_only`. Every other OpenCode mode stays unsupported. Callers that pass `read_only` (setup drafts, the generic thread API, routines) keep today's read-only rule set unchanged.
+- **Supervised rule set.** The session is created with these rules, which are last-match-wins:
+  - `* deny`;
+  - `read`, `glob`, `grep`, `list` and `question` allow;
+  - `bash`, `edit` and `webfetch` ask;
+  - `matrix_routines` allow, when routines are attached.
+
+  The rules are re-read and verified exactly before any prompt, as read-only sessions already are. The Matrix Core MCP grant stays discovery-only: the bridge does not gate Core tool calls.
+- **Event → approval.** Each OpenCode `permission.asked` for this run's own session becomes one `approval.requested`:
+  - the `approvalId` and `correlationId` are derived from a hash of the native id;
+  - the title is the shared supervised-tool copy plus a bounded subject: `bash` → "Run a command · “echo hi”", `edit` → "Update a file · “path”", `webfetch` → "Open a web page · “host/path”";
+  - the risk is taken from that same copy;
+  - `allowedDecisions` is `approve`, `decline` and `cancel`.
+
+  A permission name outside bash, edit and webfetch is rejected at once, without a card.
+- **Decision → reply.** The owner's decision travels the Codex path: Chat `submitApproval` → thread store → provider → the run's server process → `POST /permission/{id}/reply`.
+  - Allow once replies `once`.
+  - Decline replies `reject`.
+  - Cancel, run Stop, server exit and the 10-minute approval timeout all reply `reject`.
+  - `approve_for_session` is never offered: OpenCode's `always` approves the wildcard pattern for every session in the project.
+
+  A native `permission.replied` for a request still pending (OpenCode auto-rejects sibling asks after a reject) emits `approval.resolved` `cancel`.
+- **Security.**
+  - Matrix replies only to requests that are pending in this run's own session. Native ids must match `^per_[A-Za-z0-9]{1,64}$`; events from other sessions are ignored.
+  - The subject shown to the owner is length-bounded, whitespace-collapsed and home-path-redacted. It is dropped whole when it looks like a credential. Edit diffs and raw metadata never leave the gateway.
+  - Raw OpenCode errors are logged and never returned to clients.
+- **Failure modes.**
+  - Server exit and run Stop: pending approvals get a best-effort `reject` with a bounded 2 s timeout, then are cleared. OpenCode leaves asks pending after an abort, so the reject is required.
+  - Approval timeout: `reject` plus `approval.resolved` `cancel`.
+  - Duplicate, late or unknown decisions: no native reply is sent, and the decision is refused, so the thread store never records a decision that did not reach OpenCode.
+  - A decision whose native reply fails is not retried.
+- **Resource limits.**
+  - At most 16 pending approvals and 128 remembered decisions per run. Past the cap, a new ask is rejected natively at once.
+  - Every timer is cleared on decision, Stop and exit.
+
 ## Dead code removed
 
 - **Kernel SQLite memory store, removed in the contract layer.**
