@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { readFile } from "node:fs/promises";
 import { sql } from "kysely";
 import { afterEach, expect, it } from "vitest";
-import { ComputeNodeEnrollPollResponseSchema, ComputeNodeEnrollStartResponseSchema, computeNodeSigningMessage } from "@matrix-os/contracts/compute-nodes";
+import { ComputeNodeEnrollPollResponseSchema, ComputeNodeEnrollStartResponseSchema, computeNodeSigningMessage, InstallCommandSchema } from "@matrix-os/contracts/compute-nodes";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import { createApp } from "../../../packages/platform/src/main.js";
@@ -27,6 +27,7 @@ async function setup() {
   const owners: Record<string, string> = { "Bearer owner-a": "owner_a", "Bearer owner-b": "owner_b" };
   // Ordinary pairing: no managed network controller.
   const routes = createManagedEnrollmentApp({ db, publicOrigin: "https://matrix.example", canIssue: async () => true,
+    installerSha256: INSTALLER_SHA,
     humanOwner: async (request) => owners[request.headers.get("authorization") ?? ""] ?? null });
   const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: "test-only", computeNetworkRoutes: routes });
   activeApp = app;
@@ -36,6 +37,7 @@ async function setup() {
   return { app, post, a: { authorization: "Bearer owner-a" }, b: { authorization: "Bearer owner-b" } };
 }
 
+const INSTALLER_SHA = "c".repeat(64);
 const host = { hostname: "old-thinkpad", arch: "x86_64", os: "linux", ramBytes: 8e9, diskFreeBytes: 1.4e11, uid: 1000, agentVersion: "0.1.0", wsl: false };
 const wizard = { os: "linux", footprint: "lightweight", transport: "ssh", browserSidecar: false, keepAwake: true };
 
@@ -160,4 +162,38 @@ it("expires wizard codes after 15 minutes and caps open codes per owner", async 
   expect(fresh.status).toBe(200);
   const { publicKey } = generateKeyPairSync("ed25519");
   expect((await post("/api/compute-nodes/enroll/start", { publicKey: publicKey.export({ format: "jwk" }).x, footprint: "lightweight", transport: "ssh", pairCode: "AAAA-BAAA", host })).status).toBe(400);
+});
+
+// Studio's "Add a computer" shows the platform's command as is (Figma 87.1), from its own negotiated
+// route; the plain pair-codes body stays as callers know it. Fault caught: the command pairs the
+// machine against app.matrix-os.com while this platform issued the code.
+const STUDIO_INSTALL = "/api/auth/compute-enrollments/studio/install-command";
+it("issues the whole install command for Studio, pointed at this platform, from the same owner-bound code", async () => {
+  const { post, a } = await setup();
+  expect((await post(STUDIO_INSTALL, wizard)).status).toBe(401);
+  expect((await post(STUDIO_INSTALL, { ...wizard, ownerId: "owner_b" }, a)).status).toBe(400);
+  const response = await post(STUDIO_INSTALL, wizard, a);
+  expect(response.status).toBe(200);
+  const issued = InstallCommandSchema.parse(await response.json());
+  // One code per owner: the plain issuer hands out the same code, in its own unchanged body.
+  const plain = await (await post("/api/auth/compute-enrollments/pair-codes", wizard, a)).json();
+  expect(plain).toEqual({ userCode: issued.userCode, expiresAt: issued.expiresAt });
+  expect(issued.sha256).toBe(INSTALLER_SHA);
+  expect(issued.command).toBe(`curl -fsSL https://get.matrix-os.com | MATRIX_PLATFORM_URL=https://matrix.example sh -s -- --join --pair ${issued.userCode} --keep-awake-ac`);
+});
+
+it("issues no Studio command while the installer's checksum is unknown", async () => {
+  ({ db } = await createTestPlatformDb());
+  await migrateComputeEnrollment(db.executor);
+  await migrateComputeNetwork(db.executor);
+  await migrateWizardPairCodes(db.executor);
+  const routes = createManagedEnrollmentApp({ db, publicOrigin: "https://matrix.example", canIssue: async () => true,
+    humanOwner: async () => "owner_a" });
+  const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: "test-only", computeNetworkRoutes: routes });
+  activeApp = app;
+  const response = await app.request(STUDIO_INSTALL, {
+    method: "POST", headers: { "content-type": "application/json", authorization: "Bearer owner-a" }, body: JSON.stringify(wizard),
+  });
+  expect(response.status).toBe(503);
+  expect(Number((await sql<{ total: string }>`SELECT count(*) AS total FROM compute_node_pair_codes`.execute(db.executor)).rows[0]?.total)).toBe(0);
 });

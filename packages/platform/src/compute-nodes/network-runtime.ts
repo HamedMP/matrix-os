@@ -29,7 +29,7 @@ export async function createComputeNetworkRuntime(deps: {
   }
   const routes = createManagedEnrollmentApp({
     db: deps.db, managed, publicOrigin: origin, canIssue: deps.canIssue,
-    edgeSecret: deps.env.EDGE_ROUTER_SECRET,
+    edgeSecret: deps.env.EDGE_ROUTER_SECRET, installerSha256: deps.env.MATRIX_NODE_INSTALLER_SHA256,
     async humanOwner(request) {
       const bearer = /^Bearer ([^\s,]{1,8192})$/.exec(request.headers.get("authorization") ?? "")?.[1];
       if (!bearer || !deps.clerkAuth) return null;

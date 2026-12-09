@@ -48,6 +48,30 @@ export const InstallCommandSchema = z.strictObject({
 });
 export type InstallCommand = z.infer<typeof InstallCommandSchema>;
 
+export const COMPUTE_NODE_INSTALLER_URL = "https://get.matrix-os.com";
+/** matrix-node's default platform; a command for any other platform names it. */
+export const COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN = "https://app.matrix-os.com";
+
+/**
+ * The one-line "Add a computer" command (spec 2798 §3.3). It carries only the single-use pair code:
+ * no token, key or owner id. The installer verifies its own SHA-256 and signature (WS-2), then
+ * `matrix-node` enrolls with the code at `platformOrigin`, which must be a bare https origin.
+ */
+export function buildComputeNodeInstallCommand(userCode: string, request: InstallCommandRequest, platformOrigin: string = COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN): string {
+  const code = PairingCodeSchema.parse(userCode);
+  const origin = URL.canParse(platformOrigin) ? new URL(platformOrigin) : null;
+  if (!origin || origin.protocol !== "https:" || origin.origin !== platformOrigin) throw new Error("Invalid platform origin");
+  const flags = [
+    "--join", `--pair ${code}`,
+    request.transport === "tailscale" ? "--tailscale" : null,
+    request.footprint === "full" ? "--full" : null,
+    request.browserSidecar ? "--browser" : null,
+    request.keepAwake ? "--keep-awake-ac" : null,
+  ].filter(Boolean);
+  const target = platformOrigin === COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN ? "" : `MATRIX_PLATFORM_URL=${platformOrigin} `;
+  return `curl -fsSL ${COMPUTE_NODE_INSTALLER_URL} | ${target}sh -s -- ${flags.join(" ")}`;
+}
+
 export const EnrollmentStatusSchema = z.enum(["pending", "approved", "denied", "delivered", "expired"]);
 export type EnrollmentStatus = z.infer<typeof EnrollmentStatusSchema>;
 

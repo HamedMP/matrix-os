@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { ComputeNodeEnrollPollRequestSchema, ComputeNodeIdSchema } from "@matrix-os/contracts/compute-nodes";
+import { buildComputeNodeInstallCommand, ComputeNodeEnrollPollRequestSchema, ComputeNodeIdSchema } from "@matrix-os/contracts/compute-nodes";
 import { sql } from "kysely";
 import type { PlatformDB } from "../db.js";
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from "../request-admission.js";
@@ -41,6 +41,8 @@ export function createManagedEnrollmentApp(deps: {
   /** Resolved by the host using an explicit verified Clerk browser-session bearer. */
   humanOwner(request: Request): Promise<string | null>;
   canIssue(): Promise<boolean>; edgeSecret?: string;
+  /** Published SHA-256 of the matrix-node installer (WS-2 release); Studio's command needs it. */
+  installerSha256?: string;
 }) {
   const app = new Hono();
   const origin = URL.canParse(deps.publicOrigin) ? new URL(deps.publicOrigin) : null;
@@ -137,6 +139,19 @@ export function createManagedEnrollmentApp(deps: {
     if (!input.success) return c.json({error:"invalid_request"},400);
     const issued = await issueWizardPairCode(deps.db, who, input.data);
     return issued === "capacity" ? c.json({error:"limited"},429) : c.json(issued);
+  });
+  // Studio's "Add a computer" (Figma 87.1), negotiated: the same owner-bound code as /pair-codes, with
+  // the one-line command pointed at this platform and the installer checksum the command fetches.
+  app.post("/api/auth/compute-enrollments/studio/install-command", limit(4096), async c => {
+    const who = await owner(c);
+    if (typeof who !== "string") return who;
+    const sha256 = deps.installerSha256?.trim().toLowerCase();
+    if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256) || !(await deps.canIssue())) return c.json({error:"unavailable"},503);
+    const input = WizardPairCodeRequestSchema.safeParse(await json(c));
+    if (!input.success) return c.json({error:"invalid_request"},400);
+    const issued = await issueWizardPairCode(deps.db, who, input.data);
+    if (issued === "capacity") return c.json({error:"limited"},429);
+    return c.json({ command: buildComputeNodeInstallCommand(issued.userCode, input.data, deps.publicOrigin), sha256, ...issued });
   });
   app.delete("/api/auth/compute-nodes/:nodeId", limit(4096), async c => {
     const who = await owner(c);
