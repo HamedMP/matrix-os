@@ -43,12 +43,12 @@ export const OPERATIONS = {
 
 const read = ["app", "view", "token"] as const;
 export const BINDINGS = {
-  "setupImport.targets": { title: "List computers you can import from", stability: "beta", grantableTo: read, http: true },
+  "setupImport.targets": { title: "List computers with tools to bring over", stability: "beta", grantableTo: read, http: true },
   "setupImport.scan": { title: "Scan a computer for agent tools", stability: "beta", grantableTo: ["token"], http: true },
-  "setupImport.runs.create": { title: "Plan an import", stability: "beta", grantableTo: ["token"], http: true },
-  "setupImport.runs.get": { title: "Show an import", stability: "beta", grantableTo: read, http: true },
+  "setupImport.runs.create": { title: "Plan an import run", stability: "beta", grantableTo: ["token"], http: true },
+  "setupImport.runs.get": { title: "Show an import run", stability: "beta", grantableTo: read, http: true },
   "setupImport.runs.apply": { title: "Import a planned setup", stability: "beta", grantableTo: [], http: true },
   "setupImport.runs.undoItem": { title: "Undo one imported item", stability: "beta", grantableTo: [], http: true },
-  "setupImport.runs.control": { title: "Pause, resume or cancel an import", stability: "beta", grantableTo: [], http: true },
-  "setupImport.runs.welcomeReport": { title: "Show the Welcome Report for an import", stability: "beta", grantableTo: read, http: true },
+  "setupImport.runs.control": { title: "Pause, resume or cancel an import run", stability: "beta", grantableTo: [], http: true },
+  "setupImport.runs.welcomeReport": { title: "Show the Welcome Report for an import run", stability: "beta", grantableTo: read, http: true },
 } as const satisfies Record<string, PublicApiBinding>;
