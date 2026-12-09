@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { LayoutList } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
-import type { CapacityOverview, FleetSnapshot, GoalsListResponse, HeavyQueueItem, Move } from "@matrix-os/contracts/agents-mission";
+import type { CapacityOverview, FleetSnapshot, GoalsListResponse, HeavyQueueItem, MissionActivity, Move } from "@matrix-os/contracts/agents-mission";
 import { PageTabs } from "../studio/primitives/PageTab.js";
 import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { useSectionResource, type SectionResource } from "../studio-section/use-section-resource.js";
+import { ActivityPanels } from "./ActivityPanels.js";
 import { AgentPageView } from "./AgentPageView.js";
-import { JobComputerDialog, PlacementPanel} from "./CapacityPanels.js";
+import { JobComputerDialog, PlacementPanel, ReclaimPanel } from "./CapacityPanels.js";
 import { FleetDrawer } from "./FleetDrawer.js";
 import { FleetStrip } from "./FleetStrip.js";
 import { GoalDrawer } from "./GoalDrawer.js";
@@ -16,11 +17,11 @@ import { MoveDialog } from "./MoveDialog.js";
 import { HeavyQueuePanel, MovesSection } from "./RunningPanels.js";
 import { useLiveRefresh } from "./use-live-refresh.js";
 
-export type MissionTab = "board" | "running";
+export type MissionTab = "board" | "running" | "activity";
 type Drawer = { kind: "goal"; goalId: string; title: string } | { kind: "fleet" } | null;
 type OpenMove = (nodeIds: string[]) => void;
 
-const TAB_LABEL: Record<MissionTab, string> = { board: "Board", running: "Running" };
+const TAB_LABEL: Record<MissionTab, string> = { board: "Board", running: "Running", activity: "Activity" };
 const TERMINAL_MOVES = new Set(["done", "failed", "cancelled"]);
 
 function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob }: {
@@ -62,10 +63,35 @@ function RunningTab({ client, fleet, queue, moves, now, onMove, onChanged }: {
     </>
   );
 }
+
+function ActivityTab({ client, capacity, activity, onMove, onOpenRules, onCapacityChanged }: {
+  client: AgentsMissionClient; capacity: CapacityOverview | null; activity: SectionResource<MissionActivity>; onMove: OpenMove; onOpenRules?: () => void; onCapacityChanged: () => void;
+}) {
+  const proposals = capacity?.reclaim.filter((proposal) => proposal.state === "proposed") ?? [];
+  let body;
+  if (activity.data) body = <ActivityPanels client={client} activity={activity.data} onChanged={activity.reload} onMove={onMove} onOpenRules={onOpenRules} />;
+  else if (activity.status === "error") body = <SectionError title="Activity unavailable" onRetry={activity.reload} />;
+  else body = <SectionLoading slow={activity.slow} label="Loading activity" />;
+  return (
+    <>
+      {proposals.map((proposal) => <ReclaimPanel key={proposal.id} client={client} proposal={proposal} onChanged={onCapacityChanged} />)}
+      {body}
+    </>
+  );
+}
+
+/** Needs-you count for the tab badge: prompts plus structured blocked items; permission items are the prompts, guesses never count. */
+export function activityBadgeCount(activity: MissionActivity | null): number {
+  if (!activity) return 0;
+  return activity.approvals.length + activity.needsYou.filter((item) => item.kind !== "maybe_input" && item.kind !== "permission").length;
+}
+
 export interface MissionControlAppProps {
   client: AgentsMissionClient;
   initialAgent?: string | null;
   initialTab?: MissionTab;
+  /** Opens Settings › Permission rules (85.9) on hosts that have Settings. */
+  onOpenRules?: () => void;
   /** Fixed clock for tests and stories; live surfaces tick. */
   now?: Date;
 }
@@ -75,7 +101,7 @@ export interface MissionControlAppProps {
  * (approvals, blocked states, memory pressure), plus agent pages opened from any of them. Every tab refreshes while visible.
  * WS-4 follow-up: fold Board, the queue and the new Activity rows into the Agents page tabs (Running · Board · Rabbits · Activity).
  */
-export function MissionControlApp({ client, initialAgent = null, initialTab = "board", now }: MissionControlAppProps) {
+export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now }: MissionControlAppProps) {
   const [agent, setAgent] = useState<string | null>(initialAgent);
   const [tab, setTab] = useState<MissionTab>(initialTab);
   const [programId, setProgramId] = useState<string | undefined>(undefined);
@@ -87,10 +113,11 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   const capacity = useSectionResource((signal) => client.capacity.get({ signal }), "capacity");
   const moves = useSectionResource((signal) => client.moves.list({ signal }), "moves");
   const queue = useSectionResource((signal) => client.heavyQueue.list({}, { signal }), "heavy-queue");
+  const activity = useSectionResource((signal) => client.activity.get({ signal }), "activity");
   const clock = now ?? new Date();
 
   // P1: the tab in view refreshes until the agents stream carries mission events to the client.
-  const live = { board: [board, fleet, capacity], running: [moves, queue, fleet] }[tab];
+  const live = { board: [board, fleet, capacity], running: [moves, queue, fleet], activity: [activity, capacity] }[tab];
   useLiveRefresh(() => { for (const resource of live) resource.reload(); }, {
     enabled: agent === null, failing: live.some((resource) => resource.status === "error"), busy: live.some((resource) => resource.status === "loading"),
   });
@@ -102,7 +129,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   if (agent) {
     return (
       <>
-        <AgentPageView key={agent} client={client} lineageId={agent} onOpenAgent={setAgent} onBack={() => setAgent(null)} />
+        <AgentPageView key={agent} client={client} lineageId={agent} onOpenAgent={setAgent} onBack={() => setAgent(null)} onMove={setMoving} />
         {moveDialog}
       </>
     );
@@ -114,20 +141,21 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   };
   const closeDrawer = () => setDrawer(null);
   const counts: Record<MissionTab, number | undefined> = {
-    board: board.data?.program?.goalCount, running: moves.data?.filter((move) => !TERMINAL_MOVES.has(move.state)).length,
+    board: board.data?.program?.goalCount, running: moves.data?.filter((move) => !TERMINAL_MOVES.has(move.state)).length, activity: activityBadgeCount(activity.data),
   };
   const tabs = (
     <PageTabs label="Mission control" value={tab} onChange={(id) => setTab(id as MissionTab)}
       items={(Object.keys(TAB_LABEL) as MissionTab[]).map((id) => ({ id, label: counts[id] ? `${TAB_LABEL[id]} · ${counts[id]}` : TAB_LABEL[id] }))} />
   );
   const program = board.data?.program;
-  const showStrip = fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0);
+  const showStrip = tab !== "activity" && fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0);
   return (
     <div className="mc-root">
       <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined} testId="mission-board" tabs={tabs}>
         {showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null}
         {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest} /> : null}
         {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
+        {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} /> : null}
       </SectionPage>
       {drawer?.kind === "goal" ? (
         <MissionSheet key={drawer.goalId} label={drawer.title} onClose={closeDrawer}>
