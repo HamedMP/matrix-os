@@ -34,12 +34,12 @@ const FILTERS: WebMobileFilter[] = ["all", "needs_you", "working", "done"];
 const NO_PREFS = { pinned: new Set<string>(), archived: new Set<string>() };
 
 /** M2 Studio on Web Mobile (`3215:294`): the same derivations as Native. */
-export function StudioTab({ data, now, onOpen, onNewTerminal }: {
+export function StudioTab({ data, now, onOpen, onNewSession }: {
   data: WebMobileData;
   now: number;
   onOpen: (session: StudioSession) => void;
-  /** "+" (M2.1): resolves true once the new terminal is open. */
-  onNewTerminal: () => Promise<boolean>;
+  /** "+" (M2.1): opens the New session sheet (M2.11). */
+  onNewSession: () => void;
 }) {
   const selection = useMobileShellStore((state) => state.selection);
   const filter = useMobileShellStore((state) => state.filter);
@@ -58,7 +58,7 @@ export function StudioTab({ data, now, onOpen, onNewTerminal }: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <StudioHeader query={query} onQuery={setQuery} onNewTerminal={onNewTerminal} subtitle={data.loading ? null : subtitle} thisComputerOnly={data.thisComputerOnly} />
+      <StudioHeader query={query} onQuery={setQuery} onNewSession={onNewSession} subtitle={data.loading ? null : subtitle} thisComputerOnly={data.thisComputerOnly} />
       {data.failed && data.computers.length === 0 ? (
         <div role="alert" className="mx-4 flex items-center justify-between rounded-md border border-destructive px-3 py-2 text-sm">
           Couldn&apos;t load your computers.
@@ -109,29 +109,20 @@ export function StudioTab({ data, now, onOpen, onNewTerminal }: {
 }
 
 /** M2.1 large title with Search and + on top; `query` is null while search is closed. */
-function StudioHeader({ query, onQuery, onNewTerminal, subtitle, thisComputerOnly }: {
+function StudioHeader({ query, onQuery, onNewSession, subtitle, thisComputerOnly }: {
   query: string | null;
   onQuery: (query: string | null) => void;
-  onNewTerminal: () => Promise<boolean>;
+  onNewSession: () => void;
   subtitle: string | null;
   thisComputerOnly: boolean;
 }) {
-  const [creating, setCreating] = useState(false);
-  const [createFailed, setCreateFailed] = useState(false);
-  const newTerminal = async () => {
-    setCreating(true);
-    setCreateFailed(false);
-    const opened = await onNewTerminal();
-    setCreating(false);
-    if (!opened) setCreateFailed(true);
-  };
   return (
     <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
       <div className="-mr-2 flex h-11 items-center justify-end">
         <button type="button" aria-label={query === null ? "Search sessions" : "Close search"} onClick={() => onQuery(query === null ? "" : null)} className="flex size-11 items-center justify-center">
           {query === null ? <SearchGlyph className="size-6" aria-hidden /> : <CloseGlyph className="size-6" aria-hidden />}
         </button>
-        <button type="button" aria-label="New terminal" disabled={creating} onClick={() => void newTerminal()} className="flex size-11 items-center justify-center disabled:opacity-50">
+        <button type="button" aria-label="New session" onClick={onNewSession} className="flex size-11 items-center justify-center">
           <AddGlyph className="size-6" aria-hidden />
         </button>
       </div>
@@ -145,7 +136,6 @@ function StudioHeader({ query, onQuery, onNewTerminal, subtitle, thisComputerOnl
           className="mb-2 h-10 w-full rounded-[10px] border border-border bg-secondary px-3 text-base"
         />
       ) : null}
-      {createFailed ? <p role="alert" className="text-sm text-destructive">Couldn&apos;t start a terminal. Try again.</p> : null}
       <h1 className="text-[30px] font-semibold leading-[41px]">Studio</h1>
       {subtitle === null ? null : <p data-testid="web-studio-subtitle" className="text-sm text-muted-foreground">{subtitle}</p>}
       {thisComputerOnly ? <p className="text-xs text-muted-foreground">This computer only</p> : null}

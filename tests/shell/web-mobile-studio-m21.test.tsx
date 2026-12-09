@@ -94,7 +94,7 @@ describe("Web Mobile Studio matches M2.1 (Figma 3215:294)", () => {
     expect(screen.getByText("fix-ci · claude")).toBeInTheDocument();
   });
 
-  it("+ starts a terminal on this computer and opens it", async () => {
+  it("+ then Terminal starts a terminal on this computer and opens it", async () => {
     const fetchMock = routes({
       "/api/terminal/workspaces/ensure": () => json({ workspace: { id: WORKSPACE } }),
       [`/api/terminal/workspaces/${WORKSPACE}/tabs`]: () => json({ tab: { id: TAB } }),
@@ -102,7 +102,9 @@ describe("Web Mobile Studio matches M2.1 (Figma 3215:294)", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
     renderSwitch();
     await screen.findByText("fix-ci · claude");
-    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "New session" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Start on / }));
     expect(await screen.findByTestId("terminal-app")).toHaveTextContent(`${WORKSPACE}:${TAB}`);
     const create = fetchMock.mock.calls.find(([url]) => String(url).endsWith(`/api/terminal/workspaces/${WORKSPACE}/tabs`));
     expect(create?.[1]?.method).toBe("POST");
@@ -113,7 +115,9 @@ describe("Web Mobile Studio matches M2.1 (Figma 3215:294)", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/terminal/workspaces/ensure": () => json({ error: "boom /home/x" }, 500) }));
     renderSwitch();
     await screen.findByText("fix-ci · claude");
-    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "New session" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Start on / }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't start a terminal. Try again.");
     expect(screen.queryByTestId("terminal-app")).toBeNull();
   });

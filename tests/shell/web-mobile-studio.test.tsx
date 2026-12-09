@@ -725,13 +725,13 @@ describe("Web Mobile Inbox segments match M4.1 (Figma 3219:4018)", () => {
     useMobileShellStore.setState({ tab: "inbox", selection: "all", filter: "all", openSession: null, openItem: null, classic: false });
     renderSwitch();
     await screen.findByText("Approve 3 file changes");
-    const segments = screen.getByRole("group", { name: "Inbox view" });
-    expect(within(segments).getAllByRole("button").map((b) => b.textContent)).toEqual(["Needs you · 1", "Activity", "Done"]);
+    const segments = screen.getByRole("radiogroup", { name: "Inbox view" });
+    expect(within(segments).getAllByRole("radio").map((b) => b.textContent)).toEqual(["Needs you · 1", "Activity", "Done"]);
     expect(screen.getByRole("heading", { name: "Needs you · 1" })).toBeInTheDocument();
     expect(screen.getByText("Oldest first")).toBeInTheDocument();
-    fireEvent.click(within(segments).getByRole("button", { name: "Activity" }));
+    fireEvent.click(within(segments).getByRole("radio", { name: "Activity" }));
     expect(screen.getByText("Approve 3 file changes")).toBeInTheDocument();
-    fireEvent.click(within(segments).getByRole("button", { name: "Done" }));
+    fireEvent.click(within(segments).getByRole("radio", { name: "Done" }));
     expect(screen.queryByText("Approve 3 file changes")).toBeNull();
     expect(screen.getByText("Nothing finished yet.")).toBeInTheDocument();
   });

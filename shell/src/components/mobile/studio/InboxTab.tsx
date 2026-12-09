@@ -18,6 +18,7 @@ import { WebInboxRow } from "../m/InboxRow";
 import { useMobileShellStore } from "@/stores/mobile-shell-store";
 import type { WebMobileData } from "./use-web-mobile-data";
 import type { useWebDecide } from "./use-web-mobile-data";
+import { WebSegmented } from "./WebSegmented";
 
 function outcome(view: DecisionView | undefined): string | null {
   if (!view) return null;
@@ -198,19 +199,5 @@ function InboxSegments({ segment, count, onSegment }: { segment: InboxSegment; c
     { id: "activity", label: "Activity" },
     { id: "done", label: "Done" },
   ];
-  return (
-    <div role="group" aria-label="Inbox view" className="mx-4 mb-1 flex rounded-[10px] bg-secondary p-0.5">
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          aria-pressed={segment === option.id}
-          onClick={() => onSegment(option.id)}
-          className={`min-h-9 flex-1 rounded-[8px] text-sm ${segment === option.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <WebSegmented label="Inbox view" options={options} selected={segment} onSelect={onSegment} className="mx-4 mb-1" />;
 }

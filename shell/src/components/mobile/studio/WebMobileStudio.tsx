@@ -16,7 +16,9 @@ import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
 import { WebMobileMoreTab } from "./WebMobileMoreTab";
 import { WebMobileOverlays } from "./web-mobile-overlays";
-import { createWebTerminal, isThisComputer } from "./web-mobile-data";
+import { isThisComputer } from "./web-mobile-data";
+import { useWebNewSession } from "./use-web-new-session";
+import { WebNewSessionSheet } from "./WebNewSessionSheet";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
 
 function useNow(intervalMs: number): number {
@@ -95,19 +97,16 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
     }
   };
 
-  // M2.1 "+": a new terminal on this page's own computer, opened in place.
-  const newTerminal = async (): Promise<boolean> => {
-    try {
-      const ref = await createWebTerminal(gateway);
-      if (!ref || !parseTerminalRefKey(ref)) return false;
-      openSessionView(`here/${ref}`);
-      void data.refresh();
-      return true;
-    } catch (error: unknown) {
-      console.warn("[web-mobile] new terminal failed", error instanceof Error ? error.name : typeof error);
-      return false;
-    }
-  };
+  // M2.1 "+" opens M2.11: a new agent, terminal or chat on this page's own computer, opened in place.
+  const openInClassic = useMobileShellStore((state) => state.openInClassic);
+  const thisComputerLabel = data.computers.find((computer) => isThisComputer(computer, gateway))?.label ?? "this computer";
+  const newSession = useWebNewSession({
+    gatewayUrl: gateway,
+    computerLabel: thisComputerLabel,
+    openSession: openSessionView,
+    openChat: () => openInClassic("__chat__"),
+    refresh: () => void data.refresh(),
+  });
 
   if (openSession) return <WebMobileSessionScreen openSession={openSession} sessions={allSessions(data.states)} onBack={() => openSessionView(null)} />;
 
@@ -116,7 +115,15 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       <WebMobileOverlays openChat={onClassic} />
       {tab === "studio" ? (
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <StudioTab data={data} now={now} onOpen={open} onNewTerminal={newTerminal} />
+          <StudioTab data={data} now={now} onOpen={open} onNewSession={newSession.show} />
+          <WebNewSessionSheet
+            open={newSession.open}
+            computerLabel={thisComputerLabel}
+            busy={newSession.busy}
+            error={newSession.error}
+            onOpenChange={newSession.setOpen}
+            onStart={(choice) => void newSession.start(choice)}
+          />
           <div data-testid="web-push-overlay" className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
             <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
           </div>
