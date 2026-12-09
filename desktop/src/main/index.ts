@@ -199,6 +199,7 @@ let installedAppsDrained = false;
 let drainingInstalledApps = false;
 let disposeNotifications: (() => void) | null = null;
 let closeCodingAgentThreadEvents: (() => void) | null = null;
+let readyToInstallUpdate: (() => boolean) | undefined;
 let handleUpdateBeforeQuit: ((event: { preventDefault(): void }) => void) | null = null;
 let handleAnalyticsBeforeQuit: ((event: { preventDefault(): void }) => boolean) | null = null;
 let completePendingAnalyticsFlush: (() => void) | null = null;
@@ -623,6 +624,8 @@ if (!gotLock) {
         })("matrix-browser", { url: "/api/apps/browser-lab/session", init: { method: "POST", body: "{}" } }, "browser-lab"),
       });
       const updater = createUpdater({
+        drainForUpdate: () => chatgptPlan?.drainForUpdate(),
+        resumeAfterUpdateFailure: () => chatgptPlan?.resumeAfterUpdateFailure(),
         onAvailable: (version) => {
           console.info(`[updates] downloading Matrix OS ${version}`);
         },
@@ -641,6 +644,7 @@ if (!gotLock) {
           });
         },
       }, { previewContext: previewContext ?? undefined });
+      readyToInstallUpdate = () => updater.status() === "ready" || updater.isInstallStarted();
       handleUpdateBeforeQuit = createUpdateAwareBeforeQuit({
         status: () => updater.status(),
         isInstallStarted: () => updater.isInstallStarted(),
@@ -1168,7 +1172,9 @@ if (!gotLock) {
       event.preventDefault();
       if (!drainingPlan) {
         drainingPlan = true;
-        void chatgptPlan.dispose().catch((error: unknown) => logMainError("subscription cleanup failed", error))
+        const service = chatgptPlan;
+        const drain = readyToInstallUpdate?.() ? service.drainForUpdate() : Promise.resolve();
+        void drain.then(() => service.dispose()).catch((error: unknown) => logMainError("subscription cleanup failed", error))
           .finally(() => { planDrained = true; app.quit(); });
       }
       return;
