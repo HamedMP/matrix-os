@@ -186,6 +186,16 @@ pub fn launch_allowed(program: &Path) -> bool {
     }
 }
 
+/// True when `program` is one of the two programs of the downloaded
+/// Tailscale this process is using.
+pub fn in_use(program: &Path) -> bool {
+    IN_USE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|bundle| program == bundle.cli() || program == bundle.daemon())
+}
+
 /// `~/.local/share/matrix-node/tailscale` (or under `XDG_DATA_HOME`).
 pub fn default_dir(env: EnvLookup<'_>) -> Result<PathBuf> {
     let data = match env("XDG_DATA_HOME").filter(|value| Path::new(value).is_absolute()) {

@@ -154,18 +154,27 @@ pub fn classify_mac(virtual_machine: bool, pmset_batt: &str) -> MachineType {
 mod linux {
     use super::*;
     use std::fs;
+    use std::io::Read;
     use std::path::Path;
+
+    /// At most this much of any one file is read: the answer is near the
+    /// top of each, and nothing here may hold up the node's start.
+    const MAX_READ: u64 = 64 * 1024;
+
+    fn read_start(path: &str) -> Option<String> {
+        let mut bytes = Vec::new();
+        fs::File::open(path).ok()?.take(MAX_READ).read_to_end(&mut bytes).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
 
     pub fn collect() -> Machine {
         let os_label = ["/etc/os-release", "/usr/lib/os-release"]
             .iter()
-            .find_map(|path| fs::read_to_string(path).ok())
+            .find_map(|path| read_start(path))
             .and_then(|text| os_label_from_os_release(&text));
         let hardware = LinuxHardware {
-            chassis: fs::read_to_string("/sys/class/dmi/id/chassis_type")
-                .ok()
-                .and_then(|text| text.trim().parse().ok()),
-            hypervisor: cpu_reports_hypervisor(&fs::read_to_string("/proc/cpuinfo").unwrap_or_default()),
+            chassis: read_start("/sys/class/dmi/id/chassis_type").and_then(|text| text.trim().parse().ok()),
+            hypervisor: cpu_reports_hypervisor(&read_start("/proc/cpuinfo").unwrap_or_default()),
             battery: has_system_battery(Path::new("/sys/class/power_supply")),
             wsl: crate::hostinfo::running_in_wsl(),
         };
@@ -179,7 +188,7 @@ mod linux {
             return false;
         };
         entries.flatten().take(64).any(|entry| {
-            let read = |name: &str| fs::read_to_string(entry.path().join(name)).unwrap_or_default();
+            let read = |name: &str| entry.path().join(name).to_str().and_then(read_start).unwrap_or_default();
             read("type").trim() == "Battery" && read("scope").trim() != "Device"
         })
     }
@@ -188,12 +197,18 @@ mod linux {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
+    use std::time::Duration;
+
+    /// Each of the three questions gets this long. A tool that hangs
+    /// costs the label, never the node's start.
+    const TOOL_TIMEOUT: Duration = Duration::from_secs(3);
 
     fn output_of(program: &str, args: &[&str]) -> Option<String> {
-        let output =
-            Command::new(program).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        let mut command = Command::new(program);
+        command.args(args);
+        let output = crate::exec::run_with_timeout(&mut command, TOOL_TIMEOUT).ok()?;
+        output.success.then_some(output.stdout)
     }
 
     pub fn collect() -> Machine {

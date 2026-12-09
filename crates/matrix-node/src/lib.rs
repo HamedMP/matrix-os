@@ -4,6 +4,7 @@
 //! capacity and keeps itself up to date. It runs as the invoking user and
 //! needs no root, no database and no language runtime.
 
+pub mod acl;
 pub mod capacity;
 pub mod cli;
 pub mod config;

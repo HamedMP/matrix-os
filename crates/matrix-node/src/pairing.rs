@@ -128,7 +128,8 @@ pub fn pair(
 
 /// Revokes this node on the platform, then forgets the pairing here. With
 /// `local`, only forgets it here (for a machine that cannot reach Matrix).
-/// Never touches anything except the node's own two files.
+/// Never touches anything except the node's own pairing files (the record,
+/// the key, and a full-host grant issued to that pairing).
 pub fn disconnect(ctx: &Context<'_, '_>, local: bool, out: &mut dyn Write) -> Result<()> {
     let Some(node) = NodeRecord::load(&ctx.paths).or_else(|err| if local { Ok(None) } else { Err(err) })?
     else {
@@ -136,6 +137,7 @@ pub fn disconnect(ctx: &Context<'_, '_>, local: bool, out: &mut dyn Write) -> Re
             // `--local` is also the way out of a damaged pairing: clear both files.
             NodeRecord::remove(&ctx.paths)?;
             Identity::remove(&ctx.paths)?;
+            crate::host::HostRecord::remove(&ctx.paths)?;
             return write(out, "Cleared the pairing files on this machine.\n");
         }
         return Err(Error::local("This machine is not paired, so there is nothing to disconnect."));
@@ -153,6 +155,8 @@ pub fn disconnect(ctx: &Context<'_, '_>, local: bool, out: &mut dyn Write) -> Re
     // reads as unpaired and the next `pair` reuses the leftover key safely.
     NodeRecord::remove(&ctx.paths)?;
     Identity::remove(&ctx.paths)?;
+    // What the platform issued to that pairing goes with it.
+    crate::host::HostRecord::remove(&ctx.paths)?;
     ctx.logger.info("disconnected", &[("nodeId", json!(node.node_id)), ("local", json!(local))]);
     write(out, &format!("{message}Your files on this machine were not touched.\n"))
 }

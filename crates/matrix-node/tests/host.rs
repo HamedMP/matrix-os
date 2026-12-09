@@ -245,6 +245,48 @@ fn capacity_reports_keep_arriving_when_the_platform_refuses_the_host_field() {
 }
 
 #[test]
+fn only_the_platforms_own_denial_takes_a_grant_away_and_disconnecting_drops_it() {
+    let home = tempfile::tempdir().expect("home");
+    let url_cell: Arc<Mutex<String>> = Arc::default();
+    let cell = Arc::clone(&url_cell);
+    let blocked = Arc::new(AtomicBool::new(false));
+    let edge = Arc::clone(&blocked);
+    let platform = FakePlatform::start(move |request, nth| match request.path.as_str() {
+        "/api/compute-nodes/enroll/start" => (200, start_body(&cell.lock().expect("lock"))),
+        "/api/compute-nodes/enroll/poll" if nth == 0 => (200, r#"{"status":"pending"}"#.to_string()),
+        "/api/compute-nodes/enroll/poll" => (200, ready_body()),
+        // Something in front of the platform refuses for a while, in its
+        // own words.
+        GRANT if edge.load(Ordering::SeqCst) => (403, "<html>Forbidden</html>".to_string()),
+        REQUEST | GRANT => (
+            200,
+            format!(
+                r#"{{"status":"granted","machineId":"{NODE_ID}","runtimeSlot":"owned-3fa91c07","hostEpoch":1}}"#
+            ),
+        ),
+        HEARTBEAT => (200, r#"{"status":"ok"}"#.to_string()),
+        _ => (404, r#"{"error":"Not found"}"#.to_string()),
+    });
+    *url_cell.lock().expect("lock") = platform.url.clone();
+    pair(home.path(), &platform);
+    assert!(host(home.path(), &platform, &["host", "request", "--yes"]).status.success());
+    blocked.store(true, Ordering::SeqCst);
+    let running = spawn_run(home.path(), &platform);
+    wait_until("the node to ask about its grant", || !platform.requests_to(GRANT).is_empty());
+    // Long enough for the node to act on the answer it just got.
+    std::thread::sleep(Duration::from_millis(500));
+    stop(running);
+    assert_eq!(status(home.path(), &platform)["state"], "granted", "a stray 403 is not a withdrawal");
+    let record = home.path().join(".config/matrix-node/host.json");
+    assert!(record.exists());
+
+    // The grant was issued to this pairing and leaves with it.
+    let gone = host(home.path(), &platform, &["disconnect", "--yes", "--local"]);
+    assert!(gone.status.success(), "{}", stderr(&gone));
+    assert!(!record.exists());
+}
+
+#[test]
 fn a_grant_for_another_machine_or_with_a_made_up_slot_is_never_taken() {
     for (machine, slot) in [
         ("11111111-2222-4333-8444-555555555555", "owned-3fa91c07"),

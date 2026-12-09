@@ -38,6 +38,17 @@ pub struct HostRecord {
     /// What the platform issued once the owner approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<Grant>,
+    /// The pairing this record belongs to. A record left from another
+    /// pairing says nothing about this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+}
+
+/// The platform's bounds on a host epoch.
+const MAX_HOST_EPOCH: u64 = 2_147_483_647;
+
+fn is_host_epoch(epoch: u64) -> bool {
+    (1..=MAX_HOST_EPOCH).contains(&epoch)
 }
 
 /// The identity the platform bound to this machine.
@@ -55,17 +66,24 @@ impl HostRecord {
         paths.config_dir.join("host.json")
     }
 
-    /// A missing or unreadable record reads as "never asked".
+    /// A missing or unreadable record reads as "never asked". So does one
+    /// this user did not write, one other accounts can write to, and one
+    /// that belongs to another pairing than the current one.
     pub fn load(paths: &NodePaths) -> HostRecord {
-        fsutil::read_private_file(&HostRecord::file(paths), MAX_RECORD_BYTES)
-            .ok()
-            .flatten()
+        let paired = NodeRecord::load(paths).ok().flatten().map(|node| node.node_id);
+        read_own_file(&HostRecord::file(paths))
             .and_then(|bytes| serde_json::from_slice::<HostRecord>(&bytes).ok())
-            .filter(|record| record.grant.as_ref().is_none_or(|grant| is_runtime_slot(&grant.runtime_slot)))
+            .filter(|record| {
+                record.grant.as_ref().is_none_or(|grant| {
+                    is_runtime_slot(&grant.runtime_slot) && is_host_epoch(grant.host_epoch)
+                })
+            })
+            .filter(|record| record.node_id.is_none() || record.node_id == paired)
             .unwrap_or_default()
     }
 
-    fn save(&self, paths: &NodePaths) -> Result<()> {
+    fn save(&mut self, paths: &NodePaths) -> Result<()> {
+        self.node_id = NodeRecord::load(paths)?.map(|node| node.node_id);
         fsutil::ensure_private_dir(&paths.config_dir)?;
         let mut bytes = serde_json::to_vec_pretty(self)
             .map_err(|err| Error::local(format!("Could not encode the host record: {err}")))?;
@@ -76,6 +94,43 @@ impl HostRecord {
     pub fn remove(paths: &NodePaths) -> Result<()> {
         fsutil::remove_file_if_exists(&HostRecord::file(paths))
     }
+}
+
+/// Reads the record only if it is a small regular file of this user's that
+/// nobody else may write to. Checked on the open file, so what is checked
+/// is what is read. Another account that can create files in the
+/// directory (an access rule on macOS) cannot plant a record this way.
+fn read_own_file(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    let ours = meta.is_file()
+        && meta.uid() == crate::privilege::current_uid()
+        && meta.mode() & 0o022 == 0
+        && meta.len() <= MAX_RECORD_BYTES;
+    if !ours {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_RECORD_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_RECORD_BYTES).then_some(bytes)
+}
+
+/// Drops the grant this machine holds, but only if it is still `sent`: the
+/// one a heartbeat reported and the platform answered about. A request the
+/// owner made since then is not that grant's to take down.
+pub fn drop_grant_if_still(paths: &NodePaths, sent: &HostReport) -> Result<bool> {
+    let held = report(paths);
+    if held.as_ref() != Some(sent) {
+        return Ok(false);
+    }
+    HostRecord::remove(paths)?;
+    Ok(true)
 }
 
 /// `owned-` followed by exactly eight lowercase hex digits (spec 2707).
@@ -163,6 +218,11 @@ struct GrantReply {
     host_epoch: Option<u64>,
 }
 
+#[derive(Deserialize)]
+struct DeniedReply {
+    error: Option<String>,
+}
+
 /// How asking the platform about the grant went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Collected {
@@ -185,7 +245,7 @@ fn read_grant(node: &NodeRecord, reply: &Reply) -> Option<Collected> {
         "pending" => Some(Collected::Pending),
         "granted" => {
             let slot = body.runtime_slot.filter(|slot| is_runtime_slot(slot))?;
-            let epoch = body.host_epoch?;
+            let epoch = body.host_epoch.filter(|epoch| is_host_epoch(*epoch))?;
             (body.machine_id.as_deref() == Some(node.node_id.as_str()))
                 .then_some(Collected::Granted(Grant { runtime_slot: slot, host_epoch: epoch }))
         }
@@ -208,6 +268,7 @@ fn approval_link(node: &NodeRecord, reply: &Reply) -> Option<String> {
 /// Asks the platform for this machine's grant and brings the saved record
 /// in line with the answer.
 pub fn collect(paths: &NodePaths) -> Result<Collected> {
+    let before = HostRecord::load(paths);
     let (node, reply) = match signed_post(paths, GRANT_PATH, b"{}") {
         Ok(sent) => sent,
         Err(err) if err.is_network() => {
@@ -216,14 +277,23 @@ pub fn collect(paths: &NodePaths) -> Result<Collected> {
         Err(err) => return Err(err),
     };
     let mut record = HostRecord::load(paths);
+    // The answer is about what this machine held when it asked. If the
+    // owner withdrew or asked again here in the meantime, it is not applied.
+    if record != before {
+        return Ok(Collected::Unknown("the request changed on this machine meanwhile".into()));
+    }
+    // Only the platform's own "denied" counts. Any other 403 (a proxy in
+    // between, a signature the platform could not check) changes nothing.
+    let denied = reply.status == 403
+        && reply.json::<DeniedReply>().is_ok_and(|body| body.error.as_deref() == Some("denied"));
     let outcome = match reply.status {
         200 => read_grant(&node, &reply).unwrap_or_else(|| Collected::Unknown("an unusable answer".into())),
-        // The platform says 403 both before the owner has approved and
-        // after a withdrawal. Which it is depends on what this machine
+        // The platform says "denied" both before the owner has approved
+        // and after a withdrawal. Which it is depends on what this machine
         // holds: with a grant it is a withdrawal; without one the owner
         // simply has not decided yet, and the request stands.
-        403 if record.grant.is_some() => Collected::Denied,
-        403 => Collected::Pending,
+        403 if denied && record.grant.is_some() => Collected::Denied,
+        403 if denied => Collected::Pending,
         status => Collected::Unknown(format!("HTTP {status}")),
     };
     match &outcome {
@@ -533,9 +603,10 @@ mod tests {
         assert_eq!(HostRecord::load(&paths), HostRecord::default());
         assert_eq!(report(&paths), None);
 
-        let record = HostRecord {
+        let mut record = HostRecord {
             requested: true,
             grant: Some(Grant { runtime_slot: "owned-3fa91c07".into(), host_epoch: 3 }),
+            node_id: None,
         };
         record.save(&paths).unwrap();
         assert_eq!(std::fs::metadata(HostRecord::file(&paths)).unwrap().mode() & 0o777, 0o600);
@@ -554,8 +625,73 @@ mod tests {
         assert_eq!(HostRecord::load(&paths), HostRecord::default());
         assert_eq!(report(&paths), None);
 
+        // Nor is an epoch the platform could not have issued.
+        for epoch in ["0", "2147483648"] {
+            std::fs::write(
+                HostRecord::file(&paths),
+                format!(
+                    r#"{{"requested":true,"grant":{{"runtimeSlot":"owned-3fa91c07","hostEpoch":{epoch}}}}}"#
+                ),
+            )
+            .unwrap();
+            assert_eq!(report(&paths), None, "epoch {epoch}");
+        }
+
         HostRecord::remove(&paths).unwrap();
         assert_eq!(HostRecord::load(&paths), HostRecord::default());
+    }
+
+    #[test]
+    fn a_record_other_accounts_could_have_written_is_not_believed() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        let mut record = HostRecord { requested: true, grant: None, node_id: None };
+        record.save(&paths).unwrap();
+        assert!(HostRecord::load(&paths).requested);
+        for mode in [0o660, 0o606] {
+            std::fs::set_permissions(HostRecord::file(&paths), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+            assert_eq!(HostRecord::load(&paths), HostRecord::default(), "mode {mode:o}");
+        }
+        // A link to a record somewhere else is not followed.
+        let elsewhere = root.path().join("elsewhere.json");
+        std::fs::rename(HostRecord::file(&paths), &elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, HostRecord::file(&paths)).unwrap();
+        assert_eq!(HostRecord::load(&paths), HostRecord::default());
+    }
+
+    #[test]
+    fn a_grant_belongs_to_the_pairing_it_was_issued_to() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        node().save(&paths).unwrap();
+        let mut record = HostRecord {
+            requested: true,
+            grant: Some(Grant { runtime_slot: "owned-3fa91c07".into(), host_epoch: 3 }),
+            node_id: None,
+        };
+        record.save(&paths).unwrap();
+        assert_eq!(record.node_id.as_deref(), Some(node().node_id.as_str()));
+        let sent = report(&paths).expect("held");
+
+        // A withdrawal is applied only to the grant it was about.
+        let other = HostReport { host_epoch: 2, ..sent.clone() };
+        assert!(!drop_grant_if_still(&paths, &other).unwrap());
+        assert!(report(&paths).is_some());
+
+        // Paired again as another machine: the old grant is not this one's.
+        let mut again = node();
+        again.node_id = "11111111-2222-4333-8444-555555555555".into();
+        again.save(&paths).unwrap();
+        assert_eq!(HostRecord::load(&paths), HostRecord::default());
+        assert_eq!(report(&paths), None);
+        assert_eq!(status_view(&paths).unwrap().state, "off");
+
+        node().save(&paths).unwrap();
+        assert!(drop_grant_if_still(&paths, &sent).unwrap());
+        assert_eq!(report(&paths), None);
     }
 
     #[test]
@@ -577,11 +713,12 @@ mod tests {
         assert_eq!(status_view(&paths).unwrap().state, "not_paired");
         node().save(&paths).unwrap();
         assert_eq!(status_view(&paths).unwrap().state, "off");
-        HostRecord { requested: true, grant: None }.save(&paths).unwrap();
+        HostRecord { requested: true, grant: None, node_id: None }.save(&paths).unwrap();
         assert_eq!(status_view(&paths).unwrap().state, "requested");
         HostRecord {
             requested: true,
             grant: Some(Grant { runtime_slot: "owned-3fa91c07".into(), host_epoch: 3 }),
+            node_id: None,
         }
         .save(&paths)
         .unwrap();

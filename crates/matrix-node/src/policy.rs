@@ -180,7 +180,7 @@ pub fn load(env: EnvLookup<'_>) -> PolicyState {
         &[(LINUX_POLICY_FILE, Format::Json)]
     };
     for (path, format) in candidates {
-        match read_at(Path::new(path), ROOT_UID, *format) {
+        match read_checked(Path::new(path), ROOT_UID, *format, Some(Path::new("/"))) {
             PolicyState::None => {}
             found => return found,
         }
@@ -190,7 +190,17 @@ pub fn load(env: EnvLookup<'_>) -> PolicyState {
 
 /// Reads the policy at `path`, which only counts if `owner_uid` owns it
 /// and its directory and nobody else can write to either.
+///
+/// This form trusts the directories above the policy's own. Only tests
+/// use it (their files live wherever the temporary directory is); the
+/// real policy paths are read with every directory up to `/` checked.
 fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
+    read_checked(path, owner_uid, format, None)
+}
+
+/// The same, also requiring that nobody but `owner_uid` and root can
+/// change any directory from `above` down to the policy's own.
+fn read_checked(path: &Path, owner_uid: u32, format: Format, above: Option<&Path>) -> PolicyState {
     let invalid =
         |reason: &str| PolicyState::Invalid { path: path.to_path_buf(), reason: reason.to_string() };
     // The directory first: only a directory that root alone controls can
@@ -199,6 +209,11 @@ fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
     let Some(parent) = path.parent() else {
         return invalid("it has no directory");
     };
+    // And everything above it: whoever can rename a directory on the way
+    // can make the whole policy disappear.
+    if above.is_some_and(|above| !way_is_closed(parent, above, owner_uid)) {
+        return invalid("a directory above it can be changed by other users");
+    }
     match std::fs::symlink_metadata(parent) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return PolicyState::None,
         Err(_) => return invalid("its directory cannot be inspected"),
@@ -266,6 +281,34 @@ fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
         Ok(policy) => PolicyState::Enforced { path: path.to_path_buf(), policy },
         Err(reason) => invalid(reason),
     }
+}
+
+/// True when every directory above `dir`, from `top` down, that exists belongs to root or
+/// `owner_uid`, is closed to other writers (or sticky, like `/tmp`), and
+/// carries no rule that lets anyone else change it. A link on the way
+/// counts only if root made it.
+fn way_is_closed(dir: &Path, top: &Path, owner_uid: u32) -> bool {
+    let mut above = Vec::new();
+    for ancestor in dir.ancestors().skip(1).filter(|ancestor| ancestor.starts_with(top)) {
+        match std::fs::symlink_metadata(ancestor) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+            Ok(meta) if meta.file_type().is_symlink() => {
+                if meta.uid() != ROOT_UID {
+                    return false;
+                }
+            }
+            Ok(meta) => {
+                let ours = meta.uid() == ROOT_UID || meta.uid() == owner_uid;
+                let closed = meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0;
+                if !meta.is_dir() || !ours || !closed {
+                    return false;
+                }
+                above.push(ancestor);
+            }
+        }
+    }
+    !crate::acl::grants_access(&above)
 }
 
 /// True when `path` carries an access control list, or when that cannot be
@@ -393,6 +436,28 @@ mod tests {
             state.check(action).unwrap();
         }
         assert!(state.to_text().contains("Nothing is restricted"));
+    }
+
+    #[test]
+    fn a_directory_above_that_others_can_change_says_nothing_about_absence() {
+        let root = tempfile::tempdir().unwrap();
+        // Whatever the umask made of it, the test's own directory is closed.
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let checked = |path: &Path| read_checked(path, me(), Format::Json, Some(root.path()));
+        let open = root.path().join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        // Whoever can write to `open` could have moved `matrix` aside.
+        let state = checked(&open.join("matrix/device-policy.json"));
+        assert_eq!(reason(&state), "a directory above it can be changed by other users");
+        state.check(Action::Pair).unwrap_err();
+        // The same with the policy in place: it could be a swapped-in copy.
+        let path = policy_file(&open, r#"{"version":1}"#);
+        assert_eq!(reason(&checked(&path)), "a directory above it can be changed by other users");
+        // Closed again, the absence of a policy is believed.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(checked(&path), PolicyState::None);
     }
 
     #[test]

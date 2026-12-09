@@ -86,6 +86,7 @@ impl Programs {
         }
         #[cfg(not(debug_assertions))]
         let _ = env;
+        SYSTEM_PATHS_CHECKED.store(true, std::sync::atomic::Ordering::Relaxed);
         let find = |name: &str| {
             BIN_DIRS.iter().find_map(|dir| installed_by_root_or_owner(&Path::new(dir).join(name)))
         };
@@ -110,7 +111,29 @@ fn installed_by_root_or_owner(path: &Path) -> Option<PathBuf> {
         .ancestors()
         .skip(1)
         .all(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir() && ours(&meta)));
-    (file_ok && way_ok).then_some(real)
+    // On macOS a rule on the program or on a directory above it can let
+    // another account replace it whatever the mode bits say.
+    let no_rule_opens_it = || !crate::acl::grants_access(&real.ancestors().collect::<Vec<_>>());
+    (file_ok && way_ok && no_rule_opens_it()).then(|| real.clone())
+}
+
+/// Set once this process has taken a system Tailscale from the fixed
+/// system paths (always, in a release build).
+static SYSTEM_PATHS_CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asked before every single run of either Tailscale program, a status
+/// question and `down` included: the downloaded one must still match its
+/// record, and a system one must still be where only root or this user
+/// could have put it. Time passes between finding a program and running
+/// it (the owner reads a question, a download finishes).
+fn may_run(program: &Path) -> bool {
+    if !bundle::launch_allowed(program) {
+        return false;
+    }
+    if bundle::in_use(program) || !SYSTEM_PATHS_CHECKED.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    installed_by_root_or_owner(program).as_deref() == Some(program)
 }
 
 /// The user-space daemon's own files.
@@ -170,7 +193,7 @@ impl TsPaths {
 pub fn status(cli: &Path, socket: Option<&Path>) -> Option<TailscaleReach> {
     // A Tailscale that matrix-node downloaded is checked against its
     // record before every single run, this one included.
-    if !bundle::launch_allowed(cli) {
+    if !may_run(cli) {
         return None;
     }
     let mut command = Command::new(cli);
@@ -211,6 +234,11 @@ impl Daemon {
         // byte for byte what was verified and recorded.
         if let Some(bundle) = &programs.bundle {
             bundle.verify()?;
+        }
+        if !may_run(daemon) {
+            return Err(Error::local(
+                "tailscaled is no longer the program matrix-node checked, so it was not started.",
+            ));
         }
         ts.prepare()?;
         let mut command = Command::new(daemon);
@@ -655,12 +683,16 @@ pub fn command(
             // Tailscale has a device policy of its own, and it can name
             // another server than the one shown above. A key must not go
             // anywhere the owner did not agree to.
-            if (managed || manual_key) && tailscale_policy_may_redirect() {
-                return Err(Error::local(
-                    "This machine's Tailscale is managed by a device policy that can choose the network itself, \
-                     so matrix-node will not hand it a key. Nothing was changed.",
-                ));
-            }
+            let refuse_redirect = || -> Result<()> {
+                if (managed || manual_key) && tailscale_policy_may_redirect() {
+                    return Err(Error::local(
+                        "This machine's Tailscale is managed by a device policy that can choose the network \
+                         itself, so matrix-node will not hand it a key. No key was sent.",
+                    ));
+                }
+                Ok(())
+            };
+            refuse_redirect()?;
             if let Some(pin) = &download {
                 let fetched = bundle::fetch(&ctx.paths, pin, &bundle::default_dir(ctx.env)?)?;
                 bundle::remember(Some(&fetched));
@@ -692,16 +724,25 @@ pub fn command(
                 Some(_) => None,
                 None => Some(Daemon::start(&programs, &ts)?),
             };
+            // Tailscale reads its own policy when the daemon starts. One
+            // that appeared while Tailscale was downloading is in force
+            // now, so it is looked for again with the daemon up, before a
+            // key is asked for.
+            refuse_redirect()?;
+            let hostname = crate::hostinfo::HostReport::collect(&ctx.paths.config_dir).hostname;
             // A machine that joined Matrix's network before signs back in
             // with what Tailscale saved then. A second key would be
             // refused, and none is needed.
             let resumed = managed && ts.has_saved_sign_in() && {
                 let mut resume = Command::new(&cli);
                 resume.arg(format!("--socket={}", ts.socket().display())).args(["up", "--timeout=20s"]);
+                // The same settings as the first sign-in: Tailscale refuses
+                // an `up` that silently drops one it has saved.
+                resume.arg(format!("--hostname={hostname}"));
                 if let Some(server) = &server {
                     resume.arg(format!("--login-server={server}"));
                 }
-                bundle::launch_allowed(&cli)
+                may_run(&cli)
                     && run_with_timeout(&mut resume, Duration::from_secs(30))
                         .is_ok_and(|output| output.success)
             };
@@ -713,16 +754,16 @@ pub fn command(
             };
             // And once more at the moment a key would leave this process.
             policy_allows(ctx.env)?;
+            if typed_key.is_some() {
+                refuse_redirect()?;
+            }
             // The key goes to Tailscale on a pipe only it inherits: never
             // on a command line, and never in a file that an interrupted
             // sign-in could leave behind.
             let key_pipe = typed_key.as_deref().map(key_pipe).transpose()?;
             let mut up = Command::new(&cli);
             up.arg(format!("--socket={}", ts.socket().display())).arg("up");
-            up.arg(format!(
-                "--hostname={}",
-                crate::hostinfo::HostReport::collect(&ctx.paths.config_dir).hostname
-            ));
+            up.arg(format!("--hostname={hostname}"));
             if let Some(server) = &server {
                 up.arg(format!("--login-server={server}"));
             }
@@ -745,7 +786,7 @@ pub fn command(
             up.stdin(Stdio::null());
             let signed_in = if resumed {
                 true
-            } else if !bundle::launch_allowed(&cli) {
+            } else if !may_run(&cli) {
                 false
             } else if key_pipe.is_some() {
                 // With a key nothing needs to be shown, and nothing is: a
@@ -788,7 +829,9 @@ pub fn command(
             let mut saved = Config::load(&ctx.paths, &|_| None)?;
             saved.tailscale_userspace = false;
             saved.save(&ctx.paths)?;
-            if let Some(cli) = programs.cli.as_ref().filter(|cli| status(cli, Some(&ts.socket())).is_some()) {
+            if let Some(cli) =
+                programs.cli.as_ref().filter(|cli| status(cli, Some(&ts.socket())).is_some() && may_run(cli))
+            {
                 let mut down = Command::new(cli);
                 down.arg(format!("--socket={}", ts.socket().display())).arg("down");
                 let _ = run_with_timeout(&mut down, STATUS_TIMEOUT);

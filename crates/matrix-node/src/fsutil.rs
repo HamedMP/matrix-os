@@ -299,6 +299,8 @@ pub fn dir_is_unreplaceable(dir: &Path, uid: u32) -> bool {
                     && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)
             })
         })
+        // On macOS a rule can open what the mode bits close.
+        && !crate::acl::grants_access(&real.ancestors().collect::<Vec<_>>())
 }
 
 /// True when another process holds the lock on `path`. Never creates it.
