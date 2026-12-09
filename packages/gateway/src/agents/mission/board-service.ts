@@ -1,5 +1,5 @@
 import { createJobComputerService } from "./job-computers.js";
-import { resolveBoardProgram } from "./board-program.js";
+import { listBoardPrograms, resolveBoardProgram } from "./board-program.js";
 import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -196,8 +196,7 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async listGoals(ownerId: string, input: GoalsListRequest): Promise<GoalsListResponse> {
-      const programs = await db.selectFrom("mission_goals").select(["program_id", "program_name", sql<number>`count(*)::int`.as("goals"), sql<number>`sum(agent_count)::int`.as("agents"), sql<number>`count(DISTINCT computer_id)::int`.as("computers")])
-        .where("owner_id", "=", ownerId).where("archived_at", "is", null).groupBy(["program_id", "program_name"]).orderBy("program_name").limit(50).execute();
+      const programs = await listBoardPrograms(db, ownerId);
       const programId = input.programId ?? programs[0]?.program_id;
       if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
       const limit = Math.min(input.limit ?? 50, 100);
