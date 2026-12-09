@@ -8,6 +8,24 @@ import { projectProviderSettings } from "../../packages/gateway/src/ai-providers
 import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence";
 import { providerSettingsCanonicalFixture, providerSettingsFundingSummaryFixture, PROVIDER_SETTINGS_NOW } from "../gateway/provider-settings-test-support";
 import { snapshot } from "./provider-managed-credit-fixture";
+import { settingsDiscoveryPreview } from "../../packages/gateway/src/ai-providers/settings-discovery-preview";
+
+it("shows saved routes as checking during discovery, then honors confirmed read-only access", () => {
+  const saved = initialProviderSettingsConfiguration(providerSettingsCanonicalFixture());
+  const preview = settingsDiscoveryPreview(saved, PROVIDER_SETTINGS_NOW, ["pi"]);
+  const props = { studioRoutes: true, snapshot: preview, selectedHarnessId: null, onSelectHarness: vi.fn(),
+    onRefresh: vi.fn(), onMutate: vi.fn(), onOpenTerminal: vi.fn(), onOpenBrowser: vi.fn(), onAddCredit: vi.fn() };
+  const view = render(<AgentsProvidersView {...props} discoveryPending />);
+  expect(screen.queryByText("Read only")).toBeNull();
+  expect(screen.queryByText(/runtime unavailable|route unavailable|offline/i)).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Checking agents on this computer…");
+  const table = within(screen.getByRole("table", { name: "Harnesses and model routes" }));
+  expect(table.getAllByText(saved.harnesses[0]!.route.modelId).length).toBeGreaterThan(0);
+  expect(table.getAllByText("Checking").length).toBeGreaterThan(0);
+  for (const button of table.getAllByRole("button")) expect((button as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(<AgentsProvidersView {...props} />);
+  expect(screen.getByText("Read only")).toBeTruthy();
+});
 
 it("opens the selected route from the Studio table while keeping account management reachable", () => {
   const data = snapshot();
