@@ -1,9 +1,12 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 import { DurationSequencer, testWorkers } from "./scripts/ci/test-sequencer";
+import { reactCompilerForTests } from "./tests/helpers/react-compiler-vite-plugin";
 
 export default defineConfig({
   plugins: [
+    // shell/src and packages/ui/src compile through the React Compiler, as in the Next build.
+    reactCompilerForTests(__dirname),
     {
       name: "chess-app-test-mock",
       enforce: "pre",
