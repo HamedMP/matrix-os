@@ -207,14 +207,15 @@ export class BrowserRunsStore {
   /** Stops the run and hands its window to the next queued run. */
   async stop(runId: string, baseRevision: number): Promise<BrowserRun> {
     const stopped = await this.update(runId, baseRevision, ACTIVE,
-      sql`state = 'stopped', phase = 'idle', approval = NULL, window_id = NULL, control_since = NULL, reason = 'Stopped by you', ended_at = ${this.now()}`);
+      sql`state = 'stopped', phase = 'idle', approval = NULL, window_id = NULL, control_since = NULL, reason = 'Stopped by you', ended_at = ${this.now()}, decision_consumed = true`);
     await this.promoteQueued(stopped.computerId);
     return stopped;
   }
 
   takeControl(runId: string, baseRevision: number): Promise<BrowserRun> {
     return this.update(runId, baseRevision, ["browsing", "waiting_approval", "handoff"],
-      sql`state = 'owner_control', phase = 'human', control_since = ${this.now()}`);
+      // An unused Approve is void once the owner takes the window.
+      sql`state = 'owner_control', phase = 'human', control_since = ${this.now()}, decision_consumed = true`);
   }
 
   /** The agent resumes from the page the owner left; a pending approval is void (it gets a fresh snapshot). */
