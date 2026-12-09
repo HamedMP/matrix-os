@@ -18,6 +18,11 @@ export function EmployeeComputer({ source, profile, onChanged }: {
   const api = source.client.computer(source.slot).rabbits.employees.computer;
   const subject = { organizationId: source.organizationId, rabbitId: profile.rabbitId };
   const binding = useSectionResource(signal => api.resolve(subject, { signal }), JSON.stringify([subject, profile.home.computerId]));
+  useEffect(() => {
+    if (binding.data?.status !== "provisioning") return;
+    const timer = setInterval(binding.reload, 10_000);
+    return () => clearInterval(timer);
+  }, [binding.data?.status, binding.reload]);
   const [watching, setWatching] = useState(false);
   const [review, setReview] = useState(false);
   const [payer, setPayer] = useState<"owner" | "organization">("owner");
@@ -64,7 +69,9 @@ export function EmployeeComputer({ source, profile, onChanged }: {
   return <section className="employee-computer-card">
     <strong>Work computer</strong>
     {machine.computerId ? <><p>{profile.name}’s work computer · {machine.development ? "Development VM" : "Assigned computer"}{machine.size && machine.region && <> · {machine.size} · {machine.region}</>}</p>
-      <Button tone="studio" size="sm" onClick={() => setWatching(true)}>Teleport</Button></> :
+      {machine.status === "provisioning" ? <span role="status">Setting up the work computer…</span> : machine.status === "unavailable"
+        ? <SectionError title="Computer unavailable" onRetry={binding.reload} />
+        : <Button tone="studio" size="sm" onClick={() => setWatching(true)}>Teleport</Button>}</> :
       <><p>No computer assigned</p>{machine.canFund && <Button tone="studio" size="sm" onClick={() => setReview(true)}>Give this employee a computer</Button>}</>}
     {review && <StudioDialog open title={`Give ${profile.name} a computer`} onClose={() => { if (!busy) { setReview(false); setQuote(null); } }}
       footer={<><Button tone="studio" variant="ghost" disabled={busy} onClick={() => { setReview(false); setQuote(null); }}>Cancel</Button>

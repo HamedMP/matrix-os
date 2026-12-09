@@ -38,13 +38,17 @@ export const DesktopMoveSchema = z.strictObject({
   x: z.number().int().min(0).max(16384), y: z.number().int().min(0).max(16384), expiresAt: z.iso.datetime(),
 });
 export type DesktopMove = z.infer<typeof DesktopMoveSchema>;
+export const WorkComputerStatusSchema = z.enum(["provisioning", "running", "unavailable"]);
+export type WorkComputerStatus = z.infer<typeof WorkComputerStatusSchema>;
 export const WorkComputerRequestSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("status"), target: WorkComputerAssignmentSchema, machineId: z.uuid() }),
   z.strictObject({ action: z.literal("price"), target: WorkComputerAssignmentSchema, payer: WorkComputerPriceSchema.shape.payer }),
   z.strictObject({ action: z.literal("allocate"), target: WorkComputerAssignmentSchema, terms: WorkComputerPriceSchema, approved: z.literal(true) }),
   z.strictObject({ action: z.literal("move"), input: DesktopMoveSchema }),
 ]);
 /** Both callers persist the approved terms and reuse the same runtime slot on retries. */
 export interface WorkComputerProvisioner {
+  status?(target: WorkComputerAssignment, machineId: string): Promise<WorkComputerStatus>;
   price(target: WorkComputerAssignment, payer: WorkComputerPrice["payer"]): Promise<WorkComputerPrice>;
   allocate(target: WorkComputerAssignment, approved: WorkComputerPrice): Promise<WorkComputerAllocation>;
 }

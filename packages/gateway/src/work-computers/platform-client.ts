@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { WorkComputerAllocationSchema, WorkComputerPriceSchema, type DesktopMove, type WorkComputerProvisioner, type WorkComputerRequestSchema } from "@matrix-os/contracts/work-computers";
+import { WorkComputerAllocationSchema, WorkComputerPriceSchema, WorkComputerStatusSchema, type DesktopMove, type WorkComputerProvisioner, type WorkComputerRequestSchema } from "@matrix-os/contracts/work-computers";
 import { requireSecureCollaborationPlatformBaseUrl } from "../collaboration/platform-base-url.js";
 import { developmentWorkComputerProvider } from "./provider.js";
 
@@ -21,6 +21,7 @@ export function workComputerServices(env: NodeJS.ProcessEnv): {
   }
   return {
     provider: development ?? (env.MATRIX_WORK_COMPUTER_PROVIDER === "hosted" ? {
+      status: async (target, machineId) => WorkComputerStatusSchema.parse(await send({ action: "status", target, machineId })),
       price: async (target, payer) => WorkComputerPriceSchema.parse(await send({ action: "price", target, payer })),
       allocate: async (target, approved) => WorkComputerAllocationSchema.parse(await send({
         action: "allocate", target, terms: WorkComputerPriceSchema.parse(stripQuote(approved)), approved: true,

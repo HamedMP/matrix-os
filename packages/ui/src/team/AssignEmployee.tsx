@@ -18,6 +18,7 @@ function Assignment({ source, onClose, onAssigned }: {
   const api = source.client.computer(source.slot).rabbits;
   const [cursor, setCursor] = useState<string | null>(null);
   const candidates = useSectionResource(signal => api.list({ employee: true, limit: 50, default: false, ...(cursor ? { cursor } : {}) }, { signal }), cursor ?? "");
+  const personal = candidates.data?.rabbits.filter(r => !r.isMatrixRabbit && r.scope === "personal") ?? [];
   const [selected, setSelected] = useState<RabbitSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -39,10 +40,10 @@ function Assignment({ source, onClose, onAssigned }: {
     {failed && <p role="alert">Couldn’t confirm the assignment. Select the employee again.</p>}
     {candidates.status === "loading" ? <SectionLoading slow={candidates.slow} label="Finding your employees" />
       : candidates.status === "error" ? <SectionError title="Employees unavailable" onRetry={candidates.reload} />
-      : <>{candidates.data?.rabbits.filter(r => !r.isMatrixRabbit && r.scope === "personal").map(r =>
+      : <>{personal.map(r =>
         <Button key={r.rabbitId} tone="studio" variant="outline" disabled={busy} aria-pressed={selected?.rabbitId === r.rabbitId}
           onClick={() => setSelected(r)}>{r.name} · {r.role}</Button>)}
-        {!candidates.data?.rabbits.length && <p>In Rabbits, give an employee a role and a work email or Slack handle, then return here.</p>}
+        {!personal.length && <p>In Rabbits, give an employee a role and a work email or Slack handle, then return here.</p>}
         {candidates.data?.nextCursor && <Button tone="studio" variant="ghost" disabled={busy} onClick={() => { setSelected(null); setCursor(candidates.data!.nextCursor); }}>Next page</Button>}</>}
   </StudioDialog>;
 }

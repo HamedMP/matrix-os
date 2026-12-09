@@ -36,6 +36,10 @@ export function createAssignedComputerRoutes(deps: {
         || target.runtimeSlot !== workComputerTarget(target.kind, ownerId, target.id, target.organizationId).runtimeSlot) {
         return c.json({ error: "Invalid assignment" }, 400);
       }
+      if (req.action === "status") {
+        if (!deps.provisioner.status) return c.json({ error: "Status unavailable" }, 503);
+        return c.json(await deps.provisioner.status(target, req.machineId));
+      }
       if (req.action === "price") return c.json(await deps.provisioner.price(target, req.payer));
       return c.json(await deps.provisioner.allocate(target, req.terms));
     } catch (error: unknown) {

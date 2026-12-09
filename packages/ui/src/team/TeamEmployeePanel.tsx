@@ -19,6 +19,7 @@ export interface TeamEmployeeRecordComputer {
   /** Opaque renderer identity that changes on session replacement. */
   sessionKey: string;
   client: Pick<MatrixClient, "computer">;
+  bundledIconForPath?(path: string): string | undefined;
 }
 
 type ReadResult =

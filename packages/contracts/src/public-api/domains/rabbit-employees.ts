@@ -28,7 +28,7 @@ const manage = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) =
 export const OPERATIONS = {
   "rabbits.employees.assign": manage(z.strictObject({ ...subject, baseRevision: z.number().int().positive(), confirmed: z.literal(true) }), z.strictObject({ assigned: z.literal(true) })),
   "rabbits.employees.computer.resolve": call(z.strictObject(subject), z.strictObject({ computerId: RabbitComputerIdSchema.nullable(),
-    size: z.string().max(40).nullable(), region: z.string().max(40).nullable(), ownerId: z.string().min(1).max(256), machineId: z.uuid().nullable(), canTakeControl: z.boolean(), slot: z.string().max(32).nullable(), development: z.boolean(), canFund: z.boolean(), status: z.enum(["running", "provisioning"]).nullable() })),
+    size: z.string().max(40).nullable(), region: z.string().max(40).nullable(), ownerId: z.string().min(1).max(256), machineId: z.uuid().nullable(), canTakeControl: z.boolean(), slot: z.string().max(32).nullable(), development: z.boolean(), canFund: z.boolean(), status: z.enum(["running", "provisioning", "unavailable"]).nullable() })),
   "rabbits.employees.desktop.read": call(z.strictObject({ ...destination, ownerId: z.string().min(1).max(256), machineId: z.uuid().optional() }), snapshot),
   "rabbits.employees.computer.quote": manage(z.strictObject({ ...subject, payer: z.enum(["owner", "organization"]) }), WorkComputerQuoteSchema),
   "rabbits.employees.computer.approve": manage(z.strictObject({ ...subject, quoteId: z.uuid(), approved: z.literal(true) }), WorkComputerAllocationSchema),

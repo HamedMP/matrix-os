@@ -52,7 +52,11 @@ export function assignedComputerRoutes(options: {
   return createAssignedComputerRoutes({
     authenticate: createCoreRepoMachineAuthenticator(db, options.platformSecret),
     currentMember: async (actorId, organizationId) => await organizations?.projection.isCurrentMember({ actorId, organizationId }) === true,
-    provisioner: provider,
+    provisioner: provider && { ...provider, async status(target, machineId) {
+      const row = await getUserMachine(db, machineId);
+      if (!row || row.runtimeSlot !== target.runtimeSlot || row.clerkUserId !== target.ownerId || row.provisioningClass !== "customer") return "unavailable";
+      return row.status === "running" || row.status === "provisioning" ? row.status : "unavailable";
+    } },
     async move(input) {
       const machine = await getUserMachine(db, input.machineId);
       if (!machine || machine.clerkUserId !== input.ownerId || machine.runtimeSlot !== input.runtimeSlot || machine.status !== "running"

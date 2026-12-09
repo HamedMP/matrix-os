@@ -164,6 +164,12 @@ function DrawerBody({ client, detail, onOpenAgent, onMove, now, reload }: { clie
   );
 }
 
+const jobStatus = {
+  requested: "Requested", approved: "Approved", provisioning: "Setting up", running: "Running",
+  draining: "Finishing work", archiving: "Saving the archive", verified: "Archive verified", destroying: "Shutting down",
+  destroyed: "Shut down", archive_failed: "Archive failed", failed: "Failed",
+};
+
 export interface GoalDrawerProps {
   jobs?: readonly import("@matrix-os/contracts/agents-mission").JobComputer[];
   onReviewJob?(input: { goalId: string; jobLabel: string }): void;
@@ -186,7 +192,7 @@ export function GoalDrawer({ jobs, client, goalId, onClose, onOpenAgent, onMove,
         <h2 className="mc-drawer-title">{goal?.title ?? "Goal"}</h2>
         <Button tone="studio" variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X aria-hidden size={14} /></Button>
       </div>
-      {jobs?.map(job => <p role="status" key={job.id} className="mc-row"><strong>{job.label}</strong> · {job.state}</p>)}
+      {jobs && jobs.length > 0 && <div role="status">{jobs.map(job => <p key={job.id} className="mc-row"><strong>{job.label}</strong> · {jobStatus[job.state]}</p>)}</div>}
       {goal && onReviewJob && <Button tone="studio" size="sm" variant="outline" onClick={() => onReviewJob({ goalId, jobLabel: goal.title.slice(0, 80) })}>Review job computer…</Button>}
       {detail.data ? <span className="sx-meta">{detail.data.archive ? `${detail.data.archive.jobLabel} archived · destroyed ${new Date(detail.data.archive.destroyedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : detail.data.context}</span> : null}
       {detail.status === "loading" && !detail.data ? <SectionLoading slow={detail.slow} label="Loading goal" /> : null}

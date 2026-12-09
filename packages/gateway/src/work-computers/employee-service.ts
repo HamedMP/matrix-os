@@ -100,10 +100,17 @@ export class EmployeeComputerService {
       const slot = id?.replace(/^computer:/, "") ?? null;
       if (slot && !/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(slot)) throw new RabbitError("unavailable");
       const development = !!id && row.computer_allocation?.computerId === id && row.computer_allocation.provider === "development";
-      const price = row.computer_allocation?.computerId === id ? row.computer_quote : null;
+      const allocation = row.computer_allocation?.computerId === id ? row.computer_allocation : null;
+      const price = allocation ? row.computer_quote : null;
+      let status: "running" | "provisioning" | "unavailable" | null = allocation?.status ?? null;
+      if (allocation?.status === "provisioning" && this.provider?.status) {
+        status = await this.provider.status(workComputerTarget("employee", row.owner_id, ref.rabbitId, ref.organizationId), allocation.machineId);
+        if (status === "running") await sql`UPDATE rabbit_profiles SET computer_allocation = jsonb_set(computer_allocation, '{status}', '"running"'::jsonb)
+          WHERE ${scope(ref)}`.execute(trx);
+      }
       return { computerId: id, slot, development, size: price?.size ?? null, region: price?.region ?? null, ownerId: row.owner_id, machineId: row.computer_allocation?.computerId === id ? row.computer_allocation.machineId : null,
         canTakeControl: row.owner_id === actor && (development || !!this.remoteMove), canFund: row.owner_id === actor && !!this.provider,
-        status: id && row.computer_allocation?.computerId === id ? row.computer_allocation.status : null };
+        status };
     });
   }
 

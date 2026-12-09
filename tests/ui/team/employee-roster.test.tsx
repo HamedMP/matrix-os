@@ -218,7 +218,7 @@ it("assigns an employee, approves the cost, enters view-only and retains the des
     await waitFor(() => expect(icon.getAttribute("aria-label")).toMatch(/position 36, 20/));
     dropDesktop = true;
     await ui.findByText(/Showing the last desktop update/, {}, { timeout: 12_000 });
-    expect(ui.getByRole("group", { name: /^Chat, position/ }).draggable).toBe(false);
+    expect(ui.getByRole("button", { name: /^Chat, position/ }).draggable).toBe(false);
     fireEvent.click(ui.getByRole("button", { name: "Leave" }));
     expect(await ui.findByRole("button", { name: "Teleport" })).toBeTruthy();
     const result = await client.computer(slot).rabbits.employees.profile({ organizationId: alpha, rabbitId: ids["Private rabbit"]! });

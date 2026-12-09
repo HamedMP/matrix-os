@@ -74,3 +74,23 @@ it("checks the org funding grant again after approval and refuses an expired quo
   const next = await service.quote(OWNER, { ...subject, payer: "organization" });
   expect((await service.approve(OWNER, { ...subject, quoteId: next.quoteId, approved: true })).provider).toBe("development");
 });
+
+it("reconciles an approved employee machine for the team as soon as the platform reports it running", async () => {
+  const subject = { organizationId, rabbitId };
+  const allocation = { machineId, runtimeSlot: "workstation", computerId: "computer:workstation", provider: "hosted", status: "provisioning" };
+  await sql`UPDATE rabbit_profiles SET home_dedicated=true, home_computer_id=${allocation.computerId},
+    computer_allocation=${JSON.stringify(allocation)}::jsonb WHERE rabbit_id=${rabbitId}`.execute(harness.db);
+  const local = developmentWorkComputerProvider({ NODE_ENV: "test" })!;
+  let ready = false;
+  let checks = 0;
+  const service = new EmployeeComputerService(harness.db, { ...local, async status(target, id) {
+    checks++;
+    expect([target.ownerId, target.organizationId, id]).toEqual([OWNER, organizationId, machineId]);
+    return ready ? "running" : "provisioning";
+  } });
+  expect((await service.resolve(OWNER, subject)).status).toBe("provisioning");
+  ready = true;
+  expect(await service.resolve("user_member", subject)).toMatchObject({ status: "running", canTakeControl: false });
+  expect((await service.resolve(OWNER, subject)).status).toBe("running");
+  expect(checks).toBe(2);
+});

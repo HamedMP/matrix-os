@@ -12,11 +12,15 @@ type Employees = ComputerClient["rabbits"]["employees"];
 type Desktop = Awaited<ReturnType<Employees["desktop"]["watch"]>>;
 type Lease = Awaited<ReturnType<Employees["desktop"]["takeControl"]>>;
 
+const arrowMoves: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16],
+};
+
 /** 15.3 (3081:31110). This renderer only receives desktop geometry and titles. */
 export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeave }: {
   source: TeamEmployeeRecordComputer; employee: string; rabbitId: string; computerId: string; onLeave(): void;
 }) {
-  const { organizationId } = source;
+  const { organizationId, bundledIconForPath = osViewBundledIconUrlForPath } = source;
   const records = source.client.computer(source.slot).rabbits.employees;
   const [desktop, setDesktop] = useState<Desktop | null>(null);
   const [stale, setStale] = useState(false);
@@ -130,13 +134,16 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
           const bounds = e.currentTarget.getBoundingClientRect();
           if (icon) void move(icon, Math.round(e.clientX - bounds.left), Math.round(e.clientY - bounds.top));
         } : undefined}>
-          {desktop.icons.map(icon => <div key={icon.path} className="employee-desktop-icon" style={{ left: icon.x, top: icon.y }}
-            role="group" aria-label={`${label(icon.path)}, position ${icon.x}, ${icon.y}${lease ? ". Use arrow keys to move." : ""}`} tabIndex={lease ? 0 : undefined} draggable={!!lease && !stale}
+          {desktop.icons.map(icon => {
+            const artwork = bundledIconForPath(icon.path);
+            return <div key={icon.path} className="employee-desktop-icon" style={{ left: icon.x, top: icon.y }}
+            role={lease ? "button" : "group"} aria-roledescription={lease ? "movable desktop icon" : undefined} aria-disabled={lease ? stale : undefined} aria-label={`${label(icon.path)}, position ${icon.x}, ${icon.y}${lease ? ". Use arrow keys to move." : ""}`} tabIndex={lease ? 0 : undefined} draggable={!!lease && !stale}
             onDragStart={lease ? e => e.dataTransfer.setData("application/x-matrix-desktop-icon", icon.path) : undefined}
             onKeyDown={lease ? e => {
-              const delta = { ArrowLeft: [-16,0], ArrowRight: [16,0], ArrowUp: [0,-16], ArrowDown: [0,16] }[e.key];
-              if (delta) { e.preventDefault(); void move(icon.path, icon.x + delta[0]!, icon.y + delta[1]!); }
-            } : undefined}>{osViewBundledIconUrlForPath(icon.path) ? <img alt="" draggable={false} width={32} height={32} src={osViewBundledIconUrlForPath(icon.path)} /> : <File aria-hidden size={28} />}<span>{label(icon.path)}</span></div>)}
+              const delta = arrowMoves[e.key];
+              if (delta) { e.preventDefault(); void move(icon.path, icon.x + delta[0], icon.y + delta[1]); }
+            } : undefined}>{artwork ? <img alt="" draggable={false} width={32} height={32} src={artwork} /> : <File aria-hidden size={28} />}<span>{label(icon.path)}</span></div>;
+          })}
           {desktop.windows.filter(w => desktop.apps.some(app => app.path === w.path && app.state === "open")).map(w =>
             <div className="employee-desktop-window" key={w.path} style={{ left: w.x, top: w.y, width: w.width, height: w.height }}>
               <AppWindow aria-hidden size={16} /> {label(w.path)}</div>)}
