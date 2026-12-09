@@ -13,7 +13,7 @@ vi.mock("../../packages/gateway/src/ai-providers/codex-native-terminal-command.j
 
 it.each(["terminal", "api_key"] as const)("keeps a verified native API-key connection manageable with retained %s profile intent", async savedMethod => {
   const root = await mkdtemp(join(tmpdir(), "codex-key-lifecycle-"));
-  const homePath = join(root, "home"); await mkdir(homePath);
+  const homePath = join(root, "home"); await mkdir(homePath, { mode: 0o700 });
   const readMetadata = async () => bindNativeAccountMetadata(
     normalizeCodexNativeAccountMetadata({ account: { type: "apiKey" } }, {}, new Date())!,
     async () => true, "synthetic-key-principal", { credentialIdentityBound: true },
@@ -37,7 +37,7 @@ it.each(["terminal", "api_key"] as const)("keeps a verified native API-key conne
 
 it.each(["stable", "drift"] as const)("rechecks the same native key principal under the writer before %s logout", async mode => {
   const root = await mkdtemp(join(tmpdir(), "codex-key-logout-"));
-  const homePath = join(root, "home"); await mkdir(homePath);
+  const homePath = join(root, "home"); await mkdir(homePath, { mode: 0o700 });
   let principal = "synthetic-key-one", loggedIn = true;
   const readMetadata = async () => {
     if (!loggedIn) return null;

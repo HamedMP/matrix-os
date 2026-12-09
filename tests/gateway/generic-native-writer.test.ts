@@ -9,7 +9,7 @@ const roots: string[] = [];
 afterEach(async () => {await Promise.all(roots.splice(0).map(path => rm(path,{recursive:true,force:true})));});
 async function fixture() {
  const root=await mkdtemp(join(tmpdir(),"generic-native-writer-")); roots.push(root);
- const home=join(root,"home"); await mkdir(home);
+ const home=join(root,"home"); await mkdir(home,{mode:0o700});
  return {home,writer:createGenericNativeWriter(home)};
 }
 it.each(["pi","opencode","hermes","openclaw"] as const)("keeps %s admission through native drain and route activation across restart",async profile => {
