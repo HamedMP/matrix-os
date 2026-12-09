@@ -23,6 +23,7 @@ interface RowBase {
 function rowProps(base: RowBase, label: string) {
   return {
     id: base.id,
+    "data-studio-nav": "",
     role: base.role ?? "treeitem",
     "aria-selected": base.selected ?? false,
     "aria-level": base.role === "option" ? undefined : base.level,
