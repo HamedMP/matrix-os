@@ -2,6 +2,7 @@ export { OwnedComputersPanel, type OwnedComputersPanelProps } from "./OwnedCompu
 export { HostedComputerRow } from "./HostedComputerRow";
 export { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 export { ComputerDetailView, RemoveComputerDialog, type ComputerDetailViewProps, type ComputerFact } from "./ComputerDetailView";
+export { ComputerDefaultsCard, type ComputerDefaults, type ComputerDefaultsWrite, type DefaultComputerChoice } from "./ComputerDefaultsCard";
 export {
   OWNED_COMPUTERS_PATH,
   OWNED_COMPUTER_INSTALL_COMMAND,
