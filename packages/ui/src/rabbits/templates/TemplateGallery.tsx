@@ -54,7 +54,7 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
   return (
     <div className="matrix-rabbit-templates">
       <header className="matrix-rabbits-header">
-        <h1>Rabbit templates</h1>
+        <h1>New rabbit</h1>
         <span className="matrix-rabbits-count">Start from a template; schedules start off</span>
         <span className="matrix-rabbits-header-spacer" />
         <button type="button" className="matrix-rabbit-back" onClick={onClose}>Back to rabbits</button>

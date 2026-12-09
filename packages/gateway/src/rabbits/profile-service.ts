@@ -112,15 +112,16 @@ export class RabbitProfileService {
     const summary = await this.options.rabbits.get(ownerId, rabbitId);
     const detail = await this.options.repository.detail(ownerId, rabbitId);
     if (!detail) throw new RabbitError("not_found");
-    return this.projectProfile(summary, detail);
+    return this.projectProfile(ownerId, summary, detail);
   }
 
   async organizationEmployeeProfile(organizationId: string, rabbitId: string): Promise<RabbitProfile> {
     const { summary, detail } = await this.options.rabbits.organizationEmployee(organizationId, rabbitId);
-    return this.projectProfile(summary, detail);
+    // "Reports to" links live under the record's owner, the namespace the org row is stored in.
+    return this.projectProfile(detail.owner_id, summary, detail);
   }
 
-  private projectProfile(summary: RabbitSummary, detail: RabbitDetailRow): RabbitProfile {
+  private async projectProfile(ownerId: string, summary: RabbitSummary, detail: RabbitDetailRow): Promise<RabbitProfile> {
     const sliders = RabbitSlidersSchema.safeParse(detail.sliders);
     const pausedUntil = summary.status.state === "paused" ? summary.status.pausedUntil ?? null : null;
     const workHours = RabbitWorkHoursSchema.safeParse(detail.work_hours);
@@ -135,7 +136,7 @@ export class RabbitProfileService {
       actionOverrides: detail.action_overrides && typeof detail.action_overrides === "object" ? detail.action_overrides : {},
       pausedUntil,
       workHours: workHours.success ? workHours.data : null,
-      reportsTo: await this.options.repository.reportsTo(ownerId, rabbitId),
+      reportsTo: await this.options.repository.reportsTo(ownerId, summary.rabbitId),
     };
   }
 

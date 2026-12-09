@@ -12,7 +12,8 @@ describe("Rabbits public API domain", () => {
   it("binds the Rabbits client and its supporting routes to computer-scoped operations", () => {
     expect(Object.keys(OPERATIONS).sort()).toEqual([
       "activity.get", "activity.list", "archive", "autonomy.set", "drafts.create", "drafts.discard", "drafts.get",
-      "drafts.hatch", "drafts.list", "drafts.update", "get", "handle.resolve", "life_events.list", "list", "memory.edit", "memory.list",
+      "drafts.hatch", "drafts.list", "drafts.update", "get", "handle.resolve", "life_events.list", "list",
+      "mailbox.accounts", "mailbox.identities", "mailbox.inbox", "mailbox.state", "mailbox.update", "memory.edit", "memory.list",
       "memory.pin", "memory.unpin", "needs.approve", "needs.grant", "needs.items", "needs.snooze", "pause", "profile", "relationships.add",
       "relationships.list", "relationships.remove", "resume", "routine.day", "skills.list",
       "templates.list", "unarchive", "update", "warrens.cards.add", "warrens.cards.move", "warrens.cards.remove",
