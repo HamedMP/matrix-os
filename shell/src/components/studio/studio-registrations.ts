@@ -20,6 +20,7 @@ import { registerBrainStudio } from "@/components/brain/brain-registrations";
 import { registerStoreStudio } from "@/components/store/store-studio-registrations";
 import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
+import { registerSimpleModeWebStudio } from "@/components/simple-mode/simple-mode-studio"; // WS-12 Simple mode + Schedules/Tasks
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
@@ -34,6 +35,7 @@ if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "
 registerAgentsStudio(host);
 registerRabbitsWebStudio(host); // WS-6
 registerDiscoveryWebStudio(host);
+registerSimpleModeWebStudio(host); // WS-12 Simple mode (52) + Schedules/Tasks (3e)
 registerVoiceStudio(host);
 registerChatMemoryStudio(host);
 void host;

@@ -30,6 +30,7 @@ import { registerBrainStudio } from "./brain/brain-registrations";
 import { registerStoreStudio } from "./store/store-studio-registrations";
 import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
+import { registerSimpleModeDesktopStudio } from "./simple-mode/simple-mode-studio"; // WS-12 Simple mode + Schedules/Tasks
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 
 const host = studioHost.host;
@@ -47,6 +48,7 @@ registerDesktopStudioBuiltins();
 registerAgentsStudio(host);
 registerRabbitsDesktopStudio(host); // WS-6
 registerDiscoveryDesktopStudio(host);
+registerSimpleModeDesktopStudio(host); // WS-12 Simple mode (52) + Schedules/Tasks (3e)
 registerVoiceStudio(host, createElement(OnboardingChatSlot));
 registerChatMemoryStudio(host);
 void host;

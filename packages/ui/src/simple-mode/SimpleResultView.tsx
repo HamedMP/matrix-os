@@ -38,7 +38,8 @@ function BarChart({ chart }: { chart: NonNullable<SimpleResult["chart"]> }) {
 }
 
 /** Figma 31.4 Simple mode: a result with its summary, chart and sources. */
-export function SimpleResultView({ client, resultId, onShare, onFollowUp }: { client: SimpleModeClient; resultId: string; onShare: () => void; onFollowUp: () => void }) {
+/** `onShare` is optional: Share shows only when the host can share a result. */
+export function SimpleResultView({ client, resultId, onShare, onFollowUp }: { client: SimpleModeClient; resultId: string; onShare?: () => void; onFollowUp: () => void }) {
   const result = useSimpleData(useCallback((signal: AbortSignal) => client.result(resultId, signal), [client, resultId]));
   if (result.kind === "error") return <SimpleLoadError what="This result" offline={result.offline} onRetry={result.reload} />;
   if (result.kind === "loading") return <div className="sm-page" aria-busy="true" />;
@@ -49,7 +50,7 @@ export function SimpleResultView({ client, resultId, onShare, onFollowUp }: { cl
       <header className="sm-page-head">
         <span className="sm-title-row"><h2>{data.title}</h2><Pill tone={status.tone}>{status.label}</Pill></span>
         <span className="sm-head-actions">
-          <Button tone="studio" variant="outline" size="sm" onClick={onShare}>Share</Button>
+          {onShare ? <Button tone="studio" variant="outline" size="sm" onClick={onShare}>Share</Button> : null}
           <Button tone="studio" size="sm" onClick={onFollowUp}><Sparkles size={12} aria-hidden /> Ask a follow-up</Button>
         </span>
       </header>
