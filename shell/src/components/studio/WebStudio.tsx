@@ -16,6 +16,8 @@ import { WebTabSurface } from "./WebTabSurfaces";
 import { WebAppsPage } from "./WebAppsPage";
 import { Settings } from "@/components/Settings";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
+import { useMobileViewport } from "@/hooks/useMobileViewport";
+import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
@@ -54,6 +56,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [page, setPage] = useState<"apps" | null>(null);
+  // Figma 3g.1: with the Studio v2 Settings frame, Settings takes over the sidebar and main pane (no window).
+  const settingsFrameOn = useStudioLifecycleEnabled();
+  const mobileViewport = useMobileViewport();
+  const settingsTakeover = settingsOpen && settingsFrameOn && !mobileViewport;
+  const [settingsSidebarSlot, setSettingsSidebarSlot] = useState<HTMLElement | null>(null);
+  const [settingsMainSlot, setSettingsMainSlot] = useState<HTMLElement | null>(null);
+  const studioSlots = useMemo(() => ({ sidebar: settingsSidebarSlot, main: settingsMainSlot }), [settingsSidebarSlot, settingsMainSlot]);
   useStudioRootAttributes(true);
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(shellFlagLookup);
@@ -93,8 +102,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const open = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
   const activate = (id: string) => { setPage(null); useWindowManager.getState().restoreAndFocusWindow(id); };
   // Any other focus change (palette focusing an open app, a notification, a deep link) also uncovers the tab.
+  const uncoverFocusedTab = useEffectEvent(() => { setPage(null); if (settingsTakeover) setSettingsOpen(false); });
   useEffect(() => useWindowManager.subscribe((state, previous) => {
-    if (state.focusedWindowId !== previous.focusedWindowId && state.focusedWindowId) setPage(null);
+    if (state.focusedWindowId !== previous.focusedWindowId && state.focusedWindowId) uncoverFocusedTab();
   }), []);
   const openMatrixChat = useCallback(() => open("Chat", "__chat__"), [open]);
   const openOnboardingChat = useCallback((chatId: string | null) => {
@@ -187,17 +197,19 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={settingsTakeover ? "settings" : page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
           railPane.select(id);
           if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
           if (id === "studio") setPage(null);
-          if (id === "settings") openSettings();
+          // Settings is a takeover: its rail button toggles it, and any other rail item leaves it.
+          if (id === "settings") { if (settingsTakeover) setSettingsOpen(false); else openSettings(); }
+          else if (settingsTakeover) setSettingsOpen(false);
           if (id === "files") projectNavigation.openFiles();
         }} customize={railCustomize} />}
         sidebar={(
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
-          {railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
+          {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
@@ -209,7 +221,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         main={(
           <>
             {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
-            <div className="st-page-covered" inert={page !== null} aria-hidden={page !== null ? true : undefined}>
+            {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
+            <div className="st-page-covered" inert={page !== null || settingsTakeover} aria-hidden={page !== null || settingsTakeover ? true : undefined}>
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
               {windows.length === 0 ? (
@@ -243,6 +256,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
         navigationRequestId={settingsNavigationRequestId}
+        studioSlots={settingsTakeover ? studioSlots : undefined}
         onOpenAgentTerminal={(action) => { setSettingsOpen(false); integration.openSetupTerminal(action); }}
         onOpenProviderTerminalSession={(sessionId, target?: { gateway: string }) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId, target); }}
         onOpenGithubDisconnectTerminal={(sessionId) => { setSettingsOpen(false); integration.openExistingProviderTerminal(sessionId); }}

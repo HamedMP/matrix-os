@@ -32,6 +32,17 @@
   border-bottom: 1px solid var(--border, #e4e4e4);
 }
 .mx-settings-breadcrumb__current { color: var(--foreground, #1a1a1a); }
+/* Web Studio sidebar slot Settings portals its nav into (Figma 3g.1). */
+.st-settings-slot { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+/* The covered tabs keep their own z-indexes (Chat's sidebar is z-20) under the Settings page. */
+.st-settings-main ~ .st-page-covered .st-tab-panels { isolation: isolate; }
+.mx-settings-breadcrumb__close {
+  margin: -4px -6px -4px auto; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground, #6b6b6b); cursor: pointer;
+}
+.mx-settings-breadcrumb__close:hover { background: var(--accent, #f0f0f0); color: var(--foreground, #1a1a1a); }
+.mx-settings-breadcrumb__close:focus-visible { outline: 2px solid var(--ring, #1a1a1a); outline-offset: -2px; }
+.mx-settings-breadcrumb__close svg { width: 16px; height: 16px; }
 .mx-settings-scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 28px 20px 48px; }
 .mx-settings-column { width: 100%; max-width: 720px; margin: 0 auto; }
 .mx-settings-card { border: 1px solid var(--border, #e4e4e4); border-radius: 12px; background: var(--card, #fff); margin-bottom: 24px; }

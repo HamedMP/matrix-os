@@ -3,6 +3,8 @@
 import { useGettingStartedBlocker } from "@matrix-os/ui";
 import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowLeft } from "lucide-react";
 import Image from "next/image";
 import {
   Bell,
@@ -55,7 +57,7 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
-import { SettingsFrame as StudioSettingsFrame, useSettingsFlagReader } from "@matrix-os/ui/settings";
+import { SettingsFrame as StudioSettingsFrame, SettingsPageArea, SettingsRegistryNav, useSettingsFlagReader } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
 import { ensureShellUsageSegment } from "./settings/studio-status-usage";
 import { shellSettingsFlagSource, useStudioLifecycleEnabled } from "@/lib/billing";
@@ -191,6 +193,11 @@ interface SettingsProps {
   onOpenProviderTerminalSession?: OpenSettingsTerminal;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   onOpenImportedChat?: (chatId: string) => void;
+  /**
+   * Web Studio (Figma 3g.1 `3048:9886`): Settings takes over Studio's sidebar ("Back to app" + nav) and main pane
+   * (breadcrumb + ×) instead of floating a window. Onboarding, locked billing and Web Mobile keep the window.
+   */
+  studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null };
 }
 
 export function Settings({
@@ -235,6 +242,7 @@ function SettingsFrame({
   onOpenImportedChat,
   billingActive,
   showBillingSection,
+  studioSlots,
 }: SettingsFrameProps) {
   const studioLifecycle = useStudioLifecycleEnabled();
   const onboardingMode = onboardingDefaultInstalls !== undefined;
@@ -356,6 +364,35 @@ function SettingsFrame({
 
   useGettingStartedBlocker(open || mounted);
 
+  const studioContext = {
+    open, mobile, billingActive, billingMode,
+    onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
+    onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
+  };
+  if (studioFrame && !mobile && studioSlots) {
+    // Studio owns the slots; they mount with Settings, so wait for both (no window, no exit animation).
+    if (!open || !studioSlots.sidebar || !studioSlots.main) return null;
+    const close = () => { if (!closeDisabled) onOpenChange(false); };
+    return (
+      <>
+        {createPortal(
+          <div className="st-settings-sidebar">
+            <button type="button" className="st-settings-back" onClick={close}>
+              <ArrowLeft aria-hidden strokeWidth={1.75} />
+              Back to app
+            </button>
+            <SettingsRegistryNav activeId={studioSection} onNavigate={setStudioSection} flagOn={settingsFlagOn} />
+          </div>,
+          studioSlots.sidebar,
+        )}
+        {createPortal(
+          <SettingsPageArea activeId={studioSection} context={studioContext} flagOn={settingsFlagOn} onClose={close} />,
+          studioSlots.main,
+        )}
+      </>
+    );
+  }
+
   if (!mounted) return null;
 
   const titleBarVariant = resolveTitleBarVariant(themeStyle);
@@ -438,11 +475,7 @@ function SettingsFrame({
                 onNavigate={setStudioSection}
                 flagOn={settingsFlagOn}
                 navFooter={<SettingsAccountFooter />}
-                context={{
-                  open, mobile, billingActive, billingMode,
-                  onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
-                  onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
-                }}
+                context={studioContext}
               />
             </div>
           ) : (
