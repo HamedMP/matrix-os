@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Download, Github, Plus } from "lucide-react";
 import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
@@ -69,6 +69,13 @@ export function NewProjectDialog({ computers, computerId, onClone, onCreate, onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const repoField = useRef<HTMLInputElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  // The field is active on open and on each tab (Figma L5.1/L5.2). This runs after the Dialog's own effect, so it
+  // wins over showModal()'s default of focusing the first tab.
+  useEffect(() => {
+    (mode === "repo" ? repoField : nameField).current?.focus();
+  }, [mode]);
 
   const url = normalizeGitHubRepo(repo);
   const repoInvalid = attempted && mode === "repo" && !url;
@@ -106,7 +113,7 @@ export function NewProjectDialog({ computers, computerId, onClone, onCreate, onC
             <label className="st-new-project-label" htmlFor="st-new-project-repo">Repository</label>
             <div className="st-new-project-repo">
               <Github aria-hidden />
-              <input id="st-new-project-repo" className="st-input" autoComplete="off" spellCheck={false} placeholder="github.com/owner/repo"
+              <input ref={repoField} id="st-new-project-repo" className="st-input" autoComplete="off" spellCheck={false} placeholder="github.com/owner/repo"
                 value={repo} aria-invalid={repoInvalid || undefined} aria-describedby="st-new-project-repo-hint" disabled={busy}
                 onChange={(event) => setRepo(event.target.value)} />
             </div>
@@ -117,7 +124,7 @@ export function NewProjectDialog({ computers, computerId, onClone, onCreate, onC
         ) : (
           <div className="st-new-project-field">
             <label className="st-new-project-label" htmlFor="st-new-project-name">Name</label>
-            <input id="st-new-project-name" className="st-input" autoComplete="off" spellCheck={false} placeholder="pricing-site" maxLength={128}
+            <input ref={nameField} id="st-new-project-name" className="st-input" autoComplete="off" spellCheck={false} placeholder="pricing-site" maxLength={128}
               value={name} aria-invalid={nameInvalid || undefined} disabled={busy} onChange={(event) => setName(event.target.value)} />
           </div>
         )}

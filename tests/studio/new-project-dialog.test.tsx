@@ -58,6 +58,15 @@ describe("New project (L5.1/L5.2)", () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
+  // QA receipt 3835b447f6: the dialog opened with the focus ring on the "From a repo" tab; Figma L5.1/L5.2 has the
+  // field active, so typing starts right away.
+  it("opens with the Repository field focused, and From scratch moves focus to Name", () => {
+    setup();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Repository" }));
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name" }));
+  });
+
   it("a link that is not a GitHub repo says so and sends nothing", () => {
     const props = setup();
     fireEvent.change(screen.getByRole("textbox", { name: "Repository" }), { target: { value: "gitlab.com/a/b" } });
