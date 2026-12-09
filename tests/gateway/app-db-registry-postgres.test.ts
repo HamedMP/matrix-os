@@ -72,10 +72,13 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
       })).rejects.toThrow("gateway stopped");
       expect(during).toBe(false);
       expect(await committedFor(rolledBack)).toBe(false);
+      // The registry answers the same question for the running gateway (a rejected COMMIT, Codex r6).
+      expect(await registry.hasCommit(slug, rolledBack)).toBe(false);
 
       await registry.register({ slug, name: "Todo", version: "2.0.0", tables: V2, commitToken: kept }, async () => { during = await committedFor(kept); });
       expect(during).toBe(false);
       expect(await committedFor(kept)).toBe(true);
+      expect(await registry.hasCommit(slug, kept)).toBe(true);
       expect(await committedFor(rolledBack)).toBe(false);
       // The marker is the last registration's: an older token is no longer "committed and current".
       const later = randomUUID();

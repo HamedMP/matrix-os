@@ -53,10 +53,17 @@ export interface AppRegistry {
   /**
    * Creates or migrates the app's schema and writes its registry row in one transaction.
    * `beforeCommit` runs after both, still inside the transaction: when it throws, nothing is
-   * committed. The caller uses it to publish what depends on the new schema. A failed commit
-   * rejects after `beforeCommit` succeeded, so the caller must then take its own step back.
+   * committed. The caller uses it to publish what depends on the new schema. A rejection after
+   * `beforeCommit` succeeded does not say which side of the commit it was on (the connection may
+   * have dropped after PostgreSQL committed): the caller asks `hasCommit` before it takes its own
+   * step back.
    */
   register(opts: RegisterOpts, beforeCommit?: () => Promise<void>): Promise<void>;
+  /**
+   * Whether the registration that carried `token` as its commit marker committed (hasAppCommit),
+   * asked on a connection of its own. It rejects when the database cannot answer.
+   */
+  hasCommit(slug: string, token: string): Promise<boolean>;
   unregister(slug: string): Promise<void>;
   get(slug: string): Promise<AppRecord | null>;
   listApps(): Promise<AppRecord[]>;
@@ -103,6 +110,14 @@ export function createAppRegistry(db: AppDb, kysely: Kysely<any>): AppRegistry {
           `.execute(trx);
         }
         await beforeCommit?.();
+      });
+    },
+
+    async hasCommit(slug: string, token: string): Promise<boolean> {
+      const validSlug = parseAppSlug(slug);
+      return kysely.transaction().execute(async (trx) => {
+        await sql`SET LOCAL statement_timeout = '2s'`.execute(trx);
+        return hasAppCommit(trx, validSlug, token);
       });
     },
 

@@ -60,7 +60,7 @@ const WITH_TABLES = { ...GOOD, "matrix.json": JSON.stringify({ ...JSON.parse(GOO
 type Registered = { slug: string; tables: Record<string, { columns: Record<string, string> }> };
 let registered: Registered[];
 type Register = (app: Registered, beforeCommit?: () => Promise<void>) => Promise<void>;
-let appRegistry: { register: Register } | null;
+let appRegistry: { register: Register; hasCommit?: (slug: string, token: string) => Promise<boolean> } | null;
 /** The registry's contract: create the tables, run the publication, then commit. */
 const transactional = (tables: (app: Registered) => void | Promise<void>): Register => async (app, beforeCommit) => { await tables(app); await beforeCommit?.(); };
 
@@ -1051,6 +1051,8 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
           servedBeforeCommit = await readFile(join(homePath, "apps/garden/index.html"), "utf8");
           throw new Error("commit failed: connection lost");
         };
+        // The database answers afterwards: this registration's commit marker is not there.
+        appRegistry!.hasCommit = async () => false;
         expect((await update(app)).status).toBe(503);
         expect(servedBeforeCommit).toBe("<html>v2</html>");
         expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
@@ -1070,6 +1072,7 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
           visibleBeforeCommit = await readdir(join(homePath, "apps"));
           throw new Error("commit failed");
         };
+        appRegistry!.hasCommit = async () => false;
         expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", launchPath: null });
         expect(visibleBeforeCommit).toEqual(["garden"]);
         expect(await readdir(join(homePath, "apps"))).toEqual([]);

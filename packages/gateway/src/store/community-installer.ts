@@ -48,8 +48,31 @@ export async function pathExists(path: string): Promise<boolean> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
 }
 
-/** The owner database's app registry, as far as the Store uses it (null: no owner database). */
-export type StoreAppRegistry = Pick<AppRegistry, "register">;
+/**
+ * The owner database's app registry, as far as the Store uses it (null: no owner database).
+ * `hasCommit` reads a registration's commit marker; a registry without it cannot be asked.
+ */
+export type StoreAppRegistry = Pick<AppRegistry, "register"> & Partial<Pick<AppRegistry, "hasCommit">>;
+
+/** How long a rejected registration waits for the database to say whether it committed. */
+const COMMIT_LOOKUP_TIMEOUT_MS = 5_000;
+
+/**
+ * After a registration rejected once its publication had run: did it commit? The rejection does
+ * not say (a connection lost after PostgreSQL committed rejects too), the commit marker does.
+ * null when nobody can answer in time: the registry cannot be asked, or the database is away.
+ */
+async function readCommitOutcome(registry: StoreAppRegistry | null | undefined, slug: string, token: string, timeoutMs: number): Promise<boolean | null> {
+  if (!registry?.hasCommit) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); timer.unref?.(); });
+  const answer = registry.hasCommit(slug, token).then((committed): boolean | null => committed, (error: unknown) => {
+    console.warn("[store] commit marker not read", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+    return null;
+  });
+  try { return await Promise.race([answer, late]); }
+  finally { clearTimeout(timer); }
+}
 
 export type StoreNamespaceLookup = (slug: string) => Promise<boolean>;
 
@@ -440,7 +463,7 @@ export type CapabilityGrant = { services: Record<string, string[]> };
  */
 export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; namespaceExists?: StoreNamespaceLookup; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; namespaceExists?: StoreNamespaceLookup; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null; commitLookupTimeoutMs?: number }): Promise<{ path: string; slug: string }> {
   const { homePath, signed, signal } = options;
   signal?.throwIfAborted();
   const slug = StoreSlugSchema.parse(signed.slug);
@@ -606,11 +629,25 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         await publish();
       }
     } catch (error) {
-      // Published, and then the tables did not commit: the previous state comes back. If that
-      // cannot finish, its checkpoint stays and the next start finishes it.
       const undo = takeBack as (() => Promise<void>) | null;
-      if (undo) await withOwnerFileMutation(homePath, undo).catch((undoError: unknown) => console.warn("[store] publication could not be taken back", undoError instanceof Error ? undoError.name : "UnknownError"));
-      throw error;
+      // Published inside the tables' transaction, and then the registration rejected. That is not
+      // yet a rollback: PostgreSQL may have committed before the connection dropped. The commit
+      // marker decides, as it does at a start (reconcileInterruptedInstalls).
+      const committed = undo && commitToken ? await readCommitOutcome(options.tables, namespace, commitToken, options.commitLookupTimeoutMs ?? COMMIT_LOOKUP_TIMEOUT_MS) : false;
+      if (committed === null) {
+        // No answer. Taking the app back could leave the old app on the new schema, so nothing
+        // moves: the checkpoint stays, the install is reported as not done, another publication of
+        // this app is refused, and the next start asks the database again.
+        console.warn("[store] commit result unknown; the install waits for recovery");
+        throw new StoreError("unavailable", error);
+      }
+      if (!committed) {
+        // The tables did not commit: the previous state comes back. If that cannot finish, its
+        // checkpoint stays and the next start finishes it.
+        if (undo) await withOwnerFileMutation(homePath, undo).catch((undoError: unknown) => console.warn("[store] publication could not be taken back", undoError instanceof Error ? undoError.name : "UnknownError"));
+        throw error;
+      }
+      // Committed: the new app and its tables are in place, only the acknowledgement was lost.
     }
     // The tables are committed with the app in place: the checkpoint has nothing left to decide.
     // One that cannot be removed is cleared at the next start, which finds the commit marker.
