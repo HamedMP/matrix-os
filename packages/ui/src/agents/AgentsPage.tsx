@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { CheckCheck, MoreHorizontal, Plus } from "lucide-react";
-import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
 import { Tooltip } from "../Tooltip.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsClient } from "./agents-client.js";
 import { useActivityReview, useAgentsInbox } from "./use-agents-inbox.js";
-import { runningInventory } from "./inbox-model.js";
+import { countsAsNeedsYou, runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
 import { SwarmOverview } from "./SwarmOverview.js";
+import type { BlockedActions } from "./BlockedRow.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
 import { RunningTab, type RunningDisplay, type RunningView } from "./RunningTab.js";
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
@@ -26,7 +26,7 @@ import "./agents-page.css";
 type AgentsTab = "running" | "races" | "board" | "rabbits" | "activity";
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
-export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, windowTitled, onOpenComputers, onBack }: {
+export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, windowTitled, onOpenComputers, onBack, blockedActions }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
@@ -38,6 +38,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   board?: { count: number | null; content: ReactNode };
   /** Full-page presentation (Figma 3c.x / 4.3): the host returns to the app it covered. */
   onBack?: () => void;
+  /** Figma 85.11: handlers for sign-in, switch account, move, wait for reset and not blocked; missing ones stay hidden. */
+  blockedActions?: BlockedActions;
 }) {
   // Spec 2782 agents_inbox_opened: once per mount of the page.
   useEffect(() => { store.opened(); }, [store]);
@@ -59,7 +61,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const loadProjects = useCallback(async (computerId: string, signal: AbortSignal) =>
     [...new Set([...(await store.workspaceProjects(computerId, signal)).values()].filter((id): id is string => id !== null))].sort(), [store]);
   const scope = computers.find((computer) => computer.computerId === scopeId);
-  const needsCount = computers.reduce((total, computer) => total + Object.values(computer.items).filter((item) => isNeedsYou(item.kind)).length, 0);
+  const needsCount = computers.reduce((total, computer) => total + Object.values(computer.items).filter((item) => countsAsNeedsYou(item.kind)).length, 0);
   const { count: runningCount } = runningInventory(computers);
   const machineCount = computerCount ?? computers.length;
   const across = `across ${machineCount} ${machineCount === 1 ? "computer" : "computers"}`;
@@ -118,7 +120,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
       <AgentsTabBody onSpaceTree={id => { setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
         display={{ view: runningView, setView: setRunningView, selecting, setSelecting }} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
-        version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} />}
+        version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
     {tasking || spawnClient ? <NewTaskDialog open={tasking} onClose={() => setTasking(false)} initialComputerId={spawnComputer}
       computers={computers.map((computer) => ({ computerId: computer.computerId, name: computer.name, client: store.clientFor(computer.computerId),
         running: computer.nodesStatus === "ready" ? Object.values(computer.nodes).filter((node) => node.state === "live" || node.state === "starting").length : null }))}
@@ -166,8 +168,9 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
     : <Button tone="studio" data-testid="new-race" onClick={onNewRace}>Race</Button>;
 }
 
-function AgentsTabBody({ tab, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree }: {
+function AgentsTabBody({ tab, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree, blockedActions }: {
   tab: AgentsTab;
+  blockedActions?: BlockedActions;
   display: RunningDisplay;
   onSpaceTree(computerId: string): void;
   grouping: RunningGrouping;
@@ -195,5 +198,5 @@ function AgentsTabBody({ tab, display, grouping, scope, store, onOpen, device, c
   if (tab === "running") {
     return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} /></div>;
   }
-  return <ActivityView onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} />;
+  return <ActivityView onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} blockedActions={blockedActions} />;
 }

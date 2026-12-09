@@ -261,3 +261,15 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-race-pane-state[data-tone="done"] { color: var(--studio-tint-text-done); }
 .agents-race-pane-state[data-tone="failed"] { color: var(--studio-tint-text-failed); }
 .agents-board-body { padding: 12px var(--agents-gutter) 24px; }
+
+/* 85.11 blocked kinds (`3324:218308`): sign-in, out of usage, and guessed "maybe" cards. */
+.agents-blocked { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--studio-border-default); border-radius: 10px; background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.agents-blocked-meta { display: flex; align-items: center; gap: 8px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-blocked-meta > span:first-of-type { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agents-blocked-guess { flex: none; padding: 0 6px; border-radius: 4px; background: var(--studio-surface-sunken); font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.agents-blocked h3 { margin: 2px 0 0; font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); }
+.agents-blocked p { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-blocked-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.agents-blocked[data-maybe="true"] h3 { color: var(--studio-text-muted); font: var(--studio-text-body-medium); }
+.agents-blocked-section { margin: 6px 0 -4px; font: var(--studio-text-body-medium); color: var(--studio-text-muted); }
+.agents-blocked-section span { margin-left: 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }

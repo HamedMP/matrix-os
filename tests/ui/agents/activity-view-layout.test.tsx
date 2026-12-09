@@ -179,15 +179,15 @@ it("filters watchdog Activity without treating a filtered list as a caught-up co
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" />);
   const filters = within(screen.getByRole("group", { name: "Activity filters" }));
-  fireEvent.click(filters.getByRole("button", { name: "Stalled" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Stalled( \d+)?$/ }));
   expect(filters.getByRole("button", { name: "Stalled · 1" })).toHaveAttribute("aria-pressed", "true");
   const list = within(screen.getByRole("region", { name: "Activity items" }));
   expect(list.queryByText("Confirm scope")).toBeNull();
   fireEvent.click(list.getByRole("button", { name: "Open" }));
   expect(open).toHaveBeenCalledWith(stalled.target, { computerId: "build", item: stalled });
-  fireEvent.click(filters.getByRole("button", { name: "Permissions" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Permissions( \d+)?$/ }));
   expect(screen.queryByText("You're all caught up")).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("No permission requests");
-  fireEvent.click(filters.getByRole("button", { name: "Questions" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Questions( \d+)?$/ }));
   expect(screen.getByRole("article", { name: "Confirm scope" })).toBeVisible();
 });

@@ -12,13 +12,14 @@ import { IconButton } from "../studio/primitives/IconButton.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 import "./agents-page.css";
-import { inboxRowKey, inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
+import { inboxRowKey, inboxRows, MAYBE_INPUT_KIND, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { ActivityFilters, emptyFilterLabel, type ActivityFilter } from "./ActivityFilters.js";
 import { ActivityWatchdogRow, isPreventedWait, PreventedWaitRow } from "./ActivityWatchdogRow.js";
 import { InboxRow } from "./InboxRow.js";
+import { BlockedRow, isBlockedRow, type BlockedActions } from "./BlockedRow.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 import { UndoBar } from "./ActivityInbox.js";
 import { approvalFor, useInboxActions, type InboxOpenHandler } from "./inbox-actions.js";
@@ -26,13 +27,17 @@ import { useActivityReview, useAgentsInbox, useNow } from "./use-agents-inbox.js
 import { muted, border } from "./agent-styles.js";
 
 function groups(rows: readonly InboxRowModel[]) {
-  const needs = rows.filter((row) => row.item.source !== "rabbit" && isNeedsYou(row.item.kind));
-  const finished = rows.filter((row) => row.item.source !== "rabbit" && !isNeedsYou(row.item.kind));
-  const rabbits = rows.filter((row) => row.item.source === "rabbit");
+  const guessed = rows.filter((row) => row.item.kind === MAYBE_INPUT_KIND);
+  const rest = rows.filter((row) => row.item.kind !== MAYBE_INPUT_KIND);
+  const needs = rest.filter((row) => row.item.source !== "rabbit" && isNeedsYou(row.item.kind));
+  const finished = rest.filter((row) => row.item.source !== "rabbit" && !isNeedsYou(row.item.kind));
+  const rabbits = rest.filter((row) => row.item.source === "rabbit");
   return [
     { id: "needs", label: `Needs you · ${needs.length}`, rows: needs },
     { id: "finished", label: "Finished", rows: finished },
     { id: "rabbits", label: "Rabbits", rows: rabbits },
+    // Figma 85.11: guessed waits sit apart, silent and uncounted.
+    { id: "maybe", label: "Maybe blocked", rows: guessed },
   ].filter((group) => group.rows.length > 0);
 }
 
@@ -40,12 +45,12 @@ function groups(rows: readonly InboxRowModel[]) {
  * 3c.3 Activity: needs-you first, then finished work and rabbit tasks; the selected
  * item previews on the right with the waiting prompt tinted. ⌘⇧A selects the next needs-you item.
  */
-export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void }) {
+export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree, blockedActions }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void; blockedActions?: BlockedActions }) {
   const computers = useAgentsInbox(store);
   const now = useNow();
   const rows = useMemo(() => inboxRows(computers), [computers]);
   const summary = summarizeInbox(computers);
-  const expanded = rows.some(row => isWatchdogRow(row) || isPreventedWait(row)) || summary.kind === "partial" ||
+  const expanded = rows.some(row => isWatchdogRow(row) || isPreventedWait(row) || isBlockedRow(row)) || summary.kind === "partial" ||
     (summary.kind === "items" && summary.unreachable.length > 0);
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const activeFilter = expanded ? filter : "all";
@@ -67,7 +72,9 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     }
     store.activityReview?.select(null);
   }, [review, rows, computers, store]);
-  const selected = ordered.find((row) => inboxRowKey(row) === selectedKey) ?? ordered[0] ?? null;
+  // Blocked cards (85.11) carry their own actions: the inspector shows the other kinds.
+  const inspectable = ordered.filter((row) => !isBlockedRow(row));
+  const selected = inspectable.find((row) => inboxRowKey(row) === selectedKey) ?? inspectable[0] ?? null;
   const inspector = useRef<HTMLDivElement>(null);
   const [cycleActionsTarget, setCycleActionsTarget] = useState<HTMLDivElement | null>(null);
   const [stallStatusTarget, setStallStatusTarget] = useState<HTMLDivElement | null>(null);
@@ -90,6 +97,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     const key = inboxRowKey(row);
     const select = () => setSelectedKey(key);
     if (isPreventedWait(row)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
+    if (expanded && isBlockedRow(row)) return <BlockedRow key={key} row={row} actions={blockedActions} onOpen={() => void actions.run(row, "open")} />;
     if (expanded && isWatchdogRow(row)) {
       const computer = computers.find(entry => entry.computerId === row.computerId);
       const node = row.item.sourceRef.startsWith("stall:") ? computer?.nodes[row.item.sourceRef.slice(6)] : undefined;
@@ -105,19 +113,20 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
 
   return <div className="relative flex min-h-0 flex-1 flex-col">
     {expanded && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
-    {selected ? <div className={expanded
+    {ordered.length > 0 ? <div className={expanded
       ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
       : "agents-activity"}>
       <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "agents-activity-list"} style={expanded ? border : undefined}>
         {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
         {grouped.map(group => <div key={group.id} className={expanded ? "contents" : "agents-activity-group"}>
-          {!expanded && <p className="agents-activity-section">{group.label}</p>}
+          {!expanded ? <p className="agents-activity-section">{group.label}</p>
+            : group.id === "maybe" ? <p className="agents-blocked-section">Maybe blocked <span>Guessed · silent · no badge</span></p> : null}
           {group.rows.map(rowButton)}
         </div>)}
       </section>
       <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
-        <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)} stallStatusTarget={stallStatusTarget}
-          approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget, () => actions.run(selected, "dismiss"))} onAction={type => actions.run(selected, type)} />
+        {selected ? <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)} stallStatusTarget={stallStatusTarget}
+          approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget, () => actions.run(selected, "dismiss"))} onAction={type => actions.run(selected, type)} /> : null}
       </div>
     </div> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto"
       style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
