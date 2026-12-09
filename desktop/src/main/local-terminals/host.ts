@@ -26,6 +26,7 @@ import {
 } from "./hc-events";
 import { prepareChatTerminalProbe } from "./chat-terminal-probe";
 import { openExistingTerminalReader } from "./existing-terminal";
+import { createLocalAgentDetector } from "./agent-detection";
 
 const SESSION = "mx";
 // The longest socket herdr-core creates is `<session>.holder.<8 hex>.sock`.
@@ -365,9 +366,13 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     return resolved;
   }
 
+  const detectAgents = createLocalAgentDetector({ shell: options.shell, env: localShellEnv(options.env), extraPath: join(options.dataDir, "bin") });
+
   return {
     status: (): LocalTerminalHostStatus => status,
     list: sessions.list,
+    /** Which known agents the user's login shell finds, as the agent terminal would. */
+    agents: detectAgents,
 
     /**
      * Starts the user's login shell, or one of the known agents in it, at home or
