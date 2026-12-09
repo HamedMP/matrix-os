@@ -37,6 +37,8 @@ import { createWaitObserver } from "../agents/wait-observer.js";
 import { bindAgentNotificationGate } from "../notifications/agent-source.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
+import { createMissionHumanRoutes } from "../agents/mission/human-routes.js";
+import type { AgentsRouteContext } from "../agents/routes/context.js";
 import { missionServicesFactory, registerMissionOperations } from "../agents/mission/operations.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
@@ -46,6 +48,7 @@ import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 
 export interface AgentOrchestrationMount {
+  routeContext: AgentsRouteContext;
   /** Starts (once) and resolves to the services, or null when killed, misconfigured or startup failed. */
   services(): Promise<AgentOrchestrationServices | null>;
   /** The request-time gate (featureGate port, else the MATRIX_FLAGS stub; the kill switch wins). */
@@ -211,6 +214,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   };
   if (!options.deferRoutes) mountRoutes();
   return {
+    routeContext: context,
     services: start,
     enabled: isEnabled,
     enabledRecently,
@@ -336,7 +340,22 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   };
   try {
     registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
-    registerMissionOperations({ services: missionServicesFactory({ db: ctx.kysely, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() }), ownerIds: ctx.ownerIds, env: ctx.env });
+    const missionServices = missionServicesFactory({ db: ctx.kysely, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() });
+    registerMissionOperations({ services: missionServices, ownerIds: ctx.ownerIds, env: ctx.env });
+    // Human-only mission acts (browser proof via isHumanCaller), behind agents_mission_control too.
+    const missionGate = async (): Promise<boolean> => {
+      const gate = ctx.ports.get(FEATURE_GATE_PORT);
+      // Fail closed like WS-4: the MATRIX_FLAGS stub decides only when no gate is provided.
+      if (!gate) {
+        const items = (ctx.env.MATRIX_FLAGS ?? "").split(",").map((item) => item.trim());
+        return !items.includes("-agents_mission_control") && (items.includes("all") || items.includes("agents_mission_control"));
+      }
+      return gate.isEnabled("agents_mission_control").catch((error: unknown) => {
+        console.warn("[mission] feature gate unavailable:", error instanceof Error ? error.name : "unknown_error");
+        return false;
+      });
+    };
+    ctx.app.route("/api/agents", createMissionHumanRoutes({ context: mount.routeContext, services: missionServices, missionEnabled: missionGate }));
     mount.mountRoutes();
   } catch (error: unknown) {
     // The composer gets no handle from a module that failed to start (routes already sealed),

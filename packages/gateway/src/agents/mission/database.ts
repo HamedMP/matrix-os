@@ -5,6 +5,7 @@
  * Additive only. `agent_blocks` and `agent_refs` are the block-model tables; storage stays minimal
  * (content is jsonb in the shared block shape) while `agent_events` remains the source of truth.
  */
+import { migrateConductor } from "./conductor.js";
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 import type { AgentsDatabase } from "../database.js";
 
@@ -177,6 +178,13 @@ export interface MissionJobComputersTable {
 export interface MissionDatabase extends AgentsDatabase {
   mission_schema_migrations: { version: number; name: string; applied_at: ColumnType<Date, never, never> };
   mission_goals: MissionGoalsTable;
+  mission_conductor: {
+    owner_id: string; goal_id: string; plan_revision: number; epoch: number; paused: boolean;
+    driver: ColumnType<unknown, string | null, string | null>; lease_until: Timestamp | null;
+    token_cap: number; cost_cap: number; tokens_reserved: number; cost_reserved: number;
+  };
+  mission_pause_all: { owner_id: string; paused: boolean };
+  mission_driver_actions: { owner_id: string; goal_id: string; event_id: string; kind: string; target: string; digest: string; created_at: Timestamp; finished_at: Timestamp | null };
   mission_rules: MissionRulesTable;
   mission_rule_events: MissionRuleEventsTable;
   mission_moves: MissionMovesTable;
@@ -281,7 +289,7 @@ export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, na
   async up(trx) {
     await sql`ALTER TABLE mission_goals ADD COLUMN create_plan JSONB`.execute(trx);
   },
-}];
+}, { version: 4, name: "goal_conductor", up: migrateConductor }];
 
 /** Applies every missing version in ascending order inside one transaction, under an advisory lock. */
 export async function bootstrapMissionDatabase(db: Kysely<MissionDatabase>, migrations: readonly MissionMigration[] = MISSION_MIGRATIONS): Promise<number[]> {

@@ -1,3 +1,4 @@
+import { createConductor } from "./conductor.js";
 import os from "node:os";
 import type { Kysely } from "kysely";
 import { appOsFailure, type AppOsCallReply } from "@matrix-os/contracts/app-os";
@@ -20,6 +21,7 @@ const APP_OS_CODE: Record<AgentsErrorCode, "not_found" | "conflict" | "busy" | "
 export interface MissionServices {
   ownerId: string;
   computerId?: string;
+  conductor?: ReturnType<typeof createConductor>;
   board: BoardService;
   rules: RulesService;
   pages: PagesService;
@@ -62,6 +64,7 @@ export function missionServicesFactory(deps: {
       await bootstrapMissionDatabase(db);
       return {
         ownerId: agents.ownerId, computerId: agents.computerId ?? "local",
+        conductor: createConductor(db),
         board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
         pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
