@@ -39,7 +39,7 @@ function StudioUsage({ owner }: { owner: string | null }) {
       <AiUsagePage computers={COMPUTERS} load={load}
         onStartTask={() => studioHost.host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: "__chat__" }, { title: "Chat" })}>
         <BudgetsPanel client={budgets} />
-        <WebChatUsageSettings />
+        <WebChatUsageSettings hideWhenUnavailable />
       </AiUsagePage>
     </div>
   );
