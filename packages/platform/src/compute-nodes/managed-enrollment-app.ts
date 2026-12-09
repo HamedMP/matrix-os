@@ -157,7 +157,7 @@ export function createManagedEnrollmentApp(deps: {
     if (issued === "capacity") return c.json({error:"limited"},429);
     return c.json({ command: buildComputeNodeInstallCommand(issued.userCode, input.data, deps.publicOrigin, { allowHttpLoopback: deps.allowHttpLoopback }), sha256, ...issued });
   });
-  registerStudioComputeProjections(app, { db: deps.db, owner });
+  registerStudioComputeProjections(app, { db: deps.db, owner, managedNetworkAvailable: Boolean(deps.managed) });
   app.delete("/api/auth/compute-nodes/:nodeId", limit(4096), async c => {
     const who = await owner(c);
     if (typeof who !== "string") return who;
