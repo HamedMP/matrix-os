@@ -70,13 +70,31 @@ describe("ResearchView (38.7 Research, WS-7 BrainAsk)", () => {
     expect(screen.queryByText("Sample answer")).not.toBeInTheDocument();
   });
 
-  it("uses WS-7's 30 s ask timeout as its deadline", () => {
-    expect(RESEARCH_DEADLINE_MS).toBe(BRAIN_ASK_TIMEOUT_MS);
+  // N-2: the client deadline must not cut in before WS-7's own 40 s ask transport (brain-client.ts).
+  it("waits past WS-7's 30 s server timeout and 40 s transport before its own deadline", () => {
+    expect(RESEARCH_DEADLINE_MS).toBeGreaterThanOrEqual(BRAIN_ASK_TIMEOUT_MS + 10_000);
+    expect(RESEARCH_DEADLINE_MS).toBeGreaterThan(40_000);
+  });
+
+  it("shows the server's own timed_out result that lands at 31 s, not a client deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const serverTimedOut = live({ status: "timed_out", answer: null, cited: [], route: null });
+      const client = scripted([() => new Promise((resolve) => { setTimeout(() => resolve(serverTimedOut), 31_000); })]);
+      render(<ResearchView client={client} initialQuery="q" />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+      expect(screen.getByRole("alert")).toHaveTextContent("Answer timed out");
+      // Only the server's result carries these sources: askSources never answered here.
+      expect(rows()).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders the Figma answer from the seeded fixture and marks it as a sample", async () => {
     await askFixture();
     expect(screen.getByText("Sample answer")).toBeInTheDocument();
+    expect(screen.getByTitle("Seeded demo answer, not from your data")).toBeInTheDocument();
     expect(screen.getByText(RESEARCH_FIXTURE_QUESTION)).toBeInTheDocument();
     expect(screen.getByText("Opus 5 · 14s")).toBeInTheDocument();
     const chips = within(screen.getByRole("list", { name: "Citations" })).getAllByRole("button");
@@ -90,6 +108,44 @@ describe("ResearchView (38.7 Research, WS-7 BrainAsk)", () => {
   it("draws the Mail, Jira and Notion marks from the shared MCP catalog", async () => {
     await askFixture();
     expect(rows().map((row) => row.querySelector("[data-mark]")?.getAttribute("data-mark") ?? null)).toEqual([null, "gmail", "jira", "notion"]);
+  });
+
+  // N-6: live mail can come from any provider, so only the seeded Figma row claims Gmail.
+  it("gives live email sources a neutral mail glyph, not the Gmail mark", async () => {
+    render(<ResearchView client={scripted([() => Promise.resolve(live())])} initialQuery="q" />);
+    await screen.findByText(LIVE_PROSE);
+    const mailRow = rows()[1]!;
+    expect(mailRow.querySelector("[data-mark]")).toBeNull();
+    expect(mailRow.querySelector('[data-icon="email"] svg')).not.toBeNull();
+  });
+
+  // N-1: sources that already arrived stay when the answer then fails or times out, and on Retry.
+  it("keeps the retrieved sources when the answer times out, and through Retry", async () => {
+    const retrieved = () => Promise.resolve({ sources: live().sources, searched: { note: 312 } });
+    const client = scripted([never, never], retrieved);
+    render(<ResearchView client={client} initialQuery="q" deadlineMs={40} />);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Answer timed out");
+    expect(rows()).toHaveLength(3);
+    expect(within(searched()).getByText("312 notes searched")).toBeInTheDocument();
+    expect(within(searched()).queryByText("Sources appear here after you ask.")).not.toBeInTheDocument();
+    client.askSources.mockImplementation(() => never());
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(rows()).toHaveLength(3);
+  });
+
+  it("keeps the retrieved sources when the answer call fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail!: (error: Error) => void;
+    const client = scripted([() => new Promise((_, reject) => { fail = reject; })],
+      () => Promise.resolve({ sources: live().sources, searched: { note: 312 } }));
+    render(<ResearchView client={client} initialQuery="q" />);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    await act(async () => { fail(new Error("bridge down")); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't research that right now");
+    expect(rows()).toHaveLength(3);
+    expect(within(searched()).getByText("312 notes searched")).toBeInTheDocument();
   });
 
   it("asks WS-7 with { question, scope } through ask and askSources", async () => {
@@ -230,6 +286,8 @@ describe("ResearchView (38.7 Research, WS-7 BrainAsk)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     render(<ResearchView client={scripted([() => Promise.reject(new BrainRequestError(503, "unavailable"))])} initialQuery="q" />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Brain isn't available right now.");
+    // After a question, the empty panel no longer invites you to ask.
+    expect(within(searched()).getByText("No sources came back.")).toBeInTheDocument();
   });
 
   it("on a transport failure shows the generic alert, and Retry asks again and moves focus to the answer", async () => {

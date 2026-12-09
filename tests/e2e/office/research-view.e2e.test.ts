@@ -86,6 +86,11 @@ it("renders the 38.7 Research answer from Studio tokens in Light and Dark", asyn
     expect(await page.locator(".mxr-body").evaluate((node) => getComputedStyle(node).flexDirection)).toBe("column");
     expect(await sources.evaluate((node) => node.getBoundingClientRect().width)).toBe(560);
     if (captureDir) await page.screenshot({ path: join(captureDir, "dark-narrow.png") });
+    // N-3: the composer stays on screen in a short narrow split; the thread and Searched scroll instead.
+    await page.setViewportSize({ width: 560, height: 520 });
+    const composer = await page.locator(".mxr-composer").boundingBox();
+    expect(composer).not.toBeNull();
+    expect(composer!.y + composer!.height).toBeLessThanOrEqual(520);
   } finally {
     await browser.close();
   }

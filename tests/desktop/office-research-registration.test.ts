@@ -16,6 +16,20 @@ const root = path.resolve(__dirname, "../..");
 const client = createFixtureResearchClient({ delayMs: 0 });
 const ref = { kind: "builtin" as const, computerId: "local", path: "__research__" };
 
+/** A RegistryFlagLookup whose values the test flips, notifying subscribers like the PostHog-backed one. */
+function fakeLookup(values: Record<string, boolean>) {
+  const listeners = new Set<() => void>();
+  let version = 0;
+  return {
+    isFlagOn: (flag: string) => values[flag] === true,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    version: () => version,
+    dispose: vi.fn(),
+    set(flag: string, on: boolean) { values[flag] = on; version += 1; for (const listener of [...listeners]) listener(); },
+  };
+}
+const CHAIN_ON = { studio_v2: true, studio_v2_office: true, studio_v2_research: true };
+
 afterEach(() => { cleanup(); tabSurfaces.clear(); studioCommands.clear(); railItems.clear(); createActions.clear(); });
 
 describe("Research Studio registration (WS-10, 38.7)", () => {
@@ -46,7 +60,7 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
   });
 
   it("the tab follows the whole flag chain: Office off hides it even with Research on", async () => {
-    registerResearchStudio(host(), { client, available: true, useFlag: () => (flag: string) => flag !== "studio_v2_office" });
+    registerResearchStudio(host(), { client, available: true, flagLookup: fakeLookup({ ...CHAIN_ON, studio_v2_office: false }) });
     const Surface = tabSurfaces.get("builtin:__research__")!.component;
     render(createElement(Surface, { tabId: "t1", tabRef: ref, active: true }));
     expect(screen.getByText("This page isn't available")).toBeInTheDocument();
@@ -54,7 +68,7 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
   });
 
   it("the tab renders Research when every flag in the chain is on", async () => {
-    registerResearchStudio(host(), { client, available: true, useFlag: () => () => true });
+    registerResearchStudio(host(), { client, available: true, flagLookup: fakeLookup({ ...CHAIN_ON }) });
     const Surface = tabSurfaces.get("builtin:__research__")!.component;
     render(createElement(Surface, { tabId: "t1", tabRef: ref, active: true }));
     // The view loads lazily (its chunk stays out of the registration path).
@@ -81,6 +95,26 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
     expect(studioCommands.get("research.new")).toBeDefined();
     onWeb();
   });
+
+  // P2-5: the registry checks a command's own flag and studio_v2 only, so Research gates ⌘K on its whole chain.
+  for (const [name, register] of [["Electron", registerDesktop], ["Web", registerWeb]] as const) {
+    it(`${name}: ⌘K Research… follows the whole flag chain, studio_v2_office included`, () => {
+      const lookup = fakeLookup({ ...CHAIN_ON, studio_v2_office: false });
+      const remove = register(host(), { flags: "studio_v2,studio_v2_research_fixture", dev: false, flagLookup: lookup });
+      expect(tabSurfaces.get("builtin:__research__")).toBeDefined();
+      expect(studioCommands.get("research.new")).toBeUndefined();
+      lookup.set("studio_v2_office", true);
+      expect(studioCommands.get("research.new")?.title).toBe("Research…");
+      lookup.set("studio_v2_research", false);
+      expect(studioCommands.get("research.new")).toBeUndefined();
+      lookup.set("studio_v2_research", true);
+      remove();
+      expect(studioCommands.get("research.new")).toBeUndefined();
+      lookup.set("studio_v2_office", false);
+      lookup.set("studio_v2_office", true);
+      expect(studioCommands.get("research.new")).toBeUndefined();
+    });
+  }
 
   it("each registration host adds exactly one import and one registerOfficeResearchStudio(host) call", () => {
     for (const file of ["desktop/src/renderer/src/features/studio-registrations.ts", "shell/src/components/studio/studio-registrations.ts"]) {
