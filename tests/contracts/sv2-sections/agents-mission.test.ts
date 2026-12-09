@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AgentBlockSchema, AgentPageSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalCreateRequestSchema, GoalDetailSchema, GoalsListResponseSchema,
+  AgentBlockSchema, AgentPageSchema, BoardGoalCreateRequestSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalCreateRequestSchema, GoalDetailSchema, GoalsListResponseSchema,
   HARD_DENY_KINDS, MoveRequestSchema, MoveSchema, PermissionRulesResponseSchema,
 } from "@matrix-os/contracts/agents-mission";
 
@@ -26,6 +26,18 @@ describe("agents-mission contracts", () => {
     expect(GoalCreateRequestSchema.safeParse({ programId: "p1", title: "x", computerId: "c", repo: "owner/repo" }).success).toBe(true);
     expect(GoalCreateRequestSchema.safeParse({ programId: "p1", title: "x", computerId: "c", repo: "../etc" }).success).toBe(false);
     expect(GoalCreateRequestSchema.safeParse({ programId: "p1", title: "x", computerId: "c", plannedLayers: 21 }).success).toBe(false);
+  });
+
+  it("requires a scoped spec link, unique targets and a bounded mix for a Board goal", () => {
+    const request = { programId: "release", title: "Verify release", computerIds: ["primary", "build"],
+      agentMix: [{ harness: "agy", count: 2 }], clientRequestId: "8a34cb31-6479-4ded-a672-bca60091581c",
+      needsYouRouting: "inbox_phone", stopAt: { budgetMinor: 2500, maxHours: 4 } };
+    expect(BoardGoalCreateRequestSchema.safeParse(request).success).toBe(true);
+    for (const change of [{ specPath: "specs/x.md" }, { specComputerId: "build" }, { specPath: "../x", specComputerId: "build" },
+      { computerIds: ["build", "build"] }, { agentMix: [{ harness: "agy", count: 2 }, { harness: "agy", count: 2 }] },
+      { agentMix: ["codex", "pi", "claude"].map(harness => ({ harness, count: 6 })) }]) {
+      expect(BoardGoalCreateRequestSchema.safeParse({ ...request, ...change }).success).toBe(false);
+    }
   });
 
   it("bounds bulk moves to 10 agents and needs an idempotency key", () => {

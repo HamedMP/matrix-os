@@ -1,5 +1,5 @@
 import type { AgentsMissionClient } from "@matrix-os/client";
-import { COMMAND_KIND_LABEL, type GoalSummary, type HeavyQueueItem, type Move, type PermissionRule, type ReclaimProposal } from "@matrix-os/contracts/agents-mission";
+import { BoardGoalCreateRequestSchema, COMMAND_KIND_LABEL, type GoalDetail, type GoalSummary, type HeavyQueueItem, type Move, type PermissionRule, type ReclaimProposal } from "@matrix-os/contracts/agents-mission";
 import { fixtureCall, minutesAgo, type FixtureOptions } from "../studio-section/fixture.js";
 import {
   FIXTURE_HARD_DENY, fixtureActivity, fixtureCapacity, fixtureFleet, fixtureGoalDetail, fixtureGoals, fixtureHeavyQueue, fixtureMoveOptions, fixtureMoves,
@@ -27,6 +27,7 @@ export function createMissionFixtureClient(options: MissionFixtureOptions = {}):
   const empty = options.scenario === "empty";
   const call = <T>(value: () => T, signal?: AbortSignal) => fixtureCall(options, value, signal);
   const goals: GoalSummary[] = empty ? [] : fixtureGoals(now, story);
+  const createdGoals = new Map<string, NonNullable<GoalDetail["plan"]>>();
   let rules: PermissionRule[] = empty ? [] : fixtureRules(now);
   const moves = new Map<string, Move>(empty ? [] : fixtureMoves(now).map((move) => [move.id, move]));
   const queue = new Map<string, HeavyQueueItem>(empty || (story !== "saturated" && story !== "placement") ? [] : fixtureHeavyQueue(now).map((item) => [item.id, item]));
@@ -41,13 +42,38 @@ export function createMissionFixtureClient(options: MissionFixtureOptions = {}):
 
   return {
     goals: {
+      create: (input, c) => call(() => {
+        const plan = BoardGoalCreateRequestSchema.parse(input);
+        const prior = goals.find(goal => goal.id === plan.clientRequestId);
+        if (prior) {
+          if (JSON.stringify(createdGoals.get(prior.id)) !== JSON.stringify(plan)) throw new Error("conflict");
+          return prior;
+        }
+        if (goals.length >= 100) throw new Error("rate_limited");
+        const program = fixtureProgram(goals, story);
+        const computers = fixtureFleet(now, story).computers.map(computer => computer.computerId);
+        if (program.id !== plan.programId || plan.computerIds.some(id => !computers.includes(id))
+          || (plan.specComputerId && !computers.includes(plan.specComputerId))) throw new Error("not_found");
+        const goal: GoalSummary = {
+          id: plan.clientRequestId, title: plan.title, subtitle: "", state: "on_track", specPath: plan.specPath ?? null,
+          specState: "missing", specChangedAt: null, layersDone: 0, layersPlanned: plan.plannedLayers, prLine: null, ci: "unknown",
+          findingsLine: null, qa: "not_reported", lastActivity: "Goal created", needsYouCount: 0, agentCount: 0,
+          stamp: { source: "owner", observedAt: now().toISOString(), stale: false }, revision: 0,
+        };
+        createdGoals.set(goal.id, plan);
+        goals.unshift(goal);
+        return goal;
+      }, c?.signal),
       list: (_input, c) => call(() => {
-        const program = empty ? null : fixtureProgram(goals, story);
+        const program = goals.length ? fixtureProgram(goals, story) : null;
         return { programs: program ? [program] : [], program, goals, nextCursor: null };
       }, c?.signal),
       get: ({ goalId }, c) => call(() => {
         const goal = goals.find((entry) => entry.id === goalId);
         if (!goal) throw new Error("not_found");
+        const plan = createdGoals.get(goal.id);
+        if (plan) return { goal, plan, context: fixtureProgram(goals, story).name, stall: null, layers: [], findings: [], qa: [],
+          children: [], sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: null }, archive: null };
         return fixtureGoalDetail(goal, now, story);
       }, c?.signal),
     },
