@@ -149,6 +149,9 @@ export function createAccountSwitcher(deps: {
       return event;
     },
     async resolveHarnessAccountEnv(harness, memberId) {
+      const pool = await deps.pool();
+      const selected = pool && (await pool.get(harness)).members.find(member => member.id === memberId);
+      if (!selected?.enabled) throw new Error("account unavailable");
       return resolveHarnessAccountEnv(deps.homePath, harness, memberId);
     },
     async choices(harness) {

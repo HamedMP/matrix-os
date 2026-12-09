@@ -1,4 +1,7 @@
 import { Hono } from "hono";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -102,5 +105,28 @@ describe("account switching", () => {
   it("offers enabled members as spawn choices", async () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     expect((await switcher.choices("claude")).map((choice) => choice.label)).toEqual(["Ava Max", "Ava Pro", "Team seat"]);
+  });
+
+  it("resolves only the selected enabled member of the requested harness before spawning a replacement", async () => {
+    const homePath = await mkdtemp(join(tmpdir(), "move-account-"));
+    try {
+      const switcher = createAccountSwitcher({ homePath, pool: async () => pool, events: async () => events, env: {} });
+      const initial = await pool.get("claude");
+      const target = initial.members[2]!;
+      const unknown = "11111111-2222-4333-8444-555555555555";
+      await expect(switcher.resolveHarnessAccountEnv("claude", unknown)).rejects.toThrow();
+      await expect(switcher.resolveHarnessAccountEnv("codex", target.id)).rejects.toThrow();
+      expect(await readdir(homePath)).toEqual([]);
+      expect(await switcher.resolveHarnessAccountEnv("claude", target.id)).toEqual({
+        CLAUDE_CONFIG_DIR: join(homePath, ".matrix", "ai-accounts", target.id),
+      });
+      await pool.update({ ...initial, baseRevision: initial.revision,
+        members: initial.members.map(member => ({ ...member, enabled: member.id !== target.id })) });
+      await expect(switcher.resolveHarnessAccountEnv("claude", target.id)).rejects.toThrow();
+      await pool.remove(target.id);
+      await expect(switcher.resolveHarnessAccountEnv("claude", target.id)).rejects.toThrow();
+    } finally {
+      await rm(homePath, { recursive: true, force: true });
+    }
   });
 });
