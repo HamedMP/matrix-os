@@ -89,7 +89,6 @@ export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, conn
     { onEvent, resync, onError, onLive, ...input }: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
   ) => {
     const { after, ...filters } = parseSubscribeInput(operation, input);
-    let connector: ReturnType<typeof sseConnector<PublicSseEvent<N>>> | null = null;
     return subscribeWithResume({
       ...(after !== undefined ? { after } : {}),
       // Filters use the same per-owner cursor as the whole stream and can skip sequences.
@@ -102,7 +101,9 @@ export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, conn
         let closed = false;
         void base().then((baseUrl) => {
           if (closed) return;
-          connector ??= sseConnector({ baseUrl, operation, input: filters, auth, connection, ...(fetcher ? { fetch: fetcher } : {}) });
+          const connector = sseConnector<PublicSseEvent<N>>({
+            baseUrl, operation, input: filters, auth, connection, ...(fetcher ? { fetch: fetcher } : {}),
+          });
           inner = connector(cursor, streamHandlers);
         }, () => streamHandlers.onClose());
         return { close: () => { closed = true; inner?.close(); } };

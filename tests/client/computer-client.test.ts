@@ -52,6 +52,38 @@ describe("client.computer(slot)", () => {
     expect(platform.call).not.toHaveBeenCalled();
   });
 
+  it("resumes a computer stream at the gateway path returned by the new inventory lookup", async () => {
+    const calls: string[] = [];
+    const platform: ClientTransport = { call: vi.fn()
+      .mockResolvedValueOnce(computer("first", "build"))
+      .mockResolvedValue(computer("replacement", "build")) };
+    const client = createMatrixClient({
+      platformUrl: "https://app.example", auth: { kind: "session" }, platformTransport: platform,
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        calls.push(url.pathname + url.search);
+        if (calls.length > 1) return new Response(null, { status: 404 });
+        return new Response('data: {"type":"cursor","cursor":"e1.7"}\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    });
+    const refused = vi.fn();
+    const sub = client.computer("build").subscribe("terminal.events", {
+      onEvent: vi.fn(), onError: refused, resync: async () => undefined,
+    });
+    try {
+      await vi.waitFor(() => expect(refused).toHaveBeenCalledWith("not_found"));
+      expect(calls).toEqual([
+        "/vm/first/api/v1/stream/terminal.events?runtime=build",
+        "/vm/replacement/api/v1/stream/terminal.events?runtime=build&after=e1.7",
+      ]);
+    } finally {
+      sub.close();
+      client.dispose();
+    }
+  });
+
   it("retries a failed lookup on the next call and bounds the client cache", async () => {
     let fail = true;
     const platform: ClientTransport = { call: vi.fn(async () => { if (fail) throw new Error("down"); return computer("alice", "x"); }) };
