@@ -340,7 +340,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   };
   try {
     registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
-    const missionServices = missionServicesFactory({ db: ctx.kysely, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() });
+    const missionServices = missionServicesFactory({ db: ctx.kysely, homePath: ctx.homePath, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() });
     registerMissionOperations({ services: missionServices, ownerIds: ctx.ownerIds, env: ctx.env });
     // Human-only mission acts (browser proof via isHumanCaller), behind agents_mission_control too.
     const missionGate = async (): Promise<boolean> => {

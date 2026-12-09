@@ -1,4 +1,6 @@
 import { AGENTS_MANUAL } from "../agents-manual.js";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { defineCommand, type ArgsDef, type CommandDef } from "citty";
@@ -26,6 +28,24 @@ function convert(value: unknown, field: Field) {
   if (field.type === "number" || field.type === "integer") return Number(value);
   if (field.type === "object" || field.type === "array") return JSON.parse(value);
   return value;
+}
+
+async function readReport(path: string) {
+  const maxBytes = 16_384;
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > maxBytes) throw invalid();
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset > maxBytes) throw invalid();
+    return new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, offset));
+  } finally { await file.close(); }
 }
 
 function commandFor(name: GatewayCallName, binding: PublicApiBinding): CommandDef {
@@ -57,6 +77,7 @@ function commandFor(name: GatewayCallName, binding: PublicApiBinding): CommandDe
           const value = values[dash(key)];
           if (value !== undefined) payload[key] = convert(value, field);
         }
+        if (name === "agents.report" && typeof values.result === "string") payload.result = await readReport(values.result);
         if (Array.isArray(values.option)) payload.options = values.option;
         if (Array.isArray(values.label)) payload.labels = Object.fromEntries(values.label.map((label) => {
           const split = String(label).indexOf("=");

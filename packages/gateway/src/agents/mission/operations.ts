@@ -1,3 +1,4 @@
+import { createReports } from "./reports.js";
 import { createConductor } from "./conductor.js";
 import os from "node:os";
 import type { Kysely } from "kysely";
@@ -21,6 +22,7 @@ const APP_OS_CODE: Record<AgentsErrorCode, "not_found" | "conflict" | "busy" | "
 export interface MissionServices {
   ownerId: string;
   computerId?: string;
+  reports?: ReturnType<typeof createReports>;
   conductor?: ReturnType<typeof createConductor>;
   board: BoardService;
   rules: RulesService;
@@ -49,6 +51,7 @@ export function localFleetSource(computerId: string | null, sample: () => { load
 /** Builds the mission services over the owner database once WS-4 has started; the schema bootstraps on first use. */
 export function missionServicesFactory(deps: {
   db: Kysely<unknown> | null;
+  homePath?: string;
   agents: () => Promise<AgentOrchestrationServices | null>;
   fleet?: FleetSource;
   moveRunner?: MoveRunner | null;
@@ -64,7 +67,7 @@ export function missionServicesFactory(deps: {
       await bootstrapMissionDatabase(db);
       return {
         ownerId: agents.ownerId, computerId: agents.computerId ?? "local",
-        conductor: createConductor(db),
+        conductor: createConductor(db), reports: createReports(db, agents, deps.homePath),
         board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
         pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
@@ -120,6 +123,10 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
     return s.pages.activity(s.ownerId, { count: rules.length, uses: rules.reduce((sum, rule) => sum + rule.useCount, 0) });
   }));
   registerOperationHandler("agents.activity.decide", (p, input, ctx) => run(p, ctx, true, (s) => s.pages.decide(s.ownerId, input.approvalId, input.decision)));
+  registerOperationHandler("agents.report", (p, input, ctx) => run(p, ctx, false, (s) => {
+    if (!s.reports) throw new AgentsError("unavailable");
+    return s.reports.record(s.ownerId, input);
+  }));
   registerOperationHandler("agents.heavy", (p, input, ctx) => run(p, ctx, false, (s) => s.board.heavy(s.ownerId, s.computerId ?? "local", input)));
   registerOperationHandler("agents.heavyQueue.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ items: await s.board.queued(s.ownerId, input.computerId) })));
   registerOperationHandler("agents.heavyQueue.startAnyway", (p, input, ctx) => run(p, ctx, true, (s) => s.board.startAnyway(s.ownerId, input.id)));

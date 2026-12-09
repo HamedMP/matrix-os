@@ -8,6 +8,7 @@ Read the node ID from the spawn receipt or matrix agents ls.
   matrix agents send <nodeId> "Run the focused regression"
   matrix agents wait <nodeId> --until blocked --timeout-ms 8000
   matrix agents wait --goal checkout --until done
+  matrix agents report <nodeId> --goal checkout --state done --result ./result.md --request-id <UUID>
   matrix agents events --follow
   matrix agents ask "Which compatibility target?" --option "Current" --option "Legacy"
 

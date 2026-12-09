@@ -1,3 +1,4 @@
+import { migrateReports } from "./reports.js";
 /**
  * Owner Postgres schema for swarm mission control (spec 2782 mission-control.md, block-model.md,
  * capacity-and-job-computers.md). Its own migration ledger (`mission_schema_migrations`) so it lands
@@ -178,6 +179,7 @@ export interface MissionJobComputersTable {
 export interface MissionDatabase extends AgentsDatabase {
   mission_schema_migrations: { version: number; name: string; applied_at: ColumnType<Date, never, never> };
   mission_goals: MissionGoalsTable;
+  mission_agent_reports: { owner_id: string; request_id: string; seq: ColumnType<string, never, never>; agent_slug: string; report: Json; published: ColumnType<boolean, boolean | undefined, boolean> };
   mission_conductor: {
     owner_id: string; goal_id: string; plan_revision: number; epoch: number; paused: boolean;
     driver: ColumnType<unknown, string | null, string | null>; lease_until: Timestamp | null;
@@ -289,7 +291,7 @@ export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, na
   async up(trx) {
     await sql`ALTER TABLE mission_goals ADD COLUMN create_plan JSONB`.execute(trx);
   },
-}, { version: 4, name: "goal_conductor", up: migrateConductor }];
+}, { version: 4, name: "goal_conductor", up: migrateConductor }, { version: 5, name: "agent_reports", up: migrateReports }];
 
 /** Applies every missing version in ascending order inside one transaction, under an advisory lock. */
 export async function bootstrapMissionDatabase(db: Kysely<MissionDatabase>, migrations: readonly MissionMigration[] = MISSION_MIGRATIONS): Promise<number[]> {

@@ -54,3 +54,23 @@ it("prints the harness manual without authenticating or starting a session", asy
   expect(log).toHaveBeenCalledWith(expect.stringContaining("matrix agents wait"));
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("uploads the local result body to the report operation", async () => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const folder = await mkdtemp(join(tmpdir(), "agents-report-"));
+  const file = join(folder, "receipt.md");
+  try {
+    await writeFile(file, "Local test evidence.");
+    vi.stubEnv("MATRIX_TOKEN", undefined);
+    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body)).result).toBe("Local test evidence.");
+      return Response.json({ ok: true, result: { seq: 1, path: "agents/results/g1/worker-1.md", state: "done" } });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await runCommand(subCommands.agents as CommandDef, { rawArgs: ["report", "worker", "--goal", "g1", "--state", "done", "--result", file] });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBeUndefined();
+  } finally { await rm(folder, { force: true, recursive: true }); }
+});

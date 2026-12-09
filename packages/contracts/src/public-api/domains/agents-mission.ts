@@ -4,7 +4,7 @@ import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
   AgentPageSchema, BacklinkSchema, BoardGoalCreateRequestSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalDetailSchema, GoalSummarySchema, GoalsListRequestSchema, GoalsListResponseSchema,
-  HeavySlotInputSchema, HeavySlotResultSchema, HeavyQueueItemSchema, JobComputerCreateRequestSchema, JobComputerQuoteSchema, JobComputerSchema, MentionTargetSchema, MissionActivitySchema, MissionId,
+  MissionReportSchema, MissionReportReceiptSchema, HeavySlotInputSchema, HeavySlotResultSchema, HeavyQueueItemSchema, JobComputerCreateRequestSchema, JobComputerQuoteSchema, JobComputerSchema, MentionTargetSchema, MissionActivitySchema, MissionId,
   MoveOptionsResponseSchema, MoveRequestSchema, MoveSchema, PageSendRequestSchema, PermissionRuleCreateRequestSchema, PermissionRuleRevokeRequestSchema,
   PermissionRuleSchema, PermissionRulesResponseSchema, ReclaimProposalSchema, ReclaimRequestSchema,
 } from "../../agents-orchestration/mission/index.js";
@@ -22,6 +22,7 @@ const call = { since: 1, kind: "call", target: "gateway", surfaces: "all" } as c
 const Rev = z.number().int().nonnegative();
 
 export const OPERATIONS = {
+  "agents.report": { ...call, scope: "agents.write", input: MissionReportSchema, output: MissionReportReceiptSchema },
   "agents.heavy": { ...call, scope: "agents.write", input: HeavySlotInputSchema, output: HeavySlotResultSchema },
   "agents.goals.list": { ...call, scope: "agents.read", input: GoalsListRequestSchema, output: GoalsListResponseSchema },
   "agents.goals.get": { ...call, scope: "agents.read", input: z.strictObject({ goalId: MissionId }), output: GoalDetailSchema },
@@ -64,6 +65,7 @@ export const OPERATIONS = {
 const read = ["app", "view", "token"] as const;
 const b = (title: string, grantableTo: readonly ("app" | "view" | "token")[]) => ({ title, stability: "beta", grantableTo, http: true }) as const;
 export const BINDINGS = {
+  "agents.report": { ...b("Publish a worker result to its goal", ["token"]), cli: { group: "agents", verb: "report", positional: ["nodeId"] }, mcp: { server: "agents", name: "agents_report" } },
   "agents.heavy": { ...b("Acquire, renew or release a heavy capacity slot", ["token"]), cli: { group: "agents", verb: "heavy" }, mcp: { server: "agents", name: "heavy" } },
   "agents.goals.list": { ...b("List the Board's goals", read), cli: { group: "agents", verb: "goals" }, mcp: { server: "agents", name: "agents_goals" } },
   "agents.goals.get": { ...b("Show a goal", read), cli: { group: "agents", verb: "goal", positional: ["goalId"] }, mcp: { server: "agents", name: "agents_goal" } },
