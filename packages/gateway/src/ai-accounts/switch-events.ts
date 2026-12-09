@@ -269,7 +269,11 @@ export function createSwitchRoutes(options: {
     const execute = options.resumeExecutor?.();
     if (!execute || !options.getResumeOffer) return c.json({ error: "unavailable" }, 503);
     const offer = await options.getResumeOffer(eventId);
-    if (!offer || !await execute(offer)) return c.json({ error: "offer_unavailable" }, 409);
+    if (!offer || !await execute(offer)) {
+      // Another caller may have committed the same resume since our initial read.
+      if ((await events.currentOffer(eventId))?.resumedAt) return c.json({ resumed: true });
+      return c.json({ error: "offer_unavailable" }, 409);
+    }
     await events.recordResume(eventId, now());
     return c.json({ resumed: true });
   });
