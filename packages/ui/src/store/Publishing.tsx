@@ -150,7 +150,7 @@ export function Publishing({ client }: { client: StoreClient }) {
   if (!draft && analyticsFor) {
     return (
       <ListingAnalyticsRoute client={client} listing={analyticsFor} onBack={() => setAnalyticsFor(null)}
-        onNewVersion={() => { const slug = analyticsFor.slug; setAnalyticsFor(null); void run(() => client.draftCreate(slug)).then(() => setStep(null)); }} />
+        onNewVersion={() => { const slug = analyticsFor.slug; setAnalyticsFor(null); void run(() => client.draftCreate(slug, { newVersion: true })).then(() => setStep(null)); }} />
     );
   }
   if (!draft) {

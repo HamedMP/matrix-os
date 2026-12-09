@@ -51,6 +51,13 @@ import {
  * each host supplies this transport port (Web: gateway fetch; Electron: the runtime ApiClient), the
  * same way Get Started does. Every response is parsed here; nothing unvalidated reaches UI state.
  */
+export interface StoreDraftCreateOptions { newVersion?: boolean }
+
+/** The draft-create request a host sends: `newVersion` only when asked for. */
+export function storeDraftCreateBody(appSlug: string, options?: StoreDraftCreateOptions): { type: "create"; appSlug: string; newVersion?: true } {
+  return { type: "create", appSlug, ...(options?.newVersion ? { newVersion: true as const } : {}) };
+}
+
 /** Where a host put a newly installed app's icon. */
 export type StoreAppPlacement = "desktop" | "canvas";
 
@@ -62,7 +69,8 @@ export interface StorePort {
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<unknown>;
   installed(signal: AbortSignal): Promise<unknown>;
   publishApps(signal: AbortSignal): Promise<unknown>;
-  draftCreate(appSlug: string): Promise<unknown>;
+  /** `newVersion`: start the next version of a listing whose last draft was submitted (79.22). */
+  draftCreate(appSlug: string, options?: StoreDraftCreateOptions): Promise<unknown>;
   draftGet(id: string, signal: AbortSignal): Promise<unknown>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<unknown>;
   draftAction(id: string, action: "scrub" | "refresh" | "discard" | "submit" | "new-version"): Promise<unknown>;
@@ -146,7 +154,7 @@ export interface StoreClient {
   reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<StoreReviewPage>;
   installed(signal: AbortSignal): Promise<StoreInstalledPage>;
   publishApps(signal: AbortSignal): Promise<StorePublishableApp[]>;
-  draftCreate(appSlug: string): Promise<StorePublishDraft>;
+  draftCreate(appSlug: string, options?: StoreDraftCreateOptions): Promise<StorePublishDraft>;
   draftGet(id: string, signal: AbortSignal): Promise<StorePublishDraft>;
   draftPatch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft>;
   draftAction(id: string, action: "scrub" | "refresh" | "submit" | "new-version"): Promise<StorePublishDraft>;
@@ -202,7 +210,7 @@ export function createStoreClient(port: StorePort): StoreClient {
     },
     catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
     publishApps: async signal => parse(z.object({ items: z.array(StorePublishableAppSchema).max(200) }), await port.publishApps(signal)).items,
-    draftCreate: async slug => parse(StorePublishDraftSchema, await port.draftCreate(slug)),
+    draftCreate: async (slug, options) => parse(StorePublishDraftSchema, await port.draftCreate(slug, options)),
     draftGet: async (id, signal) => parse(StorePublishDraftSchema, await port.draftGet(id, signal)),
     draftPatch: async (id, patch) => parse(StorePublishDraftSchema, await port.draftPatch(id, patch)),
     draftAction: async (id, action) => parse(StorePublishDraftSchema, await port.draftAction(id, action)),

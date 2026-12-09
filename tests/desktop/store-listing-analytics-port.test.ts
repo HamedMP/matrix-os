@@ -16,3 +16,17 @@ describe("Electron Store transport: listing analytics", () => {
     expect(get).toHaveBeenCalledWith("/api/store/publisher/listings/aaaaaaaaaaaa%3Agarden-planner/analytics", expect.objectContaining({ signal }));
   });
 });
+
+// Codex r7 P2-3. Fault: New version reopened the submitted draft instead of starting the next one.
+describe("Electron Store transport: new version draft", () => {
+  it("asks for a new-version draft only when told to", async () => {
+    const post = vi.fn(async () => ({}));
+    const port = createElectronStorePort({ forRuntime: () => ({ post }) } as unknown as ApiClient, "primary", "app.matrix-os.com", () => undefined);
+    await port.draftCreate("garden-planner", { newVersion: true });
+    await port.draftCreate("garden-planner");
+    expect(post.mock.calls.map(call => (call as unknown[])[1])).toEqual([
+      { type: "create", appSlug: "garden-planner", newVersion: true },
+      { type: "create", appSlug: "garden-planner" },
+    ]);
+  });
+});

@@ -1,6 +1,6 @@
 import type { StoreCatalogQuery, StoreConnectFailure, StoreDraftPatch, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type ConnectPollConnection } from "@matrix-os/ui";
-import { storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
+import { storeDraftCreateBody, storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
 import { requestSettings } from "@/lib/settings-requests";
 
@@ -62,7 +62,7 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
     buildWithMatrix,
     installed: signal => getJson("/api/store/installed", signal),
     publishApps: signal => getJson("/api/store/publish/apps", signal),
-    draftCreate: appSlug => getJson("/api/store/drafts", new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "create", appSlug }) }),
+    draftCreate: (appSlug, options) => getJson("/api/store/drafts", new AbortController().signal, { method: "POST", body: JSON.stringify(storeDraftCreateBody(appSlug, options)) }),
     draftGet: (id, signal) => getJson(`/api/store/drafts/${encodeURIComponent(id)}`, signal),
     draftPatch: (id, patch: StoreDraftPatch) => getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "PATCH", body: JSON.stringify(patch) }),
     draftAction: (id, action) => action === "discard"

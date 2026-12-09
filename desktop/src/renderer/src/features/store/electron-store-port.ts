@@ -7,7 +7,7 @@ import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@
 import { invoke } from "../../lib/operator";
 import { useIntegrations } from "../integrations/integrations-store";
 import { isStoreErrorCode } from "@matrix-os/contracts/store";
-import { StoreRequestError, type StorePort } from "@matrix-os/ui/store";
+import { StoreRequestError, storeDraftCreateBody, type StorePort } from "@matrix-os/ui/store";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { appIconUrl } from "../apps/app-icons";
@@ -51,7 +51,7 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     installStart: (body: StoreInstallStart) => post("/api/store/installs", body),
     installed: signal => get("/api/store/installed", signal),
     publishApps: signal => get("/api/store/publish/apps", signal),
-    draftCreate: appSlug => post("/api/store/drafts", { type: "create", appSlug }),
+    draftCreate: (appSlug, options) => post("/api/store/drafts", storeDraftCreateBody(appSlug, options)),
     draftGet: (id, signal) => get(`/api/store/drafts/${encodeURIComponent(id)}`, signal),
     draftPatch: async (id, patch: StoreDraftPatch) => {
       runtime ??= api.forRuntime(runtimeSlot);

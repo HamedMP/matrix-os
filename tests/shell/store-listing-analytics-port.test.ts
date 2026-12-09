@@ -17,3 +17,18 @@ describe("Web Store transport: listing analytics", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe("https://computer.example/api/store/publisher/listings/aaaaaaaaaaaa%3Agarden-planner/analytics");
   });
 });
+
+// Codex r7 P2-3. Fault: New version reopened the submitted draft instead of starting the next one.
+describe("Web Store transport: new version draft", () => {
+  it("asks for a new-version draft only when told to", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const port = createWebStorePort(() => undefined, () => undefined, { baseUrl: "https://computer.example/" });
+    await port.draftCreate("garden-planner", { newVersion: true });
+    await port.draftCreate("garden-planner");
+    expect(fetchMock.mock.calls.map(call => JSON.parse(String(call[1]?.body)))).toEqual([
+      { type: "create", appSlug: "garden-planner", newVersion: true },
+      { type: "create", appSlug: "garden-planner" },
+    ]);
+  });
+});
