@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { StudioChatDefaults, type Ws5ChatRequest } from "@matrix-os/ui";
+import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { useChatContext } from "@/stores/chat-context";
 import { useChatDefaultsIdentity, useHostedSettingsSession, type SettingsSession } from "./chat-defaults-session";
 import { useWebStudioV2Chat } from "../../chat/use-web-studio-v2-chat";
@@ -22,11 +23,12 @@ function HostedDefaults(identity: Parameters<typeof useHostedSettingsSession>[0]
 
 function Defaults({ session }: { session: SettingsSession | null }) {
   const { gatewayUrl: chatGateway, authorityKey, isCurrentAuthority } = useChatContext() ?? {};
+  const origin = useBrowserOrigin();
   const computer = useSettingsComputer();
   const gatewayUrl = computer?.gatewayUrl ?? chatGateway;
   const request = useMemo<Ws5ChatRequest | null>(() => {
-    if (!gatewayUrl || !chatGateway || !isCurrentAuthority || typeof window === "undefined"
-      || new URL(chatGateway).origin !== window.location.origin || new URL(gatewayUrl).origin !== window.location.origin) return null;
+    if (!gatewayUrl || !chatGateway || !isCurrentAuthority || !origin
+      || new URL(chatGateway).origin !== origin || new URL(gatewayUrl).origin !== origin) return null;
     const current = () => isCurrentAuthority() && (!session || session.isCurrent());
     const fetchForSession: typeof fetch = async (input, init) => {
       const headers = new Headers(init?.headers);
@@ -48,17 +50,18 @@ function Defaults({ session }: { session: SettingsSession | null }) {
         await computer.verify();
       }
       if (!current()) throw new Error("Chat settings authority changed");
-      try {
-        // A guarded write must follow Chat's app-session cookie. The receiving gateway checks the displayed target in the body.
-        const result = await webWs5Request(fetchForSession, guardedWrite ? chatGateway : gatewayUrl)(path, method, body);
-        if (!current()) throw new Error("Chat settings authority changed");
-        return result;
-      } catch (error) {
-        if (guardedWrite && error instanceof Ws5WebRequestError && error.status === 409 && error.code === "chat_unavailable") computer.invalidate();
+      // A guarded write follows Chat's app-session cookie. The receiving gateway checks the displayed target.
+      const request = webWs5Request(fetchForSession, guardedWrite ? chatGateway : gatewayUrl);
+      const result = await request(path, method, body).catch((error: unknown) => {
+        if (guardedWrite && error instanceof Ws5WebRequestError && error.status === 409 && error.code === "chat_unavailable") {
+          computer.invalidate();
+        }
         throw error;
-      }
+      });
+      if (!current()) throw new Error("Chat settings authority changed");
+      return result;
     };
-  }, [gatewayUrl, chatGateway, isCurrentAuthority, session, computer]);
+  }, [gatewayUrl, chatGateway, isCurrentAuthority, session, computer, origin]);
   return request && (!session || session.isCurrent())
     ? <StudioChatDefaults key={JSON.stringify([gatewayUrl, authorityKey, session?.key])} request={request}
         expectedTarget={computer?.machineId ? { ownerId: computer.ownerId, machineId: computer.machineId, runtimeSlot: computer.runtimeSlot } : undefined} /> : null;

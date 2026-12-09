@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { renderToString } from "react-dom/server";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import WebChatDefaults from "../../shell/src/components/settings/sections/WebChatDefaults";
@@ -23,6 +24,24 @@ vi.mock("../../shell/src/components/chat/use-web-studio-v2-chat", () => ({ useWe
 vi.mock("../../desktop/src/renderer/src/features/chat/use-desktop-studio-v2-chat", () => ({ useDesktopStudioV2Chat: () => flags.chat }));
 afterEach(() => { cleanup(); flags.chat = true; authority.gatewayUrl = ""; clerk.user.id = "owner_a"; clerk.session.id = "session_a";
   window.history.replaceState({}, "", "/"); vi.unstubAllGlobals(); });
+
+it("waits for the browser origin before rendering Web Defaults on hydration", async () => {
+  authority.gatewayUrl = getGatewayUrl();
+  const request = vi.fn(async (input: string) => Response.json(
+    input.includes("chat-providers") ? chatDefaultsCatalog() : { revision: 0, newChat: null, projects: {} },
+  ));
+  vi.stubGlobal("fetch", request);
+  const component = <WebChatDefaults />;
+  const container = document.createElement("div");
+  container.innerHTML = renderToString(component);
+  expect(container.textContent).toBe("");
+  expect(request).not.toHaveBeenCalled();
+
+  const onRecoverableError = vi.fn();
+  const view = render(component, { container, hydrate: true, onRecoverableError });
+  expect(await view.findByRole("combobox")).toBeTruthy();
+  expect(onRecoverableError).not.toHaveBeenCalled();
+});
 
 it("shares the owner's new-chat default between Web and session-bound Electron on the mounted gateway", async () => {
   stubPointerCapture();
