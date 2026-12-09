@@ -80,6 +80,7 @@ import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-conf
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
 import { registerGrowthRoutes } from './growth/register.js';
+import { createAcademyCertificateRoutes } from './academy/certificate-routes.js';
 import { createInternalGrowthClassifier } from './growth/internal-analytics.js';
 import { CLAIM_PATH, captureClaimArrival } from './growth/claim-routes.js';
 import { createJourneyLoader } from './journey-loader.js';
@@ -801,6 +802,8 @@ export function createApp(deps: {
   registerFreeTierOperatorRoutes(app, { db, platformSecret, env: appEnv, config: deps.freeTier?.config, releaseHolds: deps.freeTier?.capacity?.releaseInviteHolds });
   registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
     flags: deps.growthFlags, legacyPromotion: deps.growthLegacyPromotion, fundedRepository: deps.fundedAiRepository });
+  // WS-18 Academy verify pages; MATRIX_ACADEMY_CERTIFICATES=off is the kill switch.
+  app.route('/', createAcademyCertificateRoutes({ db, platformSecret, enabled: () => appEnv.MATRIX_ACADEMY_CERTIFICATES?.trim().toLowerCase() !== 'off' }));
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,
