@@ -163,7 +163,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   const showStrip = tab !== "activity" && fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0);
   const strip = showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null;
   const boardTab = <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest}
-    onNewGoal={createGoal && board.data?.program ? () => setNewGoal(true) : undefined} />;
+    onNewGoal={createGoal && board.data ? () => setNewGoal(true) : undefined} />;
   return (
     <div className="mc-root" data-chrome={chrome}>
       {boardOnly ? <div className="mc-board-panel" data-testid="mission-board">{strip}{boardTab}</div> : (
@@ -185,8 +185,9 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
         <MissionSheet key="fleet" label="Fleet" onClose={closeDrawer}><FleetDrawer client={client} now={clock} onClose={closeDrawer} onMove={setMoving} /></MissionSheet>
       ) : null}
       {moveDialog}
-      {createGoal && board.data?.program ? (
-        <NewGoalDialog open={newGoal} programId={board.data.program.id} computers={fleet.data?.computers ?? []} onClose={() => setNewGoal(false)}
+      {/* No program yet (a fresh owner): the gateway files the first goal under "My goals". */}
+      {createGoal && board.data ? (
+        <NewGoalDialog open={newGoal} programId={board.data.program?.id} computers={fleet.data?.computers ?? []} onClose={() => setNewGoal(false)}
           onCreate={createGoal} onCreated={board.reload} />
       ) : null}
       <JobComputerDialog client={client} request={jobRequest} onClose={() => setJobRequest(null)} onCreated={() => { setJobRequest(null); capacity.reload(); }} />

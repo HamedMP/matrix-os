@@ -92,7 +92,9 @@ describe("85.13 Board · stale GitHub data, an unreachable computer and an empty
 
   it("explains an empty program and keeps cached rows out of an error", async () => {
     render(<MissionControlApp client={client({ scenario: "empty" })} now={NOW} />);
-    expect(await screen.findByText("Group agents into a program to track goals")).toBeTruthy();
+    // With goals.create available, an empty Board starts the first goal instead of pointing at the CLI (93.8).
+    expect(await screen.findByText("No goals yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New goal" })).toBeTruthy();
     expect(screen.queryByTestId("fleet-strip")).toBeNull();
     cleanup();
     render(<MissionControlApp client={client({ scenario: "error" })} now={NOW} />);

@@ -93,8 +93,11 @@ export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, now = new
       <>
         {/* The program picker stays, so an empty program never strands the owner (85.13). */}
         {data.program ? <ProgramHeader program={data.program} programs={data.programs} onProgram={onProgram} onNewGoal={onNewGoal} /> : null}
-        <EmptyState icon={LayoutList} title={data.program ? "No goals in this program" : "No goals yet"} description="Group agents into a program to track goals"
-          actions={<span className="sx-meta sx-mono">matrix agents goal add &lt;title&gt; --space &lt;s&gt;</span>} />
+        <EmptyState icon={LayoutList} title={data.program ? "No goals in this program" : "No goals yet"}
+          description={onNewGoal ? "Agents plan, split and report back here." : "Group agents into a program to track goals"}
+          actions={onNewGoal
+            ? <Button tone="studio" size="md" onClick={onNewGoal}><Plus aria-hidden />New goal</Button>
+            : <span className="sx-meta sx-mono">matrix agents goal add &lt;title&gt; --space &lt;s&gt;</span>} />
       </>
     );
   }

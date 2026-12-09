@@ -51,7 +51,8 @@ function byHeadroom(computers: readonly FleetComputer[]): FleetComputer[] {
 
 export interface NewGoalDialogProps {
   open: boolean;
-  programId: string;
+  /** The selected program; omitted for a fresh owner, whose first goal the gateway files under "My goals". */
+  programId?: string;
   computers: readonly FleetComputer[];
   onClose: () => void;
   onCreate: (input: NewGoalInput) => Promise<unknown>;
@@ -88,7 +89,7 @@ function NewGoalForm({ programId, computers, onClose, onCreate, onCreated }: New
     if (!valid || state === "saving") return;
     const stop = STOP_AT.find((entry) => entry.id === stopId)!;
     const plan = {
-      programId, title: title.trim().slice(0, 80), computerIds, agentMix: mix, needsYouRouting: routing,
+      ...(programId ? { programId } : {}), title: title.trim().slice(0, 80), computerIds, agentMix: mix, needsYouRouting: routing,
       stopAt: { budgetMinor: stop.budgetMinor, maxHours: stop.maxHours }, ...(spec ? { specPath: spec.slice(0, 512), specComputerId } : {}),
     };
     const key = JSON.stringify(plan);
