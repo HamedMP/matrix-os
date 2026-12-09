@@ -8,10 +8,10 @@ import {
   createComputerDefaultsClient,
   defaultComputerChoices,
   ownedComputersAvailability,
-  useHostedRegion,
+  usePrimaryComputer,
+  type HostedRegion,
 } from "@matrix-os/ui/owned-computers";
 import { getShellMatrixClient } from "@/lib/matrix-client";
-import { getGatewayUrl } from "@/lib/gateway";
 import { openComputer, studioHost } from "@matrix-os/ui/studio";
 import { useConnectionHealth } from "@/hooks/useConnectionHealth";
 import { WEB_COMPUTER_ID } from "@/components/studio/WebComputersPage";
@@ -102,31 +102,38 @@ function ManagedComputers() {
   );
   const [owned, setOwned] = useState<readonly OwnedComputerSummary[]>([]);
   const choices = useMemo(() => defaultComputerChoices(owned, nodes.nodes), [owned, nodes.nodes]);
+  // The owner's Main computer from the authorized inventory: its region for the row, its gateway for Defaults.
+  const primary = usePrimaryComputer(listComputersWithRegion);
+  const mainGateway = primary.status === "ready" ? primary.gatewayPath : null;
+  const defaults = useMemo(() => mainGateway === null ? null
+    : createComputerDefaultsClient((path, init) => fetch(`${window.location.origin}${mainGateway}${path}`, {
+      ...init, credentials: "same-origin", redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000),
+    })), [mainGateway]);
   if (nodes.selected) return <NodeDetail nodes={nodes} />;
   return (
     <SectionFrame>
       <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged}
-        leadingRow={<MainComputerRow />} trailingRows={nodes.rows} onPairNode={onPairNode} onLoaded={setOwned} />
-      {/* Figma 3g.8 Defaults, saved on the owner's Main gateway (WS-15 616f386946). */}
-      <ComputerDefaultsCard computers={choices} load={mainComputerDefaults.load} save={mainComputerDefaults.save} />
+        leadingRow={<MainComputerRow region={primary.status === "ready" ? primary.region : null} />} trailingRows={nodes.rows}
+        onPairNode={onPairNode} onLoaded={setOwned} />
+      {/* Figma 3g.8 Defaults on the owner's Main gateway (WS-15 616f386946), never the shell's current /vm path, which
+          can be a preview or a second computer: unavailable when Main can't be resolved. */}
+      {primary.status === "loading" ? null : defaults
+        ? <ComputerDefaultsCard key={mainGateway} computers={choices} load={defaults.load} save={defaults.save} />
+        : <ComputerDefaultsCard computers={choices} load={rejectDefaults} save={rejectDefaults} unavailable />}
     </SectionFrame>
   );
 }
 
-// This shell's own gateway is the owner's Main computer on a hosted runtime.
-const mainComputerDefaults = createComputerDefaultsClient((path, init) => fetch(`${getGatewayUrl()}${path}`, {
-  ...init, credentials: "same-origin", redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000),
-}));
+const rejectDefaults = async (): Promise<never> => { throw new Error("Main computer unavailable"); };
 
-// Stable for useHostedRegion's effect: one inventory read per mount.
+// Stable for usePrimaryComputer's effect: one inventory read per mount.
 const listComputersWithRegion = (input: { includeHostedRegion: true }, options: { signal: AbortSignal }) =>
   getShellMatrixClient().computers.list(input, options);
 
 /** The hosted computer this shell runs on, from its live connection (WS-15: runtime inventory, not the owned list). */
-function MainComputerRow() {
+function MainComputerRow({ region }: { region: HostedRegion | null }) {
   const studio = useContext(StudioFrame);
   const state = useConnectionHealth((s) => s.state);
-  const region = useHostedRegion(listComputersWithRegion);
   const connection = state === "connected" ? "connected" : state === "disconnected" ? "offline" : "reconnecting";
   // Figma 3g.8 "Matrix computer · eu-central": the verified zone only, never inferred.
   return <HostedComputerRow name="Main computer" detail={region ? `Matrix computer · ${region}` : "Matrix computer"} connection={connection}

@@ -53,6 +53,15 @@ describe("ComputerDefaultsCard", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "Keep agents running when Matrix closes" }).getAttribute("aria-checked")).toBe("false"));
   });
 
+  // WS-15: when the owner's Main computer can't be resolved, the card says so instead of reading another runtime.
+  it("shows an unavailable state without reading when Main can't be resolved", () => {
+    const load = vi.fn();
+    render(<ComputerDefaultsCard computers={computers} load={load} save={vi.fn()} unavailable />);
+    expect(screen.getByText("Defaults are unavailable")).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("says the defaults didn't load and retries", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const load = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValue(saved());

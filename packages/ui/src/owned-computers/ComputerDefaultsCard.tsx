@@ -22,7 +22,24 @@ function isConflict(error: unknown): boolean {
  * preference only (the host resolves it against its authorized inventory at launch); one that is not in this list
  * shows as unavailable and stays selected until the owner picks another. Saving never launches anything.
  */
-export function ComputerDefaultsCard({ computers, load, save }: {
+export function ComputerDefaultsCard(props: {
+  computers: readonly DefaultComputerChoice[];
+  load(signal?: AbortSignal): Promise<ComputerDefaults>;
+  save(body: ComputerDefaultsWrite): Promise<ComputerDefaults>;
+  /** The owner's Main computer couldn't be resolved: say so, never read another runtime. */
+  unavailable?: boolean;
+}) {
+  if (props.unavailable) {
+    return (
+      <SettingsCard title="Defaults">
+        <SettingsRow label="Defaults are unavailable" description="Your Main computer couldn't be reached. Try again later." />
+      </SettingsCard>
+    );
+  }
+  return <ComputerDefaultsContent {...props} />;
+}
+
+function ComputerDefaultsContent({ computers, load, save }: {
   computers: readonly DefaultComputerChoice[];
   load(signal?: AbortSignal): Promise<ComputerDefaults>;
   save(body: ComputerDefaultsWrite): Promise<ComputerDefaults>;
