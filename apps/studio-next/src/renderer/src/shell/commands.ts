@@ -143,8 +143,11 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable);
 }
 
-/** Plain or shift-only keys ("?", "f2") are text while typing; chords with ⌘/Ctrl/Alt are not. */
-export const isChord = (keys: string): boolean => /(^|\+)(mod|ctrl|alt)\+/.test(keys.toLowerCase());
+/**
+ * Plain or shift-only keys ("?") are text while typing; chords with ⌘/Ctrl/Alt are not, and
+ * neither are function keys (F2 renames the focused terminal; it never types anything).
+ */
+export const isChord = (keys: string): boolean => /(^|\+)(mod|ctrl|alt)\+/.test(keys.toLowerCase()) || /(^|\+)f\d{1,2}$/.test(keys.toLowerCase());
 
 /** Global key bindings for every command with `keys`. Mount once. */
 export function useCommandKeys(client: MatrixClient): void {
