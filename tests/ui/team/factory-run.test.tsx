@@ -12,6 +12,8 @@ afterEach(cleanup);
 it("opens the selected verified run's evidence and merge card", () => {
   render(<FactoryRun ticketId="ENG-812" />);
   expect(screen.getByRole("heading", { name: "Verification gate" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Antigravity" }).getAttribute("src")).toContain("antigravity.png");
+  expect(screen.queryByText("Screenshot 1")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Screenshot 1" }));
   expect(screen.getByRole("dialog", { name: "Screenshot 1" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));

@@ -50,9 +50,7 @@
 .fx-checks { display: grid; gap: 8px; }
 .fx-checks li { min-height: 42px; padding: 8px 12px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); }
 .fx-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 150px)); gap: 8px; margin-top: 12px; }
-.fx-evidence figure { display: grid; gap: 2px; margin: 0; }
-.fx-evidence figcaption { color: var(--studio-text-muted); font: var(--studio-text-caption); }
-.fx-evidence figure > .st-btn[data-size] { width: 100%; height: auto; aspect-ratio: 1.55; background: var(--studio-surface-sunken); border-color: var(--studio-border-default); }
+.fx-evidence > .st-btn[data-size] { width: 100%; height: auto; aspect-ratio: 1.55; background: var(--studio-surface-sunken); border-color: var(--studio-border-default); }
 .fx-side p { font: var(--studio-text-small); }
 @container (max-width: 730px) { .fx-run { grid-template-columns: minmax(0, 1fr); } .fx-stages li { flex-wrap: wrap; } }
 .fx-triggers { list-style: none; margin: 0; padding: 0; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); overflow: hidden; }

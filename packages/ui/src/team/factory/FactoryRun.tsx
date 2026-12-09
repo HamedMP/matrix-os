@@ -2,8 +2,7 @@ import { useState } from "react";
 import { Check, Eye, GitBranch, GitPullRequest, Globe, ListChecks, ShieldCheck } from "lucide-react";
 import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
-import { ChatImportSourceIcon } from "../../chat/ChatImportSource.js";
-import { AgentMark } from "../../studio/primitives/AgentMark.js";
+import { FactoryHarnessMark } from "./FactoryHarnessMark.js";
 import { Pill } from "../../studio/primitives/Pill.js";
 import { tickets } from "./factory-fixtures.js";
 import "./factory.css";
@@ -33,13 +32,13 @@ export function FactoryRun({ ticketId }: { ticketId: string }) {
     </header>
     {verified ? <div className="fx-split fx-run">
       <div className="fx-padding"><h2>Build and cross-review</h2>
-        <ul className="fx-stages">{stages.map(stage => <li key={stage.label}>{stage.agent === "antigravity" ? <AgentMark agent={stage.agent} /> : <ChatImportSourceIcon harness={stage.agent} imported={false} size={16} />}<GitBranch size={14} />
+        <ul className="fx-stages">{stages.map(stage => <li key={stage.label}><FactoryHarnessMark agent={stage.agent} /><GitBranch size={14} />
           <strong>{stage.label}</strong><code>{stage.note}</code><small>{stage.result}</small><Check size={14} /></li>)}</ul>
         <h2>Verification gate</h2>
         <ul className="fx-checks">{checks.map(({ icon: Icon, label, value }) => <li key={label}><Icon size={16} /><strong>{label}</strong><span>{value}</span><Check size={14} /></li>)}</ul>
       </div>
       <aside className="fx-side fx-padding"><h2>Evidence</h2>
-        <div className="fx-evidence">{evidence.map(name => <figure key={name}><Button tone="studio" variant="outline" aria-label={name} onClick={() => setDetail(name)} /><figcaption>{name}</figcaption></figure>)}</div>
+        <div className="fx-evidence">{evidence.map(name => <Button key={name} tone="studio" variant="outline" aria-label={name} onClick={() => setDetail(name)} />)}</div>
         <p>Captured from the live preview by the verification step.</p>
         <Button tone="studio" size="md" onClick={() => setDetail("PR #4133")}><GitPullRequest />Open merge card</Button>
       </aside>
