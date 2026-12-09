@@ -304,6 +304,21 @@ describe("StoreView search (79.2, 79.26)", () => {
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 
+  // Codex r8 P2-5. Fault: filters changed on the results page were lost on Back from a listing.
+  it("filters changed on the results page are still on after Back from a listing", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
+    const results = await screen.findByRole("list", { name: "Results" });
+    fireEvent.click(screen.getByRole("button", { name: "Ready to use first" }));
+    expect(screen.getByRole("button", { name: "Ready to use first" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(results).getAllByRole("button", { name: /details$/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /Back/ }));
+    expect((await screen.findByRole("button", { name: "Ready to use first" })).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Works with Gmail", pressed: true })).toBeTruthy();
+  });
+
   // Fault: turning off the only filter of a filter-only search asked the Store for nothing at all.
   it("turning off the only filter of a Works with search goes back to Discover", async () => {
     const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });

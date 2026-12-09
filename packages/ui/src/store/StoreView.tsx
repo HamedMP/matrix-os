@@ -32,7 +32,8 @@ type Route =
   | { kind: "discover" }
   | { kind: "category"; category: StoreCategoryId | null }
   | { kind: "section"; section: StoreHomeSectionKey }
-  | { kind: "search"; q: string; worksWith?: string[] }
+  /** The route holds the page's filters, so Back from a listing returns to them as they were. */
+  | { kind: "search"; q: string; filters?: StoreSearchFilters }
   | { kind: "my-apps" }
   | { kind: "publishing" }
   | { kind: "org"; orgId: string }
@@ -135,14 +136,16 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   ));
 }
 
-function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl, onBuild, actions, home, onNothingLeft }: {
+const NO_FILTERS: StoreSearchFilters = { category: null, worksWith: [], readyFirst: false };
+
+function SearchRoute({ client, q, filters, onFilters, refresh, inventory, iconUrl, onBuild, actions, home, onNothingLeft }: {
   /** A filter-only search whose last filter was turned off: there is nothing left to search for. */
   onNothingLeft(): void;
-  client: StoreClient; q: string; initialWorksWith?: readonly string[]; refresh: number; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
+  filters: StoreSearchFilters; onFilters(next: StoreSearchFilters): void;
+  client: StoreClient; q: string; refresh: number; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
   home: StoreHome | null;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
-  const [filters, setFilters] = useState<StoreSearchFilters>(() => ({ category: null, worksWith: [...(initialWorksWith ?? [])], readyFirst: false }));
   const [state, retry] = useStoreSearch(client, q, filters, refresh);
   const serviceNames = useMemo(() => storeServiceNames(home), [home]);
   const match = state.status === "ready" ? state.page.match : "all";
@@ -151,7 +154,7 @@ function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl,
   }, signal), [client, q, match, filters.category, filters.worksWith]);
   const updateFilters = (next: StoreSearchFilters) => {
     if (!q.trim() && next.category === null && next.worksWith.length === 0) onNothingLeft();
-    else setFilters(next);
+    else onFilters(next);
   };
   return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={updateFilters} inventory={inventory} serviceNames={serviceNames} iconUrl={iconUrl} onBuild={onBuild} actions={actions} fetchMore={fetchMore} />;
 }
@@ -179,7 +182,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
       return <MyApps refresh={listingRevision} client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome}
         onOpenListing={id => setRoute({ kind: "listing", id, from: route })} />;
     case "search":
-      return <SearchRoute key={route.worksWith?.join(",") ?? ""} client={client} q={route.q} initialWorksWith={route.worksWith} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions}
+      return <SearchRoute client={client} q={route.q} filters={route.filters ?? NO_FILTERS} onFilters={filters => setRoute({ ...route, filters })} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions}
         home={home.status === "ready" ? home.value : null} onNothingLeft={() => setRoute({ kind: "discover" })} />;
     case "category":
       return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} actions={actions} />;
@@ -243,7 +246,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const submitSearch = (value: string) => {
     const q = value.trim().slice(0, 100);
     // Typing keeps a Works with filter the toolbar chip set; clearing the field returns to Discover.
-    setRoute(current => q ? { kind: "search", q, ...(current.kind === "search" && current.worksWith ? { worksWith: current.worksWith } : {}) } : { kind: "discover" });
+    setRoute(current => q ? { kind: "search", q, ...(current.kind === "search" && current.filters ? { filters: current.filters } : {}) } : { kind: "discover" });
   };
   const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
   const connectedServices = useMemo(() => storeConnectedServices(home.status === "ready" ? home.value : null, inventoryValue), [home, inventoryValue]);
@@ -296,7 +299,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
         {route.kind === "discover" ? (
           <StoreToolbarFilters services={connectedServices}
             onCategory={category => setRoute({ kind: "category", category })}
-            onWorksWith={service => { setQuery(""); setRoute({ kind: "search", q: "", worksWith: [service.id] }); }} />
+            onWorksWith={service => { setQuery(""); setRoute({ kind: "search", q: "", filters: { ...NO_FILTERS, worksWith: [service.id] } }); }} />
         ) : null}
         <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
       </div>
