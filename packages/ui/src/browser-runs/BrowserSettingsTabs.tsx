@@ -49,7 +49,7 @@ function Preferences({ settings, section }: { settings: NonNullable<BrowserRunsC
   const [failed, setFailed] = useState(false);
   // Saves go one after another, each on the revision the previous save returned, so quick changes never
   // conflict with each other. A failure drops the rest of the queue (`generation`).
-  const queue = useRef<Promise<void>>(Promise.resolve());
+  const queue = useRef<Promise<void> | null>(null);
   const revision = useRef<number | null>(null);
   const generation = useRef(0);
   const nextId = useRef(0);
@@ -64,7 +64,7 @@ function Preferences({ settings, section }: { settings: NonNullable<BrowserRunsC
     const base = confirmed.revision;
     setPending((current) => [...current, { id, change }]);
     const settle = () => setPending((current) => current.filter((entry) => entry.id !== id));
-    queue.current = queue.current.then(async () => {
+    queue.current = (queue.current ?? Promise.resolve()).then(async () => {
       if (gen !== generation.current) return settle();
       try {
         const result = await settings.set({ baseRevision: revision.current ?? base, ...change });
