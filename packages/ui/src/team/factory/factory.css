@@ -53,3 +53,14 @@
 .fx-evidence .st-btn { height: auto; aspect-ratio: 1.55; background: var(--studio-surface-sunken); border-color: var(--studio-border-default); }
 .fx-side p { font: var(--studio-text-small); }
 @container (max-width: 730px) { .fx-run { grid-template-columns: minmax(0, 1fr); } .fx-stages li { flex-wrap: wrap; } }
+.fx-triggers { list-style: none; margin: 0; padding: 0; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); overflow: hidden; }
+.fx-triggers li { display: flex; align-items: center; gap: 10px; min-height: 61px; padding: 10px 16px; }
+.fx-triggers li + li { border-top: 1px solid var(--studio-border-default); }
+.fx-trigger-title { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 2px; }
+.fx-trigger-title .st-btn { height: auto; padding: 0; text-align: left; }
+.fx-trigger-title > span, .fx-trigger-count { color: var(--studio-text-muted); font: var(--studio-text-small); }
+.fx-trigger-count { min-width: 90px; }
+.fx-form { display: grid; gap: 12px; }
+.fx-form label { display: grid; gap: 4px; }
+.fx-form > div { display: flex; justify-content: flex-end; gap: 8px; }
+@container (max-width: 620px) { .fx-trigger-count { min-width: 0; } .fx-triggers li { flex-wrap: wrap; } .fx-trigger-title { min-width: 150px; } }
