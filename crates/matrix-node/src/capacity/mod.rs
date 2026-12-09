@@ -85,7 +85,8 @@ pub struct Power {
     pub on_ac: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_pct: Option<u8>,
-    /// matrix-node holds no sleep inhibitor yet, so this is always false.
+    /// The running node is holding the machine awake (plugged in, and the
+    /// owner switched `keep awake on AC` on).
     pub lid_inhibit_active: bool,
 }
 
@@ -166,16 +167,35 @@ pub struct Monitor {
     arch: &'static str,
     swap_history: VecDeque<(u64, u64)>,
     tracker: PressureTracker,
+    /// Told the power source at every sample; answers whether the machine
+    /// is being held awake. See [`crate::power::KeepAwake`].
+    keep_awake: Option<Box<dyn FnMut(bool) -> bool>>,
 }
 
 impl Monitor {
     pub fn new(sampler: Box<dyn Sampler>, arch: &'static str) -> Monitor {
-        Monitor { sampler, arch, swap_history: VecDeque::new(), tracker: PressureTracker::new() }
+        Monitor {
+            sampler,
+            arch,
+            swap_history: VecDeque::new(),
+            tracker: PressureTracker::new(),
+            keep_awake: None,
+        }
+    }
+
+    /// Lets the monitor hold the machine awake while it is plugged in, and
+    /// report that it does.
+    pub fn with_keep_awake(mut self, keep_awake: Box<dyn FnMut(bool) -> bool>) -> Monitor {
+        self.keep_awake = Some(keep_awake);
+        self
     }
 
     /// Takes one sample. `now_ms` is a monotonic clock; `wall` stamps the report.
     pub fn tick(&mut self, now_ms: u64, wall: SystemTime) -> Result<CapacityReport> {
         let mut sample = self.sampler.sample()?;
+        if let Some(keep_awake) = &mut self.keep_awake {
+            sample.power.lid_inhibit_active = keep_awake(sample.power.on_ac);
+        }
         sample.memory.swap_growth_bytes_per_min = self.swap_growth(now_ms, sample.memory.swap_used_bytes);
         let pressure_state = self.tracker.observe(&sample, now_ms);
         let (profile, max_concurrent_agents) = profile_for(sample.memory.total_bytes, self.arch);
@@ -335,6 +355,29 @@ mod tests {
 
     fn wall() -> SystemTime {
         UNIX_EPOCH + Duration::from_millis(1_796_752_805_123)
+    }
+
+    #[test]
+    fn the_report_says_when_the_machine_is_being_held_awake() {
+        let mut plugged = sample();
+        plugged.power = Power { on_ac: true, battery_pct: Some(90), lid_inhibit_active: false };
+        let mut battery = plugged.clone();
+        battery.power.on_ac = false;
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = std::rc::Rc::clone(&seen);
+        // Holds exactly while plugged in, as the real one does when it is on.
+        let mut monitor = Monitor::new(Box::new(Scripted(vec![plugged, battery])), "x86_64").with_keep_awake(
+            Box::new(move |on_ac| {
+                record.borrow_mut().push(on_ac);
+                on_ac
+            }),
+        );
+        assert!(monitor.tick(0, wall()).unwrap().power.lid_inhibit_active);
+        assert!(!monitor.tick(15_000, wall()).unwrap().power.lid_inhibit_active);
+        assert_eq!(*seen.borrow(), vec![true, false]);
+        // Without it, nothing is ever claimed.
+        let mut plain = Monitor::new(Box::new(Scripted(vec![sample()])), "x86_64");
+        assert!(!plain.tick(0, wall()).unwrap().power.lid_inhibit_active);
     }
 
     #[test]

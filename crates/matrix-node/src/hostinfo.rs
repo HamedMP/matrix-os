@@ -32,7 +32,7 @@ impl HostReport {
             disk_free_bytes: disk_free_bytes(home_dir),
             uid: crate::privilege::current_uid(),
             agent_version: crate::VERSION,
-            wsl: is_wsl(&std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default()),
+            wsl: running_in_wsl(),
         }
     }
 }
@@ -49,6 +49,11 @@ pub fn arch_name(rust_arch: &str) -> &'static str {
         "arm" => "armv7",
         _ => "unknown",
     }
+}
+
+/// True when this process runs inside WSL.
+pub fn running_in_wsl() -> bool {
+    is_wsl(&std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default())
 }
 
 pub fn is_wsl(kernel_release: &str) -> bool {
