@@ -114,6 +114,8 @@
 .st-sc-panel-row .st-sc-file { padding: 0; height: 24px; gap: 8px; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); }
 .st-sc-panel-row .st-sc-counts { font: var(--studio-text-caption); gap: 8px; }
 .st-sc-panel-commit { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px; }
+/* A narrow right panel wraps the buttons instead of clipping "Commit and open PR". */
+.st-sc-panel-commit .st-sc-commit-row { flex-wrap: wrap; }
 .st-sc-panel .st-sc-hint { padding: 0 12px; }
 .st-sc-panel .st-empty { margin: 24px auto; }
 
