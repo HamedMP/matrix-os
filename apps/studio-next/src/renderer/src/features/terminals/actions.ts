@@ -9,7 +9,8 @@ import {
   focus, focusCycle, focusDirection, focusedLeaf, leaves, removeLeaf, resize, retarget, sameTarget, singlePane, split, swapDirection,
   toggleZoom, type Direction, type PaneLayout, type PaneTarget,
 } from "./layout";
-import { factsKey, isBusy, statusOf, titleOf } from "./model";
+import { FIXTURE_FACTS } from "./fixtures";
+import { factsKey, isBusy, statusOf, titleOf, type TerminalFacts } from "./model";
 import { useTerminals } from "./store";
 
 /**
@@ -158,9 +159,10 @@ export async function closePane(ctx: ShellContext, tabId: string, leafId?: strin
   if (!layout) { ctx.closeTab(tabId); return; }
   const leaf = leafId ? leaves(layout.root).find((candidate) => candidate.id === leafId) : focusedLeaf(layout);
   if (!leaf) return;
-  const facts = factsOf(leaf.target);
-  const fixture = useWorkspace.getState().tabs.find((tab) => tab.id === tabId)?.params.fixture;
-  if (!fixture && isBusy(facts)) {
+  const fixture = Boolean(useWorkspace.getState().tabs.find((tab) => tab.id === tabId)?.params.fixture);
+  // DESIGN FIXTURE panes ask the same question but never end anything.
+  const facts = fixture ? (FIXTURE_FACTS[leaf.target.tabId] as TerminalFacts | undefined) : factsOf(leaf.target);
+  if (isBusy(facts)) {
     const ok = await askConfirm({
       title: `End ${facts?.name ?? "this terminal"}?`,
       body: "Its program is still running. Ending the terminal stops it.",
