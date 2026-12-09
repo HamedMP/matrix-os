@@ -69,7 +69,14 @@ function modelName(snapshot: ProviderSettingsSnapshot, providerId: string, model
     ?? snapshot.modelProviders.flatMap((candidate) => candidate.models).find((candidate) => candidate.id === modelId);
   if (model) return model.displayName;
   if (modelId === "provider-default") return "Default";
-  return modelId.replace(/^@cf\/[^/]+\//, "").replace(/^[a-z]+:/, "");
+  return humanModel(modelId);
+}
+
+/** A readable name for a model id the catalog doesn't know yet: "claude-fable-5" -> "Fable 5". */
+export function humanModel(modelId: string): string {
+  const bare = modelId.replace(/^@cf\/[^/]+\//, "").replace(/^[a-z]+:/, "").replace(/^claude-/, "").replace(/-\d{4,}$/, "");
+  return bare.split(/[-_]/).filter(Boolean).map((part) => (/^gpt$/i.test(part) ? "GPT" : part.charAt(0).toUpperCase() + part.slice(1))).join(" ")
+    .replace(/^GPT (\d)/, "GPT-$1");
 }
 
 function sourceOf(snapshot: ProviderSettingsSnapshot, id: string | null | undefined): ProviderAccessSource | undefined {

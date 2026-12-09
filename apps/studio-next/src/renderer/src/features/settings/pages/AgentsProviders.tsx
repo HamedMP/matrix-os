@@ -4,7 +4,7 @@ import type { ChatDefaults } from "@matrix-os/contracts";
 import { AgentMark, Button, GlyphIcon, IconButton, InfoTip, Pill, Select, SettingsRow, Switch, type SelectOption } from "@matrix-os/studio-ui";
 import { notify } from "@/platform/notifications";
 import { AddAccountDialog } from "../AddAccount";
-import { fetchChatDefaults } from "../data/api";
+import { fetchChatDefaults, saveNewChatDefault, SettingsRequestError } from "../data/api";
 import { useLocalPrefs } from "../data/local-prefs";
 import { useProviderView, type ProviderView } from "../data/use-providers";
 import { Card, Section, SkeletonRows } from "../parts";
@@ -107,17 +107,25 @@ function Defaults({ view }: { view: ProviderView }) {
   const chatValue = defaults?.newChat?.instanceId ?? chatOptions[0]?.value ?? "";
   if (chatValue && !chatOptions.some((option) => option.value === chatValue)) chatOptions.unshift({ value: chatValue, label: chatValue });
 
-  const setNewChat = (instanceId: string) => {
-    // BACKEND GAP: PUT /api/chat/defaults/new-chat takes a canonical provider instance + model; the
-    // V3 harness instance id is not that id on every gateway, so the choice is confirmed, not saved.
-    notify({ tone: "info", title: "New chats default", body: `${chatOptions.find((option) => option.value === instanceId)?.label ?? instanceId}. Saved on this device until the computer accepts it.` });
-    setDefaults((current) => current ? { ...current, newChat: current.newChat ? { ...current.newChat, instanceId } : null } : current);
+  const setNewChat = async (instanceId: string) => {
+    const label = chatOptions.find((option) => option.value === instanceId)?.label ?? instanceId;
+    if (view.fixture) { notify({ tone: "info", title: `New chats use ${label}`, body: "Design fixture: nothing changed." }); return; }
+    const route = view.snapshot?.harnesses.find((harness) => harness.id === instanceId)?.route;
+    if (!route || !defaults) return;
+    try {
+      setDefaults(await saveNewChatDefault(defaults.revision, { instanceId, model: route.modelId }));
+      notify({ tone: "success", title: `New chats use ${label}` });
+    } catch (error: unknown) {
+      const code = error instanceof SettingsRequestError ? error.code : "unavailable";
+      if (code === "revision_conflict" || (error instanceof SettingsRequestError && error.status === 409)) void fetchChatDefaults().then(setDefaults, () => undefined);
+      notify({ tone: "error", title: "Couldn't change the default", body: error instanceof SettingsRequestError && error.status < 500 ? `${label} isn't offered for new chats on this computer yet.` : "Try again in a moment." });
+    }
   };
 
   return (
     <Section title="Defaults" className="mt-7">
       <Card>
-        <SettingsRow title="New chats use" description="Harness and model for ⌘N" control={chatOptions.length ? <Select label="New chats use" value={chatValue} options={chatOptions} onChange={setNewChat} /> : <span className="type-small text-text-faint">No harness yet</span>} />
+        <SettingsRow title="New chats use" description="Harness and model for ⌘N" control={chatOptions.length ? <Select label="New chats use" value={chatValue} options={chatOptions} onChange={(value) => void setNewChat(value)} /> : <span className="type-small text-text-faint">No harness yet</span>} />
         <SettingsRow title="New terminals start" description="What runs when you press ⌘T" control={<Select label="New terminals start" value={prefs.newTerminal} options={TERMINAL_OPTIONS} onChange={(value) => prefs.set("newTerminal", value)} />} />
         <SettingsRow title="Ask before commands" description="Ask before shell commands outside project." control={<Switch label="Ask before commands" checked={prefs.askBeforeCommands} onChange={(value) => prefs.set("askBeforeCommands", value)} />} />
         <SettingsRow title="Remember model per project" control={<Switch label="Remember model per project" checked={prefs.rememberModel} onChange={(value) => prefs.set("rememberModel", value)} />} />

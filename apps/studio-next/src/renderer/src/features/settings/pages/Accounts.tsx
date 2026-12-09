@@ -67,7 +67,7 @@ function AccountRow({ account, view, computer }: { account: AccountRowView; view
   return (
     <div role="group" aria-label={account.name} className="flex h-[60px] items-center gap-3 border-b border-border-default pr-1.5 pl-3.5">
       <AgentMark agent={account.mark} />
-      <span className="flex w-[196px] min-w-0 shrink-0 flex-col">
+      <span className="flex w-[170px] min-w-0 shrink-0 flex-col">
         <Tooltip label={signIn}>
           <span className="type-body-medium truncate text-text-primary">{account.name}</span>
         </Tooltip>
@@ -75,7 +75,7 @@ function AccountRow({ account, view, computer }: { account: AccountRowView; view
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-3">
         {account.windows.slice(0, 2).map((window) => (
-          <QuotaBar key={window.id} width={150} label={`${account.name} ${window.label}`} percent={window.percent} tone={window.tone} caption={window.caption} />
+          <QuotaBar key={window.id} width={164} label={`${account.name} ${window.label}`} percent={window.percent} tone={window.tone} caption={window.caption} />
         ))}
         {account.windows.length > 2 ? (
           <Tooltip label={account.windows.slice(2).map((window) => window.caption).join(" · ")}>

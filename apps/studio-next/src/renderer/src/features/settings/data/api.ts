@@ -88,3 +88,8 @@ export async function fetchPoolCandidates(harness: PoolHarness): Promise<PoolCan
 export function fetchChatDefaults(): Promise<ChatDefaults> {
   return request(`/api/chat/defaults`, ChatDefaultsSchema);
 }
+
+/** `PUT /api/chat/defaults/new-chat`: revision-checked; the gateway refuses a route the Chat catalog doesn't offer. */
+export function saveNewChatDefault(baseRevision: number, selection: { instanceId: string; model: string } | null): Promise<ChatDefaults> {
+  return request(`/api/chat/defaults/new-chat`, ChatDefaultsSchema, { method: "PUT", body: { baseRevision, selection } });
+}

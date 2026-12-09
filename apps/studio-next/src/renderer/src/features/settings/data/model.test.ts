@@ -1,6 +1,6 @@
 import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { describe, expect, it } from "vitest";
-import { accountRows, poolRanks, reorder, resetsIn, routeRows } from "./model";
+import { accountRows, humanModel, poolRanks, reorder, resetsIn, routeRows } from "./model";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
 const readiness = { state: "ready", checkedAt: "2026-12-09T11:59:00.000Z", staleAfter: null, action: "none", safeReason: null } as const;
@@ -61,6 +61,13 @@ describe("settings provider model", () => {
       { id: "6f1c1d1e-0000-4000-8000-000000000003", harness: "claude", accountRef: "c", label: "C", provider: "anthropic", kind: "api_key", position: 2, enabled: false, autoSwitchTarget: true },
     ] });
     expect(ranks).toEqual({ a: 1, b: 2 });
+  });
+
+  it("names models the catalog doesn't list yet", () => {
+    expect(humanModel("claude-fable-5")).toBe("Fable 5");
+    expect(humanModel("opencode:big-pickle")).toBe("Big Pickle");
+    expect(humanModel("@cf/deepseek-ai/deepseek-v4.1-flash-1017")).toBe("Deepseek V4.1 Flash");
+    expect(humanModel("gpt-5.5")).toBe("GPT-5.5");
   });
 
   it("reorder and reset helpers", () => {
