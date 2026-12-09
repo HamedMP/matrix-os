@@ -25,6 +25,7 @@
     "./collaboration-direct": "./src/collaboration-direct.ts",
     "./codex-chat-import": "./src/codex-chat-import.ts",
     "./local-chat-import": "./src/local-chat-import/index.ts",
+    "./compute-nodes": "./src/compute-nodes/index.ts",
     "./bots": "./src/bots/index.ts",
     "./rabbits": "./src/rabbits/index.ts",
     "./discovery": "./src/discovery/index.ts",
