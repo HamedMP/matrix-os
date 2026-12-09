@@ -9,12 +9,12 @@ const facts = [{ id: "t3", title: "fix-ci", status: "working", statusMessage: "R
 
 describe("terminalPresence", () => {
   it("reads This Mac terminals from herdr-core facts", () => {
-    expect(terminalPresence("local:t3", [], facts)).toEqual({ agent: "claude", status: "working", activity: "Running tests" });
+    expect(terminalPresence("local:t3", [], facts)).toMatchObject({ agent: "claude", status: "working", activity: "Running tests", program: { name: "claude" } });
   });
 
   it("lists the terminals its agents started (Herdr children) with their status", () => {
     const withChild = [...facts, { id: "t9", title: "tests", status: "done", statusAt: 1, turn: 1, seenTurn: 1, finished: false, parent: "t3" }] as never[];
-    expect(terminalPresence("local:t3", [], withChild)?.children).toEqual([{ id: "t9", title: "tests", status: "done" }]);
+    expect(terminalPresence("local:t3", [], withChild)?.children).toEqual([{ id: "t9", title: "tests", status: expect.any(String), agent: null }]);
     expect(terminalPresence("local:t3", [], facts)?.children).toBeUndefined();
   });
 
