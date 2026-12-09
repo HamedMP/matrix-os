@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { ComputerBindingContext, createBindingRequest, createComputerBindingStore } from "@matrix-os/ui/computers";
 import type { SettingsSession } from "./chat-defaults-session";
 import { resolveHostedSettingsComputer } from "./hosted-settings-gateway";
 
+// The in-memory Settings snapshot cache outlives individual provider mounts.
+let generation = 0;
+
 export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, children, enabled = true }: {
   gatewayUrl: string; ownerId: string | null | undefined; session: SettingsSession; children: ReactNode; enabled?: boolean;
 }) {
-  const generation = useRef(0);
   const store = useMemo(() => createComputerBindingStore(ownerId ? { status: "connecting", computerId: gatewayUrl }
     : { status: "unbound", computerId: gatewayUrl, reason: "signed_out" }), [ownerId, gatewayUrl, session]);
 
@@ -49,8 +51,8 @@ export function WebComputerBindingProvider({ gatewayUrl, ownerId, session, child
           if (!current() || init.signal.aborted) throw new Error("Computer connection changed");
           return response;
         } });
-        store.set({ status: "bound", binding: { kind: "hosted", computerId: selected.gatewayUrl,
-          generation: ++generation.current, target, request, signal: lifetime.signal } });
+        store.set({ status: "bound", binding: { kind: "hosted", computerId: `computer:${selected.runtimeSlot}`,
+          generation: ++generation, target, request, signal: lifetime.signal } });
       } catch (error) {
         if (lifetime.signal.aborted) return;
         console.warn("[computer-binding] Runtime identity unavailable", error instanceof Error ? error.name : "UnknownError");

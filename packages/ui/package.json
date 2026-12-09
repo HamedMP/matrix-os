@@ -42,6 +42,7 @@
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
     "./speech": "./src/speech/index.ts",
     "./computers": "./src/computers/computer-binding.ts",
+    "./provider-settings-transport": "./src/agents-providers/bound-settings-transport.ts",
     "./matrix-agent": "./src/matrix-agent/index.ts",
     "./voice": "./src/voice/index.ts",
     "./voice-settings": "./src/voice-settings/index.ts",
