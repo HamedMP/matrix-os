@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useClient } from "@/platform/client";
 import { notify } from "@/platform/notifications";
 import { shellContext } from "@/platform/shell-context";
 import { Button, Dialog, Field, Input, RabbitAvatar, SegmentedControl, Textarea, TemplateCard } from "@matrix-os/studio-ui";
 import { openProfile, useHatch } from "./actions";
-import { rabbitsApi, RabbitsApiError } from "./api";
+import { clientRequestId, rabbitsApi, RabbitsApiError, type HatchInput } from "./api";
 import { useRabbits } from "./store";
 import { useTemplatesLive } from "./templates-store";
 
@@ -24,6 +24,7 @@ export function HatchDialog() {
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pending = useRef<{ key: string; draftRequest: string; hatchRequest: string; draft: { draftId: string; revision: number } | null } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -41,7 +42,14 @@ export function HatchDialog() {
     setBusy(true);
     setError(null);
     try {
-      const rabbitId = await rabbitsApi.hatch(mode === "template" ? { templateId: picked! } : { name, purpose });
+      const input: HatchInput = mode === "template" ? { templateId: picked! } : { name, purpose };
+      // A retry of the same input reuses its draft and request ids, so it finishes the same rabbit (and never piles up drafts).
+      const key = JSON.stringify(input);
+      if (pending.current?.key !== key) pending.current = { key, draftRequest: clientRequestId(), hatchRequest: clientRequestId(), draft: null };
+      const attempt = pending.current;
+      attempt.draft ??= await rabbitsApi.createDraft(input, attempt.draftRequest);
+      const rabbitId = await rabbitsApi.commit(attempt.draft, attempt.hatchRequest);
+      pending.current = null;
       await useRabbits.getState().refresh();
       const made = useRabbits.getState().rabbits.find((rabbit) => rabbit.rabbitId === rabbitId);
       notify({ id: "rabbit-hatched", tone: "success", title: `${made?.name ?? "Your rabbit"} hatched` });
@@ -49,6 +57,7 @@ export function HatchDialog() {
       close();
     } catch (failure: unknown) {
       const code = failure instanceof RabbitsApiError ? failure.status : 0;
+      if (code === 409 || code === 400) pending.current = null;
       setError(code === 429 || code === 409 ? "You have the most unfinished rabbits allowed. Finish or remove one first." : code === 400 || code === 422 ? "Check the name and purpose." : "Couldn’t hatch it. Try again.");
     } finally {
       setBusy(false);

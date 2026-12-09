@@ -62,7 +62,9 @@ export function clientRequestId(): string {
   return `req_${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
-const LifeEventsSchema = z.object({ events: z.array(RabbitLifeEventSchema).max(50) });
+export type HatchInput = { templateId: string } | { name: string; purpose: string };
+
+const LifeEventsSchema =z.object({ events: z.array(RabbitLifeEventSchema).max(50) });
 
 export const rabbitsApi = {
   async list(): Promise<RabbitSummary[]> {
@@ -93,19 +95,23 @@ export const rabbitsApi = {
   async resume(rabbitId: string, baseRevision: number): Promise<void> {
     await request(z.unknown(), rabbitPath(rabbitId, "/resume"), { method: "POST", body: { baseRevision } });
   },
-  /**
-   * Hatch in two calls: a draft (from a template, or blank with a name and purpose), then the commit.
-   * The same request ids make a retry return the same rabbit instead of a second one.
-   */
-  async hatch(input: { templateId: string } | { name: string; purpose: string }): Promise<string> {
+  /** Step one of hatching: a draft from a template, or blank with a name and purpose. */
+  async createDraft(input: HatchInput, requestId: string): Promise<{ draftId: string; revision: number }> {
     if ("templateId" in input && !TEMPLATE_ID.test(input.templateId)) throw new RabbitsApiError(400);
     const body = "templateId" in input
-      ? { clientRequestId: clientRequestId(), source: "template", templateId: input.templateId }
-      : { clientRequestId: clientRequestId(), source: "blank", payload: { name: input.name.trim(), purpose: input.purpose.trim() } };
+      ? { clientRequestId: requestId, source: "template", templateId: input.templateId }
+      : { clientRequestId: requestId, source: "blank", payload: { name: input.name.trim(), purpose: input.purpose.trim() } };
     const { draft } = await request(HatchDraftResponseSchema, "/api/rabbits/drafts", { method: "POST", body });
+    return { draftId: draft.draftId, revision: draft.revision };
+  },
+  /**
+   * Step two: hatch the draft with safe defaults. No `confirmSettings`: this short form shows no
+   * autonomy or budget, and only an owner session may confirm those. The same request id replays.
+   */
+  async commit(draft: { draftId: string; revision: number }, requestId: string): Promise<string> {
     const hatched = await request(HatchCommitResponseSchema, `/api/rabbits/drafts/${encodeURIComponent(draft.draftId)}/hatch`, {
       method: "POST",
-      body: { baseRevision: draft.revision, clientRequestId: clientRequestId(), confirmSettings: true },
+      body: { baseRevision: draft.revision, clientRequestId: requestId },
     });
     return hatched.rabbitId;
   },

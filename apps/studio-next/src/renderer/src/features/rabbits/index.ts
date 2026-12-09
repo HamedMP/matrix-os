@@ -19,6 +19,7 @@ export default defineFeature({
   sidebar: RabbitsSidebar,
   home: RabbitsGallery,
   surfaces: {
+    [KIND.gallery]: { icon: RabbitsIcon, component: RabbitsGallery },
     [KIND.profile]: { icon: RabbitsIcon, component: RabbitProfileSurface },
     [KIND.templates]: { icon: LayoutGrid, component: TemplatesSurface },
   },

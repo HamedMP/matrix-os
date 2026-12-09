@@ -6,7 +6,7 @@ import { notify } from "@/platform/notifications";
 import { shellContext } from "@/platform/shell-context";
 import { useWorkspace } from "@/platform/workspace";
 import { Icon, IconButton, Overline, SearchField, SidebarItem } from "@matrix-os/studio-ui";
-import { KIND, noteTabId, openAsk, openNote, openSearch } from "./actions";
+import { focusOnRailEnter, KIND, noteTabId, openAsk, openNote, openSearch } from "./actions";
 import { brainApi } from "./api";
 import { localDate, noteTitle } from "./markdown";
 import { useNewNote } from "./NewNoteDialog";
@@ -25,6 +25,7 @@ export function BrainSidebar() {
   const ctx = () => shellContext(client);
 
   useEffect(() => { void useBrain.getState().refresh(); }, []);
+  useEffect(() => { focusOnRailEnter(shellContext(client)); }, [client]);
 
   const today = localDate();
   const openToday = async () => {

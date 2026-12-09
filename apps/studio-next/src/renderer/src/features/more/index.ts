@@ -1,5 +1,11 @@
 import { Ellipsis } from "lucide-react";
-import { placeholderDestination } from "@/platform/placeholder-feature";
+import { defineFeature } from "@/platform/feature";
 
-// SCAFFOLD PLACEHOLDER. Owner: section 91 Customize the rail.
-export default placeholderDestination({ id: "more", label: "More", icon: Ellipsis, order: 80, frames: "91 Customize the rail" });
+/**
+ * More (Figma 91 `3453:239320`): only the rail entry. The shell's rail draws it as the
+ * "Customize the rail" button (pin, unpin, reorder, reset), so it has no page of its own.
+ */
+export default defineFeature({
+  id: "more",
+  rail: { label: "More", icon: Ellipsis, order: 80 },
+});

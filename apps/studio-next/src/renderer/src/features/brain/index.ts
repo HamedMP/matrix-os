@@ -21,6 +21,7 @@ export default defineFeature({
   sidebar: BrainSidebar,
   home: BrainHome,
   surfaces: {
+    [KIND.home]: { icon: Brain, component: BrainHome },
     [KIND.note]: { icon: FileText, component: NoteSurface },
     [KIND.ask]: { icon: Sparkles, component: AskSurface },
     [KIND.search]: { icon: Search, component: SearchSurface },

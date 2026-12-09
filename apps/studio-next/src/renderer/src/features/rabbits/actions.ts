@@ -4,7 +4,7 @@ import type { ShellContext } from "@/platform/feature";
 import { useWorkspace } from "@/platform/workspace";
 
 /** Rabbits tab kinds. Stable ids keep one tab per rabbit and one Templates tab. */
-export const KIND = { profile: "rabbits.profile", templates: "rabbits.templates" } as const;
+export const KIND = { gallery: "rabbits.gallery", profile: "rabbits.profile", templates: "rabbits.templates" } as const;
 export const TEMPLATES_TAB = KIND.templates;
 
 export const profileTabId = (rabbitId: string) => `${KIND.profile}:${rabbitId}`;
@@ -17,10 +17,17 @@ export function openTemplates(ctx: ShellContext): void {
   ctx.openTab({ id: TEMPLATES_TAB, kind: KIND.templates, title: "Rabbit templates", computer: null, params: {} });
 }
 
-/** Back to the gallery: the home shows while no tab is active. */
+/** The gallery as its own tab ("Rabbits", R.1), so it shows over whatever tab was in front. */
 export function showGallery(ctx: ShellContext): void {
   ctx.setRail("rabbits");
-  useWorkspace.setState({ activeTabId: null });
+  ctx.openTab({ id: KIND.gallery, kind: KIND.gallery, title: "Rabbits", computer: ctx.computers[0]?.slot ?? null, params: {} });
+}
+
+/** Picking Rabbits on the rail brings a Rabbits tab forward unless one already is. */
+export function focusOnRailEnter(ctx: ShellContext): void {
+  const { tabs, activeTabId } = useWorkspace.getState();
+  const active = tabs.find((tab) => tab.id === activeTabId);
+  if (!active?.kind.startsWith("rabbits.")) showGallery(ctx);
 }
 
 interface HatchState { open: boolean; templateId: string | null; set(open: boolean, templateId?: string | null): void }

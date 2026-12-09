@@ -1,11 +1,11 @@
 import { LayoutGrid, Plus } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { useClient } from "@/platform/client";
 import { shellContext } from "@/platform/shell-context";
 import { useWorkspace } from "@/platform/workspace";
 import { Dot, Overline, RabbitAvatar, SearchField, SidebarItem } from "@matrix-os/studio-ui";
-import { openProfile, openTemplates, profileTabId, startHatch, TEMPLATES_TAB } from "./actions";
+import { focusOnRailEnter, openProfile, openTemplates, profileTabId, startHatch, TEMPLATES_TAB } from "./actions";
 import { dotTone, groupRabbits, subLine, todayCost } from "./model";
 import { useRabbitsLive } from "./store";
 import { useTemplateCount } from "./templates-store";
@@ -20,6 +20,7 @@ export function RabbitsSidebar() {
   const activeId = useWorkspace((state) => state.activeTabId);
   const groups = groupRabbits(rabbits, query);
   const ctx = () => shellContext(client);
+  useEffect(() => { focusOnRailEnter(shellContext(client)); }, [client]);
 
   const row = (rabbit: RabbitSummary) => {
     const cost = todayCost(rabbit.today);

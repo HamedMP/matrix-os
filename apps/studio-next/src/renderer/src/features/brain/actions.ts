@@ -3,7 +3,7 @@ import { useWorkspace } from "@/platform/workspace";
 import { noteTitle } from "./markdown";
 
 /** Brain tab kinds. One tab per note; one Ask and one Search tab that follow their latest input. */
-export const KIND = { note: "brain.note", ask: "brain.ask", search: "brain.search" } as const;
+export const KIND = { home: "brain.home", note: "brain.note", ask: "brain.ask", search: "brain.search" } as const;
 
 export const noteTabId = (path: string) => `${KIND.note}:${path}`;
 const primary = (ctx: ShellContext) => ctx.computers[0]?.slot ?? null;
@@ -23,8 +23,15 @@ export function openSearch(ctx: ShellContext, query: string): void {
   useWorkspace.getState().updateTab(id, { params: { query } });
 }
 
-/** Back to the Brain home: it shows while no tab is active. */
+/** The Brain home as its own tab ("Brain"), so it shows over whatever tab was in front. */
 export function showBrainHome(ctx: ShellContext): void {
   ctx.setRail("brain");
-  useWorkspace.setState({ activeTabId: null });
+  ctx.openTab({ id: KIND.home, kind: KIND.home, title: "Brain", computer: primary(ctx), params: {} });
+}
+
+/** Picking Brain on the rail brings a Brain tab forward unless one already is. */
+export function focusOnRailEnter(ctx: ShellContext): void {
+  const { tabs, activeTabId } = useWorkspace.getState();
+  const active = tabs.find((tab) => tab.id === activeTabId);
+  if (!active?.kind.startsWith("brain.")) showBrainHome(ctx);
 }
