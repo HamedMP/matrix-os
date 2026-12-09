@@ -356,6 +356,13 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
     setStep("permissions");
   };
 
+  // Back to Integrations means the owner is revising: an earlier "Install without" no longer holds
+  // (a sign-in still open was already aborted by Skip, so nothing connects behind their back).
+  const goToStep = (next: InstallStep) => {
+    if (next === "integrations") { setOwnerSkipped([]); setWithoutInventory(false); }
+    setStep(next);
+  };
+
   const install = () => {
     if (!plan) return;
     setStarting(true);
@@ -382,7 +389,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
         <Button variant="ghost" size="sm" className="mxst-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
       <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
-        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkip={skip} onStep={setStep} onInstall={install} onClose={close}
+        onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkip={skip} onStep={goToStep} onInstall={install} onClose={close}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
   );

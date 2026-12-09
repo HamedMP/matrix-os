@@ -190,6 +190,24 @@ describe("Store install dialog (79.5-79.8)", () => {
     await within(dialog).findByText(/^Installed without Gmail, so Folio stays limited\./, {}, { timeout: 4000 });
   });
 
+  // Codex r6 P1-1. Fault: after Install without, Back and a successful connect still sent the
+  // service as skipped, while Integrations showed it connected.
+  it("Back lets the owner revise an Install without: a service connected afterwards is installed with access", async () => {
+    const { port, starts } = setup();
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    expect(within(dialog).getByText("Gmail isn't connected, so Folio is installed without it.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Gmail" }));
+    await within(dialog).findByLabelText("Gmail, connected");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expect(within(dialog).queryByText("Gmail isn't connected, so Folio is installed without it.")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: "Folio is installed" }, { timeout: 4000 });
+    expect(starts.at(-1)!.skipped).toEqual(["slack"]);
+  });
+
   // Codex r4 P1-2. Fault: promising that connecting a skipped integration later lifts the limit.
   // Connecting only links the account; the installed app's access does not change.
   it("never promises that connecting a skipped integration later restores the app, and says how to add access", async () => {
