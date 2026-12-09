@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createUsageSummaryRoutes, SUMMARY_CACHE_MAX } from "../../../packages/gateway/src/ai-usage/summary-route.js";
-import { UsageStatusSummarySchema } from "@matrix-os/contracts/ai-usage";
+import { createHistoryReports, UsageStatusSummarySchema } from "@matrix-os/contracts/ai-usage";
 
 // Spec 2792 LC-17 (E1). User outcome: the status bar shows today's spend from
 // the computer's own usage, hidden before any run. Faults caught: another
@@ -43,6 +43,29 @@ describe("GET /api/ai-usage/summary", () => {
     expect(body.byHarness).toEqual([{ harness: "claude", todayMicroUsd: 500_000, todayTokens: 100_000 }]);
     const none = setup([]);
     expect(UsageStatusSummarySchema.parse(await (await none.get()).json()).empty).toBe(true);
+  });
+
+  it("shows the same daily harness totals for indexed history and raw events", async () => {
+    const yesterday = new Date("2026-12-07T12:00:00Z");
+    const events = [
+      event("previous", 180_000, yesterday),
+      event("today", 100_000),
+      { ...event("unpriced", 12), agent: "codex" as const, model: "fixture-unknown" },
+    ];
+    const reports = createHistoryReports(yesterday.toISOString(), "UTC", NOW);
+    for (const entry of events) reports.push(entry);
+    const history = {
+      reports: reports.finish(),
+      coverage: { machines: [], files: 1, bytes: 100, indexedBytes: 100, oldest: yesterday.toISOString(),
+        newest: NOW.toISOString(), issues: 0, failedRoots: 0, indexedAt: NOW.toISOString() },
+    };
+    const indexed = setup([], { history: { read: async () => ({ version: 1, events: [], issues: 0, history }) } });
+    const raw = UsageStatusSummarySchema.parse(await (await setup(events).get()).json());
+    const summary = UsageStatusSummarySchema.parse(await (await indexed.get()).json());
+    expect(raw.byHarness).toHaveLength(2);
+    expect(summary.byHarness).toEqual(raw.byHarness);
+    expect(summary.todayMicroUsd).toBe(500_000);
+    expect(summary.last30MicroUsd).toBe(1_400_000);
   });
 
   it("refuses other users, bad queries and a closed flag", async () => {
