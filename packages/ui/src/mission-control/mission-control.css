@@ -103,10 +103,13 @@
 .mc-target:disabled { opacity: 0.5; cursor: not-allowed; }
 .mc-target:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .mc-radio { width: 16px; height: 16px; border-radius: var(--studio-radius-full); border: 1px solid var(--studio-border-strong); flex: none; }
-.mc-target[aria-checked="true"] .mc-radio { border: 5px solid var(--studio-text-primary); }
+.mc-target[aria-checked="true"] .mc-radio { border-color: var(--studio-text-primary); background: var(--studio-text-primary); }
 .mc-now { display: flex; align-items: center; gap: var(--studio-space-3); padding: var(--studio-space-3) var(--studio-space-4); border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); }
 .mc-checkbox { display: inline-flex; align-items: center; gap: var(--studio-space-2); font: var(--studio-text-small); color: var(--studio-text-muted); }
-.mc-dialog-wide { min-width: min(560px, 90vw); }
+/* Figma 85.6: a 600 px dialog; the body fills it instead of overflowing a 440 px one. */
+.st-dialog:has(> .mc-dialog-wide) { width: min(600px, 92vw); padding: 24px; }
+.mc-dialog-wide { display: flex; flex-direction: column; gap: var(--studio-space-3); margin-top: var(--studio-space-4); min-width: 0; }
+.mc-dialog-wide .mc-target { min-height: 60px; }
 .mc-steps { display: flex; flex-direction: column; gap: var(--studio-space-1-5); margin: 0; padding: 0; list-style: none; font: var(--studio-text-small); }
 .mc-steps li { display: flex; align-items: center; gap: var(--studio-space-2); }
 .mc-steps svg { width: 14px; height: 14px; color: var(--studio-text-muted); }
@@ -189,3 +192,5 @@
 .mc-share-table td.mc-title { font: var(--studio-text-small-medium); }
 .mc-share-table .sx-meter { display: block; width: 72px; min-width: 0; }
 .mc-account[data-level="critical"], .mc-account[data-level="out"] { border-color: var(--studio-status-needs-you); }
+.mc-dialog-wide ul.sx-list { gap: 0; }
+.mc-dialog-wide ul.sx-list > .mc-row { min-height: 22px; font: var(--studio-text-small); }
