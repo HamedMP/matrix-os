@@ -113,6 +113,13 @@ export class BrowserRunLifecycle {
    */
   async gateRiskyStep(runId: string, input: RiskyStepInput): Promise<GateVerdict> {
     return this.db.transaction().execute(async (trx): Promise<GateVerdict> => {
+      // Lock order matches setAccess (access row, then runs), so an action check never deadlocks with
+      // the owner turning access off. A run's computer never changes, so the unlocked read is safe.
+      const computer = (await sql<{ computer_id: string }>`SELECT computer_id FROM browser_runs WHERE run_id = ${runId}`.execute(trx)).rows[0];
+      if (!computer) throw new BrowserRunsError("not_found");
+      // Every action re-reads the computer's access: once it is off (or the row is gone) nothing runs.
+      const access = (await sql<{ state: string; mode: string }>`
+        SELECT state, mode FROM browser_agent_access WHERE computer_id = ${computer.computer_id} FOR SHARE`.execute(trx)).rows[0];
       const row = (await sql<Row>`SELECT * FROM browser_runs WHERE run_id = ${runId} FOR UPDATE`.execute(trx)).rows[0];
       if (!row) throw new BrowserRunsError("not_found");
       const run = toRun(row);
@@ -121,9 +128,6 @@ export class BrowserRunLifecycle {
         throw new BrowserRunsError("invalid_action");
       }
       if (run.state !== "browsing") throw new BrowserRunsError("invalid_action");
-      // Every action re-reads the computer's access: once it is off (or the row is gone) nothing runs.
-      const access = (await sql<{ state: string; mode: string }>`
-        SELECT state, mode FROM browser_agent_access WHERE computer_id = ${run.computerId} FOR SHARE`.execute(trx)).rows[0];
       if (access?.state !== "allowed") throw new BrowserRunsError("no_access");
       let riskClass = input.riskClass;
       if (riskClass === null) {
