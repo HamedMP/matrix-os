@@ -413,9 +413,14 @@ mod tests {
         let mut hold = ChildHold { child };
         assert!(hold.alive());
         drop(hold);
+        // The helper itself is reaped by the drop; what it started was
+        // signalled and may take a moment to go.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         // SAFETY: signal 0 only asks whether the group still has members.
-        let gone = unsafe { libc::killpg(pid, 0) } == -1;
-        assert!(gone, "the helper and what it started are gone");
+        while unsafe { libc::killpg(pid, 0) } != -1 {
+            assert!(std::time::Instant::now() < deadline, "the helper and what it started are gone");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]
