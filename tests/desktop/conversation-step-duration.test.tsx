@@ -28,3 +28,13 @@ it("shows each settled step's duration on Electron's work rows", () => {
   const { container } = render(<ConversationActivityGroup activities={[...rows, { id: "live", kind: "command", state: "running", label: "Run command", startedAt: "2026-12-09T18:00:14.000Z" }]} callbacks={{ copyText: vi.fn() }} />);
   expect([...container.querySelectorAll(".st-work-row")].map((row) => row.querySelector(".st-work-meta")?.textContent ?? null)).toEqual(["0.1s", "12s", null]);
 });
+
+// Fault: a step seen only as its completion event would show an invented "0.1s".
+it("shows no duration for a step whose only event is its completion", () => {
+  const { snapshot } = createCanonicalChatFixture("completed");
+  const run = snapshot.runs[0]!;
+  const activities = [{ chatId: snapshot.chat.id, runId: run.id, id: "e1", sequence: 1, occurredAt: "2026-12-09T18:00:00.000Z", type: "tool.progress" as const, toolCallId: "t1", label: "Read", status: "completed" as const }];
+  const rows = canonicalChatPresentation({ ...snapshot, activities })
+    .flatMap((turn) => turn.work.flatMap((entry) => entry.kind === "activity-group" ? entry.activities : []));
+  expect(rows[0]?.endedAt).toBeUndefined();
+});

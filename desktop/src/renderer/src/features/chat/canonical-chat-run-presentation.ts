@@ -148,6 +148,8 @@ export function runPresentation(
   const activityOrder: Array<{
     type: "tool" | "agent";
     id: string;
+    /** The step's first event, so a step seen only as its completion gets no end time. */
+    firstEventId: string;
     occurredAt: string;
     sequence?: number;
   }> = [];
@@ -163,6 +165,7 @@ export function runPresentation(
         activityOrder.push({
           type: "tool",
           id: activity.toolCallId,
+          firstEventId: activity.id,
           occurredAt: activity.occurredAt,
           ...(activity.sequence !== undefined ? { sequence: activity.sequence } : {}),
         });
@@ -174,6 +177,7 @@ export function runPresentation(
         activityOrder.push({
           type: "agent",
           id: activity.activityId,
+          firstEventId: activity.id,
           occurredAt: activity.occurredAt,
           ...(activity.sequence !== undefined ? { sequence: activity.sequence } : {}),
         });
@@ -241,8 +245,8 @@ export function runPresentation(
 
   const activityGroups: ConversationActivityGroupPresentation[] = [];
   // Step times for the 3b.3 row duration: first event, and the last one once the step settled.
-  const stepTiming = (startedAt: string, last: { occurredAt: string }, state: ConversationActivityPresentation["state"]) =>
-    ({ startedAt, ...(state !== "running" ? { endedAt: last.occurredAt } : {}) });
+  const stepTiming = (entry: { firstEventId: string; occurredAt: string }, last: { id: string; occurredAt: string }, state: ConversationActivityPresentation["state"]) =>
+    ({ startedAt: entry.occurredAt, ...(state !== "running" && last.id !== entry.firstEventId ? { endedAt: last.occurredAt } : {}) });
   for (const entry of activityOrder) {
     if (entry.type === "agent") {
       const activity = agentActivities.get(entry.id);
@@ -259,7 +263,7 @@ export function runPresentation(
           kind: activity.kind,
           state,
           label: activity.label,
-          ...stepTiming(entry.occurredAt, activity, state),
+          ...stepTiming(entry, activity, state),
           ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
           ...(activity.preview ? {
             preview: activity.preview,
@@ -285,7 +289,7 @@ export function runPresentation(
         kind: "tool",
         state,
         label: activity.label,
-        ...stepTiming(entry.occurredAt, activity, state),
+        ...stepTiming(entry, activity, state),
         ...(detail ? { detail, preview: detail, previewKind: "text" as const } : {}),
       }],
     });

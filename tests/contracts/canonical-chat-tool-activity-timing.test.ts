@@ -24,3 +24,10 @@ it("keeps when each tool step started and, once settled, when it ended", () => {
   expect(live?.startedAt).toBe("2026-12-09T18:00:14.000Z");
   expect(live?.endedAt).toBeUndefined();
 });
+
+// Fault: a step seen only as its completion event would show an invented "0.1s" (start and end are one event).
+it("gives no end time when the step's only event is its completion", () => {
+  const [only] = canonicalChatToolActivities(run, [progress("t9", 1, "2026-12-09T18:00:00.000Z", "completed")]);
+  expect(only?.state).toBe("completed");
+  expect(only?.endedAt).toBeUndefined();
+});
