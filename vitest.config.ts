@@ -51,6 +51,8 @@ export default defineConfig({
       "@matrix-os/contracts/work-computer-host": path.resolve(__dirname, "packages/contracts/src/work-computer-host.ts"),
       "@matrix-os/contracts/work-computers": path.resolve(__dirname, "packages/contracts/src/work-computers.ts"),
       "@matrix-os/contracts/studio": path.resolve(__dirname, "packages/contracts/src/studio/index.ts"),
+      "@matrix-os/contracts/schedules": path.resolve(__dirname, "packages/contracts/src/schedules.ts"),
+      "@matrix-os/contracts/tasks": path.resolve(__dirname, "packages/contracts/src/tasks.ts"),
       "@matrix-os/brand/studio": path.resolve(__dirname, "packages/brand/src/studio/index.ts"),
       "@matrix-os/ui/studio/model": path.resolve(__dirname, "packages/ui/src/studio/model/index.ts"),
       "@matrix-os/ui/studio": path.resolve(__dirname, "packages/ui/src/studio/index.ts"),
