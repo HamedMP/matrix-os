@@ -532,7 +532,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     }
     const resolveManagedTerminalTurn = () => managedTerminalChatTurn(options, detailRef.current, activeChatIdRef.current);
     if (options.managedTerminalControl && !resolveManagedTerminalTurn()) {
-      setSafeError("Select a terminal in the current Chat again.");
+      setSafeError(projectSkillProjectId ? "Remove the project skill before sending to a terminal." : "Select a terminal in the current Chat again.");
       return false;
     }
     submittingRef.current = true;

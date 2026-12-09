@@ -49,19 +49,38 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
     return () => { current.current = null; };
   }, [selected]);
   const dismiss = () => setChoice(key && (requestedTarget || recovery) ? { key, dismissed: true } : null);
-  const onSubmit: Props["onSubmit"] = (text, files, options) => {
-    if (choosing || needsSelection) return Promise.resolve(false);
-    if (!selected?.target || options?.retrySubmission) return props.onSubmit(text, files, options);
+  const onSubmit: Props["onSubmit"] = async (text, files, options) => {
+    if (choosing || needsSelection) return false;
+    if (!selected?.target || options?.retrySubmission) return (await props.onSubmit(text, files, options)) !== false;
     if (!scope || current.current !== selected || (props.isCurrentAuthority && !props.isCurrentAuthority())) {
-      return Promise.resolve(false);
+      return false;
     }
     current.current = null;
     setChoice(null);
     const attachmentRequestId = recovery?.upload.attachments === props.composer.attachments ? recovery.upload.requestId : undefined;
-    return props.onSubmit(text, files, {
-      ...options,
-      managedTerminalControl: { ...scope, target: selected.target, ...(attachmentRequestId ? { attachmentRequestId } : {}) },
-    });
+    let draftWasShown = false;
+    let admitted = false;
+    // react-doctor-disable-next-line react-hooks-js/todo -- An early throw must preserve the same recovery guard as a rejected submission.
+    try {
+      const result = await props.onSubmit(text, files, {
+        ...options,
+        onShown: () => {
+          draftWasShown = true;
+          options?.onShown?.();
+        },
+        onAccepted: (chatId) => {
+          admitted = true;
+          options?.onAccepted?.(chatId);
+        },
+        managedTerminalControl: { ...scope, target: selected.target, ...(attachmentRequestId ? { attachmentRequestId } : {}) },
+      });
+      admitted ||= result !== false;
+      return result !== false;
+    } finally {
+      if (!draftWasShown && !admitted) {
+        props.composer.requireManagedTerminalSelection(scope, attachmentRequestId ?? options?.clientRequestId ?? props.composer.requestId);
+      }
+    }
   };
 
   return <>
