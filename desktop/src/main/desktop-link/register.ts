@@ -1,7 +1,7 @@
 // Wires the desktop link service (spec 2716) into Electron main: 2698's pairing
 // (identity, key and Full Access), the owner's native approvals, this app's
 // private core, the computer bearers, wake and network events, sign-out and
-// quit. Inert until this device is paired with the primary computer.
+// quit. Inert until this device is paired with an eligible computer.
 import { hostname, release } from "node:os";
 import { pairingDeviceNoun, type PairedLinkIdentity } from "../desktop-pairing";
 import type { MacActivityHandle } from "../mac-activity/activity";
@@ -18,10 +18,10 @@ export interface DesktopLinkMainOptions {
   userData: string;
   home: string;
   appVersion: string;
-  localTerminals: Pick<LocalTerminalHost, "openStream">;
+  localTerminals: Pick<LocalTerminalHost, "openStream"> | null;
   /** 2698's pairing: the link proves this device's pairing key at the current revision. */
   pairing: {
-    linkIdentity(signal: AbortSignal): Promise<PairedLinkIdentity | null>;
+    linkIdentity(signal: AbortSignal, slot?: string): Promise<PairedLinkIdentity | null>;
     linkFullAccess(identity: PairedLinkIdentity): Promise<boolean>;
     open(): Promise<void>;
   };
@@ -90,7 +90,9 @@ export function bridgeDesktopLinkActivity(
   });
 }
 
-export function startDesktopLink(options: DesktopLinkMainOptions): DesktopLinkService {
+export function startDesktopLink(options: DesktopLinkMainOptions): DesktopLinkService | null {
+  const localTerminals = options.localTerminals;
+  if (!localTerminals) return null;
   const platform = process.platform;
   const service = createDesktopLinkService({
     pairing: options.pairing,
@@ -105,7 +107,7 @@ export function startDesktopLink(options: DesktopLinkMainOptions): DesktopLinkSe
       },
       fullAccess: (identity) => options.pairing.linkFullAccess(identity),
     },
-    openCore: () => options.localTerminals.openStream(),
+    openCore: () => localTerminals.openStream(),
     preferences: createDesktopLinkPreferenceStore(options.userData),
     home: options.home,
     deviceName: (options.deviceName ?? hostname().replace(/\.local$/, "")).slice(0, 64) || "desktop",

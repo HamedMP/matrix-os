@@ -41,7 +41,7 @@ export function createMacActionPairing(options: {
       || tracked.has(operation) || tracked.size >= MAX_TRACKED_ACTIONS) return null;
     const worker = new AbortController();
     const transport = createPairingTransport(options.auth, options.fetchFn, worker.signal);
-    if (!transport || operation.signal.aborted) return null;
+    if (!transport || transport.runtimeSlot !== "primary" || operation.signal.aborted) return null;
     tracked.set(operation, fullAccess);
     let timer: ReturnType<typeof setTimeout> | undefined;
     operation.signal.addEventListener("abort", close, { once: true });

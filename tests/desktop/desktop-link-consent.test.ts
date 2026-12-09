@@ -4,7 +4,7 @@
 // terminals the link started are covered; Stop forgets everything.
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopLinkConsent, describeRun, renderVisible, type DesktopLinkConsentRequest } from "../../desktop/src/main/desktop-link/consent";
-import { desktopLinkApproval } from "../../desktop/src/main/desktop-link/register";
+import { desktopLinkApproval, startDesktopLink } from "../../desktop/src/main/desktop-link/register";
 
 const terminal = (instance: string) => ({ instance, action: "open" as const, terminal: instance.split("@")[0]!, title: "Claude", program: "claude", cwd: "/home/me/app" });
 
@@ -299,6 +299,24 @@ describe("desktop link consent", () => {
 });
 
 describe("desktop link in Mac Activity", () => {
+  it("starts no Desktop Link or wake listeners without the local terminal backend", () => {
+    const computerToken = vi.fn();
+    const linkIdentity = vi.fn();
+    const powerMonitor = { on: vi.fn() };
+    const quitting = vi.fn();
+    expect(startDesktopLink({
+      userData: "/unused", home: "/unused", appVersion: "0.0.0",
+      localTerminals: null,
+      pairing: { linkIdentity, linkFullAccess: vi.fn(), open: vi.fn() },
+      showDialog: vi.fn(),
+      computerToken, powerMonitor, quitting,
+    })).toBeNull();
+    expect(linkIdentity).not.toHaveBeenCalled();
+    expect(computerToken).not.toHaveBeenCalled();
+    expect(powerMonitor.on).not.toHaveBeenCalled();
+    expect(quitting).not.toHaveBeenCalled();
+  });
+
   it("shows one entry while the link is on, through reconnects, and records how it ended", async () => {
     const { bridgeDesktopLinkActivity } = await import("../../desktop/src/main/desktop-link/register");
     let emit: (status: { slot: string; computerName: string; state: string }) => void = () => {};

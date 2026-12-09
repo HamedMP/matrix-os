@@ -29,7 +29,7 @@ const SavedLinkFullAccess = DesktopPairingStateSchema.extend({
   capability: z.literal("desktop-link"),
 });
 
-export interface KeyScope { origin: string; ownerId: string }
+export interface KeyScope { origin: string; ownerId: string; runtimeSlot?: string }
 
 export type PairingSafeStorage = SafeStorageLike & { getSelectedStorageBackend?(): string };
 
@@ -63,9 +63,12 @@ export function createPairingKeyStore(userData: string, safeStorage: PairingSafe
 
   function files(scope: KeyScope) {
     const id = createHash("sha256").update(JSON.stringify([scope.ownerId, scope.origin])).digest("hex");
+    const linkId = scope.runtimeSlot && scope.runtimeSlot !== "primary"
+      ? createHash("sha256").update(JSON.stringify([scope.ownerId, scope.origin, scope.runtimeSlot])).digest("hex")
+      : id;
     return {
       id, keyPath: join(directory, `device-${id}.bin`), fullAccessPath: join(directory, `chat-full-access-${id}.bin`),
-      linkFullAccessPath: join(directory, `desktop-link-full-access-${id}.bin`),
+      linkId, linkFullAccessPath: join(directory, `desktop-link-full-access-${linkId}.bin`),
     };
   }
 
@@ -224,16 +227,16 @@ export function createPairingKeyStore(userData: string, safeStorage: PairingSafe
 
   async function hasLinkFullAccess(scope: KeyScope, state: PairingState) {
     if (!state.deviceId) return false;
-    const { id, linkFullAccessPath } = files(scope);
+    const { linkId, linkFullAccessPath } = files(scope);
     const record = await readEncryptedRecord(linkFullAccessPath);
     if (record === null) return false;
     const saved = SavedLinkFullAccess.parse(record);
-    return saved.scope === id && matchingPairingState(state, saved);
+    return saved.scope === linkId && matchingPairingState(state, saved);
   }
 
   async function allowLinkFullAccess(scope: KeyScope, state: PairingState, signal: AbortSignal, assertCurrent: () => void) {
-    const { id, linkFullAccessPath } = files(scope);
-    const saved = SavedLinkFullAccess.parse({ ...state, scope: id, capability: "desktop-link" });
+    const { linkId, linkFullAccessPath } = files(scope);
+    const saved = SavedLinkFullAccess.parse({ ...state, scope: linkId, capability: "desktop-link" });
     await publishEncryptedRecord(linkFullAccessPath, saved, signal, temporary => {
       assertCurrent();
       return rename(temporary, linkFullAccessPath);

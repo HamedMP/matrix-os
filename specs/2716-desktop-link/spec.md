@@ -10,6 +10,11 @@ Related: [ENG-521](https://linear.app/matrix-os/issue/ENG-521) (Terminal window)
 This spec is the transport half of 2698: see [One system with 2698](#one-system-with-2698-hamed-2026-11-25).
 Builds on: `specs/651-desktop-terminal-window`, `specs/2706-terminal-window-herdr`.
 
+**Current rollout.** Desktop Link requires a local terminal backend. The
+Windows package currently lacks one, so it cannot create a Desktop Link pairing
+or grant Desktop Link Full Access. An existing Windows pairing can still be
+disconnected. The Windows terminal design below remains future work.
+
 ## Goal
 
 A person's Matrix computer (a cloud VPS, or an owned machine enrolled with the
@@ -167,10 +172,11 @@ keeps the affected grant blocked and offers a retry.
 
 - `desktop/src/main/index.ts` creates `createDesktopPairing` on every platform,
   not only `darwin`.
-- Menu: macOS app menu **Mac Pairing…** (unchanged); File menu **Pair This PC…**
-  (Windows) and **Pair This Desktop…** (Linux). Dialog copy uses the same noun
-  (this Mac, this PC, this desktop). Chat Full Access for Mac Verification stays
-  macOS-only.
+- Menu: macOS app menu **Mac Pairing…**. On Linux with an available backend,
+  use File → **Pair This Desktop…**. If the build lacks a terminal backend, the
+  **Desktop Pairing…** File menu only manages an existing pairing or explains
+  that the link is unavailable. Mac Verification pairing stays available on
+  the Mac independently of Desktop Link.
 - The Terminal window panel shows the link's state with Turn off / Turn on and,
   when unpaired, **Pair this device with your computer…**, which opens the same
   native dialog (IPC `desktop-link:pair`).
@@ -255,10 +261,10 @@ node-pty ships in the Windows package only.
 
 ## Journey
 
-1. **Pair on the desktop.** The person pairs the desktop with their primary
-   computer through 2698's pairing dialog (Mac Pairing… on macOS, Pair This PC…
-   on Windows, Pair This Desktop… on Linux, or from the Terminal window panel).
-   Pairing opens the link. Off by default; never paired implicitly.
+1. **Pair on the desktop.** With a supported terminal backend, the person
+   pairs the desktop with the selected eligible computer through Mac Pairing… on
+   macOS, Pair This Desktop… on Linux, or the Terminal window panel. Pairing
+   opens the link. It is off by default and requires explicit consent.
 2. **See it on the computer.** Within 5 s the computer's Terminal app (Web
    Desktop, Web Canvas, Electron OS view) shows a **Desktops** group with
    "Hamed's MacBook Pro · macOS arm64 · Online", its terminals with status, and

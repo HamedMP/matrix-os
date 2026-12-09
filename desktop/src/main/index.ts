@@ -119,7 +119,7 @@ import { createLocalTerminalHost, type LocalTerminalHost } from "./local-termina
 import { startDesktopLink, type DesktopLinkService } from "./desktop-link/register";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
 import { createLocalTerminalStreams, liveContents, type LocalTerminalStreams } from "./local-terminals/streams";
-import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
+import { hasLocalTerminalBackend, localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "../shared/local-terminals";
 import { connect as connectSocket } from "node:net";
 import { homedir, userInfo } from "node:os";
@@ -171,7 +171,10 @@ let shortcutWiring: Awaited<ReturnType<typeof installShortcuts>> | null = null;
 let localTerminalStreams: LocalTerminalStreams | null = null;
 let desktopLink: DesktopLinkService | null = null;
 /** What the desktop link calls the computer this device paired with (spec 2716). */
-const pairedComputerName = (status: AuthStatus): string => (status.signedIn && status.handle ? status.handle : "Matrix computer");
+const pairedComputerName = (status: AuthStatus): string => {
+  if (!status.signedIn) return "Matrix computer";
+  return status.runtimeSlot === "primary" ? status.handle : status.runtimeSlot;
+};
 let reopenPreviewWindow: (() => Promise<void>) | undefined;
 let navigationCache: ReturnType<typeof createNavigationCache> | null = null;
 let chatgptPlan: ReturnType<typeof createNativeChatgptPlanService> | null = null;
@@ -433,7 +436,7 @@ if (!gotLock) {
           fileDownloads?.cancelAll();
           organizationDriveTransfers?.cancelAll();
           localChatImports?.cancelAll();localUsage?.cancel();
-          desktopLink?.authChanged(status.signedIn ? { signedIn: true, userId: status.userId, handle: status.handle } : { signedIn: false });
+          desktopLink?.authChanged(status);
           sendEvent("auth:changed", {
             signedIn: status.signedIn,
             ...(status.signedIn ? {
@@ -452,12 +455,15 @@ if (!gotLock) {
       });
       notifications = desktopNotifications;
       disposeNotifications = desktopNotifications.dispose;
-      // 2698 pairing on every platform; it is also the desktop link's identity and switch (spec 2716).
+      const localRuntime = resolveLocalTerminalRuntime({
+        isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, userData, home: homedir(), env: process.env,
+      });
+      const desktopLinkAvailable = hasLocalTerminalBackend(process.platform, localRuntime.binaryPath);
       const desktopPairing = createDesktopPairing({
-        auth, safeStorage, userData, window: () => mainWindow,
-        onPaired: () => void desktopLink?.enable("primary", pairedComputerName(auth.getStatus()))
+        auth, safeStorage, userData, desktopLinkAvailable, window: () => mainWindow,
+        onPaired: (slot) => void desktopLink?.enable(slot, pairedComputerName(auth.getStatus()))
           .catch((error: unknown) => logMainError("desktop link did not start", error)),
-        onDisconnecting: () => void desktopLink?.disable("primary")
+        onDisconnecting: (slot) => void desktopLink?.disable(slot)
           .catch((error: unknown) => logMainError("desktop link did not stop", error)),
         onLinkFullAccessRevoking: (scope) => desktopLink?.revokeFullAccess(scope),
       });
@@ -777,7 +783,7 @@ if (!gotLock) {
         window: () => mainWindow ?? terminalWindowController.current(),
         getScope: getMacActivityScope,
         async stop() {
-          await Promise.all([chatElectronPreview.cancel("stopped"), macTerminalChecks.stopAll(), desktopLink?.disable("primary")]);
+          await Promise.all([chatElectronPreview.cancel("stopped"), macTerminalChecks.stopAll(), desktopLink?.disableAll()]);
         },
       }) : null;
       refreshMacActivity = () => {
@@ -801,9 +807,6 @@ if (!gotLock) {
         isTrustedSender: (event) => !macActivityQuit?.isFenced() && senderRole(windowSenders, event) === "main",
       });
       cancelChatElectronPreview = chatElectronPreview.cancel;
-      const localRuntime = resolveLocalTerminalRuntime({
-        isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, userData, home: homedir(), env: process.env,
-      });
       const streams = localTerminalStreams = createLocalTerminalStreams({ target: () => liveContents(terminalWindowController.current()), createChannel: () => new MessageChannelMain() });
       const localTerminalHost = createLocalTerminalHost({
         ...localRuntime,
@@ -817,8 +820,8 @@ if (!gotLock) {
       }, { ...streams.sink, facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }) });
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
-      desktopLink = startDesktopLink({ userData, home: homedir(), appVersion: app.getVersion(), localTerminals: localTerminalHost, pairing: desktopPairing, showDialog: (request) => showMacActivityDialog(mainWindow, request), ...(macActivity ? { activity: (kind) => macActivity.begin(kind) } : {}), computerToken: (slot) => terminalCredentials.token(slot), powerMonitor, quitting: (listener) => app.prependOnceListener("will-quit", listener) });
-      { const restored = auth.getStatus(); desktopLink.seedAccount(restored.signedIn ? { signedIn: true, userId: restored.userId, handle: restored.handle } : { signedIn: false }); }
+      desktopLink = startDesktopLink({ userData, home: homedir(), appVersion: app.getVersion(), localTerminals: desktopLinkAvailable ? localTerminalHost : null, pairing: desktopPairing, showDialog: (request) => showMacActivityDialog(mainWindow, request), ...(macActivity ? { activity: (kind) => macActivity.begin(kind) } : {}), computerToken: (slot) => terminalCredentials.token(slot), powerMonitor, quitting: (listener) => app.prependOnceListener("will-quit", listener) });
+      { const restored = auth.getStatus(); desktopLink?.seedAccount(restored.signedIn ? { signedIn: true, userId: restored.userId, handle: restored.handle } : { signedIn: false }); }
       registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
         auth,
@@ -1076,7 +1079,7 @@ if (!gotLock) {
         sendTerminalCommand: (command) => sendTerminalWindowEvent("terminal-window:command", command),
         mainWindow: () => mainWindow,
         terminalWindow: () => terminalWindowController.current(), appWindow: () => installedApps?.focusedWindow() ?? null,
-        thirdPartyNoticesPath: localRuntime.noticesPath, shortcuts: shortcuts.service,
+        thirdPartyNoticesPath: localRuntime.noticesPath, desktopLinkAvailable, shortcuts: shortcuts.service,
         focusMain: focusMainWindow,
         restoreMain: () => {
           void reopenMainWindow?.().catch((error: unknown) => logMainError("window restore failed", error));
