@@ -20,7 +20,7 @@ import {
   type ResearchSource,
 } from "./research-model.js";
 import { ResearchSourceIcon } from "./ResearchSourceIcon.js";
-import { useResearch, type ResearchState } from "./use-research.js";
+import { researchRetrieval, useResearch, type ResearchState } from "./use-research.js";
 import "./research.css";
 
 export interface ResearchViewProps {
@@ -85,11 +85,20 @@ function AnswerBlock({ result, presentation, highlighted, onCite }: {
   );
 }
 
+/** What an empty Searched panel says: an invitation only before the first question. */
+const EMPTY_SOURCES_COPY: Record<ResearchState["phase"], string> = {
+  idle: "Sources appear here after you ask.",
+  loading: "",
+  done: "No sources matched.",
+  failed: "No sources came back.",
+  timed_out: "No sources came back.",
+};
+
 function SourcesPanel({ state, presentation, highlighted, listRef }: {
   state: ResearchState; presentation?: ResearchPresentation; highlighted: number | null; listRef: RefObject<HTMLUListElement | null>;
 }) {
   const result = state.phase === "done" ? state.result : null;
-  const retrieval = state.phase === "loading" ? state.retrieval : result ? { sources: result.sources, searched: result.scope.searched } : null;
+  const retrieval = researchRetrieval(state);
   const sources: readonly ResearchSource[] = retrieval?.sources ?? [];
   const searched = retrieval ? searchedSummary(retrieval.searched) : null;
   const dropped = result ? droppedGoogleNote(result.scope.droppedGoogle, result.route) : null;
@@ -112,7 +121,7 @@ function SourcesPanel({ state, presentation, highlighted, listRef }: {
   } else if (state.phase === "loading") {
     body = <div className="mxr-source-skeleton" aria-hidden="true"><span /><span /><span /></div>;
   } else {
-    body = <p className="mxr-note">{result ? "No sources matched." : "Sources appear here after you ask."}</p>;
+    body = <p className="mxr-note">{EMPTY_SOURCES_COPY[state.phase]}</p>;
   }
   return (
     <section className="mxr-sources" aria-labelledby="mxr-sources-title">
@@ -202,7 +211,7 @@ export function ResearchView({ client, presentation, initialQuery, deadlineMs, o
       <header className="mxr-header">
         <span className="mxr-title">Research</span>
         <span className="mxr-subtitle">Files, mail and connected knowledge</span>
-        {presentation ? <span className="mxr-sample"><Pill>Sample answer</Pill></span> : null}
+        {presentation ? <span className="mxr-sample"><Pill title="Seeded demo answer, not from your data">Sample answer</Pill></span> : null}
       </header>
       <div className="mxr-body">
         <div className="mxr-main">

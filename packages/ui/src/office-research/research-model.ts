@@ -14,8 +14,17 @@ export const RESEARCH_FIXTURE_FLAG = "studio_v2_research_fixture" satisfies Stud
 /** Research, then each ancestor up to `studio_v2`: every one must be on. */
 export const RESEARCH_FLAG_CHAIN: readonly StudioV2Flag[] = studioV2FlagChain(RESEARCH_FLAG);
 export const RESEARCH_BUILTIN_PATH = "__research__";
-/** WS-7's own ask timeout; the server answers `timed_out` at the same point. */
-export const RESEARCH_DEADLINE_MS = BRAIN_ASK_TIMEOUT_MS;
+/**
+ * WS-7's client allows an ask 40 s on the wire (`ASK_TIMEOUT_MS` in packages/ui/src/brain/brain-client.ts,
+ * not exported): the gateway's 30 s `BRAIN_ASK_TIMEOUT_MS` plus retrieval and latency. Mirror it here.
+ * swarm-stub: import WS-7's constant once brain-client exports it.
+ */
+const WS7_ASK_TRANSPORT_MS = BRAIN_ASK_TIMEOUT_MS + 10_000;
+/**
+ * Research's own last-resort deadline sits past WS-7's transport, so the server's `timed_out` result, a
+ * late answer, or the transport's own error always arrives first.
+ */
+export const RESEARCH_DEADLINE_MS = WS7_ASK_TRANSPORT_MS + 5_000;
 
 export const RESEARCH_LIMITS = {
   questionChars: 2000,
@@ -61,7 +70,8 @@ export type ResearchSource = ResearchResult["sources"][number];
 export type ResearchStatus = ResearchResult["status"];
 export type ResearchRetrieval = z.infer<typeof RetrievalSchema>;
 
-export type ResearchIconKind = ResearchSource["type"] | "org_drive" | "jira" | "notion";
+/** Live sources use their type's neutral glyph; brand marks (`gmail`, `jira`, `notion`) come only from the seeded fixture. */
+export type ResearchIconKind = ResearchSource["type"] | "org_drive" | "gmail" | "jira" | "notion";
 
 /**
  * Fixture-only presentation: the Figma connector rows (Org drive, Mail, Jira, Notion), chip labels and
@@ -211,7 +221,7 @@ export const RESEARCH_FIXTURE_RESULT: ResearchResult = {
 
 const FIGMA_ROWS: Record<string, { origin: string; icon: ResearchIconKind; chip?: string }> = {
   "fixture-acme-msa": { origin: "Org drive", icon: "org_drive", chip: "MSA v4 §7" },
-  "fixture-rosa-mail": { origin: "Mail", icon: "email", chip: "Email · Sep 14" },
+  "fixture-rosa-mail": { origin: "Mail", icon: "gmail", chip: "Email · Sep 14" },
   "fixture-ops-188": { origin: "Jira", icon: "jira", chip: "OPS-188" },
   "fixture-uptime-policy": { origin: "Notion", icon: "notion" },
 };

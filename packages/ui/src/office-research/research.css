@@ -27,7 +27,7 @@
 .mxr-root .mxr-thread:focus { outline: none; }
 
 .mxr-question {
-  margin: 0; max-width: min(448px, 100%); padding: 10px 14px; border-radius: calc(var(--studio-radius-md) * 2);
+  margin: 0; max-width: min(448px, 100%); padding: calc(var(--studio-space-2) + 2px) calc(var(--studio-space-3) + 2px); border-radius: calc(var(--studio-radius-md) * 2);
   background: var(--studio-chat-user-bubble); font: var(--studio-text-chat); letter-spacing: var(--studio-text-chat-tracking);
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
@@ -83,12 +83,15 @@
 .mxr-source[aria-current="true"] { border-color: var(--studio-tint-text-info); background: var(--studio-tint-info); }
 .mxr-source-icon { display: inline-flex; flex: none; width: 14px; height: 14px; color: var(--studio-text-muted); }
 .mxr-source-icon svg { display: block; width: 14px; height: 14px; }
-/* Catalog brand marks: bare on Light; on a light tile in Dark so Jira and Notion keep their contrast. */
+/*
+ * Catalog brand marks: bare on Light; in Dark on the inverse fill (`--studio-action-primary`, the surface
+ * that flips light in Dark) so Jira and Notion keep their contrast.
+ */
 .mxr-mark { display: grid; place-items: center; width: 14px; height: 14px; border-radius: calc(var(--studio-radius-sm) / 2); }
-[data-studio-v2][data-studio-theme="dark"] .mxr-mark { background: var(--studio-text-primary); }
+[data-studio-v2][data-studio-theme="dark"] .mxr-mark { background: var(--studio-action-primary); }
 [data-studio-v2][data-studio-theme="dark"] .mxr-mark svg { width: 10px; height: 10px; }
 @media (prefers-color-scheme: dark) {
-  [data-studio-v2]:not([data-studio-theme="light"]) .mxr-mark { background: var(--studio-text-primary); }
+  [data-studio-v2]:not([data-studio-theme="light"]) .mxr-mark { background: var(--studio-action-primary); }
   [data-studio-v2]:not([data-studio-theme="light"]) .mxr-mark svg { width: 10px; height: 10px; }
 }
 .mxr-source-title {
@@ -98,9 +101,12 @@
 .mxr-source-origin { flex: none; font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-muted); }
 .mxr-note { margin: 0; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); }
 
-/* A narrow Studio split stacks Searched under the answer instead of squeezing both (last, so it wins). */
+/*
+ * A narrow Studio split stacks Searched under the answer instead of squeezing both (last, so it wins).
+ * The thread and Searched each scroll; the composer never leaves the screen.
+ */
 @container (max-width: 640px) {
-  .mxr-body { flex-direction: column; overflow-y: auto; }
-  .mxr-main { flex: none; min-height: 60%; }
-  .mxr-sources { width: auto; max-width: none; border-left: 0; border-top: 1px solid var(--studio-border-default); overflow: visible; }
+  .mxr-body { flex-direction: column; }
+  .mxr-main { flex: 1 1 auto; min-height: 0; }
+  .mxr-sources { flex: 0 1 auto; width: auto; max-width: none; max-height: 40%; border-left: 0; border-top: 1px solid var(--studio-border-default); }
 }

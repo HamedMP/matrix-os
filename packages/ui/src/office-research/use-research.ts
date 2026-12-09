@@ -8,15 +8,32 @@ import {
 
 export const RESEARCH_FAILED_COPY = "Couldn't research that right now.";
 
-/** `done` carries every WS-7 status; `failed` and `timed_out` here are the transport and deadline outcomes. */
+/**
+ * `done` carries every WS-7 status; `failed` and `timed_out` here are the transport and deadline outcomes.
+ * Those two keep the retrieval that already arrived, as WS-7's `useBrainAsk` keeps its sources on error.
+ */
 export type ResearchState =
   | { phase: "idle" }
   | { phase: "loading"; question: string; retrieval: ResearchRetrieval | null }
   | { phase: "done"; question: string; result: ResearchResult }
-  | { phase: "failed"; question: string; message: string }
-  | { phase: "timed_out"; question: string };
+  | { phase: "failed"; question: string; message: string; retrieval: ResearchRetrieval | null }
+  | { phase: "timed_out"; question: string; retrieval: ResearchRetrieval | null };
 
 interface Run { id: number; timer: ReturnType<typeof setTimeout> }
+
+/** The sources on screen for a state: what retrieval returned, or the result's own. */
+export function researchRetrieval(state: ResearchState): ResearchRetrieval | null {
+  switch (state.phase) {
+    case "idle": return null;
+    case "done": return { sources: state.result.sources, searched: state.result.scope.searched };
+    default: return state.retrieval;
+  }
+}
+
+/** Keeps the retrieval on screen when the next state is the same question again (a retry or an ending). */
+function keptRetrieval(current: ResearchState, question: string): ResearchRetrieval | null {
+  return current.phase !== "idle" && current.question === question ? researchRetrieval(current) : null;
+}
 
 function failureCopy(error: unknown): string {
   if (error instanceof BrainRequestError && BrainErrorCodeSchema.safeParse(error.code).success) return brainErrorCopy(error.code);
@@ -32,7 +49,7 @@ function errorName(error: unknown): string {
 /**
  * WS-7's `useBrainAsk` behaviour (sources first from `askSources`, then the answer from `ask`; a newer
  * question supersedes an older one; a retry keeps its sources on screen), plus what Research needs on
- * top: Stop, and WS-7's 30 s ask timeout as a client deadline.
+ * top: Stop, and a last-resort client deadline past WS-7's 40 s ask transport (RESEARCH_DEADLINE_MS).
  * swarm-stub: useBrainAsk from WS-7 — swap to it once it gains cancel and a deadline. `BrainClient`
  * calls take no AbortSignal yet, so Stop and the deadline drop the reply rather than abort the request.
  */
@@ -56,17 +73,11 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
     const timer = setTimeout(() => {
       if (!live()) return;
       stop();
-      setState({ phase: "timed_out", question });
+      setState((current) => ({ phase: "timed_out", question, retrieval: keptRetrieval(current, question) }));
     }, deadlineMs);
     run.current = { id, timer };
     // A retry of the same question keeps its sources on screen while it runs again.
-    setState((current) => ({
-      phase: "loading",
-      question,
-      retrieval: current.phase === "done" && current.question === question
-        ? { sources: current.result.sources, searched: current.result.scope.searched }
-        : current.phase === "loading" && current.question === question ? current.retrieval : null,
-    }));
+    setState((current) => ({ phase: "loading", question, retrieval: keptRetrieval(current, question) }));
     const request = { question, scope: { kind: "all" as const } };
     client.askSources(request).then((reply) => {
       const retrieval = parseResearchRetrieval(reply);
@@ -83,7 +94,7 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
         result = parseResearchResult(reply);
       } catch (error) {
         console.warn("[research] result rejected", errorName(error));
-        setState({ phase: "failed", question, message: RESEARCH_FAILED_COPY });
+        setState((current) => ({ phase: "failed", question, message: RESEARCH_FAILED_COPY, retrieval: keptRetrieval(current, question) }));
         return;
       }
       setState({ phase: "done", question, result });
@@ -92,7 +103,7 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
       if (!live()) return;
       stop();
       console.warn("[research] ask failed", errorName(error));
-      setState({ phase: "failed", question, message: failureCopy(error) });
+      setState((current) => ({ phase: "failed", question, message: failureCopy(error), retrieval: keptRetrieval(current, question) }));
     });
   }, [client, deadlineMs, stop]);
 
