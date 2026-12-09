@@ -87,19 +87,47 @@ type SearchPageFetcher = (cursor: string, signal: AbortSignal) => Promise<StoreS
 const NO_MORE: SearchPageFetcher = () => Promise.resolve({ items: [], nextCursor: null, asOf: new Date(0).toISOString(), stale: false, match: "all" });
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
+/** Service names as listings carry them: the Store's Home, then this page's results, then the id. */
+function searchServiceNames(serviceNames: ReadonlyMap<string, string>, state: SearchState): Map<string, string> {
+  const names = new Map(serviceNames);
+  if (state.status === "ready") for (const { listing } of state.page.items) for (const s of listing.worksWith) if (!names.has(s.id)) names.set(s.id, s.name);
+  return names;
+}
+
+/** Figma 79.2 filter bar: Category, Works with chips (active ones keep an ×), and Clear filters with results. */
+function SearchFilterBar({ filters, setFilters, inventory, names, onClear }: {
+  filters: StoreSearchFilters; setFilters(f: StoreSearchFilters): void; inventory: Inventory; names: ReadonlyMap<string, string>; onClear?(): void;
+}) {
+  const selected = new Set(filters.worksWith);
+  // Every active filter stays visible (and removable), then other connections up to eight chips.
+  const connected = [...new Set([...filters.worksWith, ...(inventory ?? []).filter(c => c.status === "active").map(c => c.service)])]
+    .slice(0, Math.max(8, filters.worksWith.length));
+  const toggleService = (id: string) => setFilters({ ...filters, worksWith: selected.has(id) ? filters.worksWith.filter(s => s !== id) : [...filters.worksWith, id] });
+  return (
+    <div className="mxst-filters" role="group" aria-label="Filters">
+      <Select value={filters.category ?? ""} onValueChange={next => setFilters({ ...filters, category: next === "all" ? null : next as StoreCategoryId })}>
+        <SelectTrigger size="sm" aria-label="Category"><SelectValue placeholder="Category" /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All categories</SelectItem>
+          {STORE_CATEGORIES.map(c => <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      {connected.map(service => (
+        <button key={service} type="button" className="mxst-filter-chip" aria-pressed={selected.has(service)} onClick={() => toggleService(service)}>
+          {selected.has(service) ? <X size={12} aria-hidden="true" /> : null}Works with {names.get(service) ?? service}
+        </button>
+      ))}
+      {onClear ? <Button variant="ghost" size="sm" className="mxst-filters__clear" onClick={onClear}>Clear filters</Button> : null}
+    </div>
+  );
+}
+
 export function StoreSearchPageView({ q, state, retry, filters, setFilters, inventory, serviceNames = NO_NAMES, iconUrl, onBuild, actions, fetchMore = NO_MORE }: {
   q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; setFilters(f: StoreSearchFilters): void; fetchMore?: SearchPageFetcher;
   inventory: Inventory; serviceNames?: ReadonlyMap<string, string>; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; actions: Actions;
 }) {
   const skeleton = useDelayedTrue(state.status === "loading");
-  const selected = new Set(filters.worksWith);
-  // Every active filter stays visible (and removable), then other connections up to eight chips.
-  const connected = [...new Set([...filters.worksWith, ...(inventory ?? []).filter(c => c.status === "active").map(c => c.service)])]
-    .slice(0, Math.max(8, filters.worksWith.length));
-  // Names as listings carry them: the Store's Home, then this page's results, then the id.
-  const names = new Map(serviceNames);
-  if (state.status === "ready") for (const { listing } of state.page.items) for (const s of listing.worksWith) if (!names.has(s.id)) names.set(s.id, s.name);
-  const toggleService = (id: string) => setFilters({ ...filters, worksWith: selected.has(id) ? filters.worksWith.filter(s => s !== id) : [...filters.worksWith, id] });
+  const names = searchServiceNames(serviceNames, state);
   const prompt = appGalleryBuildPromptForStore(q);
   const filtersOn = filters.category !== null || filters.worksWith.length > 0 || filters.readyFirst;
   const clearFilters = filtersOn ? () => setFilters({ category: null, worksWith: [], readyFirst: false }) : undefined;
@@ -107,21 +135,7 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
   const hasResults = state.status === "ready" && state.page.items.length > 0 && state.page.match === "all";
   return (
     <section aria-labelledby="mxst-search-title" className="mxst-search">
-      <div className="mxst-filters" role="group" aria-label="Filters">
-        <Select value={filters.category ?? ""} onValueChange={next => setFilters({ ...filters, category: next === "all" ? null : next as StoreCategoryId })}>
-          <SelectTrigger size="sm" aria-label="Category"><SelectValue placeholder="Category" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All categories</SelectItem>
-            {STORE_CATEGORIES.map(c => <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        {connected.map(service => (
-          <button key={service} type="button" className="mxst-filter-chip" aria-pressed={selected.has(service)} onClick={() => toggleService(service)}>
-            {selected.has(service) ? <X size={12} aria-hidden="true" /> : null}Works with {names.get(service) ?? service}
-          </button>
-        ))}
-        {clearFilters && hasResults ? <Button variant="ghost" size="sm" className="mxst-filters__clear" onClick={clearFilters}>Clear filters</Button> : null}
-      </div>
+      <SearchFilterBar filters={filters} setFilters={setFilters} inventory={inventory} names={names} onClear={hasResults ? clearFilters : undefined} />
       <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory} onClearFilters={clearFilters}
         onToggleReady={() => setFilters({ ...filters, readyFirst: !filters.readyFirst })}
         iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} fetchMore={fetchMore} />
