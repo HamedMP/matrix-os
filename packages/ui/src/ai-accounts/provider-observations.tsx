@@ -50,7 +50,9 @@ export function providerPoolObservations(snapshot: ProviderSettingsSnapshot, now
       : [reading("Allowance", usage.usedBasisPoints, usage.resetsAt)] };
   }
   const spentToday = creditSpentToday(snapshot, now);
-  if (spentToday !== null) observations[MATRIX_CREDIT_REF] = { windows: [], fallbackDetail: `${usdFromMicros(spentToday)} today` };
+  if (spentToday !== null) observations[MATRIX_CREDIT_REF] = {
+    windows: [], fallbackDetail: `${usdFromMicros(spentToday)} today`, fallbackDetailHint: "Since 00:00 UTC",
+  };
   return observations;
 }
 
