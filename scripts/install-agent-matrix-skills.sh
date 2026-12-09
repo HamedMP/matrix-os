@@ -67,7 +67,7 @@ fi
 
 for skill in "${skills[@]}"; do
   case "$skill" in
-    animate|animation-accessibility|animation-performance|animation-vocabulary|apple-design|css-animations|emil-design-eng|review-animations|shadcn)
+    animate|animation-accessibility|animation-performance|animation-vocabulary|apple-design|css-animations|emil-design-eng|matrix-agents|review-animations|shadcn)
       skill_name="$skill" ;;
     *) skill_name="matrix-$skill" ;;
   esac

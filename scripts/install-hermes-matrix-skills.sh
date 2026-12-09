@@ -29,7 +29,7 @@ fi
 
 for skill_dir in accounting-preparation animate animation-accessibility animation-performance animation-vocabulary app-builder app-ui-patterns apple-design browser-admin build-matrix-view chat-import collaborative-app-builder css-animations debug-app design-system dev-vps emil-design-eng information-collection integrations jev-email-triage landing-design mac-verification matrix-agents office-documents personal-daily-brief review-animations shadcn; do
   case "$skill_dir" in
-    animate|animation-accessibility|animation-performance|animation-vocabulary|apple-design|css-animations|emil-design-eng|review-animations|shadcn)
+    animate|animation-accessibility|animation-performance|animation-vocabulary|apple-design|css-animations|emil-design-eng|matrix-agents|review-animations|shadcn)
       skill_name="$skill_dir" ;;
     *) skill_name="matrix-$skill_dir" ;;
   esac
