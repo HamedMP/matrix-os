@@ -48,7 +48,27 @@ describe("80.6 shared notes", () => {
     fail = true;
     fireEvent.change(box, { target: { value: "Second" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Note not saved");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Note not saved. Try again.");
     await waitFor(() => expect(box.value).toBe("Second"));
+  });
+
+  // Faults (review): "Retry" text with nothing to press; a double click posting the note twice.
+  it("retries a failed load, and locks Add while a note is saving", async () => {
+    let finish: (value: SpaceNote) => void = () => undefined;
+    const client = clientWith([], () => new Promise((resolve) => { finish = resolve; }));
+    const load = vi.mocked(client.nodes.notes);
+    load.mockRejectedValueOnce(new Error("offline"));
+    render(<SharedNotes client={client} nodeId="root" now={NOW} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Notes unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No notes yet. Children read these with matrix read.")).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByRole("textbox", { name: "Add a note" }), { target: { value: "Once" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(client.nodes.appendNote).toHaveBeenCalledTimes(1);
+    finish(note("4", "you", "Once", 0));
+    expect(await screen.findByText("Once")).toBeTruthy();
   });
 });

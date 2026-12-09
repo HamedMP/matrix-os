@@ -14,3 +14,4 @@
 .st-notes-input { flex: 1; min-width: 0; }
 .st-notes-input > .st-input { width: 100%; box-sizing: border-box; }
 .st-notes-error { margin: 0; padding: 0 12px 12px; font: var(--studio-text-caption); color: var(--studio-tint-text-failed); }
+.st-notes-failed { display: flex; align-items: center; gap: 8px; }

@@ -16,6 +16,9 @@ export function SharedNotes({ client, nodeId, now }: { client: AgentsClient; nod
   const [older, setOlder] = useState(0);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
   const at = now ?? Date.now();
 
   useEffect(() => {
@@ -24,13 +27,18 @@ export function SharedNotes({ client, nodeId, now }: { client: AgentsClient; nod
       if (!live) return;
       setNotes(result.notes);
       setOlder(result.olderEvicted);
-    }, () => { if (live) setError("Notes unavailable · Retry"); });
+      setLoadFailed(false);
+    }, (failure: unknown) => {
+      console.warn("[agents] notes load failed:", failure instanceof Error ? failure.name : "unknown_error");
+      if (live) setLoadFailed(true);
+    });
     return () => { live = false; };
-  }, [client, nodeId]);
+  }, [client, nodeId, attempt]);
 
   async function append() {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || saving) return;
+    setSaving(true);
     try {
       const note = await client.nodes.appendNote(nodeId, text);
       setNotes((current) => [...(current ?? []), note].slice(-500));
@@ -38,7 +46,9 @@ export function SharedNotes({ client, nodeId, now }: { client: AgentsClient; nod
       setError(null);
     } catch (failure: unknown) {
       console.warn("[agents] note append failed:", failure instanceof Error ? failure.name : "unknown_error");
-      setError("Note not saved · Retry");
+      setError("Note not saved. Try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -51,7 +61,13 @@ export function SharedNotes({ client, nodeId, now }: { client: AgentsClient; nod
         <span className="st-notes-meta">notes.md</span>
       </header>
       {older > 0 ? <p className="st-notes-meta st-notes-pad">{older} older notes</p> : null}
-      {notes === null && !error ? <p className="st-notes-meta st-notes-pad">Loading…</p> : null}
+      {loadFailed ? (
+        <div className="st-notes-pad st-notes-failed">
+          <p role="alert" className="st-notes-meta">Notes unavailable.</p>
+          <Button tone="studio" variant="ghost" size="sm" onClick={() => { setLoadFailed(false); setAttempt((value) => value + 1); }}>Retry</Button>
+        </div>
+      ) : null}
+      {notes === null && !loadFailed ? <p className="st-notes-meta st-notes-pad">Loading…</p> : null}
       {notes?.length === 0 ? <p className="st-notes-meta st-notes-pad">No notes yet. Children read these with matrix read.</p> : null}
       {notes && notes.length > 0 ? (
         <ol className="st-notes-list">
@@ -69,7 +85,7 @@ export function SharedNotes({ client, nodeId, now }: { client: AgentsClient; nod
         void append();
       }}>
         <Input tone="studio" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={2_048} aria-label="Add a note" placeholder="Add a note for every child" className="st-notes-input" />
-        <Button tone="studio" variant="secondary" size="sm" type="submit" disabled={!draft.trim()}>Add</Button>
+        <Button tone="studio" variant="secondary" size="sm" type="submit" disabled={!draft.trim() || saving}>Add</Button>
       </form>
       {error ? <p role="alert" className="st-notes-error">{error}</p> : null}
     </section>
