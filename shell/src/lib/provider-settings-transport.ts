@@ -13,7 +13,7 @@ import {
   type ProviderSettingsSnapshot,
   type ProviderHarnessKind,
 } from "@matrix-os/contracts";
-import { openProviderAgentSetup, ProviderSettingsTransportError, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
+import { readProviderSettingsStream, openProviderAgentSetup, ProviderSettingsTransportError, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
 import { terminalRefKey } from "../components/terminal/terminal-session-id";
 import { getGatewayUrl } from "./gateway";
 import { PROVIDER_SETTINGS_CHANGED_EVENT } from "./canonical-provider-setup";
@@ -27,6 +27,7 @@ export { ProviderSettingsTransportError } from "@matrix-os/ui";
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export interface ProviderSettingsTransport {
+  getProgressiveSnapshot(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void): Promise<ProviderSettingsSnapshot>;
   getManagedCredit(signal?: AbortSignal): Promise<ProviderManagedCreditObservation>;
   getSnapshot(signal?: AbortSignal, options?: { refresh?: boolean }): Promise<ProviderSettingsSnapshot>;
   mutate(mutation: ProviderSettingsMutation, signal?: AbortSignal): Promise<ProviderSettingsMutationResponse>;
@@ -122,6 +123,14 @@ export function createProviderSettingsTransport(
 ): ProviderSettingsTransport {
   const read = (path: string, init: RequestInit) => fetchJson(options.fetcher ?? fetch, path, init, options.gatewayUrl);
   return {
+    async getProgressiveSnapshot(signal, show) {
+      const lifetime = requestSignal(signal, 150_000);
+      const url = (options.gatewayUrl ?? getGatewayUrl()) + providerSettingsSnapshotPath();
+      const response = await (options.fetcher ?? fetch)(url, {
+        cache: "no-store", headers: { Accept: "text/event-stream" }, signal: lifetime,
+      });
+      return readProviderSettingsStream(response, lifetime, show);
+    },
     async getManagedCredit(signal) {
       const value = await read(providerSettingsManagedCreditPath, {
         cache: "no-store", headers: { Accept: "application/json" }, signal: requestSignal(signal),

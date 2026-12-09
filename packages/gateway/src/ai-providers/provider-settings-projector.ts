@@ -576,7 +576,7 @@ export async function projectProviderSettings(input: {
   });
 }
 
-const GENERIC_HARNESS_CATALOG = [
+export const GENERIC_HARNESS_CATALOG = [
   { harness: "hermes", displayName: "Hermes", system: true },
   { harness: "openclaw", displayName: "OpenClaw", system: true },
   { harness: "pi", displayName: "Pi", system: false },

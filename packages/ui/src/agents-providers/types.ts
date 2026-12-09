@@ -53,6 +53,7 @@ export type ProviderSettingsMutationIntent =
       selectedUpstream: import("@matrix-os/contracts").FundedAiUpstreamPreferenceValue };
 
 export interface AgentsProvidersViewProps {
+  discoveryPending?: boolean;
   studioRoutes?: boolean;
   studioAccounts?: import("react").ReactNode;
   studioDefaults?: import("react").ReactNode;
