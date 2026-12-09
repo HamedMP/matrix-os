@@ -7,6 +7,7 @@ import { computeEnrollmentOwner } from "./owner-session.js";
 import { createManagedEnrollmentApp } from "./managed-enrollment-app.js";
 import { HeadscaleController } from "./headscale-controller.js";
 import { cleanNetworkGrant } from "./network-cleanup.js";
+import { migrateHostGrants, HOST_GRANTS_MIGRATION } from "./host-grants.js";
 import { migrateComputeEnrollment } from "./enrollment-migration.js";
 import { migrateComputeNetwork } from "./network-migration.js";
 import { migrateWizardPairCodes, WIZARD_PAIR_CODES_MIGRATION } from "./wizard-pair-codes.js";
@@ -31,6 +32,7 @@ export async function createComputeNetworkRuntime(deps: {
   }
   const routes = createManagedEnrollmentApp({
     db: deps.db, managed, publicOrigin: origin, canIssue: deps.canIssue,
+    publishableKey: deps.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
     allowHttpLoopback: deps.env.NODE_ENV !== "production",
     edgeSecret: deps.env.EDGE_ROUTER_SECRET, installerSha256: deps.env.MATRIX_NODE_INSTALLER_SHA256,
     humanOwner: computeEnrollmentOwner({ db: deps.db, clerkAuth: deps.clerkAuth,
@@ -41,6 +43,7 @@ export async function createComputeNetworkRuntime(deps: {
     await migrateComputeEnrollment(trx);
     await migrateComputeNetwork(trx);
   }, { scope: "compute-node-network", revision: { generation: 2, fingerprint: "compute-node-network-heartbeat-v2" }, deadlockAttempts: 12 });
+  await runPlatformMigration(deps.db.kysely, migrateHostGrants, { ...HOST_GRANTS_MIGRATION, deadlockAttempts: 12 });
   // Section 87 wizard codes: a separate scope, after the enrollment tables exist.
   await runPlatformMigration(deps.db.kysely, migrateWizardPairCodes, { ...WIZARD_PAIR_CODES_MIGRATION, deadlockAttempts: 12 });
 

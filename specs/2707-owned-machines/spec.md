@@ -642,6 +642,30 @@ transaction as election. Never switch to a different writer on heartbeat loss.
 Test simultaneous claims, retries, foreign IDs, offline hosts, fresh sign-in
 without an entitlement, and a second client resolving the same route.
 
+### Signed full-computer request and grant
+
+A paired matrix-node posts `{"profile":"full"}` to `/api/compute-nodes/host/request`.
+The platform verifies the existing Ed25519 envelope and consumes its nonce in the
+same transaction as the request. The pending reply includes an owner approval
+path. An authenticated owner reviews the named computer and approves that
+specific pairing revision. This issues one platform-generated owned slot and a
+host epoch. Retrying approval returns the same grant. The node collects it with
+a signed `POST /api/compute-nodes/host/grant` and an empty JSON object. The
+reply contains only status, machineId (the paired node UUID), runtimeSlot and
+hostEpoch. Neither a request nor profile approval elects a workspace writer.
+
+A signed heartbeat may report `host: {runtimeSlot, hostEpoch, connectionEpoch, state}`.
+The platform accepts readiness only against its issued slot, pairing revision
+and epoch. A heartbeat without the optional field cannot renew a previous
+readiness observation. An older connection epoch cannot overwrite a newer
+observation. The owner can withdraw approval with DELETE on the approval URL
+using the same revision and hostEpoch. Collection then returns 403 and a
+heartbeat for that grant receives `host: "withdrawn"`. A new local request
+and owner approval issue a new slot and epoch. Pairing revocation invalidates
+both collection and readiness. Remote
+routing also requires a verified ingress bound to the same full computer. A
+signed self-report alone does not establish an HTTP route to a user's gateway.
+
 ### Update acceptance
 
 - Host bundle apply and rollback must drain active in-process turns before

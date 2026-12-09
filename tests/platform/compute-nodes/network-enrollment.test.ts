@@ -2,12 +2,13 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { readFile } from "node:fs/promises";
 import { sql } from "kysely";
 import { afterEach, expect, it, vi } from "vitest";
-import { ComputeNodeEnrollPollResponseSchema, computeNodeSigningMessage } from "@matrix-os/contracts/compute-nodes";
+import { ComputeNodeEnrollPollResponseSchema, ComputeNodeHostGrantSchema, computeNodeSigningMessage } from "@matrix-os/contracts/compute-nodes";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import { createApp } from "../../../packages/platform/src/main.js";
 import { stubOrchestrator } from "../proxy-routing-test-utils.js";
 import { createManagedEnrollmentApp } from "../../../packages/platform/src/compute-nodes/managed-enrollment-app.js";
+import { migrateHostGrants, HOST_GRANTS_MIGRATION } from "../../../packages/platform/src/compute-nodes/host-grants.js";
 import { migrateComputeEnrollment } from "../../../packages/platform/src/compute-nodes/enrollment-migration.js";
 import { migrateComputeNetwork } from "../../../packages/platform/src/compute-nodes/network-migration.js";
 import { HeadscaleController } from "../../../packages/platform/src/compute-nodes/headscale-controller.js";
@@ -37,6 +38,7 @@ it("serves ordinary enrollment without managed networking installed", async () =
     const installed = (await revisions.execute(db.executor)).rows;
     expect(installed.filter(row => !row.scope.startsWith("compute-node-"))).toEqual(predecessor);
     expect(installed.filter(row => row.scope.startsWith("compute-node-"))).toEqual([
+      { scope: HOST_GRANTS_MIGRATION.scope, ...HOST_GRANTS_MIGRATION.revision },
       { scope: "compute-node-network", generation: 2, fingerprint: "compute-node-network-heartbeat-v2" },
       { scope: "compute-node-wizard", generation: 1, fingerprint: "compute-node-wizard-pair-codes-v1" },
     ]);
@@ -60,6 +62,7 @@ it("serves ordinary enrollment without managed networking installed", async () =
 it("delivers a single-use key only after human approval and node signature, then fences removal", async () => {
   ({ db } = await createTestPlatformDb());
   await migrateComputeEnrollment(db.executor);
+  await migrateHostGrants(db.executor);
   await migrateComputeNetwork(db.executor);
   await migrateWizardPairCodes(db.executor);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -131,6 +134,27 @@ it("delivers a single-use key only after human approval and node signature, then
     return { "x-matrix-node-id": ready.nodeId, "x-matrix-node-timestamp": String(timestampMs), "x-matrix-node-nonce": nonce,
       "x-matrix-node-signature": sign(null, Buffer.from(bytes), privateKey).toString("base64url") };
   };
+  const hostRequest = "/api/compute-nodes/host/request";
+  const hostGrant = "/api/compute-nodes/host/grant";
+  const hostApproval = "/api/auth/compute-nodes/" + ready.nodeId + "/host";
+  const profile = { profile: "full" };
+  const submitProof = headers(hostRequest, JSON.stringify(profile));
+  expect((await post(hostRequest, profile, human)).status).toBe(403);
+  const pendingHost = await post(hostRequest, profile, submitProof);
+  expect(await pendingHost.json()).toMatchObject({ status: "pending", approvalPath: "/connect?host=1&node=" + ready.nodeId });
+  expect((await post(hostRequest, profile, submitProof)).status).toBe(403);
+  expect((await post(hostGrant, {}, headers(hostGrant))).status).toBe(403);
+  expect((await app.request(hostApproval, { headers: other })).status).toBe(404);
+  const request = await (await app.request(hostApproval, { headers: human })).json();
+  expect(request).toMatchObject({ name: "test-node", status: "pending", revision: ready.revision });
+  const approve = { revision: request.revision, hostEpoch: request.hostEpoch };
+  expect((await post(hostApproval, approve, other)).status).toBe(404);
+  const approvals = await Promise.all([post(hostApproval, approve, human), post(hostApproval, approve, human)]);
+  expect(approvals.map(reply => reply.status)).toEqual([200, 200]);
+  const grant = await (await post(hostGrant, {}, headers(hostGrant))).json();
+  expect(ComputeNodeHostGrantSchema.parse(grant)).toEqual(grant);
+  expect(grant).toEqual({ status: "granted", machineId: ready.nodeId, runtimeSlot: expect.stringMatching(/^owned-[0-9a-f]{8}$/), hostEpoch: request.hostEpoch });
+  expect(await (await post(hostRequest, profile, headers(hostRequest, JSON.stringify(profile)))).json()).toEqual(grant);
   const proof = headers();
   const first = await post(path, {}, proof);
   expect(first.headers.get("cache-control")).toContain("no-store");
@@ -138,6 +162,7 @@ it("delivers a single-use key only after human approval and node signature, then
   expect((await post(path, {}, proof)).status).toBe(403);
   const beatPath = "/api/compute-nodes/heartbeat";
   const fixture = JSON.parse(await readFile(new URL("../../../crates/matrix-node/tests/fixtures/heartbeat-request.json", import.meta.url), "utf8"));
+  fixture.host = { runtimeSlot: grant.runtimeSlot, hostEpoch: grant.hostEpoch, connectionEpoch: 2, state: "ready" };
   const encoded = JSON.stringify(fixture);
   const at = Date.now();
   const signedBeat = headers(beatPath, encoded, at);
@@ -148,6 +173,7 @@ it("delivers a single-use key only after human approval and node signature, then
   const beat = await post(beatPath, fixture, signedBeat);
   expect(await beat.json()).toEqual({ status: "ok", displayName: "test-node" });
   expect((await post(beatPath, fixture, signedBeat)).status).toBe(403);
+  expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "ready", connectionEpoch: 2 });
   const older = { ...fixture, agentVersion: "0.0.1" };
   expect((await post(beatPath, older, headers(beatPath, JSON.stringify(older), at - 1000))).status).toBe(429);
   const snapshot = await sql<{ agent_version: string; last_seen_at: Date; capacity: unknown }>`
@@ -173,11 +199,38 @@ it("delivers a single-use key only after human approval and node signature, then
     // It also reports a battery and an inactive lid inhibitor.
     expect.objectContaining({ id: "power", state: "failed" }),
   ]));
+  const hostPage = await app.request("/connect?host=1&node=" + ready.nodeId);
+  expect(hostPage.status).toBe(200);
+  expect(hostPage.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  expect(await hostPage.text()).toContain(hostApproval);
+  const withdraw = (who: Record<string, string>, fields = approve) => app.request(hostApproval, {
+    method: "DELETE", headers: { ...who, "content-type": "application/json" }, body: JSON.stringify(fields),
+  });
+  const heartbeat = async (connectionEpoch: number, state: string) => {
+    await sql`UPDATE compute_nodes SET last_seen_at=NULL WHERE id=${ready.nodeId}`.execute(db!.executor);
+    const body = { ...fixture, host: { ...fixture.host, connectionEpoch, state } };
+    return post(beatPath, body, headers(beatPath, JSON.stringify(body)));
+  };
+  expect(await (await heartbeat(1, "off")).json()).toEqual({ status: "ok", displayName: "test-node" });
+  expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "ready", connectionEpoch: 2 });
+  expect((await withdraw(other)).status).toBe(404);
+  expect((await withdraw(human, { ...approve, hostEpoch: grant.hostEpoch + 1 })).status).toBe(404);
+  expect((await withdraw(human)).status).toBe(200);
+  expect((await post(hostGrant, {}, headers(hostGrant))).status).toBe(403);
+  expect(await (await heartbeat(3, "ready")).json()).toMatchObject({ host: "withdrawn" });
+  expect((await post(hostRequest, profile, headers(hostRequest, JSON.stringify(profile)))).ok).toBe(true);
+  expect((await post(hostApproval, approve, human)).status).toBe(404);
+  const next = await (await app.request(hostApproval, { headers: human })).json();
+  expect(next.hostEpoch).toBe(grant.hostEpoch + 1);
+  const reapproved = await post(hostApproval, { hostEpoch: next.hostEpoch, revision: next.revision }, human);
+  expect((await reapproved.json()).runtimeSlot).not.toBe(grant.runtimeSlot);
   const removed = await app.request("/api/auth/compute-nodes/" + ready.nodeId, { method: "DELETE", headers: human, body: JSON.stringify({ confirmName: "test-node" }) });
   expect(removed.ok).toBe(true);
   expect((await post(path, {}, headers())).status).toBe(403);
   const revoked = await post(beatPath, fixture, headers(beatPath, encoded));
   expect(revoked.status).toBe(403);
+  expect((await post(hostGrant, {}, headers(hostGrant))).status).toBe(403);
+  expect((await app.request(hostApproval, { headers: human })).status).toBe(404);
   expect(await revoked.json()).toEqual({ error: "revoked" });
   expect(upstream.mock.calls.filter(([url]) => url.endsWith("/preauthkey"))).toHaveLength(1);
 });

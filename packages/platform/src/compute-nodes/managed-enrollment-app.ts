@@ -14,6 +14,8 @@ import { createComputeHeartbeatRoutes } from "./heartbeat.js";
 import { listOwnerComputeNodes, readOwnerComputeReadiness } from "./owner-readiness.js";
 import { approveComputeEnrollment, denyComputeEnrollment, pendingComputeEnrollment, pollComputeEnrollment, revokeComputeNode,
   startComputeEnrollment, startSchema, userCodeSchema, verifyComputeRequest } from "./compute-enrollment.js";
+import { registerHostGrantRoutes } from "./host-grant-routes.js";
+import { connectPageResponse } from "../owned-machines/connect-page-response.js";
 import { issueWizardPairCode, WizardPairCodeRequestSchema } from "./wizard-pair-codes.js";
 import { registerStudioComputeProjections } from "./studio-projections.js";
 
@@ -44,6 +46,7 @@ export function createManagedEnrollmentApp(deps: {
   canIssue(): Promise<boolean>; edgeSecret?: string;
   /** Published SHA-256 of the matrix-node installer (WS-2 release); Studio's command needs it. */
   installerSha256?: string;
+  publishableKey?: string;
   allowHttpLoopback?: boolean;
 }) {
   const app = new Hono();
@@ -171,6 +174,13 @@ export function createManagedEnrollmentApp(deps: {
     if (!signed) return c.json({error:"denied"},403);
     return await revokeComputeNode(deps.db,signed.nodeId,signed.owner,signed.displayName)
       ? c.json({status:"revoked"},200) : c.json({error:"denied"},403);
+  });
+  registerHostGrantRoutes(app, deps, owner);
+  app.get("/connect", async (c, next) => {
+    if (c.req.query("host") !== "1" || !c.req.query("node")) return next();
+    const id = ComputeNodeIdSchema.safeParse(c.req.query("node"));
+    if (!id.success) return c.text("Invalid computer", 400);
+    return connectPageResponse(c, { code: "", hostSetup: true, hostRequestNodeId: id.data, publishableKey: deps.publishableKey ?? null });
   });
   app.route("/", createComputeHeartbeatRoutes(deps.db, deps.canIssue));
   if (deps.managed) app.route("/", createComputeNetworkRoutes({

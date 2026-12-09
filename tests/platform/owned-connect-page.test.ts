@@ -45,6 +45,32 @@ describe('owned computer connect page', () => {
     } finally { page.window.close(); }
   });
 
+  it('approves setup for the named pairing only after the owner confirms', async () => {
+    const nodeId = 'c0ffee01-1234-4123-a456-123456789abc';
+    const approvalPath = '/api/auth/compute-nodes/' + nodeId + '/host';
+    const fetch = vi.fn(async (path: string, init: RequestInit) => {
+      expect(path).toBe(approvalPath);
+      expect(init.headers).toMatchObject({ authorization: 'Bearer owner' });
+      if (init.method === 'POST') expect(JSON.parse(String(init.body))).toEqual({ revision: 3, hostEpoch: 5 });
+      return Response.json({ name: 'Lab computer', revision: 3, hostEpoch: 5, status: 'pending' });
+    });
+    const page = new JSDOM(ownedConnectPage({ code: '', publishableKey: null, nonce: 'n', hostSetup: true, hostRequestNodeId: nodeId }), {
+      url: 'https://app.example.com/connect?host=1&node=' + nodeId, runScripts: 'dangerously',
+      beforeParse(window) { Object.assign(window, { fetch, Clerk: { user: {}, load: async () => {},
+        session: { getToken: async () => 'owner' } } }); },
+    });
+    try {
+      const doc = page.window.document;
+      await vi.waitFor(() => expect(doc.getElementById('selection-detail')?.textContent).toContain('Lab computer'));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(doc.getElementById('install')?.hidden).toBe(true);
+      doc.querySelector<HTMLButtonElement>('#confirm-host')!.click();
+      await vi.waitFor(() => expect(doc.getElementById('status')?.textContent).toContain('Setup approved for Lab computer'));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(doc.activeElement?.id).toBe('status');
+    } finally { page.window.close(); }
+  });
+
   it('uses brand tokens for the card and button colors', () => {
     const html = ownedConnectPage({ code: 'BCDFGHJK', publishableKey: null, nonce: 'n0nce' });
     const styles = html.slice(html.indexOf('<style'), html.indexOf('</style>'));
