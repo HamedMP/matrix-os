@@ -36,9 +36,9 @@ export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, o
   const focusedLeaf = leaves.find((leaf) => leaf.id === focusedPaneId) ?? leaves[0];
   const focusedTitle = studioChrome ? studioChrome.titleOf(focusedLeaf?.sessionId) ?? "Terminal" : null;
   const summary = focusedTitle ? (leaves.length > 1 ? `${leaves.length} panes · ${focusedTitle}` : focusedTitle) : null;
+  // In Studio the 8 px between pane cards is the Studio surface, never the Terminal app's dark body (Figma 3b.1/4.1).
   return (<>
     {summary && studioChrome?.summarySlot ? createPortal(summary, studioChrome.summarySlot) : null}
-    // In Studio the 8 px between pane cards is the Studio surface, never the Terminal app's dark body (Figma 3b.1/4.1).
     <div className={studioChrome ? "flex-1 min-h-0 min-w-0 overflow-hidden st-pane-grid" : "flex-1 min-h-0 min-w-0 overflow-hidden"}>
       <PaneNodeRenderer
         node={paneTree}
