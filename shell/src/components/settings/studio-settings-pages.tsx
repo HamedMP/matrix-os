@@ -68,11 +68,12 @@ const PAGES: SettingsPage[] = [
     // Same page and id as Electron, so old `mcps` links land on MCP on both surfaces (D4 makes it the only mount).
     id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: ServerIcon, keywords: ["mcps", "servers"],
     load: async () => {
-      const [{ CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }] = await Promise.all([
-        import("./sections/CustomMcpServersPanel"), import("@/components/ShellExternalMcpApprovalsPill"),
+      const [{ McpStatusPanel }, { CustomMcpServersPanel }, { ShellExternalMcpApprovalsSection }] = await Promise.all([
+        import("./sections/McpStatusPanel"), import("./sections/CustomMcpServersPanel"), import("@/components/ShellExternalMcpApprovalsPill"),
       ]);
+      // Core MCP status (Figma 12.1) lives here, not on Connect apps.
       return function McpPage() {
-        return <><CustomMcpServersPanel /><ShellExternalMcpApprovalsSection /></>;
+        return <><McpStatusPanel /><CustomMcpServersPanel /><ShellExternalMcpApprovalsSection /></>;
       };
     },
   },
@@ -82,13 +83,16 @@ const PAGES: SettingsPage[] = [
       const { ConnectAppsSection } = await import("./sections/ConnectAppsSection");
       return function ConnectPage({ context }) {
         const host = ctx(context);
-        return <ConnectAppsSection active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} />;
+        return <ConnectAppsSection studio active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} />;
       };
     },
   },
   {
     id: "messaging", group: "connect", order: 1, label: "Messaging", icon: MessageSquareIcon, keywords: ["telegram", "slack", "whatsapp"],
-    load: async () => (await import("./sections/MessagingSection")).MessagingSection,
+    load: async () => {
+      const { MessagingSection } = await import("./sections/MessagingSection");
+      return function MessagingPage() { return <MessagingSection studio />; };
+    },
   },
   {
     // Same id as Electron (`runtime`); Web's old `computers` id redirects here. Self-hosted keeps it too.

@@ -64,3 +64,17 @@ describe("MCP status list refresh", () => {
     expect(screen.getByTestId("mcp-server-srv_1").textContent).toContain("Unavailable");
   });
 });
+
+// Figma 12.1 `3077:28359`: Core MCP is a built-in row that reads Running; a failed list of connected servers is a
+// quiet line inside the card. Fault: the list error sat in red under a healthy Core MCP card, reading as Core down.
+describe("Matrix MCP card", () => {
+  it("keeps Core MCP Running and scopes a list failure to connected servers", () => {
+    render(<McpServerStatus coreToolCount={19} servers={null} error="This is unavailable right now" onRetry={vi.fn()} />);
+    const card = screen.getByRole("region", { name: "Matrix MCP" });
+    expect(card.textContent).toContain("matrix-core");
+    expect(screen.getByText("Running")).toBeTruthy();
+    expect(screen.getByText("19 tools")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Connected servers didn't load right now.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

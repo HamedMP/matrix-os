@@ -32,7 +32,7 @@ function StudioUsage({ owner }: { owner: string | null }) {
     return createBudgetsClient((path, init) => fetch(`${base}${path}`, { ...init, credentials: "include", cache: "no-store" }));
   }, []);
   return (
-    <div className="p-4">
+    <div>
       <AiUsagePage computers={COMPUTERS} load={load} />
       <BudgetsPanel client={budgets} />
       <WebChatUsageSettings />

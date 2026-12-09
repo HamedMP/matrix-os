@@ -9,7 +9,34 @@ export interface TerminalPresence {
   status: StudioStatusKind;
   activity: string | null;
   /** Terminals its agents started (Herdr children, `parent`), each with its own status. */
-  children?: Array<{ id: string; title: string; status: StudioStatusKind }>;
+  children?: Array<{ id: string; title: string; status: StudioStatusKind; agent?: string | null }>;
+  // Optional fields from herdr-parity's resolver (packages/contracts/src/terminal-agent-status.ts):
+  /** The foreground process; Cmd+W asks only while one runs. */
+  program?: { name: string; pid?: number } | null;
+  /** The foreground process's live folder. */
+  cwd?: string | null;
+  /** Why it needs you. */
+  kind?: "permission" | "question" | "auth" | null;
+  /** When the status was last observed (ms); older than 10 s reads as stale. */
+  observedAt?: number | null;
+  /** Why-lines for the status (shown on hover). */
+  explain?: readonly string[];
+}
+
+const STALE_AFTER_MS = 10_000;
+
+/** A status not observed for 10 s is stale (dimmed, never trusted as live). */
+export function presenceStale(presence: Pick<TerminalPresence, "observedAt"> | null | undefined, now = Date.now()): boolean {
+  return typeof presence?.observedAt === "number" && now - presence.observedAt > STALE_AFTER_MS;
+}
+
+const NEEDS_LABEL = { permission: "Needs approval", question: "Asked a question", auth: "Needs sign-in" } as const;
+
+/** The header's activity line: why it needs you first, then what it is doing. */
+export function presenceActivity(presence: TerminalPresence | null | undefined): string | null {
+  if (!presence) return null;
+  const needs = presence.status === "needs-you" && presence.kind ? NEEDS_LABEL[presence.kind] : null;
+  return [needs, presence.activity].filter(Boolean).join(" · ") || null;
 }
 
 /**

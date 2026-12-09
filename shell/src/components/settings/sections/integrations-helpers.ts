@@ -20,6 +20,9 @@ export class IntegrationsUnavailableError extends Error {
 
 export const INTEGRATIONS_UNAVAILABLE_NOTICE = "Some app connections are unavailable. You can still connect MCP servers and review external approvals below.";
 export const PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE = "App connections are unavailable on this preview computer. You can still connect MCP servers and review external approvals below.";
+/** Studio Settings: MCP has its own page, so the notice points there instead of "below". */
+export const STUDIO_INTEGRATIONS_UNAVAILABLE_NOTICE = "Some app connections are unavailable right now. MCP servers are under MCP & connectors.";
+export const STUDIO_PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE = "App connections are unavailable on this preview computer. MCP servers are under MCP & connectors.";
 
 type ConnectionState = Pick<ConnectedService, "id" | "service" | "status" | "connected_at">;
 function connectionSnapshot(connection: ConnectionState): IntegrationConnectionSnapshot {

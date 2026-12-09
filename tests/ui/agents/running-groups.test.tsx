@@ -85,8 +85,9 @@ it("groups the same agents by status, computer or their terminal workspace's pro
     expect(screen.getByRole("tab", { name: "Running 3" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "Running 3" }));
     fireEvent.click(screen.getByTestId("new-agent"));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "build check" } });
-    await act(async () => { fireEvent.click(screen.getByTestId("spawn-submit")); });
+    // New agent opens 5.3 New task on the filtered computer.
+    fireEvent.change(await screen.findByLabelText("Describe the task"), { target: { value: "Run the build check" } });
+    await act(async () => { fireEvent.click(screen.getByTestId("new-task-submit")); });
     expect(spawn).toHaveBeenCalledWith("build");
   } finally { store.stop(); }
 });

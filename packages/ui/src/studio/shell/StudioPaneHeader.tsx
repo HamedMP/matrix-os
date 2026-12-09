@@ -28,6 +28,10 @@ export interface StudioPaneHeaderProps {
   agent?: string | null;
   /** What it is doing now (Herdr status line, last action), faint after the path. */
   activity?: string | null;
+  /** The status was not observed recently: shown dimmed (liveness rule). */
+  statusStale?: boolean;
+  /** Why the status is what it is (Herdr explain lines), on hover. */
+  statusExplain?: readonly string[];
   /** Terminals its agents started (Herdr children): a quiet "2 agents" chip that names them. */
   children?: ReadonlyArray<{ id: string; title: string; status: StudioStatusKind }>;
 }
@@ -87,10 +91,10 @@ function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeader
 }
 
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
-export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children }: StudioPaneHeaderProps) {
+export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children, statusStale, statusExplain }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
-      {status ? <Status status={status} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
+      {status ? <span className="st-pane-status" title={statusExplain && statusExplain.length > 0 ? statusExplain.join("\n") : undefined}><Status status={status} stale={statusStale} /></span> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
       <PaneAgentMark agent={agent} />
       <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
       {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}

@@ -52,8 +52,8 @@ import { SidebarSearch } from "../studio/primitives/SidebarSearch";
 import { Button } from "../Button";
 
 export const FILES_ROW_HEIGHT = 28;
-/** Figma 36.1 list columns: name, Kind 90, Size 70, Modified 110. */
-const FILES_LIST_COLUMNS = "minmax(0,1fr) 90px 70px 110px";
+/** Figma 36.1 list columns: name, Kind 90, Size 70, Modified 110. files.css drops Kind and Size when the list is narrow. */
+const FILES_LIST_COLUMNS = "var(--files-list-columns, minmax(0,1fr) 90px 70px 110px)";
 
 export interface FilesLocation {
   computerId: string;
@@ -275,7 +275,7 @@ function FilesList({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" role="grid" aria-label="Files" aria-rowcount={entries.length} aria-multiselectable="true">
+    <div className="flex min-h-0 flex-1 flex-col" data-files-list="" role="grid" aria-label="Files" aria-rowcount={entries.length} aria-multiselectable="true">
       <div role="row" data-files-list-header="" className="grid shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-wide opacity-55"
         style={{ height: 26, gridTemplateColumns: FILES_LIST_COLUMNS, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
         <span role="columnheader">Name</span><span role="columnheader">Kind</span><span role="columnheader">Size</span><span role="columnheader">Modified</span>

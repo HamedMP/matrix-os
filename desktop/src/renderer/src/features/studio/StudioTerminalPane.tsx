@@ -4,7 +4,7 @@ import type { MachineConnection } from "@matrix-os/ui/studio";
 import { StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
 import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
-import type { TerminalPresence } from "./terminal-presence";
+import { presenceActivity, presenceStale, type TerminalPresence } from "./terminal-presence";
 
 export interface StudioTerminalPaneProps {
   title: string;
@@ -36,7 +36,7 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, children, on
   const split = useStudioPaneTrees((state) => (tabId ? state.trees[tabId]?.tab.root.type === "split" : false)) && Boolean(describe);
   return (
     <div className="st-terminal-pane">
-      {split ? null : <StudioPaneHeader title={title} path={cwd} computer={computer} controlsRef={setControlsHost} onClose={onClose} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presence?.activity} children={presence?.children} />}
+      {split ? null : <StudioPaneHeader title={title} path={presence?.cwd ?? cwd} statusStale={presenceStale(presence)} statusExplain={presence?.explain} computer={computer} controlsRef={setControlsHost} onClose={onClose} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presenceActivity(presence)} children={presence?.children} />}
       <StudioPaneDescribeContext.Provider value={describe ?? null}>
       <StudioPaneControlsHostContext.Provider value={controlsHost}>
         <StudioPaneFindRequestContext.Provider value={findRequest}>
