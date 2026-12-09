@@ -12,14 +12,14 @@ import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { useRunCommand } from "@/shell/commands";
 import { ChatRequestError, chatErrorMessage } from "./api";
-import { modelDisplayName } from "./catalog";
+import { harnessName, modelDisplayName } from "./catalog";
 import { ChatComposer, useComposerState } from "./ChatComposer";
 import { ChatHeader, ChatLayout, MasterScopeSwitch, NewChatHero, SeesRow, Thread } from "./ChatView";
 import { masterTabTitle } from "./master";
 import { openChatMenu } from "./menu";
 import { useChatProjects } from "./projects";
 import { applyAdmission, chatApi, loadDetail, noteMaster, setDetail, updateDetail, useCatalog, useChatEvents, useChatStore } from "./store";
-import { activeRun, chatTabStatus, transcriptItems } from "./transcript";
+import { activeRun, approvalPresentation, chatTabStatus, transcriptItems } from "./transcript";
 
 const EMPTY_DETAIL = { messages: [], turns: [], runs: [], activities: [] };
 
@@ -85,6 +85,11 @@ export function LiveChat({ tab, active }: SurfaceProps) {
     return detail ? transcriptItems(detail, { modelLabel: (model) => modelDisplayName(catalog, model) }) : [];
   }, [detail, catalog, tick]);
   const approval = useMemo(() => (detail ? canonicalChatApprovals(detail).find((candidate) => candidate.pending) : undefined), [detail]);
+  const approvalCopy = useMemo(() => {
+    if (!approval || !detail) return undefined;
+    const driver = detail.runs.find((candidate) => candidate.id === approval.runId)?.driverKind;
+    return approvalPresentation(approval.title, approval.description, driver ? harnessName(driver).toLowerCase() : "The agent");
+  }, [approval, detail]);
 
   // Tab title and status follow the chat.
   const projectForScope = useMemo(() => {
@@ -301,10 +306,10 @@ export function LiveChat({ tab, active }: SurfaceProps) {
       header={header}
       dock={(
         <div className="flex flex-col gap-2.5">
-          {approval ? (
+          {approval && approvalCopy ? (
             <Approval
-              title={approval.title}
-              command={approval.description}
+              title={approvalCopy!.title}
+              command={approvalCopy!.command}
               where={project ? `in ${project.name} · ${computerLabel}` : `on ${computerLabel}`}
               onApprove={() => void decide("approve")}
               {...(approval.allowedDecisions.includes("approve_for_session") ? { onApproveAlways: () => void decide("approve_for_session") } : {})}

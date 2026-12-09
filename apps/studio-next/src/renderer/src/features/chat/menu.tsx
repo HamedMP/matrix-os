@@ -74,6 +74,13 @@ function ChatMenuPopover({ target, point }: { target: ChatMenuTarget; point: Poi
   const client = useClient();
   const anchor = useRef<HTMLSpanElement>(null);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const moveRow = useRef<HTMLDivElement>(null);
+  const [flipLeft, setFlipLeft] = useState(false);
+  // The submenu opens to the right unless that would leave the window (a menu near the right edge).
+  const showProjects = (open: boolean) => {
+    if (open) setFlipLeft((moveRow.current?.getBoundingClientRect().right ?? 0) + 212 > window.innerWidth);
+    setProjectsOpen(open);
+  };
   const projects = useChatProjects(target.slot);
   const { record, slot } = target;
   const api = chatApi(client, slot);
@@ -109,17 +116,25 @@ function ChatMenuPopover({ target, point }: { target: ChatMenuTarget; point: Poi
         <MenuItem icon={pinned ? PinOff : Pin} onSelect={() => void run(pinned ? "Couldn't unpin" : "Couldn't pin", () => api.setPinned(record.chat.id, !pinned))}>
           {pinned ? "Unpin" : "Pin"}
         </MenuItem>
-        <div className="relative" onMouseEnter={() => setProjectsOpen(true)} onMouseLeave={() => setProjectsOpen(false)}>
+        <div
+          ref={moveRow}
+          className="relative"
+          onMouseEnter={() => showProjects(true)}
+          onMouseLeave={() => showProjects(false)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); event.stopPropagation(); showProjects(event.key === (flipLeft ? "ArrowLeft" : "ArrowRight")); }
+          }}
+        >
           <MenuItem
             icon={Folder}
             selected={projectsOpen}
             trail={<Icon icon={ChevronRight} size={12} className="shrink-0 text-text-faint" />}
-            onSelect={() => setProjectsOpen((open) => !open)}
+            onSelect={() => showProjects(!projectsOpen)}
           >
             Move to project
           </MenuItem>
           {projectsOpen ? (
-            <div role="menu" aria-label="Move to project" className={`absolute top-[-5px] left-full ml-1.5 w-[200px] ${FLOAT_SURFACE}`}>
+            <div role="menu" aria-label="Move to project" className={`absolute top-[-5px] w-[200px] ${flipLeft ? "right-full mr-1.5" : "left-full ml-1.5"} ${FLOAT_SURFACE}`}>
               {projects.length === 0 ? <div className="type-small px-2 py-1.5 text-text-muted">No projects on this computer</div> : null}
               {projects.map((project) => (
                 <MenuItem key={project.id} icon={Folder} selected={record.projectId === project.id}

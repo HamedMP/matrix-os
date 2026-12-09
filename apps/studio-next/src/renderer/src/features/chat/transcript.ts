@@ -207,6 +207,22 @@ export function transcriptItems(detail: ChatDetail, options: TranscriptOptions =
   return items;
 }
 
+const GENERIC_WAIT = /^the agent is waiting for your decision\.?$/i;
+const RUN_COMMAND = /^Run (?:a )?command\s*[·:-]\s*[“"'`]?(.+?)[”"'`]?$/i;
+
+/**
+ * 3b.4 approval copy: "<harness> wants to run a command" with the command itself in the mono box.
+ * Harnesses report "Run a command · “echo hi”" plus a generic "waiting for your decision" line;
+ * the command moves into the box and the generic line is dropped. Other requests keep their copy.
+ */
+export function approvalPresentation(title: string, description: string, harness: string): { title: string; command: string } {
+  // `canonicalChatApprovals` already applied the shared privacy display to both strings.
+  const command = RUN_COMMAND.exec(title.trim());
+  if (command) return { title: `${harness} wants to run a command`, command: command[1]!.trim() };
+  if (GENERIC_WAIT.test(description.trim())) return { title: `${harness} needs your OK`, command: title };
+  return { title, command: description };
+}
+
 /** "opencode:big-pickle" -> "big-pickle", "claude-opus-5" -> "claude-opus-5". */
 export function modelFallbackLabel(model: string): string {
   const at = model.indexOf(":");

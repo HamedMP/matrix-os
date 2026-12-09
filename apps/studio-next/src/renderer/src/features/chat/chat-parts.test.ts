@@ -5,7 +5,7 @@ vi.mock("@/platform/notifications", () => ({ notify: () => undefined }));
 
 const { gatewayUrl, safeAttachmentName } = await import("./api");
 const { admitFiles, attachmentKind, MAX_ATTACHMENTS } = await import("./attachments");
-const { parseUnifiedDiff } = await import("./transcript");
+const { approvalPresentation, parseUnifiedDiff } = await import("./transcript");
 const { changedFiles } = await import("./ChangesPanel");
 const { masterTabTitle, ensureMasterTabFirst, isMasterTab } = await import("./master");
 const { useWorkspace } = await import("@/platform/workspace");
@@ -67,6 +67,18 @@ describe("parseUnifiedDiff", () => {
   it("ignores details that are not diffs", () => {
     expect(parseUnifiedDiff("d2", "Edited reconnect.ts")).toBeNull();
     expect(parseUnifiedDiff("d3", undefined)).toBeNull();
+  });
+});
+
+// 3b.4: live OpenCode asked "Run a command · “echo hi”" with a generic "waiting" line in the box.
+describe("approvalPresentation", () => {
+  it("puts the command in the box and names the harness", () => {
+    expect(approvalPresentation("Run a command · “echo approval-check”", "The agent is waiting for your decision.", "opencode"))
+      .toEqual({ title: "opencode wants to run a command", command: "echo approval-check" });
+  });
+  it("keeps other requests' own copy", () => {
+    expect(approvalPresentation("Allow web_fetch?", "Server x\nTool y", "claude")).toEqual({ title: "Allow web_fetch?", command: "Server x\nTool y" });
+    expect(approvalPresentation("Edit reconnect.ts", "The agent is waiting for your decision.", "codex")).toEqual({ title: "codex needs your OK", command: "Edit reconnect.ts" });
   });
 });
 
