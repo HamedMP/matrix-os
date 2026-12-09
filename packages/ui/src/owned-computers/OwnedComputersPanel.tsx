@@ -1,6 +1,6 @@
 "use client";
 import { OwnedMachineNameSchema, type OwnedComputerSummary } from "@matrix-os/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button";
 import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
@@ -41,17 +41,19 @@ export interface OwnedComputersPanelProps {
   transport: OwnedComputersTransport;
   /** Called after a rename, setting change or removal succeeds, so other computer lists can refresh. */
   onChanged?: () => void;
+  /** Figma 3g.8: a host-supplied first row (the hosted Main computer), shown in the same list. */
+  leadingRow?: ReactNode;
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
-  return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} />;
+  return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged }: { transport: OwnedComputersTransport; onChanged?: () => void }) {
+function OwnedComputersContent({ transport, onChanged, leadingRow }: { transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode }) {
   const client = useMemo(() => createOwnedComputersClient(transport), [transport]);
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [now, setNow] = useState(() => new Date());
@@ -243,10 +245,14 @@ function OwnedComputersContent({ transport, onChanged }: { transport: OwnedCompu
       {showInstall && !atLimit ? <InstallSteps /> : null}
       {failure && failure.machineId === null ? <p role="alert" className="text-xs">{OWNED_COMPUTERS_FAILURE_COPY[failure.kind]}</p> : null}
       {list.computers.length === 0 ? (
-        <EmptyState />
+        <>
+          {leadingRow ? <ul className="mx-settings-card mx-computers__list" aria-label="Connected computers">{leadingRow}</ul> : null}
+          <EmptyState />
+        </>
       ) : (
         <>
         <ul className="mx-settings-card mx-computers__list" aria-label="Connected computers">
+          {leadingRow}
           {list.computers.map((computer) => (
             <OwnedComputerRow
               key={computer.machineId}

@@ -175,6 +175,16 @@ describe("OwnedComputersPanel", () => {
     expect(screen.getAllByText("To update this computer, run the install command on it again.")).toHaveLength(1);
   });
 
+  // Figma 3g.8: the hosted Main computer leads the same list as the owned ones (WS-15: it comes from runtime
+  // inventory, not the capped owned-computers response). Fault: Main computer in a separate block above.
+  it("puts the host's leading row first in the same list", async () => {
+    render(<OwnedComputersPanel scope="a" transport={transport([computer()])} leadingRow={<li>Main computer row</li>} />);
+    const list = await screen.findByRole("list", { name: "Connected computers" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows[0]!.textContent).toBe("Main computer row");
+    expect(within(rows[1]!).getByText("Lab server")).toBeTruthy();
+  });
+
   it("renames inline and saves through the transport", async () => {
     const t = transport([computer()]);
     render(<OwnedComputersPanel scope="a" transport={t} />);
