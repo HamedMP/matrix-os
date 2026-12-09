@@ -6,7 +6,7 @@ import { Input } from "../Input.js";
 import { Button } from "../Button.js";
 import { DestructiveConfirmDialog } from "../DestructiveConfirmDialog.js";
 import { UsageSelect } from "./UsageSelect.js";
-import { SettingsRow } from "../settings/SettingsRow.js";
+import { SettingsCard, SettingsRow } from "../settings/SettingsRow.js";
 import { Pill } from "../studio/primitives/Pill.js";
 
 const usd = new Intl.NumberFormat("en", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -22,17 +22,20 @@ function ForecastChart({ budgets, cap }: { budgets: Budgets; cap: number | null 
   const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const top = Math.max(cap ?? 0, budgets.forecastMicroUsd ?? 0, budgets.spentMicroUsd ?? 0, 1);
   const x = (day: number) => ((day - 1) / Math.max(1, days - 1)) * 100;
-  const y = (micro: number) => 40 - (micro / top) * 38;
+  const y = (micro: number) => 40 - (micro / top) * 35;
   const points = budgets.daily.map((row) => `${x(Number(row.day.slice(8)))},${y(row.cumulativeMicroUsd)}`).join(" ");
   const last = budgets.daily.at(-1);
   return (
-    <svg className="mx-budget-chart" viewBox="0 0 100 42" preserveAspectRatio="none" role="img"
+    <svg className="mx-budget-chart" role="img"
       aria-label={`Spend so far ${money(budgets.spentMicroUsd ?? 0)}${budgets.forecastMicroUsd !== null ? `, forecast ${money(budgets.forecastMicroUsd)}` : ""}${cap ? `, cap ${money(cap)}` : ""}`}>
-      {cap ? <line x1="0" x2="100" y1={y(cap)} y2={y(cap)} className="mx-budget-chart__cap" vectorEffect="non-scaling-stroke" /> : null}
-      {points ? <polyline points={points} className="mx-budget-chart__spent" vectorEffect="non-scaling-stroke" /> : null}
-      {last && budgets.forecastMicroUsd !== null ? (
-        <line x1={x(Number(last.day.slice(8)))} y1={y(last.cumulativeMicroUsd)} x2="100" y2={y(budgets.forecastMicroUsd)} className="mx-budget-chart__forecast" vectorEffect="non-scaling-stroke" />
-      ) : null}
+      <svg viewBox="0 0 100 42" preserveAspectRatio="none">
+        {cap ? <line x1="0" x2="100" y1={y(cap)} y2={y(cap)} className="mx-budget-chart__cap" vectorEffect="non-scaling-stroke" /> : null}
+        {points ? <polyline points={points} className="mx-budget-chart__spent" vectorEffect="non-scaling-stroke" /> : null}
+        {last && budgets.forecastMicroUsd !== null ? (
+          <line x1={x(Number(last.day.slice(8)))} y1={y(last.cumulativeMicroUsd)} x2="100" y2={y(budgets.forecastMicroUsd)} className="mx-budget-chart__forecast" vectorEffect="non-scaling-stroke" />
+        ) : null}
+      </svg>
+      {cap !== null && <text className="mx-budget-chart__cap-label" x="98%" y={`${y(cap) / 42 * 100}%`} dy="-4" textAnchor="end">Cap {money(cap)}</text>}
     </svg>
   );
 }
@@ -155,13 +158,13 @@ export function BudgetsPanel({ client }: { client: BudgetsClient }) {
       ) : null}
       {scopedCaps.length ? (
         <div className="mx-settings-card mx-budgets__caps">
-          <h4 className="mx-settings-card__title">Caps</h4>
+          <h4 className="mx-settings-row__label">Caps</h4>
           {scopedCaps.map((budget) => (
             <CapUsage key={`${budget.scope}:${budget.scopeId}`} budget={budget} />
           ))}
         </div>
       ) : null}
-      <div className="mx-settings-card">
+      <SettingsCard>
         <SettingsRow label="When a cap is reached" description="What agents do next." control={
           <UsageSelect label="When a cap is reached" value={ownerBase?.onCap ?? "ask"}
             disabled={!ownerBase || saving} options={Object.entries(ON_CAP_LABELS).map(([value, label]) => ({ value, label }))}
@@ -174,7 +177,7 @@ export function BudgetsPanel({ client }: { client: BudgetsClient }) {
         <SettingsRow label="If no accounts are left" description="Pause and ask once."
           control={<UsageSelect label="If no accounts are left" value="ask" disabled
             options={[{ value: "ask", label: "Pause and ask" }]} onChange={() => undefined} />} />
-      </div>
+      </SettingsCard>
       <details className="mx-settings-card mx-budgets__owner" open={owner === null}>
         <summary>Monthly cap for all usage</summary>
         {owner && <div className="mx-budgets__owner-usage"><CapUsage budget={owner} /></div>}

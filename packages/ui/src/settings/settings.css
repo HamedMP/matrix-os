@@ -148,6 +148,8 @@
 .mx-budget-chart__spent { fill: none; stroke: var(--studio-text-primary, currentColor); stroke-width: 2; }
 .mx-budget-chart__forecast { stroke: var(--studio-text-muted, currentColor); stroke-width: 2; stroke-dasharray: 4 5; }
 .mx-budget-chart__cap { stroke: var(--studio-status-needs-you); stroke-width: 1; }
+.mx-budgets__caps h4 { margin: 0; font-size: inherit; }
+.mx-budget-chart__cap-label { fill: var(--studio-tint-text-needs-you, currentColor); font-size: 11px; }
 .mx-budgets__cap { display: grid; gap: 5px; margin-top: 12px; font-size: 13px; }
 .mx-budgets__cap-row { display: flex; justify-content: space-between; gap: 12px; }
 .mx-budgets__cap-row span:last-child { color: var(--studio-text-muted); }
