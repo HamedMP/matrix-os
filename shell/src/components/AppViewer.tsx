@@ -16,7 +16,8 @@ import { shellApi } from "@/api/http";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
-import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useGatewayUrl } from "@/lib/use-gateway-url";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
@@ -187,20 +188,6 @@ const requestBridgeData: BridgeDataRequest = async (action, app, key, value) => 
 // Keep one process-local queue so a newly opened viewer for the same app/key
 // waits behind those writes instead of racing an independent component queue.
 const bridgeDataHandler = createCoalescedBridgeDataHandler(requestBridgeData);
-
-/** History navigation can move the tab to another computer's `/vm/<handle>` prefix. */
-function subscribeToNavigation(listener: () => void): () => void {
-  window.addEventListener("popstate", listener);
-  return () => window.removeEventListener("popstate", listener);
-}
-
-/**
- * The tab's gateway, re-read on every render. A plain `getGatewayUrl()` call in render is memoized on the
- * props by the React Compiler (Next build), so a computer switch would keep the old viewer mounted.
- */
-function useGatewayUrl(): string {
-  return useSyncExternalStore(subscribeToNavigation, getGatewayUrl, getGatewayUrl);
-}
 
 export function AppViewer(props: AppViewerProps) {
   const gatewayUrl = useGatewayUrl();
