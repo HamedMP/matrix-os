@@ -64,6 +64,23 @@ async function readBounded(response: Response, maxBytes = MAX_RESPONSE_BYTES): P
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+const PausedSchema = z.strictObject({ error: z.literal("paused") });
+const MAX_ERROR_BYTES = 256;
+
+/**
+ * Whether a 503 is the platform's `{ "error": "paused" }`. Only that exact, small JSON body counts:
+ * a proxy's error page, a body that cannot be read or anything else is an outage (false), so an
+ * uncertain result is never taken for a definite refusal. The body is consumed either way.
+ */
+async function saysPaused(response: Response): Promise<boolean> {
+  try { return PausedSchema.safeParse(await readBounded(response, MAX_ERROR_BYTES)).success; }
+  catch (error) {
+    // Not JSON, too large, no body, or the connection dropped mid-body: not an answer.
+    console.warn("[store] platform 503 body not read", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
+}
+
 /**
  * Reads the public Store catalog from the platform. Only paths this module builds are fetched
  * (no user-supplied URL), with a 5 s timeout and redirects refused.
@@ -92,6 +109,9 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (response.status === 404 && missingIsNull) { await response.body?.cancel(); return null; }
       // Another 4xx on a write is a definite answer (not accepted), unlike a 5xx or a lost reply.
       if (response.status >= 400 && response.status < 500 && init?.method && init.method !== "GET") { await response.body?.cancel(); throw new StoreError(response.status === 429 ? "busy" : response.status === 413 ? "too_large" : "invalid_request"); }
+      // A pause is the platform's answer (the Store or this switch is off for this owner), refused
+      // before it read anything: a definite "no", unlike any other 5xx or a lost reply.
+      if (response.status === 503 && await saysPaused(response)) throw new StoreError("paused");
       if (!response.ok) { await response.body?.cancel(); throw new StoreError("unavailable"); }
       return await readBounded(response, init?.maxBytes);
     } catch (error) {

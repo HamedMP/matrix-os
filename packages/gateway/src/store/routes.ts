@@ -7,7 +7,7 @@ import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
 import { createStoreInstallReports, createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
-import { createStoreSwitches, isStoreEnabled } from "./feature-gate.js";
+import { createStoreSwitches, isStoreEnabled, notingPause } from "./feature-gate.js";
 import { createStoreInstallApproval, createStoreInstallPlans } from "./install-plan.js";
 import { storeIncompatibility } from "./compatibility.js";
 import { createStoreInstalled } from "./installed.js";
@@ -220,7 +220,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     namespaceExists,
     recovered, timing: options.installJobTiming, mutateApp,
     canResumeQueued: () => switches.enabled("install"),
-    ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return platform.artifact!(listingId, signal); }, authorize: signed => approval.require(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return notingPause(switches, "install", () => platform.artifact!(listingId, signal)); }, authorize: signed => approval.require(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
     onInstalled: job => report(job.listingId, true),
   });
   const ready = jobs.ready;
@@ -318,7 +318,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
-      return c.json(await mutateApp(slug.data, () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess)));
+      // The platform gates the download too: its `paused` means this computer's allow is out of date.
+      return c.json(await mutateApp(slug.data, () => notingPause(switches, "install", () => updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess))));
     } catch (error) { return mapStoreError(c, error); }
   });
 

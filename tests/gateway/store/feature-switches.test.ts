@@ -1,4 +1,5 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -141,5 +142,71 @@ describe.skipIf(process.platform !== "linux")("Store routes follow the platform'
     expect(await paused(await store.install())).toBe(true);
     expect(await paused(await store.publish())).toBe(true);
     expect((await store.browse()).status).toBe(200);
+  });
+
+  /**
+   * Outcome: an owner whose update the platform refused because installs were paused a moment ago
+   * is told "paused", and the computer stops offering installs right away. Fault (ENG-764 Codex
+   * r7, r6 P1-7 partial): the gateway still held its cached allow, and read the platform's
+   * `503 paused` as an outage (`unavailable`).
+   */
+  it("a pause the platform enforces while the gateway holds a cached allow answers paused, and the cached allow is dropped", async () => {
+    // A community app installed from the Store, with one file.
+    const manifest = JSON.stringify({ name: "Garden", slug: "garden" });
+    await mkdir(join(root, "apps/garden"), { recursive: true });
+    await writeFile(join(root, "apps/garden/matrix.json"), manifest);
+    await mkdir(join(root, "data/store-installs"), { recursive: true });
+    await writeFile(join(root, "data/store-installs/garden.json"), JSON.stringify({
+      listingId: "abc123:garden", versionId: "11111111-2222-4333-8444-555555555555", version: "1.0.0", capabilities: [],
+      files: { "matrix.json": createHash("sha256").update(manifest).digest("hex") },
+    }));
+    const answers = { install: true, publish: true };
+    let switchReads = 0;
+    const platform = createStorePlatformClient({
+      url: "http://platform.test", machine: { token: "t", handle: "maya" },
+      fetchImpl: async url => {
+        const path = new URL(String(url)).pathname;
+        if (path.endsWith("/store/switches")) { switchReads += 1; return Response.json(answers); }
+        if (path.endsWith("/store/orgs")) return Response.json({ items: [] });
+        // PostHog paused installs for this owner after the gateway's last switch read.
+        if (path.endsWith("/artifact")) return Response.json({ error: "paused" }, { status: 503 });
+        return new Response(null, { status: 404 });
+      },
+    });
+    const app = new Hono();
+    app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+    runtime = registerStoreRoutes(app, { homePath: root, ownerIds: ["owner"], env: ON, platform, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+    const send = (method: string, path: string, body: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const update = () => send("POST", "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
+
+    const refused = await update();
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: "paused" });
+    expect(switchReads).toBe(1);
+    // The refusal showed the cached allow is out of date: the next mutation asks the platform
+    // again instead of using it for the rest of the minute, and answers paused without a download.
+    answers.install = false;
+    expect(await paused(await update())).toBe(true);
+    expect(switchReads).toBe(2);
+    // While the answer is a known "off", it is cached like any other answer.
+    expect(await paused(await update())).toBe(true);
+    expect(switchReads).toBe(2);
+  });
+
+  it("only the platform's exact paused answer is a pause: any other 503 stays an outage", async () => {
+    for (const [body, code] of [
+      [JSON.stringify({ error: "paused" }), "paused"],
+      [JSON.stringify({ error: "unavailable" }), "unavailable"],
+      [JSON.stringify({ error: "paused", detail: "x" }), "unavailable"],
+      ["<html>paused</html>", "unavailable"],
+      [JSON.stringify({ error: "paused", pad: "x".repeat(2048) }), "unavailable"],
+    ] as const) {
+      const client = createStorePlatformClient({ url: "http://platform.test", machine: { token: "t", handle: "maya" }, fetchImpl: async () => new Response(body, { status: 503 }) });
+      await expect(client.artifact!("abc123:garden"), body.slice(0, 40)).rejects.toMatchObject({ code });
+      await expect(client.catalog({ kind: "app", sort: "top" } as never), body.slice(0, 40)).rejects.toMatchObject({ code });
+    }
+    // The same body under another status is not a pause.
+    const client = createStorePlatformClient({ url: "http://platform.test", machine: { token: "t", handle: "maya" }, fetchImpl: async () => Response.json({ error: "paused" }, { status: 500 }) });
+    await expect(client.artifact!("abc123:garden")).rejects.toMatchObject({ code: "unavailable" });
   });
 });

@@ -69,9 +69,12 @@ afterEach(async () => {
 });
 
 const submitted: { auth: string | null; body: StoreSubmission }[] = [];
-type FakeSubmissionOptions = { loseReplies?: number; rejectFirst?: number; onAccept?: (versionId: string) => void };
+type FakeSubmissionOptions = { loseReplies?: number; rejectFirst?: number; onAccept?: (versionId: string) => void;
+  /** The submit attempts (1 = the first) the platform refuses as paused, before it reads them. */
+  pausedAttempts?: number[] };
 function fakeSubmissionPlatform(options: FakeSubmissionOptions = {}) {
   let lose = options.loseReplies ?? 0;
+  let attempt = 0;
   const accepted = new Map<string, { listingId: string; versionId: string; version: string; reviewRequired: boolean }>();
   const client = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "machine-token", handle: "sam" },
@@ -79,6 +82,9 @@ function fakeSubmissionPlatform(options: FakeSubmissionOptions = {}) {
       // PostHog has installs and publishing on for this owner (the platform's answer).
       if (new URL(String(url)).pathname.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (String(url).includes("/store/submissions")) {
+        attempt += 1;
+        // Publishing paused for this owner: refused before any of the submission is read (platform routes).
+        if (options.pausedAttempts?.includes(attempt)) return Response.json({ error: "paused" }, { status: 503 });
         const body = StoreSubmissionSchema.parse(JSON.parse(String(init?.body)));
         submitted.push({ auth: new Headers(init?.headers).get("authorization"), body });
         // Like the platform: a known requestId returns the version it already accepted.
@@ -435,6 +441,63 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(submitted).toHaveLength(2);
     expect(submitted[0]!.body.requestId).toBeDefined();
     expect(submitted[1]!.body.requestId).toBe(submitted[0]!.body.requestId);
+  });
+
+  /** A draft that passed its privacy check and is ready to submit. */
+  async function readyDraft(app: Hono): Promise<StorePublishDraft> {
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => { draft = StorePublishDraftSchema.parse(await (await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body })).json()); };
+    for (const f of draft.findings.filter(x => x.state === "unseen")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    return draft;
+  }
+
+  /**
+   * Outcome: a creator whose submission the platform refused because publishing is paused is told
+   * so, and can still edit or discard the draft. Fault (ENG-764 Codex r7 new P1-3): the platform's
+   * `503 paused` (the gateway still had a cached allow) was read as `unavailable`, an uncertain
+   * result, so the draft kept its new request ID and refused every edit and the discard.
+   */
+  it("a submission the platform refuses as paused answers paused and leaves the draft open to edits and discard", async () => {
+    submitted.length = 0;
+    const { client, accepted } = fakeSubmissionPlatform({ pausedAttempts: [1] });
+    const app = build("all", client);
+    try {
+      const draft = await readyDraft(app);
+      const refused = await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toEqual({ error: "paused" });
+      expect(accepted.size).toBe(0);
+      // Nothing was accepted, so nothing is pending: the draft can be changed again.
+      const edited = await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, type: "visibility", visibility: "link", autoUpdate: false });
+      expect(edited.status).toBe(200);
+      expect((await send(app, "DELETE", `/api/store/drafts/${draft.id}`, { type: "discard" })).status).toBe(200);
+    } finally { await app.storeRuntime.close(); }
+  });
+
+  it("a pause that answers a retry keeps the request ID of the earlier attempt whose reply was lost", async () => {
+    submitted.length = 0;
+    // Attempt 1 is accepted and its reply lost; attempt 2 is refused unread; attempt 3 gets through.
+    const { client, accepted } = fakeSubmissionPlatform({ loseReplies: 1, pausedAttempts: [2] });
+    const app = build("all", client);
+    try {
+      const draft = await readyDraft(app);
+      expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).ok).toBe(false);
+      expect(accepted.size).toBe(1);
+      const paused = await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
+      expect(await paused.json()).toEqual({ error: "paused" });
+      // The first attempt may have been accepted: the draft still sends exactly that, and takes no edits.
+      const edit = await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, type: "visibility", visibility: "link", autoUpdate: false });
+      expect(edit.status).toBe(429);
+      const retry = await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" });
+      expect(retry.status).toBe(200);
+      expect(StorePublishDraftSchema.parse(await retry.json()).submission?.versionId).toBe([...accepted.values()][0]!.versionId);
+      expect(accepted.size).toBe(1);
+      expect(submitted.map(entry => entry.body.requestId)).toEqual([submitted[0]!.body.requestId, submitted[0]!.body.requestId]);
+    } finally { await app.storeRuntime.close(); }
   });
 
   it("checks files by their bytes, so a key in deploy.sh is found (Greptile #4174)", async () => {
