@@ -10,6 +10,7 @@ import {
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTreeRows,
+  useSidebarCollapsed,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -74,7 +75,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const layout = useWebStudioShell((s) => s.layout);
   const setLayout = useWebStudioShell((s) => s.setLayout);
   const [selection, setSelection] = useState<"all" | string>("all");
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
+  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [openedTerminal, setOpenedTerminal] = useState<string | null>(null);
@@ -391,7 +393,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal} onNewChat={newChat}
+            onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}

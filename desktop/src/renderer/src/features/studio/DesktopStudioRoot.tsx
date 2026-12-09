@@ -5,6 +5,7 @@ import {
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTreeRows,
+  useSidebarCollapsed,
 } from "@matrix-os/ui/studio";
 import { createWs5ChatClient, useMasterChats } from "@matrix-os/ui";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -156,7 +157,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // The sidebar selection is shared with ⌘T, + and the palette, so New terminal targets it (item 15).
   const selection = useStudioTarget((s) => s.selection);
   const setSelection = useStudioTarget((s) => s.setSelection);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // Collapsed groups are shared with the other host and kept across reloads (Hamed 2026-12-09).
+  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -406,7 +408,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             split={layout.paneSplit}
             onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow}
-            onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
+            onToggle={toggleCollapsed}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
             onAddComputer={openComputersPage}
