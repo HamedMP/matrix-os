@@ -25,23 +25,35 @@ const FIRST_AGENTS: ReadonlyArray<{ id: LocalTerminalAgent; label: string }> = [
   { id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "pi", label: "Pi" },
 ];
 
-/** Which agents This Mac's login shell can start (L3.1); null when the check is unavailable, so no card shows. */
+const AGENT_RECHECK_MS = 30_000;
+
+/**
+ * Which agents This Mac's login shell can start (L3.1); null when the check is unavailable, so no card shows.
+ * Re-checked on window focus and every 30 s while wanted, so an agent installed meanwhile turns into Start.
+ */
 function useFirstAgents(wanted: boolean): readonly FirstAgentOption[] | null {
   const [agents, setAgents] = useState<readonly FirstAgentOption[] | null>(null);
   useEffect(() => {
     if (!wanted) return;
     let live = true;
-    invoke("local-terminal:agents", {}).then(
-      (result) => {
-        if (!live) return;
-        setAgents(result.status === "ready" ? FIRST_AGENTS.map((agent) => ({ ...agent, installed: result.agents[agent.id] === true })) : null);
-      },
-      (error: unknown) => {
-        console.warn("[first-run] agent check unavailable:", error instanceof Error ? error.name : "UnknownError");
-        if (live) setAgents(null);
-      },
-    );
-    return () => { live = false; };
+    let check = 0;
+    const load = () => {
+      const current = ++check;
+      invoke("local-terminal:agents", {}).then(
+        (result) => {
+          if (!live || current !== check) return;
+          setAgents(result.status === "ready" ? FIRST_AGENTS.map((agent) => ({ ...agent, installed: result.agents[agent.id] === true })) : null);
+        },
+        (error: unknown) => {
+          console.warn("[first-run] agent check unavailable:", error instanceof Error ? error.name : "UnknownError");
+          if (live && current === check) setAgents(null);
+        },
+      );
+    };
+    load();
+    const timer = setInterval(load, AGENT_RECHECK_MS);
+    window.addEventListener("focus", load);
+    return () => { live = false; clearInterval(timer); window.removeEventListener("focus", load); };
   }, [wanted]);
   return agents;
 }

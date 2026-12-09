@@ -160,6 +160,14 @@ describe("signed-out Studio", () => {
       expect(within(card).getByText("Or type an agent name in the terminal.")).toBeInTheDocument();
     });
 
+    it("an agent installed meanwhile turns into Start when the window regains focus", async () => {
+      const card = await openFirstTerminal();
+      expect(within(card).queryByRole("button", { name: "Start Codex" })).not.toBeInTheDocument();
+      agents.value = { claude: true, codex: true, opencode: false, pi: false };
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(await within(card).findByRole("button", { name: "Start Codex" })).toBeInTheDocument();
+    });
+
     it("Not now hides it", async () => {
       const card = await openFirstTerminal();
       fireEvent.click(within(card).getByRole("button", { name: "Not now" }));
