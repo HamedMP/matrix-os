@@ -320,16 +320,11 @@ describe("owner files", () => {
     expectInertOwnerMarkup(await get(path, { ...owner, ...nativeSession() }));
   });
 
-  // Outcome: a legacy file app still opens in the shell's app frame, with an opaque origin.
-  // Fault guarded: the one path that runs an owner page losing its sandbox, or going blank.
-  it("runs an owner page only for the shell's app frame, in the owner sandbox", async () => {
-    for (const dest of ["iframe", "frame"]) {
-      const framed = await get("/files/apps/notes/index.html", { ...owner, "sec-fetch-dest": dest });
-      expect(framed.headers.get("content-type")).toContain("text/html");
-      expect(framed.headers.get("content-disposition")).toBeNull();
-      expectIsolated(framed);
-    }
-    for (const dest of ["document", "embed", "object", "empty"]) {
+  // Outcome: no request to an owner-file route gets a page the browser runs, whatever asked.
+  // Fault (ENG-764 Codex r8 P1-1): a frame load of /files/<page>.html was answered as text/html,
+  // and `Sec-Fetch-Dest` does not say that the shell's app frame was the one asking.
+  it("never runs an owner page for a frame load either", async () => {
+    for (const dest of ["iframe", "frame", "document", "embed", "object", "empty"]) {
       expectInertOwnerMarkup(await get("/files/apps/notes/index.html", { ...owner, "sec-fetch-dest": dest }));
     }
     expectInertOwnerMarkup(await get("/api/files/blob?path=apps/notes/index.html", { ...owner, "sec-fetch-dest": "iframe" }));

@@ -104,6 +104,16 @@ const CheckpointSchema = z.strictObject({
    * database, `versionId` the version that was published. Absent in older checkpoints.
    */
   commit: z.strictObject({ token: z.uuid(), versionId: z.string().min(1).max(120) }).nullable().optional(),
+  /**
+   * What this install or update writes over `previousGrant` and `previousRecord`: the grant entry
+   * (null: none) and the SHA-256 of the install record's text. A rollback puts the previous ones
+   * back only over these: an entry or a record that is neither was changed since (a policy edit
+   * by the owner, an uninstall) and is newer. Absent in older checkpoints.
+   */
+  written: z.strictObject({
+    grant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
+    recordSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }).optional(),
 });
 export type InstallCheckpoint = z.infer<typeof CheckpointSchema>;
 
@@ -132,10 +142,37 @@ export async function removeInstallCheckpoint(homePath: string, slug: string): P
   await rm(join(checkpointDir(homePath), `${slug}.json`), { force: true });
 }
 
+/** One checkpoint file, read and nothing else. undefined: no such file; null: not a readable checkpoint. */
+async function readCheckpointFile(dir: string, slug: string): Promise<InstallCheckpoint | null | undefined> {
+  const path = join(dir, `${slug}.json`);
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > MAX_CHECKPOINT_BYTES) return null;
+    const parsed = CheckpointSchema.safeParse(JSON.parse(await readFile(path, "utf8")));
+    return parsed.success && parsed.data.slug === slug ? parsed.data : null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 /**
- * The checkpoints a stopped gateway left (at most 50). A file that is not a readable checkpoint
- * (a symlink, oversized, not JSON, another shape) is reported with `checkpoint: null`. Temporary
- * files a crash left behind are removed.
+ * One app's checkpoint, for a running gateway: it reads that one file and changes nothing, so it
+ * can be asked while other apps' installs are writing theirs. null: the app has no checkpoint.
+ * `checkpoint: null`: a file is there that is not a readable checkpoint.
+ */
+export async function readInstallCheckpoint(homePath: string, slug: string): Promise<{ checkpoint: InstallCheckpoint | null } | null> {
+  if (!StoreSlugSchema.safeParse(slug).success) return null;
+  const checkpoint = await readCheckpointFile(checkpointDir(homePath), slug);
+  return checkpoint === undefined ? null : { checkpoint };
+}
+
+/**
+ * The checkpoints on disk (at most 50). A file that is not a readable checkpoint (a symlink,
+ * oversized, not JSON, another shape) is reported with `checkpoint: null`. Read-only: a temporary
+ * file may be another install's checkpoint between its write and its rename, and is left alone
+ * (sweepInstallCheckpointTemporaries removes what a crash left, at a start).
  */
 export async function readInstallCheckpoints(homePath: string): Promise<{ slug: string; checkpoint: InstallCheckpoint | null }[]> {
   const dir = checkpointDir(homePath);
@@ -144,24 +181,25 @@ export async function readInstallCheckpoints(homePath: string): Promise<{ slug: 
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
   const found: { slug: string; checkpoint: InstallCheckpoint | null }[] = [];
   for (const name of names.sort()) {
-    if (CHECKPOINT_TMP.test(name)) { await rm(join(dir, name), { force: true }); continue; }
     const slug = CHECKPOINT_FILE.exec(name)?.[1];
     if (!slug || found.length >= MAX_CHECKPOINTS) continue;
-    let checkpoint: InstallCheckpoint | null = null;
-    try {
-      const info = await lstat(join(dir, name));
-      if (info.isFile() && info.size <= MAX_CHECKPOINT_BYTES) {
-        const parsed = CheckpointSchema.safeParse(JSON.parse(await readFile(join(dir, name), "utf8")));
-        if (parsed.success && parsed.data.slug === slug) checkpoint = parsed.data;
-      }
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") continue;
-      if (!(error instanceof SyntaxError)) throw error;
-    }
-    found.push({ slug, checkpoint });
+    const checkpoint = await readCheckpointFile(dir, slug);
+    if (checkpoint !== undefined) found.push({ slug, checkpoint });
   }
   return found;
+}
+
+/**
+ * Removes the temporary checkpoint files a crash left between a write and its rename (at most 500
+ * a run). Only for a moment when no install can be writing one: the start-up recovery, which runs
+ * before any install or update, with the owner-file lock held (every checkpoint writer holds it).
+ */
+export async function sweepInstallCheckpointTemporaries(homePath: string): Promise<void> {
+  const dir = checkpointDir(homePath);
+  let names: string[];
+  try { names = await readdir(dir); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+  for (const name of names.slice(0, SWEEP_MAX_ENTRIES)) if (CHECKPOINT_TMP.test(name)) await rm(join(dir, name), { force: true });
 }
 
 /**

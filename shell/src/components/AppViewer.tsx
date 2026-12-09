@@ -21,7 +21,6 @@ import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
   handleBridgeMessage,
-  buildBridgeScript,
   getThemeVariables,
   type BridgeHandler,
   type ThemeVars,
@@ -46,6 +45,8 @@ import {
   appDataChangeMessageForIdentity,
   shouldRenderAppIframe,
   injectBridgeIntoAppHtml,
+  appDocumentSource,
+  isRunnableAppDocument,
 } from "./app-viewer-helpers";
 
 const GATEWAY_URL = getGatewayUrl();
@@ -266,42 +267,12 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
     }
   });
 
-  // Legacy file paths can only receive the bridge when same-origin DOM access is
-  // available. Runtime apps use srcdoc injection below so the sandbox can omit
-  // allow-same-origin.
-  useEffect(() => {
-    const iframe = iframeRef.current;
-    const slug = extractSlug(path);
-    if (!iframe || slug) return;
-
-    const onLoad = () => {
-      try {
-        const themeVars = readCurrentTheme();
-        const script = buildBridgeScript(appName, themeVars, readCurrentDesign(), ownerParticipant);
-        // Inject bridge directly into iframe DOM, then trigger reload.
-        const doc = iframe.contentDocument;
-        if (doc) {
-          const el = doc.createElement("script");
-          // Bridge + zoom forwarding in a single script injection.
-          el.textContent = script
-            + `\n;if(window.MatrixOS&&window.MatrixOS.db){useDb=true;}if(typeof loadData==="function"){loadData();}`
-            + `\n;`;
-          doc.head.appendChild(el);
-        } else {
-          console.warn("[app-viewer] bridge injection skipped: iframe document is not accessible");
-        }
-      } catch (err) {
-        // Cross-origin iframe -- bridge injection isn't possible.
-        // SecurityError is expected; anything else worth logging.
-        if (!(err instanceof DOMException) || err.name !== "SecurityError") {
-          console.warn("[app-viewer] bridge injection failed:", err instanceof Error ? err.message : String(err));
-        }
-      }
-    };
-
-    iframe.addEventListener("load", onLoad);
-    return () => iframe.removeEventListener("load", onLoad);
-  }, [appName, ownerParticipant, path, refreshKey]);
+  // Runtime apps and legacy file apps (an HTML page of the owner's) both get the
+  // bridge by srcdoc injection below, so the sandbox can omit allow-same-origin
+  // and the frame is never pointed at a document the gateway would have to run.
+  const source = useMemo(() => appDocumentSource(path, GATEWAY_URL), [path]);
+  const documentUrl = source.kind === "file" ? null : source.url;
+  const documentBaseHref = source.kind === "file" ? null : source.baseHref;
 
   // Observe theme changes and broadcast to iframe (T2071)
   useEffect(() => {
@@ -470,17 +441,19 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
 
   // react-doctor-disable-next-line react-doctor/no-cascading-set-state, react-doctor/no-fetch-in-effect -- guarded async app-HTML load: the setIframeHtml calls live in mutually-exclusive branches (clear-on-not-ready vs set-on-success), the fetch carries AbortSignal.timeout, and the cancelled flag in cleanup prevents post-unmount writes. The HTML is bootstrapped imperatively (srcdoc injection), not server-render-able here.
   useEffect(() => {
-    if (!slug || !sessionReady) {
+    if (!documentUrl || !documentBaseHref || !sessionReady) {
       // react-doctor-disable-next-line react-hooks-js/set-state-in-effect, react-doctor/no-adjust-state-on-prop-change -- clears the previously-loaded srcdoc when slug/session changes so a stale app's HTML is never shown while the new one loads; not derivable in render because the loaded HTML is the async result of the fetch below.
       setIframeHtml(null);
       return;
     }
 
     let cancelled = false;
-    const baseHref = `${GATEWAY_URL}/apps/${slug}/`;
-    fetch(baseHref, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
+    const baseHref = documentBaseHref;
+    fetch(documentUrl, { signal: AbortSignal.timeout(BRIDGE_FETCH_TIMEOUT_MS) })
       .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        // A file page runs only when the gateway marks it as the owner's own: Matrix
+        // Store code read from a file route stays text and is never put in the frame.
+        if (!isRunnableAppDocument(source, response)) throw new Error(response.ok ? "Not an app page" : `HTTP ${response.status}`);
         return response.text();
       })
       .then(async (html) => {
@@ -498,14 +471,14 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        console.warn("[app-viewer] app html bootstrap failed:", slug, err instanceof Error ? err.message : String(err));
+        console.warn("[app-viewer] app html bootstrap failed:", slug ?? appName, err instanceof Error ? err.message : String(err));
         setIframeHtml(null);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [slug, sessionReady, appName, ownerParticipant, refreshKey]);
+  }, [source, documentUrl, documentBaseHref, slug, sessionReady, appName, ownerParticipant, refreshKey]);
 
   // Cookie-expiry recovery: listen for matrix-os:session-expired from the
   // gateway's 401 interstitial HTML. Bumping refreshKey remounts the iframe
@@ -547,8 +520,10 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
   // null-origin context WITHOUT window.MatrixOS injected, so the app's data layer
   // sees no bridge and falls back to localStorage (SecurityError) or a direct
   // fetch (CORS/CSP). Hold on about:blank until the injected srcDoc HTML is ready;
-  // never expose the un-bridged document. Legacy file paths keep /files/{path}.
-  const iframeSrc = !slug ? `/files/${path}` : "about:blank";
+  // never expose the un-bridged document. A legacy file app (an HTML page) loads
+  // the same way: the gateway serves /files/{page} inert to every request, frame
+  // loads included. Only a file that is not a page keeps /files/{path}.
+  const iframeSrc = source.kind === "file" ? source.src : "about:blank";
 
   if (!shouldRenderAppIframe(path)) {
     return null;
@@ -568,7 +543,7 @@ function SandboxedAppViewer({ path, sessionId, onOpenApp, inlineShareControls = 
         ref={iframeRef}
         key={refreshKey}
         src={iframeSrc}
-        srcDoc={slug && iframeHtml ? iframeHtml : undefined}
+        srcDoc={source.kind !== "file" && iframeHtml ? iframeHtml : undefined}
         className="min-h-0 w-full flex-1 border-0"
         sandbox={APP_IFRAME_SANDBOX}
         title={path}

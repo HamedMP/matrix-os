@@ -149,39 +149,40 @@ export async function storeServedFilePolicy(homePath: string, absolutePath: stri
 const MARKUP_EXTENSIONS = new Set([".html", ".htm", ".xhtml", ".xht", ".shtml", ".svg", ".svgz", ".xml", ".xsl", ".xslt"]);
 const MARKUP_TYPE = /^\s*(?:text\/html|(?:text|application)\/xml|[a-z]+\/[a-z0-9.-]+\+xml)\s*(?:;|$)/i;
 const PAGE_TYPE = /^\s*text\/html\s*(?:;|$)/i;
-/** What the browser says a frame asked for. A page cannot set or change it. */
-const FRAME_DESTINATIONS = new Set(["iframe", "frame"]);
-
-/** True when the browser is loading the answer into a frame (the shell's sandboxed app frame). */
-export function isFrameLoad(secFetchDest: string | undefined): boolean {
-  return secFetchDest !== undefined && FRAME_DESTINATIONS.has(secFetchDest.trim().toLowerCase());
-}
+/**
+ * On GET /files/<page>: "1" says this HTML page is the owner's own, not Matrix Store code. The
+ * answer is as inert as any other (plain text under a scriptless sandbox); the header gives a
+ * browser nothing to run. The shell reads it before it puts a legacy file app's text into its
+ * sandboxed srcdoc app frame, so Store code is never run from a file route that way either.
+ */
+export const OWNER_PAGE_HEADER = "X-Matrix-Owner-Page";
 
 /**
  * The policy every owner-file route asks for before it returns a file's bytes.
  *
  * Provenance cannot follow every byte (one file copied out of a Store app carries no record), so
- * markup is inert by default, whoever wrote it: plain text (an SVG stays an image) that the
- * browser may not sniff, under a scriptless sandbox with nothing to load. Running a
- * page is left to the app runtime (/apps/<slug>/) and to one deliberate path: a legacy file app
- * that the shell loads from /files/ into its sandboxed app frame. Only that route passes
- * `appFrame`, only for a frame load, and it never applies to SVG or XML, or to Store code.
+ * markup is inert, whoever wrote it and whatever asked for it: plain text (an SVG stays an image)
+ * that the browser may not sniff, under a scriptless sandbox with nothing to load. No request
+ * header changes that (a frame load says a frame asked, not that the shell did). Running a page
+ * is left to the app runtime (/apps/<slug>/) and to the shell, which reads a legacy file app's
+ * text from /files/ and runs it in its own sandboxed srcdoc frame. `ownerPage` (that route only)
+ * marks the owner's own HTML page for it; never SVG or XML, and never Store code.
  */
 export async function ownerFileServedPolicy(
   homePath: string,
   absolutePath: string,
   contentType?: string,
-  options: { appFrame?: boolean } = {},
+  options: { ownerPage?: boolean } = {},
 ): Promise<StoreServedPolicy | null> {
   const store = await storeServedFilePolicy(homePath, absolutePath, contentType);
   if (store) return store;
   const extension = extname(absolutePath).toLowerCase();
   if (!MARKUP_EXTENSIONS.has(extension) && !(contentType !== undefined && MARKUP_TYPE.test(contentType))) return null;
-  if (options.appFrame && contentType !== undefined && PAGE_TYPE.test(contentType)) return null;
   const svg = extension === ".svg" && (contentType === undefined || SVG_TYPE.test(contentType));
   return {
     blocked: false,
     headers: {
+      ...(options.ownerPage && contentType !== undefined && PAGE_TYPE.test(contentType) ? { [OWNER_PAGE_HEADER]: "1" } : {}),
       // Not a download: the owner opening their own file sees its source (or the still SVG).
       "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": INERT_HEADERS["Content-Security-Policy"]!,

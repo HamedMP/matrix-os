@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod/v4";
-import { StoreError, StoreInstallJobSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, type StoreInstallFailureCode, type StoreInstallJob, type StoreListingView } from "@matrix-os/contracts/store";
+import { StoreError, StoreInstallJobSchema, StoreInstallSourceSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, type StoreInstallFailureCode, type StoreInstallJob, type StoreInstallSource, type StoreListingView } from "@matrix-os/contracts/store";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
@@ -11,7 +11,7 @@ import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
-import { createStoreStateFile, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
+import { createStoreStateFile, readInstallCheckpoint, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -40,6 +40,8 @@ const JobEntrySchema = z.strictObject({
     planRevision: z.number().int().min(1),
     skipped: z.array(StoreServiceIdSchema).max(8),
     integrations: z.array(StoreWorksWithSchema).max(8),
+    /** The Store entry point the install was started from; reported with the install. */
+    source: StoreInstallSourceSchema.optional(),
   }).optional(),
   artifactVersionId: z.string().max(120).optional(),
   /** How often this job was put back in the queue after a stop interrupted it while it ran. */
@@ -74,7 +76,13 @@ interface ActiveJob {
   noProgress: ReturnType<typeof setTimeout>;
   task: Promise<void>;
 }
-export interface StoreInstallJobTiming { deadlineMs?: number; noProgressMs?: number; shutdownMs?: number; /** First wait before saved work that needs an answer asks again. */ retryMs?: number }
+export interface StoreInstallJobTiming {
+  deadlineMs?: number; noProgressMs?: number; shutdownMs?: number;
+  /** First wait before saved work that needs an answer asks again. */
+  retryMs?: number;
+  /** How long a starter's publication holds the owner-file lock for the org's answer. */
+  authorizeMs?: number;
+}
 
 function actionSet(caps: readonly { id: string; actions: readonly string[] }[]): string {
   return caps.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).sort().join(",");
@@ -130,7 +138,9 @@ export function createStoreInstallJobs(options: {
    */
   decideCommit?: (slug: string) => Promise<void>;
   mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
-  onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void | Promise<void>;
+  onChange?: (job: StoreInstallJob) => void;
+  /** After the result is saved. `source` is the entry point the install was started from (`other` when it named none). */
+  onInstalled?: (job: StoreInstallJob, source: StoreInstallSource) => void | Promise<void>;
 }) {
   const now = options.now ?? Date.now;
   const home = options.homePath ?? options.community?.homePath;
@@ -192,7 +202,7 @@ export function createStoreInstallJobs(options: {
   async function committed(entry: JobEntry): Promise<boolean> {
     if (!home) return false;
     // A checkpoint the start-up reconcile left is a publication it could not decide yet.
-    if ((await readInstallCheckpoints(home)).some(saved => saved.slug === entry.slug)) return false;
+    if (await readInstallCheckpoint(home, entry.slug)) return false;
     const record = await readInstallRecord(home, entry.slug);
     if (record?.listingId !== entry.job.listingId || record.version !== entry.job.version) return false;
     const path = `apps/${entry.slug}`;
@@ -243,6 +253,29 @@ export function createStoreInstallJobs(options: {
     scheduleRetry();
   }
 
+  /**
+   * A start found this job neither finished nor saved as waiting. When the installer's checkpoint
+   * for its app carries a commit marker for the release this job downloaded, the job had
+   * published the app and the gateway stopped before it could save that (or a shutdown put the
+   * job back in the queue while it was publishing). It is saved as waiting now and returned;
+   * undefined when the checkpoint is not this job's publication.
+   */
+  async function waitingForCommit(entry: JobEntry): Promise<JobEntry | undefined> {
+    if (!home || entry.job.firstParty || !entry.artifactVersionId) return;
+    const checkpoint = (await readInstallCheckpoint(home, entry.slug))?.checkpoint;
+    if (!checkpoint?.commit || checkpoint.listingId !== entry.job.listingId || checkpoint.commit.versionId !== entry.artifactVersionId) return;
+    const job = await save(entries => {
+      const current = entries.get(entry.job.id);
+      if (!current || terminal(current.job)) return undefined;
+      const next: StoreInstallJob = { ...current.job, state: "publishing", stepsDone: 4, errorCode: null, failedStep: null, launchPath: null, revision: current.job.revision + 1, updatedAt: new Date(now()).toISOString() };
+      entries.set(entry.job.id, { ...current, job: next, awaitingCommit: true });
+      return next;
+    });
+    if (!job) return;
+    options.onChange?.(job);
+    return jobs.get(job.id);
+  }
+
   /** The commit never happened and the installer took the app back: a definite "didn't install". */
   async function settleNotCommitted(id: string): Promise<void> {
     const next = await save(entries => {
@@ -263,13 +296,12 @@ export function createStoreInstallJobs(options: {
    */
   async function settleAwaitingCommit(entry: JobEntry, decide: boolean): Promise<boolean> {
     if (!home) return false;
-    try {
-      if (decide && options.decideCommit) {
-        // Nothing else changes this app while its checkpoint is decided.
-        const run = () => options.decideCommit!(entry.slug);
-        await (options.mutateApp ? options.mutateApp(entry.slug, run) : run());
-      }
-      if ((await readInstallCheckpoints(home)).some(saved => saved.slug === entry.slug)) return false;
+    // One hold of the app guard for the decision, the job's result and the report it queues.
+    // Nothing else changes this app in between: an uninstall or an update starts only after all
+    // three, so what it finds is the settled app, and its own report is queued after this one.
+    const settle = async (): Promise<boolean> => {
+      if (decide && options.decideCommit) await options.decideCommit(entry.slug);
+      if (await readInstallCheckpoint(home, entry.slug)) return false;
       if (await committed(entry)) {
         const job = await settleInstalled(entry.job.id, { stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}` });
         if (job) await reportInstalled(job);
@@ -277,6 +309,9 @@ export function createStoreInstallJobs(options: {
         await settleNotCommitted(entry.job.id);
       }
       return true;
+    };
+    try {
+      return await (options.mutateApp ? options.mutateApp(entry.slug, settle) : settle());
     } catch (error) {
       // Busy with another change of this app, or the files could not be read: asked again later.
       console.warn("[store] commit result not settled yet", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
@@ -341,7 +376,7 @@ export function createStoreInstallJobs(options: {
 
   /** After the result is saved. A report that fails is logged: the install itself succeeded. */
   async function reportInstalled(job: StoreInstallJob): Promise<void> {
-    try { await options.onInstalled?.(job); }
+    try { await options.onInstalled?.(job, jobs.get(job.id)?.inputs?.source ?? "other"); }
     catch (error) { console.warn("[store] install could not be reported", error instanceof Error ? error.name : "UnknownError"); }
   }
 
@@ -394,10 +429,13 @@ export function createStoreInstallJobs(options: {
           continue;
         }
         if (terminal(entry.job)) continue;
-        if (entry.awaitingCommit) {
-          // Its app was published and the commit result was unknown. `options.recovered` has asked
-          // the database: the checkpoint is gone (taken back: not installed), or still undecided.
-          if (!await settleAwaitingCommit(entry, false)) scheduleRetry();
+        // `options.recovered` has asked the database about every checkpoint. One that is still
+        // there for this job's release is a publication nobody could decide: the job waits for
+        // that answer, whether or not the gateway that published it got to save that it waits.
+        const waiting = entry.awaitingCommit ? entry : await waitingForCommit(entry);
+        if (waiting) {
+          // The checkpoint is gone (taken back: not installed), or still undecided.
+          if (!await settleAwaitingCommit(waiting, false)) scheduleRetry();
           continue;
         }
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
@@ -679,7 +717,8 @@ export function createStoreInstallJobs(options: {
 
   return {
     ready,
-    async start(stored: StoredPlan, skipped: readonly string[]): Promise<StoreInstallJob> {
+    /** `source`: the Store entry point this install was started from. An install already running keeps the one it was started with. */
+    async start(stored: StoredPlan, skipped: readonly string[], source?: StoreInstallSource): Promise<StoreInstallJob> {
       await ready;
       if (closed) throw new StoreError("busy");
       // A start is only accepted once the install switch answered "on": the saved installs that
@@ -709,6 +748,7 @@ export function createStoreInstallJobs(options: {
         };
         entries.set(job.id, { job, slug: stored.listing.slug, inputs: {
           planId: stored.plan.planId, planRevision: stored.plan.planRevision, skipped: [...skipped], integrations: stored.listing.worksWith,
+          ...(source ? { source } : {}),
         } });
         return { job, created: true };
       });
@@ -719,6 +759,25 @@ export function createStoreInstallJobs(options: {
       return jobs.get(result.job.id)?.job ?? result.job;
     },
     get(id: string): StoreInstallJob | undefined { return jobs.get(id)?.job; },
+    /**
+     * Asks now for the commit result this app's publication waits for, for a caller that needs
+     * the app settled (an uninstall, an Undo): the waiting job is settled and reported, or, for a
+     * publication no job waits for (an update), its checkpoint is decided. Nothing happens for an
+     * app without such a checkpoint. It never rejects; without an answer the checkpoint stays.
+     */
+    async decidePending(slug: string): Promise<void> {
+      await ready;
+      try {
+        if (closed || !home || !(await readInstallCheckpoint(home, slug))?.checkpoint?.commit) return;
+        const waiting = [...jobs.values()].filter(entry => entry.slug === slug && entry.awaitingCommit && !terminal(entry.job));
+        for (const entry of waiting) await settleAwaitingCommit(entry, true);
+        if (waiting.length > 0 || !options.decideCommit) return;
+        const decide = () => options.decideCommit!(slug);
+        await (options.mutateApp ? options.mutateApp(slug, decide) : decide());
+      } catch (error) {
+        console.warn("[store] pending publication not decided", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+      }
+    },
     close(): Promise<void> {
       if (closing) return closing;
       closed = true;
