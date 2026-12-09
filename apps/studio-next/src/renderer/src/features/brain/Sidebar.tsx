@@ -12,6 +12,18 @@ import { localDate, noteTitle } from "./markdown";
 import { useNewNote } from "./NewNoteDialog";
 import { useBrain } from "./store";
 
+/** Today's local date ("2026-12-10"), turning over at local midnight while the app stays open. */
+function useToday(): string {
+  const [today, setToday] = useState(localDate);
+  useEffect(() => {
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+    const timer = setTimeout(() => setToday(localDate()), Math.min(midnight.getTime() - now.getTime(), 24 * 3_600_000));
+    return () => clearTimeout(timer);
+  }, [today]);
+  return today;
+}
+
 /** Brain sidebar (A1 `3158:149730`): search, Today, Ask, the vault tree (folders open in place), and the computer it lives on. */
 export function BrainSidebar() {
   const client = useClient();
@@ -27,10 +39,11 @@ export function BrainSidebar() {
   useEffect(() => { void useBrain.getState().refresh(); }, []);
   useEffect(() => { focusOnRailEnter(shellContext(client)); }, [client]);
 
-  const today = localDate();
+  const today = useToday();
   const openToday = async () => {
     try {
-      const note = await brainApi.daily(today);
+      // The day the person clicks, even if the sidebar has been open since before midnight.
+      const note = await brainApi.daily(localDate());
       openNote(ctx(), note.path);
       void useBrain.getState().loadDir("Daily");
     } catch (error: unknown) {
@@ -83,7 +96,7 @@ export function BrainSidebar() {
           }}
           className="shrink-0"
         />
-        <SidebarItem icon={CalendarDays} label="Today" meta={new Date().toLocaleDateString(undefined, { day: "numeric", month: "short" })} selected={activeId === noteTabId(`Daily/${today}.md`)} onClick={() => void openToday()} />
+        <SidebarItem icon={CalendarDays} label="Today" meta={new Date(`${today}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" })} selected={activeId === noteTabId(`Daily/${today}.md`)} onClick={() => void openToday()} />
         <SidebarItem icon={Sparkles} label="Ask" selected={activeId === KIND.ask} onClick={() => openAsk(ctx())} />
 
         <div className="flex items-center pr-1">
