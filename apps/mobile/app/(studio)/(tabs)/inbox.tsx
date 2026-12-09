@@ -44,7 +44,7 @@ export default function InboxTab() {
       blockedRow={permission ? pushBlockedRow(permission, "native") : null}
       onOpenNotificationSettings={() => void Linking.openSettings()}
       fleet={home && snapshot ? { snapshot, onOpen: openFleet } : null}
-      mission={{ items: missionItems, onMove: (item) => setMoving(item.nodeId), onSignIn: () => router.push("/(studio)/(tabs)/more/settings/providers" as never) }}
+      mission={{ items: missionItems, onMove: (item) => setMoving(item.nodeId), onSignIn: () => router.push("/(studio)/(tabs)/more/settings/providers" as never), onOpenPage: (lineageId) => { if (home) router.push(`/agent/${encodeURIComponent(home.id)}/${encodeURIComponent(lineageId)}` as never); } }}
     />
     {home && moving ? <MoveAgentSheet computerId={home.id} nodeId={moving} onClose={() => setMoving(null)} /> : null}
     </>

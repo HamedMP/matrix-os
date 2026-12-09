@@ -94,7 +94,7 @@ describe("Inbox (M4.1, M4.3)", () => {
     const onSignIn = jest.fn();
     renderInbox(inbox({ "a:primary": { kind: "ok", asOf: NOW, items: [item("Approve 3 file changes")] }, "a:mac": { kind: "ok", asOf: NOW, items: [] } }), undefined, {
       items: [ny("out_of_usage", "Claude Max is out until 14:10"), ny("auth", "Codex is signed out"), ny("stalled", "No progress for 42 minutes")],
-      onMove, onSignIn,
+      onMove, onSignIn, onOpenPage: jest.fn(),
     });
     await act(async () => undefined);
     expect(screen.getAllByText("Needs you · 4").length).toBeGreaterThan(0);

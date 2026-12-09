@@ -33,11 +33,16 @@ import {
   MobileFleetSnapshotSchema,
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
+  MobileAgentPageSchema,
+  MobileMentionSearchSchema,
+  pageSendRequest,
   alwaysAllowRequest,
   moveRequestFor,
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
+  type MobileAgentPage,
+  type MobileMentionTarget,
   type MobileMissionActivity,
   type MobilePendingPermission,
   Ws4NodesListSchema,
@@ -162,6 +167,10 @@ export interface ComputerClient {
     activity(): Promise<MobileMissionActivity>;
     // swarm-stub: WS-4 `agents.rules.create` (draft #4264). Native adds the mobile_action proof when WS-4 specifies it.
     createRule(pending: MobilePendingPermission, scope: "agent" | "project"): Promise<void>;
+    // swarm-stub: WS-4 `agents.pages.{get,send}` and `agents.refs.search` (draft #4264).
+    page(lineageId: string): Promise<MobileAgentPage>;
+    sendOnPage(lineageId: string, text: string, refs: readonly MobileMentionTarget[]): Promise<void>;
+    searchMentions(query: string, lineageId: string): Promise<MobileMentionTarget[]>;
     // swarm-stub: WS-4 `agents.moves.{options,start}` (draft #4264).
     moveOptions(nodeId: string): Promise<MobileMoveOptions>;
     startMove(nodeId: string, option: MobileMoveOption): Promise<void>;
@@ -380,6 +389,19 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         createRule: async (pending, scope) => {
           const entry = await entryOf();
           await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.rules.create", { method: "POST", body: alwaysAllowRequest(pending, scope) }, () => undefined);
+        },
+        page: async (lineageId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.pages.get", { method: "POST", body: { lineageId } }, (value) => MobileAgentPageSchema.parse(value));
+        },
+        sendOnPage: async (lineageId, text, refs) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.pages.send", { method: "POST", body: pageSendRequest(lineageId, text, refs, randomUUID()) }, () => undefined);
+        },
+        searchMentions: async (query, lineageId) => {
+          const entry = await entryOf();
+          const body = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.refs.search", { method: "POST", body: { q: query.slice(0, 80), lineageId } }, (value) => MobileMentionSearchSchema.parse(value));
+          return body.targets.filter((target) => !target.archived);
         },
         moveOptions: async (nodeId) => {
           const entry = await entryOf();

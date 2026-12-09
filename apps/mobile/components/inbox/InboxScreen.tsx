@@ -46,7 +46,7 @@ export interface InboxScreenProps {
   /** M17 fleet strip on top of Needs you, once the home computer serves mission control. */
   fleet?: { snapshot: MobileFleetSnapshot; onOpen: () => void } | null;
   /** M17.1 mission-control rows the inbox does not carry, and their actions. */
-  mission?: { items: MobileNeedsYouItem[]; onMove: (item: MobileNeedsYouItem) => void; onSignIn: () => void } | null;
+  mission?: { items: MobileNeedsYouItem[]; onMove: (item: MobileNeedsYouItem) => void; onSignIn: () => void; onOpenPage: (lineageId: string) => void } | null;
 }
 
 type InboxRow = { type: "inbox"; item: MergedInboxItem } | { type: "mission"; item: MobileNeedsYouItem };
@@ -186,7 +186,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
         )}
         renderItem={({ item: row }) => {
           if (row.type === "mission") {
-            return <MissionRow item={row.item} onMove={() => mission?.onMove(row.item)} onSignIn={mission?.onSignIn ?? (() => undefined)} />;
+            return <MissionRow item={row.item} onMove={() => mission?.onMove(row.item)} onSignIn={mission?.onSignIn ?? (() => undefined)} onOpenPage={(lineageId) => mission?.onOpenPage(lineageId)} />;
           }
           const item = row.item;
           const view = viewOf(item);

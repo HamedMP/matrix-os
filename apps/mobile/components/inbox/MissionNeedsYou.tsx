@@ -42,9 +42,12 @@ export function NeedsYouFilters({ categories, selected, onSelect }: { categories
  * A mission-control row. Move… opens the Move sheet (M17.3) and Sign in opens Agents and providers; Nudge and Open join with the
  * agent page (M17.6), and a Maybe never acts.
  */
-export function MissionRow({ item, onMove, onSignIn }: { item: MobileNeedsYouItem; onMove: () => void; onSignIn: () => void }) {
+export function MissionRow({ item, onMove, onSignIn, onOpenPage }: { item: MobileNeedsYouItem; onMove: () => void; onSignIn: () => void; onOpenPage: (lineageId: string) => void }) {
   const label = needsYouAction(item);
-  const action = label === "Move…" ? onMove : label === "Sign in" ? onSignIn : null;
+  const lineageId = item.lineageId;
+  // Nudge and Open act on the agent page, which needs the agent's lineage (asked of WS-4).
+  const openPage = lineageId && (label === "Nudge" || label === "Open") ? () => onOpenPage(lineageId) : null;
+  const action = label === "Move…" ? onMove : label === "Sign in" ? onSignIn : openPage;
   return (
     <MInboxRow
       testID={`mission-row-${item.id}`}
