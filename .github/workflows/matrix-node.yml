@@ -55,6 +55,13 @@ jobs:
             ~/.cargo/git
             crates/target
           key: matrix-node-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+      # The live-pane tests drive a real tmux server. Linux installs it
+      # and requires it; macOS runs them only if the image has tmux.
+      - name: Install tmux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tmux
+          echo "MATRIX_NODE_REQUIRE_TMUX=1" >> "$GITHUB_ENV"
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
