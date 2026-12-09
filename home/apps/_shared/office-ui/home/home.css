@@ -129,6 +129,7 @@
 }
 .oui-empty-home__rabbit:hover:not(:disabled) { background: var(--oui-hover); }
 .oui-empty-home__rabbit:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-empty-home__composer { width: min(100%, 560px); margin-top: 10px; text-align: start; }
 
 /* Remove from Recent, and its 5 s undo bar (an overlay, so the grid never shifts). */
 .oui-home__card-remove {

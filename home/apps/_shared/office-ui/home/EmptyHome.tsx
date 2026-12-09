@@ -4,7 +4,7 @@
  * "or ask a rabbit to start one" when the app has a rabbit to ask.
  */
 import { Rabbit } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 export interface EmptyHomeAction {
   label: string;
@@ -19,15 +19,20 @@ export interface EmptyHomeProps {
   description: string;
   primary: EmptyHomeAction;
   secondary?: EmptyHomeAction;
-  /** Starts the app's Assistant from an empty home; the pill is hidden without it. */
-  onAskRabbit?: () => void;
+  /** The app's Ask a rabbit composer, opened and focused from the pill; the pill is hidden without it (no AI access). */
+  rabbit?: ReactNode;
   disabled?: boolean;
   /** A line under the actions that always names the manual way, e.g. where in Settings to connect an account. */
   hint?: string;
 }
 
-export function EmptyHome({ icon, headline, description, primary, secondary, onAskRabbit, disabled, hint }: EmptyHomeProps) {
+export function EmptyHome({ icon, headline, description, primary, secondary, rabbit, disabled, hint }: EmptyHomeProps) {
   const [refused, setRefused] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const composer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asking) composer.current?.querySelector<HTMLElement>("input, textarea")?.focus();
+  }, [asking]);
   return (
     <div className="oui-empty-home" role="region" aria-label={headline}>
       <span className="oui-empty-home__icon" aria-hidden="true">{icon}</span>
@@ -40,11 +45,11 @@ export function EmptyHome({ icon, headline, description, primary, secondary, onA
       {refused ? (
         <p className="oui-empty-home__hint" role="alert">Settings couldn&apos;t be opened from here. {hint ?? ""}</p>
       ) : hint && <p className="oui-empty-home__hint">{hint}</p>}
-      {onAskRabbit && (
-        <button type="button" className="oui-empty-home__rabbit" onClick={onAskRabbit} disabled={disabled}>
+      {rabbit && (asking ? <div ref={composer} className="oui-empty-home__composer">{rabbit}</div> : (
+        <button type="button" className="oui-empty-home__rabbit" onClick={() => setAsking(true)} disabled={disabled}>
           <Rabbit size={18} aria-hidden="true" /> or ask a rabbit to start one
         </button>
-      )}
+      ))}
     </div>
   );
 }
