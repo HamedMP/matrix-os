@@ -161,6 +161,27 @@ describe("Settings panel with the Studio v2 frame", () => {
     expect(() => { pages.ensureShellSettingsPages(); again.ensureShellSettingsPages(); }).not.toThrow();
   });
 
+  // Figma 3g.1 `3048:9886` on Web Studio: Settings takes over Studio's sidebar ("Back to app" + nav) and the main
+  // pane (breadcrumb + ×) instead of opening a floating window. Fault: Web Studio showed the legacy modal window.
+  it("takes over Studio's sidebar and main pane when Studio gives it slots", async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const sidebar = document.createElement("div");
+    const main = document.createElement("div");
+    document.body.append(sidebar, main);
+    const onOpenChange = vi.fn();
+    render(<Settings open onOpenChange={onOpenChange} studioSlots={{ sidebar, main }} />);
+    expect(await within(main).findByText("Agents and providers settings")).toBeTruthy();
+    expect(within(sidebar).getByRole("navigation", { name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull();
+    fireEvent.click(within(sidebar).getByRole("button", { name: /^AI\s*\d/ }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Back to app" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(within(main).getByRole("button", { name: "Close Settings" }));
+    expect(onOpenChange).toHaveBeenCalledTimes(2);
+    sidebar.remove();
+    main.remove();
+  });
+
   it("keeps today's frame while the lifecycle flag is off", async () => {
     vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "all,-studio_v2_lifecycle");
     const { Settings } = await import("../../shell/src/components/Settings.js");
