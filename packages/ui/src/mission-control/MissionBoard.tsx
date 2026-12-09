@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, FileText, GitPullRequest, LayoutList, Network } from "lucide-react";
+import { ChevronRight, FileText, GitPullRequest, LayoutList, Network, Plus } from "lucide-react";
 import type { GoalSummary, GoalsListResponse, ProgramSummary } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -57,7 +57,7 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
   );
 }
 
-function ProgramHeader({ program, programs, onProgram }: { program: ProgramSummary; programs: readonly ProgramSummary[]; onProgram: (id: string) => void }) {
+function ProgramHeader({ program, programs, onProgram, onNewGoal }: { program: ProgramSummary; programs: readonly ProgramSummary[]; onProgram: (id: string) => void; onNewGoal?: () => void }) {
   return (
     <div className="mc-program">
       <Network aria-hidden size={16} strokeWidth={1.75} />
@@ -71,6 +71,7 @@ function ProgramHeader({ program, programs, onProgram }: { program: ProgramSumma
           <SelectContent>{programs.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.name}</SelectItem>)}</SelectContent>
         </Select>
       ) : null}
+      {onNewGoal ? <Button tone="studio" variant="outline" onClick={onNewGoal}><Plus aria-hidden />New goal</Button> : null}
     </div>
   );
 }
@@ -79,17 +80,19 @@ export interface MissionBoardProps {
   data: GoalsListResponse;
   onOpenGoal: (goalId: string) => void;
   onProgram: (programId: string) => void;
+  /** Opens New goal (93.8); omitted while the host has no create path. */
+  onNewGoal?: () => void;
   now?: Date;
 }
 
 /** Agents › Board (Figma 85.1, 85.12 dark, 85.13): program header and goal rows, worst first, then a summary footer. */
-export function MissionBoard({ data, onOpenGoal, onProgram, now = new Date() }: MissionBoardProps) {
+export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, now = new Date() }: MissionBoardProps) {
   const [expanded, setExpanded] = useState(false);
   if (!data.program || data.goals.length === 0) {
     return (
       <>
         {/* The program picker stays, so an empty program never strands the owner (85.13). */}
-        {data.program ? <ProgramHeader program={data.program} programs={data.programs} onProgram={onProgram} /> : null}
+        {data.program ? <ProgramHeader program={data.program} programs={data.programs} onProgram={onProgram} onNewGoal={onNewGoal} /> : null}
         <EmptyState icon={LayoutList} title={data.program ? "No goals in this program" : "No goals yet"} description="Group agents into a program to track goals"
           actions={<span className="sx-meta sx-mono">matrix agents goal add &lt;title&gt; --space &lt;s&gt;</span>} />
       </>
@@ -102,7 +105,7 @@ export function MissionBoard({ data, onOpenGoal, onProgram, now = new Date() }: 
   const newest = data.goals.reduce((latest, goal) => (goal.stamp.observedAt > latest ? goal.stamp.observedAt : latest), data.goals[0]!.stamp.observedAt);
   return (
     <>
-      <ProgramHeader program={program} programs={data.programs} onProgram={onProgram} />
+      <ProgramHeader program={program} programs={data.programs} onProgram={onProgram} onNewGoal={onNewGoal} />
       <div className="mc-table-wrap">
         <table className="sx-table mc-board-table" aria-label="Goals">
           {/* Column widths from Figma 85.1 (Goal 266 · Spec 112 · Layers 166 · PR 266 · Findings 146 · QA 72 · Last activity · chevron). */}

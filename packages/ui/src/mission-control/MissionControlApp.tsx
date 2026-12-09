@@ -12,6 +12,7 @@ import { FleetStrip } from "./FleetStrip.js";
 import { GoalDrawer } from "./GoalDrawer.js";
 import { MissionBoard } from "./MissionBoard.js";
 import { MoveDialog } from "./MoveDialog.js";
+import { NewGoalDialog, type NewGoalInput } from "./NewGoalDialog.js";
 import { HeavyQueuePanel, MovesSection } from "./RunningPanels.js";
 
 export type MissionTab = "board" | "running" | "activity";
@@ -21,13 +22,13 @@ type OpenMove = (nodeIds: string[]) => void;
 const TABS: Array<{ id: MissionTab; label: string }> = [{ id: "board", label: "Board" }, { id: "running", label: "Running" }, { id: "activity", label: "Activity" }];
 const TERMINAL_MOVES = new Set(["done", "failed", "cancelled"]);
 
-function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob }: {
+function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob, onNewGoal }: {
   board: SectionResource<GoalsListResponse>; capacity: CapacityOverview | null; now: Date;
-  onProgram: (id: string) => void; onOpenGoal: (id: string) => void; onReviewJob: (request: { goalId: string; jobLabel: string }) => void;
+  onProgram: (id: string) => void; onOpenGoal: (id: string) => void; onReviewJob: (request: { goalId: string; jobLabel: string }) => void; onNewGoal?: () => void;
 }) {
   const plan = capacity?.plan ?? null;
   let body;
-  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} />;
+  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} onNewGoal={onNewGoal} />;
   else if (board.status === "error") body = <SectionError title="Board unavailable" onRetry={board.reload} />;
   else body = <SectionLoading slow={board.slow} label="Loading board" />;
   return (
@@ -109,6 +110,12 @@ export interface MissionControlAppProps {
  * (approvals, blocked states, memory pressure), plus agent pages opened from any of them.
  * WS-4 follow-up: fold Board, the queue and the new Activity rows into the Agents page tabs (Running · Board · Rabbits · Activity).
  */
+/** WS-4's `goals.create` (93.8), when the client carries it; New goal stays hidden until then. */
+function goalCreator(client: AgentsMissionClient): ((input: NewGoalInput) => Promise<unknown>) | null {
+  const goals = client.goals as AgentsMissionClient["goals"] & { create?: (input: NewGoalInput) => Promise<unknown> };
+  return typeof goals.create === "function" ? (input) => goals.create!(input) : null;
+}
+
 export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now }: MissionControlAppProps) {
   const [agent, setAgent] = useState<string | null>(initialAgent);
   const [tab, setTab] = useState<MissionTab>(initialTab);
@@ -116,6 +123,8 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [moving, setMoving] = useState<string[] | null>(null);
   const [jobRequest, setJobRequest] = useState<{ goalId: string; jobLabel: string } | null>(null);
+  const [newGoal, setNewGoal] = useState(false);
+  const createGoal = goalCreator(client);
   const board = useSectionResource((signal) => client.goals.list({ programId }, { signal }), `board:${programId ?? ""}`);
   const fleet = useSectionResource((signal) => client.fleet.get({ signal }), "fleet-strip");
   const capacity = useSectionResource((signal) => client.capacity.get({ signal }), "capacity");
@@ -148,11 +157,16 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
       <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined}
         testId="mission-board" tabs={<Tabs tab={tab} counts={counts} onTab={setTab} />} aside={aside}>
         {showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer({ kind: "fleet" })} onMoveAgents={setMoving} /> : null}
-        {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={(goalId) => setDrawer({ kind: "goal", goalId })} onReviewJob={setJobRequest} /> : null}
+        {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={(goalId) => setDrawer({ kind: "goal", goalId })} onReviewJob={setJobRequest}
+          onNewGoal={createGoal && board.data?.program ? () => setNewGoal(true) : undefined} /> : null}
         {tab === "running" ? <RunningTab client={client} fleetComputers={saturatedOf(fleet.data)} queue={queue} moves={moves} now={clock} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
         {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} /> : null}
       </SectionPage>
       {moveDialog}
+      {createGoal && board.data?.program ? (
+        <NewGoalDialog open={newGoal} programId={board.data.program.id} computers={fleet.data?.computers ?? []} onClose={() => setNewGoal(false)}
+          onCreate={createGoal} onCreated={board.reload} />
+      ) : null}
       <JobComputerDialog client={client} request={jobRequest} onClose={() => setJobRequest(null)} onCreated={() => { setJobRequest(null); capacity.reload(); }} />
     </div>
   );
