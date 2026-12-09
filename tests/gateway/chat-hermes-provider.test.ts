@@ -1,22 +1,16 @@
 import { ChatSteerNotDeliveredError } from "../../packages/gateway/src/chat/steer-delivery-error.js";
 import { resolveHermesIntegrationCapability } from "../../packages/gateway/src/chat/hermes-integration-capability.js";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createHermesChatProviderAdapter } from "../../packages/gateway/src/chat/hermes-provider-adapter.js";
 import { resolveHermesPython } from "../../packages/gateway/src/chat/hermes-python-environment.js";
 import { ChatRunContextSchema } from "@matrix-os/contracts";
 import { openAssistantCredential } from "../../packages/gateway/src/chat/assistant-credential-crypto.js";
 
 import { fakeGateway, baseInput as privateBaseInput } from "./hermes-test-gateway.js";
+import { useDisposableHermesHome } from "./hermes-test-home.js";
 
 const baseInput = { ...privateBaseInput, sharedScopeId: "scope_hermes_fixture" };
-
-// A disposable test-owned Matrix home with no Hermes install, as on CI. The adapter resolves `<home>/.hermes` before
-// the fake spawn, so a host whose real /home/matrix/home belongs to another account must not decide this suite.
-const HOME = realpathSync(mkdtempSync(join(tmpdir(), "matrix-hermes-home-")));
-afterAll(() => { rmSync(HOME, { recursive: true, force: true }); });
+const HOME = useDisposableHermesHome();
 
 async function collect(iterable: AsyncIterable<unknown>): Promise<unknown[]> {
   const events = [];
