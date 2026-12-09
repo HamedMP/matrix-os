@@ -245,3 +245,10 @@ h2.mc-group-label { margin: 0; }
 /* 85.19 placement notes: queued orange, needs capacity red, placed muted. */
 .mc-placement-note[data-state="queued"] { color: var(--studio-tint-text-needs-you); }
 .mc-placement-note[data-state="needs_capacity"] { color: var(--studio-tint-text-failed); }
+/* 85.20 reclaim: 15 px panel titles, solid Studio checkboxes (picked items read filled even before Choose…). */
+[data-testid="reclaim"] > .mc-panel-body > .mc-row:first-child .mc-title,
+aside.mc-panel[aria-label="Never touched"] .mc-panel-body > .mc-title { font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); }
+.mc-reclaim-item input[type="checkbox"] { appearance: none; flex: none; width: 14px; height: 14px; margin: 0; border: 1px solid var(--studio-border-strong); border-radius: 3px; background: var(--studio-surface-base); cursor: pointer; }
+.mc-reclaim-item input[type="checkbox"]:checked { border-color: var(--studio-action-primary); background: var(--studio-action-primary); }
+.mc-reclaim-item input[type="checkbox"]:disabled { cursor: default; }
+.mc-reclaim-item input[type="checkbox"]:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
