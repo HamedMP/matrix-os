@@ -275,6 +275,10 @@ describe("RuntimeManager", () => {
     expect(screen.getByLabelText("Matrix OS computers").className).toContain("justify-center");
     expect(screen.getByLabelText("Account").className).toMatch(/fixed/);
     expect(screen.getByLabelText("Account").className).toMatch(/w-fit/);
+    // Web Mobile: the fixed account controls sit above a bottom Guardian tip instead of under it.
+    expect(screen.getByLabelText("Account").className).toContain("bottom-[calc(1rem+var(--guardian-bottom-inset,0px))]");
+    expect(screen.getByLabelText("Matrix OS computers").closest("section[style]")?.getAttribute("style"))
+      .toContain("calc(7rem + var(--guardian-bottom-inset, 0px))");
     expect(screen.getByRole("main").className).toMatch(/overflow-y-auto/);
     expect(screen.getByRole("main").className).toContain("font-sans");
   });

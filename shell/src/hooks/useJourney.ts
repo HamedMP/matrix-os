@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 
 // Mirrors the platform GET /api/journey contract (spec 092). Kept structural so
@@ -34,6 +34,7 @@ export interface JourneyState {
   failure?: { retryable: boolean; attempt: number };
   settling?: { since: string; delayed: boolean };
   readiness?: { status: "ok" | "degraded"; failing: string[] };
+  guardianMessage?: { id: string; text: string; createdAt: string; dismissible: true };
 }
 
 export type JourneyStatus = "loading" | "ready" | "unreachable" | "unauthorized";
@@ -48,13 +49,24 @@ const JOURNEY_TIMEOUT_MS = 10_000;
 const ACTIVE_POLL_MS = 4_000;
 // Phases that are still moving on the server — poll until they settle.
 const ACTIVE_PHASES = new Set<JourneyPhase>(["payment_settling", "provisioning"]);
+// Screens where the owner waits before a computer exists. A Guardian tip can
+// arrive at any time, so these keep a slow poll to show it.
+const TIP_POLL_MS = 30_000;
+const TIP_WAITING_PHASES = new Set<JourneyPhase>([
+  "account_required",
+  "plan_required",
+  "install_choices_required",
+  "provisioning_failed",
+]);
 
 /**
- * Polls GET /api/journey for the signed-in user. Polls only while the phase is
- * still moving (settling/provisioning), or while a caller explicitly requests
- * reconciliation polling, and stops in terminal phases otherwise. Each poll is
+ * Polls GET /api/journey for the signed-in user. Polls every few seconds while
+ * the phase is still moving (settling/provisioning) or a caller requests
+ * reconciliation polling, slowly on pre-computer waiting screens so a later
+ * Guardian tip appears, and stops once the shell takes over. Each poll is
  * scheduled only after the preceding request settles. On a 503 or network
- * failure it reports `unreachable` rather than guessing a phase. The request is
+ * failure it reports `unreachable` rather than guessing a phase, except that a
+ * failed tip poll keeps the last good waiting screen and retries slowly. The request is
  * same-origin (proxied to the platform) and Clerk-bearer authed.
  */
 export function useJourney(options: {
@@ -69,11 +81,15 @@ export function useJourney(options: {
   const [state, setState] = useState<JourneyState | null>(null);
   const [status, setStatus] = useState<JourneyStatus>("loading");
   const [nonce, setNonce] = useState(0);
+  // True while the last good journey is a waiting screen polled only for tips.
+  // A failed poll or refresh there keeps that screen (and its unsaved choices,
+  // e.g. default installs) instead of unmounting it as unreachable.
+  const tipWaitingRef = useRef(false);
 
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is consumed by the polling useEffect dependency array below and returned to callers (BootSequence effect deps); a stable refreshJourney keeps the poller from re-subscribing every render.
   const refreshJourney = useCallback(() => setNonce((n) => n + 1), []);
 
-  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this hook IS the journey poller; there is no data-fetching library in the shell. Races/leaks are guarded by a per-effect disposed flag + AbortController + single-timer scheduling, and it self-stops in terminal phases.
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- this hook IS the journey poller; there is no data-fetching library in the shell. Races/leaks are guarded by a per-effect disposed flag + AbortController + single-timer scheduling, and it self-stops once the shell takes over.
   useEffect(() => {
     if (!enabled || !isLoaded || !isSignedIn) return;
     let disposed = false;
@@ -110,24 +126,35 @@ export function useJourney(options: {
         }
         if (!res.ok) {
           // 5xx/other -> transient; cannot trust a phase, keep retrying.
-          setStatus("unreachable");
-          scheduleNext(ACTIVE_POLL_MS);
+          if (!tipWaitingRef.current) setStatus("unreachable");
+          scheduleNext(retryDelayMs());
           return;
         }
         const body = (await res.json()) as JourneyState;
         if (disposed) return;
         setState(body);
         setStatus("ready");
-        if (keepPolling || ACTIVE_PHASES.has(body.phase)) scheduleNext(ACTIVE_POLL_MS);
+        const active = keepPolling || ACTIVE_PHASES.has(body.phase);
+        tipWaitingRef.current = !active && TIP_WAITING_PHASES.has(body.phase);
+        if (active) scheduleNext(ACTIVE_POLL_MS);
+        else if (tipWaitingRef.current) scheduleNext(TIP_POLL_MS);
       } catch (err: unknown) {
         if (disposed) return;
         // Network/timeout/abort -> unreachable; keep trying while mounted.
+        console.warn("[journey] poll failed:", err instanceof Error ? err.name : "unknown");
         setStatus((prev) => (prev === "ready" ? prev : "unreachable"));
-        scheduleNext(ACTIVE_POLL_MS);
+        scheduleNext(retryDelayMs());
       } finally {
         if (inFlightController === controller) inFlightController = undefined;
         window.clearTimeout(timeoutId);
       }
+    }
+
+    // Cadence comes from the current options, not the last good screen: once a
+    // caller asks for reconciliation polling (e.g. a build started from a tip
+    // waiting screen), failed retries keep the fast pace too.
+    function retryDelayMs(): number {
+      return !keepPolling && tipWaitingRef.current ? TIP_POLL_MS : ACTIVE_POLL_MS;
     }
 
     function scheduleNext(delayMs: number): void {

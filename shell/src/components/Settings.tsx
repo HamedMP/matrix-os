@@ -1,7 +1,7 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 import Image from "next/image";
 import {
   Bell,
@@ -51,6 +51,7 @@ import {
 import { DesignCaptionButtons } from "./window/DesignCaptionButtons";
 import { DefaultInstallsStep } from "./onboarding/DefaultInstallsStep";
 import type { DeveloperToolId } from "./onboarding/developer-tools";
+import { guardianBottomInsetPadding } from "./onboarding/guardian-bottom-inset";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
@@ -138,10 +139,11 @@ function TrafficLights({ onClose, closeDisabled = false }: { onClose: () => void
   );
 }
 
-function SettingsAccountFooter() {
+function SettingsAccountFooter({ style }: { style?: CSSProperties }) {
   return (
     <section
       aria-label="Account"
+      style={style}
       className="sticky bottom-0 z-10 mt-2 flex shrink-0 items-center border-t border-border/40 bg-card/95 px-2 py-2 backdrop-blur sm:static sm:mt-auto sm:bg-transparent sm:px-0 sm:pt-3 sm:backdrop-blur-none"
     >
       <AccountButton variant="settings" />
@@ -240,6 +242,9 @@ function SettingsFrame({
     : canonicalLockedSection;
   const setupBackdrop = onboardingMode
     || (resolvedLockedSection === "billing" && billingMode !== "settings");
+  // Onboarding and billing setup may show the Guardian tip at the bottom edge
+  // on narrow screens; pad the scroll areas so their actions scroll above it.
+  const setupInsetStyle = setupBackdrop ? { paddingBottom: guardianBottomInsetPadding() } : undefined;
   // BillingGate uses lockedSection for setup admission. Inactive billing only
   // redirects a generic opening; an explicit Settings link such as the owner
   // write-approval pill must keep its destination.
@@ -399,13 +404,14 @@ function SettingsFrame({
           </header>
 
           <div className={`flex min-h-0 flex-1 ${mobile ? "flex-col" : "flex-row"}`}>
-            <aside hidden={mobile && mobileDetail} className={mobile ? 'min-h-0 flex-1 overflow-y-auto bg-card' : 'flex w-full shrink-0 flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground p-2 sm:w-52 sm:border-b-0 sm:border-r'}>
+            <aside hidden={mobile && mobileDetail} className={mobile ? 'min-h-0 flex-1 overflow-y-auto bg-card' : 'flex w-full shrink-0 flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground p-2 sm:w-52 sm:border-b-0 sm:border-r'}
+              style={setupBackdrop ? { paddingBottom: guardianBottomInsetPadding(mobile ? "0px" : "0.5rem") } : undefined}>
               <SettingsNavigation sections={frameVisibleSections} activeSection={activeSection} mobile={mobile} onboarding={onboardingMode} freePlan={onboardingDefaultInstalls?.freePlan === true} lockedSection={resolvedLockedSection}
                 onSelect={id=>{setActiveSection(id as SectionId);setMobileDetail(true);}} />
               {!showMobileAccountFooter && <SettingsAccountFooter />}
             </aside>
 
-            <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+            <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain" style={setupInsetStyle}>
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
               {activeSection === "appearance" && <AppearanceSection />}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}
@@ -439,7 +445,10 @@ function SettingsFrame({
               {activeSection === "computers" && <ComputersSection />}
               {activeSection === "system" && <SystemSection billingActive={billingActive !== false} />}
             </main>
-            {showMobileAccountFooter && <SettingsAccountFooter />}
+            {showMobileAccountFooter && (
+              // Outside the padded scroll areas, so lift it above the Guardian tip itself.
+              <SettingsAccountFooter style={setupBackdrop ? { marginBottom: guardianBottomInsetPadding() } : undefined} />
+            )}
           </div>
         </div>
       </div>
