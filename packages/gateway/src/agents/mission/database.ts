@@ -75,6 +75,7 @@ export interface MissionMovesTable {
   client_request_id: string;
   node_id: string;
   new_node_id: string | null;
+  set_pool_policy_hand_off: ColumnType<boolean, boolean | undefined, boolean>;
   from_target: Json;
   to_target: Json;
   initiator: string;
@@ -82,6 +83,7 @@ export interface MissionMovesTable {
   from_label: string;
   to_label: string;
   to_computer_name: string;
+  handoff_summary: string | null;
   summary_bytes: number | null;
   approvals_reset: number;
   state: string;
@@ -263,7 +265,16 @@ export interface MissionMigration {
   up: (trx: Transaction<MissionDatabase>) => Promise<void>;
 }
 
-export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, name: "mission_control", up: createMissionTables }];
+export const MISSION_MIGRATIONS: readonly MissionMigration[] = [
+  { version: 1, name: "mission_control", up: createMissionTables },
+  { version: 2, name: "move_account_checkpoint", async up(trx) {
+    await sql`ALTER TABLE mission_moves ADD COLUMN set_pool_policy_hand_off boolean NOT NULL DEFAULT false,
+      ADD COLUMN handoff_summary text CHECK (octet_length(handoff_summary) <= 8192)`.execute(trx);
+    // Version 1 wrote the literal "current" for every source, with no account observation.
+    await sql`UPDATE mission_moves SET from_target = jsonb_set(from_target, '{accountId}', 'null'::jsonb)
+      WHERE from_target->>'accountId' = 'current'`.execute(trx);
+  } },
+];
 
 /** Applies every missing version in ascending order inside one transaction, under an advisory lock. */
 export async function bootstrapMissionDatabase(db: Kysely<MissionDatabase>, migrations: readonly MissionMigration[] = MISSION_MIGRATIONS): Promise<number[]> {

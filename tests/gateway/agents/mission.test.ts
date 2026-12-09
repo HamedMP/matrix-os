@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import { checkpointMoveReplacement } from "../../../packages/gateway/src/agents/mission/move-replacement.js";
 import { createBoardService, deriveGoalState } from "../../../packages/gateway/src/agents/mission/board-service.js";
 import { classifyCommand, prefixMatches } from "../../../packages/gateway/src/agents/mission/command-kind.js";
 import { bootstrapMissionDatabase, type MissionDatabase } from "../../../packages/gateway/src/agents/mission/database.js";
@@ -150,6 +151,34 @@ describe("Board (MC-1)", () => {
 });
 
 describe("moves (MC-4)", () => {
+  it("keeps Fleet counts unknown until the agy session binds to its Antigravity pool member", async () => {
+    await addNode("old-session", "Current", { harness: "claude" });
+    await addNode("new-session", "Replacement", { harness: "agy" });
+    const fleet = {
+      ...localFleetSource("primary"),
+      accounts: async () => ["antigravity", "codex"].map((harness) => ({
+        accountId: `seat-${harness}`, harness, label: harness, level: "ok" as const, agentCount: null,
+        fiveHourPct: null, weeklyPct: null, resetsAt: null, weeklyResetsAt: null,
+        runOutEstimate: null, observedAt: NOW.toISOString(), stale: false,
+      })),
+    };
+    const board = createBoardService({ db, fleet, localComputerId: "primary", now,
+      moveRunner: { start: vi.fn().mockResolvedValue(undefined), cancel: vi.fn().mockResolvedValue(undefined) } });
+    const counts = async () => (await board.fleet(OWNER)).accounts.map((account) => account.agentCount);
+    expect.soft(await counts()).toEqual([null, 0]);
+    const { options } = await board.moveOptions(OWNER, "old-session");
+    const target = options.find((option) => option.target.harness === "antigravity")!.target;
+    const [move] = await board.startMoves(OWNER, { nodeIds: ["old-session"], to: target, clientRequestId: randomUUID() });
+    await db.updateTable("mission_moves").set({ state: "starting" }).where("id", "=", move!.id).execute();
+    await addNode("different-harness", "Wrong replacement", { harness: "pi" });
+    await expect(checkpointMoveReplacement(db, OWNER, move!.id, {
+      nodeId: "different-harness", poolMemberId: target.accountId,
+    }, "Handoff")).rejects.toMatchObject({ code: "conflict" });
+    await checkpointMoveReplacement(db, OWNER, move!.id, { nodeId: "new-session", poolMemberId: target.accountId }, "Handoff");
+    expect((await board.getMove(OWNER, move!.id)).state).toBe("verifying");
+    expect(await counts()).toEqual([1, 0]);
+  });
+
   it("answers unavailable with no runner, and with one is idempotent and allows one live move per agent", async () => {
     await addNode("node-runs", "ws9-d2-runs");
     const body = { nodeIds: ["node-runs"], to: { harness: "codex", accountId: "acct" }, setPoolPolicyHandOff: false, clientRequestId: randomUUID() };
@@ -205,12 +234,29 @@ describe("capacity and job computers", () => {
 });
 
 describe("agent pages, mentions and backlinks (block model)", () => {
+  it("rebuilds legacy mention excerpts from the complete source and hides archived source text", async () => {
+    await addNode("author", "Author");
+    await addNode("mentioned", "Mentioned");
+    const pages = createPagesService({ db, send: vi.fn(), decisions: { decide: vi.fn() }, now });
+    const text = "Context\npassword=synthetic-first," + "x".repeat(300) + ";synthetic-last\nRetain this note.";
+    const { blockId } = await pages.send(OWNER, { lineageId: "author", text, clientRequestId: randomUUID(),
+      refs: [{ lineageId: "mentioned", blockId: null }] });
+    // The pre-redaction producer stored a raw 280-character prefix.
+    await db.updateTable("agent_refs").set({ excerpt: text.slice(0, 280) })
+      .where("owner_id", "=", OWNER).where("from_block_id", "=", blockId).execute();
+    const [backlink] = await pages.backlinks(OWNER, "mentioned");
+    expect(backlink?.excerpt).toBe("Context\n[redacted]\nRetain this note.");
+    await db.updateTable("agent_blocks").set({ archived_at: NOW })
+      .where("owner_id", "=", OWNER).where("id", "=", blockId).execute();
+    expect((await pages.backlinks(OWNER, "mentioned")).map(link => link.excerpt)).toEqual([""]);
+  });
+
   it("shows breadcrumbs up the parent chain, sends a message with a bounded ref, and lists the backlink", async () => {
     await addNode("node-co", "coordinator");
     await addNode("node-br", "ws9-d1-broker", { parent: "node-co", harness: "codex" });
     await db.insertInto("agent_blocks").values({
       id: "b-br-8", owner_id: OWNER, lineage_id: "node-br", parent_block_id: null, kind: "result", position: "a8",
-      content: JSON.stringify({ resultKind: "pr", title: "Window leases", body: "x".repeat(3_000), testRun: null, pr: null }), revision: 0, created_at: NOW, archived_at: null,
+      content: JSON.stringify({ resultKind: "pr", title: "Window leases", body: "Keep this context.\npassword=synthetic-first,synthetic-middle;synthetic-last\nAuthorization: Bearer synthetic-header-value\n" + "界".repeat(2_690) + "\nBearer " + "synthetic-full-source-boundary".repeat(8), testRun: null, pr: null }), revision: 0, created_at: NOW, archived_at: null,
     } as never).execute();
     const send = vi.fn().mockResolvedValue(undefined);
     const pages = createPagesService({ db, send, decisions: { decide: vi.fn() }, now });
@@ -223,6 +269,9 @@ describe("agent pages, mentions and backlinks (block model)", () => {
     await pages.send(OWNER, request);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![2]).toContain("[ref node-br/b-br-8]");
+    expect(send.mock.calls[0]![2]).toContain("Keep this context.");
+    expect(send.mock.calls[0]![2]).toContain("[redacted]");
+    expect(send.mock.calls[0]![2]).not.toContain("synthetic-");
     expect(Buffer.byteLength(send.mock.calls[0]![2] as string)).toBeLessThanOrEqual(16_384);
     expect((await pages.backlinks(OWNER, "node-br"))[0]).toMatchObject({ kind: "mention", from: { label: "coordinator" } });
     // Fault: a mention that reaches a block outside the owner's agents.

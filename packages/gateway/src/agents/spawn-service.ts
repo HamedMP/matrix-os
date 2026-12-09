@@ -14,6 +14,13 @@ import { terminalAgentsError } from "./terminal-errors.js";
 type Row = Selectable<AgentNodesTable>;
 export interface TabRef { workspaceId: string; tabId: string }
 
+/** The launcher reports the pool member actually used by this specific tab incarnation. */
+export interface SpawnStarted {
+  ref: TabRef;
+  tab: { incarnation?: string; name: string };
+  poolMemberId?: string | null;
+}
+
 /** The terminal runtime's agent launcher (terminal-agent `agents.run`), narrowed. */
 export interface SpawnRunner {
   run(input: {
@@ -21,7 +28,7 @@ export interface SpawnRunner {
     parent?: TabRef; noParent?: boolean; outliveParent?: boolean; labels?: Record<string, string>;
     /** The spawn's clientRequestId, kept on the tab so `findLaunch` can find it after a restart. */
     requestId?: string;
-    onStarted?: (started: { ref: TabRef; tab: { incarnation?: string; name: string } }) => void;
+    onStarted?: (started: SpawnStarted) => void;
   }): Promise<{ ref: TabRef; firstMessage?: { sent: boolean } }>;
   /** Ends exactly the tab a launch made (that incarnation) when its node could not be saved. */
   discard?(ref: TabRef, incarnation?: string): Promise<void>;
@@ -227,7 +234,7 @@ export function createSpawnService(options: {
         const cwd = resolveWithinHome(options.homePath, input.cwd ?? ".");
         if (!cwd) throw new AgentsError("invalid_request");
 
-        let started: { ref: TabRef; tab: { incarnation?: string; name: string } } | null = null;
+        let started: SpawnStarted | null = null;
         let resolveStarted!: () => void;
         const startedSignal = new Promise<void>((resolve) => { resolveStarted = resolve; });
         const running = options.runner.run({
@@ -243,7 +250,7 @@ export function createSpawnService(options: {
           onStarted: (value) => { started = value; resolveStarted(); },
         });
         await Promise.race([startedSignal, running]);
-        const start = started as { ref: TabRef; tab: { incarnation?: string; name: string } } | null;
+        const start = started as SpawnStarted | null;
         if (!start) throw new AgentsError("unavailable");
         // The first task is delivered by the runner in the background (up to 60 s); it never blocks the
         // answer. A task that did not arrive, or a delivery that failed, is recorded on the saved node.
@@ -268,6 +275,7 @@ export function createSpawnService(options: {
             const inserted = await trx.insertInto("agent_nodes").values({
               id, owner_id: ownerId, computer_id: options.computerId, workspace_id: start.ref.workspaceId, tab_id: start.ref.tabId,
               incarnation: start.tab.incarnation ?? "1", parent_node_id: parent?.id ?? null, space_id: input.spaceId ?? null,
+              pool_member_id: start.poolMemberId ?? null,
               name: input.name, labels: JSON.stringify(input.labels ?? {}), harness: input.harness ?? null, template: input.template ?? null,
               placement: input.target, focus: !input.background && initiator.kind === "user", pin_side: input.pinSide,
               lifetime: input.lifetime, keep: input.keep, state: "live", exit_code: null, created_by: initiator.kind,

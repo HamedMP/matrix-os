@@ -7,6 +7,7 @@ import {
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
 import { classifySummary } from "./command-kind.js";
+import { redactHandoffText } from "../../ai-accounts/handoff-text.js";
 import type { MissionDatabase } from "./database.js";
 
 const PAGE_LIMIT = 200;
@@ -21,9 +22,21 @@ const NEEDS_YOU_KIND: Record<string, NeedsYouItem["kind"]> = {
 /** Sends text to a running agent (WS-4 `nodes.send`). */
 export type NodeSender = (ownerId: string, nodeId: string, text: string) => Promise<void>;
 
-function truncateBytes(text: string, max: number): string {
-  const bytes = Buffer.from(text, "utf8");
-  return bytes.length <= max ? text : `${bytes.subarray(0, max - 3).toString("utf8")}…`;
+function limitUtf8(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= maxBytes) return text;
+  let end = maxBytes - Buffer.byteLength("…");
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
+  return bytes.toString("utf8", 0, end) + "…";
+}
+
+// Keep real newlines (including terminal line boundaries) when forming the complete text for the redactor.
+function sourceText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(sourceText).join("\n");
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).map(([field, content]) => field + ": " + sourceText(content)).join("\n");
+  }
+  return value == null ? "" : String(value);
 }
 
 const POSITION_DIGITS = 20;
@@ -94,11 +107,16 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         const source = await node(ownerId, ref.lineageId);
         if (!source || source.deleted_at) throw new AgentsError("not_found");
         const block = ref.blockId
-          ? await db.selectFrom("agent_blocks").select(["content"]).where("owner_id", "=", ownerId).where("lineage_id", "=", ref.lineageId).where("id", "=", ref.blockId).where("archived_at", "is", null).executeTakeFirst()
+          ? await db.selectFrom("agent_blocks").select(["id", "kind", "position", "revision", "created_at", "content"]).where("owner_id", "=", ownerId).where("lineage_id", "=", ref.lineageId).where("id", "=", ref.blockId).where("archived_at", "is", null).executeTakeFirst()
           : null;
         if (ref.blockId && !block) throw new AgentsError("not_found");
-        const content = block ? JSON.stringify(block.content) : `agent ${source.name}`;
-        refs.push({ ...ref, text: truncateBytes(content, MENTION_INJECT_MAX_BYTES) });
+        let content = `agent ${source.name}`;
+        if (block) {
+          const parsed = AgentBlockSchema.safeParse({ ...(block.content as object), id: block.id, kind: block.kind,
+            position: block.position, revision: block.revision, createdAt: new Date(block.created_at).toISOString() });
+          content = parsed.success ? sourceText(block.content) : "[Unsupported block]";
+        }
+        refs.push({ ...ref, text: limitUtf8(redactHandoffText(content), MENTION_INJECT_MAX_BYTES) });
       }
       const blockId = `b-${input.clientRequestId.replaceAll("-", "").slice(0, 24)}`;
       const delivered = await db.transaction().execute(async (trx) => {
@@ -115,7 +133,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         if (refs.length > 0) {
           await trx.insertInto("agent_refs").values(refs.map((ref) => ({
             id: randomUUID(), owner_id: ownerId, from_lineage_id: input.lineageId, from_block_id: blockId, to_lineage_id: ref.lineageId, to_block_id: ref.blockId,
-            kind: "mention", excerpt: input.text.slice(0, 280), created_at: now(),
+            kind: "mention", excerpt: limitUtf8(redactHandoffText(input.text), 280), created_at: now(),
           }))).execute();
         }
         return false;
@@ -123,7 +141,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
       // Idempotent on clientRequestId: a delivered message is never sent twice; an undelivered one is retried.
       if (!delivered) {
         const appendix = refs.map((ref) => `\n[ref ${ref.lineageId}${ref.blockId ? `/${ref.blockId}` : ""}]\n${ref.text}`).join("");
-        await deps.send(ownerId, input.lineageId, truncateBytes(`${input.text}${appendix}`, 16_384));
+        await deps.send(ownerId, input.lineageId, limitUtf8(`${input.text}${appendix}`, 16_384));
         await db.updateTable("agent_blocks").set({ content: sql`jsonb_set(content, '{delivery}', '"sent"')`, revision: sql`revision + 1` })
           .where("owner_id", "=", ownerId).where("id", "=", blockId).execute();
       }
@@ -149,13 +167,25 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
 
     async backlinks(ownerId: string, lineageId: string): Promise<Backlink[]> {
       const rows = await db.selectFrom("agent_refs").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_refs.from_lineage_id").onRef("agent_nodes.owner_id", "=", "agent_refs.owner_id"))
-        .select(["agent_refs.from_lineage_id", "agent_refs.from_block_id", "agent_refs.kind", "agent_refs.excerpt", "agent_refs.created_at", "agent_nodes.name", "agent_nodes.harness"])
+        .leftJoin("agent_blocks", (join) => join
+          .onRef("agent_blocks.owner_id", "=", "agent_refs.owner_id")
+          .onRef("agent_blocks.lineage_id", "=", "agent_refs.from_lineage_id")
+          .onRef("agent_blocks.id", "=", "agent_refs.from_block_id")
+          .on("agent_blocks.archived_at", "is", null))
+        .select(["agent_refs.from_lineage_id", "agent_refs.from_block_id", "agent_refs.kind", "agent_refs.excerpt",
+          "agent_refs.created_at", "agent_nodes.name", "agent_nodes.harness", "agent_blocks.id as sourceBlockId",
+          sql<string | null>`agent_blocks.content->>'text'`.as("sourceText")])
         .where("agent_refs.owner_id", "=", ownerId).where("agent_refs.to_lineage_id", "=", lineageId).where("agent_nodes.deleted_at", "is", null)
         .orderBy("agent_refs.created_at", "desc").limit(100).execute();
-      return rows.map((row) => ({
-        from: { lineageId: row.from_lineage_id, label: row.name, harness: row.harness }, blockId: row.from_block_id, kind: row.kind as Backlink["kind"],
-        excerpt: row.excerpt, at: new Date(row.created_at).toISOString(),
-      }));
+      return rows.map((row) => {
+        // Earlier mention writers stored a raw prefix. Rebuild it from the complete message.
+        const source = row.kind === "mention" ? row.sourceText ?? "" : row.excerpt;
+        return {
+          from: { lineageId: row.from_lineage_id, label: row.name, harness: row.harness },
+          blockId: row.from_block_id, kind: row.kind as Backlink["kind"], at: new Date(row.created_at).toISOString(),
+          excerpt: row.sourceBlockId === null ? "" : limitUtf8(redactHandoffText(source), 280),
+        };
+      });
     },
 
     async activity(ownerId: string, rules: { count: number; uses: number }): Promise<MissionActivity> {

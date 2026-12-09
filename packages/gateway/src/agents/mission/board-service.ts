@@ -6,6 +6,7 @@ import {
   type MoveOptionsResponse, type MoveRequest, type ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
+import { poolHarnessId } from "./pool-harness.js";
 import type { MissionDatabase, MissionGoalsTable, MissionHeavyJobsTable, MissionMovesTable, MissionReclaimTable } from "./database.js";
 
 /** GitHub columns older than this are dimmed and never shown as passing (MC-1.6). */
@@ -26,7 +27,7 @@ export interface FleetSource {
 
 /** Runs a move's steps (MC-4.5) through WS-1 tabs and WS-15 accounts. Absent: Move answers `unavailable`, nothing starts. */
 export interface MoveRunner {
-  start(ownerId: string, move: Move): Promise<void>;
+  start(ownerId: string, move: Move & { setPoolPolicyHandOff: boolean }): Promise<void>;
   cancel(ownerId: string, moveId: string): Promise<void>;
 }
 
@@ -121,9 +122,33 @@ function toReclaim(row: Selectable<MissionReclaimTable>): ReclaimProposal {
   };
 }
 
+async function fleetAccountCounts(
+  db: Kysely<MissionDatabase>, ownerId: string, localComputerId: string | null | undefined,
+  computers: FleetComputer[], accounts: FleetAccount[],
+): Promise<FleetAccount[]> {
+  const unknown = accounts.filter((account) => account.agentCount === null);
+  const local = computers[0];
+  if (unknown.length === 0 || localComputerId === undefined || computers.length !== 1 || !local
+      || local.computerId !== (localComputerId ?? "local") || local.state === "offline") return accounts;
+
+  const counts = await db.selectFrom("agent_nodes")
+    .select(["pool_member_id", "harness", sql<number>`count(*)::int`.as("count")])
+    .where("owner_id", "=", ownerId).where("deleted_at", "is", null).where("state", "in", ["starting", "live"])
+    .where("computer_id", localComputerId === null ? "is" : "=", localComputerId)
+    .where((eb) => eb.or([eb("pool_member_id", "is", null), eb("pool_member_id", "in", unknown.map((a) => a.accountId))]))
+    .groupBy(["pool_member_id", "harness"]).execute();
+  return accounts.map((account) => {
+    if (account.agentCount !== null) return account;
+    const uncertain = counts.some((row) => row.pool_member_id === null && (row.harness === null || poolHarnessId(row.harness) === poolHarnessId(account.harness)));
+    if (uncertain) return account;
+    return { ...account, agentCount: counts.reduce((total, row) => total + (row.pool_member_id === account.accountId ? row.count : 0), 0) };
+  });
+}
+
 export interface BoardServiceDeps {
   db: Kysely<MissionDatabase>;
   fleet: FleetSource;
+  localComputerId?: string | null;
   moveRunner?: MoveRunner | null;
   pricer?: JobComputerPricer | null;
   heavySlots?: number;
@@ -204,9 +229,10 @@ export function createBoardService(deps: BoardServiceDeps) {
     async fleet(ownerId: string): Promise<FleetSnapshot> {
       const [computers, accounts] = await Promise.all([deps.fleet.computers(ownerId), deps.fleet.accounts(ownerId)]);
       const queuedCounts = await db.selectFrom("mission_heavy_jobs").select(["computer_id", sql<number>`count(*)::int`.as("n")]).where("owner_id", "=", ownerId).where("state", "=", "queued").groupBy("computer_id").execute();
+      const accountRows = await fleetAccountCounts(db, ownerId, deps.localComputerId, computers, accounts.slice(0, 32));
       return {
         computers: computers.slice(0, 64).map((computer) => ({ ...computer, queuedCount: queuedCounts.find((entry) => entry.computer_id === computer.computerId)?.n ?? 0 })),
-        accounts: accounts.slice(0, 32), creditMinor: null, creditLimitMinor: null, agents: [], limits: [],
+        accounts: accountRows, creditMinor: null, creditLimitMinor: null, agents: [], limits: [],
         warning: accounts.some((account) => account.level !== "ok") || computers.some((computer) => computer.state === "saturated"), observedAt: now().toISOString(),
       };
     },
@@ -216,10 +242,10 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async moveOptions(ownerId: string, nodeId: string): Promise<MoveOptionsResponse> {
-      const node = await db.selectFrom("agent_nodes").select(["id", "name", "harness"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).where("deleted_at", "is", null).executeTakeFirst();
+      const node = await db.selectFrom("agent_nodes").select(["id", "name", "harness", "pool_member_id"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).where("deleted_at", "is", null).executeTakeFirst();
       if (!node) throw new AgentsError("not_found");
       const accounts = await deps.fleet.accounts(ownerId);
-      const current = accounts.find((account) => account.harness === node.harness);
+      const current = accounts.find((account) => account.accountId === node.pool_member_id);
       const options = accounts.filter((account) => account !== current).map((account) => {
         const left = account.fiveHourPct === null ? null : 100 - account.fiveHourPct;
         return {
@@ -241,31 +267,35 @@ export function createBoardService(deps: BoardServiceDeps) {
     async startMoves(ownerId: string, input: MoveRequest & { clientRequestId: string }): Promise<Move[]> {
       const runner = deps.moveRunner;
       if (!runner) throw new AgentsError("unavailable");
-      const nodes = await db.selectFrom("agent_nodes").select(["id", "name", "harness", "state"]).where("owner_id", "=", ownerId).where("id", "in", input.nodeIds).where("deleted_at", "is", null).execute();
-      if (nodes.length !== new Set(input.nodeIds).size) throw new AgentsError("not_found");
-      const fresh = new Set<string>();
+      const fresh = new Map<string, boolean>();
       const created = await db.transaction().execute(async (trx) => {
+        const nodes = await trx.selectFrom("agent_nodes").select(["id", "name", "harness", "pool_member_id"])
+          .where("owner_id", "=", ownerId).where("id", "in", input.nodeIds).where("deleted_at", "is", null)
+          .orderBy("id").forUpdate().execute();
+        if (nodes.length !== new Set(input.nodeIds).size) throw new AgentsError("not_found");
         const out: Move[] = [];
         for (const node of nodes) {
           // Idempotent on (clientRequestId, node); the partial unique index refuses a second live move for the node.
           const inserted = await trx.insertInto("mission_moves").values({
             id: `move-${randomUUID()}`, owner_id: ownerId, client_request_id: input.clientRequestId, node_id: node.id, new_node_id: null,
-            from_target: JSON.stringify({ harness: node.harness ?? "agent", accountId: "current" }), to_target: JSON.stringify(input.to), initiator: "owner",
+            from_target: JSON.stringify({ harness: node.harness ?? "agent", accountId: node.pool_member_id }), to_target: JSON.stringify(input.to),
+            set_pool_policy_hand_off: input.setPoolPolicyHandOff ?? false, initiator: "owner",
             agent_label: node.name, from_label: node.harness ?? "agent", to_label: input.to.harness, to_computer_name: "This computer", summary_bytes: null,
             approvals_reset: 0, state: "requested", error: null, revision: 0, created_at: now(), finished_at: null,
           }).onConflict((oc) => oc.doNothing()).returningAll().executeTakeFirst();
           const row = inserted ?? await trx.selectFrom("mission_moves").selectAll().where("owner_id", "=", ownerId).where("client_request_id", "=", input.clientRequestId).where("node_id", "=", node.id).executeTakeFirst();
           if (!row) throw new AgentsError("conflict");
-          if (inserted) fresh.add(row.id);
+          if (inserted) fresh.set(row.id, row.set_pool_policy_hand_off);
           out.push(toMove(row));
         }
         return out;
       });
       for (const move of created) {
         // A replay of the same request returns the stored move and starts nothing twice.
-        if (!fresh.has(move.id)) continue;
+        const setPoolPolicyHandOff = fresh.get(move.id);
+        if (setPoolPolicyHandOff === undefined) continue;
         // Network work stays outside the transaction; a runner failure marks the move failed with nothing moved.
-        await runner.start(ownerId, move).catch(async (error: unknown) => {
+        await runner.start(ownerId, { ...move, setPoolPolicyHandOff }).catch(async (error: unknown) => {
           console.warn("[mission] move start failed", error instanceof Error ? error.name : "unknown_error");
           await db.updateTable("mission_moves").set({ state: "failed", error: "The new harness didn't start. Nothing moved.", finished_at: now(), revision: sql`revision + 1` })
             .where("owner_id", "=", ownerId).where("id", "=", move.id).where("state", "=", "requested").execute();
