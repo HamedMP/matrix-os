@@ -23,6 +23,9 @@ use crate::error::{Error, Result};
 /// every 15 s). A machine that refuses is not asked again every few seconds.
 const RETRY_AFTER_UPDATES: u32 = 40;
 
+/// How long a helper must stay up before the machine counts as held.
+const GRANT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// Something that keeps the machine awake for as long as it exists.
 pub trait Hold {
     /// False once the system has stopped honouring it.
@@ -164,7 +167,11 @@ impl Inhibitor for SystemInhibitor {
         // whatever it started in one step.
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let child = command.spawn().ok()?;
-        Some(Box::new(ChildHold { child }))
+        let mut hold = ChildHold { child };
+        // A system that refuses (no right to inhibit, no logind) ends the
+        // helper at once. Give it a moment before calling it held.
+        std::thread::sleep(GRANT_WAIT);
+        hold.alive().then(|| Box::new(hold) as Box<dyn Hold>)
     }
 }
 
