@@ -92,14 +92,16 @@ export async function approveComputeEnrollment(db: PlatformDB, owner: string, co
   return withAccountDeletionAdmission(db, owner, async trx => {
     const enrollment = await pendingComputeEnrollment(trx, code, owner, true);
     if (!enrollment) return "not_found" as const;
-    if (enrollment.managed_network !== managed) return "network_mode_mismatch" as const;
+    if ((enrollment.managed_network && !managed) || (managed && enrollment.transport !== "tailscale")) {
+      return "network_mode_mismatch" as const;
+    }
     const nodeId = randomUUID();
     const display = enrollment.host_meta.hostname.slice(0, 64);
     const created = await sql`INSERT INTO compute_nodes(id,enrollment_id,owner_id,display_name,ed25519_pubkey,revision,paired_at)
       VALUES (${nodeId},${enrollment.id},${owner},${display},${enrollment.public_key},1,now())
       ON CONFLICT DO NOTHING RETURNING id`.execute(trx.executor);
     if (!created.rows.length) return "already_enrolled" as const;
-    const updated = await sql`UPDATE compute_node_enrollments SET status='approved',approved_by=${owner},approved_at=now()
+    const updated = await sql`UPDATE compute_node_enrollments SET status='approved',managed_network=${managed},approved_by=${owner},approved_at=now()
       WHERE id=${enrollment.id} AND status='pending' AND expires_at > clock_timestamp() RETURNING id`.execute(trx.executor);
     if (!updated.rows.length) throw new Error("Enrollment expired");
     if (managed) await bindApprovedNetwork(trx, { enrollmentId: enrollment.id, nodeId, revision: 1, owner });
