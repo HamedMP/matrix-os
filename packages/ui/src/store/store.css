@@ -301,7 +301,7 @@
 .mxst-summary-chip[data-tone="info"] { background: color-mix(in srgb, var(--mxs-focus) 14%, var(--mxs-card)); color: var(--mxs-focus); }
 /* Narrow panes: Shared and Last opened fold away; the app, its integrations and actions stay. */
 @container (max-width: 640px) {
-  .mxst-table th:nth-child(3), .mxst-table td:nth-child(3), .mxst-table th:nth-child(4), .mxst-table td:nth-child(4) { display: none; }
+  .mxst-table .mxst-table__fold { display: none; }
   .mxst-table th, .mxst-table td { padding-inline: 10px; }
 }
 

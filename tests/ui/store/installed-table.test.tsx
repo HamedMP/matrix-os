@@ -69,6 +69,18 @@ describe("InstalledTable (Figma 79.11)", () => {
     expect(within(notes).getAllByText("—")).toHaveLength(1);
   });
 
+  // Codex r7 P2-1. Fault: a computer that reports neither column showed dashes on every row and a
+  // "Sort: last opened" that silently sorted by name.
+  it("a computer that reports no sharing or last-opened data shows neither column nor the Last opened sort", () => {
+    render(<InstalledTable {...props({ apps: [base, { ...base, slug: "notes", listingId: "matrix:notes", name: "Notes", launchPath: "apps/notes" }] })} />);
+    const table = screen.getByRole("table", { name: "Installed on Main computer" });
+    expect(within(table).getAllByRole("columnheader").map(h => h.textContent)).toEqual(["App", "Integrations", "Actions"]);
+    expect(within(table).queryByText("—")).toBeNull();
+    const trigger = screen.getByRole("button", { name: "Sort: name" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(screen.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["Name"]);
+  });
+
   it("Sort switches between last opened and name", () => {
     render(<InstalledTable {...props()} />);
     const trigger = screen.getByRole("button", { name: "Sort: last opened" });

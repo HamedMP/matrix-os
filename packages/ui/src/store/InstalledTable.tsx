@@ -24,7 +24,10 @@ export interface InstalledTableProps {
 
 /** Figma 79.11 / R-MY-2: "Installed on <computer>" as a table, with Sort and a row menu. */
 export function InstalledTable({ apps, computerName, port, inventory, confirmingSlug, removing, onConfirm, onUninstall, onOpenListing }: InstalledTableProps) {
-  const [sort, setSort] = useState<InstalledSort>("last-opened");
+  // A column (and its sort) shows only when this computer reports it for some app: never a column of dashes.
+  const columns = { shared: apps.some(app => app.sharedWith !== undefined), opened: apps.some(app => app.lastOpenedAt !== undefined) };
+  const [picked, setSort] = useState<InstalledSort>("last-opened");
+  const sort: InstalledSort = columns.opened ? picked : "name";
   const sorted = useMemo(() => sortInstalledApps(apps, sort), [apps, sort]);
   const title = `Installed on ${computerName}`;
   return (
@@ -33,17 +36,22 @@ export function InstalledTable({ apps, computerName, port, inventory, confirming
         <h3 id="mxst-installed-title" className="mxst-section-title">{title}</h3>
         <Menu align="end" label="Sort" trigger={<Button variant="secondary" size="sm"><ArrowDownUp size={13} aria-hidden="true" />Sort: {SORT_LABEL[sort]}</Button>}
           sections={[{ id: "sort", items: [
-            { id: "last-opened", label: "Last opened", onSelect: () => setSort("last-opened") },
+            ...(columns.opened ? [{ id: "last-opened", label: "Last opened", onSelect: () => setSort("last-opened") }] : []),
             { id: "name", label: "Name", onSelect: () => setSort("name") },
           ] }]} />
       </div>
       <table className="mxst-table" aria-label={title}>
         <thead>
-          <tr><th scope="col">App</th><th scope="col">Integrations</th><th scope="col">Shared</th><th scope="col">Last opened</th><th scope="col"><span className="mxst-sr-only">Actions</span></th></tr>
+          <tr>
+            <th scope="col">App</th><th scope="col">Integrations</th>
+            {columns.shared ? <th scope="col" className="mxst-table__fold">Shared</th> : null}
+            {columns.opened ? <th scope="col" className="mxst-table__fold">Last opened</th> : null}
+            <th scope="col"><span className="mxst-sr-only">Actions</span></th>
+          </tr>
         </thead>
         <tbody>
           {sorted.map(app => (
-            <InstalledTableRow key={app.slug} app={app} port={port} inventory={inventory} confirming={confirmingSlug === app.slug}
+            <InstalledTableRow key={app.slug} app={app} columns={columns} port={port} inventory={inventory} confirming={confirmingSlug === app.slug}
               removing={Object.hasOwn(removing, app.slug)} onConfirm={onConfirm} onUninstall={onUninstall} onOpenListing={onOpenListing} />
           ))}
         </tbody>
@@ -52,8 +60,8 @@ export function InstalledTable({ apps, computerName, port, inventory, confirming
   );
 }
 
-function InstalledTableRow({ app, port, inventory, confirming, removing, onConfirm, onUninstall, onOpenListing }: {
-  app: StoreInstalledApp; port: InstalledTableProps["port"]; inventory: InstalledTableProps["inventory"]; confirming: boolean; removing: boolean;
+function InstalledTableRow({ app, columns, port, inventory, confirming, removing, onConfirm, onUninstall, onOpenListing }: {
+  app: StoreInstalledApp; columns: { shared: boolean; opened: boolean }; port: InstalledTableProps["port"]; inventory: InstalledTableProps["inventory"]; confirming: boolean; removing: boolean;
   onConfirm(slug: string | null): void; onUninstall(app: StoreInstalledApp): void; onOpenListing?(listingId: string): void;
 }) {
   const summary = installedIntegrationSummary(app, inventory);
@@ -81,12 +89,14 @@ function InstalledTableRow({ app, port, inventory, confirming, removing, onConfi
             ? <span className="mxst-limited" role="note">Removed from the Matrix Store for safety · Your data is kept</span>
             : <span className="mxst-summary-chip" data-tone={summary.tone}>{summary.label}</span>}
         </td>
-        <td>
-          {app.sharedWith === undefined ? "—"
-            : app.sharedWith.length === 0 ? <span className="mxst-muted">Only you</span>
-              : app.sharedWith.map(share => <span key={share.name} className="mxst-summary-chip" data-tone="info">{share.name}</span>)}
-        </td>
-        <td className="mxst-muted">{lastOpenedLabel(app.lastOpenedAt)}</td>
+        {columns.shared ? (
+          <td className="mxst-table__fold">
+            {app.sharedWith === undefined ? "—"
+              : app.sharedWith.length === 0 ? <span className="mxst-muted">Only you</span>
+                : app.sharedWith.map(share => <span key={share.name} className="mxst-summary-chip" data-tone="info">{share.name}</span>)}
+          </td>
+        ) : null}
+        {columns.opened ? <td className="mxst-muted mxst-table__fold">{lastOpenedLabel(app.lastOpenedAt)}</td> : null}
         <td className="mxst-table__actions">
           {removing ? <span className="mxst-muted" role="status">Removing…</span> : (
             <>
@@ -99,7 +109,7 @@ function InstalledTableRow({ app, port, inventory, confirming, removing, onConfi
       </tr>
       {confirming && !removing ? (
         <tr className="mxst-table__confirm">
-          <td colSpan={5}>
+          <td colSpan={3 + Number(columns.shared) + Number(columns.opened)}>
             <span className="mxst-installed__confirm" role="group" aria-label={`Uninstall ${app.name}`}>
               <span className="mxst-muted">Move {app.name} to Trash? Its data stays in your Matrix database.</span>
               <Button variant="secondary" size="sm" onClick={() => onUninstall(app)}>Move to Trash</Button>
