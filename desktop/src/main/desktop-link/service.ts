@@ -118,6 +118,12 @@ interface Link {
   consent: DesktopLinkConsent;
 }
 
+interface PreferenceRestore {
+  stopped: Set<string>;
+  stopAllGeneration?: number;
+  completion: Promise<void>;
+}
+
 function urlFor(origin: string, slot: string): string {
   const url = new URL(DESKTOP_LINK_PATH, origin);
   url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
@@ -140,7 +146,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
   const links = new Map<string, Link>();
   // A per-computer Stop also fences enables that have not populated links yet.
   const pendingEnables = new Map<string, symbol>();
-  let stoppedDuringRestore: Set<string> | undefined;
+  let preferenceRestore: PreferenceRestore | undefined;
   let prefs: DesktopLinkPreferences = { computers: {} };
   let disposed = false;
   // Who was signed in when last told: undefined before the first auth notice.
@@ -492,37 +498,47 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
 
   return {
     /** Loads saved choices and reconnects every computer that is switched on. */
-    async start(): Promise<void> {
+    start(): Promise<void> {
       const stopsAtStart = stops;
       const stopped = new Set<string>();
-      stoppedDuringRestore = stopped;
-      try {
-        const loadedPrefs = await options.preferences.load();
-        if (disposed || stops !== stopsAtStart || stoppedDuringRestore !== stopped) return;
-        const computers = { ...prefs.computers };
-        const tracked = trackedSlots();
-        for (const [slot, saved] of Object.entries(loadedPrefs.computers)) {
-          if (!isDesktopPairingRuntimeSlot(slot) || Object.hasOwn(computers, slot)
-            || (!tracked.has(slot) && tracked.size >= TERMINAL_WINDOW_MAX_COMPUTERS)) continue;
-          computers[slot] = saved;
-          tracked.add(slot);
+      const restore: PreferenceRestore = { stopped, completion: Promise.resolve().then(async () => {
+        try {
+          const loadedPrefs = await options.preferences.load();
+          const stopAll = restore.stopAllGeneration === stops;
+          if (preferenceRestore !== restore || (!stopAll && (disposed || stops !== stopsAtStart))) return;
+          const computers = { ...prefs.computers };
+          const tracked = trackedSlots();
+          for (const [slot, saved] of Object.entries(loadedPrefs.computers)) {
+            if (!isDesktopPairingRuntimeSlot(slot) || Object.hasOwn(computers, slot)
+              || (!tracked.has(slot) && tracked.size >= TERMINAL_WINDOW_MAX_COMPUTERS)) continue;
+            computers[slot] = stopAll ? { ...saved, enabled: false } : saved;
+            tracked.add(slot);
+          }
+          for (const slot of stopped) {
+            const saved = computers[slot];
+            if (saved) computers[slot] = { ...saved, enabled: false };
+          }
+          if (stopAll) {
+            // Never restore enabled choices from before Stop All. The caller
+            // awaits this write, and sign-out still discards the old snapshot.
+            await savePrefs({ computers });
+            return;
+          }
+          prefs = { computers };
+        } finally {
+          if (preferenceRestore === restore) preferenceRestore = undefined;
         }
-        for (const slot of stopped) {
-          const saved = computers[slot];
-          if (saved) computers[slot] = { ...saved, enabled: false };
+        const persistStopped = stopped.size > 0 ? options.preferences.save(prefs) : undefined;
+        for (const [slot, saved] of Object.entries(prefs.computers)) {
+          if (stopped.has(slot) || !isDesktopPairingRuntimeSlot(slot)) continue;
+          const link = linkFor(slot, saved.computerName);
+          if (saved.enabled) void dial(link);
         }
-        prefs = { computers };
-      } finally {
-        if (stoppedDuringRestore === stopped) stoppedDuringRestore = undefined;
-      }
-      const persistStopped = stopped.size > 0 ? options.preferences.save(prefs) : undefined;
-      for (const [slot, saved] of Object.entries(prefs.computers)) {
-        if (stopped.has(slot) || !isDesktopPairingRuntimeSlot(slot)) continue;
-        const link = linkFor(slot, saved.computerName);
-        if (saved.enabled) void dial(link);
-      }
-      if (persistStopped) await persistStopped;
-      else await this.showPaired();
+        if (persistStopped) await persistStopped;
+        else await this.showPaired();
+      }) };
+      preferenceRestore = restore;
+      return restore.completion;
     },
 
     /** Show an already paired device with no saved choice as off. */
@@ -566,7 +582,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
         }
         if (!current()) return;
         if (!identity || identity.runtimeSlot !== slot) throw new DesktopLinkEnableError("not_paired");
-        stoppedDuringRestore?.delete(slot);
+        preferenceRestore?.stopped.delete(slot);
         const link = linkFor(slot, computerName.slice(0, 64));
         await savePrefs({ computers: { ...prefs.computers, [slot]: {
           enabled: true, computerName: link.computerName, machineId: identity.machineId, revision: identity.revision,
@@ -585,9 +601,10 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     async disable(slot: string): Promise<void> {
       if (!isDesktopPairingRuntimeSlot(slot)) return;
       pendingEnables.delete(slot);
-      if (stoppedDuringRestore && !stoppedDuringRestore.has(slot)) {
-        if (stoppedDuringRestore.size >= TERMINAL_WINDOW_MAX_COMPUTERS) stoppedDuringRestore = undefined;
-        else stoppedDuringRestore.add(slot);
+      const stopped = preferenceRestore?.stopAllGeneration === stops ? undefined : preferenceRestore?.stopped;
+      if (stopped && !stopped.has(slot)) {
+        if (stopped.size >= TERMINAL_WINDOW_MAX_COMPUTERS) preferenceRestore = undefined;
+        else stopped.add(slot);
       }
       const link = links.get(slot);
       if (link) {
@@ -625,7 +642,10 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       // The first enable may still be reading its identity before it adds a link.
       stops += 1;
       pendingEnables.clear();
-      await Promise.all([...links.keys()].map((slot) => this.disable(slot)));
+      const restore = preferenceRestore;
+      if (restore) restore.stopAllGeneration = stops;
+      const disabled = [...links.keys()].map((slot) => this.disable(slot));
+      await Promise.all([...disabled, restore?.completion]);
     },
 
     /** Woke from sleep or the network came back: reconnect now instead of waiting out the backoff. */
