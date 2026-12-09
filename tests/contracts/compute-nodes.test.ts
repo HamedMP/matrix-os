@@ -146,6 +146,19 @@ describe("compute node heartbeat contract", () => {
   });
 
   it("produces the replies the Rust node understands", () => {
+    // A node that holds a full-host grant reports exactly the issued slot.
+    const beat = fixture("heartbeat-request.json");
+    const host = { runtimeSlot: "owned-3fa91c07", hostEpoch: 3, state: "granted" };
+    expect(ComputeNodeHeartbeatRequestSchema.parse({ ...beat, host }).host).toEqual(host);
+    for (const runtimeSlot of ["owned-0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77", "owned-3FA91C07", "primary", ""]) {
+      expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, runtimeSlot } }).success).toBe(false);
+    }
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, state: "elected" } }).success).toBe(false);
+    // A grant-only report has no connection epoch; an operational one must have it.
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, connectionEpoch: 2 } }).success).toBe(false);
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, state: "ready" } }).success).toBe(false);
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, state: "ready", connectionEpoch: 2 } }).success).toBe(true);
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, hostEpoch: 0 } }).success).toBe(false);
     const replies = fixture("heartbeat-responses.json");
     for (const ok of replies.ok) {
       expect(ComputeNodeHeartbeatResponseSchema.safeParse(ok).success).toBe(true);

@@ -244,6 +244,7 @@ impl Daemon<'_, '_> {
         let mut reach = (self.reach)();
         let mut reach_at = started_ms;
         let mut next_chores = started_ms;
+        let mut host_refused = false;
         self.logger.info(
             "node_started",
             &[("nodeId", json!(self.node.node_id)), ("version", json!(crate::VERSION))],
@@ -306,7 +307,13 @@ impl Daemon<'_, '_> {
                     }
                     state.reachable = reach.is_reachable();
                     let uptime_sec = now.saturating_sub(started_ms) / 1000;
-                    let body = heartbeat::encode_body(uptime_sec, report, &reach)?;
+                    // Read at every send: a grant that arrived or was dropped
+                    // since the last one is reported at once.
+                    // Left out for the rest of this run once the platform has
+                    // refused a report that carried it: capacity reports
+                    // must keep arriving whatever happens to this field.
+                    let host = crate::host::report(self.paths).filter(|_| !host_refused);
+                    let body = heartbeat::encode_body_as_host(uptime_sec, report, &reach, host.as_ref())?;
                     let wall_ms = unix_ms(pacer.wall());
                     let timestamp_ms = wall_ms.saturating_add_signed(clock_offset_ms);
                     // Pacing counts from the moment the request leaves, not
@@ -323,7 +330,13 @@ impl Daemon<'_, '_> {
                         heartbeat::send(&self.client, &self.identity, &self.node, &body, timestamp_ms)?;
                     last_send = Some(sent_at);
                     match &outcome {
-                        Outcome::Ok { display_name } => {
+                        Outcome::Ok { display_name, host_withdrawn } => {
+                            if *host_withdrawn {
+                                // The owner or the platform took the grant
+                                // back: this machine stops claiming it.
+                                crate::host::HostRecord::remove(self.paths)?;
+                                self.logger.info("host_grant_withdrawn", &[]);
+                            }
                             sent_level = Some(level);
                             sent_active = Some(report.is_active());
                             state.last_ok_at = Some(rfc3339_utc(pacer.wall()));
@@ -346,7 +359,13 @@ impl Daemon<'_, '_> {
                             return Ok(Exit::Revoked);
                         }
                         Outcome::RateLimited => state.last_error = Some("rate_limited".to_string()),
-                        Outcome::Failed(code) => state.last_error = Some(code.clone()),
+                        Outcome::Failed(code) => {
+                            if code == "http_400" && host.is_some() {
+                                host_refused = true;
+                                self.logger.warn("host_report_refused", &[]);
+                            }
+                            state.last_error = Some(code.clone())
+                        }
                     }
                     let delay = schedule.next_delay(&outcome, report.is_active(), pacer.jitter());
                     state.consecutive_failures = schedule.failures();
@@ -478,6 +497,7 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
     let mut tailscale = crate::tailscale::Upkeep::new(&ctx.paths, env);
+    let mut host = crate::host::Upkeep::new(&ctx.paths);
     let reach_paths = ctx.paths.clone();
     let mut tailscale_up: Option<bool> = None;
     let logger = ctx.logger;
@@ -492,6 +512,9 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         chores: Some(Box::new(move |now_ms| {
             if let Some(state) = herdr_core.tick(now_ms) {
                 logger.info("herdr_core", &[("state", serde_json::json!(state))]);
+            }
+            if let Some(outcome) = host.tick() {
+                logger.info("host_grant", &[("outcome", serde_json::json!(format!("{outcome:?}")))]);
             }
             let up = tailscale.tick();
             let changed = tailscale_up != Some(up);

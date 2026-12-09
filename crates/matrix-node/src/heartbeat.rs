@@ -36,6 +36,11 @@ pub struct HeartbeatBody<'a> {
     /// Set when the smallest agent footprints were dropped to fit the limit.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub agent_footprints_truncated: bool,
+    /// Present once the owner approved this machine as a full host: the
+    /// identity the platform issued, reported back so it can see that the
+    /// machine it approved is the one that is running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<&'a crate::host::HostReport>,
 }
 
 /// What the platform said, reduced to what the node acts on.
@@ -43,6 +48,8 @@ pub struct HeartbeatBody<'a> {
 pub enum Outcome {
     Ok {
         display_name: Option<String>,
+        /// The platform took back this machine's full-host grant.
+        host_withdrawn: bool,
     },
     /// Our clock is too far from the platform's; retry with this offset.
     ClockSkew {
@@ -60,6 +67,7 @@ pub enum Outcome {
 struct OkReply {
     status: Option<String>,
     display_name: Option<String>,
+    host: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +80,16 @@ struct ErrorReply {
 /// Serializes the body, dropping the smallest agent footprints (largest
 /// first is what placement needs) until it fits [`MAX_BODY_BYTES`].
 pub fn encode_body(uptime_sec: u64, capacity: &CapacityReport, reach: &Reach) -> Result<Vec<u8>> {
+    encode_body_as_host(uptime_sec, capacity, reach, None)
+}
+
+/// The same, for a machine that holds a full-host grant.
+pub fn encode_body_as_host(
+    uptime_sec: u64,
+    capacity: &CapacityReport,
+    reach: &Reach,
+    host: Option<&crate::host::HostReport>,
+) -> Result<Vec<u8>> {
     let encode = |capacity: &CapacityReport, truncated: bool| {
         serde_json::to_vec(&HeartbeatBody {
             agent_version: crate::VERSION,
@@ -79,6 +97,7 @@ pub fn encode_body(uptime_sec: u64, capacity: &CapacityReport, reach: &Reach) ->
             capacity,
             reach,
             agent_footprints_truncated: truncated,
+            host,
         })
         .map_err(|err| Error::local(format!("Could not encode the heartbeat: {err}")))
     };
@@ -132,6 +151,7 @@ pub fn send(
         // proxy's or captive portal's 200 page must not read as healthy.
         200..=299 => match reply.json::<OkReply>().ok() {
             Some(ok) if ok.status.as_deref() == Some("ok") => Outcome::Ok {
+                host_withdrawn: ok.host.as_deref() == Some("withdrawn"),
                 display_name: ok.display_name.filter(|name| validate::is_display_text(name, 64)),
             },
             _ => Outcome::Failed("bad_reply".to_string()),
@@ -311,7 +331,7 @@ mod tests {
     #[test]
     fn steady_state_follows_the_spec_intervals() {
         let mut schedule = Schedule::new();
-        let ok = Outcome::Ok { display_name: None };
+        let ok = Outcome::Ok { display_name: None, host_withdrawn: false };
         assert_eq!(schedule.next_delay(&ok, true, 0.9), Duration::from_secs(15));
         assert_eq!(schedule.next_delay(&ok, false, 0.9), Duration::from_secs(60));
     }
@@ -325,7 +345,10 @@ mod tests {
         // The first step would be 7.5 s; the platform's rate limit lifts it to 10 s.
         assert_eq!(no_jitter, vec![10_000, 15_000, 30_000, 60_000, 120_000, 150_000, 150_000, 150_000]);
         assert_eq!(schedule.failures(), 8);
-        assert_eq!(schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0), ACTIVE_INTERVAL);
+        assert_eq!(
+            schedule.next_delay(&Outcome::Ok { display_name: None, host_withdrawn: false }, true, 0.0),
+            ACTIVE_INTERVAL
+        );
         assert_eq!(schedule.failures(), 0);
         assert_eq!(schedule.next_delay(&failed, true, 0.0), Duration::from_secs(10));
     }
@@ -359,7 +382,7 @@ mod tests {
         let skew = Outcome::ClockSkew { server_time_ms: 1 };
         assert_eq!(schedule.next_delay(&skew, true, 0.0), MIN_GAP);
         assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_secs(10));
-        schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0);
+        schedule.next_delay(&Outcome::Ok { display_name: None, host_withdrawn: false }, true, 0.0);
         assert_eq!(schedule.next_delay(&skew, true, 0.0), MIN_GAP);
     }
 

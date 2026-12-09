@@ -18,6 +18,7 @@ pub mod fsutil;
 pub mod health;
 pub mod heartbeat;
 pub mod herdr;
+pub mod host;
 pub mod hostinfo;
 pub mod http;
 pub mod identity;
