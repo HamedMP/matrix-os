@@ -41,6 +41,7 @@ const CronJobSchema = z.object({
   ]),
   createdAt: z.string().max(64),
   lastRunAt: z.string().max(64).optional(),
+  paused: z.boolean().optional(),
 });
 type CronJob = z.infer<typeof CronJobSchema>;
 
@@ -87,7 +88,7 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
   function fromCron(job: CronJob): Schedule | null {
     const parsed = ScheduleSchema.safeParse({
       id: job.id, name: clip(job.name, 120), prompt: clip(job.message, SCHEDULE_LIMITS.promptMax), trigger: cronTrigger(job), condition: null,
-      target: { kind: "agent", label: "Matrix", project: null }, runsOn: computer, enabled: true, pausable: false, notify: true, revision: 1,
+      target: { kind: "agent", label: "Matrix", project: null }, runsOn: computer, enabled: job.paused !== true, pausable: true, notify: true, revision: 1,
       lastRun: job.lastRunAt ? { runId: `cron-${job.id.slice(0, 50)}`, scheduleId: job.id, startedAt: job.lastRunAt, durationMs: null, status: "succeeded", computer, summary: "Sent to Matrix", exitCode: null, open: "chat", chatId: null } : null,
       nextAt: null, runCount: 0, savedMinutesPerWeek: 0,
     });
@@ -152,7 +153,16 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
       return { projects: [], computers: [computer], agents: [{ id: "matrix", label: "Matrix", detail: "" }] };
     },
     async setEnabled(id, body) {
-      if (!id.startsWith("rt_")) throw new Error("This schedule can't be paused yet.");
+      if (!id.startsWith("rt_")) {
+        try {
+          const job = fromCron(CronJobSchema.parse(await gateway.pauseCron(id, !body.enabled)));
+          if (!job) throw new Error(UNAVAILABLE);
+          return job;
+        } catch (failure: unknown) {
+          if (failure instanceof StudioGatewayError && failure.status === 409) throw new Error("This one-time schedule has already passed.");
+          throw failure;
+        }
+      }
       try {
         await gateway.controlRoutine(id, { status: body.enabled ? "active" : "paused", baseRevision: body.baseRevision });
       } catch (failure: unknown) {

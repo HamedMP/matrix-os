@@ -58,7 +58,7 @@ describe("live schedule client", () => {
     expect(audit!.lastRun).toMatchObject({ status: "succeeded", durationMs: 180_000, chatId: "chat_routine1" });
     expect(brief).toMatchObject({ enabled: false });
     expect(brief!.lastRun).toMatchObject({ status: "failed", summary: "Failed: model unavailable" });
-    expect(soak).toMatchObject({ trigger: { kind: "cron", expr: "0 2 * * *" }, enabled: true, pausable: false, target: { label: "Matrix" } });
+    expect(soak).toMatchObject({ trigger: { kind: "cron", expr: "0 2 * * *" }, enabled: true, pausable: true, target: { label: "Matrix" } });
     expect(soak!.lastRun).toMatchObject({ startedAt: "2026-12-09T01:00:00.000Z", summary: "Sent to Matrix" });
   });
 
@@ -98,6 +98,28 @@ describe("live schedule client", () => {
       ["Weekday repo audit", "succeeded", "2026-12-07T08:00:00.000Z"],
     ]);
     expect(items[1]).toMatchObject({ scheduleId: AUDIT_ID, durationMs: 40_000, chatId: "chat_routine1", open: "chat" });
+  });
+
+  it("reads a cron job's zone and pause state, and pauses it through PATCH", async () => {
+    let patched: unknown;
+    const paused = { ...cronJob, schedule: { type: "cron", cron: "0 2 * * *", timezone: "Europe/Berlin" }, paused: true };
+    const { request } = gateway({
+      "GET /api/bot-routines": () => json(center([])),
+      "GET /api/cron": () => json([paused]),
+      [`PATCH /api/cron/${cronJob.id}`]: (init) => { patched = JSON.parse(String(init?.body)); return json({ ...paused, paused: false, resumedAt: "2026-12-09T20:20:00.000Z" }); },
+    });
+    const client = createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer });
+    const [soak] = (await client.list()).items;
+    expect(soak).toMatchObject({ enabled: false, pausable: true, nextAt: null, trigger: { kind: "cron", expr: "0 2 * * *", tz: "Europe/Berlin" } });
+    const resumed = await client.setEnabled(cronJob.id, { enabled: true, baseRevision: soak!.revision });
+    expect(patched).toEqual({ paused: false });
+    expect(resumed).toMatchObject({ id: cronJob.id, enabled: true });
+  });
+
+  it("says plainly when a one-time job can't resume because its time passed", async () => {
+    const { request } = gateway({ [`PATCH /api/cron/${cronJob.id}`]: () => json({ error: "This one-time schedule has already passed" }, 409) });
+    const client = createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer });
+    await expect(client.setEnabled(cronJob.id, { enabled: true, baseRevision: 1 })).rejects.toThrow("This one-time schedule has already passed.");
   });
 
   it("creates a gateway cron job in the chosen zone, and refuses triggers cron can't run", async () => {
