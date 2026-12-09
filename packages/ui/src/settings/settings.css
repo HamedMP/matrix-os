@@ -297,7 +297,8 @@
 .mx-pool__rules-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .mx-pool__rules-head h4 { margin: 0; font-size: 13px; font-weight: 600; }
 .mx-pool__rules-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
-.mx-pool__toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border, #e4e4e4); border-bottom: 1px solid var(--border, #e4e4e4); margin-bottom: 4px; }
+.mx-pool__toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border, #e4e4e4); }
+.mx-pool__toggle + :not(.mx-pool__toggle) { border-top: 1px solid var(--border, #e4e4e4); padding-top: 10px; }
 .mx-pool__toggle span { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
 .mx-pool__toggle small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__rules h4 { font-size: 13px; font-weight: 500; margin-block: 12px 6px; }

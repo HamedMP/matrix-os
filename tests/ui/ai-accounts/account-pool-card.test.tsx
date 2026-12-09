@@ -139,3 +139,26 @@ describe("Revised 34.11 auto-switch", () => {
     await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "ask" }));
   });
 });
+
+// Revised 34.11 run preferences (WS-15 ae04355683): offer resume and ask before pay-as-you-go save per harness, and
+// stay hidden on a gateway that does not report them. Faults: a toggle with no saved preference behind it; a policy
+// write that resets the other preference.
+describe("Revised 34.11 run preferences", () => {
+  it("binds both toggles where the gateway reports them and writes only the changed one", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), offerResumeOnAnotherAccount: true, askBeforePayAsYouGo: true })) });
+    render(<AccountPoolCard client={api} />);
+    const resume = await screen.findByRole("switch", { name: "Offer resume on another account" });
+    expect(resume.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Ask before using pay-as-you-go" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(resume);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ offerResumeOnAnotherAccount: false }));
+    expect(api.updates[0]).not.toHaveProperty("askBeforePayAsYouGo");
+  });
+
+  it("hides them on an older gateway", async () => {
+    render(<AccountPoolCard client={client()} />);
+    await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(screen.queryByRole("switch", { name: "Offer resume on another account" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Ask before using pay-as-you-go" })).toBeNull();
+  });
+});

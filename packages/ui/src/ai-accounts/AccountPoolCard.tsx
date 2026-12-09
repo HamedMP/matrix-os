@@ -22,11 +22,15 @@ import { Ellipsis, Plus } from "lucide-react";
 export const POOL_UNDO_MS = 5_000;
 
 type Members = AccountPool["members"];
-const toUpdate = (pool: AccountPool, members: Members, patch: Partial<Pick<AccountPool, "onLimit" | "autoContinue">> = {}) => ({
+type PoolPatch = Partial<Pick<AccountPool, "onLimit" | "autoContinue" | "offerResumeOnAnotherAccount" | "askBeforePayAsYouGo">>;
+const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) => ({
   harness: pool.harness,
   members: members.map(({ accountRef, label, provider, kind, enabled }) => ({ accountRef, label, provider, kind, enabled })),
   onLimit: patch.onLimit ?? pool.onLimit,
   autoContinue: patch.autoContinue ?? pool.autoContinue,
+  // Run preferences are written only when changed; an omitted one keeps its saved value (WS-15 contract).
+  ...(patch.offerResumeOnAnotherAccount === undefined ? {} : { offerResumeOnAnotherAccount: patch.offerResumeOnAnotherAccount }),
+  ...(patch.askBeforePayAsYouGo === undefined ? {} : { askBeforePayAsYouGo: patch.askBeforePayAsYouGo }),
   baseRevision: pool.revision,
 });
 
@@ -83,7 +87,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
     return () => controller.abort();
   }, [load]);
 
-  const save = async (members: Members, patch: Partial<Pick<AccountPool, "onLimit" | "autoContinue">> = {}, base = pool) => {
+  const save = async (members: Members, patch: PoolPatch = {}, base = pool) => {
     if (!base) return;
     setLocal(members);
     setPool({ ...base, ...patch });
@@ -189,6 +193,24 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
           </div>
           <Switch label="Auto-switch for new runs" checked={pool.onLimit !== "ask"}
             onCheckedChange={(on) => void save(members, { onLimit: on ? "switch" : "ask" })} />
+        </div>
+      ) : null}
+      {/* Shown only where the gateway saves them; an older gateway omits both. */}
+      {pool && typeof pool.offerResumeOnAnotherAccount === "boolean" ? (
+        <div className="mx-pool__toggle">
+          <div>
+            <span>Offer resume on another account</span>
+            <small>A paused session asks first. It never switches by itself.</small>
+          </div>
+          <Switch label="Offer resume on another account" checked={pool.offerResumeOnAnotherAccount}
+            onCheckedChange={(on) => void save(members, { offerResumeOnAnotherAccount: on })} />
+        </div>
+      ) : null}
+      {pool && typeof pool.askBeforePayAsYouGo === "boolean" ? (
+        <div className="mx-pool__toggle">
+          <div><span>Ask before using pay-as-you-go</span></div>
+          <Switch label="Ask before using pay-as-you-go" checked={pool.askBeforePayAsYouGo}
+            onCheckedChange={(on) => void save(members, { askBeforePayAsYouGo: on })} />
         </div>
       ) : null}
       <PoolFallbackOrder members={members} observations={observations ?? liveObservations}
