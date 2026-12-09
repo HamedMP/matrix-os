@@ -7,17 +7,41 @@
   background: var(--app-card);
   color: var(--app-fg);
 }
+/* M.3 (`3166:121736`): a 360px panel, rabbit header, stacked outline actions, a rounded ask field at the bottom. */
+.mail-agent__header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--app-border); }
+.mail-agent__title { flex: 1; font-size: 13px; font-weight: 600; line-height: 18px; }
+.mail-agent__header .oui-icon-button { width: 20px; height: 20px; color: var(--app-fg); }
 .mail-agent__quick {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--app-border);
+  padding: 12px 12px 0;
 }
+.mail-agent .mail-agent__action.oui-button { min-height: 24px; padding: 0 8px; gap: 6px; border-radius: 8px; border-color: color-mix(in srgb, var(--app-fg) 17%, var(--app-bg)); background: var(--app-card); font-size: 12px; font-weight: 500; }
 .mail-agent__panel {
   flex: 1;
   min-height: 0;
 }
+.mail-agent .oui-agent { border: 0; background: transparent; }
+.mail-agent .oui-agent__header { display: none; }
+.mail-agent .oui-agent__feed { padding: 10px 12px; gap: 10px; }
+.mail-agent .oui-agent__hint { color: var(--app-muted-fg); font-size: 12px; line-height: 16px; }
+.mail-agent .oui-agent__message { font-size: 14px; line-height: 22px; }
+.mail-agent .oui-agent__composer {
+  display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0 12px 12px; padding: 10px 12px;
+  border: 1px solid var(--app-border); border-radius: 10px; background: var(--app-card);
+}
+.mail-agent .oui-agent__input { flex: 1; width: auto; min-width: 0; min-height: 16px; height: 16px; padding: 0; border: 0; border-radius: 0; resize: none; background: transparent; font-size: 12px; line-height: 16px; overflow: hidden; }
+/* M.3 shows only the stacked actions before the first answer; the safety note moves to the header's info tip. */
+.mail-agent.has-agent .oui-agent__hint > p { display: none; }
+.mail-agent.has-agent:not(.has-context) .oui-agent__hint .oui-agent__suggestions { display: none; }
+.mail-agent .oui-agent__suggestions .oui-chip { font-size: 12px; }
+.mail-agent__info { display: inline-grid; place-items: center; color: var(--mail-faint, var(--app-muted-fg)); cursor: help; }
+.mail-agent .oui-agent__input:focus { outline: none; }
+.mail-agent .oui-agent__input::placeholder { color: var(--mail-faint, var(--app-muted-fg)); }
+.mail-agent .oui-agent__composer-actions { display: flex; align-items: center; gap: 6px; }
+.mail-agent .oui-agent__composer [type="submit"].oui-button { min-height: 20px; padding: 0 6px; border-radius: 6px; font-size: 12px; }
 .mail-agent__error {
   display: flex;
   align-items: center;

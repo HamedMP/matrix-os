@@ -10,6 +10,8 @@ export interface MailKeyboardOptions {
   store: MailStore;
   onEffect: (effect: MailCommandEffect) => void;
   onHelp: () => void;
+  /** Cmd/Ctrl+J: ask the Assistant about the open conversation (Figma M.3). */
+  onAsk?: () => void;
   /** False while a dialog or the composer owns the keyboard. */
   enabled: boolean;
 }
@@ -28,10 +30,10 @@ function isActivatable(target: EventTarget | null): boolean {
   return typeof element?.closest === "function" && element.closest('button, a[href], [role="button"], [role="tab"], [role="treeitem"]') !== null;
 }
 
-export function useMailKeyboard({ store, onEffect, onHelp, enabled }: MailKeyboardOptions): void {
-  const latest = useRef({ store, onEffect, onHelp, enabled });
+export function useMailKeyboard({ store, onEffect, onHelp, onAsk, enabled }: MailKeyboardOptions): void {
+  const latest = useRef({ store, onEffect, onHelp, onAsk, enabled });
   useEffect(() => {
-    latest.current = { store, onEffect, onHelp, enabled };
+    latest.current = { store, onEffect, onHelp, onAsk, enabled };
   });
 
   useEffect(() => {
@@ -45,6 +47,11 @@ export function useMailKeyboard({ store, onEffect, onHelp, enabled }: MailKeyboa
       if (editable || insideIgnoredRegion(event.target)) return;
       // Enter on a button or link activates it, not the focused conversation.
       if (event.key === "Enter" && isActivatable(event.target)) return;
+      if (current.onAsk && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "j") {
+        event.preventDefault();
+        current.onAsk();
+        return;
+      }
       if (event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault();
         current.onHelp();

@@ -7,7 +7,7 @@
  * the owner reviews them, accepts them all and sends, or cancels.
  */
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Maximize2, Minimize2, Paperclip, Send, Trash2, X } from "lucide-react";
+import { ArrowUp, Maximize2, Minimize2, Paperclip, Trash2, X } from "lucide-react";
 import { ReviewBar, TextField } from "../../../../_shared/office-ui";
 import { draftIssues, type DraftIssue } from "../../../../_shared/office-accounts/types/mail";
 import { agentErrorMessage, isMailAgentError } from "../../agent/errors";
@@ -330,7 +330,7 @@ export function ComposeForm(props: ComposeFormProps) {
           <Trash2 size={14} aria-hidden="true" /> Discard
         </button>
         <button type="button" className="oui-button oui-button--primary" disabled={busy} onClick={() => requestSend({ kind: "click" })}>
-          <Send size={14} aria-hidden="true" /> Send
+          <ArrowUp size={14} aria-hidden="true" /> Send
         </button>
       </footer>
       {bridge?.files && (

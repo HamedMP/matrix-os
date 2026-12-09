@@ -64,7 +64,7 @@ describe("Mail app journey", () => {
     expect(frameDoc(earlier).querySelector("script")).toBeNull();
 
     // Draft with the agent: the reply opens in the composer as tracked changes and is saved, not sent.
-    fireEvent.click(screen.getByRole("button", { name: "Mail agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Assistant" }));
     // The agent panel is a slot that loads on first open; give it time on a busy machine.
     const draftButton = await screen.findByRole("button", { name: "Draft a reply" }, { timeout: 5000 });
     await act(async () => {

@@ -21,6 +21,8 @@ export interface MailUi {
   dragKeys: MutableRefObject<ThreadKey[]>;
   /** Opens the Mail agent with the open conversation pinned as context (spec 2788 MAIL-6). */
   askAbout?: (label: string) => void;
+  /** True while the Assistant panel is open; the "Ask about" chip shows only then (Figma M.1 vs M.3). */
+  agentOpen?: boolean;
   /** Leaves the Mail home for a list (spec 2788 MAIL-7); absent when the home is off. */
   leaveHome?: () => void;
   /** Shows a short message. */

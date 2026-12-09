@@ -6,6 +6,7 @@ import { ToastProvider } from "../../../../home/apps/_shared/office-ui";
 import { ProviderError, type AttachmentContent } from "../../../../home/apps/_shared/office-accounts/types/mail";
 import { createMailStore, noMailCache, type MailAccountEntry } from "../../../../home/apps/mail/src/model";
 import { MailRoot } from "../../../../home/apps/mail/src/ui/MailRoot";
+import { DEFAULT_LAYOUT } from "../../../../home/apps/mail/src/ui/layout-prefs";
 import { FakeProvider } from "../model/fake-provider";
 import { GMAIL, GMAIL_FOLDERS, message, summary, thread } from "../model/fixtures";
 import { fakeBridge, NOW, renderWorkspace } from "./harness";
@@ -156,6 +157,6 @@ describe("layout", () => {
     expect(bridge.readData).toHaveBeenCalledWith("mail-layout");
     const handle = screen.getByRole("separator", { name: "Resize folder list" });
     fireEvent.keyDown(handle, { key: "ArrowRight" });
-    await waitFor(() => expect(bridge.data["mail-layout"]).toEqual({ rail: 248, list: 400 }), { timeout: 2000 });
+    await waitFor(() => expect(bridge.data["mail-layout"]).toEqual({ rail: DEFAULT_LAYOUT.rail + 16, list: 400 }), { timeout: 2000 });
   });
 });

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProviderError } from "../../../../home/apps/_shared/office-accounts/types/mail";
 import { page, summary } from "../model/fixtures";
 import { dataTransfer, renderWorkspace } from "./harness";
+import { THREAD_ROW_HEIGHT } from "../../../../home/apps/mail/src/ui/ThreadRow";
 
 afterEach(() => {
   cleanup();
@@ -44,7 +45,7 @@ describe("thread list", () => {
     expect(rows().length).toBeLessThan(40);
     const list = screen.getByRole("grid", { name: "Conversations" });
     await act(async () => {
-      list.scrollTop = 50 * 72 - 600;
+      list.scrollTop = 50 * THREAD_ROW_HEIGHT - 600;
       fireEvent.scroll(list);
     });
     await waitFor(() => expect(screen.getByText("100 conversations")).toBeTruthy());
