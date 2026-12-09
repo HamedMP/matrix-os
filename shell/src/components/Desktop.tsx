@@ -810,11 +810,20 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const openMatrixChat = useCallback(() => openAppOrFocus("__chat__", "Chat"), [openAppOrFocus]);
   const openMatrixModelSettings = useCallback(() => openWebSettings("agents-providers"), [openWebSettings]);
 
+  // Figma 8.6 Canvas (WS-9, `studio_v2_ws9`): a calm board with its tools on it and no side dock.
+  const studioCanvas = desktopMode === "canvas" && studioWindowChrome !== undefined;
+  const studioCanvasActions = useMemo(() => ({
+    onNewApp: () => { focusOrOpen("Chat", "__chat__"); chat?.requestComposerDraft("/matrix-app-builder "); },
+    onOpenApps: () => { setTaskBoardOpen((open) => !open); setSettingsOpen(false); },
+    onAskMatrix: openMatrixChat,
+  }), [chat, focusOrOpen, openMatrixChat]);
+
   const canvasToolbarChild = desktopMode === "canvas" ? (
     <CanvasToolbar
       onOpenSettings={openWebSettings}
       onOpenFirstWork={openGettingStartedWork}
       onOpenCommandPalette={onOpenCommandPalette}
+      studio={studioCanvas}
     />
   ) : null;
 
@@ -880,7 +889,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <OsSessionHost />
       <div className="relative min-h-0 flex-1 flex flex-col md:flex-row">
         {/* Desktop dock -- hidden in ambient/conversational modes. */}
-        {desktopMode !== "desktop" && !isWindowsDesign && <div
+        {desktopMode !== "desktop" && !isWindowsDesign && !studioCanvas && <div
           className={[
             "hidden md:block fixed z-[55]",
             dock.position === "left" && "left-0 top-0 h-full",
@@ -1225,6 +1234,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         )}
 
         <div className="relative flex-1 min-h-0 overflow-hidden">
+          {studioCanvas ? <div data-canvas-board aria-hidden="true" className="absolute inset-0 bg-background" /> : null}
           <DotGrid />
           {desktopMode === "desktop" ? (
             <WebDesktopSurface
@@ -1288,7 +1298,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
             onAddToDesktop={addDesktopIcon}
           />
 
-          {desktopMode === "canvas" && <CanvasRenderer apps={apps} />}
+          {desktopMode === "canvas" && <CanvasRenderer apps={apps} studio={studioCanvas ? studioCanvasActions : undefined} />}
 
           <TerminalAttentionNotifier />
           <AgentNotificationHost />
