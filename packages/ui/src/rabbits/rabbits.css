@@ -180,7 +180,8 @@
 .matrix-rabbits-search-empty { padding: 0 8px; margin: 0; color: var(--muted-foreground); font-size: 12px; }
 .matrix-rabbits-new { display: flex; align-items: center; justify-content: space-between; }
 .matrix-rabbits-new .matrix-rabbits-navigation-action { flex: 1; }
-.matrix-rabbits-navigation-action { align-self: stretch; justify-content: flex-start; }
+/* Two classes: Studio's .st-btn centres its content and loads after this file. */
+.matrix-rabbits-sidebar .matrix-rabbits-navigation-action { align-self: stretch; justify-content: flex-start; }
 .matrix-rabbits-navigation-action[aria-current="page"] { background: var(--bg-hover, var(--secondary)); }
 .matrix-rabbits-navigation-action svg, .matrix-rabbit-chip svg { color: var(--muted-foreground); flex: none; }
 .matrix-rabbit-row {
