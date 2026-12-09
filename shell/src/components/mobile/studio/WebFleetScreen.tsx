@@ -38,7 +38,8 @@ function UsageBar({ label, pct, text, low }: { label: string; pct: number | null
   );
 }
 
-function AccountCard({ account, now }: { account: MobileFleetAccount; now: number }) {
+/** One account's 5-hour and weekly windows (Fleet, and the Usage section of Agents and providers). */
+export function WebFleetAccountCard({ account, now }: { account: MobileFleetAccount; now: number }) {
   const badge = fleetAccountBadge(account);
   return (
     <section aria-label={account.label} className={`rounded-[12px] border p-3 ${badge ? "border-warning" : "border-border"}`}>
@@ -110,7 +111,7 @@ export function WebFleetScreen({ home, onBack, onMove }: { home: StudioComputer;
           </ul>
           <h2 className="px-4 pb-1 pt-4 text-xs font-medium uppercase text-muted-foreground">Accounts</h2>
           <div className="mx-4 flex flex-col gap-2">
-            {snapshot.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} />)}
+            {snapshot.accounts.map((account) => <WebFleetAccountCard key={account.accountId} account={account} now={now} />)}
           </div>
           {moveCount > 0 && onMove ? (
             <Button className="mx-4 mt-4 min-h-12 text-base font-semibold" onClick={onMove}>{`Move ${moveCount} ${moveCount === 1 ? "agent" : "agents"}`}</Button>

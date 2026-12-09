@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { profileDetail, profileInitials, SETTINGS_HOME_ROWS, type SettingsRowId, type StudioComputer } from "@matrix-os/contracts/mobile";
+import { homeComputer, profileDetail, profileInitials, SETTINGS_HOME_ROWS, type SettingsRowId, type StudioComputer } from "@matrix-os/contracts/mobile";
 
 import { Settings } from "@/components/Settings";
 import { useAppearanceMode } from "@/hooks/use-appearance-mode";
@@ -53,7 +53,7 @@ export function WebMobileSettings({ computers, onBack }: { computers: readonly S
   if (screen === "providers") {
     return (
       <>
-        <ProvidersScreen onBack={home} onOpenSettings={() => setSection("agents-providers")} />
+        <ProvidersScreen home={homeComputer(computers)} onBack={home} onOpenSettings={() => setSection("agents-providers")} />
         {sharedSettings}
       </>
     );

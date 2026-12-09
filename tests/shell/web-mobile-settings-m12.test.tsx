@@ -15,7 +15,9 @@ vi.mock("../../shell/src/lib/use-shell-sign-out.js", () => ({ useShellSignOut: (
 const mockChange = vi.fn(async () => undefined);
 vi.mock("../../shell/src/hooks/use-appearance-mode.js", () => ({ useAppearanceMode: () => ({ value: { mode: "dark" }, resolvedMode: "dark", loaded: true, loadError: false, busy: false, error: null, change: mockChange }) }));
 const mockSnapshot = {
-  accounts: [{ id: "acc_1", displayName: "ChatGPT Pro" }], accessSources: [{ id: "src_1", displayName: "Pro" }], access: { mode: "writable" }, supportedActions: ["start_login"],
+  accounts: [{ id: "acc_1", displayName: "ChatGPT Pro", accessSourceId: "src_1" }],
+  accessSources: [{ id: "src_1", displayName: "Pro", usage: { kind: "subscription_allowance", authority: "provider_allowance", state: "current", scope: "account", usedBasisPoints: 1_800, resetsAt: "2026-12-11T09:00:00.000Z", asOf: "2026-12-09T12:00:00.000Z" } }],
+  access: { mode: "writable" }, supportedActions: ["start_login"],
   harnesses: [
     { id: "h_codex", harness: "codex", displayName: "Codex", installState: "installed", authState: "authenticated", enabled: true, selectedAccountId: "acc_1", accessSourceId: "src_1", loginMethods: ["browser"] },
     { id: "h_pi", harness: "pi", displayName: "Pi", installState: "installed", authState: "unauthenticated", enabled: true, selectedAccountId: null, accessSourceId: null, loginMethods: ["browser"] },
@@ -169,9 +171,20 @@ describe("Web Mobile Agents and providers (M12.5 3233:10782)", () => {
     fireEvent.click(within(pi).getByRole("button", { name: "Sign in" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-section", "agents-providers");
   });
+
+  it("shows every account's usage the way the desktop Accounts page does", async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /^Agents and providers/ }));
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    const row = within(usage).getByRole("listitem", { name: "ChatGPT Pro" });
+    expect(row).toHaveTextContent("Codex");
+    expect(row).toHaveTextContent("82% left");
+    expect(row).toHaveTextContent("Resets Dec 11, 2026");
+    expect(within(row).getByRole("meter")).toHaveAttribute("aria-valuenow", "18");
+  });
 });
 
-describe("Web Mobile Account (M12.10 3233:11519)", () => {
+describe("Web Mobile Account) (M12.10 3233:11519)", () => {
   beforeEach(() => {
     useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null });
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());

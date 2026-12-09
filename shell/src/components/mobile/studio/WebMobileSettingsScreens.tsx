@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
+  accountUsageRows,
   ageLabel,
   harnessRowsFromSnapshot,
   providerRowDetail,
@@ -24,6 +25,8 @@ import { AddGlyph, BackGlyph } from "../m/icons";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 import { PairComputer } from "./PairComputer";
 import { WebSegmented } from "./WebSegmented";
+import { fleetQueryKey, WebFleetAccountCard } from "./WebFleetScreen";
+import { readFleet } from "./web-mobile-reach";
 
 export function ScreenHeader({ title, back, subtitle, onBack }: { title: string; back: string; subtitle?: string; onBack: () => void }) {
   return (
@@ -141,14 +144,64 @@ export function NotificationsScreen({ onBack, onOpenAll }: { onBack: () => void;
 
 const providerTransport = createProviderSettingsTransport();
 
-/** The harness rows of this computer's provider snapshot (V3), shared with Native's M12.5 derivation. */
-export function useProviderRows() {
-  const snapshot = useQuery({
-    queryKey: ["web-mobile-provider-rows"],
+/** This computer's V3 provider snapshot, the same data the desktop Agents & providers and Accounts pages read. */
+function useProviderSnapshot() {
+  return useQuery({
+    queryKey: ["web-mobile-provider-snapshot"],
     queryFn: ({ signal }) => providerTransport.getSnapshot(signal),
     staleTime: 30_000,
+  }).data ?? null;
+}
+
+/** The harness rows, shared with Native's M12.5 derivation. */
+export function useProviderRows() {
+  const snapshot = useProviderSnapshot();
+  return snapshot ? harnessRowsFromSnapshot(snapshot) : null;
+}
+
+/**
+ * Every account's usage, worded like the desktop Accounts page. Where mission
+ * control reports an account's 5-hour and weekly windows (the fleet), they follow.
+ * V3 carries one allowance per account; the windows come from `agents.fleet.get`.
+ */
+function UsageSection({ home }: { home: StudioComputer | null }) {
+  const snapshot = useProviderSnapshot();
+  const fleet = useQuery({
+    queryKey: fleetQueryKey(home?.id ?? ""),
+    queryFn: () => readFleet(home!),
+    enabled: home !== null,
+    retry: false,
   });
-  return snapshot.data ? harnessRowsFromSnapshot(snapshot.data) : null;
+  const rows = snapshot ? accountUsageRows(snapshot) : null;
+  if (!rows || rows.length === 0) return null;
+  const now = Date.now();
+  return (
+    <section aria-label="Usage">
+      <SectionTitle>Usage</SectionTitle>
+      <ul className="flex flex-col">
+        {rows.map((row) => (
+          <li key={row.id} aria-label={row.account} className="flex flex-col gap-1 px-4 py-2">
+            <span className="flex items-center justify-between">
+              <span className="text-base">{row.account}</span>
+              <span className="text-sm font-medium">{row.primary}</span>
+            </span>
+            {row.usedPct !== null ? (
+              <span role="meter" aria-label={` used`} aria-valuenow={row.usedPct} aria-valuemin={0} aria-valuemax={100} className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                <span className={`block h-full rounded-full `} style={{ width: `%` }} />
+              </span>
+            ) : null}
+            <span className="text-xs text-muted-foreground">{[row.harness, row.secondary, row.stale ? "May be out of date" : null].filter(Boolean).join(" · ")}</span>
+          </li>
+        ))}
+      </ul>
+      {fleet.data && fleet.data.accounts.length > 0 ? (
+        <div className="flex flex-col gap-2 px-4 pt-2">
+          <p className="text-xs text-muted-foreground">5-hour and weekly windows</p>
+          {fleet.data.accounts.map((account) => <WebFleetAccountCard key={account.accountId} account={account} now={now} />)}
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -156,7 +209,7 @@ export function useProviderRows() {
  * account and what pays for its runs. Sign in and every other change open the
  * shared Agents & providers settings.
  */
-export function ProvidersScreen({ onBack, onOpenSettings }: { onBack: () => void; onOpenSettings: () => void }) {
+export function ProvidersScreen({ home, onBack, onOpenSettings }: { home: StudioComputer | null; onBack: () => void; onOpenSettings: () => void }) {
   const rows = useProviderRows();
   return (
     <div className="flex flex-1 flex-col overflow-y-auto pb-4">
@@ -178,6 +231,7 @@ export function ProvidersScreen({ onBack, onOpenSettings }: { onBack: () => void
           ))}
         </ul>
       )}
+      <UsageSection home={home} />
       <button type="button" onClick={onOpenSettings} className="mx-4 mt-3 flex min-h-11 items-center text-left text-base">All agent and provider settings</button>
     </div>
   );
