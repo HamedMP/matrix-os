@@ -4,12 +4,19 @@ import type { AgentsInboxStore } from "./inbox-store.js";
 import { Button } from "../Button.js";
 import { X } from "lucide-react";
 import type { InboxRowModel } from "./inbox-model.js";
-import { PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
-import { muted } from "./agent-styles.js";
+import { PILL_LABEL } from "./inbox-presentation.js";
+import { Status } from "../studio/primitives/Status.js";
+import { IconButton } from "../studio/primitives/IconButton.js";
+import type { StudioStatusKind } from "../studio/icon-map.js";
+import type { InboxPill } from "@matrix-os/contracts/agents-orchestration";
+import "./agents-page.css";
+
+/** Figma 3c.2 titles: "ux-pass needs you", "review-3753 finished", "deploy-check failed". */
+const TITLE_VERB: Record<InboxPill, string> = { needs_you: "needs you", stalled: "is stalled", failed: "failed", done: "finished", info: "" };
 
 /**
- * One needs-you card for every surface's notification host (34.5, 3c.2). The host
- * adapter only places it; the card and its actions are the same everywhere.
+ * One card for every surface's notification host (Figma 3c.2 `3039:5102`, 34.5): status, "<name> needs you",
+ * one line, Review/Open and Dismiss. The host adapter only places it; the card is the same everywhere.
  */
 export function AgentToastCard({ row, store, approval, needsYou, onOpen, onOpenInbox, onDismiss }: {
   row: InboxRowModel;
@@ -29,18 +36,20 @@ export function AgentToastCard({ row, store, approval, needsYou, onOpen, onOpenI
     onOpenInbox();
     onDismiss();
   }
-  return <section role="status" aria-label={`${row.item.title}: ${PILL_LABEL[pill]}`} data-testid="agent-toast"
-    className="pointer-events-auto flex w-[360px] flex-col gap-2 rounded-xl border p-3 shadow-lg"
-    style={{ background: "var(--studio-surface-raised, var(--bg-overlay, var(--card)))", color: "var(--studio-text-primary, var(--text-primary, var(--foreground)))", borderColor: "var(--studio-border-default, var(--border-default, var(--border)))" }}>
-    <div className="flex items-center gap-2 text-xs" style={muted}>
-      <span className="min-w-0 flex-1 truncate">{rowSubtitle(row.item, row.computerName)}</span>
-      <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE[pill]}>{PILL_LABEL[pill]}</span>
-      <Button tone="studio" size="sm" variant="ghost" aria-label="Dismiss" onClick={onDismiss}><X size={14} aria-hidden /></Button>
+  const status: StudioStatusKind = pill === "needs_you" || pill === "stalled" ? "needs-you" : pill === "failed" ? "failed" : pill === "done" ? "done" : "idle";
+  const waiting = pill === "needs_you" || pill === "stalled";
+  const subtitle = row.item.preview ?? [row.item.harness, row.computerName].filter(Boolean).join(" · ");
+  return <section role="status" aria-label={`${row.item.title}: ${PILL_LABEL[pill]}`} data-testid="agent-toast" className="agents-toast ph-no-capture">
+    <Status status={status} label={PILL_LABEL[pill]} />
+    <div className="agents-toast-body">
+      <p className="agents-toast-title">{row.item.title} {TITLE_VERB[pill]}</p>
+      {!cycle && approval ? approval : subtitle ? <p className="agents-toast-line">{subtitle}</p> : null}
+      <div className="agents-toast-actions">
+        <Button tone="studio" size="sm" variant="secondary" onClick={review}>{waiting ? "Review" : "Open"}</Button>
+        <Button tone="studio" size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>
+        {waiting && needsYou > 1 ? <button type="button" className="agents-toast-more" onClick={onOpenInbox}>{needsYou} need you</button> : null}
+      </div>
     </div>
-    {(!cycle && approval) || (row.item.preview ? <p className="line-clamp-2 text-xs">{row.item.preview}</p> : null)}
-    <div className="flex items-center gap-2">
-      <Button tone="studio" size="sm" variant="outline" onClick={review}>Review</Button>
-      <Button tone="studio" size="sm" variant="ghost" className="ml-auto" onClick={onOpenInbox}>Open the inbox · {needsYou}</Button>
-    </div>
+    <IconButton icon={X} label="Close" className="agents-toast-close" onClick={onDismiss} />
   </section>;
 }

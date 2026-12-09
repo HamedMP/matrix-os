@@ -141,3 +141,15 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-ci-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 40px 24px; text-align: center; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .agents-ci-empty p { margin: 0; }
 .agents-ci-empty-title { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+
+/* Notification toast (Figma 3c.2 `3039:5102`): 340 px card, status, title, one line, two actions, close. */
+.agents-toast { pointer-events: auto; box-sizing: border-box; position: relative; display: flex; align-items: flex-start; gap: 10px; width: 340px; padding: 14px 14px 12px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg, 10px); background: var(--studio-surface-raised); color: var(--studio-text-primary); box-shadow: var(--studio-shadow-float); }
+.agents-toast > .st-status { margin-top: 2px; }
+.agents-toast-body { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; padding-right: 18px; }
+.agents-toast p.agents-toast-title { margin: 0; font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
+.agents-toast p.agents-toast-line { margin: 0; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.agents-toast-actions { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.agents-toast-more { margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-toast-more:hover { color: var(--studio-text-primary); }
+.agents-toast-more:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 2px; }
+.agents-toast-close { position: absolute; top: 8px; right: 8px; }

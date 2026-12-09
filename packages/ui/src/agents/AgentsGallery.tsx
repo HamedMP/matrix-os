@@ -5,6 +5,9 @@ import { TestsCiTab } from "./TestsCiTab.js";
 import { AgentsPage } from "./AgentsPage.js";
 import { createAgentsFixtureStore } from "./agents-fixture.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
+import { AgentToastCard } from "./AgentToastCard.js";
+import { inboxRowKey, inboxRows } from "./inbox-model.js";
+import { useAgentsInbox } from "./use-agents-inbox.js";
 
 function describe(target: InboxTarget): string {
   if (target.kind === "terminal" || target.kind === "approval") return `terminal ${target.tabId}`;
@@ -27,11 +30,26 @@ export function AgentsGallery() {
   return <section id="agents-gallery" className="st-gallery-board" aria-label="Agents preview">
     <h3>Agents · Running and Activity</h3>
     <p>3039:4549 · 3039:5283 · fixture computers Main computer, This Mac, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
+    {store ? <ToastsPreview store={store} onOpen={setOpened} /> : null}
     <div data-agents-gallery-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
       {store ? <AgentsPage store={store} device="gallery" computerCount={3}
         onOpen={(target, context) => setOpened(`${describe(target)} on ${context.computerId}`)} /> : null}
     </div>
   </section>;
+}
+
+/** Figma 3c.2 toasts from the same fixture: one that needs you, one finished, one failed. */
+function ToastsPreview({ store, onOpen }: { store: AgentsInboxStore; onOpen(text: string): void }) {
+  const computers = useAgentsInbox(store);
+  const [dismissed, setDismissed] = useState<readonly string[]>([]);
+  const rows = inboxRows(computers);
+  const picks = ["ux-pass", "review-3753", "deploy-check"].flatMap((title) => rows.filter((row) => row.item.title === title).slice(0, 1))
+    .filter((row) => !dismissed.includes(inboxRowKey(row)));
+  return <div data-agents-toasts style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16, minHeight: 60 }}>
+    {picks.map((row) => <AgentToastCard key={inboxRowKey(row)} row={row} store={store} needsYou={2}
+      onOpen={() => onOpen(`${row.item.title} from its toast`)} onOpenInbox={() => onOpen("the Activity inbox")}
+      onDismiss={() => setDismissed((current) => [...current, inboxRowKey(row)])} />)}
+  </div>;
 }
 
 const PROJECT = "/home/matrix/home/projects/matrix-os";
