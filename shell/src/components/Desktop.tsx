@@ -11,6 +11,7 @@ import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useSettingsLinkRequests } from "@/stores/settings-link-requests";
 import { useCommandStore } from "@/stores/commands";
 import { useBrainCommand } from "@/components/brain/useBrainCommand";
+import { useStudioSectionCommands } from "@/components/studio-sections/section-desktop-commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
@@ -792,6 +793,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     return () => unregister(apps.map((a) => `app:${a.path}`));
   }, [apps, openAppOrFocus, register, unregister]);
   useBrainCommand(openAppOrFocus);
+  useStudioSectionCommands(openAppOrFocus);
 
   const openWebSettings = useCallback((section: WebDesktopSettingsSection) => {
     openSettings(section);
