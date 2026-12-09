@@ -67,7 +67,8 @@ export function ReclaimPanel({ client, proposal, onChanged }: { client: AgentsMi
   );
 }
 
-const PLACEMENT_TONE = { placed: "info", queued: "needs-you", needs_capacity: "failed" } as const;
+// Figma 85.19: a placed job reads green (it has room), queued orange, needs capacity red.
+const PLACEMENT_TONE = { placed: "done", queued: "needs-you", needs_capacity: "failed" } as const;
 
 function placementLabel(row: PlacementPlan["rows"][number]): string {
   if (row.state === "placed") return "Placed";
@@ -94,10 +95,10 @@ export function PlacementPanel({ plan, onReviewJobComputer }: PlacementPanelProp
             <span className="mc-stack" style={{ flex: 1 }}>
               <span>{row.computerName ?? "—"}</span>
               <span className="mc-row">
-                <span className="sx-meter" style={{ width: 110 }} data-level={row.state === "queued" ? "warn" : row.state === "needs_capacity" ? "failed" : undefined}>
+                <span className="sx-meter" style={{ width: 110 }} data-level={row.state === "queued" ? "warn" : row.state === "needs_capacity" ? "failed" : "ok"}>
                   <span style={{ width: `${row.loadPct ?? 100}%` }} />
                 </span>
-                <span className={row.state === "placed" ? "sx-meta" : "sx-meta mc-alert-text"}>{row.note}</span>
+                <span className="sx-meta mc-placement-note" data-state={row.state}>{row.note}</span>
               </span>
             </span>
             <Pill tone={PLACEMENT_TONE[row.state]}>{placementLabel(row)}</Pill>
