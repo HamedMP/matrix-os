@@ -4,6 +4,7 @@ import { FREE_CAPACITY_FULL_CODE } from "@matrix-os/contracts/free-plan-copy";
 import { resolveCliProfile } from "../profiles.js";
 import { resolveCliAuthStatus } from "../auth-state.js";
 import { fetchJourney, journeyGuidance, describeProgress } from "../journey.js";
+import { fetchWorkspaceHostGuidance } from "../workspace-host-guidance.js";
 
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
 const MAX_POLLS = 180; // ~15 min ceiling at the default interval
@@ -30,9 +31,10 @@ function sleep(ms: number): Promise<void> {
 export const setupCommand = defineCommand({
   meta: {
     name: "setup",
-    description: "Create (or retry) your Matrix computer and watch it build",
+    description: "Set up a cloud computer or use your own computer",
   },
   args: {
+    host: { type: "boolean", default: false, description: "Use your own computer for your workspace" },
     profile: { type: "string", required: false },
     dev: { type: "boolean", required: false, default: false },
     gateway: { type: "string", required: false },
@@ -59,6 +61,18 @@ export const setupCommand = defineCommand({
       const token = authStatus.token;
       const platformUrl = profile.platformUrl.replace(/\/+$/, "");
 
+      if (args.host === true) {
+        const discovery = await fetchWorkspaceHostGuidance(platformUrl, token);
+        if ("error" in discovery) {
+          const message = formatCliErrorMessage(discovery.error);
+          console.error(json ? formatCliError(discovery.error, message) : message);
+          process.exitCode = 1;
+          return;
+        }
+        console.log(json ? formatCliSuccess({ workspaceHost: discovery.guidance }) : discovery.guidance.message);
+        return;
+      }
+
       // Trigger provisioning. retry-provision is idempotent: it converges on an
       // in-flight attempt and retries a failed one.
       const trigger = await fetch(`${platformUrl}/api/journey/retry-provision`, {
@@ -68,11 +82,17 @@ export const setupCommand = defineCommand({
         signal: AbortSignal.timeout(10_000),
       });
       if (trigger.status === 402) {
+        const discovery = await fetchWorkspaceHostGuidance(platformUrl, token);
+        const workspaceHost = "guidance" in discovery ? discovery.guidance : null;
         if (json) {
-          console.error(formatCliError("billing_required"));
+          const message = formatCliErrorMessage("billing_required");
+          console.error(workspaceHost
+            ? formatCliError("billing_required", `${message} ${workspaceHost.message}`, { workspaceHost })
+            : formatCliError("billing_required"));
         } else {
           const guidance = journeyGuidance(await fetchJourney(platformUrl, token));
           for (const line of guidance.lines) console.log(line);
+          if (workspaceHost) console.log(workspaceHost.message);
         }
         process.exitCode = 1;
         return;

@@ -29,8 +29,8 @@
 
 .mxs-shortcuts :focus-visible,
 .mxs-dialog :focus-visible {
-  outline: 2px solid var(--mxs-focus);
-  outline-offset: 2px;
+  outline: var(--studio-focus-outline, 2px solid var(--mxs-focus));
+  outline-offset: var(--studio-focus-offset, 2px);
 }
 
 .mxs-intro {

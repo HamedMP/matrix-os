@@ -98,7 +98,8 @@ it("groups Running cards by the attention their agents need across computers", (
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" computerCount={2} />);
   fireEvent.click(screen.getByRole("tab", { name: "Running 2" }));
-  expect(screen.getByText("across 2 computers")).toBeVisible();
+  // Figma 3c.1 subtitle: "<running> across <n> computers".
+  expect(screen.getByText("2 across 2 computers")).toBeVisible();
   const sections = screen.getAllByRole("list", { name: /Needs you|Working/ });
   expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual(["Needs you", "Working"]);
   expect(within(sections[0]!).getByText("ux-pass")).toBeVisible();

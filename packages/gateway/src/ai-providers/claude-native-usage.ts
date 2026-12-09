@@ -1,19 +1,32 @@
 import { createClaudeNativeCredentialReader } from "./claude-native-credential.js";
 import { z } from "zod/v4";
+import type { ProviderAllowanceWindow } from "@matrix-os/contracts";
 import type { CodexNativeAccountMetadata } from "./codex-native-account-metadata.js";
 
 type Usage = NonNullable<CodexNativeAccountMetadata["usage"]>;
-const WindowSchema = z.object({ five_hour: z.object({
+const WindowSchema = z.object({
   utilization: z.number().finite().min(0).max(100), resets_at: z.iso.datetime({offset:true}).nullable(),
-}) });
+});
+const claudeWindows = [
+  ["five_hour", "5h"], ["seven_day", "Weekly"], ["seven_day_opus", "Opus weekly"],
+  ["seven_day_sonnet", "Sonnet weekly"], ["seven_day_routines", "Routines weekly"], ["seven_day_cowork", "Cowork weekly"],
+] as const;
+
 export function normalizeClaudeNativeUsage(raw: unknown, now: Date): Usage | undefined {
-  const parsed = WindowSchema.safeParse(raw);
-  if (!parsed.success) return;
-  const reset = parsed.data.five_hour.resets_at;
-  if (reset !== null && Date.parse(reset) <= +now) return;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  const windows: ProviderAllowanceWindow[] = [];
+  for (const [id, label] of claudeWindows) {
+    const parsed = WindowSchema.safeParse((raw as Record<string, unknown>)[id]);
+    if (!parsed.success) continue;
+    const { utilization, resets_at: reset } = parsed.data;
+    if (reset !== null && Date.parse(reset) <= +now) continue;
+    windows.push({ id, label, usedBasisPoints: Math.round(utilization * 100),
+      resetsAt: reset === null ? null : new Date(reset).toISOString() });
+  }
+  const summary = windows[0];
+  if (!summary) return;
   return {kind:"subscription_allowance", authority:"provider_allowance", state:"current", scope:"account",
-    usedBasisPoints:Math.round(parsed.data.five_hour.utilization * 100),
-    resetsAt:reset === null ? null : new Date(reset).toISOString(), asOf:now.toISOString()};
+    usedBasisPoints:summary.usedBasisPoints, resetsAt:summary.resetsAt, asOf:now.toISOString(), windows};
 }
 
 /** Read-only native Linux credential authority. Tokens never enter snapshots or logs. */
@@ -23,7 +36,7 @@ export function createClaudeNativeUsageReader(input: {homePath:string; now?:()=>
   type Observation = {usage:Usage; isCurrent:()=>Promise<boolean>};
   let pending:Promise<Observation|null>|null=null;
   let cached:{proof:string; until:number; observation:Observation|null}|null=null;
-  const fresh = (usage:Usage) => !usage.resetsAt || Date.parse(usage.resetsAt) > +now();
+  const fresh = (usage:Usage) => (usage.windows ?? [usage]).every(window => !window.resetsAt || Date.parse(window.resetsAt) > +now());
   return ():Promise<Observation|null> => {
     if (!pending) pending=(async()=>{
       const before = await credential();

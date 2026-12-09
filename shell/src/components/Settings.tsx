@@ -381,7 +381,7 @@ function SettingsFrame({
               <ArrowLeft aria-hidden strokeWidth={1.75} />
               Back to app
             </button>
-            <SettingsRegistryNav activeId={studioSection} onNavigate={setStudioSection} flagOn={settingsFlagOn} />
+            <SettingsRegistryNav activeId={studioSection} onNavigate={setStudioSection} flagOn={settingsFlagOn} studioSearch />
           </div>,
           studioSlots.sidebar,
         )}

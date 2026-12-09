@@ -65,8 +65,7 @@ export function AnnotateAndExtensionsTools({ onAnnotate, extensionsOpen, onToggl
         </button>
       ) : null}
       {onToggleExtensions ? (
-        <button type="button" aria-label="Extensions" aria-pressed={Boolean(extensionsOpen)} className={iconButton} onClick={onToggleExtensions}
-          style={extensionsOpen ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}>
+        <button type="button" aria-label="Extensions" aria-pressed={Boolean(extensionsOpen)} className={`${iconButton} aria-pressed:bg-[var(--bg-selected,rgba(0,0,0,.08))]`} onClick={onToggleExtensions}>
           <Puzzle size={14} />
         </button>
       ) : null}

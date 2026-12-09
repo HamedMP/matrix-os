@@ -110,8 +110,14 @@ async function handleBridgeFetch(appName: string, payload: unknown, port: Messag
       signal: AbortSignal.any([signal, AbortSignal.timeout(appBridgeTimeoutMs(bound.url))]),
       redirect: "error",
     });
+    // Even an empty or non-JSON refusal must retain its HTTP status across the frame boundary.
+    if (!response.ok) {
+      if (!signal.aborted) port.postMessage({ ok: false, status: response.status, body: null });
+      void response.body?.cancel().catch((error: unknown) => console.warn("[app-viewer] response cleanup failed", error instanceof Error ? error.name : "UnknownError"));
+      return;
+    }
     const body = await readAppBridgeResponse(response, bound);
-    if (!signal.aborted) port.postMessage({ ok: response.ok, status: response.status, body: response.ok ? body : null });
+    if (!signal.aborted) port.postMessage({ ok: true, status: response.status, body });
   } catch (err: unknown) {
     console.warn("[app-viewer] bridge fetch unavailable", err instanceof Error ? err.name : "UnknownError");
     if (!signal.aborted) port.postMessage({ ok: false, error: "App request unavailable" });

@@ -609,7 +609,7 @@ export function createNativeChatgptPlanService(deps: Dependencies) {
     const timer = setInterval(() => {
         void deps.vault.cleanup().catch((error: unknown) => console.warn('[chatgpt-plan] temporary credential cleanup failed', error instanceof Error ? error.name : 'UnknownError'));
         const live = deps.auth.getStatus();
-        if (disposed || disconnecting || pending || rebindTask || bridgeFailure === 'device_conflict' || lifecycleTask || !live.signedIn || !record)
+        if (disposed || peer.drainingForUpdate || disconnecting || pending || rebindTask || bridgeFailure === 'device_conflict' || lifecycleTask || !live.signedIn || !record)
             return;
         let value: Bound;
         try {
@@ -639,6 +639,8 @@ export function createNativeChatgptPlanService(deps: Dependencies) {
         void status(live).catch((error: unknown) => logPlanFailure('source_restore', error));
     }
     return {
+        drainForUpdate: peer.drainForUpdate,
+        resumeAfterUpdateFailure: peer.resumeAfterUpdateFailure,
         status, connect, rebind, cancel, disconnect, setGrant, refreshModels, cancelAll, resume, async dispose() {
             const attempt = pending;
             disposed = true;

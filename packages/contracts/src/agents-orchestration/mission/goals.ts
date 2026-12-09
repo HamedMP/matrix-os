@@ -121,6 +121,7 @@ export const GoalSourcesSchema = z.strictObject({
 
 /** What a destroyed job computer left behind (85.22, capacity-and-job-computers.md JC-4). */
 export const GoalArchiveSchema = z.strictObject({
+  allocationOnly: z.literal(true).optional(),
   jobComputerId: MissionId,
   jobLabel: z.string().max(64),
   destroyedAt: MissionTimestamp,

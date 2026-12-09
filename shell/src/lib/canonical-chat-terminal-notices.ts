@@ -33,9 +33,13 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
         tool: activity.label, toolDisplay: activity,
         content: `${activity.state === "running" ? "Using" : "Used"} ${activity.label}`,
         timestamp: Date.parse(run.startedAt ?? run.createdAt),
+        ...(run.completedAt ? { metadata: { runCompletedAt: Date.parse(run.completedAt) } } : {}),
       } satisfies ChatMessage,
     }));
+    // The tail of a run that hasn't finished is live work: its group reads "Working for …" between tool calls.
+    const markLive = (rows: ChatMessage[]) => { if (!run.completedAt) for (const row of rows) row.metadata = { ...row.metadata, runActive: true }; };
     if (runMessages.length === 0) {
+      markLive(tools.map((tool) => tool.message));
       const nextMessage = detail.messages.find((message) => message.role === "user" && message.seq > (detail.turns.find((turn) => turn.id === run.turnId)?.baseMessageSeq ?? 0) + 1);
       const index = nextMessage ? messages.findIndex((message) => message.id === nextMessage.id) : -1;
       messages.splice(index < 0 ? messages.length : index, 0, ...tools.map((tool) => tool.message));
@@ -56,6 +60,7 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
     for (const [messageId, group] of before) {
       messages.splice(messages.findIndex((message) => message.id === messageId), 0, ...group);
     }
+    markLive(after);
     if (after.length) {
       messages.splice(messages.findIndex((message) => message.id === runMessages.at(-1)!.id) + 1, 0, ...after);
     }

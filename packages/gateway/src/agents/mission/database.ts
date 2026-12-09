@@ -151,6 +151,7 @@ export interface MissionJobQuotesTable {
   owner_id: string;
   goal_id: string;
   quote: Json;
+  terms: ColumnType<unknown, string | null | undefined, string | null>;
   expires_at: Timestamp;
   created_at: Timestamp;
 }
@@ -160,6 +161,10 @@ export interface MissionJobComputersTable {
   owner_id: string;
   goal_id: string;
   quote_id: string;
+  allocation: ColumnType<unknown, string | undefined, string>;
+  approved_terms: ColumnType<unknown, string | null | undefined, string | null>;
+  shutdown_at: ColumnType<Date | null, Date | undefined, Date>;
+
   client_request_id: string;
   label: string;
   state: string;
@@ -263,7 +268,14 @@ export interface MissionMigration {
   up: (trx: Transaction<MissionDatabase>) => Promise<void>;
 }
 
-export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, name: "mission_control", up: createMissionTables }];
+export const MISSION_MIGRATIONS: readonly MissionMigration[] = [{ version: 1, name: "mission_control", up: createMissionTables }, {
+  version: 2, name: "job_computer_allocations",
+  async up(trx) {
+    await sql`ALTER TABLE mission_job_quotes ADD COLUMN terms JSONB`.execute(trx);
+    await sql`ALTER TABLE mission_job_computers ADD COLUMN allocation JSONB, ADD COLUMN approved_terms JSONB, ADD COLUMN shutdown_at TIMESTAMPTZ`.execute(trx);
+    await sql`CREATE INDEX mission_jobs_by_quote ON mission_job_computers(owner_id, quote_id)`.execute(trx);
+  },
+}];
 
 /** Applies every missing version in ascending order inside one transaction, under an advisory lock. */
 export async function bootstrapMissionDatabase(db: Kysely<MissionDatabase>, migrations: readonly MissionMigration[] = MISSION_MIGRATIONS): Promise<number[]> {

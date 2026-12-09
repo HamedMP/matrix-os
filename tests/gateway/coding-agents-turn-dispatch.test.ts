@@ -25,6 +25,33 @@ function completedStart(conversationId: (threadId: string) => string): CodingAge
 }
 
 describe("coding agent turn dispatch", () => {
+  it("finishes an admitted provider turn during host maintenance and rejects new work", async () => {
+    const running = Promise.withResolvers<AbortSignal>();
+    const finish = Promise.withResolvers<void>();
+    const harness = await createTurnHarness({ provider: {
+      providerId: "codex", startThread: completedStart(() => "local-run"),
+      async resumeTurn(input) {
+        running.resolve(input.signal);
+        await finish.promise;
+        return { events: [], outcome: "completed", resumeState: input.resumeState };
+      },
+    } });
+    try {
+      const path = `/api/coding-agents/threads/${harness.threadId}/turns`;
+      expect((await harness.app.request(postTurn(path, turnBody))).status).toBe(202);
+      const signal = await running.promise;
+      harness.threads.beginRestartDrain();
+      expect(harness.threads.idleForRestart).toBe(false);
+      expect(signal.aborted).toBe(false);
+      expect((await harness.app.request(postTurn(path, { ...turnBody, clientRequestId: "req_later_turn" }))).status).toBe(503);
+      finish.resolve();
+      await vi.waitFor(() => expect(harness.threads.idleForRestart).toBe(true));
+      const snapshot = await harness.threads.getThread(ownerPrincipal, harness.threadId);
+      expect(snapshot.events.items).toContainEqual(expect.objectContaining({ type: "turn.status", status: "completed" }));
+      expect(signal.aborted).toBe(false);
+    } finally { finish.resolve(); await harness.cleanup(); }
+  });
+
   it("GW-017 classifies a stale-sweep timeout as failed rather than user-aborted", async () => {
     let nowMs = 0;
     const dateNow = vi.spyOn(Date, "now").mockImplementation(() => nowMs);

@@ -10,5 +10,5 @@ export function DesktopAccountPool() {
   const authGeneration = useConnection((state) => state.authGeneration);
   const client = useMemo(() => api && createDesktopAccountPoolClient(api.forSession({ runtimeSlot, authGeneration })),
     [api, runtimeSlot, authGeneration]);
-  return client ? <div className="px-5 pb-6"><AccountPoolCard key={JSON.stringify([runtimeSlot, authGeneration])} client={client} /></div> : null;
+  return client ? <div className="pb-6"><AccountPoolCard key={JSON.stringify([runtimeSlot, authGeneration])} client={client} /></div> : null;
 }

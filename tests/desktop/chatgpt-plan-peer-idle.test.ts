@@ -74,6 +74,27 @@ async function peerFixture(inferStream: (_request: unknown, signal: AbortSignal,
   return { peer, replies, expiresAt };
 }
 
+it('lets an admitted inference deliver its final reply before Desktop installs an update', async () => {
+  const finish = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<AbortSignal>();
+  const x = await peerFixture(async function* (_request, signal) {
+    started.resolve(signal);
+    await finish.promise;
+    yield 'finished';
+  });
+  try {
+    const signal = await started.promise;
+    let drained = false;
+    const update = x.peer.drainForUpdate().then(() => { drained = true; });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(drained).toBe(false);
+    expect(signal.aborted).toBe(false);
+    finish.resolve();
+    await update;
+    expect(x.replies.map(r => r.stream)).toEqual(['chunk', 'end']);
+  } finally { finish.resolve(); await x.peer.stop(); }
+});
+
 it('keeps an admitted stream alive past request expiry when provider reads progress between replies', async () => {
   controlledTimeouts();
   let releaseRead!: () => void;

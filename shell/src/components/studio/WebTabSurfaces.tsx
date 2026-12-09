@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback } from "react";
-import { EmptyState, PaneErrorBoundary, resolveTabSurface, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
 import { AppViewer } from "@/components/AppViewer";
@@ -49,13 +50,20 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
   }, [openWindow]);
   if (win.path.startsWith("__terminal__")) {
     return (
+      <div className="st-terminal-pane">
+      <div className="st-terminal-pane-body">
       <TerminalApp
         sharedScopeId={win.sharedTerminalScopeId ?? null}
         launchTargetId={win.id}
         layoutId={win.terminalLayoutId}
         persistence={win.terminalPersistence ?? "durable"}
         embeddedChrome
+        sessionList={false}
       />
+      </div>
+      {/* Figma 3b.1 pane hints: the Herdr pane keys under the panes. */}
+      <StudioPaneHints summary={win.title} extra={webStudioTerminalHints(isMacPlatform())} />
+      </div>
     );
   }
   if (win.path === "__file-browser__") return <FileBrowser windowId={win.id} />;

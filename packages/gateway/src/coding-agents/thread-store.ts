@@ -680,7 +680,9 @@ export function safeThreadError(code: CodingAgentThreadError["code"]) {
 
 export function createCodingAgentThreadStore(
   options: CodingAgentThreadStoreOptions,
-): CodingAgentThreadStore & CodingAgentTurnStore {
+): CodingAgentThreadStore & CodingAgentTurnStore & { beginRestartDrain(): void; readonly idleForRestart: boolean } {
+  let draining = false;
+  let pendingCreates = 0;
   const now = options.now ?? (() => new Date());
   const providers = options.providers.map((provider) => ({
     ...provider,
@@ -1120,6 +1122,12 @@ export function createCodingAgentThreadStore(
     activeInitialRuns.set(input.thread.id, { controller, promise });
   }
 
+  function admitCreate(principal: RequestPrincipal, request: CreateAgentThreadRequest, validator?: CodingAgentThreadRelationValidator) {
+    if (draining) return Promise.reject(new CodingAgentThreadError("provider_unavailable", "Computer is restarting"));
+    pendingCreates++;
+    return createThreadInternal(principal, request, validator).finally(() => { pendingCreates--; });
+  }
+
   async function createThreadInternal(
     principal: RequestPrincipal,
     request: CreateAgentThreadRequest,
@@ -1242,8 +1250,10 @@ export function createCodingAgentThreadStore(
   }
 
   return {
+    beginRestartDrain() { draining = true; },
+    get idleForRestart() { return pendingCreates === 0 && activeInitialRuns.size === 0 && turnDispatcher.idle; },
     createThread(principal, request) {
-      return createThreadInternal(principal, request);
+      return admitCreate(principal, request);
     },
     async withIdleWorkspace(sessionId, cutoff, action) {
       return inspect((state) => withIdleWorkspaceState(state, sessionId, cutoff, action));
@@ -1252,7 +1262,7 @@ export function createCodingAgentThreadStore(
       if (!options.relationValidator) {
         throw new CodingAgentThreadRelationError("validation_unavailable");
       }
-      return createThreadInternal(principal, request, options.relationValidator);
+      return admitCreate(principal, request, options.relationValidator);
     },
     async adoptLegacyThread(principal, threadId, request) {
       const relationValidator = options.relationValidator?.validateThread;
@@ -1301,6 +1311,7 @@ export function createCodingAgentThreadStore(
       });
     },
     async acceptTurn(principal, threadId, request) {
+      if (draining) throw new CodingAgentThreadError("provider_unavailable", "Computer is restarting");
       const relationValidator = options.relationValidator?.validateThread;
       const reservation = turnDispatcher.reserve();
       if (!reservation) {

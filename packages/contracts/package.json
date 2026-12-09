@@ -27,6 +27,8 @@
     "./codex-chat-import": "./src/codex-chat-import.ts",
     "./local-chat-import": "./src/local-chat-import/index.ts",
     "./bots": "./src/bots/index.ts",
+    "./work-computer-host": "./src/work-computer-host.ts",
+    "./work-computers": "./src/work-computers.ts",
     "./rabbits": "./src/rabbits/index.ts",
     "./discovery": "./src/discovery/index.ts",
     "./mac-verification-terminal": "./src/mac-verification-terminal.ts",

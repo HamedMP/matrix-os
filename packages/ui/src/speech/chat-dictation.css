@@ -1,0 +1,14 @@
+.st-chat-dictation { display: grid; min-width: 0; gap: 10px; }
+.st-chat-dictation-transcript { color: var(--studio-text-primary); font: var(--studio-text-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-chat-dictation-transcript > span, .st-chat-dictation-hint { color: var(--studio-text-muted); }
+.st-chat-dictation-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font: var(--studio-text-small); }
+.st-chat-dictation-controls .st-chat-dictation-mic { border-radius: 50%; background: var(--studio-tint-failed); }
+span.st-chat-dictation-mic { display: grid; place-items: center; width: var(--studio-size-control); height: var(--studio-size-control); color: var(--studio-text-muted); }
+.st-chat-dictation-time { color: var(--studio-tint-text-failed); font-variant-numeric: tabular-nums; }
+.st-chat-dictation-hint button { font: inherit; color: inherit; cursor: pointer; }
+.st-chat-dictation-source { margin-inline-start: auto; padding: 2px 6px; border-radius: 4px; background: var(--studio-action-secondary); color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.st-chat-dictation-error { display: flex; align-items: center; gap: 8px; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
+.st-chat-dictation-example { width: min(720px, 100%); padding: 8px 12px; border: 1px solid var(--studio-border-default); border-radius: 14px; background: var(--studio-surface-raised); }
+.st-chat-dictation-example:has(.st-chat-dictation) { padding: 12px 14px; border-color: var(--studio-border-strong); }
+.st-chat-dictation-editor { display: flex; align-items: center; gap: 8px; }
+.st-chat-dictation-editor textarea { flex: 1; min-width: 0; resize: none; font: var(--studio-text-body); color: var(--studio-text-primary); background: transparent; }

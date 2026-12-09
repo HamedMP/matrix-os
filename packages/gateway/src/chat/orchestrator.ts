@@ -296,6 +296,11 @@ export class CanonicalChatOrchestrator {
     return this.pendingDispatch.size + this.queueDispatches.size + this.sharedExecution.pendingCount;
   }
 
+  get idleForRestart(): boolean {
+    return this.activeCount === 0 && this.pendingCount === 0
+      && this.reservedDispatch.size === 0 && this.dispatchesInFlight === 0;
+  }
+
   private admissionBlocked(chatId?: string): boolean {
     const fence = this.options.executionAdmissionFence;
     return Boolean(fence && (chatId ? fence.isChatBlocked(chatId) : fence.blocked));

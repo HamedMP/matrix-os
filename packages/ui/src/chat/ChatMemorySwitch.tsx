@@ -1,4 +1,5 @@
 import { Tooltip } from "../Tooltip.js";
+import { DANGER_TEXT_COLOR } from "../status-text.js";
 import { MEMORY_OFF_SENTENCE } from "./use-chat-memory-learning.js";
 
 /**
@@ -23,7 +24,7 @@ export function ChatMemorySwitch({ learning, shared, error, onChange }: {
           {on ? "Memory" : "Memory off"}
         </button>
       </Tooltip>
-      {error ? <span role="alert" className="text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{error}</span> : null}
+      {error ? <span role="alert" className="text-xs" style={{ color: DANGER_TEXT_COLOR }}>{error}</span> : null}
     </span>
   );
 }

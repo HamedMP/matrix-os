@@ -193,14 +193,15 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
       ...(single && single.type === "file" && host.onOpenFile
         ? [{ kind: "action" as const, id: "open-with-matrix", label: "Matrix editor", onSelect: () => open(single) }]
         : []),
-      ...(host.onOpenTerminal
-        ? [{ kind: "action" as const, id: "open-with-terminal", label: "Terminal here", onSelect: () => host.onOpenTerminal?.(computer, single?.type === "directory" ? paths[0]! : folder) }]
-        : []),
     ];
     return buildFileMenuItems({
       ...(single ? { open: () => open(single) } : {}),
       openWith,
-      ...(host.onAskAgent ? { askAgent: () => host.onAskAgent?.(computer, paths) } : {}),
+      ...(host.onAskAgent ? {
+        askAgent: () => host.onAskAgent?.(computer, paths),
+        askAgentLabel: single ? `Ask agent about this ${single.type === "directory" ? "folder" : "file"}` : `Ask agent about these ${selected.length} items`,
+      } : {}),
+      ...(host.onOpenTerminal ? { openTerminal: () => host.onOpenTerminal?.(computer, single?.type === "directory" ? paths[0]! : folder) } : {}),
       ...(host.transferItems ? host.transferItems(selected, paths) : {}),
       ...(host.tagItems ? { tags: host.tagItems(selected, paths) } : {}),
       ...(jobs ? { compress: () => runJob(jobs.compress(paths), (archive) => `Compressed to “${archive.split("/").at(-1)}”`) } : {}),

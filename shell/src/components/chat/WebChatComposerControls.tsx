@@ -16,7 +16,7 @@ function glyphKind(route: { instanceId: string; driverKind: CanonicalProviderIns
 }
 
 /** Model, effort and access pickers for the Web Chat composer toolbar, matching Electron Desktop. */
-export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction, plan, chatId }: {
+export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction, plan, chatId, studio = false }: {
   providerState: ChatProviderState;
   lockedInstanceId?: string;
   /** Bumping this opens the Permission mode picker (or the narrow Chat settings menu). */
@@ -28,6 +28,8 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
   plan?: { canApprove: boolean; draftEmpty: boolean; onApprove(): void };
   /** The open canonical chat, for its "Remember this chat" switch. */
   chatId?: string | null;
+  /** Studio composer: the permission mode moves to the context row under the card. */
+  studio?: boolean;
 }) {
   const { selected, activeInstance } = providerState;
   const planEnabled = useWebStudioV2Chat() === true;
@@ -46,14 +48,14 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
       options: (option.values ?? []).map((value) => ({ value: value.value, label: value.label })),
       onChange: (value: string) => providerState.selectOption(option.id, value),
     }] : []),
-    {
+    ...(studio ? [] : [{
       id: "permission-mode",
       label: "Permission mode",
       value: selected.permissionMode,
       options: selected.permissionModes.map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) })),
       openRequest: permissionModeRequest,
       onChange: providerState.selectPermissionMode,
-    },
+    }]),
   ] : [];
   return (
     <>
@@ -83,7 +85,7 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
         } } : {})}
         {...(effort && selected ? { menuFooter: <ChatEffortControl value={effortValue} options={effortOptions} onChange={(value) => providerState.selectOption(effort.id, value)} /> } : {})}
       />
-      <ChatComposerOptionControls controls={controls} openRequest={permissionModeRequest} menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} />
+      <ChatComposerOptionControls controls={controls} openRequest={studio ? 0 : permissionModeRequest}menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} />
       {planEnabled && selected ? (
         <PlanModeControl supported={planModeSupported(selected.interactionModes, selected.driverKind)} on={selected.interactionMode === PLAN_INTERACTION_MODE}
           onToggle={() => providerState.selectInteractionMode(nextPlanInteractionMode(selected.interactionMode))}

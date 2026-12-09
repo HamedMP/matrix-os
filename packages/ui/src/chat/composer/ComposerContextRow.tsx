@@ -16,7 +16,7 @@ export function ComposerContextRow({ projectName, branch, computerLabel, permiss
   ].filter((item): item is NonNullable<typeof item> => item !== null);
   if (!where.length && !permissionLabel && !projectControl && !permissionControl) return null;
   return (
-    <div className="flex flex-wrap items-center gap-3 px-2 pt-1.5 text-xs" style={{ color: "var(--text-tertiary, var(--text-secondary))" }} data-testid="composer-context-row">
+    <div className="flex flex-wrap items-center gap-3 px-2 pt-1.5 text-xs" style={{ color: "var(--composer-context-color, var(--text-tertiary, var(--text-secondary)))" }} data-testid="composer-context-row">
       {projectControl}
       {where.map(({ key, icon: Icon, label }) => (
         <span key={key} className="inline-flex min-w-0 items-center gap-1"><Icon size={12} aria-hidden /><span className="truncate">{label}</span></span>

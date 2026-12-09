@@ -2,6 +2,13 @@
  * Only the shared --app-*, --identity-* and --oui-* tokens are used, so light
  * and dark follow the Matrix theme bridge. */
 html, body, #root { height: 100%; margin: 0; }
+.mail-employee-inboxes { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.mail-employee-inboxes > nav { display: flex; align-items: center; gap: .5rem; overflow-x: auto; padding: .5rem 1rem; border-bottom: 1px solid var(--app-border); }
+.mail-employee-inboxes > nav button { max-width: 18rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; flex-shrink: 0; }
+.mail-employee-inboxes > nav [aria-pressed=true] { background: var(--oui-accent); color: var(--oui-on-accent); box-shadow: inset 0 -3px currentColor; font-weight: 600; }
+.mail-employee-messages { padding: 0 1rem; list-style: none; }
+.mail-employee-messages li { padding: .75rem 0; border-bottom: 1px solid var(--app-border); }
+.mail-employee-messages p { white-space: pre-wrap; overflow-wrap: anywhere; }
 body { background: var(--app-bg); color: var(--app-fg); }
 
 /* Studio Mail (Figma M.1–M.3, H.3/H.3d): one accent for primary actions, the

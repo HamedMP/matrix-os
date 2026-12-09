@@ -54,6 +54,7 @@ export interface AuthRoutesConfig {
   gatewayUrlForHandle: (handle: string) => string;
   supportIdentitySecret?: string;
   ignoreLegacyContainers?: boolean;
+  ownHostSetup?: boolean;
   // Optional non-secret display profile (name/avatar) for the signing-in
   // client. Must NEVER throw or block token issuance — return null on any
   // failure (the avatar is a nice-to-have, the token is not).
@@ -456,6 +457,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       nativeRedirectUri,
       nativeRedirectSig,
       requestDetails,
+      config.ownHostSetup,
     ));
   });
 

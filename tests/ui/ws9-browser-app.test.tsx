@@ -207,7 +207,7 @@ describe("WS-9 C3 file:// on the routing computer", () => {
     fireEvent.submit(address.closest("form")!);
     const listed = await screen.findByRole("list", { name: "Files in docs" });
     fireEvent.click(listed.querySelector("[data-file-address='docs/notes.md']")!);
-    expect(await screen.findByText("# Routed notes")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Routed notes" })).toBeTruthy();
     const bar = screen.getByRole("textbox", { name: "Address" });
     fireEvent.change(bar, { target: { value: "file:///etc/shadow" } });
     fireEvent.submit(bar.closest("form")!);

@@ -291,6 +291,8 @@ interface TerminalAppProps {
   suspended?: boolean;
   /** Use the native Desktop session workspace inside a web OS window. */
   desktopParity?: boolean;
+  /** Studio lists terminals in its own sidebar (Figma 3b.1), so the Terminal's session list stays hidden there. */
+  sessionList?: boolean;
   /** Stable owner ID for this ordinary Terminal window's independent layout. */
   layoutId?: string;
   /** Setup/login terminals never read or write durable window layouts. */
@@ -309,7 +311,7 @@ export function TerminalApp(props: TerminalAppProps = {}) {
 }
 
 // react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/no-high-complexity-react-function, react-doctor/prefer-useReducer -- no-giant-component/no-high-complexity-react-function: cohesive core terminal shell component whose extraction is tracked separately; splitting it during a retry-idempotency fix would be broad and behavior-changing. prefer-useReducer: the 6 useState fields are independent, not one related cluster: tabs/activeTabId/focusedPaneId are mutated through many distinct code paths (split, close, rename, reorder, session-attach) using nested functional updaters that read prev and call sibling setters, while sidebarOpen/sidebarSelectedPath are sidebar UI and initialized is a one-time bootstrap gate; a single reducer would not be a mechanical, behavior-identical change.
-function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = false, initialSessionId, launchTargetId, mobile = false, ownership, windowControls, embeddedChrome = false, canvasZoom = 1, suspended = false, desktopParity = false, layoutId, persistence = "durable" }: TerminalAppProps = {}) {
+function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = false, initialSessionId, launchTargetId, mobile = false, ownership, windowControls, embeddedChrome = false, canvasZoom = 1, suspended = false, desktopParity = false, sessionList = true, layoutId, persistence = "durable" }: TerminalAppProps = {}) {
   const theme = useTheme();
   const themeId = useTerminalSettings((s) => s.themeId);
   const setThemeId = useTerminalSettings((s) => s.setThemeId);
@@ -1301,16 +1303,18 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
           className={mobile ? "relative flex flex-1 min-h-0 flex-col" : "relative flex flex-1 min-h-0"}
           style={{ background: "var(--terminal-app-body-bg)" }}
         >
-          <div
-            className={desktopParity && desktopSessionState.count === 0 ? "hidden" : "contents"}
-            aria-hidden={desktopParity && desktopSessionState.count === 0 ? "true" : undefined}
-          >
-            <LocalTerminalSidebar
-              canvasZoom={canvasZoom}
-              desktopParity={desktopParity}
-              onDesktopSessionStateChange={desktopParity ? handleDesktopSessionStateChange : undefined}
-            />
-          </div>
+          {sessionList ? (
+            <div
+              className={desktopParity && desktopSessionState.count === 0 ? "hidden" : "contents"}
+              aria-hidden={desktopParity && desktopSessionState.count === 0 ? "true" : undefined}
+            >
+              <LocalTerminalSidebar
+                canvasZoom={canvasZoom}
+                desktopParity={desktopParity}
+                onDesktopSessionStateChange={desktopParity ? handleDesktopSessionStateChange : undefined}
+              />
+            </div>
+          ) : null}
           {desktopParity && desktopSessionState.count === 0 ? (
             <DesktopTerminalEmptyState
               ready={desktopSessionState.ready}

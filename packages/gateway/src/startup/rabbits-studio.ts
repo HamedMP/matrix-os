@@ -3,6 +3,7 @@ import { RABBIT_ERROR_HTTP } from "@matrix-os/contracts/rabbits";
 import { ChatAgentStore } from "../chat/agent-store.js";
 import { defineStudioV2Port, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { envRabbitFeatureGate, type RabbitFeatureGate } from "../rabbits/feature-gate.js";
+import { assignedDesktopInput } from "../work-computers/desktop-input.js";
 import { startRabbits } from "./rabbits.js";
 
 /** Without an owner database, rabbits answer 503 `unavailable`, never 404 (2780 interfaces). */
@@ -37,6 +38,11 @@ export async function startRabbitsStudio(ctx: StudioV2ModuleContext): Promise<St
   }
   const runtime = await startRabbits({
     ownerDb: ctx.chatKysely,
+    ...(ctx.osViewState && ctx.env.MATRIX_RUNTIME_SLOT && ctx.env.MATRIX_MACHINE_ID ? { destination: {
+      machineId: ctx.env.MATRIX_MACHINE_ID, name: ctx.env.MATRIX_COMPUTER_LABEL?.trim().slice(0, 80) || undefined,
+      control: Boolean(ctx.env.UPGRADE_TOKEN && ctx.env.MATRIX_SUBSTRATE !== "owned" && ctx.env.MATRIX_PREVIEW_RUNTIME !== "true"),
+      ownerIds: ctx.ownerIds, desktop: ctx.osViewState, runtimeSlot: ctx.env.MATRIX_RUNTIME_SLOT,
+    } } : {}),
     agents: new ChatAgentStore({ homePath: ctx.homePath, db: ctx.chatKysely }),
     ...(ctx.botServices ? { bots: ctx.botServices } : {}),
     getPrincipal: (context) => ctx.requirePrincipal(context),
@@ -45,9 +51,11 @@ export async function startRabbitsStudio(ctx: StudioV2ModuleContext): Promise<St
   });
   try {
     ctx.app.route("/", runtime.routes);
+    if (ctx.osViewState) ctx.app.route("/", assignedDesktopInput(ctx.env, ctx.osViewState, () => featureGate.isEnabled("studio_v2_rabbits")));
     runtime.registerOperations(ctx.botServices?.interactions && ctx.admitBotContinuation ? {
       interactions: ctx.botServices.interactions, admitContinuation: ctx.admitBotContinuation,
     } : undefined);
+    if (ctx.organizationPrecondition) runtime.registerEmployeeReads(ctx.organizationPrecondition);
   } catch (error: unknown) {
     // The composer refuses routes once this start has outlived its deadline (a slow migration). It gets no handle
     // from a start that throws, so the runtime built above (sweeper, run-admission callback) is closed here.

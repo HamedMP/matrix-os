@@ -15,6 +15,8 @@ import { resolveUpdateFeedConfig } from "./update-config";
 export type UpdateStatus = DesktopUpdateStatus;
 
 interface UpdateEvents {
+  drainForUpdate?: () => Promise<void> | undefined;
+  resumeAfterUpdateFailure?: () => void;
   onAvailable: (version: string) => void;
   onReady: (version: string) => void;
   onStateChanged?: (snapshot: DesktopUpdateSnapshot) => void;
@@ -251,9 +253,11 @@ export function createUpdater(events: UpdateEvents, options: { previewContext?: 
         await pendingReleaseSave;
         const installable = activeAutoUpdater ?? await loadAutoUpdater();
         activeAutoUpdater = installable;
+        await events.drainForUpdate?.();
         installable.quitAndInstall(false, true);
         return true;
       } catch (error: unknown) {
+        events.resumeAfterUpdateFailure?.();
         installStarted = false;
         throw error;
       } finally {

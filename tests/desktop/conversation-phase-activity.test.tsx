@@ -17,12 +17,12 @@ it("retains full model identity and progress while completing a phase", () => {
   const view = render(<ConversationActivityGroup activities={[phase]} callbacks={callbacks} />);
   const model = screen.getByRole("button", { name: `Working: ${preview}` });
   expect(screen.getByTitle(preview)).toHaveTextContent(preview);
-  expect(model.querySelector(".animate-spin")).toBeInTheDocument();
+  expect(model.querySelector('.st-work-state[data-state="running"]')).toBeInTheDocument();
   expect(model).toHaveAttribute("aria-expanded", "false");
   view.rerender(<ConversationActivityGroup activities={[{ ...phase, state: "completed", label: "Worked" }]} callbacks={callbacks} />);
   expect(screen.getByRole("button", { name: `Worked: ${preview}` })).toBeInTheDocument();
   expect(screen.getByTitle(preview)).toHaveTextContent(preview);
-  expect(view.container.querySelector(".animate-spin")).not.toBeInTheDocument();
+  expect(view.container.querySelector('.st-work-state[data-state="running"]')).not.toBeInTheDocument();
 });
 
 it("preserves earlier tool expansion and copy alongside the current model", async () => {
@@ -32,10 +32,8 @@ it("preserves earlier tool expansion and copy alongside the current model", asyn
     preview: "git status --short", previewKind: "command", detail: "Working tree clean", copyText: "git status --short",
   };
   render(<ConversationActivityGroup activities={[tool, phase]} callbacks={{ copyText }} />);
-  expect(screen.queryByRole("button", { name: "Ran command: git status --short" })).not.toBeInTheDocument();
-  const previous = screen.getByRole("button", { name: "1 previous activity" });
-  fireEvent.click(previous);
-  expect(previous).toHaveAttribute("aria-expanded", "true");
+  // Figma 3b.3 lists every step; there is no "+N previous" fold.
+  expect(screen.queryByRole("button", { name: "1 previous activity" })).not.toBeInTheDocument();
   const command = screen.getByRole("button", { name: "Ran command: git status --short" });
   fireEvent.click(command);
   expect(command).toHaveAttribute("aria-expanded", "true");
@@ -43,7 +41,7 @@ it("preserves earlier tool expansion and copy alongside the current model", asyn
   fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
   await waitFor(() => expect(copyText).toHaveBeenCalledWith("git status --short"));
   expect(screen.getByRole("button", { name: `Working: ${preview}` })).toBeInTheDocument();
-  fireEvent.click(previous);
+  fireEvent.click(command);
   expect(screen.queryByText("Working tree clean")).not.toBeInTheDocument();
 });
 

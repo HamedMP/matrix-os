@@ -1,3 +1,4 @@
+export * from "./mailbox.js";
 export * from "./ids.js";
 export * from "./look.js";
 export * from "./status.js";

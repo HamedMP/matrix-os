@@ -4,8 +4,9 @@
 .org-app-toolbar { flex-wrap: wrap; min-height: 48px; padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--studio-border-default); }
 .org-app-toolbar h1, .org-app-catalog h2 { margin: 0; font: var(--studio-text-body-strong); }
 .org-app-toolbar > span, .org-app-card > span, .org-app-audience { color: var(--studio-text-muted); }
-.org-app-toolbar > div { margin-left: auto; width: min(236px, 100%); }
-.org-app-toolbar input { width: 100%; }
+/* A.1 (3145:91937): a 236 px Studio search field with its icon, right-aligned before New app. */
+.org-app-toolbar > .org-app-search { margin-left: auto; width: min(236px, 100%); }
+.org-app-search .st-sidebar-search { height: 28px; }
 .org-app-groups { padding: 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
 .org-app-groups > section { width: 100%; }
 .org-app-groups h2 { margin-bottom: 10px; font: var(--studio-text-title); }
@@ -41,6 +42,12 @@
 .org-app-releases .st-pill { margin-left: auto; }
 .org-app-request { z-index: 1; width: min(380px, calc(100vw - 24px)); padding: 16px; color: var(--studio-text-primary); background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); box-shadow: var(--studio-shadow-float); }
 .org-app-request form { display: grid; gap: 10px; }
-.org-app-request p { margin: 0; }
+.org-app-request h2 { margin: 0; font: var(--studio-text-body-strong); }
+.org-app-request p { margin: 0; color: var(--studio-text-muted); font: var(--studio-text-small); }
+/* A.2 (3145:92450): 12 px between the description, the three facts and Releases; Releases is a section heading. */
+.org-app-detail > p { margin: 0 0 12px; }
+.org-app-detail > dl { margin: 0 0 12px; gap: 12px; }
+.org-app-releases h2 { margin: 0; font: var(--studio-text-heading); }
+.org-app-releases li + li { margin-top: 8px; }
 .org-app-request input { width: 100%; }
 .org-app-request footer { justify-content: flex-end; }

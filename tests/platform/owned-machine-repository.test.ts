@@ -281,6 +281,6 @@ describe('owned machine migration', () => {
   it('records its own schema scope instead of the shared core generation', async () => {
     const rows = await sql<{ generation: number; fingerprint: string }>`
       SELECT generation, fingerprint FROM platform_schema_revisions WHERE scope = 'owned-machines'`.execute(db.kysely);
-    expect(rows.rows).toEqual([{ generation: 2, fingerprint: 'owned-machines-v2' }]);
+    expect(rows.rows).toEqual([{ generation: 3, fingerprint: 'owned-machines-v3' }]);
   });
 });

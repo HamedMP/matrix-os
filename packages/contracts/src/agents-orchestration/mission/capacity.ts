@@ -112,6 +112,7 @@ export const RetentionRowSchema = z.strictObject({
 
 /** What a temporary job computer costs and keeps, shown before creation (85.21, 85.23). */
 export const JobComputerQuoteSchema = z.strictObject({
+  development: z.boolean().optional(),
   quoteId: MissionId,
   goalId: MissionId,
   jobLabel: z.string().max(80),

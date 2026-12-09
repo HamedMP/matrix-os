@@ -1,3 +1,5 @@
+import { MailAddress, MailboxInbox } from "#rabbits/mailbox";
+import { RabbitIdSchema } from "#rabbits/ids";
 import { z } from "zod/v4";
 
 export const APP_CAPABILITY_CHANNEL = "native-app:capability";
@@ -61,6 +63,8 @@ function boundedUtf8(value: string): boolean {
 
 export const AppCapabilityInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("capabilities") }),
+  z.strictObject({ kind: z.literal("employeeMail.list") }),
+  z.strictObject({ kind: z.literal("employeeMail.inbox"), rabbitId: RabbitIdSchema, revision: z.number().int().positive() }),
   z.strictObject({ kind: z.literal("integrations.list") }),
   z.strictObject({ kind: z.literal("integrations.describe"), service: Name }),
   Call,
@@ -148,6 +152,9 @@ export function createAppCapabilityClient(invoke: (input: AppCapabilityInput) =>
   }
   return Object.freeze({
     capabilities: async (): Promise<AppCapabilities> => AppCapabilitiesSchema.parse(await request({ kind: "capabilities" })),
+    employeeMailboxes: async () => z.object({ mailboxes: z.array(z.object({ rabbitId: RabbitIdSchema, revision: z.number().int().positive(),
+      address: MailAddress, name: z.string().max(80) })).max(100) }).parse(await request({ kind: "employeeMail.list" })).mailboxes,
+    employeeInbox: async (rabbitId: string, revision: number) => MailboxInbox.parse(await request({ kind: "employeeMail.inbox", rabbitId, revision })).messages,
     integrations: async () => z.object({ services: z.array(AppConnectedServiceSchema).max(MAX_APP_CONNECTED_SERVICES) }).parse(await request({ kind: "integrations.list" })).services,
     describeService: async (service: string): Promise<AppServiceDescription> => AppServiceDescriptionSchema.parse(await request({ kind: "integrations.describe", service })),
     service: async (service: string, action: string, params: Record<string, unknown> = {}, label?: string): Promise<unknown> => request({
@@ -181,6 +188,8 @@ function settle<A extends unknown[], T>(call: (...args: A) => Promise<T>): (...a
 export function settleAppCapabilityClient(client: AppCapabilityClient) {
   return Object.freeze({
     capabilities: settle(client.capabilities),
+    employeeMailboxes: settle(client.employeeMailboxes),
+    employeeInbox: settle(client.employeeInbox),
     integrations: settle(client.integrations),
     describeService: settle(client.describeService),
     service: settle(client.service),

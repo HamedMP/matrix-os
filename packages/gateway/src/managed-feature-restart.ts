@@ -61,5 +61,12 @@ export function createManagedFeatureRestartCoordinator(options: {
     await operation;
   }
 
-  return { schedule, close };
+  async function drain(): Promise<void> {
+    // A persisted chat admission may still need the dispatcher after an await.
+    // Close synchronously with the idle observation so that work can finish.
+    while (!options.isIdle()) await new Promise(resolve => setTimeout(resolve, 250));
+    options.fence.close();
+  }
+
+  return { schedule, drain, close };
 }

@@ -48,6 +48,7 @@ import {
 } from "react";
 import { diagnosticErrorKind } from "../../lib/errors";
 import { ComposerResourceGlyph } from "./ComposerResourceGlyph";
+import { captureDictationSelection, replaceDictationSelection, restoreDictationSelection, type ComposerDictationSelection } from "./composer-dictation-selection";
 import {
   CanonicalChatInvocationSchema,
   CanonicalChatResourceReferenceSchema,
@@ -351,6 +352,10 @@ export interface ComposerPromptEditorHandle {
   insertToken: (token: ComposerReferenceToken, trigger?: string, cursor?: number) => void;
   removeTrigger: (trigger: string, cursor: number) => void;
   readValue: () => { value: string; tokens: ComposerReferenceToken[] };
+  /** Dictation (Figma 18.2): keep the selection while the editor is hidden, then replace or restore it. */
+  captureSelection: () => ComposerDictationSelection;
+  replaceSelection: (saved: ComposerDictationSelection, text: string) => ComposerDictationSelection;
+  restoreSelection: (saved: ComposerDictationSelection) => void;
 }
 
 interface ComposerPromptEditorProps {
@@ -536,6 +541,9 @@ function ComposerPromptEditorInner({
       value: $serializePrompt(),
       tokens: collectTokens($getRoot()),
     })),
+    captureSelection: () => captureDictationSelection(editor),
+    replaceSelection: (saved, text) => replaceDictationSelection(editor, saved, text),
+    restoreSelection: (saved) => restoreDictationSelection(editor, saved),
     removeTrigger: (trigger, cursor) => {
       focusEditor();
       editor.update(() => {

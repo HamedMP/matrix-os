@@ -315,7 +315,14 @@ export function buildBridgeScript(
 	    window.parent.postMessage({ type: type, app: app, payload: payload }, "*");
 	  }
 
-	  function parentFetch(url, init, timeoutMs) {
+	  function employeeMailRows(data, field) {
+      if (data && Array.isArray(data[field])) return data[field];
+      var failure = new Error("Mailbox unavailable");
+      failure.status = 400;
+      throw failure;
+    }
+
+    function parentFetch(url, init, timeoutMs) {
 	    return new Promise(function(resolve, reject) {
         var dataLimit = url === "/api/bridge/query" ? ${MAX_APP_DATABASE_REQUEST_BYTES} : url === "/api/bridge/data" ? ${MAX_APP_KV_REQUEST_BYTES} : url === ${JSON.stringify(APP_FILES_BRIDGE_PATH)} ? ${MAX_APP_FILE_REQUEST_BYTES} : url === ${JSON.stringify(OFFICE_HOME_BRIDGE_PATH)} ? ${MAX_OFFICE_HOME_REQUEST_BYTES} : 0;
         var frame = JSON.stringify({url:url, init:init || {}});
@@ -607,6 +614,15 @@ export function buildBridgeScript(
       }
       return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "integrations.list" }) }, 35000)
         .then(function(r) { return r.json(); }).then(function(d) { return d.services || []; });
+    },
+
+    employeeMailboxes: function() {
+      return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "employeeMail.list" }) }, 35000)
+        .then(function(r) { return r.json(); }).then(function(d) { return employeeMailRows(d, "mailboxes"); });
+    },
+    employeeInbox: function(rabbitId, revision) {
+      return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "employeeMail.inbox", rabbitId: rabbitId, revision: revision }) }, 35000)
+        .then(function(r) { return r.json(); }).then(function(d) { return employeeMailRows(d, "messages"); });
     },
 
     describeService: function(service) {

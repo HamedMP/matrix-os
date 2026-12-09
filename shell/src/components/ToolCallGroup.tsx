@@ -2,19 +2,7 @@
 
 import { ConversationSubagentActivity } from "@matrix-os/ui";
 import type { ChatMessage } from "@/lib/chat";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
-  WrenchIcon,
-  XIcon,
-  MinusIcon,
-  CheckCircleIcon,
-  LoaderCircleIcon,
-  ChevronDownIcon,
-} from "@/lib/hugeicons";
+import { WorkSteps, workStepVerb, type WorkStep } from "@matrix-os/ui/studio";
 
 function toolContext(msg: ChatMessage): string | undefined {
   if (msg.toolDisplay?.preview) return msg.toolDisplay.preview;
@@ -40,14 +28,6 @@ function toolContext(msg: ChatMessage): string | undefined {
 
 interface ToolCallGroupProps {
   tools: ChatMessage[];
-}
-
-function ToolStatus({ tool }: { tool: ChatMessage }) {
-  const state = tool.toolDisplay?.state ?? (tool.content.startsWith("Using ") ? "running" : "completed");
-  if (state === "running") return <LoaderCircleIcon aria-label="Running" className="size-4 shrink-0 animate-spin" />;
-  if (state === "failed") return <XIcon aria-label="Failed" className="size-4 shrink-0 text-destructive" />;
-  if (state === "stopped" || state === "partial") return <MinusIcon aria-label={state === "stopped" ? "Cancelled" : "Partial"} className="size-4 shrink-0" />;
-  return <CheckCircleIcon aria-label="Completed" className="size-4 shrink-0 text-green-600" />;
 }
 
 export function ToolCallGroup({ tools }: ToolCallGroupProps) {
@@ -79,49 +59,18 @@ export function ToolCallGroup({ tools }: ToolCallGroupProps) {
   </div>;
 }
 
-function OrdinaryToolCallGroup({ tools }: ToolCallGroupProps) {
-  const statusTool = tools.find((tool) => tool.toolDisplay?.state === "running" || (!tool.toolDisplay && tool.content.startsWith("Using ")))
-    ?? tools.find((tool) => tool.toolDisplay?.state === "failed") ?? tools[0];
-  if (!statusTool) return null;
-  const count = tools.length;
-  const singleContext = count === 1 ? toolContext(tools[0]) : undefined;
-  const label =
-    count === 1
-      ? tools[0].tool ?? "tool"
-      : `${count} tools`;
+function toolStep(tool: ChatMessage): WorkStep {
+  const display = tool.toolDisplay;
+  const { verb, icon } = workStepVerb(display?.label ?? tool.tool ?? "Tool", display?.kind);
+  const state = display?.state ?? (tool.content.startsWith("Using ") ? "running" : "completed");
+  return { id: tool.id, verb, icon, state, detail: toolContext(tool), output: display?.detail };
+}
 
-  return (
-    <Collapsible className="group not-prose w-full rounded-md border">
-      <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 p-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <WrenchIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="text-sm font-medium">{label}</span>
-          {singleContext && (
-            <span className="truncate text-xs text-muted-foreground font-mono">{singleContext}</span>
-          )}
-          <ToolStatus tool={statusTool} />
-        </div>
-        {(count > 1 || tools.some((tool) => tool.toolDisplay?.detail || tool.toolDisplay?.preview)) && (
-          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-        )}
-      </CollapsibleTrigger>
-      {(count > 1 || tools.some((tool) => tool.toolDisplay?.detail || tool.toolDisplay?.preview)) && (
-        <CollapsibleContent className="border-t px-3 py-2 space-y-1">
-          {tools.map((t) => {
-            const ctx = toolContext(t);
-            return (
-              <div key={t.id} className="min-w-0 text-xs text-muted-foreground py-0.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <ToolStatus tool={t} />
-                  <span className="shrink-0">{t.tool}</span>
-                  {ctx && <span className="break-all font-mono">{ctx}</span>}
-                </div>
-                {t.toolDisplay?.detail && <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono">{t.toolDisplay.detail}</pre>}
-              </div>
-            );
-          })}
-        </CollapsibleContent>
-      )}
-    </Collapsible>
-  );
+/** Figma 3b.3 / 4.2: "Working for 48s · 4 steps" with one 26 px row per tool call. */
+function OrdinaryToolCallGroup({ tools }: ToolCallGroupProps) {
+  if (tools.length === 0) return null;
+  const steps = tools.map(toolStep);
+  const running = steps.some((step) => step.state === "running") || tools.some((tool) => tool.metadata?.runActive === true);
+  const completedAt = tools.map((tool) => tool.metadata?.runCompletedAt).find((value): value is number => typeof value === "number");
+  return <WorkSteps steps={steps} running={running} startedAt={tools[0]!.timestamp || undefined} endedAt={completedAt} />;
 }

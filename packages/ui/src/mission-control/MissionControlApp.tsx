@@ -159,11 +159,13 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
       </SectionPage>
       {drawer?.kind === "goal" ? (
         <MissionSheet key={drawer.goalId} label={drawer.title} onClose={closeDrawer}>
-          <GoalDrawer key={drawer.goalId} client={client} goalId={drawer.goalId} now={clock} onClose={closeDrawer} onOpenAgent={setAgent} onMove={setMoving} />
+          <GoalDrawer key={drawer.goalId} client={client} goalId={drawer.goalId} now={clock}
+            jobs={capacity.data?.jobComputers.filter((job) => job.goalId === drawer.goalId)}
+            onReviewJob={setJobRequest} onClose={closeDrawer} onOpenAgent={setAgent} onMove={setMoving} />
         </MissionSheet>
       ) : null}
       {drawer?.kind === "fleet" ? (
-        <MissionSheet label="Fleet" onClose={closeDrawer}><FleetDrawer client={client} now={clock} onClose={closeDrawer} onMove={setMoving} /></MissionSheet>
+        <MissionSheet key="fleet" label="Fleet" onClose={closeDrawer}><FleetDrawer client={client} now={clock} onClose={closeDrawer} onMove={setMoving} /></MissionSheet>
       ) : null}
       {moveDialog}
       <JobComputerDialog client={client} request={jobRequest} onClose={() => setJobRequest(null)} onCreated={() => { setJobRequest(null); capacity.reload(); }} />

@@ -145,7 +145,8 @@
     "users",
     "whatsapp_connections",
     "whatsapp_jobs",
-    "whatsapp_link_challenges"
+    "whatsapp_link_challenges",
+    "workspace_hosts"
   ],
   "columns": [
     {
@@ -15217,6 +15218,26 @@
       "character_maximum_length": null,
       "numeric_precision": null,
       "numeric_scale": null
+    },
+    {
+      "table_name": "workspace_hosts",
+      "column_name": "clerk_user_id",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "workspace_hosts",
+      "column_name": "machine_id",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
     }
   ],
   "constraints": [
@@ -19257,6 +19278,24 @@
       "name": "whatsapp_link_challenges_state_check",
       "type": "c",
       "definition": "CHECK ((state = ANY (ARRAY['open'::text, 'claimed'::text, 'consumed'::text, 'blocked'::text])))"
+    },
+    {
+      "table_name": "workspace_hosts",
+      "name": "workspace_hosts_machine_id_fkey",
+      "type": "f",
+      "definition": "FOREIGN KEY (machine_id) REFERENCES owned_machine_links(machine_id) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "workspace_hosts",
+      "name": "workspace_hosts_machine_id_key",
+      "type": "u",
+      "definition": "UNIQUE (machine_id)"
+    },
+    {
+      "table_name": "workspace_hosts",
+      "name": "workspace_hosts_pkey",
+      "type": "p",
+      "definition": "PRIMARY KEY (clerk_user_id)"
     }
   ],
   "indexes": [
@@ -21174,6 +21213,16 @@
       "table_name": "whatsapp_link_challenges",
       "name": "whatsapp_link_challenges_request_id_key",
       "definition": "CREATE UNIQUE INDEX whatsapp_link_challenges_request_id_key ON public.whatsapp_link_challenges USING btree (request_id)"
+    },
+    {
+      "table_name": "workspace_hosts",
+      "name": "workspace_hosts_machine_id_key",
+      "definition": "CREATE UNIQUE INDEX workspace_hosts_machine_id_key ON public.workspace_hosts USING btree (machine_id)"
+    },
+    {
+      "table_name": "workspace_hosts",
+      "name": "workspace_hosts_pkey",
+      "definition": "CREATE UNIQUE INDEX workspace_hosts_pkey ON public.workspace_hosts USING btree (clerk_user_id)"
     }
   ]
 }

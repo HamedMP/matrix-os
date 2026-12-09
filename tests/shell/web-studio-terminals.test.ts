@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { webTerminalSessions, webStudioComputer } from "../../shell/src/components/studio/web-studio-terminals";
+
+const workspaces = {
+  workspaces: [
+    {
+      id: "tws_main",
+      scope: "main",
+      tabs: [
+        { id: "tt_a", name: "Terminal", status: "running", revision: 3, accessScope: "owner", updatedAt: "2026-12-09T13:00:00.000Z" },
+        { id: "tt_b", name: "fix-ci", status: "exited", revision: 1, accessScope: "owner", agent: { providerId: "claude" } },
+        { id: "tt_chat", name: "chat-owned", status: "running", revision: 1, accessScope: "chat" },
+      ],
+    },
+    { id: "tws_proj", scope: "project", projectId: "matrix-os", tabs: [{ id: "tt_c", name: "tests", status: "failed", revision: 2 }] },
+    { id: "bad", tabs: "nope" },
+  ],
+};
+
+describe("Web Studio terminals (sidebar shows the computer's real terminal tabs)", () => {
+  it("lists every owner terminal tab as `workspaceId:tabId`, skipping Chat-owned tabs and malformed entries", () => {
+    const sessions = webTerminalSessions(workspaces);
+    expect(sessions.map((s) => s.name)).toEqual(["tws_main:tt_a", "tws_main:tt_b", "tws_proj:tt_c"]);
+    expect(sessions[0]).toMatchObject({ title: "Terminal", status: "active", visualStatus: "idle", updatedAt: "2026-12-09T13:00:00.000Z" });
+    expect(sessions[1]).toMatchObject({ status: "exited", agent: "claude" });
+    expect(sessions[2]).toMatchObject({ status: "degraded", projectId: "matrix-os" });
+  });
+
+  it("returns no sessions for a body that is not a workspace list", () => {
+    expect(webTerminalSessions({ error: "x" })).toEqual([]);
+  });
+
+  it("groups the computer's terminals by project, unscoped ones under Terminals", () => {
+    const computer = webStudioComputer({
+      id: "computer:primary", label: "Main computer", connected: true,
+      sessions: webTerminalSessions(workspaces), projects: [{ id: "matrix-os", slug: "matrix-os", name: "matrix-os" }], now: Date.parse("2026-12-09T13:02:00.000Z"),
+    });
+    expect(computer.connection).toBe("connected");
+    expect(computer.projects.map((p) => [p.name, p.sessions.map((s) => s.title)])).toEqual([
+      ["matrix-os", ["tests"]],
+      ["Terminals", ["Terminal", "fix-ci · claude"]],
+    ]);
+    expect(computer.projects[1]!.sessions[0]).toMatchObject({ id: "tws_main:tt_a", kind: "terminal", status: "idle", meta: "2m" });
+  });
+});

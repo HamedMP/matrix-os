@@ -35,14 +35,15 @@ function deepLinkTab(active: SettingsPage, activeId: string): string | undefined
 }
 
 /** The grouped nav alone, for hosts that place their own sidebar (Electron Desktop). */
-export function SettingsRegistryNav({ activeId, onNavigate, footer, ...registry }: RegistryProps & {
+export function SettingsRegistryNav({ activeId, onNavigate, footer, studioSearch, ...registry }: RegistryProps & {
   activeId: string;
   onNavigate(id: string): void;
   footer?: ReactNode;
+  studioSearch?: boolean;
 }) {
   const pages = useVisibleSettingsPages(registry);
   const active = resolveActiveSettingsPage(pages, activeId);
-  return <SettingsNav pages={pages} activeId={active?.id ?? null} onSelect={onNavigate} footer={footer} />;
+  return <SettingsNav pages={pages} activeId={active?.id ?? null} onSelect={onNavigate} footer={footer} studioSearch={studioSearch} />;
 }
 
 /** The breadcrumb and 720 px column for the active page alone; `onClose` adds the breadcrumb's × (Studio hosts). */

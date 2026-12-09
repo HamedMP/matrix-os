@@ -86,7 +86,7 @@ function successful(result: BotToolResult): Extract<BotToolResult, { ok: true }>
 }
 
 function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn<BotIntegrationClient["call"]>(async () => ({ data: { threads: [{ id: "t1", subject: "Hello" }] }, summary: "1 thread" })), beforeTransaction?: (number: number) => Promise<void>, assertSource?: (binding: BotRuntimeBinding, signal?: AbortSignal) => Promise<void>, homePath?: string, recipe = RECIPE,
-  assertEffect?: Parameters<typeof createBotIntegrationTools>[0]["assertEffect"]) {
+  assertEffect?: Parameters<typeof createBotIntegrationTools>[0]["assertEffect"], mailboxes?: Parameters<typeof createBotIntegrationTools>[0]["mailboxes"]) {
   const transact = fixtureTransactions(beforeTransaction);
   const client = { inventory: vi.fn(async () => connected), call,
     describe: vi.fn<BotIntegrationClient["describe"]>(async () => []),
@@ -96,7 +96,7 @@ function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn
     callAppAction: vi.fn<BotIntegrationClient["callAppAction"]>(async () => { throw new Error("Unexpected app transport"); }),
   };
   const tools = createBotIntegrationTools({
-    client, transact, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource, ...(assertEffect ? { assertEffect } : {}),
+    client, transact, mailboxes, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource, ...(assertEffect ? { assertEffect } : {}),
     agents: { get: vi.fn(async () => ({ id: BOT, recipeRef: { recipeId: "mail-helper", version: "1" } }) as never) },
     now: () => toolClock,
   });
@@ -119,6 +119,24 @@ const read = { service: "gmail", action: "list_threads", connectionId: "conn_wor
 const send = { service: "gmail", action: "send_email", connectionId: "conn_work", params: { to: "a@example.com", subject: "Hi", body: "Hello" } };
 
 describe("bot integration tools", () => {
+  it("requires a fresh exact-message approval for the employee address", async () => {
+    const execute = vi.fn().mockResolvedValue({ accepted: true });
+    const address = "employee@example.org";
+    const current = vi.fn().mockResolvedValue({ revision: 3, binding: { service: "gmail", send: true, address } });
+    const { tools, interactions } = setup(undefined, undefined, undefined, undefined, RECIPE, undefined, { current, execute });
+    const run = { ...binding, managedDefinitionRevision: 1 };
+    const action = { ...send, action: "send_employee_mail", connectionId: "employee_mailbox_3" };
+    await tools.call(run, action);
+    const [approval] = await pending();
+    expect(approval?.payload).toMatchObject({ preview: expect.stringContaining(address), audience: "direct" });
+    expect(execute).not.toHaveBeenCalled();
+    await interactions.resolve(OWNER, CHAT, approval!.interaction_id, { kind: "approval", baseRevision: 1, decision: "approve" });
+    await tools.call({ ...run, runId: "run_mail2" }, action);
+    expect(execute).toHaveBeenCalledWith(OWNER, BOT, 3, action.params, expect.anything(), expect.any(Function));
+    await tools.call(run, { ...action, params: { ...action.params, to: "changed@example.net" } });
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it("reports expired Gmail history without pretending the mailbox is current", async () => {
     await grant(WORK);
     const call = vi.fn(async () => { throw new BotIntegrationError("resync_required"); });

@@ -22,9 +22,11 @@ export function registerAppIntegrationCapabilities(app: Hono, options: {
   homePath: string;
   ownerIds: readonly string[];
   integrationTransport: BotIntegrationTransport | null;
+  employeeMail?: () => import("../rabbits/mailboxes.js").EmployeeMailboxes | undefined;
 }): void {
   app.route("/api/bridge/capabilities", createAppCapabilityRoutes({
     homePath: options.homePath,
+    employeeMail: options.employeeMail,
     ownerIds: options.ownerIds,
     resolveOwner: context => requireRequestPrincipal(context).userId,
     integrations: options.integrationTransport ? createBotIntegrationClient(options.integrationTransport) : null,

@@ -17,7 +17,7 @@ export function StoreToolbarFilters({ services, onCategory, onWorksWith }: {
   return (
     <div className="mxst-filters mxst-toolbar__filters" role="group" aria-label="Browse by">
       <Select value="" onValueChange={value => onCategory(value as StoreCategoryId)}>
-        <SelectTrigger size="sm" aria-label="Category"><SelectValue placeholder="Category" /></SelectTrigger>
+        <SelectTrigger tone="studio" size="sm" aria-label="Category"><SelectValue placeholder="Category" /></SelectTrigger>
         <SelectContent>
           {STORE_CATEGORIES.map(category => <SelectItem key={category.id} value={category.id}>{category.label}</SelectItem>)}
         </SelectContent>
@@ -26,7 +26,7 @@ export function StoreToolbarFilters({ services, onCategory, onWorksWith }: {
         const service = services.find(s => s.id === value);
         if (service) onWorksWith(service);
       }}>
-        <SelectTrigger size="sm" aria-label="Works with"><SelectValue placeholder="Works with" /></SelectTrigger>
+        <SelectTrigger tone="studio" size="sm" aria-label="Works with"><SelectValue placeholder="Works with" /></SelectTrigger>
         <SelectContent>
           {services.map(service => <SelectItem key={service.id} value={service.id}>{service.name}</SelectItem>)}
         </SelectContent>

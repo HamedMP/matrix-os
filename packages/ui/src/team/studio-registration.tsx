@@ -20,6 +20,7 @@ import type { StudioHost } from "../studio/registry/studio-host.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import type { TeamClient } from "./team-client.js";
 import { registerFactoryPreviews } from "./factory/register-previews.js";
+import { TeamEmployeePanel, type TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
 import { TeamSidebar } from "./TeamSidebar.js";
 import type { OrgMembershipEventSource } from "./useTeamRoster.js";
@@ -62,6 +63,7 @@ export interface TeamStudioEnvironment {
   getActiveOrganization(): ActiveOrganization | null;
   /** Hook: whether invite links are on (`team_invite_links`). */
   useInviteLinksEnabled(): boolean;
+  useEmployeeRecordComputer?(organizationId: string | null): TeamEmployeeRecordComputer | null;
   useSidebarFlagLookup?(): (flag: string) => boolean;
   events?(organizationId: string): OrgMembershipEventSource;
   copyText?(text: string): void;
@@ -80,6 +82,7 @@ function readOrganizationId(ref: TabSurfaceProps["tabRef"]): string | null {
 
 export function registerTeamStudioWith(host: StudioHost, environment: TeamStudioEnvironment): () => void {
   const useSidebarFlagLookup = environment.useSidebarFlagLookup ?? (() => undefined);
+  const useEmployeeRecordComputer = environment.useEmployeeRecordComputer ?? (() => null);
   const openTeam = () => {
     host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
   };
@@ -105,15 +108,18 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     );
   };
 
-  const TeamTab: ComponentType<TabSurfaceProps> = ({ tabRef }) => {
+  const TeamTab: ComponentType<TabSurfaceProps> = () => {
     const active = environment.useActiveOrganization();
     const linksEnabled = environment.useInviteLinksEnabled();
-    const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
+    const organizationId = active?.organizationId ?? null;
+    const enabled = useSidebarFlagLookup()?.("studio_v2_rabbits") === true;
+    const source = useEmployeeRecordComputer(enabled ? organizationId : null);
     if (!organizationId) return <EmptyState icon={Users} title="No organization"
       description="Open an invite link to join."
       actions={<Button tone="studio" size="sm" onClick={() => host.openSettings("organization")}>Choose organization</Button>} />;
     return (
-      <TeamSettingsPanel studio
+      <TeamSettingsPanel studio key={organizationId}
+        employeePanel={enabled && source?.organizationId === organizationId ? <TeamEmployeePanel key={JSON.stringify([organizationId, source.slot, source.sessionKey])} source={source} {...(environment.events ? { events: environment.events(organizationId) } : {})} /> : null}
         client={environment.client}
         organizationId={organizationId}
         organizationName={active?.organizationId === organizationId ? active.name : "your organization"}

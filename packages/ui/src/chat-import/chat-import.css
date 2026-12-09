@@ -21,7 +21,7 @@
 .matrix-chat-import button { cursor: pointer; }
 .matrix-chat-import button:disabled { opacity: .5; cursor: default; }
 .matrix-chat-import button:focus-visible, .matrix-chat-import input:focus-visible, .matrix-chat-import summary:focus-visible {
-  outline: 2px solid var(--import-accent); outline-offset: 3px;
+  outline: var(--studio-focus-outline, 2px solid var(--import-accent)); outline-offset: var(--studio-focus-offset, 3px);
 }
 .matrix-import-header { margin-bottom: 24px; max-width: 570px; }
 .matrix-import-header h2 { font-family: var(--font-heading, inherit); font-size: 25px; font-weight: 600; letter-spacing: -.6px; }
@@ -44,7 +44,7 @@
 .matrix-import-primary:hover:enabled { background: var(--accent-hover, var(--import-accent)); }
 .matrix-import-file-picker { position: relative; cursor: pointer; }
 .matrix-import-file-picker[aria-disabled="true"] { opacity: .5; cursor: default; }
-.matrix-import-file-picker:focus-within { outline: 2px solid var(--import-accent); outline-offset: 3px; }
+.matrix-import-file-picker:has(:focus-visible) { outline: var(--studio-focus-outline, 2px solid var(--import-accent)); outline-offset: var(--studio-focus-offset, 3px); }
 .matrix-import-file-picker input { opacity: 0; position: absolute; inset: 0; width: 100%; cursor: inherit; }
 .matrix-import-reading { margin-top: 14px !important; color: var(--import-muted); }
 .matrix-import-error { color: var(--import-danger-text); padding: 12px 0 0; overflow-wrap: anywhere; }
@@ -113,7 +113,7 @@
 .matrix-import-library-head p { color: var(--import-muted); font-size: 11px; margin-top: 4px; }
 .matrix-import-search { display: flex; align-items: center; gap: 8px; border: 1px solid var(--import-border); border-radius: 8px; padding: 8px 11px; color: var(--import-muted); }
 .matrix-import-search input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--import-text); }
-.matrix-import-search:focus-within { outline: 2px solid var(--import-accent); outline-offset: 2px; }
+.matrix-import-search:has(:focus-visible) { outline: var(--studio-focus-outline, 2px solid var(--import-accent)); outline-offset: var(--studio-focus-offset, 2px); }
 .matrix-import-candidates { list-style: none; margin: 12px 0 0; padding: 0; max-height: 320px; overflow: auto; border: 1px solid var(--import-border); border-radius: 10px; }
 .matrix-import-candidates li + li { border-top: 1px solid var(--import-border); }
 .matrix-import-candidate { display: flex; align-items: center; gap: 10px; padding: 12px; cursor: pointer; }

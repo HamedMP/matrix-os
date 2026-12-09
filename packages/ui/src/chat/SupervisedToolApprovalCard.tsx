@@ -5,18 +5,8 @@ import { supervisedToolRetryPrompt, type SupervisedToolApproval } from "@matrix-
 const warning = "var(--surface-warning-emphasis, var(--warning, #e0aa52))";
 const ink = "var(--text-primary, #171717)";
 const paper = "var(--bg-overlay, #fff)";
-const sunken = "var(--bg-sunken, #f3f2f0)";
 const muted = "var(--text-secondary, #6e6969)";
 const line = "var(--border-default, #e5e5e5)";
-
-const buttonBase = {
-  height: 28,
-  borderRadius: 10,
-  padding: "0 10px",
-  fontSize: 13,
-  fontWeight: 500,
-  lineHeight: "20px",
-} as const;
 
 function Dot() {
   return <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: warning, flex: "0 0 auto" }} />;
@@ -116,7 +106,7 @@ function PermissionModeControl({
   }, [open]);
   return (
     <div ref={containerRef} className="relative">
-      <button ref={triggerRef} type="button" className="h-6 px-2 text-[12px] font-medium" style={{ color: muted }} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((current) => !current)}>
+      <button ref={triggerRef} type="button" className="st-approval-access h-6 px-2 text-[12px] font-medium" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((current) => !current)}>
         Always allow → Full access
       </button>
       {open ? <AccessMenu mode={mode} onSelect={(next) => { setOpen(false); triggerRef.current?.focus(); onSelect(next); }} /> : null}
@@ -132,7 +122,7 @@ function SettledApproval({
   anchorId?: string;
 }) {
   return (
-    <div id={anchorId} className="flex items-center gap-2 text-[13px] font-medium" style={{ color: muted }}>
+    <div id={anchorId} className="st-approval-settled flex items-center gap-2 text-[13px] font-medium">
       <span aria-hidden>{approval.kind === "allowed" ? "✓" : "×"}</span>
       <span>{approval.line}</span>
     </div>
@@ -147,9 +137,12 @@ export function SupervisedToolApprovalCard({
   onDecision,
   onPermissionMode,
   onTryAgain,
+  context,
 }: {
   approval: SupervisedToolApproval;
   anchorId?: string;
+  /** "in <project> · <computer>" beside the actions (Figma 4.2); omitted when the host doesn't know it. */
+  context?: string;
   submitting?: boolean;
   permissionMode?: string;
   onDecision?: (decision: CanonicalChatApprovalDecision) => void;
@@ -161,28 +154,27 @@ export function SupervisedToolApprovalCard({
     return <SettledApproval approval={approval} anchorId={anchorId} />;
   }
   const expired = approval.kind === "expired";
+  // One DOM, two layouts (chat-transcript.css): classic "Needs your approval" kicker over the title, or
+  // Studio's Figma 4.2 head (dot · title · pill) with the kicker hidden.
   return (
-    <div id={anchorId} role="group" aria-label={expired ? "Request expired" : "Needs your approval"} className="flex w-full flex-col gap-3.5 rounded-xl border p-4" style={{ borderColor: expired ? line : warning, background: paper }}>
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          {expired ? null : <Dot />}
-          <p className="text-[12px] font-medium leading-[18px]" style={{ color: muted }}>{expired ? "Request expired" : "Needs your approval"}</p>
-        </div>
-        {!expired && approval.details ? (
-          <button type="button" className="h-6 px-2 text-[12px] font-medium" style={{ color: muted }} aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
-            See details
-          </button>
-        ) : null}
-      </div>
-      <p className="text-[14px] font-medium leading-[21px]" style={{ color: ink }}>{approval.title}</p>
-      <div className="rounded-lg px-3 py-2.5 text-[13px] leading-5" style={{ background: sunken, color: ink }}>
+    <div id={anchorId} role="group" aria-label={expired ? "Request expired" : "Needs your approval"} className="st-approval" data-expired={expired ? "true" : undefined}>
+      {expired ? null : <span aria-hidden className="st-approval-dot" />}
+      <p className="st-approval-kicker">{expired ? "Request expired" : "Needs your approval"}</p>
+      {!expired && approval.details ? (
+        <button type="button" className="st-approval-details" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}>
+          See details
+        </button>
+      ) : null}
+      <p className="st-approval-title">{approval.title}</p>
+      <span className="st-approval-pill" data-tone={expired ? "neutral" : "needs-you"}>{expired ? "Expired" : "Needs you"}</span>
+      <div className="st-approval-summary">
         {approval.summary}
-        {detailsOpen && approval.kind === "waiting" && approval.details ? <pre className="mt-2 whitespace-pre-wrap font-sans">{approval.details}</pre> : null}
+        {detailsOpen && approval.kind === "waiting" && approval.details ? <pre className="st-approval-pre">{approval.details}</pre> : null}
       </div>
       {approval.kind === "waiting" ? (
-        <ApprovalActions approval={approval} submitting={submitting} permissionMode={permissionMode} onDecision={onDecision} onPermissionMode={onPermissionMode} />
+        <ApprovalActions approval={approval} submitting={submitting} permissionMode={permissionMode} onDecision={onDecision} onPermissionMode={onPermissionMode} context={context} />
       ) : onTryAgain ? (
-        <button type="button" className="self-start text-[13px] font-medium underline" style={{ color: ink }} onClick={() => onTryAgain(supervisedToolRetryPrompt(approval.title))}>Try again</button>
+        <button type="button" className="st-approval-retry" onClick={() => onTryAgain(supervisedToolRetryPrompt(approval.title))}>Try again</button>
       ) : null}
     </div>
   );
@@ -194,12 +186,14 @@ function ApprovalActions({
   permissionMode,
   onDecision,
   onPermissionMode,
+  context,
 }: {
   approval: Extract<SupervisedToolApproval, { kind: "waiting" }>;
   submitting: boolean;
   permissionMode?: string;
   onDecision?: (decision: CanonicalChatApprovalDecision) => void;
   onPermissionMode?: (mode: "supervised" | "full_access") => void;
+  context?: string;
 }) {
   const disabled = submitting || !onDecision;
   // Full access applies from the next request, so it also approves this one; Supervised changes nothing.
@@ -209,10 +203,11 @@ function ApprovalActions({
     if (!disabled && approval.allowOnce) onDecision?.("approve");
   };
   return (
-    <div className="relative flex items-center gap-2">
-      {approval.allowOnce ? <button type="button" disabled={disabled} style={{ ...buttonBase, background: ink, color: paper }} onClick={() => onDecision?.("approve")}>Allow once</button> : null}
-      {approval.decline ? <button type="button" disabled={disabled} style={{ ...buttonBase, background: "transparent", color: ink }} onClick={() => onDecision?.("decline")}>Not now</button> : null}
+    <div className="st-approval-actions">
+      {approval.allowOnce ? <button type="button" className="st-approval-btn" data-variant="primary" disabled={disabled} onClick={() => onDecision?.("approve")}>Allow once</button> : null}
+      {approval.decline ? <button type="button" className="st-approval-btn" data-variant="ghost" disabled={disabled} onClick={() => onDecision?.("decline")}>Not now</button> : null}
       <span className="flex-1" />
+      {context ? <span className="st-approval-context">{context}</span> : null}
       {onPermissionMode ? <PermissionModeControl mode={permissionMode} onSelect={choosePermission} /> : null}
     </div>
   );

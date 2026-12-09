@@ -1,3 +1,4 @@
+import { timeSettingsStage } from "./settings-timing.js";
 import { projectCanonicalNativeHarnessCatalog } from "./native-harness-canonical-projection.js";
 import {
   FundedAiEffectivePolicySchema,
@@ -22,7 +23,7 @@ export async function readProviderSettingsEnrichment(input: {
     (async () => {
       if (!input.fundingSummary) return undefined;
       try {
-        const state = await input.fundingSummary.getFundingSummary();
+        const state = await timeSettingsStage("funding_summary", () => input.fundingSummary!.getFundingSummary());
         const chatAvailability = state.chatAvailability
           ? FundedAiRuntimeChatFundingSummaryResponseSchema.parse({ contractVersion: 1, ...state }).chatAvailability
           : undefined;

@@ -60,6 +60,7 @@ export interface StudioV2StartupContext {
   osViewState: OsViewStateRepository | null;
   botServices: BotServices | undefined;
   admitBotContinuation?: import("../bots/continuations.js").BotContinuationAdmitter;
+  organizationPrecondition?: Pick<import("../collaboration/organization-precondition.js").OrganizationPrecondition, "require">;
   pushAdapter: PushAdapter;
   appAiRoutes?: AppAiRouteRuntime | null;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];

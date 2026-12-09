@@ -210,7 +210,8 @@ describe("ChatTab", () => {
     expect(receipt.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("I’ll inspect it.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ran command: git status --short" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "2 previous activities" }));
+    // Figma 3b.3: every step of the turn is listed under the work header, no "+N previous" fold.
+    expect(screen.queryByRole("button", { name: "2 previous activities" })).toBeNull();
     expect(screen.getByRole("button", { name: "Searched tools: repository tools" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Read file: README.md" })).toBeTruthy();
 
@@ -365,7 +366,7 @@ describe("ChatTab", () => {
     expect(screen.getByText(/^Working for \d+s$/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Running command: bun run test" })).toBeTruthy();
     const commandChip = screen.getByText("bun run test");
-    expect(commandChip.className).toContain("border");
+    expect(commandChip.className).toContain("st-work-detail");
     expect(commandChip.getAttribute("title")).toBe("bun run test");
     expect(screen.queryByRole("button", { name: "Copy assistant message" })).toBeNull();
     expect(screen.queryByText("Thought process")).toBeNull();

@@ -114,6 +114,17 @@ describe("87.2 Pairing", () => {
     expect(onDone).toHaveBeenCalledWith("node-new");
   });
 
+  // The platform never observed these facts for a real node; the card must not make them up.
+  it("says Unknown for the OS version, core count and handshake the platform did not observe", async () => {
+    const { client, pending } = await pendingFor();
+    render(<PairingPanel client={client} pending={{ ...pending, osLabel: null, cpuCores: null, handshakeVerified: null, reachAddress: null }} onDone={vi.fn()} onBack={vi.fn()} />);
+    expect(screen.getByText("Handshake unknown")).toBeTruthy();
+    expect(screen.queryByText("Handshake pending")).toBeNull();
+    expect(screen.getByText("old-thinkpad · Unknown OS version · x86_64")).toBeTruthy();
+    expect(screen.getByText("Unknown cores · 8 GB RAM · 142 GB free")).toBeTruthy();
+    expect(screen.getByText("Tailscale")).toBeTruthy();
+  });
+
   it("Deny goes back without adding a computer", async () => {
     const { client, pending } = await pendingFor();
     const onBack = vi.fn();

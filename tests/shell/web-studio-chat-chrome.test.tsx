@@ -50,4 +50,20 @@ describe("Web Studio Chat subheader (D38)", () => {
     rerender(<WebStudioChatChrome><div>empty</div></WebStudioChatChrome>);
     expect(screen.queryByRole("button", { name: "Files" })).toBeNull();
   });
+
+  // WS-5 (6c492dc0eb): with studio_v2_chat off or still loading the surface is the legacy ChatApp with its own header,
+  // and a flag that settles after mount must not remount the Chat (its draft would be lost).
+  it("off: no subheader and no chrome host; turning on keeps the same surface mounted", () => {
+    let mounts = 0;
+    function Counted() {
+      React.useEffect(() => { mounts += 1; }, []);
+      return <Surface spec={{ title: "Fix CI" }} />;
+    }
+    const { rerender } = render(<WebStudioChatChrome enabled={false}><Counted /></WebStudioChatChrome>);
+    expect(subheaders()).toHaveLength(0);
+    rerender(<WebStudioChatChrome enabled><Counted /></WebStudioChatChrome>);
+    expect(subheaders()).toHaveLength(1);
+    expect(subheaders()[0]).toHaveTextContent("Fix CI");
+    expect(mounts).toBe(1);
+  });
 });

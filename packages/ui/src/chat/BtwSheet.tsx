@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { SideChatPanel, type SideChatClient } from "./SideChatPanel.js";
+import { DANGER_TEXT_COLOR } from "../status-text.js";
 
 /**
  * 34.12 "/btw side chat · Doesn't interrupt the main plan". An overlay anchored to the chat; it never pushes the
@@ -29,7 +30,7 @@ export function BtwSheet({ open, asking, error, revision, chatId, chatTitle, cli
       </header>
       {asking ? <p role="status" className="px-3 py-2 text-xs" style={{ color: "var(--text-secondary)" }}>Asking on the side…</p> : null}
       {error ? (
-        <p role="alert" className="flex items-center gap-2 px-3 py-2 text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>
+        <p role="alert" className="flex items-center gap-2 px-3 py-2 text-xs" style={{ color: DANGER_TEXT_COLOR }}>
           {error}
           {onRetry ? <button type="button" className="underline" onClick={onRetry}>Retry</button> : null}
         </p>
