@@ -66,6 +66,8 @@ matrix shell connect --project main --tab <tab-id>
 matrix forward 5173       # forward a Matrix computer dev server to local loopback
 matrix mcp serve          # expose Matrix computers to a coding agent over stdio
 matrix peers              # list connected peers
+matrix node status        # inspect the locally installed matrix-node
+matrix node health --json # print its readiness report, including failed checks
 matrix logout             # clear local credentials
 ```
 

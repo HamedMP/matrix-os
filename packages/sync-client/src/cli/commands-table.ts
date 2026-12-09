@@ -31,6 +31,7 @@ import { forwardAliasCommand, portCommand } from "./commands/port.js";
 /** Every top-level `matrix` command, for the entry point and the CLI map parity test (spec 2773 C1). */
 export const subCommands = {
   mac: () => import("./commands/mac.js").then(module => module.macCommand),
+  node: () => import("./commands/node.js").then(module => module.nodeCommand),
   routines: () => import("./commands/routines.js").then(module => module.routinesCommand),
   login: loginCommand,
   setup: setupCommand,
