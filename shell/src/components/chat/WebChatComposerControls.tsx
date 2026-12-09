@@ -94,8 +94,8 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
       {planEnabled && selected ? (
         <PlanModeControl supported={planModeSupported(selected.interactionModes, selected.driverKind)} on={selected.interactionMode === PLAN_INTERACTION_MODE}
           onToggle={() => providerState.selectInteractionMode(nextPlanInteractionMode(selected.interactionMode))}
-          canApprove={plan?.canApprove} draftEmpty={plan?.draftEmpty}
-          onApprove={plan ? () => { providerState.selectInteractionMode("default"); plan.onApprove(); } : undefined} />
+          canApprove={plan?.canApprove} draftEmpty={plan?.draftEmpty} approveButton={!studio}
+          onApprove={plan?.onApprove} />
       ) : null}
       <ChatMemorySwitch learning={memory.learning} shared={memory.shared} error={memory.error} onChange={(next) => { void memory.set(next); }} />
     </>

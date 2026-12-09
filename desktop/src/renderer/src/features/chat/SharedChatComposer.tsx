@@ -154,6 +154,7 @@ export function SharedChatComposer({
   layout = "default",
   speech,
   planApprovable = false,
+  planApproveRequest,
   chatId = null,
   memorySwitch,
   btw,
@@ -211,6 +212,8 @@ export function SharedChatComposer({
   speech?: { scopeKey: string; onDraft: (text: string) => void };
   /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
   planApprovable?: boolean;
+  /** Set by a host that mounts Studio's Plan card (Figma 83.5): bumping it approves, and the composer drops its own Approve button. */
+  planApproveRequest?: number;
   /** The open chat, so a Plan approval that settles after a chat switch never changes the next chat. */
   chatId?: string | null;
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
@@ -252,7 +255,8 @@ export function SharedChatComposer({
     }
     onSubmit(submission);
   };
-  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
+  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim(),
+    ...(planApproveRequest === undefined ? {} : { approveRequest: planApproveRequest, approveButton: false }) });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
   useEffect(() => {

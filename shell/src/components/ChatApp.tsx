@@ -31,6 +31,7 @@ import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, typ
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
+import { webPlanReply } from "./chat/web-plan-reply";
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
 import { appendSideChatAnswer } from "./chat/useWebChatHistory";
@@ -619,10 +620,14 @@ function ChatAppContent({
     }
   };
 
+  // One Plan approve path for the composer's ⌘↵ and Studio's Plan card: Act mode, then the follow-up in Act mode.
+  const approvePlan = () => { providerState.selectInteractionMode("default"); void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); };
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} studio={Boolean(studioTab)} computerLabel={studioTab?.computerLabel} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} studio={Boolean(studioTab)} computerLabel={studioTab?.computerLabel} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: approvePlan }} />
     : undefined;
+  const planReply = webPlanReply({ enabled: Boolean(studioTab && composerToolbar) && !busy && planAwaitingApproval, messages, draft: composer.text, approve: approvePlan,
+    setDraft: composer.setText, focusComposer: () => rootRef.current?.querySelector<HTMLTextAreaElement>("[data-slot=chat-composer] textarea")?.focus() });
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   // A Studio tab has no rail: Studio's sidebar holds the Chats and New chat.
   const sidebarToggle = studioTab || (mobile && sidebarOpen) ? null : (
@@ -849,7 +854,7 @@ function ChatAppContent({
             onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
             approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode}
-            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} />
+            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} planReply={planReply} />
         )}</BotTranscriptLayout>
         </BotChatPanel>
         </>}

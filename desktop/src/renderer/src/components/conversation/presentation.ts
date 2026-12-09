@@ -159,6 +159,8 @@ export interface ConversationPresentationCallbacks {
   renderMessageActions?: (message: ConversationMessagePresentation) => ReactNode;
   /** WS-5 always-visible content after a message (the rewind marker). */
   renderMessageAfter?: (message: ConversationMessagePresentation) => ReactNode;
+  /** WS-5 Plan card (Figma 83.5): replaces a waiting Plan reply's body; null keeps the reply as rendered. */
+  renderPlanReply?: (message: ConversationMessagePresentation, body: ReactNode) => ReactNode | null;
   loadImage?: (src: string) => Promise<Blob>;
   loadFileImage?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => Promise<Blob>;
   fileImageKey?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => string;
