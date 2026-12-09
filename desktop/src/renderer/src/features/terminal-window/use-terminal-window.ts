@@ -22,6 +22,7 @@ import type { PaneButton } from "./TerminalPaneTree";
 import { useSshMachines } from "./use-ssh-machines";
 import { useComputerTerminals } from "./use-computer-terminals";
 import { useLocalTerminals } from "./use-local-terminals";
+import { useActionNotice } from "./use-action-notice";
 import { useSidebarPrefs } from "./use-sidebar-prefs";
 import { filterRows, machineSpaces, spacesInOrder, type SidebarFilter } from "./TerminalWindowSidebar";
 import {
@@ -35,6 +36,8 @@ import {
 } from "./use-terminal-status";
 
 const CLOCK_MS = 30_000;
+// Every computer notice is about one rename or end.
+const alwaysTransient = () => true;
 
 export function useTerminalWindow() {
   const machines = useTerminalMachines();
@@ -66,7 +69,7 @@ export function useTerminalWindow() {
   // A terminal about to be ended: its friendly name, and whether it is one pane of a split.
   const [closing, setClosing] = useState<{ key: string; name: string; pane: boolean } | null>(null);
   // The last computer action that did not take effect, shown until the next one.
-  const [computerNotice, setComputerNotice] = useState<"rename-failed" | "end-failed" | null>(null);
+  const [computerNotice, setComputerNotice, dismissComputerNotice] = useActionNotice<"rename-failed" | "end-failed">(alwaysTransient);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), CLOCK_MS);
@@ -193,7 +196,7 @@ export function useTerminalWindow() {
       console.warn("[terminal-window] rename failed:", error instanceof Error ? error.name : "UnknownError");
       setComputerNotice("rename-failed");
     });
-  }, [cloud, local]);
+  }, [cloud, local, setComputerNotice]);
 
   // The machines Spaces lists, in the person's order: this device, its ssh machines, then every computer
   // not unavailable (a starting one too, as the sidebar shows it). Only available ones take Ctrl+1…9.
@@ -341,7 +344,7 @@ export function useTerminalWindow() {
       console.warn("[terminal-window] close failed:", error instanceof Error ? error.name : "UnknownError");
       setComputerNotice("end-failed");
     });
-  }, [clearActive, cloud, dropTerminal, forgetTab, local, select]);
+  }, [clearActive, cloud, dropTerminal, forgetTab, local, select, setComputerNotice]);
 
   /** Closes a terminal's pane by ending it: a finished one goes at once, a running program asks first. */
   const requestClose = useCallback((key: string) => {
@@ -476,7 +479,7 @@ export function useTerminalWindow() {
   return {
     reservedKeys,
     spacesQuery, setSpacesQuery, previewsOpen, togglePreviews,
-    machines, ready, cloud, local, here, sidebar, status, now, computerNotice, panes, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
+    machines, ready, cloud, local, here, sidebar, status, now, computerNotice, dismissComputerNotice, panes, ssh, openSshLogin, openMachineLogin, sshLoginFailed,
     localTerminal, endedLocal, selectedKey, selectedRow, order: order as TerminalSidebarEntry[],
     /** The find request for this terminal: only the one it was made on sees it. */
     findRequestFor: (key: string | null) => (key && find.key === key ? find.request : 0),
