@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createStoreStateFile } from "./staging.js";
 import { z } from "zod/v4";
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease } from "@matrix-os/contracts/store";
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, StoreSwitchesSchema, type StoreSwitchesAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -30,6 +30,8 @@ export interface StorePlatformClient {
   keys?(): Promise<{ id: string; publicKeyPem: string }[]>;
   /** The signed kill list (public); the gateway verifies it before trusting it. */
   killList?(): Promise<StoreKillList>;
+  /** The install and publish runtime switches for this computer's owner, as the platform resolves them from PostHog. */
+  storeSwitches?(): Promise<StoreSwitchesAnswer>;
   orgs?(): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore?(orgId: string): Promise<StoreOrgStore>;
   /** The org's answer for one release of a listing: the one `versionId` names, or else the live one. */
@@ -160,6 +162,14 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       const parsed = StoreKeyringSchema.safeParse(await get("/api/store/v2/keys", {}, false));
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data.keys;
+    },
+    async storeSwitches() {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/switches`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET" });
+      const parsed = StoreSwitchesSchema.safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data;
     },
     async orgs() {
       const machine = options.machine;

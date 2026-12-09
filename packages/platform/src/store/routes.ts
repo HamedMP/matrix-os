@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod/v4';
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreVersionIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreVersionIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus, type StoreSwitchesAnswer } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -181,8 +181,12 @@ type StoreMachineEnv = { Variables: { machine: StoreMachine } };
  * An artifact download is admitted per owner and per instance (`downloads`, createDownloadAdmission)
  * and streamed, so neither direction can fill an instance's memory.
  */
-export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null; uploadBudgetBytes?: number; downloads?: { max?: number; timeoutMs?: number } }): Hono<StoreMachineEnv> {
+export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null; uploadBudgetBytes?: number; downloads?: { max?: number; timeoutMs?: number };
+  /** The install and publish switches per owner (mount.ts). Left out: no flags are wired, both open. */
+  switches?: { install(ownerId: string): Promise<boolean>; publish(ownerId: string): Promise<boolean> };
+}): Hono<StoreMachineEnv> {
   const app = new Hono<StoreMachineEnv>();
+  const switches = options.switches ?? { install: async () => true, publish: async () => true };
   const admitDownload = createDownloadAdmission(options.downloads?.max);
   const downloadTimeoutMs = options.downloads?.timeoutMs ?? STORE_DOWNLOAD_TIMEOUT_MS;
   const small = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
@@ -197,6 +201,8 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
   // Submissions carry the encoded artifact. Every other machine route stays at 32 KB.
   app.use('*', async (c, next) => {
     if (c.req.method !== 'POST' || !c.req.path.endsWith('/submissions')) return small(c, next);
+    // Publishing paused for this owner: refused before any of the artifact is read.
+    if (!await switches.publish(c.get('machine').ownerId)) return c.json({ error: 'paused' }, 503);
     const declared = c.req.header('transfer-encoding') ? undefined : c.req.header('content-length');
     const size = declared === undefined ? STORE_ARTIFACT_HTTP_MAX_BYTES : /^\d{1,12}$/.test(declared) ? Number(declared) : Number.NaN;
     if (Number.isNaN(size)) return c.json({ error: 'invalid_request' }, 400);
@@ -210,6 +216,16 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
     }
     try { return await submission(c, next); }
     finally { release(); }
+  });
+
+  // The Store's mutation switches for this computer's owner (PostHog, resolved here): the
+  // computer's gateway reads them to pause its own install and publish routes. Booleans only.
+  app.get('/switches', async c => {
+    try {
+      const { ownerId } = c.get('machine');
+      const [install, publish] = await Promise.all([switches.install(ownerId), switches.publish(ownerId)]);
+      return c.json({ install, publish } satisfies StoreSwitchesAnswer);
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
   app.post('/installs', async c => {
@@ -238,6 +254,8 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       const machine = c.get('machine');
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
       if (!id.success) throw new StoreError('invalid_request');
+      // Installs and updates paused for this owner: no artifact leaves the platform.
+      if (!await switches.install(machine.ownerId)) throw new StoreError('paused');
       if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
       let release: () => void;
       try { release = admitDownload(machine.ownerId); }

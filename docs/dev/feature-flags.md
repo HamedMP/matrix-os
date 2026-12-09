@@ -117,6 +117,30 @@ The flag is optional: without it new connections stay open. Create it and turn i
 | --- | --- | --- | --- | --- |
 | `matrix-store` | Platform rollout and kill switch for the Store: `/api/store/v2/*`, the machine routes under `/internal/containers/:handle/store/*` and the checks worker, evaluated for the subject `platform:matrix-store`. Closed answers `503 paused`; operator review under `/admin/store` keeps working. | flag | closed | open (local development and self-hosting) |
 
+### Store install and publish switches
+
+| Flag | Gates | Flag known | Cold start / missing | No key configured |
+| --- | --- | --- | --- | --- |
+| `matrix-store-install` | Installs, updates and uninstalls from the Store. Installed apps keep working. | flag | closed | open |
+| `matrix-store-publish` | Publishing: drafts, the privacy check and submissions. | flag | closed | open |
+
+Both are evaluated for the computer's owner (the Clerk user id), so a rollout can
+start with internal owners, and each can be paused on its own. Each also needs
+`matrix-store` on. Create both flags before turning on `matrix-store`.
+
+- The platform enforces them: a paused install serves no artifact, and a paused
+  publish accepts no submission (`503 paused`).
+- A computer holds no PostHog key. Its gateway reads the two booleans from
+  `GET /internal/containers/:handle/store/switches` and pauses its own install
+  and publish routes (`createStoreSwitches` in
+  `packages/gateway/src/store/feature-gate.ts`). The answer is cached for 60 s.
+  During a platform outage the last answer stays. A gateway that has had no
+  answer since it started keeps both off.
+- `MATRIX_FLAGS` (`matrix_store_install`, `matrix_store_publish`) is the
+  capability layer on the computer: with a name off, the flag cannot turn that
+  part on. A gateway with no platform configured (local development,
+  self-hosting) has no flag to ask, and the capability decides alone.
+
 ## Client-side flags
 
 Web and Electron gates use `useFeatureFlag` from `packages/ui/src/feature-flags.ts`.

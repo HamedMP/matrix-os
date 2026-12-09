@@ -7,7 +7,7 @@ import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
 import { createStoreInstallReports, createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
-import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
+import { createStoreSwitches, isStoreEnabled } from "./feature-gate.js";
 import { createStoreInstallApproval, createStoreInstallPlans } from "./install-plan.js";
 import { storeIncompatibility } from "./compatibility.js";
 import { createStoreInstalled } from "./installed.js";
@@ -196,6 +196,9 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   };
   const mutateApp = createStoreAppMutationGuard();
   const namespaceExists = options.namespaceExists ?? (env.DATABASE_URL ? createStoreNamespaceLookup(env.DATABASE_URL) : undefined);
+  // Install and publish are runtime switches: the env capability AND the platform's PostHog answer
+  // for this computer's owner, off until the platform has answered once (createStoreSwitches).
+  const switches = createStoreSwitches({ env, platform });
   // The org gate (R-OR-2, R-OR-5) is asked again each time: a plan's cached answer starts nothing.
   const approval = createStoreInstallApproval(platform);
   // An install job runs (and, after a restart, resumes) on the org's current answer, not the one it
@@ -216,12 +219,12 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     tables: options.appRegistry ?? null,
     namespaceExists,
     recovered, timing: options.installJobTiming, mutateApp,
-    canResumeQueued: () => isStoreFlagEnabled("matrix_store_install", env),
+    canResumeQueued: () => switches.enabled("install"),
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return platform.artifact!(listingId, signal); }, authorize: signed => approval.require(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
     onInstalled: job => report(job.listingId, true),
   });
   const ready = jobs.ready;
-  const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
+  const requireInstallSwitch = async () => { if (!await switches.enabled("install")) throw new StoreError("paused"); };
 
   app.get("/api/store/orgs", async c => {
     try { return c.json({ items: platform?.orgs ? await platform.orgs() : [] }); }
@@ -247,7 +250,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
 
   app.post("/api/store/installs/plan", smallBody, async c => {
     try {
-      requireInstallSwitch();
+      await requireInstallSwitch();
       const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const listing = await catalog.listing(body.data.listingId);
@@ -257,7 +260,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
 
   app.post("/api/store/installs", smallBody, async c => {
     try {
-      requireInstallSwitch();
+      await requireInstallSwitch();
       const body = StoreInstallStartSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const stored = plans.take(body.data.planId, body.data.planRevision);
@@ -277,7 +280,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
 
   app.delete("/api/store/installed/:slug", smallBody, async c => {
     try {
-      requireInstallSwitch();
+      await requireInstallSwitch();
       const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
       const body = StoreUninstallSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
@@ -310,7 +313,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
 
   app.post("/api/store/installed/:slug/update", updateBody, async c => {
     try {
-      requireInstallSwitch();
+      await requireInstallSwitch();
       const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
@@ -342,7 +345,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   });
 
   // Publishing (S-B1..S-B6): drafts, privacy check, findings, submit; see publish-routes.ts.
-  const drafts = registerStorePublishRoutes(app, { homePath: options.homePath, env, platform, readBody, smallBody, mapStoreError });
+  const drafts = registerStorePublishRoutes(app, { homePath: options.homePath, switches, platform, readBody, smallBody, mapStoreError });
 
   // Kill list (spec 2786): verified against the same pinned keyring as artifacts.
   const killList = platform?.killList ? createStoreKillListPoller({ homePath: options.homePath, fetchList: () => platform.killList!(), keyring }) : null;

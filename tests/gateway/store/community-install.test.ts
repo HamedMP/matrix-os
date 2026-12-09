@@ -112,6 +112,8 @@ function build(
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
+      // PostHog has installs and publishing on for this owner (the platform's answer).
+      if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact(init?.signal) : artifact);
       // An update check asks for a batch of live releases in one request; each is answered like a listing read.
       if (path.endsWith("/store/listings/lookup")) {

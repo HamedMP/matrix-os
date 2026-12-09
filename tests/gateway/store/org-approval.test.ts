@@ -32,6 +32,7 @@ function build(answer: { gate: Decision; onGateCheck?(nth: number): void }) {
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async url => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
+      if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/store/orgs")) return Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] });
       if (path.endsWith("/store/gate")) { gateChecks += 1; answer.onGateCheck?.(gateChecks); return Response.json({ ...answer.gate, versionId: LIVE, scopes: [] }); }
       return new Response(null, { status: 404 });

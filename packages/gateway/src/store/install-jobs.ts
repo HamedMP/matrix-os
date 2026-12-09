@@ -107,7 +107,7 @@ export interface CommunityInstallDeps {
 export function createStoreInstallJobs(options: {
   gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; tables?: StoreAppRegistry | null;
   namespaceExists?: StoreNamespaceLookup;
-  now?: () => number; timing?: StoreInstallJobTiming; recovered?: Promise<void>; canResumeQueued?: () => boolean;
+  now?: () => number; timing?: StoreInstallJobTiming; recovered?: Promise<void>; canResumeQueued?: () => boolean | Promise<boolean>;
   mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
   onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void | Promise<void>;
 }) {
@@ -261,7 +261,7 @@ export function createStoreInstallJobs(options: {
         if (terminal(entry.job)) continue;
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
         // back, so it runs again from its saved inputs. Not while installs are paused.
-        const resumable = options.canResumeQueued?.() !== false && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
+        const resumable = (await options.canResumeQueued?.()) !== false && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
         const job = resumable ? await interrupted(entry.job.id) : await transition(entry.job.id, stalled(entry.job));
         const request = job?.state === "planned" ? queuedRequest(jobs.get(job.id)!) : undefined;
         if (request) queue.push(request);

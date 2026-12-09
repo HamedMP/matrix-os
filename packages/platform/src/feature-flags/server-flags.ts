@@ -31,6 +31,10 @@ export const PLATFORM_FEATURE_FLAGS = {
   ownedMachinesEnrollment: 'owned-machines-enrollment',
   /** Matrix Store rollout and kill switch: public catalog, machine routes, checks worker (spec 2786). */
   matrixStore: 'matrix-store',
+  /** Pauses Store installs, updates and uninstalls for an owner; installed apps keep working (spec 2786). */
+  matrixStoreInstall: 'matrix-store-install',
+  /** Pauses Store publishing (drafts and submissions) for an owner (spec 2786). */
+  matrixStorePublish: 'matrix-store-publish',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];
