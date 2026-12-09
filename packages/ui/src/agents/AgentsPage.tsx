@@ -10,7 +10,7 @@ import { countsAsNeedsYou, runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
-import { SwarmOverview } from "./SwarmOverview.js";
+import { connectionDetail, SwarmOverview } from "./SwarmOverview.js";
 import type { BlockedActions } from "./BlockedRow.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
 import { RunningTab, type RunningDisplay, type RunningView } from "./RunningTab.js";
@@ -101,7 +101,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const runningMenu: MenuSection[] = tab === "running" && spawnClient ? [{ id: "views", items: [
       { id: "tree", label: runningView === "tree" ? "Cards" : "Space tree", onSelect: () => toggleRunningView("tree") },
       { id: "list", label: runningView === "list" ? "Cards" : "Swarm list", onSelect: () => toggleRunningView("list") },
-      { id: "several", label: "Send to several", disabled: runningView !== "cards", onSelect: () => setSelecting(true) },
+      // The send bar has no close button (Figma 3c.6): this item, Escape or sending ends it.
+      { id: "several", label: selecting ? "Stop sending to several" : "Send to several", disabled: runningView !== "cards", onSelect: () => setSelecting(!selecting) },
     ] }, { id: "more", items: [
       { id: "races", label: "Races", onSelect: () => { setStatusFilter(null); setTab("races"); } },
       { id: "open-new", label: "Open new…", onSelect: () => setSpawning(true) },
@@ -152,6 +153,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
     {tasking || spawnClient ? <NewTaskDialog open={tasking} onClose={() => setTasking(false)} initialComputerId={spawnComputer}
       computers={computers.map((computer) => ({ computerId: computer.computerId, name: computer.name, client: store.clientFor(computer.computerId),
+        connection: connectionDetail(computer),
         running: computer.nodesStatus === "ready" ? Object.values(computer.nodes).filter((node) => node.state === "live" || node.state === "starting").length : null }))}
       loadProjects={loadProjects}
       onStarted={(node, computerId) => {
