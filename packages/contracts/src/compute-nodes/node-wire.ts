@@ -231,6 +231,8 @@ export const ComputeNodeHostHeartbeatSchema = z.discriminatedUnion("state", [
 export type ComputeNodeHostHeartbeat = z.infer<typeof ComputeNodeHostHeartbeatSchema>;
 
 export const ComputeNodeHeartbeatRequestSchema = z.object({
+  /** Running herdr-core observed by node upkeep. Older nodes and unavailable engines omit it. */
+  engineVersion: ComputeNodeAgentVersionSchema.optional(),
   agentVersion: ComputeNodeAgentVersionSchema,
   uptimeSec: z.number().int().min(0).max(10 * 365 * 86_400),
   capacity: ComputeNodeCapacityReportSchema,
