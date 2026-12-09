@@ -314,6 +314,15 @@ Three GitHub native stacks with 6, 4 and 6 layers. Every layer:
   - WS-5 queue/steer and its diff comment entry point.
   - WS-9 Canvas multi-select (optional).
 
+### J7 review surfaces assigned to WS-4 (ENG-760)
+
+| Studio frame | Build status on `59e6612060` | Planned layer and acceptance |
+| --- | --- | --- |
+| 3h.2 Review · pull request (`3052:15028`) | Not built as a Studio PR review surface. C5 already supports batching review comments, and the Tests/CI tab can link to a PR and list its checks. | Extend C5 with the PR review surface. Open an actual PR from the registered Studio entry and verify that the displayed repository, PR and head match the selection. Reuse the C5 comment flow where the frame calls for it. |
+| 3h.5 PR & stack monitor (`3096:49719`) | Not built. The existing per-PR CI list and goal-board design do not provide this monitor. | Implement with Mission Control M1's repository-scoped GitHub status source (MC-D5). Verify a multi-PR stack, a changed head, stale checks and a disconnected GitHub client. |
+
+Both frames need signed-in Studio evidence in Electron Light and Dark. Existing Activity P1s and visual QA retain priority. WS-5 keeps its D22 Changes/source-control surface.
+
 ### C6 refactor(agents): contract the legacy registry file and Desktop inbox
 
 - **Gate:** at least one stable release after A3. The coordinator confirms no rollback target reads the file.
