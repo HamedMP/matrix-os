@@ -92,7 +92,7 @@ describe("PaneGrid in Studio", () => {
     const mac = /mac/i.test(navigator.platform);
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(mac
       ? ["Split right⌘D", "Split down⇧⌘D", "Clear scrollback", "Close pane"]
-      : ["Split rightCtrl+Shift+D", "Split downCtrl+Shift+E", "Clear scrollback", "Close pane"]);
+      : ["Split rightCtrl+Shift+D", "Split downCtrl+Alt+Shift+D", "Clear scrollback", "Close pane"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     window.removeEventListener("matrix:terminal-pane-action", listener);
     expect(actions).toEqual([{ paneId: "p2", action: { type: "split", direction: "right" } }]);
