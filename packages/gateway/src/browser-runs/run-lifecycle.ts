@@ -121,10 +121,13 @@ export class BrowserRunLifecycle {
         throw new BrowserRunsError("invalid_action");
       }
       if (run.state !== "browsing") throw new BrowserRunsError("invalid_action");
+      // Every action re-reads the computer's access: once it is off (or the row is gone) nothing runs.
+      const access = (await sql<{ state: string; mode: string }>`
+        SELECT state, mode FROM browser_agent_access WHERE computer_id = ${run.computerId} FOR SHARE`.execute(trx)).rows[0];
+      if (access?.state !== "allowed") throw new BrowserRunsError("no_access");
       let riskClass = input.riskClass;
       if (riskClass === null) {
-        const mode = (await sql<{ mode: string }>`SELECT mode FROM browser_agent_access WHERE computer_id = ${run.computerId}`.execute(trx)).rows[0]?.mode;
-        if (mode !== "every_action") return { kind: "allow" };
+        if (access.mode !== "every_action") return { kind: "allow" };
         riskClass = "unknown";
       }
       if (row.decision_digest === input.actionDigest && row.decision_consumed === false

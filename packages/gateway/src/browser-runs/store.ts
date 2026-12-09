@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type RawBuilder } from "kysely";
 import {
-  BrowserAgentAccessSchema, BrowserRunSchema, BrowserRunStepSchema, NO_CHAT_GRANT_RISK_CLASSES, PREAPPROVABLE_RISK_CLASSES,
+  BrowserAgentAccessSchema, BrowserRunSchema, BrowserRunStepSchema, MAX_BROWSER_RUN_STEPS, NO_CHAT_GRANT_RISK_CLASSES, PREAPPROVABLE_RISK_CLASSES,
   type BrowserActor, type BrowserAgentAccess, type BrowserAgentAccessListResponse, type BrowserApproval, type BrowserDecision,
   type BrowserPreapprovalGroup, type BrowserRiskClass, type BrowserRun, type BrowserRunsListRequest,
   type BrowserRunStep, type BrowserRunsListResponse,
@@ -182,14 +182,19 @@ export class BrowserRunsStore {
     return (await this.withQueues([toRun(rows.rows[0])]))[0]!;
   }
 
+  /**
+   * The newest page of steps (at most 100, in step order); `nextCursor` pages back to older steps
+   * (`cursor` = the first seq of the page already shown). Screens read only the first page, so they always
+   * show a long run's latest work.
+   */
   async steps(runId: string, cursor?: string): Promise<{ steps: BrowserRunStep[]; nextCursor: string | null }> {
     await this.get(runId);
-    const after = cursor ? Number.parseInt(cursor, 10) : 0;
-    if (!Number.isSafeInteger(after) || after < 0) throw new BrowserRunsError("not_found");
+    const before = cursor ? Number.parseInt(cursor, 10) : MAX_BROWSER_RUN_STEPS + 1;
+    if (!Number.isSafeInteger(before) || before < 1) throw new BrowserRunsError("not_found");
     const rows = await sql<Row>`
-      SELECT * FROM browser_run_steps WHERE run_id = ${runId} AND seq > ${after} ORDER BY seq LIMIT ${BROWSER_RUNS_LIMITS.stepsPage + 1}`.execute(this.db);
-    const steps = rows.rows.slice(0, BROWSER_RUNS_LIMITS.stepsPage).map(toStep);
-    return { steps, nextCursor: rows.rows.length > BROWSER_RUNS_LIMITS.stepsPage ? String(steps.at(-1)!.seq) : null };
+      SELECT * FROM browser_run_steps WHERE run_id = ${runId} AND seq < ${before} ORDER BY seq DESC LIMIT ${BROWSER_RUNS_LIMITS.stepsPage + 1}`.execute(this.db);
+    const steps = rows.rows.slice(0, BROWSER_RUNS_LIMITS.stepsPage).map(toStep).reverse();
+    return { steps, nextCursor: rows.rows.length > BROWSER_RUNS_LIMITS.stepsPage ? String(steps[0]!.seq) : null };
   }
 
   // ---- owner writes (revision-checked) ----
@@ -327,10 +332,16 @@ export class BrowserRunsStore {
         UPDATE browser_agent_access SET state = ${input.state}, mode = ${input.mode}, revision = revision + 1
         WHERE computer_id = ${input.computerId} AND revision = ${input.baseRevision} RETURNING computer_id`.execute(trx);
       if (updated.rows.length === 0) throw new BrowserRunsError("conflict");
-      const settle = input.state === "allowed"
-        ? sql`state = 'queued', queue = NULL`
-        : sql`state = 'stopped', reason = 'Not allowed on this computer', ended_at = ${this.now()}`;
-      await sql`UPDATE browser_runs SET ${settle}, revision = revision + 1 WHERE computer_id = ${input.computerId} AND state = 'first_use'`.execute(trx);
+      if (input.state === "allowed") {
+        await sql`UPDATE browser_runs SET state = 'queued', queue = NULL, revision = revision + 1 WHERE computer_id = ${input.computerId} AND state = 'first_use'`.execute(trx);
+      } else {
+        // Turning access off ends every run on the computer, not only the ones still asking first use.
+        await sql`
+          UPDATE browser_runs SET state = 'stopped', phase = 'idle', approval = NULL, approval_digest = NULL, window_id = NULL, control_since = NULL,
+            decision_consumed = true, ended_at = ${this.now()}, revision = revision + 1,
+            reason = CASE WHEN state = 'first_use' THEN 'Not allowed on this computer' ELSE 'Agent access turned off' END
+          WHERE computer_id = ${input.computerId} AND state IN (${sql.join(ACTIVE)})`.execute(trx);
+      }
     });
     if (input.state === "allowed") await this.promoteQueued(input.computerId);
     return this.access(input.computerId);
