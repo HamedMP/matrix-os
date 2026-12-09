@@ -9,7 +9,11 @@ export async function readProviderSettingsStream(response: Response, signal: Abo
   if (!response.ok || !response.body) throw invalid();
   const events = response.headers.get("content-type")?.split(";")[0].trim() === "text/event-stream";
   const reader = response.body.getReader();
-  const abort = () => { void reader.cancel().catch(() => console.warn("[provider-settings] Discovery stream cancellation failed")); };
+  const abort = () => {
+    void reader.cancel().catch((error: unknown) => {
+      console.warn("[provider-settings] Discovery stream cancellation failed", error instanceof Error ? error.name : "UnknownError");
+    });
+  };
   signal.addEventListener("abort", abort, { once: true });
   const decoder = new TextDecoder();
   let buffer = "";
