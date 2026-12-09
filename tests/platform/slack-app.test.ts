@@ -69,6 +69,55 @@ beforeEach(async () => {
 afterEach(async () => { await app.shutdownSlack(); await destroyFixture(); });
 
 describe("Slack app ingress", () => {
+  it("pins private Preview OAuth to its owner, organization, and read-only Slack workspace", async () => {
+    repo = new SlackRepository(db, {
+      now: () => clock,
+      linkTransaction: async (_actor, work) => db.transaction().execute(work),
+    });
+    app = makeApp({ privatePreview: {
+      ownerId: "user_admin", organizationId: org, teamId: "T123", channelId: "C123",
+    } });
+    expect((await mutation("/api/slack/install", "POST", { organizationId: org })).status).toBe(403);
+    actor = "user_admin";
+    const install = await mutation("/api/slack/install", "POST", { organizationId: org });
+    const url = new URL((await install.json()).url);
+    expect(url.searchParams.get("scope")).toBe("groups:history,groups:read");
+    expect(url.searchParams.get("team")).toBe("T123");
+    api.exchangeCode.mockResolvedValueOnce({
+      appId: "A123", teamId: "T999", botUserId: "UBOT", botToken: "fixture-token", slackUserId: "U123",
+    });
+    expect((await app.request(`/api/slack/oauth/callback?state=${url.searchParams.get("state")}&code=code`)).status).toBe(403);
+    expect(await repo.getInstallation("A123", "T999")).toBeNull();
+
+    api.exchangeCode.mockResolvedValueOnce({
+      appId: "A123", teamId: "T123", botUserId: "UBOT", botToken: "fixture-token", slackUserId: "U123",
+    });
+    expect((await app.request(await startOAuth())).status).toBe(200);
+    expect(await repo.getLink("A123", "T123", "U123")).toMatchObject({ actorId: "user_admin", organizationId: org });
+    expect((await app.request("/internal/slack/replies", { method: "POST" })).status).toBe(404);
+    expect(api.postMessage).not.toHaveBeenCalled();
+  });
+  it("revokes a private Preview's first pending install before a provider token can commit", async () => {
+    repo = new SlackRepository(db, {
+      now: () => clock,
+      linkTransaction: async (_actor, work) => db.transaction().execute(work),
+    });
+    actor = "user_admin";
+    app = makeApp({ privatePreview: {
+      ownerId: actor, organizationId: org, teamId: "T999", channelId: "C123",
+    } });
+    const callback = await startOAuth();
+    let revokeStatus: number | undefined;
+    api.exchangeCode.mockImplementationOnce(async () => {
+      const request = signed({ ...envelope({ type: "app_uninstalled" }), team_id: "T999" });
+      revokeStatus = (await app.request("/webhooks/slack/events", request)).status;
+      return { appId: "A123", teamId: "T999", botUserId: "UBOT", botToken: "fixture-token", slackUserId: "U123" };
+    });
+    expect((await app.request(callback)).status).toBe(409);
+    expect(revokeStatus).toBe(200);
+    expect(await repo.getInstallation("A123", "T999")).toBeNull();
+    expect(await repo.getLink("A123", "T999", "U123")).toBeNull();
+  });
   it('limits the mutating OAuth callback before exchanging a code',async()=>{
     const callback=await startOAuth();
     // Browser Request constructors forbid GET bodies; simulate a body-bearing inbound server request.

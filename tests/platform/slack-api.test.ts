@@ -130,3 +130,101 @@ describe("Slack API boundary", () => {
     expect(() => loadSlackAppConfig({ ...env, SLACK_TOKEN_ENCRYPTION_KEY: "short" })).toThrow();
   });
 });
+
+describe("read-only private Preview Slack API", () => {
+  const channelId = "CQA123";
+  const installer = "U123";
+  const oauthInput = { code: "fixture", redirectUri: "https://example.test/api/slack/oauth/callback" };
+  const installation = {
+    ok: true, app_id: "A123", team: { id: "T123" }, bot_user_id: "UBOT", access_token: "xoxb-slack-fixture",
+    token_type: "bot", scope: "groups:read,groups:history", authed_user: { id: installer },
+  };
+
+  it("returns the Slack-verified installer identity only for the exact read scopes", async () => {
+    const api = createSlackApi({ clientId: "123.456", clientSecret: "fixture", readOnlyPrivateChannel: channelId,
+      fetchImpl: async () => Response.json(installation) });
+    await expect(api.exchangeCode(oauthInput)).resolves.toEqual({
+      appId: "A123", teamId: "T123", botUserId: "UBOT", botToken: "xoxb-slack-fixture", slackUserId: installer,
+    });
+  });
+
+  it.each([
+    { scope: "groups:history" },
+    { scope: "groups:history,groups:read,chat:write" },
+    { scope: "groups:history,groups:read,groups:read" },
+    { scope: "groups:history,groups:read," },
+    { authed_user: undefined },
+    { authed_user: { id: installer, access_token: "xoxp-fixture" } },
+    { authed_user: { id: installer, scope: "users:read" } },
+    { authed_user: { id: installer, expires_in: 3600 } },
+    { authed_user: { id: installer, refresh_token: "xoxe-fixture" } },
+    { authed_user: { id: installer, token_type: "user" } },
+    { expires_in: 3600 },
+    { refresh_token: "xoxe-fixture" },
+    { token_type: "user" },
+    { access_token: "xoxp-mislabeled-token" },
+  ])("refuses an out-of-scope or unverified Preview installation: %j", async change => {
+    const api = createSlackApi({ clientId: "123.456", clientSecret: "fixture", readOnlyPrivateChannel: channelId,
+      fetchImpl: async () => Response.json({ ...installation, ...change }) });
+    await expect(api.exchangeCode(oauthInput)).rejects.toThrow();
+  });
+
+  it("rejects an invalid or direct-message channel pin at configuration time", () => {
+    for (const pin of ["D123", " CQA123", "CQA123\n", "C", ""]) {
+      expect(() => createSlackApi({ clientId: "123.456", clientSecret: "fixture", readOnlyPrivateChannel: pin })).toThrow();
+    }
+  });
+
+  it("restricts reads, writes, and channel discovery before making provider requests", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ ok: true, messages: [] }));
+    const api = createSlackApi({ clientId: "123.456", clientSecret: "fixture", readOnlyPrivateChannel: channelId, fetchImpl });
+    const input = { token: "xoxb-slack-fixture", channelId, ts: "123.456", signal: AbortSignal.timeout(1000) };
+    const wrongChannel = { ...input, channelId: "C999" };
+
+    await expect(api.history(wrongChannel)).rejects.toThrow();
+    await expect(api.replies(wrongChannel)).rejects.toThrow();
+    await expect(api.conversationInfo(wrongChannel)).rejects.toThrow();
+    await expect(api.hasChannelMember!({ ...wrongChannel, userId: installer })).rejects.toThrow();
+    await expect(api.postMessage({ ...input, text: "no write" })).rejects.toThrow();
+    await expect(api.addReaction({ ...input, name: "eyes" })).rejects.toThrow();
+    expect("listWorkspaceChannels" in api).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    await expect(api.history(input)).resolves.toEqual({ messages: [], hasMore: false });
+    await expect(api.replies(input)).resolves.toEqual({ messages: [], hasMore: false });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("attests matching private channel metadata and verifies its installer membership", async () => {
+    const channel = {
+      id: channelId, name: "qa-sandbox", is_channel: true, is_private: true,
+      is_member: true, is_ext_shared: false, is_archived: false,
+    };
+    const fetchImpl = vi.fn()
+      .mockImplementationOnce(async () => Response.json({ ok: true, channel }))
+      .mockImplementationOnce(async () => Response.json({ ok: true, members: [installer] }));
+    const api = createSlackApi({ clientId: "123.456", clientSecret: "fixture", readOnlyPrivateChannel: channelId, fetchImpl });
+    const input = { token: "xoxb-slack-fixture", channelId };
+    await expect(api.conversationInfo(input)).resolves.toEqual({
+      canAccess: true, isExternalShared: false, channelMetadata: { id: channelId, name: channel.name },
+    });
+    await expect(api.hasChannelMember!({ ...input, userId: installer })).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { id: undefined }, { id: "C999" }, { is_private: false }, { is_private: undefined },
+    { is_channel: false }, { is_ext_shared: true }, { is_shared: true }, { is_org_shared: true },
+    { is_archived: true }, { is_member: false }, { is_mpim: true },
+  ])("withholds metadata without exact private channel attestation: %j", async change => {
+    const api = createSlackApi({ clientId: "123.456", clientSecret: "fixture", readOnlyPrivateChannel: channelId,
+      fetchImpl: async () => Response.json({ ok: true, channel: {
+        id: channelId, name: "qa-sandbox", is_channel: true, is_private: true, is_member: true,
+        is_ext_shared: false, is_archived: false, ...change,
+      } }) });
+    const result = await api.conversationInfo({ token: "xoxb-slack-fixture", channelId });
+    expect(result.canAccess).toBe(false);
+    expect(result.channelMetadata).toBeUndefined();
+    expect(result.workspaceChannel).toBeUndefined();
+  });
+});

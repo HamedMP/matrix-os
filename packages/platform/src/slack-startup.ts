@@ -2,6 +2,7 @@ import { withAccountDeletionAdmission } from "./account-deletion/admission.js";
 import { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { Agent } from "undici";
+import { z } from "zod/v4";
 import type { ClerkAuth } from "./clerk-auth.js";
 import { getRunningUserMachineByClerkId, getRunningUserMachineByHandle, getUserMachine, type PlatformDB } from "./db.js";
 import { createJourneyUserResolver } from "./journey-routes.js";
@@ -12,6 +13,14 @@ import type { SlackDatabase } from "./slack/database.js";
 import { loadSlackThreadContextGrant } from "./slack/thread-context.js";
 import { createSlackHomeTransport, type SlackHome } from "./slack-home-transport.js";
 import { createSlackMachineResolver, isSlackMachineAvailable, loadSlackPreviewHandle } from "./slack/home-resolver.js";
+import { ActorIdSchema, OrganizationIdSchema, SlackTeamIdSchema } from "./slack/types.js";
+
+const PrivatePreviewSchema = z.strictObject({
+  ownerId: ActorIdSchema,
+  organizationId: OrganizationIdSchema,
+  teamId: SlackTeamIdSchema,
+  channelId: z.string().regex(/^C[A-Z0-9]{2,63}$/),
+});
 
 function unavailable() {
   const routes=new Hono();
@@ -27,6 +36,23 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
   try {config=loadSlackAppConfig(options.env);previewHandle=loadSlackPreviewHandle(options.env);}catch(error:unknown){console.warn("[slack] app configuration unavailable",error instanceof Error?error.name:"UnknownError");return unavailable();}
   try { contextGrant=loadSlackThreadContextGrant(options.env,previewHandle); }
   catch (error) { console.warn("[slack] thread context configuration unavailable",error instanceof Error?error.name:"UnknownError"); }
+  let privatePreview: z.infer<typeof PrivatePreviewSchema> | undefined;
+  if (options.env.SLACK_PREVIEW_PRIVATE_CHANNEL !== undefined) {
+    try {
+      if (!previewHandle || !config || new URL(config.publicBaseUrl).origin !== `https://${previewHandle}-preview.matrix-os.com`) {
+        throw new Error("Slack private Preview origin unavailable");
+      }
+      privatePreview = PrivatePreviewSchema.parse(JSON.parse(options.env.SLACK_PREVIEW_PRIVATE_CHANNEL));
+      if (contextGrant && (contextGrant.scope !== "channel" || contextGrant.appId !== config.appId
+        || contextGrant.ownerId !== privatePreview.ownerId || contextGrant.organizationId !== privatePreview.organizationId
+        || contextGrant.teamId !== privatePreview.teamId || contextGrant.channelId !== privatePreview.channelId)) {
+        throw new Error("Slack private Preview enrollment mismatch");
+      }
+    } catch (error: unknown) {
+      console.warn("[slack] private Preview configuration unavailable", error instanceof Error ? error.name : "UnknownError");
+      return unavailable();
+    }
+  }
   const collaboration=options.collaboration;
   if(!config || !collaboration || !("organizations" in collaboration) || !collaboration.organizations || !options.platformSecret) return unavailable();
   const organizations=collaboration.organizations;
@@ -48,7 +74,7 @@ export async function bootstrapPlatformSlack(options:{env:NodeJS.ProcessEnv;db:P
     fetchImpl:options.fetchImpl,startCleanup:options.startCleanup,
     linkTransaction: (actorId, work) => withAccountDeletionAdmission(options.db, actorId,
       trx => work(trx.executor as unknown as Kysely<SlackDatabase>), options.env),
-    contextGrant,
+    contextGrant, privatePreview,
     dispatchContext: async (envelope, signal) => {
       const home = await homeFor(envelope.ownerId);
       if (home.ownerId !== envelope.ownerId || home.runtimeId !== envelope.runtimeId) throw new Error("Slack destination changed");
