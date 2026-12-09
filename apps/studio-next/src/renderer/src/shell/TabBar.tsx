@@ -1,4 +1,4 @@
-import { Ellipsis, Monitor, Moon, PanelRight, Plus, Sun, X } from "lucide-react";
+import { Ellipsis, Laptop, Monitor, Moon, PanelRight, Plus, Sun, X } from "lucide-react";
 import { memo, useRef, useState } from "react";
 import type { Tab } from "@/platform/feature";
 import { registry } from "@/platform/registry";
@@ -8,7 +8,7 @@ import { useClient } from "@/platform/client";
 import { IS_MAC, formatKeys } from "@/platform/keys";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
-import { ComputerMark, GlyphIcon, Icon, IconButton, MenuItem, MenuLabel, MenuSeparator, Popover, StatusGlyph } from "@matrix-os/studio-ui";
+import { GlyphIcon, Icon, IconButton, MenuItem, MenuLabel, MenuSeparator, Popover, StatusGlyph } from "@matrix-os/studio-ui";
 import { closeTabWithConfirm } from "./commands";
 import { NewTabPicker } from "./NewTabPicker";
 
@@ -55,10 +55,16 @@ const TabButton = memo(function TabButton({ tab, active, showMark }: { tab: Tab;
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") activate(tab.id); }}
       className={`group relative flex h-7 max-w-[240px] shrink-0 items-center gap-1.5 rounded-md pr-1.5 pl-2 transition-colors duration-100 ${active ? "bg-sidebar-hover" : "hover:bg-surface-hover"}`}
     >
-      {showMark && computer ? <ComputerMark identity={computer.identity} /> : null}
       {surface ? <GlyphIcon glyph={surface.icon} size={14} className="shrink-0 text-text-muted" /> : null}
       <span className={`type-small min-w-0 truncate ${active ? "text-text-primary" : "text-text-muted"}`}>{tab.title}</span>
       {tab.status && tab.status !== "idle" ? <StatusGlyph status={tab.status} /> : null}
+      {/* Figma 3b.1: with more than one computer a tab names its computer in a small chip ("▭ Main"). */}
+      {showMark && computer ? (
+        <span className="type-caption flex shrink-0 items-center gap-1 whitespace-nowrap text-text-faint">
+          <Icon icon={computer.kind === "this-mac" ? Laptop : Monitor} size={10} />
+          {shortComputerLabel(computer.label)}
+        </span>
+      ) : null}
       {/* Active tab: close sits inline. Inactive: it overlays the tab's end on hover, so nothing shifts. */}
       <button
         type="button"
@@ -69,12 +75,16 @@ const TabButton = memo(function TabButton({ tab, active, showMark }: { tab: Tab;
       >
         <Icon icon={X} size={12} />
       </button>
-      {active && computer && showMark ? (
-        <span aria-hidden className="absolute right-2 bottom-0 left-2 h-0.5 rounded-[1px]" style={{ background: `var(--computer-${computer.identity.color})` }} />
-      ) : null}
     </div>
   );
 });
+
+/** "Main computer" -> "Main", "This Mac" stays; long names keep their first 12 characters. */
+export function shortComputerLabel(label: string): string {
+  if (/^this mac$/i.test(label)) return label;
+  const short = label.replace(/\s+computer$/i, "");
+  return short.length > 12 ? `${short.slice(0, 12)}…` : short;
+}
 
 function MoreMenu() {
   const anchor = useRef<HTMLButtonElement>(null);
