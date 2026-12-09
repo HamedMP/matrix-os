@@ -159,7 +159,11 @@
 .mx-budgets__bar span[data-reached] { background: var(--studio-status-needs-you); }
 .mx-budgets__fixed-policy, .mx-budgets__owner summary { font-size: 13px; }
 .mx-budgets__owner-usage { padding: 0 16px; }
-.mx-budgets__owner summary { cursor: pointer; padding: 10px 16px; }
+.mx-budgets__owner { border-radius: 14px; }
+.mx-budgets__owner summary { cursor: pointer; border-top: 0; list-style: none; }
+.mx-budgets__owner summary::-webkit-details-marker { display: none; }
+.mx-budgets__owner-value { display: inline-flex; align-items: center; gap: 8px; color: var(--studio-text-muted); }
+.mx-budgets__owner[open] .mx-budgets__owner-value svg { transform: rotate(90deg); }
 .mx-budgets__form { display: flex; gap: 6px; }
 .mx-budgets__form input { width: 90px; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit; }
 /* 5.6 switch toast and 5.6b no accounts left */

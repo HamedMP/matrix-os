@@ -36,6 +36,9 @@ describe("BudgetsPanel", () => {
     render(<BudgetsPanel client={{ get: async () => budgets, update: vi.fn() }} />);
     expect(await screen.findByText("On track to $2,890 by Dec 31")).toBeTruthy();
     expect(screen.getByText("Cap $3,000")).toBeTruthy();
+    const card = screen.getByText("One limit across every account.").closest("details");
+    expect(card?.open).toBe(false);
+    expect(card?.querySelector("summary")?.textContent).toContain("$3,000 a month");
     expect(screen.getByRole("heading", { name: "Caps" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "When a cap is reached" }).textContent).toContain("Switch to next account");
     expect(screen.getByText("If no accounts are left")).toBeTruthy();

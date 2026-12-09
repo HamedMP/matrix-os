@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { Budget, Budgets } from "@matrix-os/contracts/ai-accounts";
 import { BudgetConflictError, type BudgetsClient } from "./budgets-client.js";
 
@@ -179,12 +180,21 @@ export function BudgetsPanel({ client }: { client: BudgetsClient }) {
             options={[{ value: "ask", label: "Pause and ask" }]} onChange={() => undefined} />} />
       </SettingsCard>
       <details className="mx-settings-card mx-budgets__owner" open={owner === null}>
-        <summary>Monthly cap for all usage</summary>
+        <summary className="mx-settings-row">
+          <span className="mx-settings-row__text">
+            <span className="mx-settings-row__label">Monthly cap for all usage</span>
+            <span className="mx-settings-row__description">One limit across every account.</span>
+          </span>
+          <span className="mx-budgets__owner-value">
+            {owner ? money(owner.capMicroUsd) + " a month" : "No cap set"}
+            <ChevronRight size={14} aria-hidden="true" />
+          </span>
+        </summary>
         {owner && <div className="mx-budgets__owner-usage"><CapUsage budget={owner} /></div>}
         <div className="mx-settings-row">
           <div className="mx-settings-row__text">
             <span className="mx-settings-row__label">Monthly cap</span>
-            <span className="mx-settings-row__description">{owner ? `Now ${money(owner.capMicroUsd)}` : "No cap set"}</span>
+            <span className="mx-settings-row__description">{owner ? `Now ${money(owner.capMicroUsd)}` : "Enter a limit in dollars."}</span>
           </div>
           <form className="mx-budgets__form" onSubmit={(event) => {
             event.preventDefault();
