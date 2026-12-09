@@ -24,7 +24,7 @@ export function StudioHome({ place, onNewChat, onNewTerminal, onAddProject, chec
   const title = `Nothing open in ${place}`;
   return (
     <div className="st-empty-with-checklist" data-studio-nav="">
-      {checklist ? <SetupChecklist facts={checklist.facts} actions={checklist.actions} /> : null}
+      {checklist ? <SetupChecklist facts={checklist.facts} actions={checklist.actions} shortcuts={{ "terminal-opened": keys.terminal }} /> : null}
       <section className="st-empty st-home-empty" data-align="center" aria-label={title}>
         <span className="st-empty-glyph" aria-hidden><Terminal strokeWidth={1.75} /></span>
         <div>
