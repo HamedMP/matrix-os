@@ -2,6 +2,8 @@ import { z } from "zod/v4";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CHAT_EXPECTED_TARGET_HEADER,
+  encodeChatExpectedTargetHeader,
   ProviderHarnessInstanceSchema,
   ProviderSettingsMutationResponseSchema,
   ProviderSettingsSnapshotSchema,
@@ -115,6 +117,29 @@ function createApp(options: {
 }
 
 describe("provider settings routes", () => {
+  it("writes provider configuration only on the computer and owner the bound Settings page displayed", async () => {
+    const { app, mutate } = createApp();
+    const target = { ownerId: "owner_123", machineId: "node-mac", runtimeSlot: "owned-1234abcd" };
+    const send = (header: string) => app.request("/api/ai/provider-settings/actions", {
+      method: "POST", headers: { "content-type": "application/json", [CHAT_EXPECTED_TARGET_HEADER]: header },
+      body: JSON.stringify({ type: "set_harness_enabled", harnessInstanceId: "harness_pi", enabled: true,
+        expectedRevision: 0, idempotencyKey: "enable_pi" }),
+    });
+    vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", target.runtimeSlot);
+    try {
+      for (const mismatch of [{ ownerId: "other" }, { machineId: "main" }, { runtimeSlot: "primary" }]) {
+        expect((await send(encodeChatExpectedTargetHeader({ ...target, ...mismatch }))).status).toBe(409);
+      }
+      expect((await send("invalid!")).status).toBe(400);
+      vi.stubEnv("MATRIX_MACHINE_ID", "");
+      expect((await send(encodeChatExpectedTargetHeader(target))).status).toBe(503);
+      expect(mutate).not.toHaveBeenCalled();
+      vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
+      expect((await send(encodeChatExpectedTargetHeader(target))).status).toBe(200);
+      expect(mutate).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllEnvs(); }
+  });
   it("negotiates the upstream field and mutation together for mixed-version clients", async () => {
     const preferenceSnapshot: ProviderSettingsSnapshot = {
       ...snapshot,

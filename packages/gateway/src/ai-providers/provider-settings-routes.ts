@@ -1,6 +1,8 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
+  CHAT_EXPECTED_TARGET_HEADER,
+  parseChatExpectedTargetHeader,
   MATRIX_BEDROCK_SOURCE_ID,
   ProviderDependencyCountsSchema,
   ProviderManagedCreditObservationSchema,
@@ -9,6 +11,7 @@ import {
   type ProviderSettingsSnapshot,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { processRuntimeIdentity } from "../chat/expected-target.js";
 import { projectConnectionModelInputs } from "./connection-model-input-projection.js";
 import {
   ProviderSettingsStoreError,
@@ -110,7 +113,21 @@ function preferenceNotFound(context: Context) {
 function authorize(context: Context, options: ProviderSettingsRouteOptions): Response | null {
   try {
     const principal = options.getPrincipal(context);
-    if (principal) return null;
+    if (principal) {
+      if (context.req.method === "GET") return null;
+      const expected = parseChatExpectedTargetHeader(context.req.header(CHAT_EXPECTED_TARGET_HEADER));
+      if (expected.status === "absent") return null;
+      if (expected.status === "invalid") return invalidRequest(context);
+      const runtime = processRuntimeIdentity();
+      if (!runtime.machineId) {
+        return context.json({ error: { code: "provider_settings_unavailable", message: "This computer is unavailable." } }, 503);
+      }
+      if (typeof principal !== "object" || !("userId" in principal) || principal.userId !== expected.target.ownerId
+        || runtime.machineId !== expected.target.machineId || runtime.runtimeSlot !== expected.target.runtimeSlot) {
+        return context.json({ error: { code: "provider_settings_unavailable", message: "The computer or account changed. Reload Settings and try again." } }, 409);
+      }
+      return null;
+    }
   } catch (error) {
     console.warn(
       "[provider-settings] Request authentication failed:",
