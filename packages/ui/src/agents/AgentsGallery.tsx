@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { InboxTarget, ProjectCi, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { TestsCiTab } from "./TestsCiTab.js";
+import { StatusUsageSegment } from "../ai-usage/StatusUsageSegment.js";
 import { AgentsPage } from "./AgentsPage.js";
 import { createAgentsFixtureStore } from "./agents-fixture.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -93,6 +94,23 @@ export function TestsCiGallery() {
     <div data-tests-ci-frame style={{ width: 400, minHeight: 420, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden", background: "var(--studio-surface-base)" }}>
       <TestsCiTab client={() => client} context={{ computerId: "primary", projectPath: PROJECT,
         openFile: (path, at) => setOpened(`${path.slice(PROJECT.length + 1)}${at ? `:${at.line}` : ""}`) }} />
+    </div>
+  </section>;
+}
+
+/** Spend fixture for 11.2 (one computer, today and 30 days). */
+const usageFixture = async () => ({ empty: false, todayMicroUsd: 41_200_000, last30MicroUsd: 812_000_000,
+  sparkline: [12, 18, 9, 22, 30, 26, 14, 41, 38, 29, 33, 41].map((usd) => usd * 1_000_000),
+  byHarness: [{ harness: "claude" as const, todayMicroUsd: 28_100_000, todayTokens: 2_100_000 }, { harness: "codex" as const, todayMicroUsd: 12_900_000, todayTokens: 900_000 }],
+  observedAt: new Date().toISOString() });
+
+/** Figma 11.2: the status-bar spend segment with its popover, on a fixture summary. Click the segment to open it. */
+export function UsageSegmentGallery() {
+  return <section id="usage-gallery" className="st-gallery-board" aria-label="Usage segment preview">
+    <h3>Status bar · AI usage</h3>
+    <p>3077:27160 · click the segment.</p>
+    <div data-usage-frame style={{ display: "flex", justifyContent: "flex-end", alignItems: "flex-end", height: 420, padding: 8, border: "1px solid var(--studio-border-default)", borderRadius: 10 }}>
+      <StatusUsageSegment load={usageFixture} onOpenUsage={() => undefined} />
     </div>
   </section>;
 }
