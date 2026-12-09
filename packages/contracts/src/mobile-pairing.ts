@@ -53,6 +53,8 @@ export const EnrollmentLookupSchema = z.object({
   requesterPrefix: z.string().max(64),
   requestedAt: z.string().max(40),
   expiresAt: z.string().max(40),
+  /** Present when the computer asks for a managed Matrix network key (WS-15); ordinary Tailscale/SSH requests omit it. */
+  networkMode: z.literal("matrix_headscale").optional(),
 }).strict();
 export type EnrollmentLookup = z.infer<typeof EnrollmentLookupSchema>;
 
@@ -68,4 +70,26 @@ export function pairingSummary(lookup: EnrollmentLookup): { label: string; value
     { label: "Host key", value: lookup.fingerprint },
     { label: "Requested from", value: lookup.requesterPrefix },
   ];
+}
+
+/** M19.2 consent shown, unchecked, before approving a managed-network request. */
+export const MATRIX_NETWORK_CONSENT = "Connect this computer to your Matrix network so it can reach your other computers.";
+
+/** A managed request can only be approved after the owner ticks the consent. */
+export function needsNetworkConsent(lookup: Pick<EnrollmentLookup, "networkMode">): boolean {
+  return lookup.networkMode === "matrix_headscale";
+}
+
+/**
+ * The Approve or Deny body. Approve repeats `networkMode` only for a managed request the owner
+ * consented to; sending it for Tailscale/SSH, or omitting it on a managed request, is a 409.
+ */
+export function enrollmentDecisionBody(
+  userCode: string,
+  decision: "approve" | "deny",
+  lookup: Pick<EnrollmentLookup, "networkMode"> | null,
+  consented: boolean,
+): { userCode: string; networkMode?: "matrix_headscale" } {
+  if (decision === "approve" && lookup && needsNetworkConsent(lookup) && consented) return { userCode, networkMode: "matrix_headscale" };
+  return { userCode };
 }

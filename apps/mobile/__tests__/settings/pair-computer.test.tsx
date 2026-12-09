@@ -29,10 +29,12 @@ jest.mock("expo-camera", () => {
 });
 jest.mock("@/lib/pairing-client", () => {
   class PairingCodeNotFoundError extends Error {}
+  class PairingNetworkModeMismatchError extends Error {}
   return {
     PairingCodeNotFoundError,
+    PairingNetworkModeMismatchError,
     lookupEnrollment: (code: string, token: unknown) => mockLookup(code, token),
-    decideEnrollment: (code: string, decision: string, token: unknown) => mockDecide(code, decision, token),
+    decideEnrollment: (decision: string, body: unknown, token: unknown) => mockDecide(decision, body, token),
   };
 });
 
@@ -60,7 +62,7 @@ describe("Native M19 Pair a computer (spec 2798, Figma 3383:236649)", () => {
     expect(screen.getByText("SHA256:9f8a…4c21")).toBeTruthy();
     await act(async () => { fireEvent.press(screen.getByRole("button", { name: "Approve" })); });
     expect(mockAuthenticate).toHaveBeenCalledWith(expect.objectContaining({ promptMessage: "Approve old-thinkpad" }));
-    expect(mockDecide).toHaveBeenCalledWith("K7M4P9Q2", "approve", expect.anything());
+    expect(mockDecide).toHaveBeenCalledWith("approve", { userCode: "K7M4P9Q2" }, expect.anything());
     expect(await screen.findByText("old-thinkpad is approved")).toBeTruthy();
   });
 
@@ -78,7 +80,7 @@ describe("Native M19 Pair a computer (spec 2798, Figma 3383:236649)", () => {
     await screen.findByText("Pair old-thinkpad?");
     await act(async () => { fireEvent.press(screen.getByRole("button", { name: "Deny" })); });
     expect(mockAuthenticate).not.toHaveBeenCalled();
-    expect(mockDecide).toHaveBeenCalledWith("K7M4P9Q2", "deny", expect.anything());
+    expect(mockDecide).toHaveBeenCalledWith("deny", { userCode: "K7M4P9Q2" }, expect.anything());
     expect(await screen.findByText("old-thinkpad was not paired")).toBeTruthy();
   });
 
@@ -106,5 +108,27 @@ describe("Native M19 Pair a computer (spec 2798, Figma 3383:236649)", () => {
     renderSettings(<PairComputerScreen />);
     fireEvent.changeText(screen.getByLabelText("Pairing code"), "K7M4-P9");
     expect(screen.getByRole("button", { name: "Continue" }).props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it("a managed-network request needs the unchecked consent before Approve, and sends networkMode with it", async () => {
+    mockLookup.mockResolvedValue({ ...LOOKUP, networkMode: "matrix_headscale" });
+    await enterCode("K7M4P9Q2");
+    const consent = await screen.findByRole("checkbox", { name: "Connect this computer to your Matrix network so it can reach your other computers." });
+    expect(consent.props.accessibilityState).toMatchObject({ checked: false });
+    expect(screen.getByRole("button", { name: "Approve" }).props.accessibilityState).toMatchObject({ disabled: true });
+    fireEvent.press(consent);
+    await act(async () => { fireEvent.press(screen.getByRole("button", { name: "Approve" })); });
+    expect(mockDecide).toHaveBeenCalledWith("approve", { userCode: "K7M4P9Q2", networkMode: "matrix_headscale" }, expect.anything());
+  });
+
+  it("an ordinary request shows no consent; a network mode mismatch keeps the review open", async () => {
+    const { PairingNetworkModeMismatchError } = jest.requireMock("@/lib/pairing-client") as { PairingNetworkModeMismatchError: new () => Error };
+    mockDecide.mockRejectedValueOnce(new PairingNetworkModeMismatchError());
+    await enterCode("K7M4P9Q2");
+    await screen.findByText("Pair old-thinkpad?");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await act(async () => { fireEvent.press(screen.getByRole("button", { name: "Approve" })); });
+    expect(await screen.findByText("This request changed on the computer. Check the code again.")).toBeTruthy();
+    expect(screen.getByText("Pair old-thinkpad?")).toBeTruthy();
   });
 });

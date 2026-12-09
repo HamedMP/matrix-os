@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   EnrollmentLookupSchema,
+  enrollmentDecisionBody,
+  MATRIX_NETWORK_CONSENT,
+  needsNetworkConsent,
   formatPairingCode,
   normalizePairingCode,
   pairingQrCode,
@@ -71,5 +74,22 @@ describe("M19.2 approve card", () => {
   it("refuses a lookup that would run as root or carries unexpected fields", () => {
     expect(EnrollmentLookupSchema.safeParse({ ...lookup, extra: 1 }).success).toBe(false);
     expect(pairingSummary(EnrollmentLookupSchema.parse({ ...lookup, nonRoot: false }))[1]?.value).toBe("Ubuntu 24.04 · x86_64 · runs as root");
+  });
+});
+
+describe("M19.2 Matrix network consent (WS-15 agreement 2026-12-09)", () => {
+  it("accepts the managed network mode and nothing else", () => {
+    expect(EnrollmentLookupSchema.parse({ ...lookup, networkMode: "matrix_headscale" }).networkMode).toBe("matrix_headscale");
+    expect(EnrollmentLookupSchema.safeParse({ ...lookup, networkMode: "tailscale" }).success).toBe(false);
+  });
+
+  it("asks for consent only on a managed request and sends networkMode only with it", () => {
+    const managed = { networkMode: "matrix_headscale" as const };
+    expect(needsNetworkConsent(managed)).toBe(true);
+    expect(needsNetworkConsent({})).toBe(false);
+    expect(enrollmentDecisionBody("ABCD2345", "approve", managed, true)).toEqual({ userCode: "ABCD2345", networkMode: "matrix_headscale" });
+    expect(enrollmentDecisionBody("ABCD2345", "approve", {}, true)).toEqual({ userCode: "ABCD2345" });
+    expect(enrollmentDecisionBody("ABCD2345", "deny", managed, true)).toEqual({ userCode: "ABCD2345" });
+    expect(MATRIX_NETWORK_CONSENT).toBe("Connect this computer to your Matrix network so it can reach your other computers.");
   });
 });

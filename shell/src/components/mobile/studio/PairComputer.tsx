@@ -1,7 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { formatPairingCode, normalizePairingCode, pairingSummary, type EnrollmentLookup } from "@matrix-os/contracts/mobile";
+import {
+  enrollmentDecisionBody,
+  formatPairingCode,
+  MATRIX_NETWORK_CONSENT,
+  needsNetworkConsent,
+  normalizePairingCode,
+  pairingSummary,
+  type EnrollmentLookup,
+} from "@matrix-os/contracts/mobile";
 
 import { Button } from "@/components/ui/button";
 import { BackGlyph } from "../m/icons";
@@ -44,6 +52,8 @@ export function PairComputer({ onBack }: { onBack: () => void }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Unchecked on every review: a managed-network key needs the owner's explicit consent (WS-15).
+  const [consented, setConsented] = useState(false);
   const code = normalizePairingCode(typed);
 
   const lookUp = async () => {
@@ -52,14 +62,17 @@ export function PairComputer({ onBack }: { onBack: () => void }) {
     setError(null);
     const result = await settle("lookup", async () => lookupEnrollment(window.location.origin, code, await getToken()));
     setBusy(false);
-    if (result.ok) setStep({ kind: "review", code, lookup: result.value });
+    if (result.ok) {
+      setConsented(false);
+      setStep({ kind: "review", code, lookup: result.value });
+    }
     else setError(pairingFailureMessage(result.failure, "lookup"));
   };
 
   const decide = async (current: Extract<Step, { kind: "review" }>, decision: "approve" | "deny") => {
     setBusy(true);
     setError(null);
-    const result = await settle(decision, async () => decideEnrollment(window.location.origin, current.code, decision, await getToken()));
+    const result = await settle(decision, async () => decideEnrollment(window.location.origin, decision, enrollmentDecisionBody(current.code, decision, current.lookup, consented), await getToken()));
     setBusy(false);
     if (result.ok) setStep({ kind: "done", hostname: current.lookup.hostname, approved: decision === "approve" });
     else setError(pairingFailureMessage(result.failure, decision));
@@ -117,7 +130,13 @@ export function PairComputer({ onBack }: { onBack: () => void }) {
             ))}
           </dl>
           <p className="mt-3 rounded-[10px] bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">{step.lookup.nonRoot ? "No root. Revoke anytime." : "Runs as root. Revoke anytime."}</p>
-          <Button className="mt-4 min-h-11 w-full" disabled={busy} onClick={() => void decide(step, "approve")}>Approve</Button>
+          {needsNetworkConsent(step.lookup) ? (
+            <label className="mt-3 flex min-h-11 items-start gap-3 rounded-[10px] border border-border px-3 py-2 text-sm">
+              <input type="checkbox" className="mt-1 size-4" checked={consented} onChange={(event) => setConsented(event.target.checked)} />
+              <span>{MATRIX_NETWORK_CONSENT}</span>
+            </label>
+          ) : null}
+          <Button className="mt-4 min-h-11 w-full" disabled={busy || (needsNetworkConsent(step.lookup) && !consented)} onClick={() => void decide(step, "approve")}>Approve</Button>
           <Button variant="outline" className="mt-2 min-h-11 w-full border-destructive text-destructive" disabled={busy} onClick={() => void decide(step, "deny")}>Deny</Button>
         </>
       ) : null}

@@ -4,12 +4,21 @@ import { StyleSheet } from "react-native-unistyles";
 import { useAuth } from "@clerk/clerk-expo";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as LocalAuthentication from "expo-local-authentication";
-import { formatPairingCode, normalizePairingCode, pairingQrCode, pairingSummary, type EnrollmentLookup } from "@matrix-os/contracts/mobile";
+import {
+  enrollmentDecisionBody,
+  formatPairingCode,
+  MATRIX_NETWORK_CONSENT,
+  needsNetworkConsent,
+  normalizePairingCode,
+  pairingQrCode,
+  pairingSummary,
+  type EnrollmentLookup,
+} from "@matrix-os/contracts/mobile";
 
 import { StudioSettingsScreen } from "@/components/studio-settings/SettingsChrome";
-import { Button, TextField } from "@/components/ui";
+import { Button, PressableScale, TextField } from "@/components/ui";
 import { mTokens } from "@/lib/m-tokens";
-import { PairingCodeNotFoundError, decideEnrollment, lookupEnrollment } from "@/lib/pairing-client";
+import { PairingCodeNotFoundError, PairingNetworkModeMismatchError, decideEnrollment, lookupEnrollment } from "@/lib/pairing-client";
 
 type Step =
   | { kind: "code" }
@@ -28,13 +37,17 @@ export default function PairComputerScreen() {
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Unchecked on every review: a managed-network key needs the owner's explicit consent (WS-15).
+  const [consented, setConsented] = useState(false);
   const code = normalizePairingCode(typed);
 
   const lookUp = async (userCode: string) => {
     setBusy(true);
     setError(null);
     try {
-      setStep({ kind: "review", code: userCode, lookup: await lookupEnrollment(userCode, getToken) });
+      const lookup = await lookupEnrollment(userCode, getToken);
+      setConsented(false);
+      setStep({ kind: "review", code: userCode, lookup });
     } catch (failure: unknown) {
       console.warn("[mobile] pairing lookup failed", failure instanceof Error ? failure.name : typeof failure);
       setError(failure instanceof PairingCodeNotFoundError
@@ -73,11 +86,12 @@ export default function PairComputerScreen() {
     }
     setBusy(true);
     try {
-      await decideEnrollment(current.code, decision, getToken);
+      await decideEnrollment(decision, enrollmentDecisionBody(current.code, decision, current.lookup, consented), getToken);
       setStep({ kind: "done", hostname: current.lookup.hostname, approved: decision === "approve" });
     } catch (failure: unknown) {
       console.warn("[mobile] pairing decision failed", failure instanceof Error ? failure.name : typeof failure);
-      setError(decision === "approve" ? "Couldn't approve. Try again." : "Couldn't deny. Try again.");
+      if (failure instanceof PairingNetworkModeMismatchError) setError("This request changed on the computer. Check the code again.");
+      else setError(decision === "approve" ? "Couldn't approve. Try again." : "Couldn't deny. Try again.");
     } finally {
       setBusy(false);
     }
@@ -133,7 +147,19 @@ export default function PairComputerScreen() {
             ))}
           </View>
           <Text style={styles.hint}>{step.lookup.nonRoot ? "No root. Revoke anytime." : "Runs as root. Revoke anytime."}</Text>
-          <Button label="Approve" fullWidth disabled={busy} onPress={() => void decide(step, "approve")} />
+          {needsNetworkConsent(step.lookup) ? (
+            <PressableScale
+              accessibilityRole="checkbox"
+              accessibilityLabel={MATRIX_NETWORK_CONSENT}
+              accessibilityState={{ checked: consented }}
+              onPress={() => setConsented((current) => !current)}
+              style={styles.consent}
+            >
+              <View style={[styles.box, consented && styles.boxChecked]}>{consented ? <Text style={styles.tick}>✓</Text> : null}</View>
+              <Text style={styles.consentText}>{MATRIX_NETWORK_CONSENT}</Text>
+            </PressableScale>
+          ) : null}
+          <Button label="Approve" fullWidth disabled={busy || (needsNetworkConsent(step.lookup) && !consented)} onPress={() => void decide(step, "approve")} />
           <Button label="Deny" variant="outline" fullWidth disabled={busy} onPress={() => void decide(step, "deny")} />
         </View>
       ) : null}
@@ -152,6 +178,11 @@ export default function PairComputerScreen() {
 
 const styles = StyleSheet.create((theme) => ({
   section: { gap: theme.v2.space[12] },
+  consent: { flexDirection: "row", alignItems: "flex-start", gap: theme.v2.space[12], minHeight: 44, padding: theme.v2.space[12], borderRadius: theme.v2.radius.control, borderWidth: 1, borderColor: theme.v2.colors.borderSubtle },
+  box: { width: 22, height: 22, borderRadius: theme.v2.radius.tag, borderWidth: 1.5, borderColor: theme.v2.colors.textSubtle, alignItems: "center", justifyContent: "center" },
+  boxChecked: { backgroundColor: theme.v2.colors.action, borderColor: theme.v2.colors.action },
+  tick: { ...theme.v2.text.footnoteMedium, color: theme.v2.colors.background },
+  consentText: { ...theme.v2.text.footnote, color: theme.v2.colors.textDefault, flex: 1 },
   fill: { flex: 1 },
   camera: { height: 240, borderRadius: theme.v2.radius.card, overflow: "hidden", backgroundColor: theme.v2.colors.textDefault },
   label: { ...theme.v2.text.labelMedium, color: theme.v2.colors.textDefault },

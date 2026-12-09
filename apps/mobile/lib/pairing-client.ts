@@ -1,4 +1,6 @@
-import { EnrollmentLookupSchema, type EnrollmentLookup } from "@matrix-os/contracts/mobile";
+import { EnrollmentLookupSchema, type EnrollmentLookup, type enrollmentDecisionBody } from "@matrix-os/contracts/mobile";
+
+type EnrollmentDecisionBody = ReturnType<typeof enrollmentDecisionBody>;
 
 import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse, type RequestToken } from "@/lib/requests/http";
@@ -16,7 +18,15 @@ export class PairingCodeNotFoundError extends Error {
   }
 }
 
-async function post<T>(path: "lookup" | "approve" | "deny", userCode: string, token: RequestToken, read: (response: Response) => Promise<T>): Promise<T> {
+/** WS-15 409: consent missing on a managed request, or sent on an ordinary one; the request stays pending. */
+export class PairingNetworkModeMismatchError extends Error {
+  constructor() {
+    super("Network mode mismatch.");
+    this.name = "PairingNetworkModeMismatchError";
+  }
+}
+
+async function post<T>(path: "lookup" | "approve" | "deny", body: EnrollmentDecisionBody, token: RequestToken, read: (response: Response) => Promise<T>): Promise<T> {
   try {
     return await fetchAuthenticatedResponse({
       url: buildGatewayRequestUrl(HOSTED_GATEWAY_URL, `/api/auth/compute-enrollments/${path}`),
@@ -25,24 +35,25 @@ async function post<T>(path: "lookup" | "approve" | "deny", userCode: string, to
       timeoutMs: PAIRING_TIMEOUT_MS,
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ userCode }),
+      body: JSON.stringify(body),
     }, read);
   } catch (error: unknown) {
     if (error instanceof AuthenticatedRequestError && (error.status === 404 || error.status === 410)) throw new PairingCodeNotFoundError();
+    if (error instanceof AuthenticatedRequestError && error.status === 409) throw new PairingNetworkModeMismatchError();
     throw error;
   }
 }
 
 /** The pending computer behind an 8-character code, for the owner signed in on this phone. */
 export function lookupEnrollment(userCode: string, token: RequestToken): Promise<EnrollmentLookup> {
-  return post("lookup", userCode, token, async (response) => {
+  return post("lookup", { userCode }, token, async (response) => {
     const parsed = EnrollmentLookupSchema.safeParse(await response.json());
     if (!parsed.success) throw new AuthenticatedRequestError(PAIRING_UNAVAILABLE);
     return parsed.data;
   });
 }
 
-/** Human-only Approve or Deny; the screen asks for Face ID or the passcode before Approve. */
-export function decideEnrollment(userCode: string, decision: "approve" | "deny", token: RequestToken): Promise<void> {
-  return post(decision, userCode, token, async () => undefined);
+/** Human-only Approve or Deny with the body from `enrollmentDecisionBody`; the screen asks for Face ID or the passcode before Approve. */
+export function decideEnrollment(decision: "approve" | "deny", body: EnrollmentDecisionBody, token: RequestToken): Promise<void> {
+  return post(decision, body, token, async () => undefined);
 }

@@ -140,4 +140,29 @@ describe("Web Mobile M19 Pair a computer (spec 2798)", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't approve. Try again."));
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
   });
+
+  it("a managed-network request needs the unchecked consent before Approve, and sends networkMode with it", async () => {
+    const fetchMock = routes({ "/compute-enrollments/lookup": () => json({ ...LOOKUP, networkMode: "matrix_headscale" }) });
+    vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
+    fireEvent.change(await openPairing(), { target: { value: "k7m4p9q2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    const consent = await screen.findByRole("checkbox", { name: "Connect this computer to your Matrix network so it can reach your other computers." });
+    expect(consent).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    fireEvent.click(consent);
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("old-thinkpad is approved")).toBeInTheDocument();
+    expect(bodyOf(fetchMock, "/compute-enrollments/approve")).toEqual({ userCode: "K7M4P9Q2", networkMode: "matrix_headscale" });
+  });
+
+  it("an ordinary request shows no consent; a 409 network_mode_mismatch keeps the review open", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/compute-enrollments/approve": () => json({ error: "network_mode_mismatch" }, 409) }));
+    fireEvent.change(await openPairing(), { target: { value: "k7m4p9q2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText("Pair old-thinkpad?");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This request changed on the computer. Check the code again.");
+    expect(screen.getByText("Pair old-thinkpad?")).toBeInTheDocument();
+  });
 });

@@ -1,4 +1,4 @@
-import { PairingCodeNotFoundError, decideEnrollment, lookupEnrollment } from "../../lib/pairing-client";
+import { PairingCodeNotFoundError, PairingNetworkModeMismatchError, decideEnrollment, lookupEnrollment } from "../../lib/pairing-client";
 
 const LOOKUP = {
   userCode: "K7M4-P9Q2", hostname: "old-thinkpad", os: "Ubuntu 24.04", arch: "x86_64", cpus: 4, ramGb: 8, diskFreeGb: 142,
@@ -22,7 +22,16 @@ it("asks the platform for the code with the owner's session and parses the compu
 it("reads 404 and 410 as an unknown or expired code, and refuses a malformed computer", async () => {
   jest.spyOn(global, "fetch").mockResolvedValueOnce(new Response("{}", { status: 404 })).mockResolvedValueOnce(new Response("{}", { status: 410 }));
   await expect(lookupEnrollment("K7M4P9Q2", async () => "clerk")).rejects.toBeInstanceOf(PairingCodeNotFoundError);
-  await expect(decideEnrollment("K7M4P9Q2", "approve", async () => "clerk")).rejects.toBeInstanceOf(PairingCodeNotFoundError);
+  await expect(decideEnrollment("approve", { userCode: "K7M4P9Q2" }, async () => "clerk")).rejects.toBeInstanceOf(PairingCodeNotFoundError);
   jest.spyOn(global, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ ...LOOKUP, extra: true }), { status: 200 }));
   await expect(lookupEnrollment("K7M4P9Q2", async () => "clerk")).rejects.not.toBeInstanceOf(PairingCodeNotFoundError);
+});
+
+it("sends the consented network mode on Approve and reads 409 as a network mode mismatch (WS-15)", async () => {
+  const fetchSpy = jest.spyOn(global, "fetch")
+    .mockResolvedValueOnce(new Response("{}", { status: 200 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ error: "network_mode_mismatch" }), { status: 409 }));
+  await decideEnrollment("approve", { userCode: "K7M4P9Q2", networkMode: "matrix_headscale" }, async () => "clerk");
+  expect(JSON.parse(String(fetchSpy.mock.calls[0]![1]?.body))).toEqual({ userCode: "K7M4P9Q2", networkMode: "matrix_headscale" });
+  await expect(decideEnrollment("approve", { userCode: "K7M4P9Q2" }, async () => "clerk")).rejects.toBeInstanceOf(PairingNetworkModeMismatchError);
 });
