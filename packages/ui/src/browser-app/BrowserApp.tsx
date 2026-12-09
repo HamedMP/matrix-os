@@ -3,6 +3,7 @@
 import { Cloud, Globe2, Laptop, Monitor, Plus, Server, X } from "lucide-react";
 import { BrowserLibraryPane, type BrowserLibrary, type BrowserLibraryTab } from "./BrowserLibrary";
 import { BrowserToolbar, iconButton } from "./BrowserToolbar";
+import { AnnotateAndExtensionsTools, AnnotationNotice, BrowserExtensionsPanel, type BrowserExtensionsSource } from "./BrowserExtensions";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -59,6 +60,12 @@ export interface BrowserAppProps {
   signInNeeded?: (tab: BrowserTab, computer: BrowserComputer) => boolean;
   onSignIn?: (tab: BrowserTab, computer: BrowserComputer) => void;
   onManageProfile?: (computer: BrowserComputer) => void;
+  /** 34.14: extensions in the routing computers' profiles; no Extensions panel without it. */
+  extensions?: BrowserExtensionsSource;
+  /** 34.14: start annotating this page (B-13); no Annotate without it. */
+  onAnnotate?: (tab: BrowserTab, computer: BrowserComputer | undefined) => void;
+  /** 34.14: where the last annotation went, shown over the page. */
+  annotationNotice?: string | null;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -211,9 +218,11 @@ function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"
 
 
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
+export type { BrowserExtension, BrowserExtensionsSource } from "./BrowserExtensions";
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
@@ -322,6 +331,13 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
             onOpen: setLibraryTab,
             onToggle: () => setLibraryTab((open) => open === null ? "bookmarks" : null),
           } : undefined}
+          extras={(
+            <AnnotateAndExtensionsTools
+              onAnnotate={onAnnotate ? () => onAnnotate(tab, computer) : undefined}
+              extensionsOpen={extensionsOpen}
+              onToggleExtensions={extensions ? () => setExtensionsOpen((open) => !open) : undefined}
+            />
+          )}
         />
       ) : null}
       {tab?.mode === "streamed" && platform === "web" ? (
@@ -362,6 +378,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
         <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} run={agentRun} />
       ) : null}
       <div className="relative min-h-0 flex-1">
+        {tab && annotationNotice ? <AnnotationNotice text={annotationNotice} /> : null}
         {tab === null ? (
           <div className="flex h-full items-center justify-center"><button type="button" className="rounded-md border px-3 py-1" onClick={openTab}>Open a tab</button></div>
         ) : null}
@@ -446,6 +463,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
         })}
       </div>
       {agentRun ? <AgentActionsPanel actions={agentRun.actions} /> : null}
+      {extensions && extensionsOpen ? <BrowserExtensionsPanel source={extensions} /> : null}
       </div>
       {toolsFor && networkOpen && routedTools && tab ? (
         <NetworkPanel load={loadNetwork} viaName={toolsFor.name} onOpenDevTools={() => routedTools.openDevTools(toolsFor, tab.url)} />
