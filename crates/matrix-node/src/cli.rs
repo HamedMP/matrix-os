@@ -46,6 +46,8 @@ Commands:
                     Install the newest signed release; goes back by itself if
                     the new version is not healthy within the wait (default 30)
   rollback          Go back to the version that ran before the last update
+  device-policy [--json]
+                    Show what an administrator's device policy allows here
   self-check        Verify this binary runs here and its config is readable
 
 Options:
@@ -73,6 +75,10 @@ pub enum Command {
     },
     Run,
     Health {
+        json: bool,
+    },
+    /// Show the administrator's device policy on this machine, if any.
+    DevicePolicy {
         json: bool,
     },
     Install,
@@ -122,7 +128,11 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Short('h') | Long("help") => return Ok(Invocation { command: Command::Help, allow_root }),
             Short('V') | Long("version") => return Ok(Invocation { command: Command::Version, allow_root }),
             Long("allow-root") => allow_root = true,
-            Long("json") if matches!(command, Some("status" | "pair" | "capacity" | "health")) => json = true,
+            Long("json")
+                if matches!(command, Some("status" | "pair" | "capacity" | "health" | "device-policy")) =>
+            {
+                json = true
+            }
             Long("qr") if command == Some("pair") => qr = true,
             Long("tailscale") if command == Some("pair") => tailscale = true,
             Long("pair") if command == Some("pair") => {
@@ -168,6 +178,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("capacity") => Command::Capacity { json },
         Some("run") => Command::Run,
         Some("health") => Command::Health { json },
+        Some("device-policy") => Command::DevicePolicy { json },
         Some("install") => Command::Install,
         Some("start") => Command::Start,
         Some("stop") => Command::Stop,
@@ -319,6 +330,7 @@ fn execute(
         }
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
+        Command::DevicePolicy { json } => crate::policy::command(ctx.env, json, stdout),
         Command::Install => install::install(&ctx, stdout),
         Command::Start => install::start(&ctx, stdout),
         Command::Stop => install::stop(&ctx, stdout),
