@@ -41,7 +41,8 @@ describe("agents mission App OS operations", () => {
 
   it("serves the owner, refuses everyone else, and is unavailable unless both flags are on", async () => {
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: true, result: { program: null, goals: [] } });
-    expect(await call("agents.fleet.get", {})).toMatchObject({ ok: true, result: { computers: [{ name: "This computer" }] } });
+    // The primary gateway's fallback name matches the sidebar (3980ea34e0).
+    expect(await call("agents.fleet.get", {})).toMatchObject({ ok: true, result: { computers: [{ name: "Main computer" }] } });
     expect(await call("agents.goals.list", {}, { userId: "someone_else", source: "jwt" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     flags.delete("agents_mission_control");
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: false, error: { code: "unavailable" } });
