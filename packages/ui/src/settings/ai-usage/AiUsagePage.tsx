@@ -7,7 +7,7 @@ import { useFleetUsage } from "./use-fleet-usage.js";
 import { UsageSelect } from "../../ai-usage/UsageSelect.js";
 import { Button } from "../../Button.js";
 import { SettingsSegmented } from "../SettingsSegmented.js";
-import { RefreshCw } from "lucide-react";
+import { BarChart3, Play, RefreshCw } from "lucide-react";
 
 type View = "cost" | "tokens";
 const ALL = "all";
@@ -121,10 +121,10 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
           <p>{computers.length > 1 ? "All computers" : computers[0]?.label ?? "This computer"} · all harnesses</p>
         </header>
         <section className="mx-settings-card mx-settings-empty mx-usage-empty">
-          <UsageIcon className="mx-settings-empty__icon" />
+          <span className="mx-usage-empty__mark" aria-hidden="true"><BarChart3 size={16} strokeWidth={1.75} /></span>
           <p className="mx-settings-empty__headline">No usage yet</p>
           <p className="mx-settings-empty__description">Cost and tokens appear after your first run.</p>
-          {onStartTask ? <Button tone="studio" size="sm" onClick={onStartTask}>Start a task</Button> : null}
+          {onStartTask ? <Button tone="studio" onClick={onStartTask}><Play aria-hidden size={14} />Start a task</Button> : null}
         </section>
       </div>
     );

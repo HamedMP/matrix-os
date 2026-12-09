@@ -164,6 +164,10 @@
 .mx-usage-empty-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .mx-usage-empty-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-empty { margin: -12px 0 0; min-height: 240px; justify-content: center; }
+.mx-usage-empty__mark {
+  display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 999px;
+  background: var(--studio-surface-sunken, var(--muted, #f5f5f5)); color: var(--muted-foreground, #6b6b6b);
+}
 .mx-usage { display: flex; flex-direction: column; gap: 20px; }
 .mx-usage-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .mx-usage-controls { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
