@@ -39,6 +39,24 @@ describe("generic harness model catalog", () => {
     } finally { listed.resolve(); clearTimeout(timer); }
   });
 
+  it("keeps OpenCode selectable beyond the foreground deadline and publishes the completed replacement", async () => {
+    vi.useFakeTimers();
+    const listed = Promise.withResolvers<{ stdout: string; stderr: string }>();
+    try {
+      const run = vi.fn().mockResolvedValueOnce({ stdout: "opencode/old", stderr: "" }).mockReturnValue(listed.promise);
+      const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home", enabledHarnesses: ["opencode"], run });
+      await reader.getCatalog();
+      await vi.advanceTimersByTimeAsync(60_001);
+      expect((await reader.getCatalog()).providers[0]?.models[0]?.id).toBe("opencode:old");
+      await vi.advanceTimersByTimeAsync(6_001);
+      expect((await reader.getCatalog()).accessSources[0]?.eligibleModelIds).toEqual(["opencode:old"]);
+      listed.resolve({ stdout: "opencode/new", stderr: "" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await reader.getCatalog()).accessSources[0]?.eligibleModelIds).toEqual(["opencode:new"]);
+      expect(run).toHaveBeenCalledTimes(2);
+    } finally { listed.resolve({ stdout: "", stderr: "" }); vi.useRealTimers(); }
+  });
+
   it("keeps a single cold OpenCode discovery running while Settings can return Pi and retry", async () => {
     vi.useFakeTimers();
     try {

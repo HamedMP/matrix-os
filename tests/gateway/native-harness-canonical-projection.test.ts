@@ -18,6 +18,31 @@ async function isolatedHome(prefix: string) {
   return homePath;
 }
 describe("canonical native model scope", () => {
+  it("keeps the previous model available to Chat while an explicit refresh is blocked", async () => {
+    let time = +now;
+    const listed = Promise.withResolvers<void>();
+    let updating = false;
+    const run = vi.fn(async () => {
+      if (updating) await listed.promise;
+      return { stdout: updating ? "opencode/new" : "opencode/old", stderr: "" };
+    });
+    const clock = () => new Date(time);
+    const native = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home", now: clock, enabledHarnesses: ["opencode"], run });
+    const read = createCanonicalNativeHarnessCatalogReader(native, { now: clock });
+    expect((await read(false)).profiles[0]?.models[0]?.id).toBe("opencode:old");
+    updating = true;
+    time += 60_001;
+    const forced = read(true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const current = await Promise.race([read(false), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Chat joined a blocking refresh")), 500);
+      })]);
+      expect(current.profiles[0]?.models[0]?.id).toBe("opencode:old");
+    } finally { listed.resolve(); clearTimeout(timer); }
+    expect((await forced).profiles[0]?.models[0]?.id).toBe("opencode:new");
+    expect(run).toHaveBeenCalledTimes(2);
+  });
   it("keeps a valid Pi observation when Hermes metadata times out without spawning another unfinished read", async () => {
     vi.useFakeTimers();
     const hermesRuntimeSource = vi.fn(() => new Promise<never>(() => undefined));
