@@ -25,6 +25,7 @@ import { useWebFirstRun } from "@/stores/studio/web-first-run";
 import { useWebChecklistObservation } from "./use-web-checklist-observation";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
+import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
@@ -49,6 +50,7 @@ export interface WebStudioProps extends WebStudioStartupProps {
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
 export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
   const shellFlagLookup = useShellFlagLookup();
+  useStudioBrowserRuns(); // WS-9 agent browser use: Studio's Watch / Settings / run-window routes while mounted
   const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);

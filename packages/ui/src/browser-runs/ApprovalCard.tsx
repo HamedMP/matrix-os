@@ -4,7 +4,7 @@ import { browserDecisionsFor, type BrowserApproval, type BrowserDecision } from 
 import { Button } from "../Button.js";
 import { Kbd } from "../studio/primitives/Kbd.js";
 import { Pill } from "../studio/primitives/Pill.js";
-import { approvalAmount, approvalDecisionLabel } from "./run-copy.js";
+import { approvalAmount, approvalDecisionLabel, HANDOFF_UNAVAILABLE_NOTE } from "./run-copy.js";
 
 /** Sign-in and credential steps are hand-offs: only the owner can do them, so the card offers Take control. */
 const HANDOFF_CLASSES: ReadonlySet<BrowserApproval["riskClass"]> = new Set(["sign_in", "credentials"]);
@@ -14,7 +14,10 @@ export interface ApprovalCardProps {
   computerName: string;
   busy?: boolean;
   onDecide: (decision: BrowserDecision) => void;
-  /** Do the step yourself in the live view. */
+  /**
+   * Do the step yourself in the run's window. Pass it only where the host can open that window; without it a
+   * hand-off says where to finish the step and offers Skip.
+   */
   onTakeControl?: () => void;
   ref?: Ref<HTMLElement>;
 }
@@ -24,6 +27,18 @@ export interface ApprovalCardProps {
  * agent's reason, then the decisions its risk class allows. Purchase and delete never offer "for this chat";
  * sign-in is a hand-off (Take control only). ⌘↵ approves while the card has focus.
  */
+type Field = NonNullable<BrowserApproval["fields"]>[number];
+
+/** Stable keys for page fields that may repeat a label ("Passenger", "Passenger"). */
+function keyedFields(fields: readonly Field[]): Array<{ key: string; field: Field }> {
+  const seen = new Map<string, number>();
+  return fields.map((field) => {
+    const count = seen.get(field.label) ?? 0;
+    seen.set(field.label, count + 1);
+    return { key: `${field.label}#${count}`, field };
+  });
+}
+
 export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeControl, ref }: ApprovalCardProps) {
   const handoff = HANDOFF_CLASSES.has(approval.riskClass);
   const offered = browserDecisionsFor(approval.riskClass).filter((decision) => decision !== "cancel");
@@ -36,13 +51,14 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
     : pageFields;
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (handoff || busy || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    // A held ⌘↵ repeats; only the first press answers.
+    if (handoff || busy || event.repeat || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
     onDecide("allow_once");
   };
 
   return (
-    <section ref={ref} className="bu-approval" data-testid="browser-approval" data-kind={approval.riskClass} aria-label="Needs your approval"
+    <section ref={ref} className="bu-approval ph-no-capture" data-testid="browser-approval" data-kind={approval.riskClass} aria-label="Needs your approval"
       tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="bu-approval-head">
         <span className="bu-dot" aria-hidden />
@@ -53,8 +69,8 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
         <span className="bu-thumb-lg" aria-hidden />
         <dl className="bu-fields">
           <div className="bu-fields-where"><Globe aria-hidden strokeWidth={1.75} />{approval.page ? `${approval.page} · ${approval.origin}` : approval.origin}</div>
-          {fields.map((field) => (
-            <div key={field.label} className="bu-field">
+          {keyedFields(fields).map(({ key, field }) => (
+            <div key={key} className="bu-field">
               <dt>{field.label}</dt>
               <dd data-mono={field.mono && field.value !== null ? "true" : undefined} data-hidden={field.value === null ? "true" : undefined}>{field.value ?? "hidden"}</dd>
             </div>
@@ -65,10 +81,12 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
       <div className="bu-actions">
         {handoff ? (
           <>
-            <Button tone="studio" size="sm" variant="primary" disabled={busy || !onTakeControl} onClick={onTakeControl}>
-              <Keyboard aria-hidden strokeWidth={1.75} />Take control
-            </Button>
-            <Button tone="studio" size="sm" variant="ghost" disabled={busy} onClick={() => onDecide("not_now")}>Skip this site</Button>
+            {onTakeControl ? (
+              <Button tone="studio" size="sm" variant="primary" disabled={busy} onClick={onTakeControl}>
+                <Keyboard aria-hidden strokeWidth={1.75} />Take control
+              </Button>
+            ) : <span className="bu-caption" role="note">{HANDOFF_UNAVAILABLE_NOTE}</span>}
+            <Button tone="studio" size="sm" variant={onTakeControl ? "ghost" : "outline"} disabled={busy} onClick={() => onDecide("not_now")}>Skip this site</Button>
           </>
         ) : (
           <>

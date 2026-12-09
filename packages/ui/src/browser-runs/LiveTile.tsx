@@ -3,6 +3,7 @@ import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { displayUrl } from "./format.js";
+import { LIVE_VIEW_UNAVAILABLE } from "./LivePreview.js";
 import { runCardCopy } from "./run-copy.js";
 
 function tilePill(run: BrowserRun): string {
@@ -32,7 +33,7 @@ export function LiveTile({ run, frameUrl, onOpen }: LiveTileProps) {
   const harness = run.actor.kind === "chat_agent" ? run.actor.harness : run.actorLabel.toLowerCase();
   const attention = run.state === "waiting_approval" || run.state === "handoff";
   return (
-    <button type="button" className="bu-live-tile" data-testid="browser-live-tile" data-state={run.state} data-attention={attention ? "true" : undefined}
+    <button type="button" className="bu-live-tile ph-no-capture" data-testid="browser-live-tile" data-state={run.state} data-attention={attention ? "true" : undefined}
       aria-label={`${run.actorLabel} · ${run.title}: ${tilePill(run)}`} onClick={() => onOpen(run)}>
       <span className="bu-live-tile-head">
         {isAgentMarkKind(harness) ? <AgentMark agent={harness} /> : null}
@@ -44,8 +45,11 @@ export function LiveTile({ run, frameUrl, onOpen }: LiveTileProps) {
           <>
             <span className="bu-url">{displayUrl(run.url) ?? ""}</span>
             {frameUrl ? <img className="bu-frame" src={frameUrl} alt="" /> : (
-              <span className="bu-tiles" aria-hidden>
-                <span className="bu-tile" /><span className="bu-tile" /><span className="bu-tile" />
+              <span className="bu-tile-preview">
+                <span className="bu-tiles" aria-hidden>
+                  <span className="bu-tile" /><span className="bu-tile" /><span className="bu-tile" />
+                </span>
+                <span className="bu-live-unavailable">{LIVE_VIEW_UNAVAILABLE}</span>
               </span>
             )}
           </>

@@ -25,7 +25,7 @@ export function StepList({ steps, last, label = "Steps" }: StepListProps) {
   if (steps.length === 0) return <p className="bu-caption">No steps yet</p>;
   const shown = last ? steps.slice(-last) : steps;
   return (
-    <ol className="bu-steps" aria-label={label}>
+    <ol className="bu-steps ph-no-capture" aria-label={label}>
       {shown.map((step) => {
         const { icon: Icon, label: stateLabel } = STEP_ICONS[step.state];
         const hidden = step.state === "hidden";

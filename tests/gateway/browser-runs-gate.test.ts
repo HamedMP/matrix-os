@@ -40,6 +40,67 @@ async function allowComputer() {
   await store.setAccess({ computerId: "computer:primary", state: "allowed", mode: access.mode, baseRevision: access.revision });
 }
 
+describe("Greptile on 18310e57eb", () => {
+  // Fault: turning agent access off leaves a browsing run free to keep acting.
+  it("stops every active run when access is turned off, and the gate refuses after that", async () => {
+    await allowComputer();
+    const browsing = await start();
+    const second = await start();
+    const access = await store.access("computer:primary");
+    await store.setAccess({ computerId: "computer:primary", state: "denied", mode: access.mode, baseRevision: access.revision });
+    expect(await store.get(browsing.runId)).toMatchObject({ state: "stopped", reason: "Agent access turned off", windowId: null });
+    expect((await store.get(second.runId)).state).toBe("stopped");
+    await expect(life.gateRiskyStep(browsing.runId, { ...submit, riskClass: null })).rejects.toMatchObject({ code: "invalid_action" });
+  });
+
+  it("refuses an action on a computer whose access is denied even if the run still looks browsing", async () => {
+    await allowComputer();
+    const run = await start();
+    await db.updateTable("browser_agent_access").set({ state: "denied" }).where("computer_id", "=", "computer:primary").execute();
+    await expect(life.gateRiskyStep(run.runId, { ...submit, riskClass: null })).rejects.toMatchObject({ code: "no_access" });
+  });
+
+  // Fault: "Before every action" still lets a saved chat grant skip the prompt.
+  it("ignores standing grants when the owner chose Before every action", async () => {
+    await allowComputer();
+    const run = await start();
+    const first = await life.gateRiskyStep(run.runId, submit);
+    await store.decide(run.runId, first.kind === "wait" ? first.approvalId : "", "allow_in_chat");
+    expect(await life.gateRiskyStep(run.runId, submit)).toEqual({ kind: "allow" });
+    expect(await life.gateRiskyStep(run.runId, { ...submit, actionDigest: "a9" })).toEqual({ kind: "allow" });
+    await store.setMode("every_action");
+    expect(await life.gateRiskyStep(run.runId, { ...submit, actionDigest: "a10" })).toMatchObject({ kind: "wait" });
+  });
+
+  // Fault: a waiting run falls off the first page behind newer finished runs and loses its Approve and Stop.
+  it("lists active runs first, ahead of newer finished ones", async () => {
+    await allowComputer();
+    const waiting = await start();
+    await life.gateRiskyStep(waiting.runId, submit);
+    for (let index = 0; index < 4; index += 1) {
+      clock = new Date(clock.getTime() + 1000);
+      const done = await start();
+      await life.finish(done.runId, { result: { summary: `done ${index}`, url: null } });
+    }
+    const page = await store.list({ limit: 2 });
+    expect(page.runs[0]!.runId).toBe(waiting.runId);
+    expect(page.nextCursor).toBe("2");
+  });
+
+  // Fault: past 100 steps the panel and the result show the oldest steps, not the latest.
+  it("returns the newest steps first and pages back with the cursor", async () => {
+    await allowComputer();
+    const run = await start();
+    for (let index = 0; index < 120; index += 1) {
+      await life.appendStep(run.runId, { verb: "Read", targetLabel: `page ${index}`, state: "done", riskClass: null, durationMs: 1 });
+    }
+    const latest = await store.steps(run.runId);
+    expect(latest.steps.map((step) => step.seq)).toEqual(Array.from({ length: 100 }, (_, index) => index + 21));
+    expect(latest.nextCursor).toBe("21");
+    expect((await store.steps(run.runId, latest.nextCursor!)).steps.map((step) => step.seq)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1));
+  });
+});
+
 describe("first use (84.8)", () => {
   // Fault: the broker acts before the owner answered first use.
   it("waits a bounded time for the owner's answer, then says it is still waiting", async () => {

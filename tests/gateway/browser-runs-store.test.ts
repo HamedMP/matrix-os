@@ -191,7 +191,8 @@ describe("BrowserRunsStore · revision-checked owner writes and steps", () => {
       await life.appendStep(run.runId, { verb: "Read", targetLabel: `page ${index}`, state: "done", riskClass: null, durationMs: 100 });
     }
     expect((await store.steps(run.runId)).steps.map((step) => step.seq)).toEqual([1, 2, 3]);
-    expect((await store.steps(run.runId, "2")).steps.map((step) => step.seq)).toEqual([3]);
+    // The cursor pages back to older steps (the first page is the newest).
+    expect((await store.steps(run.runId, "2")).steps.map((step) => step.seq)).toEqual([1]);
     const done = await life.finish(run.runId, { result: { summary: "Held", url: null, touched: [{ origin: "united.com", did: "submitted 1 form" }] } });
     expect(done).toMatchObject({ state: "done", phase: "idle", windowId: null });
     expect((await store.list({ chatId: "chat_1", limit: 10 })).runs.map((r) => r.runId)).toEqual([run.runId]);
