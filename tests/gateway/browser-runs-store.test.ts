@@ -1,0 +1,164 @@
+import { Kysely } from "kysely";
+import { KyselyPGlite } from "kysely-pglite";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { BrowserActor } from "@matrix-os/contracts/browser-runs";
+import { BrowserRunsError, BrowserRunsStore, type RiskyStepInput } from "../../packages/gateway/src/browser-runs/store.js";
+
+const chatActor: BrowserActor = { kind: "chat_agent", chatId: "chat_1", turnId: "turn_1", harness: "codex" };
+const routineActor: BrowserActor = { kind: "rabbit", rabbitId: "ledger", routineId: "monthly", routineRevision: 3 };
+const submit: RiskyStepInput = { riskClass: "submit", title: "codex wants to submit a form", why: "sends the booking form", origin: "united.com", lastStep: "Submit booking form · united.com" };
+
+let pglite: InstanceType<typeof KyselyPGlite>;
+let db: Kysely<any>;
+let clock: Date;
+let store: BrowserRunsStore;
+
+beforeEach(async () => {
+  pglite = await KyselyPGlite.create();
+  db = new Kysely<any>({ dialect: pglite.dialect });
+  clock = new Date("2026-12-09T10:00:00.000Z");
+  store = new BrowserRunsStore(db, () => clock);
+  await store.bootstrap();
+  await store.upsertComputer({ computerId: "computer:primary", computerName: "Main computer", computerKind: "Starter", windowCap: 2 });
+});
+
+afterEach(async () => {
+  await db.destroy();
+});
+
+async function allow(computerId = "computer:primary") {
+  const access = await store.access(computerId);
+  return store.setAccess({ computerId, state: "allowed", mode: "risky", baseRevision: access.revision });
+}
+
+async function browsingRun(actor: BrowserActor = chatActor) {
+  await allow();
+  return store.startRun({ computerId: "computer:primary", computerName: "Main computer", actor, actorLabel: "codex", title: "Browsing united.com", interactive: actor.kind !== "rabbit" });
+}
+
+describe("BrowserRunsStore · first use, queue and windows", () => {
+  it("parks a run in first_use until the owner answers, then Allow leases a window", async () => {
+    const run = await store.startRun({ computerId: "computer:primary", computerName: "Main computer", actor: chatActor, actorLabel: "pi", title: "Compare plans", interactive: true });
+    expect(run.state).toBe("first_use");
+    await allow();
+    expect((await store.get(run.runId)).state).toBe("browsing");
+  });
+
+  // Fault: an agent browses on a computer the owner blocked.
+  it("refuses new runs on a denied computer and stops its first-use runs", async () => {
+    const run = await store.startRun({ computerId: "computer:primary", computerName: "Main computer", actor: chatActor, actorLabel: "pi", title: "x", interactive: true });
+    await store.setAccess({ computerId: "computer:primary", state: "denied", mode: "risky", baseRevision: (await store.access("computer:primary")).revision });
+    expect((await store.get(run.runId)).state).toBe("stopped");
+    await expect(store.startRun({ computerId: "computer:primary", computerName: "Main computer", actor: chatActor, actorLabel: "pi", title: "x", interactive: true }))
+      .rejects.toMatchObject({ code: "no_access" });
+  });
+
+  it("queues past the window cap and promotes interactive runs first when a window frees", async () => {
+    const a = await browsingRun();
+    await browsingRun();
+    const unattended = await store.startRun({ computerId: "computer:primary", computerName: "Main computer", actor: routineActor, actorLabel: "Ledger", title: "r", interactive: false });
+    clock = new Date(clock.getTime() + 1000);
+    const interactive = await store.startRun({ computerId: "computer:primary", computerName: "Main computer", actor: chatActor, actorLabel: "codex", title: "c", interactive: true });
+    expect(unattended.state).toBe("queued");
+    expect(unattended.queue).toEqual({ position: 1, busyWindows: 2, totalWindows: 2 });
+    await store.stop(a.runId, a.revision);
+    expect(await store.promoteQueued("computer:primary")).toBe(1);
+    expect((await store.get(interactive.runId)).state).toBe("browsing");
+    expect((await store.get(unattended.runId)).state).toBe("queued");
+    expect((await store.listAccess()).computers[0]).toMatchObject({ windowsInUse: 2, queued: 1, computerKind: "Starter" });
+  });
+});
+
+describe("BrowserRunsStore · risky steps fail closed", () => {
+  it("pauses on a submit, and Approve for this chat lets the same class on the same site through later", async () => {
+    const run = await browsingRun();
+    expect(await store.gateRiskyStep(run.runId, submit)).toBe("wait");
+    const waiting = await store.get(run.runId);
+    expect(waiting).toMatchObject({ state: "waiting_approval", phase: "paused", lastStep: "Submit booking form · united.com" });
+    const decided = await store.decide(run.runId, waiting.approval!.approvalId, "allow_in_chat");
+    expect(decided.state).toBe("browsing");
+    expect(await store.gateRiskyStep(run.runId, submit)).toBe("allow");
+    // Fault: a chat grant for one site leaks to another.
+    expect(await store.gateRiskyStep(run.runId, { ...submit, origin: "evil.example" })).toBe("wait");
+  });
+
+  // Fault: one tap authorizes every later purchase in the chat.
+  it("refuses a chat-wide grant for a purchase, and never lets a grant cover a purchase", async () => {
+    const run = await browsingRun();
+    await store.gateRiskyStep(run.runId, { ...submit, riskClass: "purchase", amountMinor: 41230, currency: "USD", title: "Pay $412.30" });
+    const approvalId = (await store.get(run.runId)).approval!.approvalId;
+    await expect(store.decide(run.runId, approvalId, "allow_in_chat")).rejects.toMatchObject({ code: "invalid_action" });
+    expect((await store.get(run.runId)).approval?.amountMinor).toBe(41230);
+    await store.decide(run.runId, approvalId, "allow_once");
+    expect(await store.gateRiskyStep(run.runId, { ...submit, riskClass: "purchase", amountMinor: 100, currency: "USD", title: "Pay $1" })).toBe("wait");
+  });
+
+  // Fault: approving a 2FA step lets the agent type the code.
+  it("treats sign-in and credentials as a hand-off that only the owner can complete", async () => {
+    const run = await browsingRun();
+    expect(await store.gateRiskyStep(run.runId, { ...submit, riskClass: "credentials", title: "Enter 2FA code" })).toBe("wait");
+    const handoff = await store.get(run.runId);
+    expect(handoff.state).toBe("handoff");
+    await expect(store.decide(run.runId, handoff.approval!.approvalId, "allow_once")).rejects.toMatchObject({ code: "invalid_action" });
+    const owner = await store.takeControl(run.runId, handoff.revision);
+    expect(owner).toMatchObject({ state: "owner_control", phase: "human" });
+    expect(owner.controlSince).toBe(clock.toISOString());
+    expect((await store.handBack(run.runId, owner.revision))).toMatchObject({ state: "browsing", approval: null });
+  });
+
+  it("rejects a stale or expired approval, and the sweep expires the hold", async () => {
+    const run = await browsingRun();
+    await store.gateRiskyStep(run.runId, submit);
+    const waiting = await store.get(run.runId);
+    await expect(store.decide(run.runId, "apr_other", "allow_once")).rejects.toMatchObject({ code: "stale_approval" });
+    clock = new Date(clock.getTime() + 6 * 60_000);
+    await expect(store.decide(run.runId, waiting.approval!.approvalId, "allow_once")).rejects.toMatchObject({ code: "stale_approval" });
+    expect(await store.sweep()).toBe(1);
+    expect(await store.get(run.runId)).toMatchObject({ state: "expired", reason: "Waited 5 min for you" });
+  });
+
+  it("matches a routine pre-approval only for its exact origin, class, revision and amount cap", async () => {
+    await db.insertInto("browser_routine_preapprovals").values({
+      id: "pre_1", rabbit_id: "ledger", rabbit_name: "Ledger", routine_id: "monthly", routine_name: "Monthly expenses", routine_revision: 3,
+      origin: "concur.com", action_class: "submit", max_amount_minor: null, currency: null, created_at: clock, revoked_at: null,
+    }).execute();
+    const run = await browsingRun(routineActor);
+    expect(await store.gateRiskyStep(run.runId, { ...submit, origin: "concur.com" })).toBe("allow");
+    expect(await store.gateRiskyStep(run.runId, { ...submit, origin: "evil.concur.com" })).toBe("wait");
+    expect((await store.get(run.runId)).approval?.expiresAt).toBe(new Date(clock.getTime() + 30 * 60_000).toISOString());
+    expect((await store.listPreapprovals()).groups).toHaveLength(1);
+    expect((await store.revokePreapprovals("ledger", "monthly")).groups).toEqual([]);
+  });
+});
+
+describe("BrowserRunsStore · revision-checked owner writes and steps", () => {
+  // Fault: a stale screen stops a run that has already moved on.
+  it("refuses writes against an old revision with conflict, and wrong-state writes with invalid_action", async () => {
+    const run = await browsingRun();
+    await store.appendStep(run.runId, { verb: "Click", targetLabel: "“Find flights”", state: "done", riskClass: null, durationMs: 1400 }, "https://united.com/");
+    await expect(store.stop(run.runId, run.revision)).rejects.toMatchObject({ code: "conflict" });
+    const current = await store.get(run.runId);
+    await expect(store.handBack(run.runId, current.revision)).rejects.toMatchObject({ code: "invalid_action" });
+    expect(current).toMatchObject({ stepCount: 1, lastStep: "Step 1 · click “Find flights”", url: "https://united.com/" });
+    expect((await store.stop(run.runId, current.revision)).state).toBe("stopped");
+    await expect(store.appendStep(run.runId, { verb: "Click", targetLabel: "x", state: "done", riskClass: null, durationMs: 1 })).rejects.toBeInstanceOf(BrowserRunsError);
+  });
+
+  it("pages steps and runs with cursors and finishes with a result", async () => {
+    const run = await browsingRun();
+    for (let index = 0; index < 3; index += 1) {
+      await store.appendStep(run.runId, { verb: "Read", targetLabel: `page ${index}`, state: "done", riskClass: null, durationMs: 100 });
+    }
+    expect((await store.steps(run.runId)).steps.map((step) => step.seq)).toEqual([1, 2, 3]);
+    expect((await store.steps(run.runId, "2")).steps.map((step) => step.seq)).toEqual([3]);
+    const done = await store.finish(run.runId, { result: { summary: "Held", url: null, touched: [{ origin: "united.com", did: "submitted 1 form" }] } });
+    expect(done).toMatchObject({ state: "done", phase: "idle", windowId: null });
+    expect((await store.list({ chatId: "chat_1", limit: 10 })).runs.map((r) => r.runId)).toEqual([run.runId]);
+    expect((await store.list({ chatId: "chat_other", limit: 10 })).runs).toEqual([]);
+  });
+
+  it("sets one approval mode on every computer", async () => {
+    await store.upsertComputer({ computerId: "computer:build", computerName: "build-server", windowCap: 4 });
+    expect((await store.setMode("every_action")).computers.map((row) => row.mode)).toEqual(["every_action", "every_action"]);
+  });
+});

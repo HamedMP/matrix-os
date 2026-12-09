@@ -1,0 +1,88 @@
+import type { Kysely } from "kysely";
+import { appOsFailure, type AppOsCallReply, type AppOsErrorCode } from "@matrix-os/contracts/app-os";
+import { registerOperationHandler, type OperationContext } from "../public-api/operation-handlers.js";
+import { BrowserRunsError, BrowserRunsStore } from "./store.js";
+
+/** How often expired holds stop and old runs are pruned. */
+export const BROWSER_RUNS_SWEEP_MS = 60_000;
+
+const FAILURE: Record<BrowserRunsError["code"], Exclude<AppOsErrorCode, "approval_required">> = {
+  not_found: "not_found", conflict: "conflict", stale_approval: "conflict", invalid_action: "invalid_request", no_access: "denied", rate_limited: "busy",
+};
+
+/**
+ * Serves `browser.runs.*`, `browser.agentAccess.*` and `browser.preapprovals.*` (spec 2787 browser-use) from
+ * the owner database, behind `browser_agent_runs`. Owner-only operations refuse app callers here as well as
+ * in the bindings (defence in depth). Errors are App OS codes only; nothing about pages or URLs is logged.
+ */
+export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> | null; now?: () => Date }): { close(): Promise<void>; store(): Promise<BrowserRunsStore | null> } {
+  let ready: Promise<BrowserRunsStore> | null = null;
+  const store = async (): Promise<BrowserRunsStore | null> => {
+    const db = deps.kysely();
+    if (!db) return null;
+    ready ??= (async () => {
+      const created = new BrowserRunsStore(db, deps.now);
+      await created.bootstrap();
+      return created;
+    })().catch((error: unknown) => { ready = null; throw error; });
+    return ready;
+  };
+
+  type Handler = (runs: BrowserRunsStore, ctx: OperationContext) => Promise<unknown>;
+  const serve = async (ctx: OperationContext, handler: Handler, ownerOnly = false): Promise<AppOsCallReply> => {
+    if (!await ctx.isEnabled("browser_agent_runs")) return appOsFailure("unavailable");
+    if (ownerOnly && ctx.caller.kind !== "owner") return appOsFailure("denied");
+    let runs: BrowserRunsStore | null;
+    try {
+      runs = await store();
+    } catch (error: unknown) {
+      console.warn("[browser-runs] store unavailable", error instanceof Error ? error.name : "UnknownError");
+      return appOsFailure("unavailable");
+    }
+    if (!runs) return appOsFailure("unavailable");
+    try {
+      return { ok: true, result: await handler(runs, ctx) };
+    } catch (error: unknown) {
+      if (error instanceof BrowserRunsError) return appOsFailure(FAILURE[error.code]);
+      console.warn("[browser-runs] operation failed", error instanceof Error ? error.name : "UnknownError");
+      return appOsFailure("unavailable");
+    }
+  };
+
+  registerOperationHandler("browser.runs.list", (_p, input, ctx) => serve(ctx, (runs) => runs.list({ ...input, limit: input.limit ?? 50 })));
+  registerOperationHandler("browser.runs.get", (_p, input, ctx) => serve(ctx, (runs) => runs.get(input.runId)));
+  registerOperationHandler("browser.runs.steps", (_p, input, ctx) => serve(ctx, (runs) => runs.steps(input.runId, input.cursor)));
+  registerOperationHandler("browser.runs.stop", (_p, input, ctx) => serve(ctx, async (runs) => {
+    const stopped = await runs.stop(input.runId, input.baseRevision);
+    await runs.promoteQueued(stopped.computerId);
+    return stopped;
+  }));
+  registerOperationHandler("browser.runs.takeControl", (_p, input, ctx) => serve(ctx, (runs) => runs.takeControl(input.runId, input.baseRevision), true));
+  registerOperationHandler("browser.runs.handBack", (_p, input, ctx) => serve(ctx, (runs) => runs.handBack(input.runId, input.baseRevision), true));
+  registerOperationHandler("browser.runs.decide", (_p, input, ctx) => serve(ctx, async (runs) => {
+    const decided = await runs.decide(input.runId, input.approvalId, input.decision);
+    if (decided.state === "stopped") await runs.promoteQueued(decided.computerId);
+    return decided;
+  }, true));
+  registerOperationHandler("browser.agentAccess.get", (_p, input, ctx) => serve(ctx, (runs) => runs.access(input.computerId)));
+  registerOperationHandler("browser.agentAccess.list", (_p, _input, ctx) => serve(ctx, (runs) => runs.listAccess()));
+  registerOperationHandler("browser.agentAccess.set", (_p, input, ctx) => serve(ctx, (runs) => runs.setAccess(input), true));
+  registerOperationHandler("browser.agentAccess.setMode", (_p, input, ctx) => serve(ctx, (runs) => runs.setMode(input.mode), true));
+  registerOperationHandler("browser.preapprovals.list", (_p, _input, ctx) => serve(ctx, (runs) => runs.listPreapprovals()));
+  registerOperationHandler("browser.preapprovals.revoke", (_p, input, ctx) => serve(ctx, (runs) => runs.revokePreapprovals(input.rabbitId, input.routineId), true));
+
+  const sweep = setInterval(() => {
+    void store().then((runs) => runs?.sweep()).catch((error: unknown) => {
+      console.warn("[browser-runs] sweep failed", error instanceof Error ? error.name : "UnknownError");
+    });
+  }, BROWSER_RUNS_SWEEP_MS);
+  sweep.unref?.();
+
+  return {
+    store,
+    async close() {
+      clearInterval(sweep);
+      ready = null;
+    },
+  };
+}
