@@ -3,6 +3,7 @@ import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
 import { ChatNoticeCard } from "../../chat/ChatNoticeCard.js";
 import { ChatDiffCard } from "../../chat/ChatDiffCard.js";
+import { ChatPlanCard } from "../../chat/ChatPlanCard.js";
 import { StudioModelPickerContent } from "../../chat/composer/StudioModelPicker.js";
 import { STUDIO_PICKER_FIXTURE } from "./studio-picker-fixture.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
@@ -30,6 +31,13 @@ export function ChatWorkGallery() {
         </div>
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+        <ChatPlanCard title="Reconnect fix" estimate="about 25 min" onApprove={() => undefined} onEdit={() => undefined} onKeepPlanning={() => undefined} steps={[
+          "Reproduce the race with a 2 s close delay in a test",
+          "Make reconnect wait for the close event, not a timer",
+          "Add a regression test for attach after reconnect",
+          "Run the gateway suite and the flaky attach test 20 times",
+          "Open a PR against main with a short write-up",
+        ]} />
         <ChatDiffCard path="packages/gateway/src/terminal/reconnect.ts" additions={2} deletions={1} onOpen={() => undefined} hunks={[{ header: "@@ -41,4 +41,5 @@", lines: [
           { kind: "context", oldLine: 41, newLine: 41, text: "  const socket = connect(url);" },
           { kind: "del", oldLine: 42, newLine: null, text: "  setTimeout(reconnect, 2000);" },
