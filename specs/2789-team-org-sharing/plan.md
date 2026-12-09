@@ -456,3 +456,16 @@ Required by the constitution (documentation-driven development) and the 2780 qua
 - **Owner:** the WS-11 builder (ENG-767), reviewed by Hamed. ENG-702 (website) does not cover it.
 - **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_team_org` passes internal rollout.
 - **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-767 and from that last layer's PR body.
+
+### Factory and Triggers fixture surfaces (ENG-767)
+
+Hamed's December 9 decision adds four UI layers to the 100/100 target. Each layer has its own commit, focused interaction regression, and Light and Dark comparison with its live Figma frame. The flagged development previews use local fixtures.
+
+| Layer | Figma node | User check |
+| --- | --- | --- |
+| Factory queue | 26.1 `3134:74458` | Open Factory, filter the queue by source, and dispatch a fixture ticket to its worker. |
+| Factory run | 26.2 `3134:75045` | Open a run and inspect build, cross-review, verification and evidence. |
+| Triggers | 27.1 `3134:76762` | Open Triggers and toggle a fixture rule independently of the other rules. |
+| Triggered run | 27.2 `3134:77251` | Open a triggered run and follow its originating ticket and progress entries. |
+
+Claude UI review precedes integration. Service connections, real dispatch and ticket writes belong to a later backend layer.
