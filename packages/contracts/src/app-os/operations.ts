@@ -174,9 +174,7 @@ export const ComputersListInputSchema = z.strictObject({
   limit: z.number().int().min(1).max(MAX_COMPUTERS_PAGE).optional(),
 });
 export const ComputersListOutputSchema = z.object({
-  items: z.array(MatrixComputerSchema.safeExtend({
-    hostedRegion: z.enum(["eu-central", "us-east", "us-west"]).optional(),
-  })).max(MAX_COMPUTERS_PAGE),
+  items: z.array(MatrixComputerSchema).max(MAX_COMPUTERS_PAGE),
   nextCursor: z.string().min(1).max(64).nullable(),
 });
 export const ComputersGetInputSchema = z.strictObject({
