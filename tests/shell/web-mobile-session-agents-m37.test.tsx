@@ -102,6 +102,23 @@ describe("Web Mobile session agents (M3.7–M3.10, Figma 3218:190959…191444)",
     expect(decide).toHaveBeenCalledWith(blockedItem, "allow_once");
   });
 
+  it("M4.6: offers For this chat when the request allows it, as Native does", async () => {
+    const { decide } = renderAgents();
+    await screen.findByTestId("web-child-blocked");
+    expect(screen.queryByRole("button", { name: "For this chat" })).toBeNull();
+    cleanup();
+    vi.restoreAllMocks();
+    blockedItem.approval!.options = ["allow_once", "allow_session", "deny"];
+    try {
+      const second = renderAgents();
+      fireEvent.click(await screen.findByRole("button", { name: "For this chat" }));
+      expect(second.decide).toHaveBeenCalledWith(blockedItem, "allow_session");
+      expect(decide).not.toHaveBeenCalled();
+    } finally {
+      blockedItem.approval!.options = ["allow_once", "deny"];
+    }
+  });
+
   it("draws nothing on a computer without the agents API", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => json({}, 404));
     render(

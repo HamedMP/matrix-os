@@ -274,6 +274,7 @@ export function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: 
       {live ? (
         <div className="flex gap-2">
           {approval.options.includes("deny") ? <Button variant="outline" className="min-h-11 flex-1" disabled={disabled} onClick={() => onDecide("deny")}>Deny</Button> : null}
+          {approval.options.includes("allow_session") ? <Button variant="secondary" className="min-h-11 flex-1" disabled={disabled} onClick={() => onDecide("allow_session")}>For this chat</Button> : null}
           {approval.options.includes("allow_once") ? <Button className="min-h-11 flex-1" disabled={disabled} onClick={() => onDecide("allow_once")}>Approve</Button> : null}
         </div>
       ) : null}
