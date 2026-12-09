@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useState } from "react";
 import { Activity, Download, X } from "lucide-react";
 import { Button } from "@matrix-os/ui";
-import { IconButton } from "@matrix-os/ui/studio";
+import { IconButton, InfoTip } from "@matrix-os/ui/studio";
 import type { ApiClient } from "../../lib/api";
 import { invoke } from "../../lib/operator";
 import { useDesktopUpdate } from "../../stores/desktop-update";
@@ -11,7 +11,7 @@ import { readUpdateInventory } from "./studio-update-inventory";
 
 function Row({ label, status, connected }: { label: string; status: string; connected?: boolean }) {
   return <li className="flex items-center justify-between gap-4 px-3 py-2">
-    <span className="flex min-w-0 items-center gap-2"><i aria-hidden className="st-dot" data-state={connected ? "connected" : "unavailable"} /><span className="break-words">{label}</span></span><span className="shrink-0 text-xs opacity-70">{status}</span>
+    <span className="flex min-w-0 items-center gap-2">{connected !== undefined && <i aria-hidden className="st-dot" data-state={connected ? "connected" : "unavailable"} />}<span className="break-words">{label}</span></span><span className="shrink-0 text-xs opacity-70">{status}</span>
   </li>;
 }
 
@@ -56,7 +56,7 @@ export function StudioUpdateButton({ activeAgents, api }: { activeAgents: number
         <strong>Updating Matrix</strong><span className="st-row-meta">{snapshot.version}</span>
         <span className="st-section-header-spacer" /><Popover.Close asChild><IconButton icon={X} label="Close update progress" /></Popover.Close>
       </header>
-      {activeAgents !== null && activeAgents > 0 && <p className="flex items-center gap-2 rounded-md px-2 py-1" style={{ background: "color-mix(in srgb, var(--studio-status-info) 16%, transparent)" }} role="status">
+      {activeAgents !== null && activeAgents > 0 && <p className="flex items-center gap-2 rounded-md px-2 py-1" style={{ background: "var(--studio-tint-info)", color: "var(--studio-tint-text-info)" }} role="status">
         <Activity aria-hidden size={14} />{activeAgents === 1 ? "1 terminal agent keeps running" : activeAgents + " terminal agents keep running"}
       </p>}
       <ul className="divide-y divide-border rounded-lg border border-border">
@@ -65,7 +65,9 @@ export function StudioUpdateButton({ activeAgents, api }: { activeAgents: number
         {activeAgents !== null && <Row label="Terminal engine" connected status="Connected" />}
         <Row label="Desktop app" status={appStatus} />
       </ul>
-      <footer className="flex justify-end gap-2"><Popover.Close asChild><Button tone="studio" variant="ghost" size="sm">Later</Button></Popover.Close>
+      <footer className="flex items-center gap-2">
+        <InfoTip label="About restarting Matrix">Restarting the desktop app reconnects it to the terminal engine. Your terminal agents keep running there.</InfoTip>
+        <span className="st-section-header-spacer" /><Popover.Close asChild><Button tone="studio" variant="ghost" size="sm">Later</Button></Popover.Close>
         {snapshot.status === "ready" && <Button tone="studio" size="sm" disabled={installing} onClick={() => void install()}>Restart app</Button>}
       </footer>
     </Popover.Content></Popover.Portal>}

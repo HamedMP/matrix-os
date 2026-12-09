@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OwnedComputerSummary } from "../../packages/contracts/src/index.js";
 import { matrixComputerAvailabilityLabel, MatrixComputerListSchema } from "../../packages/contracts/src/index.js";
+import { createOwnedComputersFetchTransport } from "../../shell/src/lib/owned-computers-transport";
 import { OwnedComputersPanel } from "../../packages/ui/src/owned-computers/OwnedComputersPanel";
 import {
   OWNED_COMPUTER_INSTALL_COMMAND,
@@ -119,6 +120,22 @@ describe("OwnedComputersPanel", () => {
     await screen.findByText("Host", { selector: "span" });
     expect(put).toHaveBeenCalledWith("/api/auth/workspace-host", { machineId: ID_A });
     expect(screen.queryByRole("button", { name: "Make Lab server host" })).toBeNull();
+  });
+
+  it("offers the browser election link only on the enrolled Web transport", async () => {
+    const get = async (path: string) => path.endsWith("workspace-host")
+      ? { host: null, setupUrl: "/connect?host=1" } : { computers: [computer()], limit: 3 };
+    const native = render(<OwnedComputersPanel scope="offline-client" transport={{ ...transport([computer()]), get }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    await screen.findByRole("list", { name: "Host computers" });
+    expect(screen.queryByRole("link", { name: "Sign in to choose your host" })).toBeNull();
+    native.unmount();
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async path => Response.json(await get(String(path))));
+    render(<OwnedComputersPanel scope="enrolled" transport={createOwnedComputersFetchTransport(null)} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    const link = await screen.findByRole("link", { name: "Sign in to choose your host" });
+    expect(link.getAttribute("href")).toBe("/connect?host=1");
+    expect(fetcher.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
   });
 
   it("explains why a workspace already on Matrix cloud cannot elect another host", async () => {

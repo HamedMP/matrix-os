@@ -205,7 +205,7 @@ function OwnedComputersContent({ transport, onChanged }: { transport: OwnedCompu
   }
 
   const { list } = state;
-  if (showHost) return <HostComputerPanel transport={transport} computers={list.computers} onBack={() => setShowHost(false)} />;
+  if (showHost) return <HostComputerPanel now={now} transport={transport} computers={list.computers} onBack={() => setShowHost(false)} />;
   const atLimit = ownedComputersAtLimit(list);
   return (
     <section aria-label="Your own computers" className="flex flex-col gap-3">

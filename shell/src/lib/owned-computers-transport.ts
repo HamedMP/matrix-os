@@ -37,7 +37,7 @@ export function createOwnedComputersFetchTransport(getBearer: (() => Promise<str
     async get(path, init) { return (await send(path, { method: "GET", signal: init?.signal })).json(); },
     ...(getBearer ? { async put(path: string, body: unknown) {
       return (await send(path, { method: "PUT", body: JSON.stringify(body), headers: { "content-type": "application/json" } })).json();
-    } } : {}),
+    } } : { hostSetupHref: "/connect?host=1" as const }),
     async patch(path, body) {
       return (await send(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } })).json();
     },
