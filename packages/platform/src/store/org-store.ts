@@ -84,6 +84,28 @@ async function entitledLiveRelease(db: PlatformDB, listingId: string, userId: st
   return { versionId: row.versionId, version: row.version, capabilities: row.capabilities };
 }
 
+/**
+ * What an org, as an org, may be served: a live listing (`l`) that is public, or org-only for that
+ * same org. It is what the org's admins can be shown, whoever asks: a link-only listing is its
+ * publisher's alone, and another org's listing is that org's, even when the asking member could
+ * be served it themself. The rule is read from the listing as it is now, so a listing that turns
+ * private or is taken down leaves the org store with its name, its release and its scopes.
+ *
+ * Every org-store read and write about a listing applies it: asking (requestOrgApproval), the
+ * queue and the approved list (getOrgStore), approving (decideOrgRequest) and switching an
+ * approval on (setOrgApproval).
+ */
+function servedToOrg(orgId: string) {
+  return sql<boolean>`(l.status = 'live' AND (l.visibility = 'public' OR (l.visibility = 'org' AND l.org_id = ${orgId})))`;
+}
+
+/** The live release of a listing the org may be served (servedToOrg), or null. Null never tells a private listing from a missing one. */
+async function orgServedLiveRelease(db: PlatformDB, listingId: string, orgId: string): Promise<{ versionId: string; version: string; capabilities: unknown } | null> {
+  const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
+    .select(['v.id as versionId', 'v.version', 'v.capabilities']).where('l.id', '=', listingId).where('v.state', '=', 'live').where(servedToOrg(orgId)).executeTakeFirst();
+  return row ?? null;
+}
+
 /** A stored scope set, whole: a request's and an approval's are both complete, never a prefix. */
 function parseScopes(raw: unknown, max = STORE_SCOPE_SET_MAX): string[] {
   const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -114,11 +136,12 @@ export async function getOrgStore(db: PlatformDB, userId: string, orgId: string,
   let queueQuery = db.executor.selectFrom('org_store_requests as r').innerJoin('store_listings as l', 'l.id', 'r.listing_id')
     .leftJoin('store_listing_versions as v', join => join.onRef('v.id', '=', 'r.version_id').onRef('v.listing_id', '=', 'r.listing_id'))
     .select(['r.id', 'r.listing_id', 'l.name', 'l.live_version_id', 'r.requester_name', 'r.requester_clerk_id', 'r.reason', 'r.scopes', 'r.status', 'r.revision', 'r.created_at', 'v.id as version_id', 'v.version'])
-    .where('r.org_id', '=', orgId).where('r.status', '=', 'pending');
+    // Only listings the org may be served: a request for anything else is not shown to anyone here.
+    .where('r.org_id', '=', orgId).where('r.status', '=', 'pending').where(servedToOrg(orgId));
   if (role !== 'admin') queueQuery = queueQuery.where('r.requester_clerk_id', '=', userId);
   const queue = await queueQuery.orderBy('r.created_at', 'asc').limit(20).execute();
   const approved = await db.executor.selectFrom('org_store_listing_approvals as a').innerJoin('store_listings as l', 'l.id', 'a.listing_id')
-    .select(['a.listing_id', 'l.name', 'a.enabled', 'a.revision']).where('a.org_id', '=', orgId).orderBy('l.name').limit(100).execute();
+    .select(['a.listing_id', 'l.name', 'a.enabled', 'a.revision']).where('a.org_id', '=', orgId).where(servedToOrg(orgId)).orderBy('l.name').limit(100).execute();
   return {
     org: { id: orgId, name: org?.name ?? orgId }, role, memberCount: members.rows[0]?.n ?? 0,
     policy: policy?.install_policy ?? 'low_risk_instant', policyRevision: policy?.revision ?? 1,
@@ -166,8 +189,9 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
   await requireRole(db, input.userId, input.orgId, false);
   return db.transaction(async trx => {
     await lockOrgStore(trx, input.orgId);
-    // Only a release the member could install can be asked about (the same rule as the gate).
-    const live = await entitledLiveRelease(trx, input.listingId, input.userId);
+    // Only a release the org's admins can be shown can be asked about (servedToOrg). The member is
+    // in the org, so they can be served it too.
+    const live = await orgServedLiveRelease(trx, input.listingId, input.orgId);
     if (!live) throw new StoreError('not_found');
     if (input.versionId !== undefined && input.versionId !== live.versionId) throw new StoreError('conflict');
     const now = (input.now ?? new Date()).toISOString();
@@ -194,6 +218,18 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
 }
 
 /**
+ * Whether the org's approval lets a release with these capabilities in: there is an approval row,
+ * it is on, and it holds every scope the release declares (all of none, for a release that
+ * declares nothing). The one rule for the gate and for what a decision reports (`coversLive`).
+ */
+async function approvalCovers(db: PlatformDB, orgId: string, listingId: string, capabilities: { id: string; actions: string[] }[]): Promise<boolean> {
+  const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
+  if (approval?.enabled !== true) return false;
+  const covered = new Set(parseScopes(approval.scopes, APPROVED_SCOPES_MAX));
+  return storeScopeSet(capabilities).every(scope => covered.has(scope));
+}
+
+/**
  * An admin decision is applied exactly once with the request status and, on approval, the approval
  * row (R-OR-4/R-OR-5).
  *
@@ -209,6 +245,11 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
  * the live release is let in. An approval that is on and already covers the reviewed release is
  * left as it is, so approving a request for an earlier release never takes access away from a
  * later one that was approved since.
+ *
+ * The approved set only grows by approvals and is capped at 512 scopes per listing (4 full release
+ * sets). An approval that would pass the cap is `too_large` and changes nothing: the request stays
+ * pending and no approved access is dropped to make room. The admin resets by switching the
+ * listing's approval off and approving again, which keeps the reviewed release's set alone.
  */
 export async function decideOrgRequest(db: PlatformDB, input: { userId: string; orgId: string; requestId: string; baseRevision: number; decision: 'approved' | 'declined'; versionId?: string; scopesDigest?: string; now?: Date }): Promise<StoreOrgDecisionResult> {
   await requireRole(db, input.userId, input.orgId, true);
@@ -221,6 +262,9 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
       .returning(['listing_id', 'version_id', 'scopes']).executeTakeFirst();
     if (!updated) throw new StoreError('conflict');
     if (input.decision === 'declined') return { status: input.decision, versionId: updated.version_id, coversLive: false };
+    // What the org cannot be served now, its admins were not shown now: nothing to approve.
+    const served = await trx.executor.selectFrom('store_listings as l').select('l.id').where('l.id', '=', updated.listing_id).where(servedToOrg(input.orgId)).executeTakeFirst();
+    if (!served) throw new StoreError('conflict');
     const reviewed = updated.version_id === null ? undefined : await trx.executor.selectFrom('store_listing_versions').select(['id', 'capabilities'])
       .where('id', '=', updated.version_id).where('listing_id', '=', updated.listing_id).executeTakeFirst();
     if (!reviewed || reviewed.id !== input.versionId) throw new StoreError('conflict');
@@ -230,36 +274,50 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
     if (digest !== input.scopesDigest || digest !== storeScopeDigest(parseScopes(updated.scopes))) throw new StoreError('conflict');
     const existing = await trx.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes'])
       .where('org_id', '=', input.orgId).where('listing_id', '=', updated.listing_id).forUpdate().executeTakeFirst();
-    let approved = new Set(existing?.enabled === true ? parseScopes(existing.scopes, APPROVED_SCOPES_MAX) : []);
-    if (!declared.every(scope => approved.has(scope))) {
+    const approved = new Set(existing?.enabled === true ? parseScopes(existing.scopes, APPROVED_SCOPES_MAX) : []);
+    // Written whenever the org has no approval that is on, whatever the release declares (a release
+    // with no scopes still needs the row: the gate lets nothing in without one), and whenever the
+    // release adds a scope.
+    if (existing?.enabled !== true || !declared.every(scope => approved.has(scope))) {
       // An approval adds this release's set to what the org already approved; it never drops earlier
-      // approved access. Bounded: past the cap the release's own set is kept (it still covers itself).
+      // approved access. Bounded: a union past the cap is refused (`too_large`) and the transaction
+      // rolls back, so the request stays pending and the approval is as it was. Dropping approved
+      // access is an admin's explicit act: switch the approval off (setOrgApproval), then approve.
       const merged = [...new Set([...approved, ...declared])].sort();
-      const scopes = JSON.stringify(merged.length <= APPROVED_SCOPES_MAX ? merged : declared);
+      if (merged.length > APPROVED_SCOPES_MAX) throw new StoreError('too_large');
+      const scopes = JSON.stringify(merged);
       await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: reviewed.id, scopes })
         .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: reviewed.id, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
-      approved = new Set(merged.length <= APPROVED_SCOPES_MAX ? merged : declared);
     }
     const live = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
       .select('v.capabilities').where('l.id', '=', updated.listing_id).where('l.status', '=', 'live').executeTakeFirst();
-    const coversLive = live !== undefined && storeScopeSet(capabilitiesOf(live.capabilities)).every(scope => approved.has(scope));
+    // Read back with the gate's own rule, from the row as it now is.
+    const coversLive = live !== undefined && await approvalCovers(trx, input.orgId, updated.listing_id, capabilitiesOf(live.capabilities));
     return { status: input.decision, versionId: reviewed.id, coversLive };
   });
 }
 
 /**
- * An admin turns a listing's approval on or off. A first approval is for the listing's live
- * release. An approval that exists keeps the release it was given for: turning it back on never
- * approves more than was reviewed (a broader release goes through a request).
+ * An admin turns a listing's approval off, or back on. It only switches an approval that an admin
+ * gave by approving a request (decideOrgRequest), which is where the scopes were shown: the row
+ * keeps the release and the scopes that were reviewed, and switching it on restores exactly those.
+ *
+ * It never creates an approval. A listing with no approval, on or off, is `conflict` and nothing
+ * is stored, so no scope set is captured for a later switch on. So is switching on a row that
+ * names no reviewed release (from before approvals did). The first approval of a listing, and
+ * access a newer release adds, go through a request.
  */
 export async function setOrgApproval(db: PlatformDB, userId: string, orgId: string, listingId: string, enabled: boolean): Promise<void> {
   await requireRole(db, userId, orgId, true);
   await db.transaction(async trx => {
-    const live = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
-      .select(['v.id', 'v.capabilities']).where('l.id', '=', listingId).executeTakeFirst();
-    await trx.executor.insertInto('org_store_listing_approvals')
-      .values({ org_id: orgId, listing_id: listingId, enabled, version_id: live?.id ?? null, scopes: JSON.stringify(live ? storeScopeSet(capabilitiesOf(live.capabilities)) : []) })
-      .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+    await lockOrgStore(trx, orgId);
+    let update = trx.executor.updateTable('org_store_listing_approvals').set({ enabled, revision: sql`revision + 1` })
+      .where('org_id', '=', orgId).where('listing_id', '=', listingId);
+    // Switching on needs a listing the org may be served now; switching off is always allowed.
+    if (enabled) update = update.where('version_id', 'is not', null)
+      .where(sql<boolean>`EXISTS (SELECT 1 FROM store_listings l WHERE l.id = org_store_listing_approvals.listing_id AND ${servedToOrg(orgId)})`);
+    const switched = await update.returning('listing_id').executeTakeFirst();
+    if (!switched) throw new StoreError('conflict');
   });
 }
 
@@ -281,8 +339,6 @@ export async function orgInstallGate(db: PlatformDB, userId: string, orgId: stri
   const capabilities = capabilitiesOf(release.capabilities);
   const { risk, reasons } = classifyStoreRisk(capabilities);
   const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
-  const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
-  const covered = new Set(approval?.enabled === true ? parseScopes(approval.scopes, APPROVED_SCOPES_MAX) : []);
-  const approved = approval?.enabled === true && storeScopeSet(capabilities).every(scope => covered.has(scope));
+  const approved = await approvalCovers(db, orgId, listingId, capabilities);
   return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: release.versionId };
 }

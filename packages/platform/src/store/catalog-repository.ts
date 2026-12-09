@@ -28,7 +28,7 @@ export function publicListingsQuery(db: PlatformDB) {
     .select([
       'l.id', 'l.slug', 'l.kind', 'l.name', 'l.tagline', 'l.description', 'l.category', 'l.icon', 'l.accent',
       'l.works_with', 'l.highlights', 'l.first_party', 'l.install_count', 'l.rating_sum', 'l.rating_count',
-      'l.published_at', 'l.updated_at', 'v.version', 'v.min_matrix_version', 'p.display_name', 'p.kind as publisher_kind',
+      'l.published_at', 'l.updated_at', 'v.version', 'v.min_matrix_version', 'v.decided_at as released_at', 'v.submitted_at', 'p.display_name', 'p.kind as publisher_kind',
     ]);
 }
 
@@ -59,6 +59,8 @@ export function listingFromRow(row: ListingRow): StoreListing | null {
     rating: { average: row.rating_count > 0 ? Math.round((row.rating_sum / row.rating_count) * 10) / 10 : 0, count: row.rating_count },
     installCount: row.install_count, worksWith: json(row.works_with), highlights: json(row.highlights),
     publishedAt: row.published_at ?? row.updated_at, updatedAt: row.updated_at,
+    // The live release's own date (the decision that made it live), as the publisher's listing reports it.
+    releasedAt: row.released_at ?? row.submitted_at,
     // The live release's own minimum: the computer decides from it whether it can install (R-ER-4).
     ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
   });

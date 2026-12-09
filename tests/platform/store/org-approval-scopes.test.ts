@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'kysely';
 import { StoreOrgStoreSchema } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, setOrgApproval, storeScopeDigest } from '../../../packages/platform/src/store/org-store.js';
+import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, storeScopeDigest } from '../../../packages/platform/src/store/org-store.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
@@ -202,7 +202,8 @@ describe('a request is for one release, and a newer release gets its own', () =>
     await listing('mail-tags', V1);
     const stale = await ask('mail-tags', 'user_ben');
     await release('mail-tags', 2, V2);
-    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-tags', true);
+    // The org's approval already covers the second release (as approving a request for it leaves it).
+    await db.executor.insertInto('org_store_listing_approvals').values({ org_id: 'org_acme', listing_id: 'mail-tags', enabled: true, version_id: 'mail-tags@2', scopes: JSON.stringify(['gmail.list_messages', 'gmail.send_email']) }).execute();
     expect((await gate('mail-tags')).decision).toBe('instant');
     expect(await approve(stale.id)).toEqual({ status: 'approved', versionId: 'mail-tags@1', coversLive: true });
     expect((await gate('mail-tags')).decision).toBe('instant');

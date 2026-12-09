@@ -113,8 +113,15 @@ export const StoreListingSchema = z.strictObject({
   installCount: z.number().int().min(0),
   worksWith: z.array(StoreWorksWithSchema).max(8),
   highlights: z.array(text(100)).max(4),
+  /** When the listing was first published. Not the date of the release it serves now: that is `releasedAt`. */
   publishedAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  /**
+   * When the live release (`version`) was published: the decision that made it live. On every
+   * listing the platform serves (browse, search and detail). Absent on a listing the computer
+   * builds itself (a bundled starter the platform was not asked about): show no release date then.
+   */
+  releasedAt: z.iso.datetime().optional(),
   /**
    * The listing's canonical public link, issued by the platform and unique across publishers (two
    * publishers can use one slug). Share uses it as given. Absent when the platform was not asked.

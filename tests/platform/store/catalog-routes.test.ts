@@ -79,6 +79,27 @@ describe('platform store catalog (public)', () => {
     await db.executor.updateTable('store_listings').set({ live_version_id: null, status: 'removed' }).where('id', '=', 'needs-newer').execute();
   });
 
+  // Codex r6 P2 (partial at r8). Outcome: listing detail can say when the current release came out.
+  // Fault: the only date on a listing was `publishedAt`, the listing's first publication, so a
+  // release from last week was dated with the day the app first appeared months ago.
+  it('a listing carries when its live release was published, apart from when the listing first was', async () => {
+    await insertListing('second-release', { installs: 30 });
+    await db.executor.updateTable('store_listing_versions').set({ state: 'withdrawn' }).where('id', '=', 'second-release@1').execute();
+    await db.executor.insertInto('store_listing_versions').values({
+      id: 'second-release@2', listing_id: 'second-release', version: '1.1.0', manifest: '{}', capabilities: '[]', state: 'live', submitted_at: '2027-02-01T09:00:00.000Z',
+      decided_at: '2027-02-03T10:30:00.000Z', min_matrix_version: null, artifact_sha256: null, artifact_bytes: null, signature: null, signing_key_id: null, scrub_summary: null, release_notes: null,
+    }).execute();
+    await db.executor.updateTable('store_listings').set({ live_version_id: 'second-release@2', updated_at: '2027-02-10T00:00:00.000Z' }).where('id', '=', 'second-release').execute();
+    const detail = StoreListingSchema.parse(await (await app().request('/api/store/v2/listings/second-release')).json());
+    expect(detail).toMatchObject({ version: '1.1.0', publishedAt: NOW, releasedAt: '2027-02-03T10:30:00.000Z' });
+    const browse = StoreCatalogPageSchema.parse(await (await app().request('/api/store/v2/catalog')).json());
+    expect(browse.items.find(i => i.id === 'second-release')?.releasedAt).toBe('2027-02-03T10:30:00.000Z');
+    // A first release is dated like any other: the decision that made it live.
+    expect(StoreListingSchema.parse(await (await app().request('/api/store/v2/listings/pub-live')).json()).releasedAt).toBe(NOW);
+    // The suites below count the catalog: leave it as it was.
+    await db.executor.updateTable('store_listings').set({ live_version_id: null, status: 'removed' }).where('id', '=', 'second-release').execute();
+  });
+
   it('the legacy unauthenticated POST routes are gone (anyone could publish, rate or inflate installs as anyone)', async () => {
     for (const path of ['/api/store/apps', '/api/store/apps/x/rate', '/api/store/apps/x/install']) {
       const res = await app().request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ authorId: 'victim', userId: 'victim' }) });
