@@ -16,6 +16,7 @@ import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
+import { StudioSurfacePane } from "../studio/StudioSurfacePane";
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -117,6 +118,8 @@ export function TabPane({
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
     case "shared":
       return <DesktopChatCollaboration />;
+    case "studio":
+      return tab.studioRef ? <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active} /> : null;
     default:
       return null;
   }

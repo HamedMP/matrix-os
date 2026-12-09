@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { parseMatrixFlagsList, productionSafeFlagOverrides } from "@matrix-os/contracts/studio";
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+import { lookupMatrixFlag, parseMatrixFlagsList, productionSafeFlagOverrides } from "@matrix-os/contracts/studio";
 import { useStudioFlags, type StudioFlags } from "@matrix-os/ui/studio";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 
@@ -14,6 +15,26 @@ export function useDesktopStudioFlags(): StudioFlags {
   return useStudioFlags(source, { overrides: LOCAL_FLAG_OVERRIDES });
 }
 
+/**
+ * The shell gate, subscribed once for the whole renderer: `DesktopStudioFlagsBridge` (mounted in App)
+ * publishes it here and every Studio tab pane reads it, so mounted tabs never exhaust the PostHog
+ * subscription limit and all follow a flag turned off.
+ */
+export const useDesktopStudioGate = create<{ shell: boolean | null }>(() => ({ shell: null }));
+
+export function DesktopStudioFlagsBridge(): null {
+  const { shell } = useDesktopStudioFlags();
+  useEffect(() => { useDesktopStudioGate.setState({ shell }); }, [shell]);
+  return null;
+}
+
 export function desktopStudioMaterial(): "vibrancy" | "flat" {
   return typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "vibrancy" : "flat";
+}
+
+/** Per-flag lookup for registry entries owned by other workstreams (hidden when off). */
+// swarm-stub: client.flags.get from WS-2 replaces this lookup.
+export function useDesktopFlagLookup(): (flag: string) => boolean {
+  const [hasPostHog] = useState(() => Boolean(createDesktopFeatureFlagSource()));
+  return (flag: string) => lookupMatrixFlag(LOCAL_FLAG_OVERRIDES, flag, !hasPostHog);
 }

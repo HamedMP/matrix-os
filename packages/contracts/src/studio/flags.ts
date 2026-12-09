@@ -21,6 +21,20 @@ export function combineStudioFlags(values: ReadonlyArray<boolean | null>): boole
 }
 
 const MAX_MATRIX_FLAGS_ENV_CHARS = 4096;
+const FLAG_NAME = /^[a-z0-9_]{1,64}$/;
+/** Key that records `all` so flags owned by other workstreams resolve too. */
+export const MATRIX_FLAGS_ALL = "*";
+
+/**
+ * Reads one flag from a parsed MATRIX_FLAGS list: an explicit entry wins, then `all`, then
+ * `fallback` (on only when the host has no PostHog source; fail closed otherwise).
+ */
+export function lookupMatrixFlag(flags: ReadonlyMap<string, boolean>, name: string, fallback: boolean): boolean {
+  const explicit = flags.get(name);
+  if (explicit !== undefined) return explicit && (name === "studio_v2" || flags.get("studio_v2") !== false);
+  if (flags.get("studio_v2") === false) return false;
+  return flags.get(MATRIX_FLAGS_ALL) ?? fallback;
+}
 
 /**
  * `MATRIX_FLAGS` for local dev, same grammar as WS-2 `parseMatrixFlagsEnv`: a comma list of flag
@@ -37,8 +51,9 @@ export function parseMatrixFlagsList(raw: string | undefined | null): Map<string
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
     if (name === "all") {
+      out.set(MATRIX_FLAGS_ALL, !off);
       for (const flag of STUDIO_FIRST_RUN_FLAGS) out.set(flag, !off);
-    } else if ((STUDIO_FIRST_RUN_FLAGS as readonly string[]).includes(name)) {
+    } else if (FLAG_NAME.test(name)) {
       out.set(name, !off);
     }
   }

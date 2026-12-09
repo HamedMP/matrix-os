@@ -20,6 +20,7 @@ import { handleNewAgentRunShortcut } from "../mission-control/shortcuts";
 import { useShortcutLabel } from "../../stores/shortcuts";
 import { openProviderSetupTerminal, providerSetupCommands, type ProviderSetupCommand } from "../coding-agents/provider-setup-terminal";
 import { runtimeTerminalTabs, type RuntimeTerminalTab } from "../../lib/terminal-workspaces";
+import { StudioPaletteGroup } from "../studio/StudioPaletteGroup";
 
 const EMPTY_REVIEWS: ReviewSummary[] = [];
 const MAX_PALETTE_REVIEWS = 10;
@@ -355,6 +356,8 @@ export default function CommandPalette() {
               })}
             />
           </Command.Group> : null}
+
+          {showActions ? <StudioPaletteGroup run={run} /> : null}
 
           {showSettings ? (
             <Command.Group heading="Settings" style={{ color: "var(--text-tertiary)" }}>

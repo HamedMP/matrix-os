@@ -16,6 +16,7 @@ import {
 } from "@renderer/lib/hugeicons";
 import { bundledDesktopIconForPath } from "./bundled-app-icons";
 import { useState } from "react";
+import { resolveTabSurface, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
 import { nativeBrowserProduct } from "../../../../shared/browser-products";
 
@@ -37,15 +38,17 @@ const SURFACE_ICON: Record<TabKind, LucideIcon> = {
   app: LayoutGrid,
   settings: Settings,
   shared: UsersIcon,
+  studio: LayoutGrid,
 };
 
 export default function SurfaceIcon({
   tab,
   size = 18,
 }: {
-  tab: Pick<Tab, "kind" | "icon" | "title" | "appIdentity" | "slug">;
+  tab: Pick<Tab, "kind" | "icon" | "title" | "appIdentity" | "slug" | "studioRef">;
   size?: number;
 }) {
+  if (tab.kind === "studio") return <StudioSurfaceIcon tab={tab} size={size} />;
   // Plugins and Settings reuse one settings surface; its title identifies the
   // current destination without retaining stale bundled artwork on the tab.
   const isPlugins = tab.kind === "settings" && (tab.title === "Plugins" || tab.title === "Connect Apps");
@@ -57,6 +60,13 @@ export default function SurfaceIcon({
   const iconUrl = explicitIcon ?? (path ? bundledDesktopIconForPath(path) : undefined);
   if (iconUrl) return <RemoteSurfaceIcon key={iconUrl} iconUrl={iconUrl} size={size} fallback={Icon} />;
   return <Icon size={size} aria-hidden="true" />;
+}
+
+/** A registered Studio surface draws its own icon (`registerTabSurface({ icon })`). */
+function StudioSurfaceIcon({ tab, size }: { tab: Pick<Tab, "studioRef">; size: number }) {
+  const surfaces = useRegistry(tabSurfaces);
+  const Icon = tab.studioRef ? resolveTabSurface(tab.studioRef, surfaces)?.icon : undefined;
+  return Icon ? <Icon size={size} aria-hidden="true" /> : <LayoutGrid size={size} aria-hidden="true" />;
 }
 
 function RemoteSurfaceIcon({

@@ -67,3 +67,55 @@ describe("studio registries", () => {
     warn.mockRestore();
   });
 });
+
+describe("tab surface registration", () => {
+  it("accepts any __name__ built-in, refuses retired __workspace__ and bad paths", async () => {
+    const { registerTabSurface, tabSurfaces, resolveTabSurface } = await import("@matrix-os/ui/studio");
+    const component = () => null;
+    try {
+      const off = registerTabSurface({ id: "brain", kind: "builtin", path: "__brain__", component });
+      expect(resolveTabSurface({ kind: "builtin", computerId: "local", path: "__brain__" })?.id).toBe("brain");
+      expect(() => registerTabSurface({ id: "brain-2", kind: "builtin", path: "__brain__", component })).toThrow(/duplicates/);
+      expect(() => registerTabSurface({ id: "ws", kind: "builtin", path: "__workspace__", component })).toThrow(/invalid built-in/);
+      expect(() => registerTabSurface({ id: "bad", kind: "builtin", path: "../x", component })).toThrow(/invalid built-in/);
+      off();
+    } finally {
+      tabSurfaces.clear();
+    }
+  });
+
+  it("tab refs accept new built-ins and refuse __workspace__", async () => {
+    const { StudioTabRefSchema } = await import("@matrix-os/contracts/studio");
+    expect(StudioTabRefSchema.safeParse({ kind: "builtin", computerId: "local", path: "__discover__" }).success).toBe(true);
+    expect(StudioTabRefSchema.safeParse({ kind: "builtin", computerId: "local", path: "__workspace__" }).success).toBe(false);
+  });
+});
+
+describe("studio host", () => {
+  it("queues calls until the shell binds, then runs them in order; bounded", async () => {
+    const { createStudioHost } = await import("@matrix-os/ui/studio");
+    const handle = createStudioHost();
+    for (let i = 0; i < 25; i += 1) handle.host.openTab({ kind: "chat", computerId: "local", chatId: `c${i}` });
+    handle.host.openSettings("shortcuts");
+    handle.host.openSettings("../bad");
+    const opened: string[] = [];
+    const unbind = handle.bind({ openTab: (ref) => opened.push(ref.kind === "chat" ? ref.chatId : ref.kind), openSettings: (id) => opened.push(`settings:${id}`) });
+    expect(opened).toHaveLength(20);
+    expect(opened.at(-1)).toBe("settings:shortcuts");
+    handle.host.openTab({ kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: "acme" } });
+    expect(opened.at(-1)).toBe("builtin");
+    unbind();
+  });
+
+  it("built-in params are bounded and part of the tab key", async () => {
+    const { StudioTabRefSchema, studioTabKey } = await import("@matrix-os/contracts/studio");
+    const ok = { kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: "3f0c2a8e-1d4b-4c55-9a77-0e2d9b1c4f10" } };
+    expect(StudioTabRefSchema.safeParse(ok).success).toBe(true);
+    const nine = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`k${i}`, "v"]));
+    expect(StudioTabRefSchema.safeParse({ ...ok, params: nine }).success).toBe(false);
+    expect(StudioTabRefSchema.safeParse({ ...ok, params: { organizationId: "../etc" } }).success).toBe(false);
+    const a = StudioTabRefSchema.parse({ ...ok, params: { organizationId: "a" } });
+    const b = StudioTabRefSchema.parse({ ...ok, params: { organizationId: "b" } });
+    expect(studioTabKey(a)).not.toBe(studioTabKey(b));
+  });
+});
