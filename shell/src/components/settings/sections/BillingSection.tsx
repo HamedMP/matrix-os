@@ -3,6 +3,7 @@
 import type { CSSProperties } from "react";
 import { desktopPalette, palette } from "@matrix-os/brand";
 import { Badge } from "@/components/ui/badge";
+import { useJourney } from "@/hooks/useJourney";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
 import type { BillingAccessIssue } from "@/hooks/useMatrixBillingAccess";
 import {
@@ -56,6 +57,14 @@ function BillingStatusBadge({
   );
 }
 
+function OwnHostSetupLink() {
+  const { state, status } = useJourney();
+  if (status !== "ready" || !state?.ownHostSetup) return null;
+  return <a className="block rounded-md border p-4 text-forest underline" href="/connect?host=1">
+    Host your workspace on your own computer for free
+  </a>;
+}
+
 export function BillingSection({
   mode = "settings",
   onCheckoutIntent,
@@ -91,6 +100,7 @@ export function BillingSection({
         />
       </div>
 
+      {(mode === "provisioning" || mode === "device-setup") && <OwnHostSetupLink />}
       <BillingPanel
         active={active}
         entitlement={entitlement}

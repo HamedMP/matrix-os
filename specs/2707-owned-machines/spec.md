@@ -619,3 +619,42 @@ Where the build differs from the design above, or defers part of it:
   files without world-writable dirs, and browser use must run in the owner's
   account session (display, keyring, Chrome profile) rather than a system
   user. PR 4 reuses those fixes, it does not re-solve them.
+
+## Studio workspace host (ENG-756, 2798)
+
+A fresh signed-in owner can install a full host and elect it before choosing paid
+hosting. Keep the platform-issued machine UUID and owned runtime slot stable.
+The host owns the home, Postgres, gateway and shell. A lightweight node becomes
+eligible after full-host installation, owner enrollment and a fresh healthy
+heartbeat. Web, Electron and phone clients open the same slot. Sleep shows the
+host offline. A different machine requires an explicit transfer with the old
+writer fenced and its data recovered. Initial election never replaces a host.
+
+| Operation | Authority | Result |
+| --- | --- | --- |
+| GET /api/auth/workspace-host | Verified owner session | Elected machine and explicit runtime path, or null |
+| PUT /api/auth/workspace-host | Explicit owner bearer | Elect the owner's online full host, idempotently |
+| /connect?host=1 | Public setup page, Clerk for owner operations | Install, approve, choose host, open workspace |
+
+Use the owned-enrollment rate and body limits, UUID validation, and Postgres
+uniqueness per owner. Validate owner, revocation and readiness in the same
+transaction as election. Never switch to a different writer on heartbeat loss.
+Test simultaneous claims, retries, foreign IDs, offline hosts, fresh sign-in
+without an entitlement, and a second client resolving the same route.
+
+### Update acceptance
+
+- Host bundle apply and rollback must drain active in-process turns before
+  stopping their owner. Keep independent terminal keepers running.
+- A planned gateway restart closes admission while existing turns finish.
+  Preserve the caller connection and terminal holder through the drain.
+- A matrix-node update or rollback can restart the node manager while its
+  separately supervised gateway, database and terminal programs continue.
+- Compatible herdr-core handover must reattach the same PTY program. Keep an
+  incompatible core serving its sessions.
+- Electron update detaches its client and reopens the existing machine and
+  terminal. A live test must observe the same child PID, continued output
+  and a completed agent turn across each replacement.
+
+Qualify on disposable local fixtures. Publish a companion site documentation
+PR for supported host platforms and the free onboarding flow after qualification.

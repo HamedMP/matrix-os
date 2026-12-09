@@ -62,6 +62,7 @@ function PrimaryButton({ label, onPress, testID }: { label: string; onPress: () 
 }
 
 interface PlanRequiredProps {
+  ownHostSetup?: true;
   detail: string;
   plansUrl?: string;
   onOpenUrl: (url: string) => void;
@@ -69,13 +70,16 @@ interface PlanRequiredProps {
   onSignOut: () => void;
 }
 
-function PlanRequired({ detail, plansUrl, onOpenUrl, onRefresh, onSignOut }: PlanRequiredProps) {
+function PlanRequired({ detail, plansUrl, ownHostSetup, onOpenUrl, onRefresh, onSignOut }: PlanRequiredProps) {
+  const hostSetup = ownHostSetup && <PrimaryButton label="Use your own computer" testID="journey-own-host"
+    onPress={() => onOpenUrl("https://app.matrix-os.com/connect?host=1")} />;
   if (!allowsExternalPurchaseLinks()) {
     // Store builds: local, neutral copy only. The server detail and plans URL
     // point at purchasing outside the app, so neither is shown here.
     return (
       <Centered scrollable>
-        <Title>No active plan</Title>
+        <Title>{ownHostSetup ? "Connect your computer" : "No active plan"}</Title>
+        {hostSetup}
         <Body>This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account.</Body>
         <PrimaryButton label="Check again" testID="journey-refresh" onPress={onRefresh} />
         <PrimaryButton label="Sign out" testID="journey-sign-out" onPress={onSignOut} />
@@ -85,7 +89,8 @@ function PlanRequired({ detail, plansUrl, onOpenUrl, onRefresh, onSignOut }: Pla
   }
   return (
     <Centered>
-      <Title>Choose your plan</Title>
+      <Title>{ownHostSetup ? "Choose where to run Matrix" : "Choose your plan"}</Title>
+      {hostSetup}
       <Body>{detail}</Body>
       {plansUrl ? (
         <PrimaryButton label="View plans" testID="journey-open-plans" onPress={() => onOpenUrl(plansUrl)} />
@@ -141,7 +146,7 @@ export function JourneyGate({ result, onRetry, onOpenUrl, onRefresh = () => {}, 
         </Centered>
       );
     case "plan_required":
-      return <PlanRequired detail={journey.detail} plansUrl={journey.nextAction.url} onOpenUrl={onOpenUrl} onRefresh={onRefresh} onSignOut={onSignOut} />;
+      return <PlanRequired ownHostSetup={journey.ownHostSetup} detail={journey.detail} plansUrl={journey.nextAction.url} onOpenUrl={onOpenUrl} onRefresh={onRefresh} onSignOut={onSignOut} />;
     case "payment_settling":
       return (
         <Centered>

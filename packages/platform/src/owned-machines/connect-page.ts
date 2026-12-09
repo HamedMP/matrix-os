@@ -11,7 +11,7 @@ function escapeAttr(value: string): string {
  * no cookie-authenticated mutation exists. Machine-reported details are shown
  * as reported, never trusted.
  */
-export function ownedConnectPage(input: { code: string; publishableKey: string | null; nonce: string }): string {
+export function ownedConnectPage(input: { code: string; publishableKey: string | null; nonce: string; hostSetup?: boolean }): string {
   const code = input.code.replace(/[^BCDFGHJKLMNPQRSTVWXZ-]/gi, '').toUpperCase().slice(0, 9);
   const key = input.publishableKey ? escapeAttr(input.publishableKey) : '';
   return `<!DOCTYPE html>
@@ -45,7 +45,15 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
 </head>
 <body>
   <main>
-    <h1>Connect a computer</h1>
+    <h1>${input.hostSetup ? 'Choose your workspace host' : 'Connect a computer'}</h1>
+    ${input.hostSetup ? `<section id="host-setup" hidden>
+      <p>Your host stores your workspace and runs Matrix on your hardware for free. Keep it online to use Matrix from other devices.</p>
+      <p>On a supported Ubuntu or Debian computer, run the full-host installer and approve its connection code.</p>
+      <code>curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- --connect</code>
+      <div id="hosts"></div>
+      <a id="workspace" hidden>Open workspace</a>
+      <button id="refresh-hosts" type="button">Check computers again</button>
+    </section>` : ''}
     <p id="status">Loading...</p>
     <div id="signin"></div>
     <form id="code-form" hidden>
@@ -71,7 +79,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
     </section>
     <section id="done" hidden>
       <p>Connected. Your computer finishes setup on its own, usually within a minute.
-        Then open <a href="/">Matrix</a> and pick it from your computers.</p>
+        Then <a href="/connect?host=1">choose your workspace host</a> or open <a href="/">Matrix</a>.</p>
     </section>
   </main>
   <script nonce="${input.nonce}">
@@ -80,11 +88,11 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
       function el(id) { return document.getElementById(id); }
       function show(id, visible) { el(id).hidden = !visible; }
       function status(text) { el('status').textContent = text; }
-      function request(path, body) {
+      function request(path, body, method) {
         var controller = new AbortController();
         var timer = setTimeout(function () { controller.abort(); }, 10000);
         return window.Clerk.session.getToken().then(function (token) {
-          return fetch(path, { method: 'POST', credentials: 'omit', signal: controller.signal,
+          return fetch(path, { method: method || 'POST', credentials: 'omit', signal: controller.signal,
             headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
             body: JSON.stringify(body) });
         }).finally(function () { clearTimeout(timer); });
@@ -117,10 +125,59 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
           status('Connect this computer to your Matrix account?');
         }).catch(function () { status(messages.unavailable); show('code-form', true); });
       }
+      function showHost(host) {
+        if (!host || typeof host.path !== 'string' || !new RegExp('^/vm/[a-z0-9-]+/~runtime/owned-[0-9a-f]{8}/$').test(host.path)) {
+          throw new Error('Invalid host');
+        }
+        el('hosts').replaceChildren();
+        el('workspace').setAttribute('href', host.path);
+        show('workspace', host.status === 'online');
+        status(host.status === 'online' ? 'Your workspace host is ready.' : 'Your host is offline. Wake it and check again.');
+      }
+      async function refreshHosts() {
+        var refresh = el('refresh-hosts');
+        refresh.disabled = true;
+        el('hosts').replaceChildren(); show('workspace', false);
+        try {
+          var current = await request('/api/auth/workspace-host', undefined, 'GET');
+          if (!current.ok) throw new Error('Unavailable');
+          var host = (await current.json()).host;
+          if (host) { showHost(host); return; }
+          var inventory = await request('/api/auth/owned-computers', undefined, 'GET');
+          if (!inventory.ok) throw new Error('Unavailable');
+          var computers = (await inventory.json()).computers;
+          status(computers.length ? 'Choose the connected computer that will hold your workspace.' : 'Connect your first computer, then check again.');
+          computers.forEach(function (machine) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.disabled = machine.status !== 'online';
+            button.textContent = button.disabled ? machine.name + ' (' + machine.status + ')' : 'Use ' + machine.name + ' as host';
+            button.onclick = async function () {
+              el('hosts').replaceChildren(); refresh.disabled = true;
+              try {
+                var response = await request('/api/auth/workspace-host', { machineId: machine.machineId }, 'PUT');
+                if (!response.ok) throw new Error('Unavailable');
+                showHost((await response.json()).host);
+              } catch (error) {
+                status('Check your computers again to see which host is selected.');
+              } finally { refresh.disabled = false; }
+            };
+            el('hosts').appendChild(button);
+          });
+        } catch (error) {
+          status('Your computers could not be loaded. Check again.');
+        } finally { refresh.disabled = false; }
+      }
       function start() {
         if (!window.Clerk.user) {
           status('Sign in to your Matrix account to connect this computer.');
           window.Clerk.mountSignIn(el('signin'), { forceRedirectUrl: window.location.href, fallbackRedirectUrl: window.location.href });
+          return;
+        }
+        if (el('host-setup')) {
+          show('host-setup', true);
+          el('refresh-hosts').onclick = refreshHosts;
+          void refreshHosts();
           return;
         }
         if (el('code').value.length >= 8) lookup(el('code').value);

@@ -44,6 +44,7 @@ export function approvalPage(
    * script fetches them with the Clerk bearer after sign-in.
    */
   requestDetails = false,
+  ownHostSetup = false,
 ): string {
   // Renders an HTML page that lets a Clerk-authenticated user confirm the
   // device pairing. The Clerk widget is loaded for sign-in if needed; once a
@@ -458,6 +459,18 @@ export function approvalPage(
         if (res.status === 402 || res.status === 404) {
           // New and unprovisioned clients continue through browser billing and return here afterward.
           // With the request details on screen, the owner can deny first instead of being sent away.
+          if (${ownHostSetup}) {
+            renderActionState('Choose a computer', 'Host your workspace for free on your own computer, then return here to connect this device.', 'Check computers again', continueDeviceOnboarding);
+            var actions = document.querySelector('#signin-area .device-state');
+            var link = document.createElement('a');
+            link.href = '/connect?host=1'; link.target = '_blank'; link.rel = 'noopener';
+            link.textContent = 'Use your own computer';
+            actions.appendChild(link);
+            var cloud = document.createElement('button');
+            cloud.type = 'button'; cloud.textContent = 'Set up hosted compute';
+            cloud.onclick = redirectToBillingSetup; actions.appendChild(cloud);
+            return;
+          }
           var denyArea = document.getElementById('deny-area');
           if (denyArea && !denyArea.hidden) {
             renderActionState('Approve after setup', 'Set up your Matrix computer, then come back here to approve. Or deny this sign-in now.', 'Continue setup', redirectToBillingSetup);
