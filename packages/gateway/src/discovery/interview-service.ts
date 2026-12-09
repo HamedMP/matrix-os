@@ -24,6 +24,11 @@ interface ReminderDeliveryAdapter {
   /**
    * Opt in only when the adapter durably deduplicates a reminder key across failures and restarts.
    * Reusing an accepted key must return acceptance. Use a new scope when the backing dedupe store changes.
+   *
+   * Delivery deadline (every adapter, with or without a scope): a reminder call reaches the person
+   * within REMINDER_DELIVERY_DEADLINE_MS of being made, or never. Queued or retried sends must be
+   * dropped once they are that old. Discover keeps a key whose outcome is unknown for that long
+   * after its latest attempt before it lets a new reminder go out.
    */
   reminderIdempotencyScope?: string;
 }

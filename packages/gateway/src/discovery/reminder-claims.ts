@@ -4,6 +4,13 @@ import { sql } from "kysely";
 import type { DiscoveryTrx } from "./database.js";
 
 export const REMINDER_LEASE_MS = 5 * 60_000;
+/**
+ * The delivery deadline every reminder adapter must honour: a call either reaches the person
+ * within this time of being handed over, or never does. An adapter that queues or retries must
+ * drop the reminder once it is this old. It equals the reminder gap, so an attempt that is
+ * given up on has also served its full cooldown.
+ */
+export const REMINDER_DELIVERY_DEADLINE_MS = INTERVIEW_LIMITS.remindMinGapMs;
 export type DeliveryOutcome = "accepted" | "not_delivered" | "unknown";
 
 interface ReminderClaim {
@@ -28,6 +35,8 @@ export interface ReminderScopes {
  * - anything else leaves the claim unresolved (`reminder_unresolved_at`). A timed-out or failed
  *   call may still deliver, so a later refusal proves nothing about it. The same key is retried
  *   until the adapter accepts it, and no new key is minted meanwhile.
+ * Every attempt records when it was handed over (`reminder_attempted_at`). A key is given up
+ * without an outcome only once REMINDER_DELIVERY_DEADLINE_MS has passed since the latest one.
  * A claim whose key the current adapter cannot confirm is never replayed: see reconcileReminders.
  */
 
@@ -48,6 +57,9 @@ export async function claimReminders(
         reminder_claim_id: eb.fn.coalesce("reminder_claim_id", eb.val(newClaimId)),
         reminder_claim_scope: scope,
         reminder_claimed_at: at,
+        // Any attempt may deliver until its outcome is recorded. A retry that is then refused
+        // still moves this forward: that can lengthen the wait, never shorten it.
+        reminder_attempted_at: at,
         // Taking over an existing claim means an earlier attempt has no recorded outcome.
         reminder_unresolved_at: sql<Date | null>`CASE WHEN reminder_claim_id IS NULL THEN NULL ELSE COALESCE(reminder_unresolved_at, ${at}) END`,
       }))
@@ -80,7 +92,7 @@ export async function claimReminders(
  */
 export async function settleReminders(trx: DiscoveryTrx, attempts: ReminderAttempt[], at: Date, completedAt: Date) {
   const settled = { accepted: [] as string[], not_delivered: [] as string[], unknown: [] as string[] };
-  const clearClaim = { reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null };
+  const clearClaim = { reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null, reminder_attempted_at: null };
   const leased = (outcome: DeliveryOutcome) => {
     const matches = attempts.filter((attempt) => attempt.outcome === outcome);
     if (!matches.length) return null;
@@ -117,14 +129,17 @@ export async function settleReminders(trx: DiscoveryTrx, attempts: ReminderAttem
  * existed, one made through an adapter with no idempotency scope, or one from a scope that has
  * since been replaced. Such a key is never replayed. Under the programme lock:
  * 1. the claim gets a durable unresolved status, and
- * 2. once the reminder gap has passed since then, it is settled as one sent reminder, dated at
- *    the ambiguous attempt. The person may have received it, so it counts against the limit
- *    and the next reminder is a new one. An attempt that old can no longer deliver.
+ * 2. once the delivery deadline has passed since the latest attempt that may still deliver, it
+ *    is settled as one sent reminder, dated at that attempt. The person may have received it,
+ *    so it counts against the limit and the next reminder is a new one. The key is kept until
+ *    then: an earlier attempt being old says nothing about a retry made since. A claim from
+ *    before attempts were recorded is dated from when it became unresolved.
  * Returns the interviews whose invitations were settled.
  */
 export async function reconcileReminders(trx: DiscoveryTrx, programmeId: string, scopes: ReminderScopes, at: Date): Promise<string[]> {
   const leaseCutoff = new Date(at.getTime() - REMINDER_LEASE_MS);
-  const gapCutoff = new Date(at.getTime() - INTERVIEW_LIMITS.remindMinGapMs);
+  const deadlineCutoff = new Date(at.getTime() - REMINDER_DELIVERY_DEADLINE_MS);
+  const latestAttempt = sql<Date>`COALESCE(reminder_attempted_at, reminder_unresolved_at)`;
   const settled: string[] = [];
   for (const kind of ["member", "external"] as const) {
     const scope = scopes[kind];
@@ -136,13 +151,13 @@ export async function reconcileReminders(trx: DiscoveryTrx, programmeId: string,
       .$if(scope !== null, (qb) => qb.where(sql<boolean>`reminder_claim_scope IS DISTINCT FROM ${scope}`));
     // The lease timestamp stays, so a holder that returns late can still record its outcome.
     await unconfirmable().where("reminder_unresolved_at", "is", null).set({ reminder_unresolved_at: at }).execute();
-    const rows = await unconfirmable().where("reminder_unresolved_at", "<=", gapCutoff)
-      .set((eb) => ({
+    const rows = await unconfirmable().where("reminder_unresolved_at", "is not", null).where(latestAttempt, "<=", deadlineCutoff)
+      .set({
         remind_count: sql<number>`LEAST(remind_count + 1, ${INTERVIEW_LIMITS.remindMaxPerPerson})`,
-        last_reminded_at: eb.ref("reminder_unresolved_at"),
+        last_reminded_at: latestAttempt,
         updated_at: at,
-        reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null,
-      }))
+        reminder_claim_id: null, reminder_claim_scope: null, reminder_claimed_at: null, reminder_unresolved_at: null, reminder_attempted_at: null,
+      })
       .returning("interview_id").execute();
     settled.push(...rows.map((row) => row.interview_id));
   }

@@ -360,6 +360,47 @@ describe("/api/discovery interviews and invitations", () => {
     expect(await replaced.remind(pid, interview.id, [row!.id])).toMatchObject({ skipped: [{ id: row!.id, reason: "limit" }] });
   });
 
+  it("keeps the reminder key after an adapter change until the delivery deadline has passed since the latest attempt", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    const keys: Array<string | undefined> = [];
+    let lost = true;
+    const options = { db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => undefined };
+    const sendInvite = async ({ reminder, idempotencyKey }: { reminder: boolean; idempotencyKey?: string }) => {
+      if (!reminder) return;
+      keys.push(idempotencyKey);
+      if (lost) throw new Error("lost acknowledgement");
+    };
+    const first = new InterviewService({ ...options, mailer: { sendInvite, reminderIdempotencyScope: "mail-v1" } });
+    await first.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await first.invitations(pid, interview.id)).items;
+    const unknown = { reminded: [], skipped: [{ id: row!.id, reason: "delivery_unknown" }] };
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    expect(await first.remind(pid, interview.id, [row!.id])).toMatchObject(unknown);
+    // A day later the same key is tried again. Its acknowledgement is lost too, so it may still deliver.
+    clock = new Date("2026-12-10T09:30:00.000Z");
+    expect(await first.remind(pid, interview.id, [row!.id])).toMatchObject(unknown);
+    expect(keys).toEqual([expect.any(String), keys[0]]);
+
+    // Half an hour later the dedupe store is replaced. The first attempt is a day old, the latest is not.
+    lost = false;
+    const replaced = new InterviewService({ ...options, mailer: { sendInvite, reminderIdempotencyScope: "mail-v2" } });
+    clock = new Date("2026-12-10T10:00:00.000Z");
+    expect(await replaced.remind(pid, interview.id, [row!.id])).toMatchObject(unknown);
+    expect(keys).toHaveLength(2);
+    expect((await replaced.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 0, lastRemindedAt: null });
+    clock = new Date("2026-12-11T09:29:00.000Z");
+    expect(await replaced.reconcileReminders()).toBe(0);
+
+    // The deadline has passed since the latest attempt: it counts as sent then, not a day earlier.
+    clock = new Date("2026-12-11T09:30:00.000Z");
+    expect(await replaced.reconcileReminders()).toBe(1);
+    expect((await replaced.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 1, lastRemindedAt: "2026-12-10T09:30:00.000Z" });
+    expect(await replaced.remind(pid, interview.id, [row!.id])).toEqual({ reminded: [row!.id], skipped: [], delivered: 1, notDelivered: 0 });
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {
     const interview = await published();
     await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)] } }));
