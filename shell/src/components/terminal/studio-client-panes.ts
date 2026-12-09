@@ -6,6 +6,7 @@ import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { getGatewayUrl } from "@/lib/gateway";
 import { getAllPaneIds, type PaneNode } from "@/stores/terminal-store";
 import { isHerdrRefKey } from "./herdr-shell-session";
+import { paneRects } from "./pane-grid-layout";
 import { StudioPaneChromeContext } from "./studio-pane-chrome";
 import { closePaneInTree, genId, getFirstPaneId, hasPaneId, splitPaneWithPane, terminalSessionName, type Tab } from "./terminal-layout";
 import { parseTerminalRefKey, terminalRefKey } from "./terminal-session-id";
@@ -14,21 +15,11 @@ import { parseTerminalRefKey, terminalRefKey } from "./terminal-session-id";
 export const MAX_STUDIO_PANES = 16;
 
 type Leaf = Extract<PaneNode, { type: "pane" }>;
-type Rect = { x: number; y: number; w: number; h: number };
 type Direction = "left" | "right" | "up" | "down";
 
 function findLeaf(node: PaneNode, paneId: string): Leaf | null {
   if (node.type === "pane") return node.id === paneId ? node : null;
   return findLeaf(node.children[0], paneId) ?? findLeaf(node.children[1], paneId);
-}
-
-function paneRects(node: PaneNode, rect: Rect = { x: 0, y: 0, w: 1, h: 1 }, out = new Map<string, Rect>()): Map<string, Rect> {
-  if (node.type === "pane") return out.set(node.id, rect);
-  const row = node.direction === "horizontal";
-  const first = row ? { ...rect, w: rect.w * node.ratio } : { ...rect, h: rect.h * node.ratio };
-  const second = row ? { ...rect, x: rect.x + first.w, w: rect.w - first.w } : { ...rect, y: rect.y + first.h, h: rect.h - first.h };
-  paneRects(node.children[0], first, out);
-  return paneRects(node.children[1], second, out);
 }
 
 /** The nearest pane on `direction`'s side of `paneId` that shares part of its edge, or null. */
@@ -147,7 +138,7 @@ export function useStudioClientPanes(options: StudioClientPanesOptions) {
     }
   }, []);
 
-  /** The tree PaneGrid shows: only the zoomed pane while one is zoomed. */
-  const view = (tree: PaneNode): PaneNode => (zoomed ? findLeaf(tree, zoomed) ?? tree : tree);
-  return { run: inStudio ? run : null, view };
+  /** The pane PaneGrid shows over the others while one is zoomed; the others stay mounted behind it. */
+  const zoomedIn = (tree: PaneNode): string | null => (zoomed && findLeaf(tree, zoomed) ? zoomed : null);
+  return { run: inStudio ? run : null, zoomedIn };
 }
