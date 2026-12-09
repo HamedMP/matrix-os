@@ -53,11 +53,18 @@ describe("platform computers.list / computers.get", () => {
     const target = { handle: "alice", runtimeSlot: "primary", clerkUserId: "user_alice" };
     attachPlacementTicket(headers, "POST", path, identity, { ...target, clerkUserId: "user_bob" }, SECRET);
     expect(headers.has("x-matrix-placement-ticket")).toBe(false);
-    attachPlacementTicket(headers, "POST", path, identity, target, SECRET);
-    const ticket = headers.get("x-matrix-placement-ticket")!;
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
+    const forwarded = await platform.request("/vm/alice/~runtime/primary" + path, {
+      method: "POST",
+      headers: { host: "app.matrix-os.com", authorization: "Bearer clerk-session", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(forwarded.status).toBe(200);
+    const ticket = new Headers(upstream.mock.calls.at(-1)?.[1]?.headers).get("x-matrix-placement-ticket");
+    expect(ticket).toBeTruthy();
     async function read(overrides: Record<string, string> = {}) {
       return platform.request("/internal/mission/placements", {headers:{
-        "x-matrix-placement-ticket": ticket, "x-matrix-placement-owner": identity.userId,
+        "x-matrix-placement-ticket": ticket!, "x-matrix-placement-owner": identity.userId,
         "x-matrix-placement-handle": target.handle, "x-matrix-placement-slot": target.runtimeSlot,
         "x-matrix-placement-operation": "agents.fleet.get", ...overrides,
       }});
@@ -82,10 +89,11 @@ describe("platform computers.list / computers.get", () => {
     const repo = createApiTokenRepository(db);
     const owner = "user_alice";
     const { token } = await repo.create(owner, { name: "placement", bundle: "read_only", computers: ["build"], expiresInDays: 30 }, "test");
-    const { accessToken } = await issueApiAccessJwt({ secret: key, owner, token });
+    const issued = await issueApiAccessJwt({ secret: key, owner, token });
+    expect(issued).not.toBeNull();
     const read = (slot: string) => platform.request("/internal/mission/placements", {
       headers: {
-        authorization: `Bearer ${accessToken}`,
+        authorization: `Bearer ${issued!.accessToken}`,
         "x-matrix-placement-owner": owner,
         "x-matrix-placement-slot": slot,
         "x-matrix-placement-operation": "agents.fleet.get",
