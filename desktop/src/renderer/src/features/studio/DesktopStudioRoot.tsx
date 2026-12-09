@@ -11,6 +11,7 @@ import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
+import { presenceBadge, terminalPresence } from "./terminal-presence";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
@@ -194,9 +195,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computerIds = computers.map((entry) => entry.id).join("\n");
   const identities = useMemo(() => assignComputerIdentities(computerIds.split("\n")), [computerIds]);
   const computerMarks = useMemo(() => [...identities.values()], [identities]);
+  // Herdr presence per terminal tab: agent mark + status on the tab, and in its pane header.
+  const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts), [data.namedSessions, localFacts]);
   const tabViews = useMemo(
-    () => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id)),
-    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers],
+    () => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
+      const presence = presenceOf(tab.sessionName);
+      return presence ? { agent: presence.agent, badge: presenceBadge(presence.status) } : null;
+    }),
+    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf],
   );
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
@@ -281,6 +287,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
               ) : tab.kind === "terminal" && tab.sessionName ? (
                 <StudioTerminalPane
                   tabId={tab.id}
+                  presence={presenceOf(tab.sessionName)}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
                   findRequest={terminalKeys.tabId === tab.id ? terminalKeys.find : 0}

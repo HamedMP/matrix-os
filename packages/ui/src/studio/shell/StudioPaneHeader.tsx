@@ -1,6 +1,8 @@
 import { useState, type KeyboardEvent } from "react";
 import { SquareTerminal, X } from "lucide-react";
 import { terminalDefaultBindings } from "@matrix-os/contracts";
+import { AgentLogo } from "../../agent-logo.js";
+import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { MachineChip } from "../primitives/MachineChip.js";
@@ -22,6 +24,25 @@ export interface StudioPaneHeaderProps {
   onRename?: (name: string) => void;
   /** Bumped by the host (F2) to start renaming this pane. */
   renameRequest?: number;
+  /** The agent running in the pane ("claude", "codex", "opencode", "pi"…): its real mark follows the status. */
+  agent?: string | null;
+  /** What it is doing now (Herdr status line, last action), faint after the path. */
+  activity?: string | null;
+}
+
+/** "claude-code" (Herdr's app name) and "claude" both mean Claude. */
+function agentKind(agent: string | null | undefined) {
+  const kind = agent === "claude-code" ? "claude" : agent ?? "";
+  return isAgentLogoKind(kind) ? kind : null;
+}
+
+const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", hermes: "Hermes", openclaw: "OpenClaw" };
+
+/** The agent's real mark at Figma's 16 px (Agent mark `3030:230`), named for assistive tech. */
+export function PaneAgentMark({ agent, size = 16 }: { agent: string | null | undefined; size?: number }) {
+  const kind = agentKind(agent);
+  if (!kind) return null;
+  return <span className="st-pane-agent" role="img" aria-label={AGENT_NAMES[kind] ?? kind}><AgentLogo kind={kind} label={kind} size={size} /></span>;
 }
 
 const MAX_TERMINAL_NAME = 120;
@@ -64,12 +85,13 @@ function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeader
 }
 
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
-export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest }: StudioPaneHeaderProps) {
+export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
-      {status ? <Status status={status} /> : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
+      {status ? <Status status={status} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
+      <PaneAgentMark agent={agent} />
       <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
-      {path ? <span className="st-pane-header-context">{path}</span> : null}
+      {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}
       <span className="st-pane-header-spacer" />
       {computer ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} /> : null}
       <span className="st-pane-header-controls" ref={controlsRef} />

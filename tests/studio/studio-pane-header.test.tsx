@@ -25,6 +25,16 @@ describe("Studio pane header and hints", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  // Herdr/Figma 3b.1: a pane running an agent shows its status, the agent's mark and what it is doing.
+  it("shows the agent's mark and activity next to the status, and nothing extra for a plain shell", () => {
+    const { rerender } = render(<StudioPaneHeader title="fix-ci" path="~/matrix-os" status="working" agent="claude" activity="Running tests again" />);
+    const header = screen.getByRole("group", { name: "fix-ci pane" });
+    expect(within(header).getByRole("img", { name: "Claude" })).toBeInTheDocument();
+    expect(header).toHaveTextContent("Running tests again");
+    rerender(<StudioPaneHeader title="shell" />);
+    expect(screen.queryByRole("img", { name: "Claude" })).toBeNull();
+  });
+
   // Herdr F2 rename: the host bumps renameRequest; the title becomes a field; Enter saves, Escape keeps the name.
   it("renames on request or double-click: Enter saves a trimmed name, Escape cancels", () => {
     const onRename = vi.fn();
