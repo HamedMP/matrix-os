@@ -17,6 +17,7 @@ import {
 } from "../coding-agents/pi-process-environment.js";
 
 const COMMAND_TIMEOUT_MS = 5_000;
+const OPENCODE_STARTUP_TIMEOUT_MS = 90_000;
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const MAX_MODELS_PER_HARNESS = 256;
 const MAX_MODELS_PER_PROVIDER = 256;
@@ -48,6 +49,35 @@ type RunCommand = (
     env: Record<string, string>;
   },
 ) => Promise<{ stdout: string; stderr: string }>;
+
+/** OpenCode's first model listing initializes its home. Keep one bounded process across foreground retries. */
+function createOpenCodeProbe(run: RunCommand, homePath: string, now: () => Date) {
+  let pending: Promise<GenericHarnessModelRoute[]> | undefined;
+  let completedAt: number | undefined;
+  return async (env: Record<string, string>) => {
+    if (!pending || (completedAt !== undefined && +now() - completedAt >= CACHE_TTL_MS)) {
+      completedAt = undefined;
+      pending = timeSettingsStage("opencode_models", () => run("opencode", ["models"], {
+        cwd: homePath, timeoutMs: OPENCODE_STARTUP_TIMEOUT_MS, maxOutputBytes: MAX_OUTPUT_BYTES,
+        env: { ...env, NO_COLOR: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_AUTOUPDATE: "1" },
+      })).then(result => parseOpenCodeModelCatalog(result.stdout)).finally(() => { completedAt = +now(); });
+    }
+    const attempt = pending;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const routes = await Promise.race([attempt, new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), COMMAND_TIMEOUT_MS);
+      })]);
+      if (routes !== null && pending === attempt) pending = undefined;
+      return routes;
+    } catch (error) {
+      if (pending === attempt) pending = undefined;
+      throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+}
 
 const execFileAsync = promisify(execFile);
 const defaultRun: RunCommand = async (command, args, options) => {
@@ -253,6 +283,7 @@ export function createGenericHarnessModelCatalogReader(options: {
   const profileObservers = enabled.map((harness) => ({ harness, observe: createGenericNativeProfileObserver() }));
   const run = options.run ?? defaultRun;
   const now = options.now ?? (() => new Date());
+  const readOpenCode = createOpenCodeProbe(run, options.homePath, now);
   let cached: { expiresAt: number; value: GenericHarnessModelCatalog } | null = null;
 
   async function observe(value: GenericHarnessModelCatalog, env: Record<string, string>): Promise<GenericHarnessModelCatalog> {
@@ -282,35 +313,30 @@ export function createGenericHarnessModelCatalogReader(options: {
       delete env.FORCE_COLOR;
       if (!input.refresh && cached && cached.expiresAt > currentTime.getTime()) return observe(cached.value, env);
       const results = await Promise.allSettled(enabled.map(async (harness) => {
-        const command = harness === "pi" ? resolvePiCommand(undefined, env) : "opencode";
-        const args = harness === "pi" ? [
+        if (harness === "opencode") return { harness, routes: await readOpenCode(env) };
+        const result = await timeSettingsStage("pi_models", () => run(resolvePiCommand(undefined, env), [
           "--list-models", "--offline", "--no-extensions", "--no-skills",
           "--no-prompt-templates", "--no-context-files", "--no-approve",
-        ] : ["models"];
-        const result = await timeSettingsStage(harness === "pi" ? "pi_models" : "opencode_models", () => run(command, args, {
+        ], {
           cwd: options.homePath,
           timeoutMs: COMMAND_TIMEOUT_MS,
           maxOutputBytes: MAX_OUTPUT_BYTES,
-          env: harness === "opencode" ? {
-            ...env,
-            NO_COLOR: "1",
-            OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-            OPENCODE_DISABLE_AUTOUPDATE: "1",
-          } : env,
+          env,
         }));
-        return {
-          harness,
-          routes: harness === "pi"
-            ? parsePiModelCatalog(result.stdout)
-            : parseOpenCodeModelCatalog(result.stdout),
-        };
+        return { harness, routes: parsePiModelCatalog(result.stdout) };
       }));
+      let warming = false;
       const failures = new Set<CodingHarness>();
       const perHarness = new Map<CodingHarness, ProviderModelProvider[]>();
       for (let index = 0; index < results.length; index += 1) {
         const result = results[index]!;
         const harness = enabled[index]!;
-        if (result.status === "rejected" || result.value.routes.length === 0) {
+        if (result.status === "fulfilled" && result.value.routes === null) {
+          warming = true;
+          failures.add(harness);
+          continue;
+        }
+        if (result.status === "rejected" || !result.value.routes?.length) {
           console.warn(`[provider-settings] ${harness} model catalog unavailable`);
           failures.add(harness);
           continue;
@@ -343,7 +369,7 @@ export function createGenericHarnessModelCatalogReader(options: {
           ? harnessProviders.map((provider) => projectSource(harness, provider, currentTime))
           : []);
       const value = { providers, accessSources, failures: [...failures] };
-      cached = { expiresAt: currentTime.getTime() + CACHE_TTL_MS, value };
+      cached = warming ? null : { expiresAt: +now() + CACHE_TTL_MS, value };
       return observe(value, env);
     },
   };
