@@ -3,6 +3,9 @@ import type {
   MentionTarget, MissionActivity, Move, MoveOptionsResponse, MoveRequest, PageSendRequest, PermissionRule, PermissionRuleCreateRequest,
   PermissionRulesResponse, ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
+import { HeavyQueueItemSchema, JobComputerSchema, MoveSchema, PermissionRuleSchema, ReclaimProposalSchema } from "@matrix-os/contracts/agents-mission";
+import { z } from "zod/v4";
+import type { GatewayNamespaces } from "../namespaces.js";
 import type { CallOptions } from "../transport.js";
 
 /**
@@ -60,4 +63,92 @@ export interface AgentsMissionClient {
     /** Owner-only: drops the archive's expiry ("Keep forever"). */
     keepArchive(input: { jobComputerId: string }, options?: CallOptions): Promise<JobComputer>;
   };
+}
+
+const adapters = new WeakMap<object, AgentsMissionClient>();
+
+/** Posts one human-only act to `/api/agents/mission/<act>` with the host's session, returning the parsed `result`. */
+export type MissionHumanTransport = (act: string, body: unknown, options?: CallOptions) => Promise<unknown>;
+
+const MovesResultSchema = z.object({ moves: z.array(MoveSchema).max(10) });
+const DecidedSchema = z.object({ decided: z.literal(true) });
+const QueuedSchema = z.object({ queued: z.literal(true) });
+const HUMAN_TIMEOUT_MS = 10_000;
+const ERROR_CODES = new Set<string>(["invalid_request", "denied", "not_found", "conflict", "busy", "unavailable", "too_large"]);
+const STATUS_CODE: Record<number, string> = { 400: "invalid_request", 403: "denied", 404: "not_found", 409: "conflict", 413: "too_large", 429: "busy" };
+
+/**
+ * The human-only acts (Move, Always allow, answering a prompt, Start anyway, Run elsewhere, Reclaim, job computers,
+ * resume) need a browser session the App OS path cannot prove, so they go to the agents routes. `fetch` is the
+ * host's session-carrying fetch; every request times out.
+ */
+export function createMissionHumanTransport(options: { baseUrl?: string; fetch?: typeof fetch } = {}): MissionHumanTransport {
+  const send = options.fetch ?? fetch;
+  return async (act, body, call) => {
+    const timeout = AbortSignal.timeout(Math.min(call?.timeoutMs ?? HUMAN_TIMEOUT_MS, HUMAN_TIMEOUT_MS * 6));
+    const response = await send(`${options.baseUrl ?? ""}/api/agents/mission/${act}`, {
+      method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      signal: call?.signal ? AbortSignal.any([call.signal, timeout]) : timeout,
+    });
+    let payload: { result?: unknown; error?: unknown } | null = null;
+    try {
+      payload = await response.json() as { result?: unknown; error?: unknown };
+    } catch (error: unknown) {
+      // A non-JSON body (proxy error page) is reported by status below, never shown.
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (!response.ok || !payload) {
+      const named = typeof payload?.error === "string" && ERROR_CODES.has(payload.error) ? payload.error : null;
+      throw new Error(named ?? STATUS_CODE[response.status] ?? "unavailable");
+    }
+    return payload.result;
+  };
+}
+
+/**
+ * The transport-backed `AgentsMissionClient` over a computer's generated `agents.*` namespace
+ * (`client.computer(slot)` or the root client for this computer) plus the human-act transport.
+ * One adapter per client; without a human transport the human-only acts fail closed.
+ */
+export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "agents">, humanTransport?: MissionHumanTransport): AgentsMissionClient {
+  const cached = adapters.get(computer);
+  if (cached) return cached;
+  const a = computer.agents;
+  const human = async <T>(act: string, input: unknown, o: CallOptions | undefined, schema: z.ZodType<T>): Promise<T> => {
+    if (!humanTransport) throw new Error("unavailable");
+    // A drifting gateway fails closed here instead of rendering unknown shapes.
+    return schema.parse(await humanTransport(act, input, o));
+  };
+  const client: AgentsMissionClient = {
+    goals: { list: (input, o) => a.goals.list(input ?? {}, o), get: (input, o) => a.goals.get(input, o) },
+    fleet: { get: (o) => a.fleet.get({}, o) },
+    moves: {
+      list: async (o) => (await a.moves.list({}, o)).moves,
+      options: (input, o) => a.moves.options(input, o),
+      start: async (input, o) => (await human<{ moves: Move[] }>("moves/start", input, o, MovesResultSchema)).moves,
+      get: (input, o) => a.moves.get(input, o),
+      cancel: (input, o) => a.moves.cancel(input, o),
+    },
+    permissionRules: { list: (o) => a.rules.list({}, o), create: (input, o) => human("rules/create", input, o, PermissionRuleSchema), revoke: (input, o) => a.rules.revoke(input, o) },
+    activity: { get: (o) => a.activity.get({}, o), decide: (input, o) => human("activity/decide", input, o, DecidedSchema) },
+    heavyQueue: {
+      list: async (input, o) => (await a.heavyQueue.list(input, o)).items,
+      startAnyway: (input, o) => human("heavy-queue/start-anyway", input, o, HeavyQueueItemSchema),
+      runElsewhere: (input, o) => human("heavy-queue/run-elsewhere", input, o, HeavyQueueItemSchema),
+    },
+    pages: { get: (input, o) => a.pages.get(input, o), send: (input, o) => a.pages.send(input, o) },
+    refs: { search: async (input, o) => (await a.refs.search(input, o)).targets },
+    backlinks: { list: async (input, o) => (await a.backlinks.list(input, o)).backlinks },
+    capacity: {
+      get: (o) => a.capacity.get({}, o),
+      reclaim: (input, o) => human("capacity/reclaim", input, o, ReclaimProposalSchema),
+      dismiss: (input, o) => a.capacity.dismiss(input, o),
+      quoteJobComputer: (input, o) => a.capacity.quoteJobComputer(input, o),
+      createJobComputer: (input, o) => human("capacity/job-computers", input, o, JobComputerSchema),
+      resumeArchive: (input, o) => human("capacity/resume-archive", input, o, QueuedSchema),
+      keepArchive: (input, o) => a.capacity.keepArchive(input, o),
+    },
+  };
+  adapters.set(computer, client);
+  return client;
 }

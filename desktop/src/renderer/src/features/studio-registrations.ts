@@ -33,7 +33,10 @@ import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins"
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
-import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; // WS-4 mission control
+import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
+import { createAgentsMissionClient, createMissionHumanTransport } from "@matrix-os/client";
+import { electronFetch, matrixClientFor } from "../lib/matrix-client";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 
 const host = studioHost.host;
 registerStudioBuiltins();
@@ -53,6 +56,11 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudio(host); // WS-9 agent browser use
 registerMissionControlStudio(host); // WS-4 mission control
+// The signed-in computer's client, re-resolved on sign-in, reconnect and computer switch (useConnection notifies).
+setMissionClientResolver((computerId) => {
+  const api = useConnection.getState().api;
+  return api && computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(matrixClientFor(api), createMissionHumanTransport({ fetch: electronFetch(api) })) : null;
+}, (onChange) => useConnection.subscribe(onChange));
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1

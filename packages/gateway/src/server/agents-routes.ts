@@ -7,7 +7,7 @@ import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { AgentsDatabase } from "../agents/database.js";
 import { readAgentsFlags } from "../agents/flags.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../agents/services.js";
-import { createAgentsRouteContext } from "../agents/routes/context.js";
+import { createAgentsRouteContext, type AgentsRouteContext } from "../agents/routes/context.js";
 import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
 import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
@@ -33,6 +33,8 @@ import { AGENT_APPROVALS_PORT, createAgentApprovalsPort, gateAgentApprovalsPort 
 import { createWaitObserver } from "../agents/wait-observer.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
+import { missionServicesFactory, registerMissionOperations } from "../agents/mission/operations.js";
+import { createMissionHumanRoutes } from "../agents/mission/human-routes.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
@@ -43,6 +45,8 @@ import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 export interface AgentOrchestrationMount {
   /** Starts (once) and resolves to the services, or null when killed, misconfigured or startup failed. */
   services(): Promise<AgentOrchestrationServices | null>;
+  /** The owner/flag/person checks the agents routes use, for routes mounted beside them. */
+  routeContext: AgentsRouteContext;
   /** The request-time gate (featureGate port, else the MATRIX_FLAGS stub; the kill switch wins). */
   enabled(): Promise<boolean>;
   /** The services if something already started them, else null (never starts them). */
@@ -172,6 +176,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   if (!options.deferRoutes) mountRoutes();
   return {
     services: start,
+    routeContext: context,
     enabled: isEnabled,
     started: () => ready,
     mountRoutes,
@@ -261,6 +266,23 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   ctx.terminalAgents.setOrchestration(createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)));
   // App OS operations (agents.* in public-api/domains/agents.ts): the SDK, CLI and MCP path.
   registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
+  // Swarm mission control (agents-mission domain), behind `agents_mission_control` on top of WS-4's gate.
+  const missionServices = missionServicesFactory({ db: ctx.kysely, agents: () => mount.services() });
+  registerMissionOperations({ services: missionServices, ownerIds: ctx.ownerIds, env: ctx.env });
+  // Human-only mission acts (browser proof via isHumanCaller), behind agents_mission_control too.
+  const missionGate = async (): Promise<boolean> => {
+    const gate = ctx.ports.get(FEATURE_GATE_PORT);
+    // Fail closed like WS-4: the MATRIX_FLAGS stub decides only when no gate is provided.
+    if (!gate) {
+      const items = (ctx.env.MATRIX_FLAGS ?? "").split(",").map((item) => item.trim());
+      return !items.includes("-agents_mission_control") && (items.includes("all") || items.includes("agents_mission_control"));
+    }
+    return gate.isEnabled("agents_mission_control").catch((error: unknown) => {
+      console.warn("[mission] feature gate unavailable:", error instanceof Error ? error.name : "unknown_error");
+      return false;
+    });
+  };
+  ctx.app.route("/api/agents", createMissionHumanRoutes({ context: mount.routeContext, services: missionServices, missionEnabled: missionGate }));
   // With the flag off or startup failed, the routes still answer 503, never 404.
   mount.mountRoutes();
   return {

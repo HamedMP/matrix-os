@@ -4,7 +4,8 @@ import path from "node:path";
 import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  BOARD_VISIBLE_ROWS, createMissionFixtureClient, hiddenGoalsLine, layerStateLine, moveSteps, pct, programCountPills, registerMissionControlStudio, sortGoals, untilReset,
+  BOARD_VISIBLE_ROWS, createMissionFixtureClient, hiddenGoalsLine, layerStateLine, missionClient, moveSteps, pct, programCountPills, registerMissionControlStudio,
+  setMissionClientResolver, sortGoals, untilReset,
 } from "../../../packages/ui/src/mission-control/index.js";
 import { mentionQuery } from "../../../packages/ui/src/mission-control/MentionComposer.js";
 import { settingsPages, visibleSettingsPages } from "../../../packages/ui/src/settings/registry.js";
@@ -76,5 +77,17 @@ describe("registerMissionControlStudio", () => {
     expect(visibleSettingsPages(settingsPages.list(), (flag) => flag === "agents_mission_control").some((p) => p.id === "permission-rules")).toBe(true);
     remove();
     expect(tabSurfaces.get("builtin:__mission-control__")).toBeUndefined();
+  });
+});
+
+describe("missionClient swap point", () => {
+  // Fault: an unbound host showing invented fixture rows as if they were real.
+  it("fails closed until a host binds its computer, then uses the bound client", async () => {
+    await expect(missionClient().goals.list()).rejects.toThrow("unavailable");
+    const bound = createMissionFixtureClient({ now });
+    const undo = setMissionClientResolver(() => bound);
+    expect(missionClient()).toBe(bound);
+    undo();
+    await expect(missionClient().fleet.get()).rejects.toThrow("unavailable");
   });
 });

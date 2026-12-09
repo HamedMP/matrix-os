@@ -24,7 +24,10 @@ import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
-import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; // WS-4 mission control
+import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
+import { createAgentsMissionClient, createMissionHumanTransport } from "@matrix-os/client";
+import { getShellMatrixClient } from "@/lib/matrix-client";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
@@ -46,6 +49,9 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudio(host); // WS-9 agent browser use
 registerMissionControlStudio(host); // WS-4 mission control
+// The same-origin gateway is this window's computer; other computers' tabs fail closed until WS-3 maps ids to slots.
+const missionHuman = createMissionHumanTransport(); // same-origin session, like getShellMatrixClient
+setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient(), missionHuman) : null));
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1
