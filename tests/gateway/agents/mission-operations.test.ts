@@ -1,3 +1,4 @@
+import { bindFleetCredit } from "../../../packages/gateway/src/server/funded-ai-services.js";
 import { MatrixClientError } from "../../../packages/client/src/errors.js";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,11 +16,13 @@ import { createAgentsTestDb, OWNER } from "./support.js";
 // starting work on another computer, spending money or approving a prompt.
 describe("agents mission App OS operations", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
+  const readCredit = vi.fn();
   let flags = new Set(["studio_v2_agents", "agents_mission_control"]);
   const call = (operation: string, input: unknown, principal: { userId: string; source: string } = { userId: OWNER, source: "jwt" }) =>
     createOperationHandlerLookup({ isEnabled: async (flag) => flags.has(flag) })(operation as never)!(principal as never, input);
 
   beforeEach(async () => {
+    readCredit.mockReset();
     fixture = await createAgentsTestDb();
     flags = new Set(["studio_v2_agents", "agents_mission_control"]);
     const db = fixture.db as unknown as Kysely<MissionDatabase>;
@@ -33,7 +36,7 @@ describe("agents mission App OS operations", () => {
       pages: createPagesService({ db, decisions, send: vi.fn() }),
     };
     clearOperationHandlers();
-    registerMissionOperations({ services: async () => services, ownerIds: [OWNER], env: { NODE_ENV: "production" } });
+    registerMissionOperations({ services: async () => services, ownerIds: [OWNER], managedCredit: bindFleetCredit({ identity: { ownerId: OWNER, machineId: "test-machine", runtimeSlot: "primary" } }, "primary", { getManagedCreditObservation: readCredit }), env: { NODE_ENV: "production" } });
   });
   afterEach(async () => {
     clearOperationHandlers();
@@ -50,6 +53,23 @@ describe("agents mission App OS operations", () => {
     expect(await call("agents.goals.list", {}, { userId: "someone_else", source: "jwt" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     flags.delete("agents_mission_control");
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: false, error: { code: "unavailable" } });
+  });
+
+  it("reports remaining Matrix credit only to the matching owner, and keeps Fleet available when the ledger cannot answer", async () => {
+    const current = { usage: { state: "current", remainingMicrousd: 4219999, spentTodayMicrousd: 990000, limitMicrousd: 20000000 } };
+    readCredit.mockResolvedValueOnce(current);
+    expect(await call("agents.fleet.get", {})).toMatchObject({ result: { creditMinor: 421, creditLimitMinor: null } });
+    readCredit.mockResolvedValueOnce({ usage: { ...current.usage, remainingMicrousd: 0 } });
+    expect(await call("agents.fleet.get", {})).toMatchObject({ result: { creditMinor: 0 } });
+    readCredit.mockResolvedValueOnce({ usage: { ...current.usage, state: "stale" } }).mockRejectedValueOnce(new Error("ledger offline"));
+    for (let i = 0; i < 2; i++) expect(await call("agents.fleet.get", {})).toMatchObject({ result: { computers: [{ name: "Main computer" }], creditMinor: null } });
+    expect(await call("agents.fleet.get", {}, { userId: OWNER, source: "api-token" })).toMatchObject({ result: { creditMinor: null } });
+    const dispatch = createOperationHandlerLookup({ isEnabled: async () => true })("agents.fleet.get")!;
+    expect(await dispatch({ userId: OWNER, source: "jwt" }, {}, { binding: "installed", identity: "example" } as never))
+      .toMatchObject({ result: { creditMinor: null } });
+    expect(await call("agents.fleet.get", {}, { userId: "another", source: "jwt" })).toMatchObject({ ok: false });
+    expect(readCredit).toHaveBeenCalledTimes(4);
+    expect(bindFleetCredit({ identity: { ownerId: OWNER, machineId: "test-machine", runtimeSlot: "other" } }, "primary", { getManagedCreditObservation: readCredit })).toBeUndefined();
   });
 
   it("reports a completed owner account read even when the inventory is empty", async () => {

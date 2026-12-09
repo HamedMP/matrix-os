@@ -64,6 +64,7 @@ export interface StudioV2StartupContext {
   pushAdapter: PushAdapter;
   appAiRoutes?: AppAiRouteRuntime | null;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
+  managedCredit?: import("../agents/mission/operations.js").MissionCreditSource;
   terminalAgents: TerminalAgentServices;
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];

@@ -1,6 +1,7 @@
 import os from "node:os";
 import type { Kysely } from "kysely";
 import { appOsFailure, type AppOsCallReply } from "@matrix-os/contracts/app-os";
+import type { ProviderManagedCreditObservation } from "@matrix-os/contracts";
 import type { FleetComputer } from "@matrix-os/contracts/agents-mission";
 import type { AgentsErrorCode } from "@matrix-os/contracts/agents-orchestration";
 import { registerOperationHandler, type OperationContext } from "../../public-api/operation-handlers.js";
@@ -74,11 +75,28 @@ export function missionServicesFactory(deps: {
   };
 }
 
+/** The existing read-only Settings observation is bound to the funding runtime's owner. */
+export interface MissionCreditSource {
+  ownerId: string;
+  read(options: { signal?: AbortSignal }): Promise<ProviderManagedCreditObservation>;
+}
+
+async function remainingCreditMinor(source: MissionCreditSource, signal?: AbortSignal): Promise<number | null> {
+  try {
+    const { usage } = await source.read({ signal });
+    return usage.state === "current" ? Math.floor(usage.remainingMicrousd / 10_000) : null;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    console.warn("[mission] Fleet credit unavailable:", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
 /**
  * Serves the mission-control operations (public-api/domains/agents-mission.ts). Same gate as WS-4's operations plus
  * `agents_mission_control`; `agents.approve` operations need an interactive owner session (human-only scope).
  */
-export function registerMissionOperations(deps: { services: () => Promise<MissionServices | null>; ownerIds: readonly string[]; env?: Record<string, string | undefined> }): void {
+export function registerMissionOperations(deps: { services: () => Promise<MissionServices | null>; ownerIds: readonly string[]; managedCredit?: MissionCreditSource; env?: Record<string, string | undefined> }): void {
   const owners = [...new Set(deps.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const env = deps.env ?? process.env;
 
@@ -106,7 +124,12 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
   registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId)));
   registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, (s) => s.board.createGoal(s.ownerId, input)));
   registerOperationHandler("agents.fleet.get", (p, input, ctx) => run(p, ctx, false, async (s) => {
-    const snapshot = await s.board.fleet(s.ownerId);
+    const credit = deps.managedCredit;
+    const ownerRead = credit && credit.ownerId === p.userId && s.ownerId === p.userId && ctx.caller.kind === "owner"
+      && (p.source === "jwt" || p.source === "platform-verified");
+    const [fleet, remaining] = await Promise.all([s.board.fleet(s.ownerId), ownerRead ? remainingCreditMinor(credit, ctx.signal) : null]);
+    // The ledger reports a monthly spending cap, but does not report the pool's starting balance.
+    const snapshot = remaining === null ? fleet : { ...fleet, creditMinor: remaining };
     if (input.includeAccountsSource) return snapshot;
     // Previously shipped Studio clients reject additional response fields.
     const { accountsSource: _accountsSource, ...legacy } = snapshot;
