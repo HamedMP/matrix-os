@@ -1,3 +1,4 @@
+import { randomFillSync } from "node:crypto";
 import { createContext, runInContext, type Context } from "node:vm";
 import { TextDecoder } from "node:util";
 import {
@@ -8,6 +9,8 @@ import {
 import { buildMobileAppBridgeScript, createMobileAppCapabilityBroker } from "../lib/app-capability-bridge";
 import { createAppOsApprovals } from "../lib/app-os-approvals";
 import { createMobileAppOsHost } from "../lib/app-os-host";
+
+const randomValues = jest.fn((bytes: Uint8Array) => randomFillSync(bytes));
 
 const runtimeUrl = "https://app.matrix-os.com/vm/fixture/apps/notes/?session=fixture";
 const installation = "c".repeat(64);
@@ -31,9 +34,12 @@ class FakeSocket {
   opens() { return this.sent.filter((frame) => frame.type === "open"); }
 }
 
+const keyScripts = (scripts: string[]) => scripts.filter((script) => script.includes("__matrixAppOsKey"));
+const keyFrom = (script: string | undefined) => /"key":"([a-f0-9]{32})"/.exec(script ?? "")?.[1];
+
 let cleanup: Array<() => void> = [];
 type Reply = (body: Record<string, unknown>, path: string) => Response | Promise<Response>;
-function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: string | null = installation) {
+function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: string | null = installation, platform?: string, name: string | undefined = "Verified Notes") {
   const sockets: FakeSocket[] = [];
   const scripts: string[] = [];
   const answers: Array<(allowed: boolean) => void> = [];
@@ -44,7 +50,9 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
     (path === APP_GRANTS_PATH ? AppOsGrantRequestSchema : AppOsCallRequestSchema).parse(JSON.parse(init.body as string)), path,
   ));
   const connection = {
-    computer: "https://app.matrix-os.com/vm/fixture", name: "Verified Notes", request,
+    computer: "https://app.matrix-os.com/vm/fixture", name: name || undefined,
+    // As the real one: the last thing before a request leaves the phone.
+    request: async (path: string, init: RequestInit, beforeSend?: () => Promise<void>) => { await beforeSend?.(); return request(path, init); },
     openSocket: jest.fn(async (_app: string, _installation: string, _signal: AbortSignal) => {
       const socket = new FakeSocket();
       sockets.push(socket);
@@ -56,9 +64,12 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   let delivering = true;
   let undelivered: string[] = [];
   const broker = createMobileAppCapabilityBroker({
-    app: "notes", runtimeUrl, launchId: "launch", request: bridgeRequest,
+    app: "notes", runtimeUrl, launchId: "launch", platform, request: bridgeRequest,
     reply: (script) => { scripts.push(script); if (delivering) runInContext(script, context); else undelivered.push(script); },
-    appOs: () => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals }),
+    appOs: {
+      randomValues,
+      createHost: (present) => createMobileAppOsHost({ app: "notes", installation: loaded ?? undefined, launch: "launch", connection: () => connection, approvals, present }),
+    },
   });
   const posted: string[] = [];
   const listeners: Record<string, () => void> = {};
@@ -93,8 +104,12 @@ function launch(reply: Reply = () => json({ ok: true, result: list }), loaded: s
   const calls = (path: string) => request.mock.calls.filter(([target]) => target === path).map(([, init]) => JSON.parse(init.body as string));
   return {
     answers, ask, bridgeRequest, broker, calls, connection, listeners, load, open, posted, request, run, scripts, sockets, subscribe,
+    /** What the bridge puts on every App OS message of the current document. */
+    identity: () => ({ documentId: JSON.parse(posted.filter((data) => data.includes("matrix:app-ready")).at(-1)!).documentId as string, key: keyFrom(keyScripts(scripts).at(-1)) }),
     events: () => JSON.parse(JSON.stringify((context as unknown as { events: unknown[] }).events)) as unknown[],
     stall: () => { delivering = false; },
+    /** Another page is current, and its bridge never announced itself. */
+    leave: () => { context = createContext({ window: {} }); },
     resume: () => { delivering = true; for (const script of undelivered.splice(0)) runInContext(script, context); },
   };
 }
@@ -185,6 +200,14 @@ describe("approval", () => {
     expect(app.scripts.join("")).not.toContain(installation);
   });
 
+  it("asks nothing without a name", async () => {
+    const app = launch(untilGranted(), installation, undefined, "");
+    const pending = app.run("MatrixOS.terminal.tabs.list()").catch((error: unknown) => error);
+    await settle();
+    expect(app.ask).not.toHaveBeenCalled();
+    await expect(pending).resolves.toMatchObject({ code: "unavailable" });
+  });
+
   it("keeps the installation out of the page when the retry is challenged again", async () => {
     const app = launch((_body, path) => path === APP_GRANTS_PATH ? json({ ok: true, result: null }) : json(challenge));
     const pending = app.run("MatrixOS.terminal.tabs.list()").catch((error: unknown) => error);
@@ -241,6 +264,52 @@ describe("approval", () => {
     else app.broker.dispose();
     await settle();
     app.answers[0](true);
+    await settle();
+    expect(app.request).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a grant while Android checks for the asking document, until that document answers", async () => {
+    const app = launch(untilGranted(), installation, "android");
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.stall();
+    for (let report = 0; report < 2; report++) app.broker.navigated(runtimeUrl);
+    app.answers[0](true);
+    await settle();
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([]);
+    app.resume();
+    await expect(pending).resolves.toEqual(list);
+    expect(app.calls(APP_GRANTS_PATH)).toEqual([{ app: "notes", scope: "terminal.control", installation }]);
+  });
+
+  it("holds the retry when the check starts while the grant is stored", async () => {
+    const reply = untilGranted();
+    let stored!: () => void;
+    const storing = new Promise<void>((resolve) => { stored = resolve; });
+    const app = launch(async (body, path) => { if (path === APP_GRANTS_PATH) await storing; return reply(body, path); }, installation, "android");
+    const pending = app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.answers[0](true);
+    await settle();
+    app.stall();
+    app.broker.navigated(runtimeUrl);
+    stored();
+    await settle();
+    expect(app.calls(APP_OS_CALL_PATH)).toHaveLength(1);
+    app.resume();
+    await expect(pending).resolves.toEqual(list);
+  });
+
+  it("drops a held grant, and the retry, when another document took the place of the asking one", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch(untilGranted(), installation, "android");
+    void app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    app.leave();
+    app.broker.navigated(runtimeUrl);
+    app.answers[0](true);
+    await settle();
+    jest.advanceTimersByTime(3_000);
     await settle();
     expect(app.request).toHaveBeenCalledTimes(1);
   });
@@ -424,8 +493,7 @@ describe("page boundary", () => {
   it("refuses a stale launch, document and source", async () => {
     const app = launch();
     await settle();
-    const ready = JSON.parse(app.posted[0]);
-    const frame = { type: "matrix:app-request", launchId: "launch", documentId: ready.documentId, id: 7, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } };
+    const frame = { type: "matrix:app-request", launchId: "launch", ...app.identity(), id: 7, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } };
     await app.broker.receive(JSON.stringify({ ...frame, launchId: "old" }), runtimeUrl);
     await app.broker.receive(JSON.stringify({ ...frame, documentId: "old" }), runtimeUrl);
     await app.broker.receive(JSON.stringify(frame), "https://app.matrix-os.com/settings");
@@ -439,8 +507,7 @@ describe("page boundary", () => {
     const app = launch();
     const { socket } = await app.open();
     const before = socket.sent.length;
-    const { documentId } = JSON.parse(app.posted[0]);
-    const input = { type: "matrix:app-stream", launchId: "launch", documentId, stream: 1, frame: { type: "input", data: "x" } };
+    const input = { type: "matrix:app-stream", launchId: "launch", ...app.identity(), stream: 1, frame: { type: "input", data: "x" } };
     for (const message of [{ ...input, documentId: "old" }, { ...input, launchId: "old" }, { type: "matrix:app-ready", launchId: "old", documentId: "other" }]) {
       await app.broker.receive(JSON.stringify(message), runtimeUrl);
     }
@@ -448,10 +515,26 @@ describe("page boundary", () => {
     expect(socket.closed).toBe(false);
   });
 
+  it.each([
+    { stream: "1", frame: { type: "input", data: "x" } }, { stream: [1], close: true }, { stream: true, close: true }, { stream: "1", close: true },
+    { stream: 1 }, { stream: 1, close: "yes" }, { stream: 1, close: true, frame: {} }, { stream: 1, frame: {}, confirm: 1 }, { stream: 1, frame: {}, more: 1 },
+    { stream: 0, frame: {} }, { confirm: "1" }, { close: true },
+  ])("forwards nothing of the malformed stream message %j", async (message) => {
+    const app = launch();
+    const { socket } = await app.open();
+    await settle();
+    const before = socket.sent.length;
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-stream", launchId: "launch", ...app.identity(), ...message }), runtimeUrl);
+    expect(socket.sent).toHaveLength(before);
+    // The stream goes on, and `null` is a payload.
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-stream", launchId: "launch", ...app.identity(), stream: 1, frame: null }), runtimeUrl);
+    expect(socket.sent.slice(before)).toEqual([{ type: "data", id: "s1", frame: null }]);
+  });
+
   it("gives page code no way to the grant route", async () => {
     const app = launch();
     await settle();
-    const documentId = JSON.parse(app.posted[0]).documentId;
+    const identity = app.identity();
     const attempts = [
       { kind: "os.grant", input: { app: "notes", scope: "terminal.control", installation } },
       { kind: APP_GRANTS_PATH, input: {} },
@@ -460,7 +543,7 @@ describe("page boundary", () => {
       { kind: "capability", input: { kind: APP_GRANTS_PATH } },
     ];
     for (const [index, attempt] of attempts.entries()) {
-      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: index + 50, ...attempt }), runtimeUrl);
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id: index + 50, ...attempt }), runtimeUrl);
     }
     await settle();
     expect(app.request).not.toHaveBeenCalled();
@@ -470,14 +553,81 @@ describe("page boundary", () => {
   it.each(["os.describe", "os.anything", "kernel.submit"])("refuses the host operation %s from a page that skips the client", async (operation) => {
     const app = launch();
     await settle();
-    const { documentId } = JSON.parse(app.posted[0]);
+    const identity = app.identity();
     for (const [id, kind, input] of [[50, "os.call", { operation, input: {} }], [51, "os.open", { stream: 9, operation, input: {} }]] as const) {
-      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id, kind, input }), runtimeUrl);
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id, kind, input }), runtimeUrl);
     }
     await settle();
     expect(app.request).not.toHaveBeenCalled();
     expect(app.connection.openSocket).not.toHaveBeenCalled();
     expect(app.scripts.filter((script) => script.includes("invalid_request"))).toHaveLength(2);
+  });
+
+  it.each([["no key", undefined], ["another key", "0".repeat(32)], ["an empty key", ""]])("takes no App OS message with %s, and every other bridge message without one", async (_name, key) => {
+    const app = launch();
+    const { socket } = await app.open();
+    const before = socket.sent.length, { documentId } = app.identity();
+    const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", documentId, key, ...message }), runtimeUrl);
+    await send({ type: "matrix:app-stream", stream: 1, frame: { type: "input", data: "x" } });
+    await send({ type: "matrix:app-stream", stream: 1, close: true });
+    await send({ type: "matrix:app-request", id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } });
+    expect(socket.sent).toHaveLength(before);
+    expect(app.request).not.toHaveBeenCalled();
+    await send({ type: "matrix:app-request", id: 51, kind: "db", input: { action: "schema" } });
+    expect(app.bridgeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives each document a fresh key, in a script that no frame but the registered one uses", async () => {
+    const app = launch();
+    await settle();
+    const first = app.identity();
+    // A frame that is not the main frame can name a document, but not receive its key.
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-ready", launchId: "launch", documentId: "other" }), runtimeUrl);
+    await settle();
+    expect(keyScripts(app.scripts)).toHaveLength(2);
+    void app.run("MatrixOS.terminal.tabs.list()");
+    await settle();
+    expect(JSON.parse(app.posted.at(-1)!)).toMatchObject({ kind: "os.call", key: first.key });
+    expect(app.request).not.toHaveBeenCalled();
+    app.load();
+    await settle();
+    const keys = keyScripts(app.scripts).map(keyFrom);
+    expect(keys[0]).toBe(first.key);
+    expect(new Set(keys).size).toBe(3);
+    // The page's own globals, and messages of the other bridges, never hold it.
+    await app.run("MatrixOS.db.schema()");
+    await app.run("MatrixOS.terminal.tabs.list()");
+    const { key } = app.identity();
+    expect(app.run("JSON.stringify(Object.keys(window).map(function(name){return String(window[name])+JSON.stringify(window[name])}))")).not.toContain(key);
+    expect(app.posted.filter((data) => data.includes(key!)).map((data) => JSON.parse(data).kind ?? JSON.parse(data).type)).toEqual(["os.call", "matrix:app-stream"]);
+  });
+
+  it("refuses App OS, and serves the other bridges, when no key reaches the page", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    app.stall();
+    const refused = Promise.allSettled([app.run("MatrixOS.terminal.tabs.list()"), app.subscribe()]);
+    await settle();
+    expect(keyScripts(app.scripts)).toHaveLength(1);
+    jest.advanceTimersByTime(10_000);
+    expect(await refused).toMatchObject(Array(2).fill({ status: "rejected", reason: { code: "unavailable" } }));
+    expect(app.request).not.toHaveBeenCalled();
+    void app.run("MatrixOS.db.schema()");
+    await settle();
+    expect(app.bridgeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses App OS when the phone has no secure random source", async () => {
+    randomValues.mockImplementationOnce(() => { throw new Error("no source"); });
+    const app = launch();
+    await settle();
+    expect(keyScripts(app.scripts)).toHaveLength(0);
+    const call = { type: "matrix:app-request", launchId: "launch", ...app.identity(), id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } };
+    for (const key of [undefined, null, ""]) await app.broker.receive(JSON.stringify({ ...call, key }), runtimeUrl);
+    expect(app.request).not.toHaveBeenCalled();
+    void app.run("MatrixOS.db.schema()");
+    await settle();
+    expect(app.bridgeRequest).toHaveBeenCalledTimes(1);
   });
 
   it("offers no generate or navigate", () => {
@@ -519,8 +669,8 @@ describe("payload limits", () => {
   it("refuses one byte more and a malformed name, from a page that skips the client's own checks", async () => {
     const app = launch();
     const { socket } = await app.open();
-    const { documentId } = JSON.parse(app.posted[0]);
-    const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", documentId, ...message }), runtimeUrl);
+    const identity = app.identity();
+    const send = (message: object) => app.broker.receive(JSON.stringify({ launchId: "launch", ...identity, ...message }), runtimeUrl);
     await send({ type: "matrix:app-request", id: 50, kind: "os.call", input: { operation: "terminal.tabs.list", input: payload(MAX_APP_OS_CALL_INPUT_BYTES + 1) } });
     await send({ type: "matrix:app-request", id: 51, kind: "os.open", input: { stream: 9, operation: "terminal.events", input: payload(MAX_APP_OS_SEND_BYTES + 1) } });
     await settle();
@@ -539,6 +689,14 @@ describe("payload limits", () => {
 });
 
 describe("streams", () => {
+  const chunksOf = (id: string, event: object) => {
+    const data = JSON.stringify(event);
+    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
+    const total = Math.ceil(data.length / size);
+    return Array.from({ length: total }, (_, index) => ({ type: "chunk", id, seq: 0, index, total, data: data.slice(index * size, (index + 1) * size) }));
+  };
+  const snapshotOf = (id: string, ansi: string) => chunksOf(id, { type: "snapshot", seq: 9, ansi });
+
   it("carries events and input over one socket", async () => {
     const app = launch();
     const first = await app.open();
@@ -594,6 +752,21 @@ describe("streams", () => {
     expect(app.scripts).toHaveLength(scripts);
   });
 
+  it("ends the dial of a connection that was given up, and only that one", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch();
+    app.connection.openSocket.mockImplementationOnce(() => new Promise(() => {}));
+    const refused = app.subscribe().catch((error: unknown) => error);
+    await settle();
+    jest.advanceTimersByTime(APP_OS_HOST_TIMEOUT_MS);
+    expect(await refused).toMatchObject({ code: "unavailable" });
+    await app.open();
+    const signals = () => app.connection.openSocket.mock.calls.map(([, , signal]) => signal.aborted);
+    expect(signals()).toEqual([true, false]);
+    app.broker.dispose();
+    expect(signals()).toEqual([true, true]);
+  });
+
   it("closes a socket that only connects after the document is gone", async () => {
     const app = launch();
     const late = new FakeSocket();
@@ -612,12 +785,7 @@ describe("streams", () => {
     const snapshot = await app.open();
     const other = await app.open();
     const event = { type: "snapshot", seq: 9, ansi: "\u001b[1m😀é<\u2028".repeat(90_000) };
-    const text = JSON.stringify(event);
-    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
-    const total = Math.ceil(text.length / size);
-    for (let index = 0; index < total; index++) {
-      snapshot.socket.receive({ type: "chunk", id: snapshot.id, seq: 0, index, total, data: text.slice(index * size, (index + 1) * size) });
-    }
+    for (const chunk of chunksOf(snapshot.id, event)) snapshot.socket.receive(chunk);
     other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
     for (let round = 0; round < 20; round++) await settle();
     const received = app.events() as Array<{ type: string; data?: string }>;
@@ -661,13 +829,6 @@ describe("streams", () => {
     expect(socket.sent.at(-1)).toEqual({ type: "close", id });
   });
 
-  const snapshotOf = (id: string, ansi: string) => {
-    const data = JSON.stringify({ type: "snapshot", seq: 9, ansi });
-    const size = Math.floor(MAX_APP_OS_SNAPSHOT_CHUNK_BYTES / 4);
-    const total = Math.ceil(data.length / size);
-    return Array.from({ length: total }, (_, index) => ({ type: "chunk", id, seq: 0, index, total, data: data.slice(index * size, (index + 1) * size) }));
-  };
-
   it.each([["denied", false], ["conflict", false], ["unavailable", false], ["ended", true], ["closed", true]])("on %s, still delivers what waits for a busy page: %s", async (reason, drained) => {
     const app = launch();
     const { socket, id } = await app.open();
@@ -694,16 +855,15 @@ describe("streams", () => {
     const snapshot = await app.open();
     const other = await app.open();
     await settle();
-    const text = "x".repeat(600_000);
     app.stall();
-    for (const chunk of snapshotOf(snapshot.id, text)) snapshot.socket.receive(chunk);
+    for (const chunk of snapshotOf(snapshot.id, "x".repeat(600_000))) snapshot.socket.receive(chunk);
     // One part is with the page when the app closes.
     snapshot.stream.close();
     app.resume();
     other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
     for (let round = 0; round < 10; round++) await settle();
     expect(app.events()).toEqual(["closed:closed", { type: "output", seq: 1, data: "quick" }]);
-    expect(app.scripts.join("").length).toBeLessThan(text.length / 2);
+    expect(app.scripts.join("").length).toBeLessThan(300_000);
   });
 
   it("confirms the last part of a snapshot whose subscription was closed, without reading it", async () => {
@@ -718,7 +878,7 @@ describe("streams", () => {
     await settle();
     expect(app.scripts.at(-1)).toContain('"last":true');
     snapshot.stream.close();
-    app.resume();
+    expect(() => app.resume()).not.toThrow();
     other.socket.receive({ type: "event", id: other.id, event: { type: "output", seq: 1, data: "quick" } });
     await settle();
     expect(app.events()).toEqual(["closed:closed", { type: "output", seq: 1, data: "quick" }]);
@@ -743,6 +903,43 @@ describe("streams", () => {
     await settle();
     expect(socket.closed).toBe(true);
     expect(app.events()).toEqual(["closed:unavailable"]);
+  });
+});
+
+describe("an Android report that can be a new document or a history change", () => {
+  it.each([["quiet", false], ["busy", true]])("ends the host of a replaced document within three seconds, with a %s queue", async (_name, busy) => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch(undefined, installation, "android");
+    const { socket, id } = await app.open();
+    await settle();
+    app.leave();
+    // A script it never confirmed can already be on its way.
+    if (busy) socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "x" } });
+    for (let second = 0; second < 3; second++) {
+      expect(socket.closed).toBe(false);
+      // Later reports do not postpone it.
+      app.broker.navigated(runtimeUrl);
+      await settle();
+      jest.advanceTimersByTime(1_000);
+    }
+    expect(socket.closed).toBe(true);
+  });
+
+  it("keeps the streams of a document that answers", async () => {
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+    const app = launch(undefined, installation, "android");
+    await settle();
+    // A page that still starts up, and used nothing, is not asked.
+    app.broker.navigated(runtimeUrl);
+    expect(app.scripts).toHaveLength(1);
+    const { socket, id } = await app.open();
+    for (let change = 0; change < 3; change++) app.broker.navigated(runtimeUrl);
+    await settle();
+    jest.advanceTimersByTime(4_000);
+    socket.receive({ type: "event", id, event: { type: "output", seq: 1, data: "still" } });
+    await settle();
+    expect(socket.closed).toBe(false);
+    expect(app.events()).toEqual([{ type: "output", seq: 1, data: "still" }]);
   });
 });
 
@@ -819,17 +1016,17 @@ describe("a page that stops confirming", () => {
     const app = launch(() => json({ ok: true, result: text }));
     const { socket } = await app.open();
     await settle();
-    const { documentId } = JSON.parse(app.posted[0]);
+    const identity = app.identity();
     app.stall();
     for (let index = 0; index < replies; index++) {
       expect(socket.closed).toBe(false);
       // A page that skips the client can have any number of requests answered.
-      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: 100 + index, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
+      await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id: 100 + index, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
       if (socket.closed) break;
     }
     expect(socket.closed).toBe(true);
     const sent = app.request.mock.calls.length;
-    await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", documentId, id: 999, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
+    await app.broker.receive(JSON.stringify({ type: "matrix:app-request", launchId: "launch", ...identity, id: 999, kind: "os.call", input: { operation: "terminal.tabs.list", input: {} } }), runtimeUrl);
     expect(app.request).toHaveBeenCalledTimes(sent);
   });
 });

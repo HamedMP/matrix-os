@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { getRandomValues } from "expo-crypto";
 import { ActivityIndicator, Linking, Platform, Pressable, Text, View } from "react-native";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
 
@@ -64,14 +65,17 @@ function AppRuntimeFrameContent({ url, title, headers, canOpenExternalUrl, app, 
           return request(path, init);
         },
         reply: (script) => webViewRef.current?.injectJavaScript(script),
-        appOs: () => {
-          // The launch has just read the installation for the first document.
-          if (documentsRef.current++ > 0) {
-            reloadRef.current?.abort();
-            reloadRef.current = new AbortController();
-            void appOsRef.current?.reloaded(app, reloadRef.current.signal);
-          }
-          return createMobileAppOsHost({ app, installation, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals });
+        appOs: {
+          randomValues: getRandomValues,
+          createHost: (present) => {
+            // The launch has just read the installation for the first document.
+            if (documentsRef.current++ > 0) {
+              reloadRef.current?.abort();
+              reloadRef.current = new AbortController();
+              void appOsRef.current?.reloaded(app, reloadRef.current.signal);
+            }
+            return createMobileAppOsHost({ app, installation, launch: launchId, connection: () => appOsRef.current, approvals: appOsApprovals, present });
+          },
         },
       });
       brokerRef.current = broker;

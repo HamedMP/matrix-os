@@ -95,7 +95,7 @@ secondary surfaces not yet exercised against the VPS.
 | Hosted shell embed via cookie-pair handoff (L2) | 🟡 | `app-session.ts`, `embed-service.ts`; `app-session.test.ts`; needs live Clerk check |
 | Non-destructive auth recovery (L1) | ✅ | `handoffWithRetry` one retry → inline prompt; structurally cannot sign out native |
 | Stale Clerk cookie cleanup (L3) | ✅ | `isStaleClerkCookie` + cleanup before install; tested |
-| Bridged apps via session-token, foreign-origin reject | ✅ | `origin-policy.ts`, `launch-token-cache.ts`; tests |
+| Bridged apps via session-token, foreign-origin reject | ✅ | `origin-policy.ts`, `app-launch.ts`; tests |
 | Isolated contexts, origin-allowlisted navigation | ✅ | `web-contents-view.ts` partitions + `isNavigationAllowed` |
 | Settings read-parity (account/runtime/appearance/system + channels/integrations/billing/cron) | 🟡 | native sections done; gateway-read sections need live wiring |
 

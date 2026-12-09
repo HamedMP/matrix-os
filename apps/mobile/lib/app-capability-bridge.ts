@@ -29,6 +29,18 @@ function requestFor(app: string, kind: unknown, input: unknown): { path: string;
   throw new Error("Invalid app request");
 }
 
+/** Gives a new key to `deliver`. Null, so no App OS, when either half fails. */
+function issueAppOsKey(randomValues: (bytes: Uint8Array) => Uint8Array, deliver: (key: string) => void): string | null {
+  try {
+    const key = Array.from(randomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    deliver(key);
+    return key;
+  } catch (error) {
+    console.warn("[mobile-app-bridge] App OS unavailable", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
 /** Escaped so a value can never end or alter the injected script. */
 function scriptJson(value: object): string {
   return JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
@@ -43,13 +55,22 @@ function scriptJson(value: object): string {
  * only the origin of the sending frame. An origin is not a document, so a
  * document named by origin is accepted only against an app page that the
  * WebView itself reported through `navigated`.
+ *
+ * App OS messages must also carry the key of their document. It goes out
+ * through `reply`, that is `injectJavaScript`, which names no frame: both
+ * platforms run it in the main frame only. The bridge there keeps the key in
+ * its closure, and takes it only when it is the document that was named.
  */
 export function createMobileAppCapabilityBroker(options: {
   app: string; runtimeUrl: string; runtimeSlug?: string; launchId: string; request: MobileAppBridgeRequest; reply: (script: string) => void;
   /** `Platform.OS`. Only Android may name a document by origin. */
   platform?: string;
-  /** Makes the App OS host of one document. The broker disposes it with that document. */
-  appOs?: () => MobileAppOsHost;
+  appOs?: {
+    /** Makes the App OS host of one document. The broker disposes it with that document. `present` is for the host. */
+    createHost(present: () => Promise<void>): MobileAppOsHost;
+    /** Fills the bytes of a document's key from a secure source. Injected, so this file loads without Expo. */
+    randomValues(bytes: Uint8Array): Uint8Array;
+  };
 }) {
   AppIdentitySchema.parse(options.app);
   const routeApp = new URL(options.runtimeUrl).pathname.match(/\/apps\/([a-z0-9][a-z0-9_-]{0,63})(?:\/|$)/)?.[1];
@@ -61,6 +82,7 @@ export function createMobileAppCapabilityBroker(options: {
   let documentId: string | null = null;
   let generation = 0;
   let appOsPage: ReturnType<typeof createAppOsPage> | null = null;
+  let appOsKey: string | null = null;
   const runtimeOrigin = new URL(options.runtimeUrl).origin;
   /** The WebView reported an app page whose document has not announced itself. */
   let reported = false;
@@ -88,6 +110,7 @@ export function createMobileAppCapabilityBroker(options: {
     documentId = null;
     appOsPage?.dispose();
     appOsPage = null;
+    appOsKey = null;
     for (const controller of pending.values()) controller.abort();
     pending.clear();
   }
@@ -98,10 +121,12 @@ export function createMobileAppCapabilityBroker(options: {
   /** The WebView reported a top-level navigation to this URL. */
   function navigated(url: string): void {
     // Android reports a page once it is current, and every history change of a
-    // page as well. The app's own pages therefore end only with the next
-    // document. iOS reports a page before it loads.
+    // page as well, in the same event. The app's own page is therefore asked
+    // whether it is still there. iOS reports a page before it loads, and
+    // history changes through another event.
     if (options.platform !== "android" || appRuntimeNavigation(options.runtimeUrl, url) !== "internal") { resetDocument(); return; }
     reported = true;
+    appOsPage?.checkPresence();
     for (const data of dropHeld()) void accept(data, true);
   }
   async function receive(data: string, sourceUrl: string): Promise<void> {
@@ -126,12 +151,22 @@ export function createMobileAppCapabilityBroker(options: {
       endDocument();
       reported = false;
       const currentDocument = documentId = frame.documentId;
-      appOsPage = createAppOsPage(() => options.appOs?.() ?? null, (batch) => {
+      const { appOs } = options;
+      if (!appOs) return;
+      appOsKey = issueAppOsKey(appOs.randomValues, (key) => {
+        options.reply(`window.__matrixAppOsKey&&window.__matrixAppOsKey(${scriptJson({ launchId: options.launchId, documentId: currentDocument, key })});true;`);
+      });
+      if (!appOsKey) return;
+      appOsPage = createAppOsPage(appOs.createHost, (batch) => {
         options.reply(`window.__matrixAppStream&&window.__matrixAppStream(${scriptJson({ ...batch, launchId: options.launchId, documentId: currentDocument })});true;`);
       });
       return;
     }
     if (frame.documentId !== documentId || !documentId) return;
+    if ((frame.type === "matrix:app-stream" || isAppOsKind(frame.kind)) && (!appOsKey || frame.key !== appOsKey)) {
+      console.warn("[mobile-app-bridge] App OS message without its document's key");
+      return;
+    }
     if (frame.type === "matrix:app-stream") { appOsPage?.receive(frame); return; }
     const requestGeneration = generation;
     const requestDocument = documentId;
@@ -180,7 +215,7 @@ export function buildMobileAppBridgeScript(app: string, launchId: string): strin
     function mutate(table,input){return call("db",input).then(function(result){subscriptions.slice().forEach(function(item){if(item.table===table){try{item.callback({table:table});}catch(error){console.warn("[mobile-app-bridge] data change callback failed",error&&error.name);}}});return result;});}
     function onChange(table,callback){if(typeof table!=="string"||!${SAFE_DATABASE_TABLE}.test(table)||typeof callback!=="function")throw new Error("Invalid database subscription");var item={table:table,callback:callback};subscriptions.push(item);if(subscriptions.length>64)subscriptions.shift();return function(){var index=subscriptions.indexOf(item);if(index>=0)subscriptions.splice(index,1);};}
     function call(kind,input){return new Promise(function(resolve,reject){
-      var id=++seq, text=JSON.stringify({type:"matrix:app-request",launchId:launch,documentId:documentId,id:id,kind:kind,input:input});
+      var id=++seq, text=JSON.stringify({type:"matrix:app-request",launchId:launch,documentId:documentId,id:id,kind:kind,input:input,key:kind.indexOf("os.")===0?osKey:undefined});
       var maximum=kind==="db"?${MAX_APP_DATABASE_REQUEST_BYTES + MAX_APP_CAPABILITY_BYTES}:kind==="os.call"?${maxAppOsMessageBytes({ type: "matrix:app-request", kind: "os.call" })}:${MAX_APP_CAPABILITY_BYTES};
       if(count>=32||utf8Bytes(text)>maximum||(kind==="db"&&utf8Bytes(JSON.stringify(Object.assign({},input,{app:app})))>${MAX_APP_DATABASE_REQUEST_BYTES})){reject(new Error("App request unavailable"));return;}
       var timer=setTimeout(function(){delete pending[id];count--;reject(new Error("App request unavailable"));},kind.indexOf("os.")===0?${APP_OS_PAGE_TIMEOUT_MS}:35000);

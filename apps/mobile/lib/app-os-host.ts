@@ -16,9 +16,10 @@ const MAX_GRANT_REPLY_BYTES = 16 * 1024;
 /** The signed-in computer an app was opened from. Its credentials stay here. */
 export interface AppOsConnection {
   computer: string;
-  /** Name from the authenticated app catalog, read for the launch's installation. */
-  name: string;
-  request(path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, init: RequestInit): Promise<Response>;
+  /** Described by the gateway together with the launch's installation. Without it nothing is asked. */
+  name: string | undefined;
+  /** `beforeSend` runs last before the request leaves the phone, and nothing is sent when it rejects. */
+  request(path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, init: RequestInit, beforeSend?: () => Promise<void>): Promise<Response>;
   openSocket(app: string, installation: string, signal: AbortSignal): Promise<WebSocket>;
 }
 /** The connection of one launch URL. */
@@ -38,6 +39,8 @@ interface Stream {
   answer: ((reply: { ok: true } | AppOsFailure) => void) | null;
 }
 interface Link {
+  /** Aborted with the link, so it also ends a dial under way. */
+  dial: AbortController;
   ws: WebSocket | null;
   isReady: boolean;
   ready: Promise<WebSocket>;
@@ -63,10 +66,12 @@ function pageFailure({ error: { code, scope } }: AppOsFailure): AppOsFailure {
  * App OS API for one app document. `dispose` ends its calls, prompts, streams
  * and socket. `installation` was read before the document loaded and never
  * changes. A `conflict` means the app was replaced: it ends everything here for
- * good, and only a new document can use the API again.
+ * good, and only a new document can use the API again. `present` resolves once
+ * no check whether the document is still there is under way.
  */
-export function createMobileAppOsHost({ app, installation, launch, connection, approvals }: {
+export function createMobileAppOsHost({ app, installation, launch, connection, approvals, present }: {
   app: string; installation: string | undefined; launch: string; connection(): AppOsConnection | undefined; approvals: AppOsApprovals;
+  present(): Promise<void>;
 }): MobileAppOsHost {
   const lifetime = new AbortController();
   /** Aborted once the app was replaced. */
@@ -87,13 +92,13 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     return current;
   }
 
-  async function post(target: AppOsConnection, path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, body: string, maxReply: number): Promise<AppOsCallReply> {
+  async function post(target: AppOsConnection, path: typeof APP_OS_CALL_PATH | typeof APP_GRANTS_PATH, body: string, maxReply: number, beforeSend?: () => Promise<void>): Promise<AppOsCallReply> {
     const timeout = createRequestTimeout(APP_OS_HOST_TIMEOUT_MS);
     const { signal, dispose } = combineAbortSignals(lifetime.signal, timeout.signal);
     try {
       const response = await untilAborted(target.request(path, {
         method: "POST", headers: { "Content-Type": "application/json" }, body, signal, redirect: "error",
-      }), signal);
+      }, beforeSend && (() => untilAborted(beforeSend(), signal))), signal);
       if (!response.ok) {
         await response.body?.cancel();
         return appOsFailure(response.status === 413 ? "too_large" : "unavailable");
@@ -114,20 +119,23 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     if (first.ok) return first;
     const { code, scope } = first.error;
     if (code !== "approval_required" || !scope || !installation) return pageFailure(first);
-    if (first.error.installation !== installation) replace();
+    if (first.error.installation !== installation) { replace(); return appOsFailure("conflict"); }
+    if (!target.name) return appOsFailure("unavailable");
     // An aborted signal shows no prompt.
     const asking = combineAbortSignals(lifetime.signal, replaced.signal);
     const outcome = await approvals.request({
       launch, computer: target.computer, app, name: target.name, scope, installation, signal: asking.signal,
       async grant() {
         const body = JSON.stringify(AppOsGrantRequestSchema.parse({ app, scope, installation }));
-        const reply = await post(target, APP_GRANTS_PATH, body, MAX_GRANT_REPLY_BYTES);
+        const reply = await post(target, APP_GRANTS_PATH, body, MAX_GRANT_REPLY_BYTES, present);
         if (!reply.ok) throw new AppOsError(reply.error.code);
       },
     }).finally(asking.dispose);
     if (replaced.signal.aborted) return appOsFailure("conflict");
     if (lifetime.signal.aborted || outcome === "unavailable") return appOsFailure("unavailable");
     if (outcome === "denied") return appOsFailure("denied", scope);
+    // Another document's prompt can have brought this answer.
+    await untilAborted(present(), lifetime.signal);
     const second = await attempt();
     return second.ok ? second : pageFailure(second);
   }
@@ -150,6 +158,7 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
   function drop(target: Link, reason: AppOsCloseReason = "unavailable"): void {
     if (link !== target) return;
     link = null;
+    target.dial.abort();
     clearInterval(target.ping);
     target.settle.reject(new AppOsError("unavailable"));
     try { target.ws?.close(); }
@@ -208,9 +217,9 @@ export function createMobileAppOsHost({ app, installation, launch, connection, a
     if (link) return link;
     let settle!: Link["settle"];
     const ready = new Promise<WebSocket>((resolve, reject) => { settle = { resolve, reject }; });
-    const created: Link = { ws: null, isReady: false, ready, settle, ping: undefined, awaitingPong: false };
+    const created: Link = { dial: new AbortController(), ws: null, isReady: false, ready, settle, ping: undefined, awaitingPong: false };
     link = created;
-    connected().openSocket(app, loaded, lifetime.signal).then((ws) => {
+    connected().openSocket(app, loaded, created.dial.signal).then((ws) => {
       if (link !== created) { ws.close(); return; }
       created.ws = ws;
       ws.onmessage = (event) => receive(created, event.data);

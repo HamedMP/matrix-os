@@ -21,6 +21,10 @@ const MAX_LANES = 64;
  */
 const CONFIRM_CHECK_MS = 10_000;
 const CONFIRM_CHECKS = 3;
+/** The same, when the document may have been replaced. */
+const PRESENCE_CHECK_MS = 1_000;
+/** How long an App OS request of a new page waits for the key of its document. */
+const KEY_TIMEOUT_MS = 10_000;
 /** The page gives up only after every native deadline has passed. */
 export const APP_OS_PAGE_TIMEOUT_MS = APP_OS_PROMPT_TIMEOUT_MS + 4 * APP_OS_HOST_TIMEOUT_MS;
 
@@ -30,6 +34,17 @@ const RequestSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("os.describe") }),
   z.object({ kind: z.literal("os.call"), input: OperationInput }),
   z.object({ kind: z.literal("os.open"), input: OperationInput.extend({ stream: StreamId }) }),
+]);
+
+/**
+ * Every field of a stream message. JSON has no `undefined`, so a payload is
+ * missing exactly when it is undefined; `null` is one.
+ */
+const envelope = { type: z.literal("matrix:app-stream"), launchId: z.string(), documentId: z.string(), key: z.string() };
+const StreamMessageSchema = z.union([
+  z.strictObject({ ...envelope, confirm: StreamId }),
+  z.strictObject({ ...envelope, stream: StreamId, close: z.literal(true) }),
+  z.strictObject({ ...envelope, stream: StreamId, frame: z.unknown().refine((frame) => frame !== undefined) }),
 ]);
 
 export function isAppOsKind(kind: unknown): kind is string {
@@ -56,8 +71,8 @@ interface Lane { target: { reply: number } | { stream: number }; items: Item[]; 
  * waits is dropped for one last `ended` script. Nothing else is queued until
  * the page confirms that one.
  */
-function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
-  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void;
+function createPageQueue({ inject, onOverflow, onStalled, onResumed, onPresent }: {
+  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void; onPresent(): void;
 }) {
   const lanes = new Map<string, Lane>();
   let queuedBytes = 0;
@@ -65,10 +80,14 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
   let check: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let unconfirmed = 0;
+  /** The document must still answer a script sent after the last navigation report. */
+  let presenceDue = false;
+  let presenceDeadline = false;
 
   function stall(): void {
     console.warn("[app-os] the page stopped taking messages");
     clearTimeout(check);
+    presenceDue = presenceDeadline = false;
     lanes.clear();
     queuedBytes = 0;
     stalled = true;
@@ -77,8 +96,8 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     inject({ seq, ended: true });
   }
 
-  function expectConfirmation(checks: number): void {
-    check = setTimeout(() => { if (checks === 1) stall(); else expectConfirmation(checks - 1); }, CONFIRM_CHECK_MS);
+  function expectConfirmation(checks: number, ms: number): void {
+    check = setTimeout(() => { if (checks === 1) stall(); else expectConfirmation(checks - 1, ms); }, ms);
   }
 
   /** Queues one item, or stalls when the page has too much waiting. */
@@ -91,9 +110,22 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     flush();
   }
 
+  function send(batch: object, checkMs: number): void {
+    unconfirmed = ++seq;
+    expectConfirmation(CONFIRM_CHECKS, checkMs);
+    inject({ seq, ...batch });
+  }
+
   function flush(): void {
+    if (unconfirmed) return;
+    if (presenceDue) {
+      presenceDue = false;
+      presenceDeadline = true;
+      send({ items: [] }, PRESENCE_CHECK_MS);
+      return;
+    }
     const next = lanes.entries().next();
-    if (unconfirmed || next.done) return;
+    if (next.done) return;
     const [key, lane] = next.value;
     const items: object[] = [];
     for (let room = MAX_BATCH_CHARS, item = lane.items[0]; item && room > 0 && items.length < MAX_BATCH_ITEMS; item = lane.items[0]) {
@@ -113,9 +145,7 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     }
     lanes.delete(key);
     if (lane.items.length > 0) lanes.set(key, lane);
-    unconfirmed = ++seq;
-    expectConfirmation(CONFIRM_CHECKS);
-    inject({ seq, ...lane.target, items });
+    send({ ...lane.target, items }, CONFIRM_CHECK_MS);
   }
 
   function laneFor(target: Lane["target"]): Lane {
@@ -132,8 +162,12 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
     lanes.delete(key);
   }
 
+  /** The document has not yet answered for the last navigation report. */
+  const checking = () => presenceDue || presenceDeadline;
+
   return {
     drop,
+    checking,
     reply(id: number, body: unknown) { push({ reply: id }, { text: JSON.stringify(body), offset: 0 }); },
     event(stream: number, event: unknown) {
       if (stalled) return;
@@ -152,11 +186,23 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
       if (reason !== "ended" && reason !== "closed") drop(stream);
       push({ stream }, { close: reason });
     },
-    confirm(confirmed: unknown) {
+    confirm(confirmed: number) {
       if (!unconfirmed || confirmed !== unconfirmed) return;
       clearTimeout(check);
       unconfirmed = 0;
+      presenceDeadline = false;
       if (stalled) { stalled = false; onResumed(); }
+      flush();
+      if (!checking()) onPresent();
+    },
+    checkPresence() {
+      if (stalled) return;
+      presenceDue = true;
+      if (unconfirmed && !presenceDeadline) {
+        clearTimeout(check);
+        presenceDeadline = true;
+        expectConfirmation(CONFIRM_CHECKS, PRESENCE_CHECK_MS);
+      }
       flush();
     },
     dispose() { clearTimeout(check); lanes.clear(); },
@@ -164,27 +210,36 @@ function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
 }
 
 /**
- * Native side of `MatrixOS.os` for one document. `createHost` gives null when
- * the app has no App OS connection. A page that stalls loses its host, and gets
+ * Native side of `MatrixOS.os` for one document. A page that stalls loses its host, and gets
  * a new one once it runs again.
  */
-export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject: (batch: object) => void) {
+export function createAppOsPage(createHost: (present: () => Promise<void>) => MobileAppOsHost, inject: (batch: object) => void) {
   const streams = new Map<number, { send(frame: unknown): void; close(): void } | null>();
-  let host = createHost();
+  /** Hosts that wait for the document to answer. A host that ends stops waiting itself. */
+  let waiting: Array<() => void> = [];
+  function present(): Promise<void> {
+    // Another check can have started by the time one is answered.
+    return queue.checking() ? new Promise<void>((resolve) => { waiting.push(resolve); }).then(present) : Promise.resolve();
+  }
+  let host: MobileAppOsHost | null = createHost(present);
   let active = true;
   let stalled = false;
   let stalls = 0;
+  /** A host nobody used holds nothing that must end. */
+  let used = false;
   let running = 0;
   function endHost(): void {
     streams.clear();
     host?.dispose();
     host = null;
+    waiting = [];
   }
   const queue = createPageQueue({
     inject: (batch) => { if (active) inject(batch); },
     onOverflow: (stream) => finish(stream, "overflow"),
     onStalled: () => { stalled = true; stalls++; endHost(); },
-    onResumed: () => { stalled = false; host = createHost(); },
+    onResumed: () => { stalled = false; host = createHost(present); },
+    onPresent: () => { for (const resolve of waiting.splice(0)) resolve(); },
   });
 
   function finish(stream: number, reason: string): void {
@@ -221,6 +276,7 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
     async request(id: number, frame: unknown): Promise<void> {
       // The `ended` script rejects this one in the page.
       if (!active || stalled) return;
+      used = true;
       const before = stalls;
       let body: unknown;
       if (running >= APP_OS_CALLS_IN_FLIGHT_PER_APP) body = appOsFailure("busy");
@@ -235,33 +291,53 @@ export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject
       }
       if (active && stalls === before) queue.reply(id, body);
     },
-    /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }`. */
-    receive(message: Record<string, unknown>): void {
-      if (message.confirm !== undefined) { queue.confirm(message.confirm); return; }
-      const stream = Number(message.stream);
+    /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }` with the envelope. Anything else is dropped. */
+    receive(untrusted: unknown): void {
+      const { data: message } = StreamMessageSchema.safeParse(untrusted);
+      if (!message) { console.warn("[app-os] malformed stream message"); return; }
+      if ("confirm" in message) { queue.confirm(message.confirm); return; }
+      const { stream } = message;
       // What waits may outlive the stream itself.
-      if (message.close === true) queue.drop(stream);
+      if ("close" in message) queue.drop(stream);
       const handle = streams.get(stream);
       if (!handle) return;
-      if (message.close === true) { streams.delete(stream); handle.close(); return; }
+      if ("close" in message) { streams.delete(stream); handle.close(); return; }
       try { handle.send(message.frame); }
       catch (error: unknown) {
         console.warn("[app-os] stream send refused", error instanceof Error ? error.name : "UnknownError");
         finish(stream, "unavailable");
       }
     },
+    /**
+     * The document may have been replaced. Unless it answers, its host ends as
+     * for a stalled page: one that was only busy gets a new host.
+     */
+    checkPresence(): void { if (used) queue.checkPresence(); },
     dispose(): void { active = false; queue.dispose(); endHost(); },
   };
 }
 
 /**
  * Page half, placed inside the bridge function. It uses that function's
- * `call`, `resolveReply`, `rejectOsRequests`, `launch` and `documentId`, and defines `appOs`.
+ * `call`, `resolveReply`, `rejectOsRequests`, `launch` and `documentId`, and defines `appOs` and `osKey`.
  */
 export const APP_OS_PAGE_SOURCE = `
     ${MATRIX_APP_OS_SOURCE}
-    var osStreams={}, osStreamSeq=0, osParts={};
-    function postStream(message){message.type="matrix:app-stream";message.launchId=launch;message.documentId=documentId;window.ReactNativeWebView.postMessage(JSON.stringify(message));}
+    var osStreams={}, osStreamSeq=0, osParts={}, osKey, osKeyWaiting=[];
+    window.__matrixAppOsKey=function(message){
+      if(!message||message.launchId!==launch||message.documentId!==documentId)return;
+      osKey=message.key;osKeyWaiting.splice(0).forEach(function(run){run();});
+    };
+    function callOs(kind,input){
+      if(osKey)return call(kind,input);
+      return new Promise(function(resolve,reject){
+        if(osKeyWaiting.length>=32){reject(new Error("App request unavailable"));return;}
+        function run(){clearTimeout(timer);resolve(call(kind,input));}
+        var timer=setTimeout(function(){osKeyWaiting.splice(osKeyWaiting.indexOf(run),1);reject(new Error("App request unavailable"));},${KEY_TIMEOUT_MS});
+        osKeyWaiting.push(run);
+      });
+    }
+    function postStream(message){message.type="matrix:app-stream";message.launchId=launch;message.documentId=documentId;message.key=osKey;window.ReactNativeWebView.postMessage(JSON.stringify(message));}
     function endOsStream(id,reason){var handlers=osStreams[id];delete osStreams[id];if(handlers)handlers.onClose(reason);}
     window.__matrixAppStream=function(batch){
       if(!batch||batch.launchId!==launch||batch.documentId!==documentId)return;
@@ -285,11 +361,11 @@ export const APP_OS_PAGE_SOURCE = `
     };
     window.addEventListener("pagehide",function(){Object.keys(osStreams).forEach(function(id){endOsStream(id,"unavailable");});osParts={};});
     var appOs=createMatrixAppOs({
-      describe:function(){return call("os.describe",{}).then(function(reply){return reply.ok?reply.result:null;});},
-      call:function(operation,input){return call("os.call",{operation:operation,input:input});},
+      describe:function(){return callOs("os.describe",{}).then(function(reply){return reply.ok?reply.result:null;});},
+      call:function(operation,input){return callOs("os.call",{operation:operation,input:input});},
       open:function(operation,input,handlers){
         var id=++osStreamSeq;osStreams[id]=handlers;
-        return call("os.open",{stream:id,operation:operation,input:input}).then(function(reply){
+        return callOs("os.open",{stream:id,operation:operation,input:input}).then(function(reply){
           if(!reply.ok)throw reply.error;
           return {send:function(frame){postStream({stream:id,frame:frame});},close:function(){delete osStreams[id];delete osParts["s"+id];postStream({stream:id,close:true});}};
         }).then(null,function(error){delete osStreams[id];throw error;});

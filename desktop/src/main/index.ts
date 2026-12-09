@@ -550,7 +550,9 @@ if (!gotLock) {
           getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
           onGranted: () => sendEvent("app:permission-granted", {}),
           ask: createNativeAppPermissionDialog({
-            getWindow: () => mainWindow, showMessageBox: (window, options) => dialog.showMessageBox(window, options),
+            // An installed app window can ask while the main window is closed or behind it.
+            getWindow: () => BrowserWindow.getFocusedWindow() ?? mainWindow,
+            showMessageBox: (window, options) => dialog.showMessageBox(window, options),
           }),
         }),
         openApp: async (app, isCurrent) => {

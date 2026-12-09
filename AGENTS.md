@@ -536,6 +536,7 @@ Read these on demand, not every session:
 - `docs/dev/onboarding.md` -- developer setup, API keys, and getting started
 - `docs/dev/agent-plugins.md` -- shared developer agent plugins (pstack) for Claude Code and Codex
 - `docs/dev/mobile-shell.md` -- when working on the Expo/native mobile shell, physical-device testing, or terminal resume controls
+- `docs/dev/app-os-api.md` -- when building an app on `MatrixOS.os`, or adding an operation, scope or host for it
 - `docs/dev/pr-review-analysis.md` -- when triaging review comments or understanding recurring defect patterns
 - `docs/dev/docker-development.md` -- when working on Docker setup or debugging container issues
 - `docs/dev/vps-deployment.md` -- when deploying to production or managing the VPS
