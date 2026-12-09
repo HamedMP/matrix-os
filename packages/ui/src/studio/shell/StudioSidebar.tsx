@@ -83,7 +83,7 @@ function ComputersList({ computers, selection, onSelect, identities }: Pick<Stud
     requestAnimationFrame(() => list.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus());
   };
   return (
-    <div role="listbox" aria-label="Computers" onKeyDown={onKeyDown} style={{ maxHeight: TOP_PANE_MAX_ROWS * 28, overflowY: scrolls ? "auto" : undefined }}>
+    <div role="listbox" aria-label="Computers" onKeyDown={onKeyDown} style={{ display: "flex", flexDirection: "column", gap: 1, maxHeight: TOP_PANE_MAX_ROWS * SIDEBAR_ROW_HEIGHT - 1, overflowY: scrolls ? "auto" : undefined }}>
       {showAll ? (
         <div id={optionId("all")} role="option" aria-selected={selection === "all"} tabIndex={current === "all" ? 0 : -1} className="st-row" onClick={() => onSelect("all")} onKeyDown={(e) => { if (e.key === "Enter") onSelect("all"); }}>
           <STUDIO_RAIL_ICONS.studio aria-hidden strokeWidth={1.75} />

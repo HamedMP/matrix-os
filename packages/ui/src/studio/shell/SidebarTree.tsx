@@ -8,7 +8,8 @@ import { ComputerRow, ProjectRow, SessionRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
 import type { MenuSection } from "./Menu.js";
 
-export const SIDEBAR_ROW_HEIGHT = 28;
+/** Row pitch: Figma sidebar rows are 28 px tall with a 1 px gap (`3088:43881`: rows at y 29, 58, 87…). */
+export const SIDEBAR_ROW_HEIGHT = 29;
 
 export interface SidebarTreeProps {
   rows: readonly SidebarRow[];

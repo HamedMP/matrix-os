@@ -191,7 +191,8 @@
 .st-sidebar-top .st-row > svg:first-child { width: 16px; height: 16px; }
 .st-row[data-computer="tree"] { gap: 7px; padding-right: 4px; }
 .st-row[data-computer="tree"] .st-row-hover-action { display: inline-flex; }
-.st-row-chevron { width: 12px; height: 12px; transition: transform var(--studio-motion-status) linear; }
+/* `.st-row svg` (14 px) must not widen the chevron: Figma's is 12 px, so the tile and name sit 2 px further left. */
+.st-row .st-row-chevron { width: 12px; height: 12px; transition: transform var(--studio-motion-status) linear; }
 .st-row-chevron[data-expanded="false"] { transform: rotate(-90deg); }
 .st-row-tile {
   width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--studio-border-default); background: var(--studio-surface-base); flex: none;
