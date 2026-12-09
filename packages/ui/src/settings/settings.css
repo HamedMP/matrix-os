@@ -179,3 +179,24 @@
 .mx-system__details { border-top: 1px solid var(--border); padding-top: 12px; }
 .mx-system__details > summary { cursor: pointer; font-size: 13px; color: var(--muted-foreground); }
 .mx-system__details[open] > summary { margin-bottom: 12px; }
+
+/* 5.5 · accounts and limits */
+.mx-account-quotas .mx-settings-card__head { align-items: center; padding: 10px 14px; }
+.mx-account-quotas h3 small { font-weight: normal; color: var(--studio-text-muted); margin-inline-start: 4px; }
+.mx-account-quotas__row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(120px, 1.5fr) auto; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; border-top: 1px solid var(--studio-border-default); }
+.mx-account-quotas__name { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.mx-account-quotas__name strong { font-size: 13px; font-weight: 500; }
+.mx-account-quotas small, .mx-pool__policies small { display: block; color: var(--studio-text-muted); font-size: 12px; }
+.mx-account-quotas__windows { display: flex; align-items: start; gap: 12px; }
+.mx-account-quotas__windows > div { flex: 1; min-width: 0; }
+.mx-account-quotas__windows small { font: var(--studio-text-mono); font-size: 10px; margin-top: 4px; }
+.mx-pool__rules { padding: 14px; }
+.mx-pool__rules h4 { font-size: 13px; font-weight: 500; margin-block: 12px 6px; }
+.mx-pool__policies { border: 0; margin: 0; padding: 0; }
+.mx-pool__policies legend { font-weight: 600; font-size: 13px; }
+.mx-pool__policies label { display: flex; gap: 10px; align-items: baseline; font-size: 13px; margin-top: 8px; }
+@container (max-width: 500px) {
+  .mx-account-quotas__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .mx-account-quotas__windows { grid-row: 2; grid-column: 1 / -1; }
+}
+.mx-account-quotas { container-type: inline-size; }

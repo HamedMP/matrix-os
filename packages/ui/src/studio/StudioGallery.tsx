@@ -15,6 +15,7 @@ import { Status } from "./primitives/Status.js";
 import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
+import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
@@ -103,6 +104,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
       </Board>
       <ShellGallery />
       <BudgetsGallery />
+      <AccountPoolGallery />
       {children}
     </div>
   );
