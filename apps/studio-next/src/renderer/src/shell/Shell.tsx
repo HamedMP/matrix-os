@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
-import { Suspense, useRef } from "react";
+import { memo, Suspense, useRef } from "react";
 import { useClient } from "@/platform/client";
+import type { Tab } from "@/platform/feature";
 import { registry } from "@/platform/registry";
 import { SessionRowsHost } from "@/platform/session-rows";
 import { useThemeController } from "@/platform/theme";
@@ -109,22 +110,29 @@ function Workspace() {
   return (
     <div className="relative flex min-w-0 flex-1 flex-col bg-surface-base">
       {tabs.map((tab) => {
-        const surface = registry.surfaces.get(tab.kind);
         const active = tab.id === activeTabId && !takeover;
-        const Surface = surface?.component;
         if (!active && !shown.current.has(tab.id)) return null;
-        return (
-          <section key={tab.id} role="tabpanel" aria-label={tab.title} hidden={!active} className="min-h-0 flex-1 flex-col data-[on=true]:flex" data-on={active}>
-            <Suspense fallback={null}>
-              {Surface ? <Surface tab={tab} active={active} /> : <MissingSurface kind={tab.kind} />}
-            </Suspense>
-          </section>
-        );
+        return <TabPanel key={tab.id} tab={tab} active={active} />;
       })}
       {(takeover || !activeTabId) && Home ? <Suspense fallback={null}><Home /></Suspense> : null}
     </div>
   );
 }
+
+/**
+ * One tab's surface. Memoized on (tab, active): a status change on one terminal re-renders that
+ * terminal only, not every mounted xterm, chat transcript and file browser.
+ */
+const TabPanel = memo(function TabPanel({ tab, active }: { tab: Tab; active: boolean }) {
+  const Surface = registry.surfaces.get(tab.kind)?.component;
+  return (
+    <section role="tabpanel" aria-label={tab.title} hidden={!active} className="min-h-0 flex-1 flex-col data-[on=true]:flex" data-on={active}>
+      <Suspense fallback={null}>
+        {Surface ? <Surface tab={tab} active={active} /> : <MissingSurface kind={tab.kind} />}
+      </Suspense>
+    </section>
+  );
+});
 
 function MissingSurface({ kind }: { kind: string }) {
   return (

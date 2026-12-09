@@ -1,5 +1,5 @@
 import { Ellipsis, Monitor, Moon, PanelRight, Plus, Sun, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import type { Tab } from "@/platform/feature";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
@@ -38,7 +38,8 @@ export function TabBar() {
   );
 }
 
-function TabButton({ tab, active, showMark }: { tab: Tab; active: boolean; showMark: boolean }) {
+/** Memoized: a status change on one tab re-renders that tab only. */
+const TabButton = memo(function TabButton({ tab, active, showMark }: { tab: Tab; active: boolean; showMark: boolean }) {
   const activate = useWorkspace((state) => state.activateTab);
   const { computers } = useComputers();
   const computer = computers.find((candidate) => candidate.slot === tab.computer);
@@ -73,7 +74,7 @@ function TabButton({ tab, active, showMark }: { tab: Tab; active: boolean; showM
       ) : null}
     </div>
   );
-}
+});
 
 function MoreMenu() {
   const anchor = useRef<HTMLButtonElement>(null);
