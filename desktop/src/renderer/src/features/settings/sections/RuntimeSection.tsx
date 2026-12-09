@@ -2,7 +2,7 @@ import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons
 import { useMemo, useEffect } from "react";
 import { createOwnedComputersTransport } from "../owned-computers-transport";
 import { OwnedComputersPanel } from "@matrix-os/ui/owned-computers";
-import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, addComputerTabRef, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
 import { studioHost } from "@matrix-os/ui/studio";
 import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
@@ -81,7 +81,8 @@ function ComputerCard({
 export default function RuntimeSection() {
   const isFlagOn = useDesktopFlagLookup();
   // Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card.
-  const nodeRows = useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) }).rows;
+  // Figma 3g.8: a paired node's row chevron opens its detail in place of the list.
+  const nodes = useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG), withDetail: true });
   const connectionStatus = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const platformHost = useConnection((state) => state.platformHost);
@@ -168,8 +169,11 @@ export default function RuntimeSection() {
         ) : null}
       </Card>
       <Card>
-        {ownedTransport ? (
-          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodeRows}
+        {nodes.selected ? (
+          <ComputeNodeDetailPanel node={nodes.selected} at={nodes.at} client={computeNodesClient()}
+            onBack={nodes.closeDetail} onRemoved={() => { nodes.closeDetail(); nodes.refresh(); }} />
+        ) : ownedTransport ? (
+          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodes.rows}
             onPairNode={isFlagOn(COMPUTE_NODES_FLAG) ? () => studioHost.host.openTab(addComputerTabRef(), { title: ADD_COMPUTER_TITLE }) : undefined} />
         ) : (
           <Empty text="Sign in to manage your own computers." />

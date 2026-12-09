@@ -13,7 +13,7 @@ import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
 import { createOwnedComputersFetchTransport } from "@/lib/owned-computers-transport";
-import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, addComputerTabRef, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 const subscribeRuntime = () => () => {};
@@ -51,10 +51,21 @@ function ComputersContent() {
   return runtime.endsWith(":self") ? <EnrolledComputers /> : <ManagedComputers />;
 }
 
-/** Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card. */
+/** Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card; a row's chevron opens its detail. */
 function useNodeRows() {
   const isFlagOn = useShellFlagLookup();
-  return useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) }).rows;
+  return useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG), withDetail: true });
+}
+
+/** The open node's detail in place of the list (Figma 3g.8 chevron); Back or a removal returns to the list. */
+function NodeDetail({ nodes }: { nodes: ReturnType<typeof useNodeRows> }) {
+  if (!nodes.selected) return null;
+  return (
+    <SectionFrame>
+      <ComputeNodeDetailPanel node={nodes.selected} at={nodes.at} client={computeNodesClient()}
+        onBack={nodes.closeDetail} onRemoved={() => { nodes.closeDetail(); nodes.refresh(); }} />
+    </SectionFrame>
+  );
 }
 
 /** Add › Pair with matrix-node opens the Add a computer tab (Studio only; the window keeps its own page). */
@@ -68,23 +79,25 @@ function usePairNode() {
 
 function EnrolledComputers() {
   const transport = useMemo(() => createOwnedComputersFetchTransport(null), []);
-  const nodeRows = useNodeRows();
+  const nodes = useNodeRows();
   const onPairNode = usePairNode();
-  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} trailingRows={nodeRows} onPairNode={onPairNode} /></SectionFrame>;
+  if (nodes.selected) return <NodeDetail nodes={nodes} />;
+  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} trailingRows={nodes.rows} onPairNode={onPairNode} /></SectionFrame>;
 }
 
 function ManagedComputers() {
   const { userId, sessionId, getToken } = useAuth();
-  const nodeRows = useNodeRows();
+  const nodes = useNodeRows();
   const onPairNode = usePairNode();
   const transport = useMemo(
     () => createOwnedComputersFetchTransport(async () => (userId ? getToken() : null)),
     [userId, getToken],
   );
+  if (nodes.selected) return <NodeDetail nodes={nodes} />;
   return (
     <SectionFrame>
       <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged}
-        leadingRow={<MainComputerRow />} trailingRows={nodeRows} onPairNode={onPairNode} />
+        leadingRow={<MainComputerRow />} trailingRows={nodes.rows} onPairNode={onPairNode} />
     </SectionFrame>
   );
 }

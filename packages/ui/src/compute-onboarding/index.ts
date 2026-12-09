@@ -11,6 +11,7 @@ export * from "./platform-client.js";
 export * from "./compute-node-tree.js";
 export * from "./ComputeNodeRows.js";
 export * from "./ComputeNodeDetail.js";
+export * from "./ComputeNodeDetailPanel.js";
 export * from "./ReadinessChecklist.js";
 export * from "./surfaces.js";
 export * from "./studio-registration.js";
