@@ -9,7 +9,7 @@ import { PressableScale } from "@/components/ui";
 import { withRefreshTap } from "@/lib/haptics";
 import { mTokens } from "@/lib/m-tokens";
 import type { StudioComputer, StudioSession } from "@/lib/studio/model";
-import { sessionKey, sessionKindLabel, type SessionPrefs, type SessionSection } from "@/lib/studio/sessions";
+import { computerLoadFailed, sessionKey, sessionKindLabel, type SessionPrefs, type SessionSection } from "@/lib/studio/sessions";
 
 export interface SessionListProps {
   header: ReactElement;
@@ -104,7 +104,7 @@ export function SessionSectionFooter({ section, onRetry, onShowMore }: { section
   if (section.state === "error") {
     banner = (
       <View style={styles.inset}>
-        <MBanner testID={`studio-section-error-${section.computerId}`} tone="error" message="Can't reach this computer." actionLabel="Retry" onAction={onRetry} />
+        <MBanner testID={`studio-section-error-${section.computerId}`} tone="error" message={computerLoadFailed(section.title)} actionLabel="Retry" onAction={onRetry} />
       </View>
     );
   } else if (section.state === "reconnecting") {

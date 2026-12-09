@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   computerCardStatus,
+  computerLoadFailed,
   computerDisplayName,
   compactAge,
   filterSummaryStates,
@@ -85,5 +86,11 @@ describe("computer names read the same everywhere (copy pass, visual-copy-studio
     expect(computerDisplayName("Additional Computer", "customer")).toBe("Additional computer");
     expect(computerDisplayName("Kiki's Mac Mini", "owned")).toBe("Kiki's Mac Mini");
     expect(computerDisplayName("Build Computer", "self_hosted")).toBe("Build Computer");
+  });
+});
+
+describe("computerLoadFailed (M2.12, Figma 3216:2452)", () => {
+  it("names the computer that failed", () => {
+    expect(computerLoadFailed("build-server")).toBe("Couldn't load build-server");
   });
 });

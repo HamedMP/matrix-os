@@ -2,6 +2,7 @@ import {
   ageLabel,
   computerCardCaption,
   computerCardStatus,
+  computerLoadFailed,
   filterCounts,
   filterLabel,
   filterSummaryStates,
@@ -101,6 +102,7 @@ export function StudioTab({ data, now, onOpen, onNewSession }: {
           onOpenComputer={effective === "all" ? () => select(section.computerId) : undefined}
           computerLabel={labelOf(section.computerId)}
           onOpen={onOpen}
+          onRetry={() => void data.refresh()}
           onShowMore={() => setPages((current) => ({ ...current, [section.key]: (current[section.key] ?? 1) + 1 }))}
         />
       ))}
@@ -143,15 +145,22 @@ function StudioHeader({ query, onQuery, onNewSession, subtitle, thisComputerOnly
   );
 }
 
-function SectionNote({ section }: { section: SessionSection }) {
-  if (section.state === "error") return <p role="alert" className="px-4 py-2 text-sm">Can&apos;t reach this computer.</p>;
+function SectionNote({ section, onRetry }: { section: SessionSection; onRetry: () => void }) {
+  if (section.state === "error") {
+    return (
+      <div role="alert" className="mt-2 flex items-center justify-between bg-destructive/10 px-4 py-1 text-sm text-destructive">
+        {computerLoadFailed(section.title)}
+        <button type="button" onClick={onRetry} className="min-h-11 pl-4 font-medium text-foreground">Retry</button>
+      </div>
+    );
+  }
   if (section.state === "loading") return <p className="px-4 py-2 text-xs text-muted-foreground">Checking…</p>;
   if (section.data.length > 0) return null;
   if (section.state === "offline") return <p className="px-4 py-2 text-sm text-muted-foreground">Offline. Sessions show again when it reconnects.</p>;
   return <p className="px-4 py-2 text-xs text-muted-foreground">No sessions</p>;
 }
 
-function SectionBlock({ section, updatedAt, now, detailOf, computerLabel, onOpenComputer, onOpen, onShowMore }: {
+function SectionBlock({ section, updatedAt, now, detailOf, computerLabel, onOpenComputer, onOpen, onShowMore, onRetry }: {
   section: SessionSection;
   updatedAt: number | undefined;
   now: number;
@@ -161,6 +170,7 @@ function SectionBlock({ section, updatedAt, now, detailOf, computerLabel, onOpen
   onOpenComputer?: () => void;
   onOpen: (session: StudioSession) => void;
   onShowMore: () => void;
+  onRetry: () => void;
 }) {
   // Rows kept from an earlier answer say how old they are.
   const stale = (section.state === "reconnecting" || section.state === "offline") && section.data.length > 0 && updatedAt !== undefined;
@@ -172,7 +182,7 @@ function SectionBlock({ section, updatedAt, now, detailOf, computerLabel, onOpen
           <button type="button" aria-label={`Open ${computerLabel}`} onClick={onOpenComputer} className="-my-3 min-h-11 pl-4 text-sm font-medium text-foreground">Open</button>
         ) : null}
       </div>
-      <SectionNote section={section} />
+      <SectionNote section={section} onRetry={onRetry} />
       {stale ? <p data-testid={`web-section-stale-${section.key}`} className="px-4 py-1 text-xs text-muted-foreground">{`${section.state === "offline" ? "Offline" : "Reconnecting"} · last updated ${ageLabel(updatedAt, now)}`}</p> : null}
       {section.data.map((session) => (
         <WebSessionRow key={session.id} session={session} dimmed={section.state === "offline"} detail={detailOf(session)} now={now} onOpen={() => onOpen(session)} />

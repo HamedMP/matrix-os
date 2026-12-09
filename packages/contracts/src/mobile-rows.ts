@@ -66,3 +66,8 @@ export function filterSummaryStates(states: Readonly<Record<string, SummaryState
   }
   return filtered;
 }
+
+/** M2.12 (`3216:2452`): a computer whose sessions could not be read, named, with Retry beside it. */
+export function computerLoadFailed(label: string): string {
+  return `Couldn't load ${label}`;
+}

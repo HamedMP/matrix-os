@@ -119,7 +119,11 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
   it("reports unavailable computers when all summary requests have failed", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes({ "/api/terminal/workspaces": () => json({}, 404) }));
     renderSwitch();
-    expect(await screen.findByRole("alert", {}, { timeout: 3_000 })).toHaveTextContent("Can't reach this computer.");
+    expect(await screen.findByRole("alert", {}, { timeout: 3_000 })).toHaveTextContent("Couldn't load Main computer");
+    // M2.12: the failed computer offers Retry in place.
+    const reads = vi.mocked(globalThis.fetch).mock.calls.length;
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" }));
+    await vi.waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.length).toBeGreaterThan(reads));
     expect(screen.getByRole("button", { name: "All computers, Offline, Can't reach computers" })).toBeInTheDocument();
     expect(screen.getByTestId("web-studio-subtitle")).toHaveTextContent("Can't reach computers");
   });
