@@ -8,6 +8,7 @@ import type { FilesProvider } from "../files/files-provider";
 import { FileDirectoryView } from "./FileDirectoryView";
 import { NetworkPanel, type BrowserNetworkEntry } from "./NetworkPanel";
 import { AgentTabBanner } from "./AgentTabBanner";
+import { AgentActionsPanel, type AgentTabAction } from "./AgentActionsPanel";
 import type { BrowserAgentTabsClient } from "./agent-tabs-client";
 import { useAgentTabs } from "./use-agent-tabs";
 import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
@@ -21,6 +22,13 @@ export interface BrowserComputer {
   status: "online" | "offline" | "connecting";
   /** The computer runs the streamed (KasmVNC Chrome) browser (B-5). */
   streamed: boolean;
+}
+
+/** The browser-use run behind an agent tab (Figma 20.3); supplied by the section-84 contract. */
+export interface BrowserAgentRun {
+  agentName?: string;
+  fromComputer?: string;
+  actions: readonly AgentTabAction[];
 }
 
 export interface BrowserAppPersistence {
@@ -38,6 +46,8 @@ export interface BrowserAppProps {
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
   /** C4: a computer's agent-tabs client (stable per computer), so its streamed view shows the Agent banner; null when none. */
   agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
+  /** 20.3: the browser-use run driving a computer's tab (section 84): who drives it, from where, and its steps. */
+  agentRunFor?: (computer: BrowserComputer) => BrowserAgentRun | null;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -165,7 +175,7 @@ const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disab
  * new-tab page. On the web every tab is streamed (PE-1).
  */
 /** C4: the computer's agent tabs above its streamed view (the broker's phase is shared by its tabs). */
-function StreamedAgentBanner({ computer, client }: { computer: BrowserComputer; client: BrowserAgentTabsClient | null }) {
+function StreamedAgentBanner({ computer, client, run }: { computer: BrowserComputer; client: BrowserAgentTabsClient | null; run: BrowserAgentRun | null }) {
   const agentTabs = useAgentTabs(client);
   const first = agentTabs.tabs[0];
   if (!first) return null;
@@ -173,6 +183,8 @@ function StreamedAgentBanner({ computer, client }: { computer: BrowserComputer; 
     <AgentTabBanner
       phase={first.phase}
       computerName={computer.name}
+      agentName={run?.agentName}
+      fromComputer={run?.fromComputer}
       busy={agentTabs.busy}
       onTakeControl={() => agentTabs.takeControl(first.tabId)}
       onHandBack={() => agentTabs.handBack(first.tabId)}
@@ -213,7 +225,7 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
 
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
@@ -247,6 +259,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
+  const agentRun = tab?.mode === "streamed" && computer && agentRunFor ? agentRunFor(computer) : null;
   // A `file://` address is shown from the computer's Files API, never handed to the page view or the stream.
   const filePath = tab?.url ? fileBrowserPath(tab.url) : null;
   const showsFile = filePath !== null;
@@ -368,7 +381,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
         />
       ) : null}
       {tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
-        <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} />
+        <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} run={agentRun} />
       ) : null}
       <div className="relative min-h-0 flex-1">
         {tab === null ? (
@@ -429,6 +442,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
           );
         })}
       </div>
+      {agentRun ? <AgentActionsPanel actions={agentRun.actions} /> : null}
       </div>
       {toolsFor && networkOpen && routedTools && tab ? (
         <NetworkPanel load={loadNetwork} viaName={toolsFor.name} onOpenDevTools={() => routedTools.openDevTools(toolsFor, tab.url)} />

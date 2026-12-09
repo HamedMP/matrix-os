@@ -45,6 +45,29 @@ describe("Agent tabs in the Browser", () => {
     await waitFor(() => expect(document.querySelector("[data-agent-tab]")).toBeNull());
   });
 
+  it("names the driving agent and lists its actions beside the tab when the run is known (Figma 20.3)", async () => {
+    const { client } = fakeClient([{ computerId: "computer-1", tabId: "t1", agent: true, phase: "agent", revision: 2 }]);
+    render(
+      <BrowserApp
+        platform="web"
+        computers={[main]}
+        renderStreamed={() => <p>stream</p>}
+        agentTabsFor={() => client}
+        agentRunFor={() => ({
+          agentName: "ux-pass · codex",
+          fromComputer: "Main computer",
+          actions: [{ id: "a1", verb: "click", target: "Lemon orzo", detail: "now", state: "running" }],
+        })}
+      />,
+    );
+
+    expect((await screen.findByRole("status")).textContent).toBe("ux-pass · codex is driving this tab from Main computer");
+    const panel = screen.getByRole("complementary", { name: "Agent actions" });
+    expect(panel.textContent).toContain("click Lemon orzo now");
+    // The column sits right of the page.
+    expect(screen.getByText("stream").compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("shows nothing for a computer without agent tabs", async () => {
     const { client } = fakeClient([]);
     render(<BrowserApp platform="web" computers={[main]} renderStreamed={() => <p>stream</p>} agentTabsFor={() => client} />);
