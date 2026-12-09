@@ -101,7 +101,8 @@ let gateAsked: (string | null)[] = [];
 /** Set: the platform answers every gate check about this release, whatever was named. */
 let gateJudges: string | null = null;
 function build(
-  artifact: StoreSignedArtifact | ((signal?: AbortSignal | null) => StoreSignedArtifact | Promise<StoreSignedArtifact>),
+  /** A `Response` is the platform's own answer to the download (a refusal). */
+  artifact: StoreSignedArtifact | ((signal?: AbortSignal | null) => StoreSignedArtifact | Response | Promise<StoreSignedArtifact | Response>),
   namespaceExists?: (slug: string) => Promise<boolean>,
   installJobTiming?: StoreInstallJobTiming,
 ) {
@@ -114,7 +115,10 @@ function build(
       const path = decodeURIComponent(new URL(String(url)).pathname);
       // PostHog has installs and publishing on for this owner (the platform's answer).
       if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
-      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact(init?.signal) : artifact);
+      if (path.endsWith("/artifact")) {
+        const answer = typeof artifact === "function" ? await artifact(init?.signal) : artifact;
+        return answer instanceof Response ? answer : Response.json(answer);
+      }
       // An update check asks for a batch of live releases in one request; each is answered like a listing read.
       if (path.endsWith("/store/listings/lookup")) {
         lookupRequests += 1;
@@ -200,6 +204,27 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect(await install(app, ["gmail"])).toMatchObject({ state: "failed", errorCode: "stalled", failedStep: 0 });
       expect(cancelled).toHaveBeenCalledOnce();
     } finally { download.resolve(signed(GOOD)); }
+  });
+
+  /**
+   * Outcome: an owner whose install was accepted a moment before installs were paused is told the
+   * Store is paused, not that the download broke. Fault (ENG-764 Codex r7, r6 P1-7 remainder): the
+   * platform's `503 paused` for the download ended the job as `download_failed`, which reads as a
+   * fault to retry; and an outage must not be reported as a pause.
+   */
+  it("an install whose download the platform refuses as paused ends paused, with nothing installed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const app = build(() => Response.json({ error: "paused" }, { status: 503 }));
+    expect(await install(app, ["gmail"])).toMatchObject({ state: "failed", errorCode: "paused", failedStep: 0, launchPath: null });
+    expect(await readdir(homePath)).not.toContain("apps");
+    vi.restoreAllMocks();
+  });
+
+  it("an install whose download fails in an outage is a failed download, not a pause", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const app = build(() => Response.json({ error: "unavailable" }, { status: 503 }));
+    expect(await install(app, ["gmail"])).toMatchObject({ state: "failed", errorCode: "download_failed", failedStep: 0 });
+    vi.restoreAllMocks();
   });
 
   it.each([503, 429])("says the app could not be checked when the platform answers its release lookup with %i", async status => {

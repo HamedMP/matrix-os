@@ -12,8 +12,13 @@ export const STORE_INSTALL_TERMINAL: readonly StoreInstallState[] = ["installed"
 export const STORE_INSTALL_STEPS = ["downloaded", "verified", "tables", "linking", "desktop"] as const;
 export type StoreInstallStep = (typeof STORE_INSTALL_STEPS)[number];
 
-/** "conflict": the app's name is taken on this computer (an app folder, or another app's kept data). */
-export const StoreInstallFailureCodeSchema = z.enum(["download_failed", "verify_failed", "tables_failed", "grants_failed", "publish_failed", "busy", "stalled", "unavailable", "changed", "conflict"]);
+/**
+ * "conflict": the app's name is taken on this computer (an app folder, or another app's kept data).
+ * "paused": installs were switched off before this one ran (the platform refused its download or
+ * its org check as paused, or a saved install met the switch off at start). Nothing is wrong with
+ * the app or the computer and nothing was installed; a retry works once installs are back on.
+ */
+export const StoreInstallFailureCodeSchema = z.enum(["download_failed", "verify_failed", "tables_failed", "grants_failed", "publish_failed", "busy", "stalled", "unavailable", "changed", "conflict", "paused"]);
 export type StoreInstallFailureCode = z.infer<typeof StoreInstallFailureCodeSchema>;
 
 export const StoreInstallPlanRequestSchema = z.strictObject({ listingId: StoreListingIdSchema });

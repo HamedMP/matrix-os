@@ -318,7 +318,8 @@ export function createStoreInstallJobs(options: {
   /**
    * Puts saved jobs (queued, or interrupted while they ran) back in the queue when the install
    * switch allows it. Returns false when the switch is not known yet: the jobs are left exactly
-   * as saved, to be asked about again. A definite "off" ends them (`stalled`), as before.
+   * as saved, to be asked about again. A definite "off" ends them as `paused`; a full queue, as
+   * `stalled`.
    */
   async function resumeSaved(ids: readonly string[]): Promise<boolean> {
     for (const id of ids) {
@@ -329,7 +330,8 @@ export function createStoreInstallJobs(options: {
       if (allowed === "unknown") { deferred.add(id); continue; }
       deferred.delete(id);
       const resumable = allowed && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
-      const job = resumable ? await interrupted(id) : await transition(id, stalled(entry.job));
+      // Recovery has already put the job's half-done changes back, so "paused" is a final answer.
+      const job = resumable ? await interrupted(id) : await transition(id, allowed ? stalled(entry.job) : { ...stalled(entry.job), errorCode: "paused" });
       const request = job?.state === "planned" ? queuedRequest(jobs.get(job.id)!) : undefined;
       if (request) queue.push(request);
     }
@@ -420,6 +422,8 @@ export function createStoreInstallJobs(options: {
   function failureCode(error: unknown): StoreInstallFailureCode {
     if (error instanceof GalleryError && error.status === 503 && /busy/i.test(error.message)) return "busy";
     if (error instanceof StoreError && error.code === "busy") return "busy";
+    // The platform's own answer that installs (or the Store) are off for this owner: not a fault.
+    if (error instanceof StoreError && error.code === "paused") return "paused";
     // The slug is taken (an app folder, or another listing's kept data): retrying cannot help.
     if ((error instanceof StoreError && error.code === "conflict") || (error instanceof GalleryError && error.status === 409)) return "conflict";
     return "publish_failed";
@@ -569,7 +573,8 @@ export function createStoreInstallJobs(options: {
       const codes: StoreInstallFailureCode[] = ["download_failed", "verify_failed", "tables_failed", "grants_failed", "publish_failed"];
       const code = codes[Math.min(step, 4)]!;
       console.warn("[store] community install failed", code, error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
-      await transition(id, { state: "failed", errorCode: error instanceof StoreError && (error.code === "busy" || error.code === "conflict") ? error.code : code, failedStep: Math.min(step, 4) });
+      // A pause is the platform's answer, whichever step asked (the download or an org check).
+      await transition(id, { state: "failed", errorCode: error instanceof StoreError && (error.code === "busy" || error.code === "conflict" || error.code === "paused") ? error.code : code, failedStep: Math.min(step, 4) });
     }
   }
 
