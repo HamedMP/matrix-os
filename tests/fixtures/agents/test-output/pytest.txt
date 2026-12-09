@@ -1,0 +1,8 @@
+============================= test session starts ==============================
+collected 15 items
+
+tests/test_sidebar.py ............F..                                    [100%]
+
+=========================== short test summary info ============================
+FAILED tests/test_sidebar.py::test_virtual - AssertionError
+========================= 1 failed, 14 passed in 0.52s =========================

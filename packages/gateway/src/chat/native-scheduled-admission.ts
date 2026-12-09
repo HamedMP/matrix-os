@@ -102,7 +102,7 @@ export async function admitNativeScheduledPhase(
   try {
     const admitted = await deps.repository.admitNativeScheduledTurn(owner, { chatId,
       baseRevision: source.chat.chat.revision, requestHash, message, turn, run,
-      adapterState: source.adapterState }, nativeSource, recovery);
+      adapterState: { ...source.adapterState, sourceRunId: source.run.id } }, nativeSource, recovery);
     if (admitted.alreadyAccepted) throw new ChatConflictError(chatId, admitted.chat.chat.revision);
     accepted = true;
     deps.assertOpen();

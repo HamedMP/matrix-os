@@ -80,9 +80,13 @@ export const TERMINAL_WINDOW_INVOKE = {
   "terminal-window:focus-main": { request: z.strictObject({ to: z.literal("settings").optional() }), response: Ok },
 } as const;
 
-/** Channels only the Terminal window may call. */
+/**
+ * Channels only the Terminal window may call. Local terminals are not here:
+ * Studio v2 hosts them in the main window too, with the same request checks
+ * and sender authorization (each port goes to the window that attached).
+ */
 export const TERMINAL_WINDOW_ONLY_INVOKE_CHANNELS = [
-  "terminal-window:focus-main", ...LOCAL_TERMINAL_INVOKE_CHANNELS,
+  "terminal-window:focus-main",
 ] as const satisfies readonly InvokeChannel[];
 
 /** Everything the Terminal window may call. */
@@ -100,6 +104,7 @@ export const TERMINAL_WINDOW_INVOKE_CHANNELS = [
   // Its own commands' keys follow the Shortcuts settings (spec 2706); read only.
   "shortcuts:get",
   ...TERMINAL_WINDOW_ONLY_INVOKE_CHANNELS,
+  ...LOCAL_TERMINAL_INVOKE_CHANNELS,
 ] as const satisfies readonly InvokeChannel[];
 
 /** Events the Terminal window may subscribe to. */

@@ -4,6 +4,7 @@ export type AiFundedPolicyErrorCode =
   | "access_disabled"
   | "budget_exceeded"
   | "busy"
+  | "daily_limit"
   | "identity_mismatch"
   | "idempotency_conflict"
   | "insufficient_credit"
@@ -17,7 +18,7 @@ export type AiFundedPolicyErrorCode =
   | "unauthorized"
   | "unavailable";
 
-/** When a busy refusal clears: an ISO time and the whole seconds until it, from the policy clock. */
+/** When a time-limited refusal clears, from the policy clock. */
 export interface AiFundedRetry {
   at: string;
   afterSeconds: number;

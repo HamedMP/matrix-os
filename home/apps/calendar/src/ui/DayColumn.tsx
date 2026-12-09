@@ -30,6 +30,8 @@ export interface MarkerBlock {
 }
 
 export interface DayColumnProps {
+  /** Agent proposals starting at or before this instant are expired: shown as such and not offered (spec 2788 CAL-2). */
+  expiredBefore?: number | null;
   day: DaySlice;
   timeZone: string;
   segments: readonly PositionedSegment[];
@@ -88,18 +90,20 @@ export function DayColumn(props: DayColumnProps) {
 
       {props.proposals.map((segment) => {
         const style = blockStyle(segment.startMinute, segment.endMinute);
+        const expired = props.expiredBefore != null && segment.proposal.source === "agent" && instantToMs(segment.proposal.start) <= props.expiredBefore;
         return (
           <button
             key={segment.proposal.id}
             type="button"
-            className={["cal-proposal", `cal-proposal--${segment.proposal.source}`, ...blockSizeClasses(style.height)].join(" ")}
+            className={["cal-proposal", `cal-proposal--${segment.proposal.source}`, expired && "is-expired", ...blockSizeClasses(style.height)].filter(Boolean).join(" ")}
             style={style}
             data-proposal-id={segment.proposal.id}
+            aria-disabled={expired || undefined}
             onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => props.onProposal(segment.proposal.id)}
-            aria-label={`Suggested time ${formatTime(instantToMs(segment.proposal.start), timeZone)} to ${formatTime(instantToMs(segment.proposal.end), timeZone)}${segment.proposal.title ? `: ${segment.proposal.title}` : ""}`}
+            onClick={() => { if (!expired) props.onProposal(segment.proposal.id); }}
+            aria-label={`${expired ? "Expired proposal" : "Suggested time"} ${formatTime(instantToMs(segment.proposal.start), timeZone)} to ${formatTime(instantToMs(segment.proposal.end), timeZone)}${segment.proposal.title ? `: ${segment.proposal.title}` : ""}`}
           >
-            <span className="cal-proposal__label">{segment.proposal.source === "agent" ? "Proposed" : "Suggested"}</span>
+            <span className="cal-proposal__label">{expired ? "Expired" : segment.proposal.source === "agent" ? "Proposed" : "Suggested"}</span>
             {segment.proposal.title && <span className="cal-proposal__title">{segment.proposal.title}</span>}
           </button>
         );

@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { Ws9FilesExplorer } from "./Ws9FilesExplorer";
 import { useFileBrowser } from "@/hooks/useFileBrowser";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -20,6 +22,7 @@ import { FileDownloadProvider } from "./FileDownloadProvider";
 import { XpExplorer } from "./XpExplorer";
 import { useOrganizationDriveNavigation } from "@/stores/organization-drive-navigation";
 import { OrganizationDrivesView } from "./OrganizationDrivesView";
+import { useWebEditor } from "@/components/editor/web-editor-store";
 import { ShellFileAuthority } from "./ShellFileAuthority";
 import { FileResourceSharing } from "./FileResourceSharing";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
@@ -33,14 +36,31 @@ interface FileBrowserProps {
   windowId: string;
   mobile?: boolean;
   active?: boolean;
+  onOpenApp?: (name: string, path: string) => void;
 }
 
 export function FileBrowser(props: FileBrowserProps) {
-  return <ShellFileAuthority>{(identity, gatewayUrl) => <FileBrowserForAuthority key={identity} {...props} identity={identity} gatewayUrl={gatewayUrl} />}</ShellFileAuthority>;
+  return <ShellFileAuthority>{(identity, gatewayUrl) => <FileBrowserGate key={identity} {...props} identity={identity} gatewayUrl={gatewayUrl} />}</ShellFileAuthority>;
+}
+
+/** WS-9: the shared multi-computer explorer replaces this one while `studio_v2_ws9` is on. */
+function FileBrowserGate(props: FileBrowserProps & { identity: string; gatewayUrl: string }) {
+  const loadFlags = useCallback(async () => {
+    const response = await fetch(`${props.gatewayUrl}/api/ws9/flags`, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    if (!response.ok) throw new Error(`ws9 flags ${response.status}`);
+    return response.json() as Promise<unknown>;
+  }, [props.gatewayUrl]);
+  const flags = useWs9Flags(props.gatewayUrl, loadFlags);
+  // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise.
+  // Web Mobile keeps it too: the shared explorer has no phone layout yet (spec 2787 records this).
+  if (flags?.studio_v2_ws9 && !props.mobile) {
+    return <Ws9FilesExplorer gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={false} windowId={props.windowId} active={props.active} transfersDisabled={flags.ws9_file_transfer_kill === true} />;
+  }
+  return <FileBrowserForAuthority {...props} />;
 }
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- The browser coordinates keyboard shortcuts, trash, search and organization drives.
-function FileBrowserForAuthority({ windowId, mobile = false, active, identity, gatewayUrl }: FileBrowserProps & { identity: string; gatewayUrl: string }) {
+function FileBrowserForAuthority({ windowId, mobile = false, active, onOpenApp, identity, gatewayUrl }: FileBrowserProps & { identity: string; gatewayUrl: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
   const [showingTrash, setShowingTrash] = useState(false);
@@ -96,6 +116,12 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
   // (flat/neumorphic/macos-glass/win11) keeps the classic chrome below.
   const isXpExplorer = themeStyle === "winxp" && !mobile;
 
+  const openInEditor = !mobile && onOpenApp ? (path: string) => {
+    const editor = useWebEditor.getState();
+    if (editor.scope?.identity !== identity) return;
+    void editor.openFile(path, identity);
+    onOpenApp("Editor", "__editor__");
+  } : undefined;
   const [openWithNotice, setOpenWithNotice] = useState<string | null>(null);
   const openInPreview = (path: string, options?: Omit<Parameters<typeof openFileTab>[1], "authority">) => {
     openFileTab(path, { ...options, authority: identity });
@@ -396,6 +422,7 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
           onStartRename={setRenamingPath}
           onCancelRename={() => setRenamingPath(null)}
           onOpenFile={openFile}
+          onOpenInEditor={openInEditor}
           showingTrash={showingTrash}
           onTrashClick={() => setShowingTrash(!showingTrash)}
           creationMenu={creationMenu}
@@ -410,7 +437,7 @@ function FileBrowserForAuthority({ windowId, mobile = false, active, identity, g
                 showingTrash={showingTrash}
               />
             )}
-            <FileContextMenu onOpenFile={openFile}>
+            <FileContextMenu onOpenFile={openFile} onOpenInEditor={!showingTrash ? openInEditor : undefined}>
               {/* ph-no-capture: the listing renders file names from the user home;
                   PostHog session replay blocks this element natively. */}
               <div className="ph-no-capture flex-1 min-w-0 overflow-auto">

@@ -11,7 +11,7 @@ import type {
   IsoInstant,
 } from "../../../_shared/office-accounts/types/calendar";
 import { MAX_CALENDAR_ACCOUNTS } from "../../../_shared/office-accounts/calendar/accounts";
-import { cacheKey, emptyCache, eventsInRange, type EventCache } from "./cache";
+import { cacheKey, emptyCache, eventsInRange, type CalendarReadScope, type EventCache } from "./cache";
 import { dayKeyAt, resolveTimeZone, type DayKey } from "./dates";
 import type { DraftState } from "./drafts";
 import type { CalendarPreferences } from "./preferences";
@@ -31,6 +31,7 @@ export interface CalendarConnection {
 export interface PendingWrite {
   id: string;
   kind: "create" | "update" | "delete" | "respond";
+  calendar: CalendarReadScope;
   /** For a create, the temporary id of the optimistic event. */
   eventId: string;
   /** What the grid shows meanwhile; null for a delete. */
@@ -58,6 +59,11 @@ export interface AssistantState {
   overlays: Record<DayKey, BusyOverlay[]>;
   /** Meeting length the assistant searches for. */
   durationMinutes: number;
+}
+
+export interface ProposalDecline {
+  proposal: Proposal;
+  status: "undoable" | "saving" | "failed";
 }
 
 export interface CalendarState {
@@ -97,6 +103,7 @@ export interface CalendarState {
   assistant: AssistantState;
   /** Candidate slots on the grid, earliest first. */
   proposals: Proposal[];
+  proposalDeclines: ProposalDecline[];
 }
 
 /** Connected accounts read at once: every one the host lists. */
@@ -158,6 +165,7 @@ export function initialState(preferences: CalendarPreferences, now: number): Cal
     draft: null,
     assistant: emptyAssistant(preferences.defaultDurationMinutes),
     proposals: [],
+    proposalDeclines: [],
   };
 }
 
@@ -223,6 +231,7 @@ export interface StoreContext {
   set(update: (state: CalendarState) => CalendarState): void;
   connections(): readonly CalendarConnection[];
   connectionFor(accountId: string): CalendarConnection | null;
+  assignmentFor(calendarId: string): CalendarReadScope | undefined;
   now(): number;
   /** A process-unique id with a prefix, for temporary event ids and write ids. */
   nextId(prefix: string): string;

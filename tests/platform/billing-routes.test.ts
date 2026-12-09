@@ -38,6 +38,15 @@ const env = {
   STRIPE_WEBHOOK_SECRET: 'whsec_test',
 };
 
+function largePlanFlags(enabled: boolean | undefined) {
+  return {
+    configured: true,
+    evaluate: async (flag: string) => (flag === 'large-plan-sales' ? enabled : true),
+    onFlagChange: () => () => undefined,
+    shutdown: async () => undefined,
+  } as never;
+}
+
 describe('platform billing routes', () => {
   let db: PlatformDB;
   let stripe: StripeBillingClient;
@@ -65,6 +74,8 @@ describe('platform billing routes', () => {
     captureEvent?: Parameters<typeof createBillingRoutes>[0]['captureEvent'],
     now: () => Date = () => new Date('2026-05-30T00:00:00.000Z'),
     redditConversions?: Parameters<typeof createBillingRoutes>[0]['redditConversions'],
+    // Checkout mechanics tests sell every plan; the large-plan gate has its own tests below.
+    flags: Parameters<typeof createBillingRoutes>[0]['flags'] = largePlanFlags(true),
   ) {
     const app = new Hono();
     app.route('/billing', createBillingRoutes({
@@ -75,9 +86,148 @@ describe('platform billing routes', () => {
       now,
       captureEvent,
       redditConversions,
+      flags,
     }));
     return app;
   }
+
+  it('refuses a 64 GB (Max) checkout while large-plan-sales is off, unknown or unconfigured', async () => {
+    // Hamed 2026-12-08: no Max plan; 64 GB is contact us / waitlist.
+    const checkout = (flags: Parameters<typeof createBillingRoutes>[0]['flags']) => createApp('user_123', env, undefined, undefined, undefined, flags)
+      .request('/billing/checkout', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ planSlug: 'matrix_max', interval: 'monthly', regionSlug: 'region_nbg1', runtimeSlot: 'studio' }),
+      });
+    const unconfigured = { configured: false, evaluate: async () => true, onFlagChange: () => () => undefined, shutdown: async () => undefined } as never;
+    for (const flags of [largePlanFlags(false), largePlanFlags(undefined), unconfigured]) {
+      const res = await checkout(flags);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'plan_unavailable' });
+    }
+    expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
+    const builder = await createApp('user_123', env, undefined, undefined, undefined, largePlanFlags(false)).request('/billing/checkout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ planSlug: 'matrix_builder', interval: 'monthly', regionSlug: 'region_nbg1', runtimeSlot: 'studio' }),
+    });
+    expect(builder.status).toBe(200);
+  });
+
+  it.each([
+    ['checkout status', 'matrix_max'],
+    ['checkout status', undefined],
+    ['Starter checkout', 'matrix_max'],
+    ['Starter checkout', undefined],
+    ['Max checkout', 'matrix_max'],
+  ] as const)('expires a closed Max session on %s (stored plan %s)', async (entry, planSlug) => {
+    const id = '7d3f0c2e-5b1a-4c9e-9f2d-1a2b3c4d5e6f';
+    const url = 'https://checkout.stripe.test/old-max';
+    await insertCheckoutAttempt(db, {
+      id, clerkUserId: 'user_123', stripeSessionId: 'cs_max',
+      planSlug, billingInterval: 'monthly', regionSlug: 'region_fsn1',
+      createdAt: '2026-05-30T00:00:00.000Z',
+    });
+    await db.executor.updateTable('billing_checkout_attempts').set({ checkout_url: url }).where('id', '=', id).execute();
+    vi.mocked(stripe.retrieveCheckoutSession).mockResolvedValue({
+      status: 'open', url, clerkUserId: 'user_123', priceId: 'price_max_monthly', regionSlug: 'region_fsn1',
+    });
+    vi.mocked(stripe.expireCheckoutSession).mockResolvedValue({
+      status: 'expired', url: null, clerkUserId: 'user_123', priceId: null, regionSlug: 'region_fsn1',
+    });
+
+    const app = createApp('user_123', env, undefined, undefined, undefined, largePlanFlags(false));
+    const res = entry === 'checkout status'
+      ? await app.request(`/billing/checkout/status?attemptId=${id}`)
+      : await app.request('/billing/checkout', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          planSlug: entry === 'Max checkout' ? 'matrix_max' : 'matrix_starter',
+          interval: 'monthly', regionSlug: 'region_fsn1',
+        }),
+      });
+
+    expect(stripe.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith('cs_max');
+    if (!planSlug) expect(stripe.retrieveCheckoutSession).toHaveBeenCalledExactlyOnceWith('cs_max');
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({ error: 'plan_unavailable' });
+    await expect(getLatestCheckoutAttempt(db, 'user_123')).resolves.toMatchObject({ status: 'expired' });
+  });
+
+  it('returns a legacy checkout URL only after resolving its price to an allowed plan', async () => {
+    const id = '7d3f0c2e-5b1a-4c9e-9f2d-1a2b3c4d5e6f';
+    const url = 'https://checkout.stripe.test/legacy';
+    await insertCheckoutAttempt(db, {
+      id, clerkUserId: 'user_123', stripeSessionId: 'cs_legacy', createdAt: '2026-05-30T00:00:00.000Z',
+    });
+    await db.executor.updateTable('billing_checkout_attempts').set({ checkout_url: url }).where('id', '=', id).execute();
+    vi.mocked(stripe.retrieveCheckoutSession)
+      .mockResolvedValueOnce({ status: 'open', url, clerkUserId: 'user_123', priceId: 'price_unknown', regionSlug: null })
+      .mockResolvedValueOnce({ status: 'open', url, clerkUserId: 'user_123', priceId: 'price_starter_monthly', regionSlug: null });
+
+    const app = createApp('user_123', env, undefined, undefined, undefined, largePlanFlags(false));
+    const status = () => app.request(`/billing/checkout/status?attemptId=${id}`);
+    expect((await status()).status).toBe(503);
+    const allowed = await status();
+    expect(allowed.status).toBe(200);
+    await expect(allowed.json()).resolves.toEqual({ url });
+    expect(stripe.expireCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps a Max entitlement when Stripe completes checkout during expiry', async () => {
+    const id = '7d3f0c2e-5b1a-4c9e-9f2d-1a2b3c4d5e6f';
+    await insertCheckoutAttempt(db, {
+      id, clerkUserId: 'user_123', stripeSessionId: 'cs_growth_test',
+      planSlug: 'matrix_max', billingInterval: 'monthly', regionSlug: 'region_fsn1',
+      createdAt: '2026-05-30T00:00:00.000Z',
+    });
+    const app = createApp('user_123', env, undefined, undefined, undefined, largePlanFlags(false));
+    const webhook = async (event: StripeWebhookEvent) => {
+      vi.mocked(stripe.constructWebhookEvent).mockReturnValueOnce(event);
+      const response = await app.request('/billing/webhooks/stripe', {
+        method: 'POST', headers: { 'stripe-signature': 'valid' }, body: '{}',
+      });
+      expect(response.status).toBe(200);
+    };
+
+    vi.mocked(stripe.expireCheckoutSession).mockImplementationOnce(async () => {
+      await webhook(checkoutSessionEvent('evt_expired', 'checkout.session.expired'));
+      await webhook(checkoutSessionEvent('evt_paid', 'checkout.session.completed'));
+      await webhook(subscriptionEvent('evt_subscription', { runtimeSlot: 'primary' }));
+      return { status: 'complete', url: null, clerkUserId: 'user_123', priceId: null, regionSlug: 'region_fsn1' };
+    });
+
+    const res = await app.request(`/billing/checkout/status?attemptId=${id}`);
+    expect(stripe.expireCheckoutSession).toHaveBeenCalledExactlyOnceWith('cs_growth_test');
+    expect(res.status).toBe(409);
+    await expect(getLatestCheckoutAttempt(db, 'user_123')).resolves.toMatchObject({ status: 'paid' });
+    await webhook(checkoutSessionEvent('evt_late_expired', 'checkout.session.expired'));
+    await expect(getLatestCheckoutAttempt(db, 'user_123')).resolves.toMatchObject({ status: 'paid' });
+    await expect(getBillingEntitlement(db, 'user_123')).resolves.toMatchObject({ planSlug: 'matrix_max', status: 'active' });
+  });
+
+  it('refuses checkout before claiming an attempt when the plan has no machine in the region', async () => {
+    const app = createApp('user_123', {
+      ...env,
+      MATRIX_RUNTIME_CATALOG_JSON: JSON.stringify({ profiles: [{
+        sku: 'starter', label: 'Starter', provider: 'hetzner', serverType: 'cpx22',
+        vcpu: 2, memoryGb: 4, diskGb: 80, regionSlug: 'region_fsn1', active: true,
+      }] }),
+    });
+    const res = await app.request('/billing/checkout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        planSlug: 'matrix_starter', interval: 'monthly', regionSlug: 'region_ash', runtimeSlot: 'studio',
+      }),
+    });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'plan_unavailable_in_region' });
+    expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
+    await expect(getLatestCheckoutAttempt(db, 'user_123')).resolves.toBeUndefined();
+  });
 
   it('creates monthly checkout sessions from server-owned plan and region selections', async () => {
     const app = createApp();

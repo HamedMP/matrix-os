@@ -53,6 +53,10 @@ export type ProviderSettingsMutationIntent =
       selectedUpstream: import("@matrix-os/contracts").FundedAiUpstreamPreferenceValue };
 
 export interface AgentsProvidersViewProps {
+  discoveryPending?: boolean;
+  studioRoutes?: boolean;
+  studioAccounts?: import("react").ReactNode;
+  studioDefaults?: import("react").ReactNode;
   snapshot: ProviderSettingsSnapshot;
   /** Controller discovery revision; native timestamp-only renewals leave it stable. */
   capabilityRefreshRevision?: number;
@@ -74,6 +78,7 @@ export interface AgentsProvidersViewProps {
   speechClient?: {
     capabilities(signal?: AbortSignal): Promise<SpeechCapabilitiesResponse>;
   };
+  onTerminalSignIn?: (action: import("@matrix-os/contracts").ProviderTerminalSignIn) => Promise<boolean>;
   onSetupHarness?: (harness: ProviderHarnessKind) => Promise<boolean>;
   onOpenTerminal: (terminalSessionId: string) => void;
   onOpenBrowser: (authorizationPath: string) => void;
@@ -86,6 +91,7 @@ export interface AgentsProvidersViewProps {
 
 /** Optional V2 fields preserve the historical client capability contract. */
 export type ProviderWorkflowUICapability = import("@matrix-os/contracts").ProviderWorkflowCapability & {
+  terminalSignIn?: import("@matrix-os/contracts").ProviderTerminalSignIn;
   connectionOptions?: import("@matrix-os/contracts").ProviderWorkflowConnectionOption[];
 };
 export type ProviderWorkflowUIOperation = import("@matrix-os/contracts").ProviderWorkflow & {
@@ -96,7 +102,7 @@ export type ProviderWorkflowUIOperation = import("@matrix-os/contracts").Provide
 export interface ProviderWorkflowClient {
   matrixOpenAi?: import("./matrix-openai-connection-client.js").MatrixOpenAiConnectionClient;
   botConnections?: import("../chat-agents/bots/provider-connections-client.js").BotConnectionClient;
-  capabilities(signal: AbortSignal): Promise<ProviderWorkflowUICapability[]>;
+  capabilities(signal: AbortSignal, includeTerminalSignIn?: boolean): Promise<ProviderWorkflowUICapability[]>;
   start(request: import("@matrix-os/contracts").ProviderWorkflowStart, signal: AbortSignal): Promise<ProviderWorkflowUIOperation>;
   startConnection?(request: import("@matrix-os/contracts").ProviderWorkflowStartV2, signal: AbortSignal): Promise<ProviderWorkflowUIOperation>;
   submitConnectionKey?(request: import("@matrix-os/contracts").ProviderWorkflowKeyV2, signal: AbortSignal): Promise<{ verified: true }>;

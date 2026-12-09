@@ -9,6 +9,7 @@ import { settleSteerCallbackFailure } from "./steering-delivery.js";
 import type { BrowserApprovalControl } from "./browser-approval-control.js";
 import { submitCanonicalApproval, type ApprovalProvenance } from "./approval-submission.js";
 import { QueuedChatRecovery } from "./queue-recovery.js";
+import { QueuedChatDispatchHolds } from "./queue-dispatch-holds.js";
 import { BotEntryError } from "../bots/custom-direct-chat.js";
 import type { ExecutionAdmissionFence } from "../execution-admission-fence.js";
 import { contextForChatSession, SESSION_HISTORY_MESSAGE_LIMIT, withChatSessionHistory } from "./session-history.js";
@@ -16,7 +17,7 @@ import { admitCanonicalRetry } from "./retry-admission.js";
 import { createOrderedRunControls } from "./ordered-run-controls.js";
 import { admitCanonicalTurn } from "./turn-admission.js";
 import { supportsProjectSetupInterviewProvider } from "./project-setup-interview-context.js";
-import { chatContextMessages, chatContextRequestHash, contextPrompt, type ChatAgentContext } from "./agent-context.js";
+import { chatContextMessages, chatContextRequestHash, chatDispatchContext, contextPrompt, type ChatAgentContext } from "./agent-context.js";
 import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
 import { assertChatContinuation, type ChatContinuationControl } from './continuation-admission.js';
 import { promptFor } from "./orchestration-input.js";
@@ -86,7 +87,7 @@ import {
 } from "./queue-admission.js";
 import { reconcileOwnerChatRuns } from "./active-run-recovery.js";
 import { hasStoppingChatExecution } from "./dispatch-ownership.js";
-import { loadChatResumeState } from "./resume-checkpoint.js";
+import { loadChatResumeCheckpoint } from "./resume-checkpoint.js";
 import { boundedOperation } from "../bounded-operation.js";
 import { CHAT_RUN_CLEANUP_UNCONFIRMED_MESSAGE, diagnoseChatRunFailure, type ChatRunFailureDiagnostic } from "./failure-diagnostic.js";
 import {
@@ -176,7 +177,8 @@ export class CanonicalChatOrchestrator {
   private resolveDispatchDrain: (() => void) | undefined;
   private readonly pendingDispatch = new Set<string>();
   private readonly reservedDispatch = new Set<string>();
-  private readonly queueDispatches = new Set<string>();
+  private readonly queueDispatches = new Map<string, { resume: boolean }>();
+  private readonly queueDispatchHolds = new QueuedChatDispatchHolds();
   private readonly reconciliation = new Map<string, Promise<number>>();
   private readonly shutdownDrainMs: number;
   private readonly sharedExecution: SharedChatExecutionCoordinator;
@@ -213,6 +215,7 @@ export class CanonicalChatOrchestrator {
       | "reopenInputSubmission"
       | "getPendingApproval"
       | "getLatestAdapterStateForChat"
+      | "bindResumeCheckpoint"
       | "hasRetryRequest"
       | "getTurnRunContext"
       | "admitRetry"
@@ -225,6 +228,7 @@ export class CanonicalChatOrchestrator {
     beforeRoutineCreationAdmission?: import("./turn-admission.js").TurnAdmissionOptions["beforeRoutineCreationAdmission"];
     executionRoots?: ChatExecutionRootResolver;
     agentContext?: ChatAgentContext;
+    ephemeralContext?: Pick<import("./chat-seams.js").ChatEphemeralContextPort, "forRun">;
     modelHistory?: GoogleModelHistoryReader;
     collaborationGuard?: {
       assertPersonalExecutionAllowed(owner: ChatOwner, chatId: string): Promise<void>;
@@ -290,6 +294,11 @@ export class CanonicalChatOrchestrator {
   /** Accepted admissions and claimed queue preparation have not registered active Runs yet. */
   get pendingCount(): number {
     return this.pendingDispatch.size + this.queueDispatches.size + this.sharedExecution.pendingCount;
+  }
+
+  get idleForRestart(): boolean {
+    return this.activeCount === 0 && this.pendingCount === 0
+      && this.reservedDispatch.size === 0 && this.dispatchesInFlight === 0;
   }
 
   private admissionBlocked(chatId?: string): boolean {
@@ -454,6 +463,21 @@ export class CanonicalChatOrchestrator {
     }, principal, owner, chatId, turnId, inputValue);
   }
 
+  private trackDispatch(): () => void {
+    if (this.dispatchesInFlight === 0) {
+      this.dispatchDrain = new Promise<void>(resolve => { this.resolveDispatchDrain = resolve; });
+    }
+    this.dispatchesInFlight += 1;
+    return () => {
+      this.dispatchesInFlight -= 1;
+      if (this.dispatchesInFlight === 0) {
+        const resolve = this.resolveDispatchDrain;
+        this.resolveDispatchDrain = undefined;
+        resolve?.();
+      }
+    };
+  }
+
   private startDispatch(
     owner: ChatOwner,
     message: CanonicalChatMessage,
@@ -469,10 +493,7 @@ export class CanonicalChatOrchestrator {
   ): Promise<void> {
     this.assertOpen(run.chatId);
     this.reserveDispatchSlot(run.id, run.chatId);
-    if (this.dispatchesInFlight === 0) {
-      this.dispatchDrain = new Promise<void>(resolve => { this.resolveDispatchDrain = resolve; });
-    }
-    this.dispatchesInFlight += 1;
+    const finishDispatch = this.trackDispatch();
     const controller = new AbortController();
     const completion = this.dispatch(
       owner, message, run, adapter, controller, resolvedRoot, resumeState, promptOverride, sharedScopeId, nativeScheduled,
@@ -494,12 +515,7 @@ export class CanonicalChatOrchestrator {
             );
           }
         } finally {
-          this.dispatchesInFlight -= 1;
-          if (this.dispatchesInFlight === 0) {
-            const resolve = this.resolveDispatchDrain;
-            this.resolveDispatchDrain = undefined;
-            resolve?.();
-          }
+          finishDispatch();
         }
       });
     this.active.set(run.id, {
@@ -527,8 +543,30 @@ export class CanonicalChatOrchestrator {
     await this.sharedExecution.dispatchNextQueued(owner, chatId, scopeId, createAdapter);
   }
 
+  holdQueuedDispatch(owner: ChatOwner, chatId: string): (() => void) | undefined {
+    if (this.closing) return undefined;
+    const key = `${owner.type}:${owner.ownerId}:${chatId}`;
+    return this.queueDispatchHolds.acquire(key, () => this.resumeQueuedDispatch(owner, chatId, key));
+  }
+
+  private resumeQueuedDispatch(owner: ChatOwner, chatId: string, key: string): void {
+    if (this.closing) return;
+    const pending = this.queueDispatches.get(key);
+    if (pending) {
+      // An in-flight claim may have observed the hold and still be returning from the repository.
+      pending.resume = true;
+      return;
+    }
+    const finishDispatch = this.trackDispatch();
+    void this.dispatchNextQueued(owner, chatId).catch((error: unknown) => {
+      console.error("[chat/orchestrator] Queued Run resumption failed:", error instanceof Error ? error.name : "UnknownError");
+    }).finally(finishDispatch);
+  }
+
   private async dispatchNextQueued(owner: ChatOwner, chatId: string): Promise<void> {
-    if (this.closing || this.atCapacity(undefined, chatId)) return;
+    const key = `${owner.type}:${owner.ownerId}:${chatId}`;
+    const mayClaim = () => !this.closing && !this.queueDispatchHolds.has(key);
+    if (!mayClaim() || this.atCapacity(undefined, chatId)) return;
     try {
       await this.assertPersonalExecutionAllowed(owner, chatId);
     } catch (error: unknown) {
@@ -539,11 +577,11 @@ export class CanonicalChatOrchestrator {
       if (entry.chatId === chatId && entry.owner.type === owner.type
         && entry.owner.ownerId === owner.ownerId) return;
     }
-    const key = `${owner.type}:${owner.ownerId}:${chatId}`;
-    if (this.queueDispatches.has(key) || this.queueDispatches.size >= MAX_ACTIVE_RUNS_GLOBAL) return;
-    this.queueDispatches.add(key);
+    if (!mayClaim() || this.queueDispatches.has(key) || this.queueDispatches.size >= MAX_ACTIVE_RUNS_GLOBAL) return;
+    const dispatch = { resume: false };
+    this.queueDispatches.set(key, dispatch);
     try {
-      for (let offset = 0; offset < 20 && !this.closing && !this.atCapacity(undefined, chatId); offset += 1) {
+      for (let offset = 0; offset < 20 && mayClaim() && !this.atCapacity(undefined, chatId); offset += 1) {
         const runId = id("run_");
         this.reserveDispatchSlot(runId, chatId);
         try {
@@ -561,7 +599,7 @@ export class CanonicalChatOrchestrator {
             runId,
             messageId: id("msg_"),
             claimedAt: timestamp,
-          });
+          }, undefined, mayClaim);
           if (!claimed) return;
           const adapter = this.options.adapters.get(claimed.run.driverKind);
           let resolvedRoot: ResolvedChatExecutionRoot | undefined;
@@ -575,7 +613,7 @@ export class CanonicalChatOrchestrator {
                 throw new Error("Queued execution root provenance changed");
               }
             }
-            resumeState = claimed.run.context?.agent ? undefined : await loadChatResumeState({
+            const resume = claimed.run.context?.agent ? undefined : await loadChatResumeCheckpoint({
               ...claimed.run,
               repository: this.options.repository, owner, chatId, adapter,
               modelHistory: this.options.modelHistory,
@@ -583,6 +621,9 @@ export class CanonicalChatOrchestrator {
               executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
               mode: "follow_up",
             });
+            // Claimed before the load: bind the session's private-memory provenance now, or start fresh if it was invalidated.
+            resumeState = resume && await this.options.repository.bindResumeCheckpoint(owner,
+              { chatId, runId: claimed.run.id, sourceRunId: resume.sourceRunId }) ? resume.state : undefined;
             this.startDispatch(
               owner,
               claimed.message,
@@ -612,6 +653,7 @@ export class CanonicalChatOrchestrator {
       }
     } finally {
       this.queueDispatches.delete(key);
+      if (dispatch.resume) this.resumeQueuedDispatch(owner, chatId, key);
     }
   }
 
@@ -667,9 +709,13 @@ export class CanonicalChatOrchestrator {
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
       const parts = chatMessageContentParts(message.parts);
-      const preparePrompt = (prompt: string) => contextPrompt(prompt, run.context, {
-        deferIntegrationGuidance: run.driverKind === "claude_code",
-      });
+      // Run-only context never joins the prompt, which harnesses keep; only a transient channel may carry it.
+      const ephemeralContext = adapter.transientContext ? await this.options.ephemeralContext?.forRun(owner, run) : undefined;
+      // Owner memories are read now, for this attempt only, and never stored on the run.
+      const dispatchContext = (recordUsage: boolean) => chatDispatchContext(this.options.agentContext, owner, run,
+        { shared: Boolean(sharedScopeId), requestHash: () => chatContextRequestHash({ ...run, parts }), recordUsage });
+      const context = await dispatchContext(true);
+      const preparePrompt = (prompt: string) => contextPrompt(prompt, context, { deferIntegrationGuidance: run.driverKind === "claude_code" });
       const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
       const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
       await this.options.repository.markRunRunning(owner, {
@@ -687,10 +733,11 @@ export class CanonicalChatOrchestrator {
         chatId: run.chatId,
         turnId: run.turnId,
         runId: run.id,
-        ...(run.context ? { context: run.context } : {}),
+        ...(context ? { context } : {}),
         prompt: followUpFiltering ? candidate
           : preparePrompt(typeof promptOverride === "string" ? promptOverride : promptFor(parts)),
         parts,
+        ...(ephemeralContext?.length ? { ephemeralContext } : {}),
         selection: run.selection,
         interactionMode: run.interactionMode,
         permissionMode: run.permissionMode,
@@ -712,7 +759,7 @@ export class CanonicalChatOrchestrator {
               .sort((left, right) => left.seq - right.seq);
             return withChatSessionHistory({ chatId: run.chatId, title: detail.record.chat.title,
               throughSeq: messages.at(-1)!.seq, messages, truncated: detail.nextBeforeSeq !== undefined,
-              requestHash: run.context?.requestHash ?? chatContextRequestHash({ ...run, parts }), context: run.context });
+              requestHash: run.context?.requestHash ?? chatContextRequestHash({ ...run, parts }), context: await dispatchContext(false) });
           },
         } : {}),
         signal: controller.signal,
@@ -1278,6 +1325,7 @@ export class CanonicalChatOrchestrator {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.queueDispatchHolds.close();
     this.queuedRecovery.close();
     this.orderedControls.close();
     const active = [...this.active.values()];

@@ -2,16 +2,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir as mkdirAsync, writeFile as writeFileAsync } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createTask, getTask, listTasks, loadHandle } from "@matrix-os/kernel";
 import type { CanvasService } from "../canvas/service.js";
 import type { ChannelManager } from "../channels/manager.js";
 import type { ConversationStore } from "../conversations.js";
 import type { CronService } from "../cron/service.js";
+import { CreateCronJobBodySchema, CronJobIdSchema, PatchCronJobBodySchema } from "../cron/schemas.js";
+import type { CronJob } from "../cron/types.js";
 import type { Dispatcher } from "../dispatcher.js";
 import type { InteractionLogger } from "../logger.js";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
+import type { AppRemoval } from "../app-os/grant-store.js";
 import { registerAppManagementRoutes } from "./app-management-routes.js";
 import type { ServerMessage } from "./types.js";
 
@@ -26,6 +29,7 @@ export interface HomeUtilityRouteOptions {
   interactionLogger: InteractionLogger;
   broadcast(message: ServerMessage): void;
   logBestEffortFailure(context: string, error: unknown): void;
+  appRemoval?: AppRemoval;
 }
 
 export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): void {
@@ -196,43 +200,54 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
     return c.json(task);
   });
 
-  registerAppManagementRoutes(app, { homePath });
+  registerAppManagementRoutes(app, { homePath, ...(options.appRemoval ? { appRemoval: options.appRemoval } : {}) });
 
   app.get("/api/cron", (c) => {
     return c.json(cronService.listJobs());
   });
 
+  /** Parsed JSON body, or undefined when the body is not JSON. */
+  async function readCronBody(c: Context, route: string): Promise<unknown> {
+    try {
+      return await c.req.json<unknown>();
+    } catch (err: unknown) {
+      if (!(err instanceof SyntaxError)) {
+        console.warn(`[gateway] Could not read ${route} body:`, err instanceof Error ? err.name : "UnknownError");
+      }
+      return undefined;
+    }
+  }
+
   app.post("/api/cron", cronBodyLimit, async (c) => {
-    const body = await c.req.json<{
-      name: string;
-      message: string;
-      schedule: { type: string; intervalMs?: number; cron?: string; at?: string };
-      target?: { channel: string; chatId: string };
-    }>();
-    if (!body.name || !body.message || !body.schedule?.type) {
-      return c.json({ error: "name, message, and schedule.type are required" }, 400);
-    }
-    const { type } = body.schedule;
-    let schedule: import("../cron/types.js").CronSchedule;
-    if (type === "interval" && body.schedule.intervalMs) {
-      schedule = { type: "interval", intervalMs: body.schedule.intervalMs };
-    } else if (type === "cron" && body.schedule.cron) {
-      schedule = { type: "cron", cron: body.schedule.cron };
-    } else if (type === "once" && body.schedule.at) {
-      schedule = { type: "once", at: body.schedule.at };
-    } else {
-      return c.json({ error: "Invalid schedule" }, 400);
-    }
-    const job: import("../cron/types.js").CronJob = {
+    const parsed = CreateCronJobBodySchema.safeParse(await readCronBody(c, "cron create"));
+    if (!parsed.success) return c.json({ error: "Invalid cron job" }, 400);
+    const { name, message, schedule, target } = parsed.data;
+    const job: CronJob = {
       id: crypto.randomUUID(),
-      name: body.name,
-      message: body.message,
+      name,
+      message,
       schedule,
-      target: body.target as import("../cron/types.js").CronTarget | undefined,
+      ...(target ? { target } : {}),
       createdAt: new Date().toISOString(),
     };
     cronService.addJob(job);
     return c.json(job, 201);
+  });
+
+  app.patch("/api/cron/:id", cronBodyLimit, async (c) => {
+    const id = CronJobIdSchema.safeParse(c.req.param("id"));
+    if (!id.success) return c.json({ error: "Invalid cron job id" }, 400);
+    const parsed = PatchCronJobBodySchema.safeParse(await readCronBody(c, "cron update"));
+    if (!parsed.success) return c.json({ error: "Invalid cron job update" }, 400);
+    const result = cronService.setPaused(id.data, parsed.data.paused);
+    switch (result.status) {
+      case "not_found":
+        return c.json({ error: "Not found" }, 404);
+      case "expired":
+        return c.json({ error: "This one-time schedule has already passed" }, 409);
+      case "updated":
+        return c.json(result.job);
+    }
   });
 
   app.delete("/api/cron/:id", cronBodyLimit, (c) => {

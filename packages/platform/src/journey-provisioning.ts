@@ -6,6 +6,7 @@ import { getActiveUserMachineByClerkId, type PlatformDB } from './db.js';
 import { FREE_RUNTIME_SLOT } from './free-tier/free-entitlement.js';
 import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
+import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
 
 /**
  * The onboarding journey's provisioning trigger (spec 092), moved out of
@@ -45,15 +46,15 @@ export function createJourneyProvisioner(
   if (!deps.customerVpsService && !deps.freeTier?.provisioner) return undefined;
   const { db, appEnv } = deps;
 
-  async function provisionMatrixAccounts(handle: string): Promise<void> {
+  async function provisionMatrixAccounts(clerkUserId: string, handle: string): Promise<void> {
     if (!deps.matrixProvisioner) return;
     try {
       await deps.matrixProvisioner.provisionUser(handle);
     } catch (matrixErr: unknown) {
-      console.error(
-        `[matrix] Failed to provision Matrix accounts for ${handle}:`,
-        matrixErr instanceof Error ? matrixErr.message : String(matrixErr),
-      );
+      logOperatorDetail('[matrix] Failed to provision Matrix accounts', matrixErr);
+      logEvent('ERROR', 'provisioning.matrix_accounts_failed', {
+        clerkUserId, handle, errorName: errorNameOf(matrixErr), errorCode: errorCodeOf(matrixErr),
+      });
     }
   }
 
@@ -121,8 +122,8 @@ export function createJourneyProvisioner(
       handle: identity.handle,
       displayName: identity.displayName,
       email: identity.email,
-      runtimeId: `vps:${provisioned.machineId}`,
+      runtimeId: `${provisioned.substrate === 'metal' ? 'metal' : 'vps'}:${provisioned.machineId}`,
     });
-    await provisionMatrixAccounts(identity.handle);
+    await provisionMatrixAccounts(clerkUserId, identity.handle);
   };
 }

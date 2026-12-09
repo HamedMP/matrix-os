@@ -36,7 +36,6 @@ import {
   type Watchdog,
 } from "@matrix-os/kernel";
 import { installPostHogHonoErrorTracking, resolveOwnerTelemetryDistinctId } from "@matrix-os/observability";
-import { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { terminalTasksUnderPressure } from "@matrix-os/terminal-runtime/user-systemd-capacity";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -61,6 +60,9 @@ import { managedPiMcpDependencies } from "./startup/managed-pi-tools.js";
 import type { ChatExecutionRootResolver } from "./chat/execution-root.js";
 import type { createGatewayChatEventStream } from "./chat/gateway-event-stream.js";
 import { createSharedBrowserRuntime } from "./shared-browser/runtime.js";
+import { browserRunLedger } from "./shared-browser/run-ledger.js";
+import { createBrowserViewWiring } from "./browser-runs/view-wiring.js";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { withCanonicalIdleChat } from "./chat/idle-runtime-admission.js";
 import { createGatewayMatrixMcpCapabilities } from "./startup/matrix-mcp-capabilities.js";
 import { createPreviewDrivePlatformClient } from "./chat/preview-drive-platform-client.js";
@@ -76,6 +78,7 @@ import {
 import { closeCanonicalChatEventLifecycle } from "./chat/routes.js";
 import { createGatewayChatProviderCatalog } from "./chat/runtime-provider-catalog.js";
 import { createCanonicalChatRuntime } from "./chat/runtime.js";
+import { createChatSeams } from "./chat/chat-seams.js";
 import { createBackgroundChatProjection, restoreBackgroundChatThread } from "./coding-agents/background-chat-recovery.js";
 import {
   createChatIdleReaper,
@@ -98,7 +101,7 @@ import { createCodexHarnessAdmission } from "./coding-agents/codex-harness-admis
 import { createCodingAgentSessionStopReconciler } from "./coding-agents/session-stop-reconciler.js";
 import { createCodingAgentSourceControlStore } from "./coding-agents/source-control.js";
 import { createCodingAgentThreadRelationValidator } from "./coding-agents/thread-relations.js";
-import { createCodingAgentThreadStore, createFakeCodingAgentProvider, type CodingAgentProviderAdapter, type CodingAgentThreadStore, type CodingAgentTurnStore } from "./coding-agents/thread-store.js";
+import { createCodingAgentThreadStore, createFakeCodingAgentProvider, type CodingAgentProviderAdapter } from "./coding-agents/thread-store.js";
 import { createCodingAgentThreadStream } from "./coding-agents/thread-stream.js";
 import { createCodingAgentTurnLifecycle } from "./coding-agents/turn-lifecycle.js";
 import { resolveWorkspaceProviderRuntime } from "./coding-agents/workspace-provider-config.js";
@@ -133,7 +136,6 @@ import { createProductionJevInboxRuntime } from "./jev/inbox-production.js";
 import { createJevService } from "./jev/service.js";
 import { createHeartbeatRunner, readHeartbeatConfig, type HeartbeatRunner } from "./heartbeat/runner.js";
 import { createInteractionLogger, type InteractionLogger } from "./logger.js";
-import { extractMemoriesLocal } from "./memory-extractor.js";
 import type { ReadinessResponse } from "./onboarding/activation-contracts.js";
 import { createCodingAgentFilePreviewWiring } from "./coding-agents/file-preview-wiring.js";
 import { createAdminControlRoutes } from "./onboarding/admin-control-routes.js";
@@ -143,8 +145,6 @@ import { resolveAgentCredentialProbe } from "./onboarding/agent-credential-probe
 import { createAgentCredentialRoutes } from "./onboarding/agent-credential-routes.js";
 import { createAgentCredentialStatusService } from "./onboarding/agent-credential-status.js";
 import type { CodingSetupStatus } from "./onboarding/coding-setup.js";
-import { createCompanyBrainReadinessService } from "./onboarding/company-brain-readiness.js";
-import { createCompanyBrainRoutes } from "./onboarding/company-brain-routes.js";
 import { createDraftActionReadinessService } from "./onboarding/draft-action-readiness.js";
 import { createDraftActionRoutes } from "./onboarding/draft-action-routes.js";
 import type { GeminiLiveConnection } from "./onboarding/gemini-live.js";
@@ -215,6 +215,7 @@ import {
 } from "./ai-providers/provider-generic-harness-coordinator.js";
 import type { CanonicalProviderSnapshotReader } from "./ai-providers/provider-settings-coordinators.js";
 import type { ProviderSettingsStore } from "./ai-providers/provider-settings-store.js";
+import { registerSettingsGatewayTiming } from "./ai-providers/settings-timing.js";
 import { createProviderTerminalLoginCoordinator } from "./ai-providers/provider-terminal-login-coordinator.js";
 import { createProviderTerminalLoginHandoff } from "./ai-providers/provider-terminal-login-handoff.js";
 import { AiProviderService } from "./ai-providers/service.js";
@@ -254,6 +255,11 @@ import { wsConnectionsActive } from "./metrics.js";
 import { createTrustedOsViewAgentTools } from "./os-view-state/trusted-agent-tools.js";
 import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
+import { registerAppOs } from "./server/app-os-routes.js";
+import { registerPublicApi } from "./public-api/register.js";
+import { createGatewayHostFeatureGate } from "./public-api/feature-gate.js";
+import { createAppOsGrantStore } from "./app-os/grant-store.js";
+import { isAppManifestPath } from "./app-os/installations.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
 import { registerCodingAgentThreadWebSocketRoutes } from "./server/coding-agent-thread-ws-routes.js";
 import { registerCollaborationChatRoutes } from "./server/collaboration-chat-routes.js";
@@ -277,6 +283,8 @@ import { createExecutionAdmissionFence } from "./execution-admission-fence.js";
 import { createManagedFeatureRestartCoordinator } from "./managed-feature-restart.js";
 import { registerTerminalSockets } from "./server/terminal-sockets.js";
 import { createLocalTerminalAgentToken, type LocalTerminalAgentToken } from "./terminal-agent/local-token.js";
+import { createTerminalTabCredentials } from "./terminal-agent/tab-credential.js";
+import { CredentialedTerminalRuntimeClient } from "./terminal-agent/credentialed-runtime.js";
 import { createTerminalAgentServices, type TerminalAgentServices } from "./terminal-agent/services.js";
 import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
@@ -297,12 +305,6 @@ export {
   createAllowedOriginController,
 } from "./allowed-origins.js";
 export type { GatewayConfig, ServerMessage } from "./server/types.js";
-export {
-  registerTerminalSessionRoutes,
-  TERMINAL_SESSION_DELETE_BODY_LIMIT_BYTES,
-  type TerminalSessionRouteRegistry,
-} from "./terminal-session-routes.js";
-
 export { resetVolatilePtySessionList } from "./server/volatile-pty-session-list.js";
 
 const MAX_MAIN_WS_CLIENTS = 100;
@@ -323,14 +325,19 @@ export async function createGateway(config: GatewayConfig) {
   const allowedOriginController = createGatewayAllowedOriginController(process.env);
 
   const app = new Hono();
-  const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability } = createGatewayMatrixMcpCapabilities(process.env);
+  registerSettingsGatewayTiming(app);
+  const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability, issueOpenCodeCoreMcpRunCapability } =
+    createGatewayMatrixMcpCapabilities(process.env);
   const posthogErrorTracker = installPostHogHonoErrorTracking(app, {
     service: "matrix-gateway",
   });
-  const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+  const nodeWebSocket = createNodeWebSocket({ app });
+  const { injectWebSocket, upgradeWebSocket } = nodeWebSocket;
 
-  const terminalWorkspaceRuntime = new TerminalRuntimeSocketClient({
+  const terminalTabCredentials = createTerminalTabCredentials();
+  const terminalWorkspaceRuntime = new CredentialedTerminalRuntimeClient({
     socketPath: process.env.MATRIX_TERMINAL_RUNTIME_SOCKET ?? "/run/matrix/terminal-runtime.sock",
+    credentials: terminalTabCredentials,
   });
   const terminalLiveOwnership = createTerminalLiveOwnership();
   // Assigned once collaboration is known (project fences); a startup failure before
@@ -432,7 +439,7 @@ export async function createGateway(config: GatewayConfig) {
       return resolveAgentCredentialProbe(homePath, agent, status);
     },
   });
-  let codingAgentThreadStore: (CodingAgentThreadStore & CodingAgentTurnStore) | undefined;
+  let codingAgentThreadStore: ReturnType<typeof createCodingAgentThreadStore> | undefined;
   let chatRepository: ChatRepository | null = null;
   let codexEventBridge: CodexEventBridge | undefined;
   let codingAgentWorkspaceRuntime: WorkspaceSessionOrchestrator | null = null;
@@ -448,11 +455,16 @@ export async function createGateway(config: GatewayConfig) {
   const terminalRuntimeOwnerId = process.env.MATRIX_USER_ID ?? process.env.MATRIX_CLERK_USER_ID;
   const googlePilot = loadGoogleDataPilotConfig(process.env, terminalRuntimeOwnerId);
   const supervisedBrowserRuntime = createSupervisedBrowserRuntime({ env: process.env, ownerId: terminalRuntimeOwnerId, clerkOwnerId: process.env.MATRIX_CLERK_USER_ID });
+  let browserRunLifecycle: ReturnType<typeof registerPublicApi>["browserRunLifecycle"] | undefined; // bound once the public API is registered below
   const sharedBrowserRuntime = createSharedBrowserRuntime({ homePath, authorizeAction: supervisedBrowserRuntime?.control.authorizeAction,
+    runLedger: browserRunLedger(async () => (await browserRunLifecycle?.()) ?? null, { id: studioComputerIdForSlot(process.env.MATRIX_RUNTIME_SLOT || "primary"), name: "Main computer" }),
     supervisedRunExpiresAt: process.env.MATRIX_SUPERVISED_BROWSER_DEV_SCOPE === undefined
       ? undefined : supervisedBrowserRuntime?.supervisedRunExpiresAt ?? (() => 0),
     enabled: isBrowserRuntimeEnabled(process.env), ownerId: terminalRuntimeOwnerId,
     clerkOwnerId: process.env.MATRIX_CLERK_USER_ID });
+  // Live view of agent browser runs (spec 2787 browser-use): relay, ticket issuer and socket.
+  const browserView = createBrowserViewWiring({ ownerId: terminalRuntimeOwnerId ?? "owner", screencastFor: (id) => sharedBrowserRuntime?.broker.screencastFor(id) ?? null,
+    ownerInput: async (id, calls) => (await sharedBrowserRuntime?.broker.ownerInput(id, calls)) ?? false });
   const terminalRuntimeOwnerIds = terminalRuntimeOwnerId
     ? [terminalRuntimeOwnerId]
     : process.env.NODE_ENV === "production" ? [] : ["default"];
@@ -564,9 +576,7 @@ export async function createGateway(config: GatewayConfig) {
         }),
       },
       opencode: {
-        // OpenCode runs for the configured owner only; the registry refuses any other owner.
-        issueMatrixCoreMcp: ({ runId }) => process.env.MATRIX_CLERK_USER_ID
-          ? issueCoreMcpRunCapability(process.env.MATRIX_CLERK_USER_ID, runId, "call") : null,
+        issueMatrixCoreMcp: issueOpenCodeCoreMcpRunCapability,
         resolveCredentialLaunch: createCodingHarnessCredentialResolver({
           harness: "opencode",
           homePath,
@@ -673,7 +683,6 @@ export async function createGateway(config: GatewayConfig) {
     storagePath: join(homePath, "system", "integration-capabilities.json"),
   });
   const agentActionAuditService = createAgentActionAuditService();
-  const companyBrainService = createCompanyBrainReadinessService();
   const draftActionService = createDraftActionReadinessService();
   const unavailableCodingSetup: CodingSetupStatus = {
     githubConnected: false,
@@ -831,6 +840,7 @@ export async function createGateway(config: GatewayConfig) {
   canvasCleanupTimer = ownerDatabaseServices?.canvasCleanupTimer ?? null;
   chatRepository = ownerDatabaseServices?.chatRepository ?? null;
   if (chatRepository) gmailChat.bindContexts(createChatGmailContextInspector(chatRepository.kysely));
+  const chatSeams = chatRepository ? createChatSeams({ db: chatRepository.kysely as never, addOutboxObserver: chatRepository.addOutboxObserver.bind(chatRepository) }) : null; // WS-5 D3 seams (run settled, turn boundary, ephemeral context)
   if (googlePilot.enabled && (!chatRepository || !ownerDatabaseServices?.googleCopies)) throw new Error('Google pilot unavailable');
   canonicalChatEventStream = ownerDatabaseServices?.chatEventStream ?? null;
   canonicalChatExecutionRoots = ownerDatabaseServices?.chatExecutionRoots ?? null;
@@ -891,7 +901,9 @@ export async function createGateway(config: GatewayConfig) {
       : process.env.GEMINI_API_KEY ?? "";
 
 
+  const appGrants = createAppOsGrantStore({ homePath });
   const homeMirrorLifecycle = createGatewayHomeMirrorLifecycle({
+    appManifests: appGrants,
     enabled: process.env.MATRIX_HOME_MIRROR === "true",
     homeRoot: homePath,
     syncR2,
@@ -1015,18 +1027,6 @@ export async function createGateway(config: GatewayConfig) {
           }));
         const summary = summarizeConversation({ id: conv.id, messages: summaryMessages });
         if (summary) saveSummary(homePath, sid, summary);
-
-        const candidates = extractMemoriesLocal(summaryMessages);
-        if (candidates.length > 0) {
-          try {
-            const memStore = createMemoryStore(dispatcher.db);
-            for (const c of candidates) {
-              memStore.remember(c.content, { source: sid, category: c.category });
-            }
-          } catch (err: unknown) {
-            logBestEffortFailure("Memory extraction failed", err);
-          }
-        }
       }
     } catch (err: unknown) {
       logBestEffortFailure(`Summary finalization failed for session ${sid}`, err);
@@ -1173,6 +1173,7 @@ export async function createGateway(config: GatewayConfig) {
 
   watcher.on((change) => {
     broadcast(change);
+    if (change.event === "unlink" && isAppManifestPath(change.path)) void appGrants.recheck();
     if (change.path === "system/setup-plan.json") {
       provisioner.onSetupPlanChange().catch((err: Error) => {
         broadcastError(`Provisioning error: ${err.message}`);
@@ -1195,6 +1196,7 @@ export async function createGateway(config: GatewayConfig) {
   registerBrowserOriginGates(app, { env: process.env, allowedOrigins: allowedOriginController });
   const privateNetwork = await createPrivateNetworkRuntime({ env: process.env, homePath, db: kyselyInstance });
   app.use("*", privateNetwork.identity); // Spec 2701: foreign Tailscale identities fail before bearer auth.
+  const publicApiGate = createGatewayHostFeatureGate(process.env);
   registerGatewayAccessMiddleware(app, {
     resolveAllowedOrigin: allowedOriginController.resolve,
     devAppAuthBypass: APP_AUTH_DEV_BYPASS,
@@ -1202,23 +1204,24 @@ export async function createGateway(config: GatewayConfig) {
     auth: {
       resolveMatrixMcpRunContext: matrixMcpCapabilities.resolveRunContext,
       localTerminalAgentToken: () => localTerminalAgentToken?.token,
+      readApiPublicKey: publicApiGate.apiPublicKey,
+      verifyTerminalTabToken: terminalTabCredentials.verify,
     },
   });
   notificationPresence.registerRoutes(app, upgradeWebSocket);
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
-  const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
-    && (canonicalChatOrchestrator?.activeCount ?? 0) === 0
-    && (canonicalChatOrchestrator?.pendingCount ?? 0) === 0;
   const managedFeatureRestart = createManagedFeatureRestartCoordinator({
-    fence: executionAdmissionFence, isIdle: isManagedFeatureRestartIdle,
+    fence: executionAdmissionFence, hasBoundScopeWorker: () => botServices?.hasBoundScopeWorker ?? false,
+    isIdle: () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
+      && (codingAgentThreadStore?.idleForRestart ?? true) && (canonicalChatOrchestrator?.idleForRestart ?? true),
   });
   app.route("/api/internal/platform-speech", createPlatformSpeechHostConfigRoutes({
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   app.route("/api/internal/platform-funded-ai", createPlatformFundedAiHostConfigRoutes({
-    isIdle: isManagedFeatureRestartIdle,
+    isIdle: managedFeatureRestart.isIdle,
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   const fundedOwnerIds = new Set([
@@ -1262,7 +1265,6 @@ export async function createGateway(config: GatewayConfig) {
       : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null,
   }));
   app.route("/api/admin", createAdminControlRoutes({ service: adminControlService }));
-  app.route("/api/company-brain", createCompanyBrainRoutes({ service: companyBrainService }));
   app.route("/api/support-growth", createDraftActionRoutes({ service: draftActionService }));
 
 
@@ -1290,6 +1292,8 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   app.get("/ws/forward", upgradeWebSocket(() => forwardTunnelHub.createHandler()));
+  // After the access middleware: the view socket needs the authenticated owner principal.
+  browserView.register({ app, upgradeWebSocket, getPrincipal: getOptionalRequestPrincipal, ...(terminalRuntimeOwnerId ? { ownerUserId: terminalRuntimeOwnerId } : {}) });
 
   registerCodingAgentThreadWebSocketRoutes({
     app, upgradeWebSocket, codingAgentThreadStream,
@@ -1304,7 +1308,7 @@ export async function createGateway(config: GatewayConfig) {
   registerGatewayProjectFileRoutes(app, {
     homePath, filePreviewService, executionRoots: canonicalChatExecutionRoots,
     projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
-    officeDocumentRoutes: officeDocuments.routes,
+    officeDocumentRoutes: officeDocuments.routes, appRemoval: appGrants.removing,
   });
 
   const bridgeQueryBodyLimit = bodyLimit({ maxSize: 1_000_000 });
@@ -1314,13 +1318,18 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, dispatcher, logBestEffortFailure, logUnexpectedJsonParseFailure,
   });
 
+  const publicApi = registerPublicApi(app, { env: process.env, browserViewTicket: browserView.viewTicket, browserBrokerControl: async (id, action) => (await sharedBrowserRuntime?.broker.controlLedgerRun(id, action)) ?? false, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  browserRunLifecycle = publicApi.browserRunLifecycle;
+  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler, publicTerminal: publicApi.handle.publicTerminal });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
     broadcast, queryBodyLimit: bridgeQueryBodyLimit, dataBodyLimit: bridgeDataBodyLimit,
     logUnexpectedJsonParseFailure, projectPathAdmission: officeDocuments.projectPathAdmission,
+    appFileApprovals: appOs.fileApprovals,
   });
 
   registerAppIntegrationCapabilities(app, {
+    employeeMail: () => botServices?.mailboxes,
     homePath, ownerIds: codingAgentOwnerIds,
     integrationTransport: internalIntegrationBaseUrl && internalPlatformToken
       ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken })
@@ -1343,7 +1352,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService,
-    channelManager, interactionLogger, broadcast, logBestEffortFailure,
+    channelManager, interactionLogger, broadcast, logBestEffortFailure, appRemoval: appGrants.removing,
   });
 
   registerSystemOperatorRoutes({
@@ -1530,6 +1539,7 @@ export async function createGateway(config: GatewayConfig) {
       console.warn("[chat-usage] startup unavailable", error instanceof Error ? error.name : "UnknownError");
     }
     botServices = await startBots({
+      mailboxMembership: gatewayCollaboration?.organizationPrecondition,
       gmailChat,
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
       routineCliTransport,
@@ -1587,7 +1597,7 @@ export async function createGateway(config: GatewayConfig) {
     canonicalChatRuntime = await createCanonicalChatRuntime({
       homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
       beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission,
-      executionAdmissionFence,
+      executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
       ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
       assertChatReferenceAllowed: chatDriveContext.assertChatReferenceAllowed,
       repository: chatRepository,
@@ -1664,7 +1674,7 @@ export async function createGateway(config: GatewayConfig) {
       });
     }
   }
-  const terminalLaunchRuntime = await createTerminalLaunchRuntime({ homePath, runtime: terminalWorkspaceRuntime,
+  const terminalLaunchRuntime = await createTerminalLaunchRuntime({ homePath, runtime: terminalWorkspaceRuntime, credentials: terminalTabCredentials,
     ownerIds: terminalRuntimeOwnerIds, computerId: internalHandle ?? "",
     ...(botServices?.routineCli && chatRepository ? { routines: { runtime: botServices.routineCli, ownerDb: chatRepository.kysely,
       binPath: fileURLToPath(new URL("../bin/matrix.mjs", import.meta.resolve("@finnaai/matrix"))),
@@ -1676,12 +1686,13 @@ export async function createGateway(config: GatewayConfig) {
     chatBoundWorkspaceRouteDeps, systemActivityCandidates } = registerShellTerminalRoutes({
     app, homePath, terminalWorkspaceRuntime, terminalRuntimeOwnerIds, managedLaunch: terminalLaunchRuntime.admission, terminalAgentServices: terminalAgents,
     terminalWindowLayoutStore, shellPreferencesStore, chatRepository,
-    canonicalChatExecutionRoots, gatewayCollaboration, herdrSessions,
+    canonicalChatExecutionRoots, gatewayCollaboration, herdrSessions, ownerKysely: kyselyInstance,
+    notifyOwner: broadcastToOwner,
   });
 
   herdrViewers = registerTerminalSockets({
     app, upgradeWebSocket, homePath, terminalWorkspaceRuntime, terminalLiveOwnership, workspaceSessionRuntimeBridge,
-    terminalRuntimeOwnerIds, chatRepository, terminalWorkspaceProjectAdmission, terminalAgents, herdrSessions,
+    terminalRuntimeOwnerIds, chatRepository, terminalWorkspaceProjectAdmission, terminalAgents, herdrSessions, appOs, nodeWebSocket,
     captureTerminalEvent, getPrincipal: requireRequestPrincipal,
     logBestEffortFailure, logUnexpectedJsonParseFailure, logUnexpectedWsSendFailure,
   });
@@ -1787,7 +1798,12 @@ export async function createGateway(config: GatewayConfig) {
     } : null,
   });
   // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
-  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
+  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, browserAgentTabs: browserLab.agentTabs, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices,
+    admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
+      ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
+      : undefined,
+    appAiRoutes: appAiRuntime.routeRuntime,
+    organizationPrecondition: gatewayCollaboration?.organizationPrecondition, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 
@@ -1844,7 +1860,12 @@ export async function createGateway(config: GatewayConfig) {
     proactiveHeartbeat,
     pluginRegistry,
     hookRunner,
-    async close() {
+    async close(options: { drainForRestart?: boolean } = {}) {
+      if (options.drainForRestart) {
+        codingAgentThreadStore?.beginRestartDrain();
+        await managedFeatureRestart.drain();
+      }
+      terminalTabCredentials.close();
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
       await managedFeatureRestart.close();
@@ -1900,6 +1921,8 @@ export async function createGateway(config: GatewayConfig) {
       slackRuntime = undefined;
       await canonicalChatOrchestrator?.close();
       canonicalChatOrchestrator = null;
+      await canonicalChatRuntime?.closeMemoryUsage();
+      chatSeams?.close();
       const [nativeClose, officeClose] = await Promise.allSettled([Promise.resolve().then(() => nativeClaudeChatRuntime?.close()), officeDocuments.close()]);
       if (officeClose.status === "rejected") logBestEffortFailure("Office documents shutdown failed", officeClose.reason);
       nativeClaudeChatRuntime = null;
@@ -1921,6 +1944,9 @@ export async function createGateway(config: GatewayConfig) {
       workspaceSessionRuntimeBridge.close();
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
+      browserView.close();
+      await publicApi.close();
+      await appOs.close();
       await terminalAgentServices?.close();
       await herdrSessions?.close();
       await localTerminalAgentToken?.close();

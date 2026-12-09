@@ -1,6 +1,7 @@
 import { Plus, SlidersHorizontalIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import * as Popover from "@radix-ui/react-popover";
+import { Paperclip } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ChatComposerSelect, type ChatComposerSelectOption } from "./ChatComposerSelect.js";
@@ -90,10 +91,11 @@ export function ChatComposerOptionControls({
   );
 }
 
-/** The composer's attach (+) control; hosts render it only when attachments can be sent. */
-export function ChatComposerAttachButton({ disabled = false, title = "Attach files", onClick }: {
+/** The composer's file attachment control. */
+export function ChatComposerAttachButton({ disabled = false, title = "Attach files", studio = false, onClick }: {
   disabled?: boolean;
   title?: string;
+  studio?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -102,11 +104,11 @@ export function ChatComposerAttachButton({ disabled = false, title = "Attach fil
       aria-label="Attach files"
       title={title}
       disabled={disabled}
-      className="flex h-7 w-8 shrink-0 items-center justify-center rounded-[8px] border outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))] disabled:opacity-40"
+      className={`flex h-7 w-8 shrink-0 items-center justify-center rounded-[8px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))] disabled:opacity-40 ${studio ? "" : "border"}`}
       style={{ color: "var(--text-secondary)", borderColor: "var(--border-subtle)" }}
       onClick={onClick}
     >
-      <HugeiconsIcon data-slot="attachment-plus-icon" icon={Plus} size={15} strokeWidth={1.5} aria-hidden />
+      {studio ? <Paperclip size={15} aria-hidden /> : <HugeiconsIcon data-slot="attachment-plus-icon" icon={Plus} size={15} strokeWidth={1.5} aria-hidden />}
     </button>
   );
 }

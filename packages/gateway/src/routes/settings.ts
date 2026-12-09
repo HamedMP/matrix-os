@@ -37,6 +37,7 @@ import {
   type AgentConfigErrorKind,
 } from "../agent-config/errors.js";
 import type { AgentRuntimeController } from "../agent-config/runtime-controller.js";
+import { ThemeAccentRejectedError, ThemeConflictError, ThemeInvalidPatchError, ThemeRejectedError, writeLegacyTheme } from "../themes/apply.js";
 import type { AiProviderSnapshotReader } from "../ai-providers/service.js";
 
 const DESKTOP_DEFAULTS = {
@@ -601,8 +602,17 @@ export function createSettingsRoutes(opts: {
       }
       return c.json({ error: "Invalid JSON" }, 400);
     }
-    await writeJsonAtomic(themePath, body);
-    return c.json({ ok: true });
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "Invalid JSON" }, 400);
+    try {
+      const theme = await writeLegacyTheme(homePath, body);
+      return c.json({ ok: true, theme });
+    } catch (error: unknown) {
+      if (error instanceof ThemeConflictError) return c.json({ error: "Theme changed elsewhere", latestRevision: error.latestRevision }, 409);
+      if (error instanceof ThemeInvalidPatchError || error instanceof ThemeRejectedError || error instanceof ThemeAccentRejectedError) {
+        return c.json({ error: "Invalid theme change" }, 400);
+      }
+      throw error;
+    }
   });
 
   // --- Wallpapers ---

@@ -13,6 +13,16 @@ import type { CanonicalProviderChoice } from "../../canonical-provider-choice.js
 import { ChatProviderLoadingIndicator } from "../../chat-provider-loading-indicator.js";
 import { CompactChatProviderChoices } from "../../compact-chat-provider-choices.js";
 
+function ChatModelPickerFooter({ children, settings }: { children?: ReactNode; settings: ReactNode }) {
+  if (!children && !settings) return null;
+  return (
+    <div className="flex items-center gap-2 border-t px-3 py-2.5" style={{ borderColor: "var(--border-default)" }}>
+      <div className="min-w-0 flex-1">{children}</div>
+      {settings}
+    </div>
+  );
+}
+
 /**
  * Composer-toolbar model and provider picker shared by Web and Electron Desktop
  * Chat. Hosts derive the label and status; this owns the trigger, the catalog
@@ -39,6 +49,9 @@ export function ChatModelPicker({
   onNewChat,
   onOpenSettings,
   openRequest = 0,
+  compactLabel,
+  menuFooter,
+  settingsInMenu = false,
 }: {
   catalog?: CanonicalProviderCatalog;
   choices: CanonicalProviderChoice[];
@@ -61,6 +74,11 @@ export function ChatModelPicker({
   onOpenSettings: () => void;
   /** Bumping this opens the picker when its trigger is visible. */
   openRequest?: number;
+  /** Studio v2 (3034:335): "Opus 5" then the effort in muted text; the full route stays in the tooltip. */
+  compactLabel?: { model: string; effort?: string };
+  /** Studio v2 (3034:346): rendered at the bottom of the menu, e.g. the effort control. */
+  menuFooter?: ReactNode;
+  settingsInMenu?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -69,6 +87,13 @@ export function ChatModelPicker({
   const escaped = useRef(false);
   useEffect(() => { if (openRequest > 0 && trigger.current?.getClientRects().length) setOpen(true); }, [openRequest]);
   const title = statusLabel ? `${label} · ${statusLabel}` : label;
+  const settings = <button type="button" aria-label="Open Agents & providers settings" title="Agents & providers"
+    className="flex size-8 shrink-0 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))]"
+    style={{ color: "var(--text-secondary)" }}
+    onClick={() => { setOpen(false); onOpenSettings(); }}>
+    <HugeiconsIcon icon={Settings02Icon} size={15} strokeWidth={1.5} aria-hidden />
+  </button>;
+  const [toolbarSettings, menuSettings] = settingsInMenu ? [null, settings] : [settings, null];
   return <><Popover.Root open={open && !disabled} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button type="button" ref={trigger} disabled={disabled} aria-label="Choose model and provider"
@@ -79,7 +104,12 @@ export function ChatModelPicker({
         className="relative flex h-8 min-w-0 max-w-[18rem] items-center gap-1.5 @max-[42rem]/chat-composer:w-8 @max-[42rem]/chat-composer:shrink-0 @max-[42rem]/chat-composer:justify-center @max-[42rem]/chat-composer:gap-0 @max-[42rem]/chat-composer:px-0 rounded-lg px-2 text-sm font-medium outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))] disabled:opacity-50"
         style={{ color: "var(--text-secondary)" }}>
         {triggerIcon}
-        <span data-slot="provider-model-label" className="truncate @max-[42rem]/chat-composer:hidden">{label}</span>
+        {compactLabel ? (
+          <span data-slot="provider-model-label" className="flex min-w-0 items-baseline gap-1 @max-[42rem]/chat-composer:hidden">
+            <span className="truncate" style={{ color: "var(--text-primary)" }}>{compactLabel.model}</span>
+            {compactLabel.effort ? <span className="shrink-0 font-normal" style={{ color: "var(--text-tertiary)" }}>{compactLabel.effort}</span> : null}
+          </span>
+        ) : <span data-slot="provider-model-label" className="truncate @max-[42rem]/chat-composer:hidden">{label}</span>}
         {loading ? <ChatProviderLoadingIndicator /> : null}
         {statusLabel ? <span className="shrink-0 @max-[42rem]/chat-composer:hidden">{statusLabel}</span> : null}
         <HugeiconsIcon icon={ChevronDown} size={13} strokeWidth={1.5} aria-hidden className="shrink-0 @max-[42rem]/chat-composer:hidden" />
@@ -112,13 +142,9 @@ export function ChatModelPicker({
           onSelect(choice);
           setOpen(false);
         }} />
+      <ChatModelPickerFooter settings={menuSettings}>{menuFooter}</ChatModelPickerFooter>
     </Popover.Content></Popover.Portal>
   </Popover.Root>
-    <button type="button" aria-label="Open Agents & providers settings" title="Agents & providers"
-      className="flex size-8 shrink-0 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))]"
-      style={{ color: "var(--text-secondary)" }}
-      onClick={() => { setOpen(false); onOpenSettings(); }}>
-      <HugeiconsIcon icon={Settings02Icon} size={15} strokeWidth={1.5} aria-hidden />
-    </button>
+    {toolbarSettings}
   </>;
 }

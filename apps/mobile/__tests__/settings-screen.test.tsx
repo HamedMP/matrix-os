@@ -31,6 +31,7 @@ describe("drawer settings hub", () => {
 
   it.each([
     ["System", "/settings-detail/system"],
+    ["Computers", "/settings-detail/computers"],
     ["Account", "/settings-detail/account"],
     ["App settings", "/settings-detail/app-settings"],
     ["Connect Apps", "/settings-detail/connect-apps"],
@@ -49,6 +50,7 @@ describe("drawer settings hub", () => {
 
     expect(screen.getAllByLabelText(/^(Open .+|Sign out)$/).map((row) => row.props.accessibilityLabel)).toEqual([
       "Open System",
+      "Open Computers",
       "Open Account",
       "Open App settings",
       "Open Connect Apps",

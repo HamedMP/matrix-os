@@ -309,3 +309,15 @@ export function normalizeSubscriptionStatus(value: unknown): BillingEntitlementS
 export function epochSecondsToIso(value: number): string {
   return new Date(value * 1000).toISOString();
 }
+
+/**
+ * Best-effort owner for log attribution only: a checkout session's
+ * client_reference_id or metadata, a subscription's metadata, or an invoice's
+ * parent subscription metadata. Returns null unless the value is a valid Clerk ID.
+ */
+export function readClerkUserIdFromStripeEventObject(value: unknown): string | null {
+  const direct = readClerkUserIdFromCheckoutSession(value);
+  if (direct || !value || typeof value !== 'object') return direct;
+  const parent = (value as { parent?: { subscription_details?: { metadata?: unknown } } | null }).parent;
+  return readClerkUserIdFromStripeMetadata(parent?.subscription_details?.metadata);
+}

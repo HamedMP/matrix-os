@@ -31,6 +31,7 @@ function FileBranch({
   revealKey,
   onBrowseFolder,
   worktree,
+  treeLabel = "Chat files",
 }: {
   gatewayUrl: string;
   path: string;
@@ -43,6 +44,7 @@ function FileBranch({
   onOpenFile(path: string): void;
   onBrowseFolder(path: string): void;
   worktree?: WorktreeFileScope;
+  treeLabel?: string;
 }) {
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -84,7 +86,7 @@ function FileBranch({
     return () => controller.abort();
   }, [gatewayUrl, path, retry, query, offset, selectedPath, revealKey, worktree]);
   return (
-    <div role={depth ? "group" : "tree"} aria-label={depth ? undefined : "Chat files"} className="min-w-0">
+    <div role={depth ? "group" : "tree"} aria-label={depth ? undefined : treeLabel} className="min-w-0">
       {status === "loading" ? (
         <p role="status" className="px-3 py-1 text-xs text-muted-foreground">
           Loading files…
@@ -159,10 +161,11 @@ function FileBranch({
     </div>
   );
 }
-function FileTree({
+export function WebFileTree({
   gatewayUrl,
   rootPath = "",
   rootLabel = "Matrix Home",
+  treeLabel,
   worktree,
   selectedPath,
   revealKey,
@@ -171,6 +174,7 @@ function FileTree({
   gatewayUrl: string;
   rootPath?: string;
   rootLabel?: string;
+  treeLabel?: string;
   worktree?: WorktreeFileScope;
   selectedPath?: string;
   revealKey?: object;
@@ -207,6 +211,7 @@ function FileTree({
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
         {query.trim() ? <WebChatFileSearch key={browseRoot} gatewayUrl={gatewayUrl} worktree={worktree} rootPath={browseRoot} query={query.trim()} onOpenFile={onOpenFile}/> : <FileBranch
           key={browseRoot}
+          treeLabel={treeLabel}
           gatewayUrl={gatewayUrl}
           path={browseRoot}
           depth={0}
@@ -274,8 +279,8 @@ export function WebChatFileTree({
     return () => controller.abort();
   }, [gatewayUrl, project, worktreeId, attempt]);
   if (worktreeId && !project) return <p role="alert" className="p-3 text-sm">Project files are unavailable.</p>;
-  if (!project) return <FileTree gatewayUrl={gatewayUrl} selectedPath={selectedPath} revealKey={revealKey} onOpenFile={onOpenFile} />;
-  if (worktree) return <FileTree gatewayUrl={gatewayUrl} rootLabel={`${project!.slug} worktree`} worktree={worktree} selectedPath={selectedPath} revealKey={revealKey} onOpenFile={onOpenFile}/>;
+  if (!project) return <WebFileTree gatewayUrl={gatewayUrl} selectedPath={selectedPath} revealKey={revealKey} onOpenFile={onOpenFile} />;
+  if (worktree) return <WebFileTree gatewayUrl={gatewayUrl} rootLabel={`${project!.slug} worktree`} worktree={worktree} selectedPath={selectedPath} revealKey={revealKey} onOpenFile={onOpenFile}/>;
   if (error)
     return (
       <p role="alert" className="p-3 text-sm">
@@ -297,5 +302,5 @@ export function WebChatFileTree({
         Loading project files…
       </p>
     );
-  return <FileTree gatewayUrl={gatewayUrl} rootLabel={project.slug} rootPath={root} selectedPath={selectedPath} revealKey={revealKey} onOpenFile={path => onOpenFile(path.slice(root.length + 1))} />;
+  return <WebFileTree gatewayUrl={gatewayUrl} rootLabel={project.slug} rootPath={root} selectedPath={selectedPath} revealKey={revealKey} onOpenFile={path => onOpenFile(path.slice(root.length + 1))} />;
 }

@@ -50,7 +50,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
   const dependencies = {
     appAiRuntime, closeAppAiCapabilities, logBestEffortFailure, terminalLaunchRuntime, nativeClaudeChatRuntime,
     nativeClaudeRecovery: undefined,
-    terminalAgentServices: service("terminal agents"), localTerminalAgentToken: service("local terminal token"),
+    appOs: service("App OS"), terminalAgentServices: service("terminal agents"), localTerminalAgentToken: service("local terminal token"),
     browserLab: service("browser lab"), sharedBrowserRuntime: service("shared browser"),
     supervisedBrowserRuntime: service("browser approvals"),
     managedFeatureRestart: service("managed feature restart"),
@@ -63,8 +63,8 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     usageHistory: service("usage history"),
     heartbeat: service("heartbeat"), watchdog: service("watchdog"), proactiveHeartbeat: service("proactive"), cronService: service("cron"),
     localChatImportLifecycle: service("imports"), matrixAnthropicRuntime: service("anthropic"), matrixOpenAiRuntime: service("openai"), providerWorkflowLifecycle: service("provider workflows"),
-    backgroundChatProjection: service("projection"), slackRuntime: service("Slack"), companyBotSetup: service("company bots"), canonicalChatOrchestrator: service("chats"), botServices: service("bots"),
-    canonicalChatRuntime: { agents: service("agents") }, gatewayCollaboration: service("collaboration"), scopeRuntimeHost: service("scope"),
+    backgroundChatProjection: service("projection"), slackRuntime: service("Slack"), companyBotSetup: service("company bots"), canonicalChatOrchestrator: service("chats"), chatSeams: service("chat seams"), botServices: service("bots"),
+    canonicalChatRuntime: { agents: service("agents"), closeMemoryUsage: async () => undefined }, gatewayCollaboration: service("collaboration"), scopeRuntimeHost: service("scope"),
     backgroundAgentRuntime: service("background agents"), codingAgentWorkspaceRuntime: service("workspaces"),
     workspaceSessionRuntimeBridge: service("workspace bridge"), terminalLiveOwnership: service("terminal"),
     herdrViewers: { drain: vi.fn(() => { calls.push("herdr viewers.drain"); }) }, herdrSessions: service("herdr sessions"),
@@ -122,6 +122,13 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   // Herdr viewers are drained before the herdr-core connection closes.
   expect(shutdown.calls.indexOf("herdr viewers.drain")).toBeGreaterThan(-1);
   expect(shutdown.calls.indexOf("herdr viewers.drain")).toBeLessThan(shutdown.calls.indexOf("herdr sessions.close"));
+  // App OS calls stop before the terminal services they use close.
+  expect(shutdown.calls.indexOf("App OS.close")).toBeGreaterThan(-1);
+  expect(shutdown.calls.indexOf("App OS.close")).toBeLessThan(shutdown.calls.indexOf("terminal agents.close"));
+  // So do their sockets, and before the writers they could hold.
+  for (const later of ["terminal.close", "Chat database.release", "HTTP.close"]) {
+    expect(shutdown.calls.indexOf("App OS.close")).toBeLessThan(shutdown.calls.indexOf(later));
+  }
   // The hourly push token sweep stops before the owner database closes.
   expect(shutdown.calls.indexOf("push.dispose")).toBeGreaterThan(-1);
   expect(shutdown.calls.indexOf("push.dispose")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));

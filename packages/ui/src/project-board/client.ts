@@ -52,6 +52,8 @@ export class ProjectBoardRequestError extends Error {
 export interface ProjectBoardClient {
   listTasks(options?: ListTasksOptions): Promise<readonly ProjectTask[]>;
   getTask(taskId: string): Promise<ProjectTask>;
+  /** The ticket of a chat (every task is a chat), archived or not; null when the chat has none. */
+  findTaskByChat(chatId: string): Promise<ProjectTask | null>;
   createTask(input: CreateTaskInput): Promise<ProjectTask>;
   /** Rejects with `TaskConflictError` when `baseRevision` is stale. */
   updateTask(taskId: string, baseRevision: number, input: UpdateTaskInput): Promise<ProjectTask>;
@@ -90,4 +92,7 @@ export interface StartedTaskWork {
 
 export const PROJECT_BOARD_EVENT_TYPES = ["task.created", "task.updated", "task.moved", "task.deleted", "task.comment_added"] as const;
 export type ProjectBoardEventType = (typeof PROJECT_BOARD_EVENT_TYPES)[number];
-export interface ProjectBoardEvent { type: ProjectBoardEventType; taskId: string; revision: number }
+export interface ProjectBoardTaskEvent { type: ProjectBoardEventType; taskId: string; revision: number }
+/** Changes may have been missed (for example while the change feed was starting): refetch whatever is shown. */
+export interface ProjectBoardResyncEvent { type: "board.resync" }
+export type ProjectBoardEvent = ProjectBoardTaskEvent | ProjectBoardResyncEvent;

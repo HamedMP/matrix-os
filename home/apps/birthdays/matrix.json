@@ -1,0 +1,50 @@
+{
+  "name": "Birthdays & dates",
+  "description": "Birthdays, anniversaries and expiry dates with reminders and gift ideas.",
+  "category": "productivity",
+  "icon": "birthdays",
+  "author": "system",
+  "version": "1.0.0",
+  "scope": "personal",
+  "storage": {
+    "tables": {
+      "dates": {
+        "columns": {
+          "name": "text",
+          "kind": "text",
+          "month": "integer",
+          "day": "integer",
+          "year": "integer",
+          "note": "text",
+          "gift_ideas": "jsonb",
+          "remind_two_weeks": "boolean",
+          "remind_two_days": "boolean",
+          "remind_on_day": "boolean"
+        },
+        "indexes": [
+          "month"
+        ]
+      }
+    }
+  },
+  "runtime": "vite",
+  "slug": "birthdays",
+  "runtimeVersion": "^1.0.0",
+  "listingTrust": "first_party",
+  "build": {
+    "install": "true",
+    "command": "vite build --base ./ --outDir dist",
+    "output": "dist",
+    "timeout": 180,
+    "sourceGlobs": [
+      "src/**",
+      "../_shared/**",
+      "../../_shared/**",
+      "index.html",
+      "matrix.json",
+      "vite.config.ts",
+      "../../system/icons/birthdays.png",
+      "../../system/icons/v3-*.png"
+    ]
+  }
+}

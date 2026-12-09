@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from "react";
+import {Checkbox} from "../Checkbox.js";
 import type {BotConnectionClient} from "../chat-agents/bots/provider-connections-client.js";
 import {useBotConnections} from "../chat-agents/bots/use-bot-connections.js";
 
@@ -22,26 +23,26 @@ export function BotUseAuthorizationPanel({client, harness, disabled, refreshKey}
      if (owner.current === scope && scope.mounted) state.refresh();
    } catch (caught) {
      console.warn("[bot-connections] Authorization unavailable:", caught instanceof Error ? caught.name : typeof caught);
-     if (owner.current === scope && scope.mounted) {setFailure("Bot authorization could not be updated. Check again."); state.refresh();}
+     if (owner.current === scope && scope.mounted) {setFailure("Couldn’t update rabbit permissions."); state.refresh();}
    } finally {if (owner.current === scope && scope.mounted) setPending(false);}
  };
- return <section className="matrix-ap-workflow" aria-label={harness === "codex" ? "ChatGPT Bot authorization" : "Claude Code Bot authorization"}>
-   <h3>{harness === "codex" ? "Use in Bots" : "Use for Bot tasks"}</h3>
-   <p className="matrix-ap-help">{harness === "codex" ? "Matrix needs its own ChatGPT authorization before a bot can use your plan." : "Bot tasks use the Claude Code account connected on this computer. This does not sign in again."}</p>
-   <p className="matrix-ap-help">The bot’s coordinator has a separate model connection and funding source.</p>
-   {state.loading ? <p role="status">Loading Bot authorization…</p> : null}
-   {state.error ? <p role="alert">{state.error}</p> : null}
-   {connection?.availability === "unavailable" && connection.unavailableReason !== "authentication_required" ? <p role="status" className="matrix-ap-help">{connection.unavailableReason === "provider_access_required" ? "ChatGPT plan access for Matrix Bots requires provider approval for this deployment." : "Bot execution is unavailable on this computer."}</p> : null}
-   {connection && !mayEnable && (connection.availability === "setup_required" || connection.unavailableReason === "authentication_required") ? <p role="status" className="matrix-ap-help">Connect the native account on this computer before enabling Bot use.</p> : null}
+ return <section className="matrix-ap-workflow" aria-label={harness === "codex" ? "ChatGPT rabbit permissions" : "Claude Code rabbit permissions"}>
+   <h3>{harness === "codex" ? "Use for rabbits" : "Use for rabbit tasks"}</h3>
+   <p className="matrix-ap-help">{harness === "codex" ? "Matrix needs its own ChatGPT authorization before a rabbit can use your plan." : "Rabbit tasks use the Claude Code account connected on this computer. This does not sign in again."}</p>
+   <p className="matrix-ap-help">The rabbit’s coordinator has a separate model connection and funding source.</p>
+   {state.loading ? <p role="status">Loading rabbit permissions…</p> : null}
+   {state.error ? <p role="alert">Couldn’t load rabbit permissions.</p> : null}
+   {connection?.availability === "unavailable" && connection.unavailableReason !== "authentication_required" ? <p role="status" className="matrix-ap-help">{connection.unavailableReason === "provider_access_required" ? "ChatGPT plan access for rabbits requires provider approval for this deployment." : "Rabbit tasks are unavailable on this computer."}</p> : null}
+   {connection && !mayEnable && (connection.availability === "setup_required" || connection.unavailableReason === "authentication_required") ? <p role="status" className="matrix-ap-help">Connect the native account on this computer before enabling rabbit tasks.</p> : null}
    {connection && mayEnable ? <>
-     <p role="status">{connection.authorization.enabled ? "Available in Bots" : "Not enabled for Bots"}</p>
-     <label className="matrix-ap-uninstall-choice"><input type="checkbox" checked={background} disabled={disabled || pending} onChange={event => setBackground(event.target.checked)}/>Allow scheduled and background Bot tasks<span>Uses your subscription when a bot runs without a message from you.</span></label>
+     <p role="status">{connection.authorization.enabled ? "Available for rabbits" : "Not enabled for rabbits"}</p>
+     <label className="matrix-ap-uninstall-choice"><Checkbox tone="studio" checked={background} disabled={disabled || pending} onCheckedChange={value => setBackground(value === true)}/>Allow scheduled and background rabbit tasks<span>Uses your subscription when a rabbit runs without a message from you.</span></label>
      <div className="matrix-ap-workflow-actions">
-       <button type="button" className="matrix-ap-button" disabled={disabled || pending} onClick={() => void update(true)}>{pending ? "Updating…" : connection.authorization.enabled ? "Save Bot permissions" : harness === "codex" ? "Enable for Bots" : "Enable for Bot tasks"}</button>
-       {connection.authorization.enabled ? <button type="button" className="matrix-ap-link-button" disabled={disabled || pending} onClick={() => void update(false)}>Disconnect from Bots</button> : null}
+       <button type="button" className="matrix-ap-button" disabled={disabled || pending} onClick={() => void update(true)}>{pending ? "Updating…" : connection.authorization.enabled ? "Save rabbit permissions" : harness === "codex" ? "Enable for rabbits" : "Enable for rabbit tasks"}</button>
+       {connection.authorization.enabled ? <button type="button" className="matrix-ap-link-button" disabled={disabled || pending} onClick={() => void update(false)}>Disconnect from rabbits</button> : null}
      </div>
    </> : null}
-   {connection?.authorization.enabled && !mayEnable ? <button type="button" className="matrix-ap-link-button" disabled={disabled || pending} onClick={() => void update(false)}>Disconnect from Bots</button> : null}
+   {connection?.authorization.enabled && !mayEnable ? <button type="button" className="matrix-ap-link-button" disabled={disabled || pending} onClick={() => void update(false)}>Disconnect from rabbits</button> : null}
    {failure ? <p role="alert" className="matrix-ap-help">{failure}</p> : null}
    {state.error || failure ? <button type="button" className="matrix-ap-button" disabled={pending} onClick={state.refresh}>Check again</button> : null}
  </section>;

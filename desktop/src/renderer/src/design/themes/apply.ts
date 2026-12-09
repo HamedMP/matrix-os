@@ -1,14 +1,16 @@
 import { chromeToSemanticVars } from "@matrix-os/brand/themes/desktop-theme";
 export { chromeToSemanticVars } from "@matrix-os/brand/themes/desktop-theme";
-import type { CustomTheme } from "./index";
+import type { ChromeColors, CustomTheme } from "./index";
 import { getThemeChrome, getUnifiedTheme } from "./index";
 
 // tokens.css supplies the first paint. Every selected theme uses this same
 // mapping so previews and the running interface remain consistent.
 
 export type ThemeMode = "dark" | "light" | "system";
+export type ResolvedThemeMode = Exclude<ThemeMode, "system">;
+export type PaintedTheme = { mode: ResolvedThemeMode; chrome: ChromeColors; paletteId: string };
 
-export function resolveThemeMode(mode: ThemeMode): "dark" | "light" {
+export function resolveThemeMode(mode: ThemeMode): ResolvedThemeMode {
   if (mode !== "system") return mode;
   return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
 }
@@ -18,7 +20,7 @@ export function resolveThemeMode(mode: ThemeMode): "dark" | "light" {
  * variant and overrides the semantic variables with
  * the theme's chrome layer.
  */
-export function applyUnifiedTheme(themeId: string, mode: ThemeMode, custom?: CustomTheme | null): { color: string; symbolColor: string } {
+export function applyUnifiedTheme(themeId: string, mode: ThemeMode, custom?: CustomTheme | null): PaintedTheme {
   const root = document.documentElement;
   const theme = getUnifiedTheme(themeId);
   const requested = resolveThemeMode(mode);
@@ -37,5 +39,5 @@ export function applyUnifiedTheme(themeId: string, mode: ThemeMode, custom?: Cus
   for (const [name, value] of Object.entries(vars)) {
     root.style.setProperty(name, value);
   }
-  return { color: chrome.surface0, symbolColor: chrome.foreground };
+  return { mode: effective, chrome, paletteId };
 }

@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 import { AgentKindSchema, AgentSessionStateStore, type AgentKind } from "./agent-session-state.js";
 import { normalizeAgentBridgeEvents } from "./agent-session-bridges.js";
 import { agentStatusForHookEvent, writeTerminalPaneStatus } from "@matrix-os/terminal-runtime";
+import { encodeProgramStatus } from "@matrix-os/contracts/terminal-agent-status";
+import { claudePermissionOutput, localBridgeConnection, notifyPaneResolved, requestApproval } from "../agents/approval-bridge.js";
 
 const MAX_BRIDGE_STDIN_BYTES = 65_536;
 const BRIDGE_LOCK_RETRIES = 50;
@@ -92,15 +94,77 @@ async function readBoundedStdin(): Promise<Record<string, unknown>> {
   return parsed as Record<string, unknown>;
 }
 
+/**
+ * The OSC 7501 report a hook means for an agent in a herdr-core terminal
+ * (`HC_TERMINAL_ID`), so herdr-core records it as the program's own status
+ * (spec 2772 agent-status S5). Claude Code speaks 7501 itself; null for it,
+ * outside hc, and for hooks that change no state.
+ */
+export function programStatusForHook(agent: AgentKind, eventName: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv): string | null {
+  if (agent === "claude" || !env.HC_TERMINAL_ID) return null;
+  const events = normalizeAgentBridgeEvents({ agent, eventName, sessionName: "herdr", occurredAt: new Date().toISOString(), payload });
+  const state = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
+  if (!state) return null;
+  const kind = state === "blocked" ? (/permission/i.test(eventName) ? "permission" : eventName === "Elicitation" ? "question" : undefined) : undefined;
+  return encodeProgramStatus({ state, ...(kind ? { kind } : {}), app: agent });
+}
+
+/** Writes a 7501 report to the controlling terminal; agents capture hook stdout. Best effort, bounded. */
+async function reportToTerminal(sequence: string): Promise<void> {
+  const tty = await open("/dev/tty", "w");
+  try {
+    await tty.write(sequence);
+  } finally {
+    await tty.close();
+  }
+}
+
+/** Hooks that mean the pane moved past any prompt it was showing (APR-5). */
+const PANE_MOVED_ON = new Set(["PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop"]);
+
+/**
+ * Blocking `PermissionRequest` (spec 2782 APR-1): prints the decision for the
+ * harness on stdout, or nothing so the pane shows its own prompt.
+ */
+async function approvalMain(agent: AgentKind, payload: Record<string, unknown>, sessionName: string, paneId: string, homePath: string): Promise<void> {
+  if (agent !== "claude") return;
+  // No token at all means no gateway for this home: the pane prompts as before.
+  if (!await localBridgeConnection(process.env)) return;
+  // Read again before every call: a gateway restart during the hold writes a new token.
+  const decision = await requestApproval({ connection: () => localBridgeConnection(process.env), caller: { sessionName, paneId }, harness: agent, payload, homePath });
+  if (decision) process.stdout.write(claudePermissionOutput(decision, payload));
+}
+
+async function notePaneMovedOn(sessionName: string, paneId: string, payload: Record<string, unknown>, homePath: string): Promise<void> {
+  const connection = await localBridgeConnection(process.env);
+  if (!connection) return;
+  await notifyPaneResolved({ connection, caller: { sessionName, paneId }, payload, homePath });
+}
+
 async function main(): Promise<void> {
   try {
     const agent = AgentKindSchema.parse(process.argv[2]);
     const eventName = process.argv[3];
     const sessionName = process.env.ZELLIJ_SESSION_NAME;
+    if (eventName && !sessionName && process.argv[4] !== "approval") {
+      const sequence = programStatusForHook(agent, eventName, await readBoundedStdin(), process.env);
+      if (sequence) await reportToTerminal(sequence);
+      return;
+    }
     if (!eventName || !sessionName) return;
     const homePath = resolve(process.env.MATRIX_HOME ?? process.env.HOME ?? "");
     if (!homePath) return;
     const payload = await readBoundedStdin();
+    const paneId = process.env.ZELLIJ_PANE_ID;
+    if (process.argv[4] === "approval") {
+      if (eventName === "PermissionRequest" && paneId && /^[0-9]{1,9}$/.test(paneId)) await approvalMain(agent, payload, sessionName, paneId, homePath);
+      return;
+    }
+    if (PANE_MOVED_ON.has(eventName) && paneId && /^[0-9]{1,9}$/.test(paneId)) {
+      await notePaneMovedOn(sessionName, paneId, payload, homePath).catch((error: unknown) => {
+        console.warn("[matrix-agent-bridge] pane note skipped:", error instanceof Error ? error.name : "unknown_error");
+      });
+    }
     const store = new AgentSessionStateStore({ homePath });
     await withBridgeFileLock(homePath, () => ingestAgentBridgePayload({
       agent,

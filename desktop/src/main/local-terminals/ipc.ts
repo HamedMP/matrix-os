@@ -1,4 +1,4 @@
-// IPC for local terminals. Every channel is Terminal-window-only; requests are
+// IPC for local terminals. Every channel checks the window policy; requests are
 // validated here again, and failures reach the renderer as fixed outcomes.
 import { z } from "zod/v4";
 import { INVOKE_CHANNELS, type InvokeRequest, type InvokeResponse } from "../../shared/ipc-contract";
@@ -6,7 +6,6 @@ import { LOCAL_TERMINAL_INVOKE_CHANNELS, type LocalCreateFailure } from "../../s
 import { describeError } from "./describe-error";
 import { HcCallError, HcProtocolError } from "./hc-client";
 import { LocalTerminalFolderError, type LocalTerminalHost } from "./host";
-import type { LocalTerminalStreams } from "./streams";
 
 /** A failed start as a bounded kind for the window; the error itself stays in this log. */
 export function localCreateFailure(error: unknown): LocalCreateFailure {
@@ -26,7 +25,16 @@ interface IpcMainLike {
 }
 
 type Channel = (typeof LOCAL_TERMINAL_INVOKE_CHANNELS)[number];
-type Handlers = { [C in Channel]: (request: InvokeRequest<C>) => Promise<InvokeResponse<C>> | InvokeResponse<C> };
+type Handlers = { [C in Channel]: (request: InvokeRequest<C>, event: unknown) => Promise<InvokeResponse<C>> | InvokeResponse<C> };
+
+/** A port target: the invoking window's webContents (Electron's `event.sender`), when it can take one. */
+type PortWindow = { postMessage(channel: string, message: unknown, transfer: unknown[]): void; isDestroyed?(): boolean };
+function requestingWindow(event: unknown): PortWindow | null {
+  const sender = (event as { sender?: unknown } | null | undefined)?.sender as Partial<PortWindow & { isDestroyed(): boolean }> | undefined;
+  if (!sender || typeof sender.postMessage !== "function") return null;
+  if (typeof sender.isDestroyed === "function" && sender.isDestroyed()) return null;
+  return sender as PortWindow;
+}
 
 function logFailure(channel: string, error: unknown): void {
   console.warn(`[local-terminals] ${channel} failed:`, describeError(error));
@@ -36,10 +44,22 @@ export function registerLocalTerminalIpc(
   ipcMain: IpcMainLike,
   host: LocalTerminalHost,
   authorizeSender: (event: unknown, channel: string) => boolean,
-  streams: Pick<LocalTerminalStreams, "open" | "release">,
-): void {
-  if (typeof host?.list !== "function" || typeof authorizeSender !== "function" || typeof streams?.open !== "function") {
+  streams: { open(attachId: number, requester: PortWindow): boolean; release(attachId: number): void; releaseFor(window: unknown): number[] },
+): (window: unknown) => void {
+  if (typeof host?.list !== "function" || typeof authorizeSender !== "function"
+    || typeof streams?.open !== "function" || typeof streams.releaseFor !== "function") {
     throw new Error("local terminal service unavailable");
+  }
+  // Only the two authorized window roles enter here. Reloading a webContents
+  // deletes its lifetime so outstanding work cannot attach to its new document.
+  const windows = new WeakMap<object, { watching: boolean }>();
+  let watchers = 0;
+  function lifetime(window: PortWindow) {
+    const current = windows.get(window);
+    if (current) return current;
+    const created = { watching: false };
+    windows.set(window, created);
+    return created;
   }
   // A failure while the host is otherwise healthy is still "unavailable".
   const unavailable = () => {
@@ -68,6 +88,10 @@ export function registerLocalTerminalIpc(
     "local-terminal:kill": async ({ id }) => {
       try { await host.kill(id); return { ok: true }; }
       catch (error: unknown) { logFailure("local-terminal:kill", error); return { ok: false }; }
+    },
+    "local-terminal:agents": async () => {
+      try { return { status: "ready", agents: await host.agents() }; }
+      catch (error: unknown) { logFailure("local-terminal:agents", error); return unavailable(); }
     },
     "local-terminal:machines": async () => {
       try { return { status: "ready", machines: await host.machines() }; }
@@ -121,23 +145,44 @@ export function registerLocalTerminalIpc(
       try { return { ok: true, path: await host.put(id, name, dataBase64) }; }
       catch (error: unknown) { logFailure("local-terminal:put", error); return { ok: false }; }
     },
-    "local-terminal:attach": async ({ id, cols, rows }) => {
-      let attachId: number;
-      try { attachId = await host.attach(id, { cols, rows }); }
-      catch (error: unknown) {
+    "local-terminal:attach": async ({ id, cols, rows }, event) => {
+      const sender = requestingWindow(event);
+      if (!sender) return { ok: false };
+      const startedIn = lifetime(sender);
+      const current = () => windows.get(sender) === startedIn && !sender.isDestroyed?.();
+      let reserved: number | undefined;
+      try {
+        const attachId = await host.attach(id, { cols, rows }, { onReserved(attachId) {
+          if (!current()) throw new Error("local terminal window closed");
+          reserved = attachId;
+          if (!streams.open(attachId, sender)) throw new Error("local terminal port unavailable");
+        } });
+        if (reserved === attachId && current()) return { ok: true, attachId };
+        streams.release(attachId);
+        host.detach(attachId);
+        return { ok: false };
+      } catch (error: unknown) {
+        if (reserved !== undefined) streams.release(reserved);
         // A terminal whose program has ended cannot be attached; the pane shows it ended. Not a failure.
-        if (!(error instanceof HcCallError && error.kind === "finished")) logFailure("local-terminal:attach", error);
+        if (current() && !(error instanceof HcCallError && error.kind === "finished")) logFailure("local-terminal:attach", error);
         return { ok: false };
       }
-      // The port goes out before the reply, so the window has it once it knows the id.
-      if (streams.open(attachId)) return { ok: true, attachId };
-      host.detach(attachId);
-      return { ok: false };
     },
     "local-terminal:resize": ({ attachId, cols, rows }) => quiet("local-terminal:resize", () => host.resize(attachId, { cols, rows })),
     "local-terminal:detach": ({ attachId }) => quiet("local-terminal:detach", () => { streams.release(attachId); host.detach(attachId); }),
-    "local-terminal:watch": async () => {
-      try { return { status: "ready", terminals: await host.watch() }; }
+    "local-terminal:watch": async (_request, event) => {
+      const sender = requestingWindow(event);
+      if (!sender) return unavailable();
+      const startedIn = lifetime(sender);
+      if (!startedIn.watching) {
+        startedIn.watching = true;
+        watchers += 1;
+      }
+      try {
+        const terminals = await host.watch();
+        if (windows.get(sender) !== startedIn || sender.isDestroyed?.()) return unavailable();
+        return { status: "ready", terminals };
+      }
       catch (error: unknown) { logFailure("local-terminal:watch", error); return unavailable(); }
     },
     "local-terminal:read": async ({ id }) => {
@@ -154,10 +199,21 @@ export function registerLocalTerminalIpc(
     ipcMain.handle(channel, async (event, payload) => {
       const request = INVOKE_CHANNELS[channel].request.safeParse(payload ?? {});
       if (!request.success || !authorizeSender(event, channel)) throw new Error("invalid request");
-      const run = handlers[channel] as (input: unknown) => Promise<unknown> | unknown;
-      const response = INVOKE_CHANNELS[channel].response.safeParse(await run(request.data));
+      const run = handlers[channel] as (input: unknown, event: unknown) => Promise<unknown> | unknown;
+      const response = INVOKE_CHANNELS[channel].response.safeParse(await run(request.data, event));
       if (!response.success) throw new Error("internal error");
       return response.data;
     });
   }
+
+  return (window) => {
+    if (typeof window !== "object" || !window) return;
+    const lifetime = windows.get(window);
+    windows.delete(window);
+    for (const attachId of streams.releaseFor(window)) {
+      try { host.detach(attachId); }
+      catch (error: unknown) { logFailure("local-terminal:detach", error); }
+    }
+    if (lifetime?.watching && --watchers === 0) host.unwatch();
+  };
 }

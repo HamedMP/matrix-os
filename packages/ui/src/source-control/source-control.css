@@ -1,0 +1,139 @@
+/* Studio Source control / Changes: Figma 3h.1 `3052:14429` and 83.7 `3246:204282`. Only --studio-* tokens; no raw colors.
+   Light and Dark follow [data-studio-v2] / [data-studio-theme] through the token sheet. */
+
+.st-sc-spacer { flex: 1; }
+.st-sc-grow { flex: 1; }
+.st-sc-alert { margin: 0; padding: 6px 12px; font: var(--studio-text-small); }
+.st-sc-alert-row { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.st-sc-alert-row .st-sc-alert { flex: 1; min-width: 0; }
+.st-sc-note { margin: 0; padding: 2px 8px 6px; font: var(--studio-text-body); color: var(--studio-text-muted); }
+.st-sc-hint { margin: 0; padding: 0; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+
+/* Status letter, counts */
+.st-sc-status { display: inline-flex; justify-content: center; width: 16px; flex: none; font: var(--studio-text-caption-medium); }
+.st-sc-counts { display: inline-flex; gap: 6px; flex: none; font: var(--studio-text-caption); font-variant-numeric: tabular-nums; }
+.st-sc-add { color: var(--studio-diff-add-fg); }
+.st-sc-del { color: var(--studio-diff-del-fg); }
+
+/* Changed-file row button */
+.st-sc-file {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: var(--studio-size-row); padding: 0 6px 0 8px;
+  border: 0; border-radius: var(--studio-radius-md); background: transparent; color: var(--studio-text-primary); cursor: pointer; text-align: left;
+  font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking);
+}
+.st-sc-file:hover { background: var(--studio-surface-hover); }
+.st-sc-file[aria-current="true"] { background: var(--studio-sidebar-selected); }
+.st-sc-file:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; }
+.st-sc-file-icon { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
+.st-sc-file-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-sc-meta { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+
+/* 3h.1 layout: diff column + 320px source-control panel */
+.st-sc-tab { height: 100%; min-height: 0; overflow: hidden; }
+.st-sc-view { position: relative; display: flex; height: 100%; min-height: 0; background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.st-sc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.st-sc-toolbar {
+  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; flex: none;
+  border-bottom: 1px solid var(--studio-border-default);
+}
+.st-sc-toolbar-branch { font: var(--studio-text-mono-medium); color: var(--studio-text-primary); }
+.st-sc-toolbar-muted { font: var(--studio-text-small); color: var(--studio-text-muted); white-space: nowrap; }
+.st-sc-toolbar-base { color: var(--studio-text-faint); }
+.st-sc-toolbar .st-icon-btn:not(:disabled) { color: var(--studio-text-primary); }
+.st-sc-files { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+
+/* File card `3052:14877` */
+.st-sc-card { border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-base); overflow: hidden; flex: none; }
+.st-sc-card-header { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 0; background: var(--studio-surface-sunken); }
+.st-sc-card-toggle {
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 14px; border: 0; background: transparent;
+  color: var(--studio-text-primary); cursor: pointer; text-align: left;
+}
+.st-sc-card-toggle:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; }
+.st-sc-chevron { width: 12px; height: 12px; flex: none; color: var(--studio-text-muted); }
+.st-sc-card-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-mono-medium); }
+.st-sc-card-header .st-sc-counts { font: var(--studio-text-mono-medium); gap: 8px; }
+.st-sc-card-header .st-btn[aria-pressed="true"] { background: var(--studio-sidebar-selected); }
+
+/* Diff body */
+.st-sc-diff { font: var(--studio-text-mono); color: var(--studio-text-primary); border-top: 1px solid var(--studio-border-default); }
+.st-sc-diff:empty { display: none; }
+.st-sc-diff-note { margin: 0; padding: 8px 14px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-sc-hunk { padding: 4px 0; }
+.st-sc-hunk-header { height: 24px; padding: 3px 14px; background: var(--studio-tint-info); color: var(--studio-tint-text-info); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+/* Figma 3h.1 gutter: old number ends at 36, new at 74, the sign centred at 94, code from 107. */
+.st-sc-line { display: grid; grid-template-columns: 44px 38px 25px minmax(0, 1fr); min-height: 22px; line-height: 22px; }
+.st-sc-num { padding-right: 8px; text-align: right; color: var(--studio-text-faint); user-select: none; font-variant-numeric: tabular-nums; }
+.st-sc-sign { user-select: none; text-align: center; }
+.st-sc-code { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.st-sc-line[data-kind="add"], .st-sc-half[data-kind="add"] { background: var(--studio-diff-add-bg); color: var(--studio-diff-add-fg); }
+.st-sc-line[data-kind="del"], .st-sc-half[data-kind="del"] { background: var(--studio-diff-del-bg); color: var(--studio-diff-del-fg); }
+.st-sc-line[data-kind="add"] .st-sc-num, .st-sc-line[data-kind="del"] .st-sc-num { color: inherit; opacity: 0.7; }
+.st-sc-split-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.st-sc-half { display: grid; grid-template-columns: 44px 18px minmax(0, 1fr); min-height: 22px; line-height: 22px; min-width: 0; }
+.st-sc-half + .st-sc-half { border-left: 1px solid var(--studio-border-default); }
+.st-sc-half[data-kind="empty"] { background: var(--studio-surface-sunken); }
+.st-sc-diff[data-density="compact"] { border-top: 0; border-bottom: 1px solid var(--studio-border-default); }
+.st-sc-diff[data-density="compact"] .st-sc-line { grid-template-columns: 32px 32px 14px minmax(0, 1fr); }
+
+/* 3h.1 source-control panel `3098:57549` */
+.st-sc-sidebar {
+  width: 320px; flex: none; display: flex; flex-direction: column; gap: 4px; padding: 12px 6px; overflow: auto;
+  border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-base);
+}
+.st-sc-branch { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 2px 0 8px; }
+.st-sc-branch-icon { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
+.st-sc-branch-name { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.st-sc-branch-sync { font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-sc-commit { display: flex; flex-direction: column; gap: 8px; padding: 4px 6px 8px; }
+.st-sc-commit .st-input, .st-sc-panel-commit .st-input { box-sizing: border-box; }
+.st-input.st-sc-message { height: auto; min-height: 64px; padding: 8px 10px; resize: none; border-radius: var(--studio-radius-lg); }
+.st-sc-commit-row { display: flex; align-items: center; gap: 8px; }
+.st-sc-suggest { align-self: flex-start; }
+.st-sc-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.st-sc-pr { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 8px; }
+.st-sc-pr-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-body); color: var(--studio-text-primary); }
+.st-sc-pr-draft {
+  flex: none; padding: 1px 6px; border-radius: var(--studio-radius-full); background: var(--studio-surface-hover);
+  font: var(--studio-text-caption-medium); color: var(--studio-text-muted);
+}
+.st-sc-pr-link {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px;
+  border-radius: var(--studio-radius-md); color: var(--studio-text-muted);
+}
+.st-sc-pr-link:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+.st-sc-pr-link:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; }
+.st-sc-pr-link svg { width: 14px; height: 14px; }
+
+/* 83.7 right-panel Changes tab `3246:204280` */
+.st-sc-panel { display: flex; flex-direction: column; min-height: 100%; background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.st-sc-panel-branch { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; flex: none; border-bottom: 1px solid var(--studio-border-default); }
+.st-sc-panel-branch-text { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-sc-panel-list { list-style: none; margin: 0; padding: 0 0 4px; border-bottom: 1px solid var(--studio-border-default); }
+.st-sc-panel-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; }
+.st-sc-panel-row .st-sc-file { padding: 0; height: 24px; gap: 8px; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); }
+.st-sc-panel-row .st-sc-counts { font: var(--studio-text-caption); gap: 8px; }
+.st-sc-panel-commit { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px; }
+/* A narrow right panel wraps the buttons instead of clipping "Commit and open PR". */
+.st-sc-panel-commit .st-sc-commit-row { flex-wrap: wrap; }
+.st-sc-panel .st-sc-hint { padding: 0 12px; }
+.st-sc-panel .st-empty { margin: 24px auto; }
+
+/* 3h.4 review comments: a gutter button on hover or keyboard focus, an inline composer, and the batch card bottom-right. */
+.st-sc-line { position: relative; }
+.st-sc-line-comment {
+  position: absolute; z-index: 1; left: 2px; top: 2px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  padding: 0; border: 0; border-radius: var(--studio-radius-sm); background: var(--studio-status-info); color: var(--studio-brand-on-accent);
+  cursor: pointer; opacity: 0;
+}
+.st-sc-line-comment svg { width: 12px; height: 12px; }
+.st-sc-line:hover .st-sc-line-comment, .st-sc-line-comment:focus-visible { opacity: 1; }
+.st-sc-line-comment:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 1px; }
+.st-sc-comment {
+  display: flex; flex-direction: column; gap: 8px; margin: 6px 12px 8px 107px; padding: 10px; font-family: var(--studio-font-sans);
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-raised);
+}
+.st-input.st-sc-comment-input { box-sizing: border-box; width: 100%; height: auto; min-height: 52px; padding: 6px 8px; resize: none; font: var(--studio-text-body); }
+.st-sc-comment .st-sc-alert { padding: 0; }
+.st-sc-comment-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.st-sc-review-float { position: absolute; right: 16px; bottom: 16px; z-index: 5; width: min(418px, calc(100% - 32px)); }

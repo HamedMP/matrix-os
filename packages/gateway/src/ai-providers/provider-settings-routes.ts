@@ -1,6 +1,10 @@
+import { createSettingsDiscoveryDelivery } from "./settings-discovery-delivery.js";
+import { settingsRequestTiming } from "./settings-timing.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
+  CHAT_EXPECTED_TARGET_HEADER,
+  parseChatExpectedTargetHeader,
   MATRIX_BEDROCK_SOURCE_ID,
   ProviderDependencyCountsSchema,
   ProviderManagedCreditObservationSchema,
@@ -9,6 +13,7 @@ import {
   type ProviderSettingsSnapshot,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { processRuntimeIdentity } from "../chat/expected-target.js";
 import { projectConnectionModelInputs } from "./connection-model-input-projection.js";
 import {
   ProviderSettingsStoreError,
@@ -20,7 +25,8 @@ const ManagedCreditQuerySchema = z.object({}).strict();
 const RefreshQuerySchema = z.enum(["true", "false"]).optional();
 
 function withCapabilities(snapshot: ProviderSettingsSnapshot, include: boolean, includeModels = false,
-  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false, includeOpenAiConnection = false, includeUpstreamPreference = false): ProviderSettingsSnapshot {
+  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false, includeOpenAiConnection = false, includeUpstreamPreference = false,
+  includeAllowanceWindows = false): ProviderSettingsSnapshot {
   const { matrixOpenAiConnection, matrixModelInventory, matrixAnthropicConnection, upstreamPreference, ...baseSnapshot } = snapshot;
   const hiddenModels = new Set(includeUpstreamPreference ? [] :
     snapshot.accessSources.find(source => source.id === MATRIX_BEDROCK_SOURCE_ID)?.eligibleModelIds ?? []);
@@ -58,6 +64,10 @@ function withCapabilities(snapshot: ProviderSettingsSnapshot, include: boolean, 
         ? "credit_required" as const
         : source.readiness.safeReason === "budget_exceeded" && !includeChatFunding
           ? "policy" as const : source.readiness.safeReason;
+      if (source.usage.kind === "subscription_allowance" && !includeAllowanceWindows) {
+        const { windows: _windows, ...usage } = source.usage;
+        return { ...source, usage, readiness: { ...source.readiness, safeReason } };
+      }
       if (source.usage.kind !== "managed_credit" || includeChatFunding) {
         return { ...source, readiness: { ...source.readiness, safeReason } };
       }
@@ -110,7 +120,21 @@ function preferenceNotFound(context: Context) {
 function authorize(context: Context, options: ProviderSettingsRouteOptions): Response | null {
   try {
     const principal = options.getPrincipal(context);
-    if (principal) return null;
+    if (principal) {
+      if (context.req.method === "GET") return null;
+      const expected = parseChatExpectedTargetHeader(context.req.header(CHAT_EXPECTED_TARGET_HEADER));
+      if (expected.status === "absent") return null;
+      if (expected.status === "invalid") return invalidRequest(context);
+      const runtime = processRuntimeIdentity();
+      if (!runtime.machineId) {
+        return context.json({ error: { code: "provider_settings_unavailable", message: "This computer is unavailable." } }, 503);
+      }
+      if (typeof principal !== "object" || !("userId" in principal) || principal.userId !== expected.target.ownerId
+        || runtime.machineId !== expected.target.machineId || runtime.runtimeSlot !== expected.target.runtimeSlot) {
+        return context.json({ error: { code: "provider_settings_unavailable", message: "The computer or account changed. Reload Settings and try again." } }, 409);
+      }
+      return null;
+    }
   } catch (error) {
     console.warn(
       "[provider-settings] Request authentication failed:",
@@ -198,6 +222,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
   if (!options.getPrincipal) throw new Error("Provider settings principal resolver is required");
 
   const app = new Hono();
+  const deliverDiscovery = createSettingsDiscoveryDelivery();
   const mutationBodyLimit = bodyLimit({
     maxSize: PROVIDER_SETTINGS_BODY_LIMIT,
     onError: bodyTooLarge,
@@ -222,12 +247,14 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     } catch (error) { return handleStoreError(context, error); }
   });
 
-  app.get("/provider-settings", async (context) => {
+  app.get("/provider-settings", settingsRequestTiming, async (context) => {
     context.header("Cache-Control", "private, no-store");
     const authError = authorize(context, options);
     if (authError) return authError;
     const refresh = RefreshQuerySchema.safeParse(context.req.query("refresh"));
     const accountDetails = RefreshQuerySchema.safeParse(context.req.query("includeAccountDetails"));
+    const allowanceWindows = RefreshQuerySchema.safeParse(context.req.query("includeAllowanceWindows"));
+    if (!allowanceWindows.success) return invalidRequest(context);
     const claudeAccountDetails = RefreshQuerySchema.safeParse(context.req.query("includeClaudeAccountDetails"));
     const capabilities = RefreshQuerySchema.safeParse(context.req.query("includeCapabilities"));
     const modelCapabilities = RefreshQuerySchema.safeParse(context.req.query("includeModelCapabilities"));
@@ -240,19 +267,30 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     if (!claudeAccountDetails.success || !accountDetails.success || !refresh.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     try {
       const ownerMetadata = options.canReadNativeAccountMetadata?.(context) === true;
-      const snapshot = await options.store.getSnapshot({ refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true } : {}) });
-      if (options.canReadNativeAccountMetadata && !ownerMetadata) {
-        snapshot.accessSources = snapshot.accessSources.map(source => source.id === "owner_openai_profile"
-          || source.kind === "harness_profile" && source.harness === "hermes"
-          ? { ...source, displayName: source.kind === "harness_profile" ? "Hermes account" : source.displayName,
-              usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "read_only", asOf: null } } : source);
-        snapshot.accounts = snapshot.accounts.map(account => account.accessSourceId === "owner_claude_profile"
-          ? { ...account, displayName: "Claude account" }
-          : account.accessSourceId === "owner_openai_profile"
-            ? { ...account, displayName: account.authMethod === "api_key" ? "API key" : "Codex account" } : account);
-      }
+      const read = (signal?: AbortSignal) => options.store.getSnapshot({ ...(signal ? {signal} : {}), refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true,
+        ...(allowanceWindows.data === "true" ? { backgroundNativeAccountUsage: true } : {}) } : {}) });
       const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
-      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true"));
+      const project = (snapshot: ProviderSettingsSnapshot) => {
+        if (options.canReadNativeAccountMetadata && !ownerMetadata) {
+          snapshot.accessSources = snapshot.accessSources.map(source => source.id === "owner_openai_profile" || source.id === "owner_claude_profile"
+            || source.kind === "harness_profile" && source.harness === "hermes"
+            ? { ...source, displayName: source.kind === "harness_profile" ? "Hermes account" : source.displayName,
+                usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "read_only", asOf: null } } : source);
+          snapshot.accounts = snapshot.accounts.map(account => account.accessSourceId === "owner_claude_profile"
+            ? { ...account, displayName: "Claude account" }
+            : account.accessSourceId === "owner_openai_profile"
+              ? { ...account, displayName: account.authMethod === "api_key" ? "API key" : "Codex account" } : account);
+        }
+        return withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true", ownerMetadata && allowanceWindows.data === "true");
+      };
+      if (ownerMetadata && options.store.getDiscoveryPreview) {
+        const principal = options.getPrincipal(context) as { userId?: string } | null;
+        if (typeof principal?.userId === "string") {
+          const key = JSON.stringify([principal.userId, refresh.data === "true", allowanceWindows.data === "true"]);
+          return await deliverDiscovery(context, key, read, () => options.store.getDiscoveryPreview!(), project);
+        }
+      }
+      return context.json(project(await read()));
     } catch (error) {
       return handleStoreError(context, error);
     }

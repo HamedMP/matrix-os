@@ -8,9 +8,12 @@ import { useCatalogAppShortcuts } from "@/hooks/useCatalogAppShortcuts";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
+import { useSettingsLinkRequests } from "@/stores/settings-link-requests";
 import { useCommandStore } from "@/stores/commands";
+import { useBrainCommand } from "@/components/brain/useBrainCommand";
+import { useStudioSectionCommands } from "@/components/studio-sections/section-desktop-commands";
 import { useDesktopMode } from "@/stores/desktop-mode";
-import { useVocalStore } from "@/stores/vocal";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
 import { useDesktopConfigStore } from "@/stores/desktop-config";
 import { parseDesktopFirstRunStatus, type DesktopFirstRunStatus } from "@/lib/desktop-first-run";
@@ -32,18 +35,20 @@ import { XpDesktopIcons } from "./desktop/XpDesktopIcons";
 import { useThemeStyle } from "./window/useThemeStyle";
 import { OsSessionHost } from "./os-session/OsSessionHost";
 import { CanvasToolbar } from "./canvas/CanvasToolbar";
-import { VocalPanel } from "./VocalPanel";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
 import { RuntimeIdentityBanner } from "./RuntimeIdentityBanner";
 import { ShellNotificationStack } from "./ShellNotificationStack";
+import { ShellAccountEvents } from "./settings/ShellAccountEvents";
 import { ShellExternalMcpApprovalsPill } from "./ShellExternalMcpApprovalsPill";
 import { DesktopOnboardingWidget } from "./onboarding-widget/DesktopOnboardingWidget";
 import { useGettingStartedDestination } from "./onboarding/use-getting-started-destination";
+import { OnboardingChatSlot } from "@matrix-os/ui";
 import { ShellGetStartedGate } from "./get-started/ShellGetStartedGate";
+import { ShellMatrixAgentHost } from "./matrix-agent/ShellMatrixAgentHost";
 import { nameToSlug } from "@/lib/utils";
 import { iconUrlForSlug } from "@/lib/app-launch";
 import { versionedIconUrl } from "@/lib/icon-url";
-import { VOICE_HIDDEN, getCodeEditorUrl } from "@/lib/feature-flags";
+import { getCodeEditorUrl } from "@/lib/feature-flags";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import {
   showWebDesktop,
@@ -53,10 +58,12 @@ import {
   webGalleryLauncherIconUrl,
   resolveWebDesktopBuiltInLaunch,
 } from "@/lib/web-desktop-app-launch";
+import { useWebStoreCommands, useWebStoreEnabled, withMatrixStoreEntry } from "@/components/store/use-web-store-launcher";
 import {
   createOsViewLayoutMemory,
   transitionOsViewLayout,
 } from "@/lib/os-view-layout-memory";
+import { useOsViewLayoutTransition } from "@/hooks/useOsViewLayoutTransition";
 import { useCanvasTransformPersistence } from "@/hooks/useOsViewStatePersistence";
 import { isMainSectionApp, applyOrder } from "@/lib/dock-sections";
 import { MatrixLoadingScreen } from "./MatrixLoadingScreen";
@@ -82,20 +89,22 @@ import {
 } from "@/lib/builtin-apps";
 import {
   DESKTOP_GATEWAY_FETCH_TIMEOUT_MS as GATEWAY_FETCH_TIMEOUT_MS,
-  findAppByName,
 } from "./desktop/desktop-app-routing";
-import { AoedeDockButton, DockIcon } from "./desktop/DesktopDockControls";
+import { DockIcon } from "./desktop/DesktopDockControls";
 import { useDesktopBootstrap } from "./desktop/useDesktopBootstrap";
 import { useDesktopChatStartup } from "./desktop/useDesktopChatStartup";
 import { DesktopWindow, hasActiveWindowInteraction } from "./desktop/DesktopWindow";
+import { useWebStudioWindowChrome } from "./desktop/use-web-studio-window-chrome";
 import { WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext";
 import { WebDesktopSurface } from "./desktop/WebDesktopSurface";
+import { appSlugFromPath } from "@matrix-os/ui/desktop";
 import {
   WebDesktopControls,
   type WebDesktopSettingsSection,
 } from "./desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
 import { Reorder } from "framer-motion";
+import { useDiscoverCommand } from "./discovery/use-discover-command";
 
 const GATEWAY_URL = getGatewayUrl();
 
@@ -108,13 +117,14 @@ interface DesktopProps {
   sessionId?: string | null;
 }
 
-// react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/prefer-useReducer -- no-giant-component: cohesive root shell component; extraction tracked separately. prefer-useReducer: the state values here (interacting, settingsOpen, minimizingIds, firstRunStatus, vocalMounted, plus mode flags) are independent shell concerns, not one related state machine; collapsing them into a reducer would couple unrelated transitions and obscure behavior in the core shell component
+// react-doctor-disable-next-line react-doctor/no-giant-component, react-doctor/prefer-useReducer -- no-giant-component: cohesive root shell component; extraction tracked separately. prefer-useReducer: the state values here (interacting, settingsOpen, minimizingIds, firstRunStatus, plus mode flags) are independent shell concerns, not one related state machine; collapsing them into a reducer would couple unrelated transitions and obscure behavior in the core shell component
 export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPalette, chat, cacheScope, sessionId }: DesktopProps) {
   const {
     fullscreenWindowId, desktopMaximizedWindowIds, isDesktopWindowHidden,
   } = useWebWindowPresentation();
   useCanvasTransformPersistence(GATEWAY_URL);
   const windows = useWindowManager((s) => s.windows);
+  const studioWindowChrome = useWebStudioWindowChrome();
   const wmCloseWindow = useWindowManager((s) => s.closeWindow);
   const wmMinimizeWindow = useWindowManager((s) => s.minimizeWindow);
   const wmRestoreAndFocusWindow = useWindowManager((s) => s.restoreAndFocusWindow);
@@ -149,7 +159,14 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   const [interacting, setInteracting] = useState(false);
   const [taskBoardOpen, setTaskBoardOpen] = useState(false);
-  const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings, toggleSettings } = useSettingsNavigation();
+  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId, setSettingsOpen, openSettings, toggleSettings } = useSettingsNavigation();
+  // D29: an app asked for Settings › Connect Apps (its service stays in the store for that section).
+  const settingsLinkRequest = useSettingsLinkRequests((state) => state.request);
+  useEffect(() => {
+    if (!settingsLinkRequest) return;
+    useSettingsLinkRequests.getState().consume(settingsLinkRequest.id);
+    openSettings(settingsLinkRequest.section);
+  }, [openSettings, settingsLinkRequest]);
   const [minimizingIds, setMinimizingIds] = useState<Set<string>>(new Set());
   const [firstRunStatus, setFirstRunStatus] = useState<DesktopFirstRunStatus>("checking");
   // Shell hydration always uses the shared Matrix brand surface. Theme-specific
@@ -290,8 +307,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       .finally(() => generatingRef.current!.delete(slug));
   }, [queryClient]);
 
-  const renameAppOnServer = (slug: string, newName: string) => {
-    fetch(`${GATEWAY_URL}/api/apps/${slug}/rename`, {
+  const renameAppOnServer = (slug: string, newName: string): Promise<{ newSlug: string } | null> => {
+    return fetch(`${GATEWAY_URL}/api/apps/${slug}/rename`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: newName }),
@@ -302,7 +319,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
           r.json()
             .then((d: { error?: string }) => console.warn(`Rename failed for "${slug}":`, d.error))
             .catch((err) => console.warn(`[desktop] Failed to parse rename error for "${slug}":`, err));
-          return;
+          return null;
         }
         return r.json().then((data: { newSlug?: string }) => {
           if (data.newSlug) {
@@ -323,9 +340,13 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
             );
           }
           void queryClient.invalidateQueries({ queryKey: appKeys.all() });
+          return { newSlug: data.newSlug ?? slug };
         });
       })
-      .catch((err) => console.warn(`Rename request failed for "${slug}":`, err));
+      .catch((err) => {
+        console.warn(`Rename request failed for "${slug}":`, err);
+        return null;
+      });
   };
 
   const removeFromCanvas = (appPath: string) => {
@@ -388,6 +409,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       openWindow(name, path);
     }
   }, [focusCanvasWindow, openWindow, wmRestoreAndFocusWindow]);
+  useDiscoverCommand(openWindow);
 
   // Keep every app entry point on one routing path. Some installed catalog
   // apps (notably Browser) intentionally map to shell-owned behavior instead
@@ -467,7 +489,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   useEffect(() => {
     const openProviderSettings = () => {
-      openSettings();
+      // Named, so an account without a plan still lands on Agents & providers, not Billing.
+      openSettings("agents-providers");
       setTaskBoardOpen(false);
     };
     const openProviderTerminal = (event: Event) => {
@@ -482,18 +505,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     };
   }, [openExistingProviderTerminal, openSettings]);
 
-  // Vocal mode's open_app tool and auto-open-after-build both go through
-  // this. Fuzzy-matches `query` against the current apps list and focuses
-  // (or opens) the best match. Returns the result so the caller can
-  // report success/failure back to Gemini for accurate narration.
-  const openAppByName = (query: string): { success: boolean; resolvedName?: string } => {
-    const match = findAppByName(apps, query);
-    if (match) {
-      openAppOrFocus(match.path, match.name);
-      return { success: true, resolvedName: match.name };
-    }
-    return { success: false };
-  };
 
   const entryKey = JSON.stringify([cacheScope?.storageKey ?? null, sessionId ?? null, getGatewayUrl()]);
   const { loadModules, settled, navigationChangedRef } = useDesktopBootstrap({
@@ -564,7 +575,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const setDesktopMode = useDesktopMode((s) => s.setMode);
   const visibleModes = useDesktopMode((s) => s.visibleModes);
   const themeStyle = useThemeStyle();
-  const osViewLayoutsRef = useRef(createOsViewLayoutMemory());
   // Windows designs replace the mac menu bar + dock with a bottom taskbar.
   const isWindowsDesign = themeStyle === "winxp" || themeStyle === "win11";
 
@@ -582,48 +592,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     designStyleRef.current = themeStyle;
     void refetchApps();
   }, [refetchApps, themeStyle]);
-  // Geometry belongs to the presentation namespace. Switching OS views keeps
-  // canonical windows and sessions alive while restoring each view's last
-  // in-memory geometry. Durable namespaced geometry follows in the persistence
-  // slice; viewport reconciliation remains a renderer concern.
-  useEffect(() => {
-    if (!previousMode || previousMode === desktopMode) return;
-    const currentWindows = useWindowManager.getState().windows;
-    const transition = transitionOsViewLayout(
-      osViewLayoutsRef.current,
-      previousMode,
-      desktopMode,
-      currentWindows,
-      { width: window.innerWidth, height: window.innerHeight },
-    );
-    osViewLayoutsRef.current = transition.memory;
-    useWindowManager.setState({ windows: transition.windows });
-    if (desktopMode === "desktop") wmReconcileWindowsToViewport();
-  }, [desktopMode, previousMode, wmReconcileWindowsToViewport]);
+  useOsViewLayoutTransition(desktopMode, previousMode, wmReconcileWindowsToViewport);
 
-  // Aoede is orthogonal to mode now — a pointer-events-none overlay that
-  // can ride on top of any mode. The dock button toggles it.
-  const vocalActive = useVocalStore((s) => s.active);
-  const toggleVocal = useVocalStore((s) => s.toggle);
-
-  // Delayed unmount for the vocal overlay so the exit animation has time
-  // to play. `active` flips instantly on toggle (so the mic/WS shut down),
-  // but the DOM lingers for ~950ms after to let the fade-out finish. The
-  // setState-in-effect lint warns about cascading renders but this is a
-  // legitimate delayed-unmount primitive — effect depends on vocalActive,
-  // not on vocalMounted, so there's no cascade loop.
-  const [vocalMounted, setVocalMounted] = useState(vocalActive);
-  // react-doctor-disable-next-line react-doctor/no-cascading-set-state -- delayed-unmount animation primitive: mount immediately when active, defer unmount via a timer so the fade-out can play; the effect depends on vocalActive (not vocalMounted), so these setStates are timer-sequenced, not a cascade loop
-  useEffect(() => {
-    if (vocalActive) {
-      // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- mount the overlay synchronously when activated; cannot be derived because the exit window is timer-driven (DOM lingers ~950ms after vocalActive flips false)
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- retain the mounted overlay during its timed exit animation
-      setVocalMounted(true);
-      return;
-    }
-    const t = setTimeout(() => setVocalMounted(false), 950);
-    return () => clearTimeout(t);
-  }, [vocalActive]);
 
   const toggleMcRef = useRef(() => { setTaskBoardOpen((prev) => !prev); setSettingsOpen(false); });
 
@@ -664,11 +634,11 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         execute: () => openWindow("Files", "__file-browser__"),
       },
       {
-        id: "action:toggle-vocal",
-        label: "Toggle Aoede",
+        id: "action:open-agents",
+        label: "Open Agents",
         group: "Actions",
-        keywords: ["aoede", "vocal", "voice", "mic", "talk"],
-        execute: () => toggleVocal(),
+        keywords: ["agents", "inbox", "activity", "needs you"],
+        execute: () => openWindow("Agents", "__agents__"),
       },
       ...modeCommands,
       // File menu commands
@@ -797,7 +767,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       "action:toggle-mc",
       "action:open-settings",
       "action:open-file-browser",
-      "action:toggle-vocal",
       "file:new-window",
       "file:close-window",
       "file:minimize-window",
@@ -811,7 +780,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       "view:fullscreen",
       ...visibleModes().map((m) => `mode:${m.id}`),
     ]);
-  }, [register, unregister, visibleModes, setDesktopMode, openWindow, animateMinimize, wmCloseWindow, toggleVocal, wmToggleFullscreen, toggleSettings]);
+  }, [register, unregister, visibleModes, setDesktopMode, openWindow, animateMinimize, wmCloseWindow, wmToggleFullscreen, toggleSettings]);
 
   useEffect(() => {
     const appCommands = apps.map((app) => ({
@@ -825,6 +794,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     if (appCommands.length > 0) register(appCommands);
     return () => unregister(apps.map((a) => `app:${a.path}`));
   }, [apps, openAppOrFocus, register, unregister]);
+  useBrainCommand(openAppOrFocus);
+  useStudioSectionCommands(openAppOrFocus);
 
   const openWebSettings = useCallback((section: WebDesktopSettingsSection) => {
     openSettings(section);
@@ -838,18 +809,33 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     mcpSettingsOpen: settingsOpen,
   }), [openAppOrFocus, openWebSettings, settingsOpen]);
   const openGettingStartedWork = useGettingStartedDestination(chat, openAppOrFocus);
+  const openMatrixChat = useCallback(() => openAppOrFocus("__chat__", "Chat"), [openAppOrFocus]);
+  const openMatrixModelSettings = useCallback(() => openWebSettings("agents-providers"), [openWebSettings]);
+
+  // Figma 8.6 Canvas (WS-9, `studio_v2_ws9`): a calm board with its tools on it and no side dock.
+  const studioCanvas = desktopMode === "canvas" && studioWindowChrome !== undefined;
+  const studioCanvasActions = useMemo(() => ({
+    onNewApp: () => { focusOrOpen("Chat", "__chat__"); chat?.requestComposerDraft("/matrix-app-builder "); },
+    onOpenApps: () => { setTaskBoardOpen((open) => !open); setSettingsOpen(false); },
+    onAskMatrix: openMatrixChat,
+    computerName: studioWindowChrome?.subtitle ?? null,
+  }), [chat, focusOrOpen, openMatrixChat, setSettingsOpen, studioWindowChrome?.subtitle]);
 
   const canvasToolbarChild = desktopMode === "canvas" ? (
     <CanvasToolbar
       onOpenSettings={openWebSettings}
       onOpenFirstWork={openGettingStartedWork}
       onOpenCommandPalette={onOpenCommandPalette}
+      studio={studioCanvas}
     />
   ) : null;
 
+  const storeEnabled = useWebStoreEnabled();
+  useWebStoreCommands(storeEnabled, openAppOrFocus);
+  const studioLauncherAvailable = useWebStudioShell((s) => s.available);
   const launcherApps = useMemo(
-    () => buildWebDesktopLauncherApps(installedApps, desktopMode),
-    [installedApps, desktopMode],
+    () => withMatrixStoreEntry(buildWebDesktopLauncherApps(installedApps, desktopMode, studioLauncherAvailable), storeEnabled),
+    [installedApps, desktopMode, studioLauncherAvailable, storeEnabled],
   );
 
   const openLauncherDestination = useCallback((name: string, path: string) => {
@@ -906,7 +892,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <OsSessionHost />
       <div className="relative min-h-0 flex-1 flex flex-col md:flex-row">
         {/* Desktop dock -- hidden in ambient/conversational modes. */}
-        {desktopMode !== "desktop" && !isWindowsDesign && <div
+        {desktopMode !== "desktop" && !isWindowsDesign && !studioCanvas && <div
           className={[
             "hidden md:block fixed z-[55]",
             dock.position === "left" && "left-0 top-0 h-full",
@@ -1191,23 +1177,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
             );
           })()}
 
-          {/* Aoede lives on its own line below the system cluster. It's
-              not an app or a setting — it's an ambient presence that can
-              ride on top of any mode, so it gets a distinct circular
-              shape and a primary-glow halo instead of the square dock
-              icons. The active state breathes to echo the vocal overlay. */}
-          {!VOICE_HIDDEN && (
-            <>
-              <div
-                className={isHorizontal
-                  ? "h-6 w-px bg-border/40 mx-1.5"
-                  : "w-6 h-px bg-border/40 my-1.5"
-                }
-                aria-hidden
-              />
-              <AoedeDockButton size={dock.iconSize} variant="desktop" tooltipSide={tooltipSide} />
-            </>
-          )}
 
         </aside>
         </div>}
@@ -1240,7 +1209,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               <SettingsIcon className="size-4" />
             </button>
             <div className="h-6 w-px bg-border/40 mx-0.5 shrink-0" aria-hidden />
-            {!VOICE_HIDDEN && <AoedeDockButton size={36} variant="mobile" />}
             <div className="shrink-0">
               <UserButton />
             </div>
@@ -1269,7 +1237,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         )}
 
         <div className="relative flex-1 min-h-0 overflow-hidden">
-          <DotGrid />
+          {studioCanvas ? <div data-canvas-board aria-hidden="true" className="absolute inset-0 bg-background" /> : null}
+          <DotGrid studio={studioCanvas} />
           {desktopMode === "desktop" ? (
             <WebDesktopSurface
               apps={apps}
@@ -1298,6 +1267,12 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               desktopIcons={desktopIcons}
               onMoveDesktopIcon={moveDesktopIcon}
               onRemoveDesktopIcon={removeDesktopIcon}
+              onRenameDesktopApp={(app, name) => {
+                // The saved slug comes from the app's path; its display name may differ (Pomodoro Timer is `pomodoro`).
+                const slug = appSlugFromPath(app.path);
+                return slug ? renameAppOnServer(slug, name) : Promise.resolve(null);
+              }}
+              onCreateApp={() => { focusOrOpen("Chat", "__chat__"); chat?.requestComposerDraft("/matrix-app-builder "); }}
             />
           ) : null}
           {/* XP desktop icons: above the wallpaper, below app windows. The
@@ -1326,17 +1301,10 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
             onAddToDesktop={addDesktopIcon}
           />
 
-          {desktopMode === "canvas" && <CanvasRenderer apps={apps} />}
+          {desktopMode === "canvas" && <CanvasRenderer apps={apps} studio={studioCanvas ? studioCanvasActions : undefined} />}
 
           <TerminalAttentionNotifier />
-
-          {vocalMounted && (
-            <VocalPanel
-              active={vocalActive}
-              chat={chat}
-              onOpenApp={openAppByName}
-            />
-          )}
+          <ShellAccountEvents />
 
           {desktopMode !== "canvas" && windows.filter((w) => !w.minimized).length === 0 &&
             apps.length === 0 && (
@@ -1371,6 +1339,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               onResizeInteractionChange={onResizeInteractionChange}
               onToggleFullscreen={wmToggleFullscreen}
               topInset={desktopMode === "desktop" ? 38 : 0}
+              studioChrome={studioWindowChrome}
             />
           ))}
         </div>
@@ -1379,10 +1348,12 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>
+      <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view={desktopMode === "canvas" ? "canvas" : "desktop"} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
+        sectionExplicit={settingsSectionExplicit}
         navigationRequestId={settingsNavigationRequestId}
         onOpenAgentTerminal={(action) => {
           setSettingsOpen(false);

@@ -1,3 +1,4 @@
+import { timeSettingsStage } from "./settings-timing.js";
 import type { MatrixOpenAiConnection } from "@matrix-os/contracts";
 import type { NativeObservationReadScope } from "./hermes-observation-renewal.js";
 import type { CanonicalNativeHarnessCatalogReader } from "./native-harness-canonical-projection.js";
@@ -418,31 +419,31 @@ export class AiProviderService implements AiProviderSnapshotReader {
         Number.isFinite(options.nativeObservationDeadline) ? options.nativeObservationDeadline! : Infinity),
       deferRenewal: true,
     };
-    const { credentials, savedModel } = await this.#credentials.read();
+    const { credentials, savedModel } = await timeSettingsStage("credential_files", () => this.#credentials.read());
     // These observations are independent. A slow CLI must not serialize the
     // funding and credential checks behind its bounded inventory deadline.
     const [drivers, funded, apiKeyReadiness, profileReadiness, observedNativeCatalog] = await Promise.all([
-      this.#drivers(managedMatrixOnly),
+      timeSettingsStage("harness_detection", () => this.#drivers(managedMatrixOnly)),
       !options.suppressFundedProbes && credentials.matrixIncluded.state === "ready" && this.#fundedReadiness
-        ? this.#fundedReadiness.read()
+        ? timeSettingsStage("managed_funding", () => this.#fundedReadiness!.read())
         : undefined,
-      managedMatrixOnly ? readinessForObservation(credentials.ownerApiKey.state, "api_key", now) : this.#resolveOwnerReadiness(
+      managedMatrixOnly ? readinessForObservation(credentials.ownerApiKey.state, "api_key", now) : timeSettingsStage("owner_key_probe", () => this.#resolveOwnerReadiness(
         "owner_anthropic_key", credentials.ownerApiKey.state, "api_key", now, options.refresh === true, options.ownerKeyPreflight, options.signal,
-      ),
-      managedMatrixOnly ? readinessForObservation(credentials.ownerProfile.state, "profile", now) : this.#resolveOwnerReadiness(
+      )),
+      managedMatrixOnly ? readinessForObservation(credentials.ownerProfile.state, "profile", now) : timeSettingsStage("owner_profile_probe", () => this.#resolveOwnerReadiness(
         "owner_anthropic_profile", credentials.ownerProfile.state, "profile", now, options.refresh === true,
-      ),
-      !managedMatrixOnly && this.#nativeHarnessCatalogReader ? this.#nativeHarnessCatalogReader(options.refresh === true, nativeScope) : undefined,
+      )),
+      !managedMatrixOnly && this.#nativeHarnessCatalogReader ? timeSettingsStage("native_catalog", () => this.#nativeHarnessCatalogReader!(options.refresh === true, nativeScope)) : undefined,
     ]);
     options.signal?.throwIfAborted();
     // Native discovery can consume more than the local credential probe's
     // five-second TTL. Collect the bounded observation after metadata settles;
     // preserve its original timestamps rather than extending stale evidence.
-    const codexNativeKey = managedMatrixOnly ? undefined : await this.#codexNativeKeyReadiness?.();
-    let codexLocalObservation = managedMatrixOnly ? undefined : await this.#readCodexLocalObservation(undefined, options.signal);
+    const codexNativeKey = managedMatrixOnly ? undefined : await timeSettingsStage("codex_key_probe", async () => this.#codexNativeKeyReadiness?.());
+    let codexLocalObservation = managedMatrixOnly ? undefined : await timeSettingsStage("codex_local_identity", () => this.#readCodexLocalObservation(undefined, options.signal));
     options.signal?.throwIfAborted();
     const nativeHarnessCatalog = observedNativeCatalog && this.#nativeHarnessCatalogReader
-      ? await this.#nativeHarnessCatalogReader.renewStale(observedNativeCatalog, nativeScope) : observedNativeCatalog;
+      ? await timeSettingsStage("catalog_renewal", () => this.#nativeHarnessCatalogReader!.renewStale(observedNativeCatalog, nativeScope)) : observedNativeCatalog;
     options.signal?.throwIfAborted();
     // A slow Hermes renewal can consume the already-read Codex observation.
     // Re-read only that expired exact source within the original remaining budget.
@@ -686,8 +687,8 @@ export class AiProviderService implements AiProviderSnapshotReader {
         }
       : { providerInstanceId: null, accessSourceId: null, modelId: null };
 
-    const matrixOpenAiConnection = canonicalOnly ? undefined : await this.#matrixOpenAiConnection?.();
-    const matrixAnthropicConnection = canonicalOnly ? undefined : await this.#matrixAnthropicConnection?.();
+    const matrixOpenAiConnection = canonicalOnly ? undefined : await timeSettingsStage("matrix_openai_connection", async () => this.#matrixOpenAiConnection?.());
+    const matrixAnthropicConnection = canonicalOnly ? undefined : await timeSettingsStage("matrix_anthropic_connection", async () => this.#matrixAnthropicConnection?.());
     options.signal?.throwIfAborted();
     const snapshot = AiProviderSnapshotV3Schema.parse({
       contractVersion: 3,
@@ -707,7 +708,7 @@ export class AiProviderService implements AiProviderSnapshotReader {
     // Observe after other bounded discovery so those waits do not age peer truth.
     this.#observationScope?.();
     if (managedMatrixOnly) return snapshot;
-    const plan = await this.#readChatGptPlanObservation(options.signal);
+    const plan = await timeSettingsStage("subscription_plan", () => this.#readChatGptPlanObservation(options.signal));
     options.signal?.throwIfAborted();
     return projectChatGptPlanSnapshot(snapshot, plan, this.#now());
   }

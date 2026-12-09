@@ -111,3 +111,24 @@ it("does not cycle between multiple deleted cached Chats while fresh navigation 
   expect(hook.result.current.sessionId).toBeUndefined();
   expect(details).toBe(2);
 });
+it("brings back Chats a restart answered 404 for once a later list still has them", async () => {
+  // A gateway restart can answer every detail read 404; the restored tab must not stay an empty New chat.
+  await createBrowserChatNavigationPersistence(localStorage, scope).save(snapshot(["chat_newest", "chat_older"]));
+  const navigation = deferred<Response>();
+  let restarting = true;
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    if (input.includes("/api/chat-navigation?")) return navigation.promise;
+    if (input.includes("/events?")) return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+    if (input.includes("/api/chats/chat_newest?")) {
+      return restarting ? Response.json({ error: { code: "not_found" } }, { status: 404 }) : Response.json(validDetail("chat_newest"));
+    }
+    if (input.includes("/api/chats/chat_older?")) return Response.json({ error: { code: "not_found" } }, { status: 404 });
+    return new Promise<Response>(() => {});
+  }));
+  const hook = renderHook(() => useCanonicalChatState({ navigationScope: scope, navigationGeneration: "session_1" }));
+  await waitFor(() => expect(hook.result.current.sessionId).toBeUndefined());
+  restarting = false;
+  await act(async () => navigation.resolve(Response.json(snapshot(["chat_newest", "chat_older"]))));
+  await waitFor(() => expect(hook.result.current.sessionId).toBe("chat_newest"));
+  await waitFor(() => expect(hook.result.current.messages[0]?.content).toBe("Cached transcript"));
+});

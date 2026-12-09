@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { buildIntegrationSections, integrationAuthType, integrationDescription, type IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
+import { StudioIntegrationList } from "./StudioIntegrationList.js";
 
 const muted = { color: "var(--text-tertiary, var(--muted-foreground))" };
 const pill = { background: "var(--bg-surface-hover, var(--muted))" };
@@ -22,9 +23,17 @@ export interface IntegrationRowPresentation {
 }
 
 
-export function IntegrationMarketplace<T extends IntegrationCatalogItem>({
-  services, connectedIds, connectingId, onConnect, renderService, rowPresentation, leadingSection, failedIds, lockWhileConnecting = true, addAccounts = true,
-}: {
+export function IntegrationMarketplace<T extends IntegrationCatalogItem>(props: MarketplaceProps<T>) {
+  // Studio Settings (Figma 3g.4) lists the same catalog as rows; the window and Get started keep the tile grid.
+  if (props.variant === "studio" && !props.renderService && !props.leadingSection) return <StudioIntegrationList {...props} />;
+  return <TileMarketplace {...props} />;
+}
+
+type MarketplaceProps<T extends IntegrationCatalogItem> = {
+  /** "studio": Studio Settings rows (Figma 3g.4). Default: the tile grid. */
+  variant?: "default" | "studio";
+  /** Studio only (Figma 3g.20): connected apps whose sign-in expired. */
+  expiredIds?: readonly string[];
   services: readonly T[];
   connectedIds: readonly string[];
   connectingId?: string | null;
@@ -42,17 +51,44 @@ export function IntegrationMarketplace<T extends IntegrationCatalogItem>({
   lockWhileConnecting?: boolean;
   /** Settings lets a connected app add another account; Get started only shows that it is connected. */
   addAccounts?: boolean;
-}) {
+  /**
+   * D29: an app sent the owner here for this service (settings://integrations?connect=…).
+   * Its row is shown (its category expanded), highlighted, scrolled to and focused once.
+   */
+  preselectId?: string | null;
+  /** Called once the preselected row was shown, so the host can clear its request. */
+  onPreselectShown?: (id: string) => void;
+};
+
+function TileMarketplace<T extends IntegrationCatalogItem>({
+  services, connectedIds, connectingId, onConnect, renderService, rowPresentation, leadingSection, failedIds, lockWhileConnecting = true, addAccounts = true,
+  preselectId = null, onPreselectShown,
+}: MarketplaceProps<T>) {
   const [query, setQuery] = useState("");
   const [connectedOnly, setConnectedOnly] = useState(false);
   const [oauthOnly, setOauthOnly] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const shownPreselect = useRef<string | null>(null);
   const failed = new Set(failedIds);
   const sections = buildIntegrationSections(services, { query, oauthOnly, connectedOnly, connectedIds, ...(leadingSection ? { leading: leadingSection } : {}) });
   const connectedCount = services.filter(service => connectedIds.includes(service.id)).length;
+  const preselected = preselectId && services.some(service => service.id === preselectId) ? preselectId : null;
+
+  useEffect(() => {
+    if (!preselected || shownPreselect.current === preselected) return;
+    // Match by attribute value, so a catalog id never becomes part of a selector string.
+    const card = [...(gridRef.current?.querySelectorAll<HTMLElement>("[data-preselected]") ?? [])]
+      .find(element => element.getAttribute("data-integration-id") === preselected);
+    if (!card) return;
+    shownPreselect.current = preselected;
+    card.scrollIntoView?.({ block: "center" });
+    (card.querySelector<HTMLButtonElement>("button[data-row-action]") ?? card.querySelector<HTMLButtonElement>("button"))?.focus();
+    onPreselectShown?.(preselected);
+  }, [preselected, onPreselectShown]);
 
   return (
-    <div className="space-y-8" data-testid="integrations-grid">
+    <div className="space-y-8" data-testid="integrations-grid" ref={gridRef}>
       <div className="space-y-4">
         <div className="flex items-center gap-3 rounded-full border px-4 py-3" style={{ borderColor: "var(--border-subtle, var(--border))", ...pill }}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true" style={muted}>
@@ -72,7 +108,8 @@ export function IntegrationMarketplace<T extends IntegrationCatalogItem>({
         </div>
       </div>
       {sections.map(section => {
-        const showAll = query.trim() || connectedOnly || oauthOnly || expanded.includes(section.title) || section.title === leadingSection?.title;
+        const showAll = query.trim() || connectedOnly || oauthOnly || expanded.includes(section.title) || section.title === leadingSection?.title
+          || (preselected !== null && section.services.some(service => service.id === preselected));
         const visible = showAll ? section.services : section.services.slice(0, 4);
         return (
           <section key={section.title} aria-label={section.title} className="space-y-4">
@@ -84,9 +121,16 @@ export function IntegrationMarketplace<T extends IntegrationCatalogItem>({
               ) : null}
             </div>
             <div className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2">
-              {visible.map(service => renderService ? <div key={service.id}>{renderService(service)}</div> : (
+              {visible.map(service => renderService ? (
+                <div key={service.id} data-integration-id={service.id} data-preselected={service.id === preselected ? "true" : undefined}
+                  className={service.id === preselected ? "rounded-xl" : undefined}
+                  style={service.id === preselected ? { boxShadow: "0 0 0 2px var(--ring, var(--primary))" } : undefined}>
+                  {renderService(service)}
+                </div>
+              ) : (
                 <MarketplaceRow key={service.id} service={service} connected={connectedIds.includes(service.id)} connecting={connectingId === service.id}
-                  presentation={rowPresentation?.(service)} failed={failed.has(service.id)} disabled={lockWhileConnecting && Boolean(connectingId)} addAccount={addAccounts} onConnect={() => onConnect(service.id)} />
+                  presentation={rowPresentation?.(service)} failed={failed.has(service.id)} disabled={lockWhileConnecting && Boolean(connectingId)} addAccount={addAccounts}
+                  preselected={service.id === preselected} onConnect={() => onConnect(service.id)} />
               ))}
             </div>
           </section>
@@ -119,9 +163,10 @@ function rowState(connected: boolean, connecting: boolean, failed: boolean): Row
   return failed ? "failed" : "idle";
 }
 
-function MarketplaceRow({ service, connected, connecting, failed, disabled, addAccount, onConnect, presentation }: {
+function MarketplaceRow({ service, connected, connecting, failed, disabled, addAccount, onConnect, presentation, preselected = false }: {
   service: IntegrationCatalogItem; connected: boolean; connecting: boolean; failed: boolean; disabled: boolean; addAccount: boolean; onConnect: () => void;
   presentation?: IntegrationRowPresentation;
+  preselected?: boolean;
 }) {
   const auth = integrationAuthType(service);
   const state = rowState(connected, connecting, failed);
@@ -131,7 +176,9 @@ function MarketplaceRow({ service, connected, connecting, failed, disabled, addA
   const detail = presentation?.detail ?? (auth === "keys" ? "API key required" : auth === "oauth" ? "Sign in securely" : "Connect your account");
   const showStatusPill = connected && (!addAccount || presentation?.ready);
   return (
-    <div className="flex min-w-0 items-center gap-3 py-4" data-testid={`integration-card-${service.id}`}>
+    <div className={preselected ? "-mx-3 flex min-w-0 items-center gap-3 rounded-xl px-3 py-4" : "flex min-w-0 items-center gap-3 py-4"} data-testid={`integration-card-${service.id}`}
+      data-integration-id={service.id} data-preselected={preselected ? "true" : undefined}
+      style={preselected ? { boxShadow: "0 0 0 2px var(--ring, var(--primary))" } : undefined}>
       <MarketplaceIcon key={service.logoUrl} name={service.name} logoUrl={service.logoUrl} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{service.name}</p>
@@ -158,7 +205,7 @@ function MarketplaceRow({ service, connected, connecting, failed, disabled, addA
           </span>
         ) : connected ? <span className="text-xs" style={{ color: "var(--surface-success-emphasis, var(--primary))" }}>✓ Connected</span> : null}
         {state === "failed" ? <span className="text-xs" role="status" style={{ color: "var(--surface-danger-emphasis, var(--destructive))" }}>Sign-in didn't finish</span> : null}
-        {action && (presentation || !showStatusPill) ? <button type="button" aria-label={action.label} disabled={action.disabled} onClick={action.onClick}
+        {action && (presentation || !showStatusPill) ? <button type="button" data-row-action aria-label={action.label} disabled={action.disabled} onClick={action.onClick}
           className="rounded-full px-4 py-2 text-sm transition-opacity hover:opacity-75 disabled:opacity-50 focus-visible:outline-2" style={pill}>
           {action.text}
         </button> : null}

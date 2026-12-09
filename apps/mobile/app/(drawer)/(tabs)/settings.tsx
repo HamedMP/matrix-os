@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import ComputerSettingsIcon from "@hugeicons/core-free-icons/ComputerSettingsIcon";
 import CreditCardIcon from "@hugeicons/core-free-icons/CreditCardIcon";
 import HelpCircleIcon from "@hugeicons/core-free-icons/HelpCircleIcon";
+import LaptopIcon from "@hugeicons/core-free-icons/LaptopIcon";
 import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
@@ -38,6 +39,13 @@ function SettingsScreen() {
           detail="Versions and model information"
           icon={ComputerSettingsIcon}
           onPress={() => router.push("/settings-detail/system" as never)}
+        />
+        <SettingsRow
+          card
+          title="Computers"
+          detail="Your computers and connected servers"
+          icon={LaptopIcon}
+          onPress={() => router.push("/settings-detail/computers" as never)}
         />
         <SettingsRow
           card

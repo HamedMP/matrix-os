@@ -1,0 +1,76 @@
+/* Terminal looks (spec 2772 B2, Figma 19.1 3113:57957). Tokens only. */
+.matrix-terminal-theme-gallery { display: flex; flex-direction: column; gap: 10px; }
+.matrix-terminal-theme-gallery__bar { display: flex; align-items: center; gap: 8px; }
+.matrix-terminal-theme-gallery__title { font-weight: 600; font-size: 13px; }
+.matrix-terminal-theme-gallery__spacer { flex: 1 1 auto; }
+.matrix-terminal-theme-gallery__bar [role="tab"] {
+  padding: 6px 4px; border: 0; background: none; color: var(--matrix-muted-fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.matrix-terminal-theme-gallery__bar [role="tab"][aria-selected="true"] { color: var(--matrix-fg); box-shadow: inset 0 -2px 0 var(--matrix-fg); }
+.matrix-terminal-theme-gallery__action {
+  padding: 3px 10px; border: 1px solid var(--matrix-border); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.matrix-terminal-theme-gallery__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; max-height: 420px; overflow-y: auto; }
+.matrix-terminal-theme-gallery__grid[data-virtualized="true"] { content-visibility: auto; }
+.matrix-terminal-theme-gallery__empty { padding: 16px; color: var(--matrix-muted-fg); font-size: 12px; }
+.matrix-terminal-theme-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--matrix-border); border-radius: 14px;
+  background: var(--matrix-card); color: var(--matrix-fg); text-align: left; cursor: pointer; font: inherit;
+}
+.matrix-terminal-theme-card[data-selected="true"] { border: 2px solid var(--matrix-muted-fg); padding: 7px; }
+.matrix-terminal-theme-card:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--matrix-ring)); outline-offset: var(--studio-focus-offset, 2px); }
+.matrix-terminal-theme-card__row { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; }
+.matrix-terminal-theme-card__name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.matrix-terminal-theme-card__badge { padding: 2px 6px; border-radius: 4px; background: rgb(59 130 246 / 0.1); color: #1d4ed8; font-size: 11px; }
+.matrix-terminal-theme-sample {
+  display: flex; flex-direction: column; gap: 2px; height: 72px; padding: 10px 14px; border-radius: 6px; overflow: hidden;
+  font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; line-height: 18px; white-space: pre;
+}
+.matrix-terminal-theme-preview { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--matrix-border); border-radius: 12px; }
+.matrix-terminal-theme-preview .matrix-terminal-theme-sample { height: auto; min-height: 96px; }
+.matrix-terminal-theme-preview__row { display: flex; gap: 8px; font-size: 12px; }
+.matrix-terminal-theme-preview__note { color: var(--matrix-muted-fg); }
+.matrix-terminal-settings-card { display: flex; flex-direction: column; border: 1px solid var(--matrix-border); border-radius: 12px; }
+.matrix-terminal-settings-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; font-size: 13px; }
+.matrix-terminal-settings-row + .matrix-terminal-settings-row { border-top: 1px solid var(--matrix-border); }
+.matrix-terminal-settings-row__label { flex: 1 1 auto; }
+.matrix-terminal-settings-row .matrix-terminal-select { min-width: 160px; }
+.matrix-terminal-segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--matrix-secondary); }
+.matrix-terminal-segmented button { padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--matrix-muted-fg); font: inherit; font-size: 12px; cursor: pointer; }
+.matrix-terminal-segmented button[aria-checked="true"] { background: var(--matrix-card); color: var(--matrix-fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+
+/* Font, cursor & behavior (Figma 19.2) */
+.matrix-terminal-ligature-preview { padding: 14px; border-bottom: 1px solid var(--matrix-border); white-space: pre; overflow: hidden; }
+.matrix-terminal-settings-row__hint { display: block; color: var(--matrix-muted-fg); font-size: 11px; }
+.matrix-terminal-settings-row input[type="number"] { width: 88px; padding: 4px 8px; border: 1px solid var(--matrix-input); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; }
+.matrix-terminal-font-family { display: inline-flex; gap: 8px; }
+.matrix-terminal-font-family input { width: 140px; padding: 4px 8px; border: 1px solid var(--matrix-input); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; }
+
+/* Palette editor (Figma 19.3) */
+.matrix-terminal-palette-editor { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--matrix-border); border-radius: 12px; }
+.matrix-terminal-palette-editor__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.matrix-terminal-color-field { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.matrix-terminal-color-field input[type="color"] { width: 22px; height: 22px; padding: 0; border: 1px solid var(--matrix-border); border-radius: 6px; background: none; }
+.matrix-terminal-color-field__label { flex: 1 1 auto; }
+.matrix-terminal-color-field input[type="text"] { width: 76px; padding: 2px 6px; border: 1px solid var(--matrix-input); border-radius: 6px; background: var(--matrix-card); color: var(--matrix-fg); font-family: "Geist Mono", ui-monospace, monospace; font-size: 11px; }
+.matrix-terminal-color-field input[aria-invalid="true"] { border-color: var(--matrix-destructive); }
+.matrix-terminal-palette-editor__contrast { font-size: 12px; color: var(--matrix-success); }
+.matrix-terminal-palette-editor__contrast[data-passes="false"] { color: var(--matrix-warning); }
+.matrix-terminal-palette-editor__actions { display: flex; justify-content: flex-end; gap: 8px; }
+.matrix-terminal-palette-editor__actions button { padding: 4px 12px; border: 1px solid var(--matrix-border); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; font-size: 12px; cursor: pointer; }
+
+/* Import a terminal theme (Figma 19.3) */
+.matrix-terminal-import { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--matrix-border); border-radius: 12px; font-size: 12px; }
+.matrix-terminal-import__title { font-weight: 600; font-size: 13px; }
+.matrix-terminal-import__source { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--matrix-border); border-radius: 8px; }
+.matrix-terminal-import__files { margin: 0; padding-left: 18px; color: var(--matrix-muted-fg); }
+.matrix-terminal-import__files [data-ok="false"] { color: var(--matrix-warning); }
+.matrix-terminal-import__outcome { color: var(--matrix-success); }
+
+/* The whole Terminal looks panel */
+.matrix-terminal-looks { display: flex; flex-direction: column; gap: 16px; }
+.matrix-terminal-looks__conflict { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.matrix-terminal-looks__conflict span { flex: 1 1 auto; }
+.matrix-terminal-looks__error { font-size: 12px; color: var(--matrix-destructive); }
+.matrix-terminal-looks__edit { align-self: flex-start; }

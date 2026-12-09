@@ -7,7 +7,10 @@ import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useCanvasSettings } from "@/stores/canvas-settings";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
-import { CanvasAppViewer } from "./CanvasAppViewer";
+import "../desktop/builtin-surface-mounts";
+import { RegisteredBuiltinSurface } from "../desktop/ws9-builtins";
+import { WebEditorWorkspace } from "../editor/WebEditorWorkspace";
+import { CanvasAppViewer, openCanvasApp } from "./CanvasAppViewer";
 import { TerminalApp } from "../terminal/TerminalApp";
 import { FileBrowser } from "../file-browser/FileBrowser";
 import { PreviewWindow } from "../preview-window/PreviewWindow";
@@ -507,7 +510,9 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
           }}
         />
       ) : win.path === "__file-browser__" ? (
-        <FileBrowser windowId={win.id} mobile={isMobile} />
+        <FileBrowser windowId={win.id} mobile={isMobile} onOpenApp={openCanvasApp} />
+      ) : win.path === "__editor__" ? (
+        <WebEditorWorkspace />
       ) : win.path === "__preview-window__" ? (
         <PreviewWindow />
       ) : win.path === "__chat__" ? (
@@ -553,7 +558,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
                 chatRowActions={chatState.chatRowActions}
               terminalSessionIds={chatState.terminalSessionIds}
               onSubmit={chatState.submitMessage}
-              agentClient={chatState.agentClient} agentSummaryClient={chatState.agentSummaryClient} authorityKey={chatState.authorityKey} gatewayUrl={chatState.gatewayUrl} composerIdentity={chatState.composerIdentity} isCurrentAuthority={chatState.isCurrentAuthority} navigationFresh={chatState.navigationFresh} navigationClassifications={chatState.navigationClassifications} botEventRevision={chatState.botEventRevision} routineOriginChat={chatState.routineOriginChat} routineOriginEvents={chatState.routineOriginEvents} queuedTurns={chatState.queuedTurns} onCancelQueuedTurn={chatState.cancelQueuedTurn} onSteerQueuedTurn={chatState.steerQueuedTurn} canSteerQueuedTurns={chatState.canSteerQueuedTurns} chatProjectId={chatState.chatProjectId} chatFileScope={chatState.chatFileScope} projectSkillRootAvailable={chatState.projectSkillRootAvailable} onSetChatProject={chatState.setChatProject} navigationTruncated={chatState.navigationTruncated} chatChangeRevision={chatState.chatChangeRevision} chatRunStatusChange={chatState.chatRunStatusChange}
+              agentClient={chatState.agentClient} agentSummaryClient={chatState.agentSummaryClient} authorityKey={chatState.authorityKey} gatewayUrl={chatState.gatewayUrl} composerIdentity={chatState.composerIdentity} isCurrentAuthority={chatState.isCurrentAuthority} navigationFresh={chatState.navigationFresh} navigationClassifications={chatState.navigationClassifications} botEventRevision={chatState.botEventRevision} routineOriginChat={chatState.routineOriginChat} routineOriginEvents={chatState.routineOriginEvents} queuedTurns={chatState.queuedTurns} onCancelQueuedTurn={chatState.cancelQueuedTurn} onSteerQueuedTurn={chatState.steerQueuedTurn} canSteerQueuedTurns={chatState.canSteerQueuedTurns} chatProjectId={chatState.chatProjectId} chatFileScope={chatState.chatFileScope} projectSkillRootAvailable={chatState.projectSkillRootAvailable} onSetChatProject={chatState.setChatProject} navigationTruncated={chatState.navigationTruncated} chatChangeRevision={chatState.chatChangeRevision} chatRunStatusChange={chatState.chatRunStatusChange} planAwaitingApproval={chatState.planAwaitingApproval}
               onSubmitApproval={chatState.submitApproval}
               onRetryTurn={chatState.retryTurn}
                 browserPermissions={chatState.browserPermissions}
@@ -584,8 +589,8 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
           )}
         </div>
       ) : (
-        <CanvasAppViewer path={win.path} sharedAppTarget={win.sharedAppTarget}
-          active={isFocused && !win.minimized && !hidden && !isPreview} />
+        <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={isFocused && !win.minimized && !hidden && !isPreview} visible={!win.minimized && !hidden} mobile={isMobile} presentation="canvas" close={() => closeWindow(win.id)} fallback={<CanvasAppViewer path={win.path} sharedAppTarget={win.sharedAppTarget}
+          active={isFocused && !win.minimized && !hidden && !isPreview} />} />
       )}
     </>
   );

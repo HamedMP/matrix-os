@@ -72,6 +72,7 @@ describe("push adapter with owner Postgres tokens", () => {
       { version: 7, name: "notification_dismissals" },
       { version: 8, name: "notification_devices" },
       { version: 9, name: "computer_delivery" }, { version: 10, name: "rollback_compatible_delivery" },
+      { version: 11, name: "agent_notifications" },
       { version: 12, name: "push_registration_generation" },
     ]);
   });
@@ -131,7 +132,7 @@ describe("push adapter with owner Postgres tokens", () => {
       await trx.schema.dropTable("notification_devices").execute();
       await trx.deleteFrom("notification_schema_migrations").where("version", "not in", [1, 4]).execute();
     });
-    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [2, 3, 5, 6, 7, 8, 9, 10, 12] });
+    expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [2, 3, 5, 6, 7, 8, 9, 10, 11, 12] });
     expect(await bootstrapNotificationDatabase(db)).toEqual({ applied: [] });
     expect(await push.getRegistrationStatus("identity", "owner_a")).toEqual({ enabled: false, registered: false });
     expect(await push.refreshToken("delivery", "ios", "owner_a", "identity")).toBe(false);
@@ -215,7 +216,7 @@ describe("push adapter with owner Postgres tokens", () => {
       log: (event) => { statements.push(event.query.sql.replace(/\s+/g, " ").trim()); },
     });
     try {
-      expect(await bootstrapNotificationDatabase(logged)).toEqual({ applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12] });
+      expect(await bootstrapNotificationDatabase(logged)).toEqual({ applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
     } finally {
       await logged.destroy();
     }

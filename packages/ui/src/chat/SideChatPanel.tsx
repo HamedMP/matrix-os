@@ -83,7 +83,7 @@ export function SideChatPanel({ chatId, chatTitle = "the main chat", client, onS
   };
   return <section aria-label="Side chat" className="desktop-chat-design side-chat-panel">
     <div className="side-chat-transcript">
-      <div role="note" className="side-chat-note"><Info size={14} aria-hidden/><p>Side chat can read {chatTitle}. Nothing here changes it.</p></div>
+      <div role="note" className="side-chat-note"><Info size={14} aria-hidden/><p>{snapshot?.forkedFrom ? `Forked from turn ${snapshot.forkedFrom.turn}. ` : ""}Side chat can read {chatTitle}{snapshot?.forkedFrom ? " up to that turn" : ""}. Nothing here changes it.</p></div>
       {loading ? <p role="status" className="text-sm">Loading side chat…</p> : null}
       {!loading && snapshot?.messages.length === 0 ? <p className="text-sm opacity-70">Ask about this chat. Side chat can read its committed messages but cannot change files or send to main.</p> : null}
       {snapshot?.messages.map(message => <article key={message.seq} aria-label={message.role === "user" ? "You" : "Side chat answer"} className={message.role === "user" ? "side-chat-user" : "side-chat-answer"}>

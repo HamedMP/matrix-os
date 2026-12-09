@@ -47,7 +47,7 @@ export function createProviderWorkflowRoutes(options: {
   }
   const invalid = (c: Context) => c.json({ error: { code: 'invalid_request', message: 'Invalid request.' } }, 400);
   // Declare versioned literals before historical /:id routes.
-  app.get('/provider-settings/workflows/v2/capabilities', c => handle(c, owner => options.service.capabilitiesV2(owner)));
+  app.get('/provider-settings/workflows/v2/capabilities', c => handle(c, owner => options.service.capabilitiesV2(owner, c.req.query('includeTerminalSignIn') === '1')));
   app.post('/provider-settings/workflows/v2/start', async c => {
     const body = ProviderWorkflowStartV2Schema.safeParse(await json(c));
     return body.success ? handle(c, owner => options.service.startV2(owner, body.data)) : invalid(c);

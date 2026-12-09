@@ -2,6 +2,8 @@ import { z } from "zod/v4";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CHAT_EXPECTED_TARGET_HEADER,
+  encodeChatExpectedTargetHeader,
   ProviderHarnessInstanceSchema,
   ProviderSettingsMutationResponseSchema,
   ProviderSettingsSnapshotSchema,
@@ -115,6 +117,29 @@ function createApp(options: {
 }
 
 describe("provider settings routes", () => {
+  it("writes provider configuration only on the computer and owner the bound Settings page displayed", async () => {
+    const { app, mutate } = createApp();
+    const target = { ownerId: "owner_123", machineId: "node-mac", runtimeSlot: "owned-1234abcd" };
+    const send = (header: string) => app.request("/api/ai/provider-settings/actions", {
+      method: "POST", headers: { "content-type": "application/json", [CHAT_EXPECTED_TARGET_HEADER]: header },
+      body: JSON.stringify({ type: "set_harness_enabled", harnessInstanceId: "harness_pi", enabled: true,
+        expectedRevision: 0, idempotencyKey: "enable_pi" }),
+    });
+    vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
+    vi.stubEnv("MATRIX_RUNTIME_SLOT", target.runtimeSlot);
+    try {
+      for (const mismatch of [{ ownerId: "other" }, { machineId: "main" }, { runtimeSlot: "primary" }]) {
+        expect((await send(encodeChatExpectedTargetHeader({ ...target, ...mismatch }))).status).toBe(409);
+      }
+      expect((await send("invalid!")).status).toBe(400);
+      vi.stubEnv("MATRIX_MACHINE_ID", "");
+      expect((await send(encodeChatExpectedTargetHeader(target))).status).toBe(503);
+      expect(mutate).not.toHaveBeenCalled();
+      vi.stubEnv("MATRIX_MACHINE_ID", target.machineId);
+      expect((await send(encodeChatExpectedTargetHeader(target))).status).toBe(200);
+      expect(mutate).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllEnvs(); }
+  });
   it("negotiates the upstream field and mutation together for mixed-version clients", async () => {
     const preferenceSnapshot: ProviderSettingsSnapshot = {
       ...snapshot,
@@ -494,6 +519,23 @@ describe("provider Settings reserved-credit negotiation", () => {
     expect(f.getSnapshot).not.toHaveBeenCalled();
     expect(f.mutate).not.toHaveBeenCalled();
   });
+});
+
+it("returns detailed allowance windows only on an owner-negotiated Settings read", async () => {
+  const windows = [{ id: "seven_day", label: "Weekly", usedBasisPoints: 1200, resetsAt: null }];
+  const value = structuredClone(snapshot);
+  value.accessSources[0]!.usage = { kind: "subscription_allowance", authority: "provider_allowance", state: "current",
+    scope: "account", usedBasisPoints: 1200, resetsAt: null, asOf: snapshot.refreshedAt, windows };
+  let owner = true;
+  const app = createProviderSettingsRoutes({ store: {getSnapshot: async () => structuredClone(value),
+    mutate: async () => ({kind: "snapshot", snapshot: value})}, getPrincipal: () => ({userId: "owner"}),
+    canReadNativeAccountMetadata: () => owner });
+  const read = async (query: string) => (await (await app.request("/provider-settings" + query)).json()).accessSources[0].usage;
+  expect(await read("")).not.toHaveProperty("windows");
+  expect(await read("?includeAllowanceWindows=true")).toHaveProperty("windows", windows);
+  expect((await app.request("/provider-settings?includeAllowanceWindows=all")).status).toBe(400);
+  owner = false;
+  expect(await read("?includeAllowanceWindows=true")).not.toHaveProperty("windows");
 });
 
 it("negotiates owner OpenAI metadata on both read and mutation responses", async () => {

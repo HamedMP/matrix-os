@@ -259,6 +259,25 @@ describe("gateway WebSocket Origin", () => {
     expect(fire(`${GATEWAY}/api/apps/notes/session-token/extra`, {}, "POST").Origin).toBe(GATEWAY);
   });
 
+  // D57 (bugs/ws2-desktop-theme-events-origin.md): the SDK's event streams are GETs, and the
+  // gateway's shell-origin check refused the renderer's Origin with 403 (themes.events).
+  it("names the gateway on the renderer's SDK event streams to the active gateway, and only there", () => {
+    for (const [gateway, rendererOrigin] of [[GATEWAY, "null"], ["http://localhost:4781", "http://localhost:5173"]] as const) {
+      const { session, fire } = headerSession();
+      installHeaderInjection(session, () => "matrix-token", () => gateway, rendererOrigin);
+      expect(fire(`${gateway}/api/v1/stream/themes.events`, { Origin: rendererOrigin }, "GET")).toEqual({
+        Authorization: "Bearer matrix-token",
+        Origin: gateway,
+      });
+      // Other reads, look-alike paths and other hosts keep the renderer's Origin.
+      expect(fire(`${gateway}/api/v1/openapi.json`, { Origin: rendererOrigin }, "GET").Origin).toBe(rendererOrigin);
+      expect(fire(`${gateway}/api/v1/streams/themes.events`, { Origin: rendererOrigin }, "GET").Origin).toBe(rendererOrigin);
+      expect(fire(`${gateway}/api/v2/stream/themes.events`, { Origin: rendererOrigin }, "GET").Origin).toBe(rendererOrigin);
+      expect(fire("https://evil.example/api/v1/stream/themes.events", { Origin: rendererOrigin }, "GET").Origin).toBe(rendererOrigin);
+      expect(fire("http://localhost:4782/api/v1/stream/themes.events", { Origin: rendererOrigin }, "GET").Origin).toBe(rendererOrigin);
+    }
+  });
+
   it("leaves reads and other hosts' requests with the renderer's own Origin", () => {
     const { session, fire } = headerSession();
     installHeaderInjection(session, () => null, () => GATEWAY, "null");
@@ -282,6 +301,14 @@ describe("installGatewayCors", () => {
     ]));
   });
 
+  it("permits the billing default plan opt-in on a desktop preflight", () => {
+    const { session, fire } = corsSession();
+    installGatewayCors(session, () => GATEWAY, "null");
+    const res = fire({ url: `${GATEWAY}/billing/status?trialOfferVersion=2`, method: "OPTIONS" });
+    expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]
+      .toLowerCase().split(/,\s*/)).toContain("x-matrix-billing-default-plan");
+  });
+
   it("permits the direct collaboration headers the shared client sends to the platform relay", () => {
     const { session, fire } = corsSession();
     installGatewayCors(session, () => GATEWAY, "null");
@@ -303,6 +330,8 @@ describe("installGatewayCors", () => {
     expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("Authorization");
     expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("x-runtime-slot");
     expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("X-Matrix-Filename");
+    // Revision-checked saves (Settings · Voice) send If-Match across origins.
+    expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("If-Match");
     expect(res.responseHeaders?.["Access-Control-Allow-Headers"]?.[0]).toContain("X-Conversations-Token");
     expect(res.responseHeaders?.["Access-Control-Allow-Credentials"]).toEqual(["true"]);
     expect(res.responseHeaders?.["content-type"]).toEqual(["application/json"]);
@@ -392,6 +421,21 @@ describe("installGatewayCors", () => {
     const csp = buildRendererCsp(GATEWAY, "null");
     const imgDirective = csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("img-src "));
     expect(imgDirective).toBe("img-src 'self' data: blob: https:");
+  });
+
+  // D59 (bugs/coordinator-electron-csp-gateway-icons-dev.md): an http dev gateway's /icons/* were
+  // all refused because img-src allowed https: only.
+  it("allows images from the exact http dev gateway, and no other http origin", () => {
+    const imgSources = (csp: string) => (csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("img-src ")) ?? "").split(/\s+/).slice(1);
+    const dev = imgSources(buildRendererCsp("http://localhost:4781", "http://localhost:5173"));
+    expect(dev).toEqual(["'self'", "data:", "blob:", "https:", "http://localhost:4781"]);
+    expect(dev).not.toContain("http:");
+    expect(dev).not.toContain("http://localhost:5173");
+    expect(dev).not.toContain("http://localhost:4782");
+    expect(imgSources(buildRendererCsp("http://127.0.0.1:4781/some/path", "null"))).toContain("http://127.0.0.1:4781");
+    // An https gateway is already covered by https:; nothing else is added.
+    expect(imgSources(buildRendererCsp(GATEWAY, "null"))).toEqual(["'self'", "data:", "blob:", "https:"]);
+    expect(imgSources(buildRendererCsp(null, "null"))).toEqual(["'self'", "data:", "blob:", "https:"]);
   });
 
   it("allows Vite React Refresh inline preamble for localhost development renderers with explicit ports", () => {

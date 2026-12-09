@@ -40,6 +40,24 @@ export const ChatRunContextSchema = z.object({
   chats: z.array(ChatContextSnapshotSchema).max(3),
   drives: z.array(OrganizationDriveContextReferenceSchema).min(1).max(3).optional(),
   history: ChatContextSnapshotSchema.optional(),
+  /** WS-5 A3: the message this turn replies to, quoted by the gateway from the stored message. */
+  reply: z.object({
+    messageId: z.string().min(1).max(200),
+    role: z.enum(["user", "assistant"]),
+    excerpt: z.string().min(1).max(2_000),
+  }).strict().optional(),
+  /**
+   * WS-5 C3: what the owner asked Matrix to remember, pinned first; at most 24 items and about 2K tokens. Present
+   * only on the context of one provider call: the gateway resolves it at dispatch and never stores it on a run.
+   */
+  memory: z.object({
+    items: z.array(z.object({
+      content: z.string().min(1).max(4096),
+      kind: z.enum(["preference", "fact", "instruction", "episode"]),
+      pinned: z.boolean(),
+    }).strict()).min(1).max(24),
+    truncated: z.boolean(),
+  }).strict().optional(),
 }).strict().refine((value) => canonicalEncodedByteLength(value) <= 64 * 1024, {
   message: "Resolved Chat context exceeds its byte limit",
 });

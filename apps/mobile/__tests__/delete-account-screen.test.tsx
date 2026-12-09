@@ -94,7 +94,7 @@ describe("native mobile delete account screen", () => {
     it("explains the grace period, billing and ownership before offering deletion", () => {
       render(<DeleteAccountScreen />);
 
-      expect(screen.getByText("Deletion starts after five days")).toBeTruthy();
+      expect(screen.getByText("Deletion starts after seven days")).toBeTruthy();
       expect(screen.getByText("Billing stops right away")).toBeTruthy();
       expect(screen.getByText(/does not restart your subscription/)).toBeTruthy();
       expect(screen.getByText(/Transfer ownership of organizations and shared projects first/)).toBeTruthy();

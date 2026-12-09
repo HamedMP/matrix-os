@@ -48,7 +48,9 @@ describe("Web Chat failure recovery", () => {
     renderFailure(legacySignIn, { onRetryTurn: vi.fn() });
     const notice = screen.getByRole("status", { name: "Codex could not finish" });
     expect(notice.textContent).toContain("Sign-in required. Reconnect in Agents & providers on this computer.");
-    expect(notice.style.borderColor).toBe("var(--danger)");
+    // Failed styling (danger border, Studio failed tint) comes from .st-chat-notice[data-failed] in chat-transcript.css.
+    expect(notice.className).toContain("st-chat-notice");
+    expect(notice.getAttribute("data-failed")).toBe("true");
     expect(screen.queryByRole("button", { name: /^Retry / })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Agents & providers Codex could not finish" }));
     expect(opened).toHaveBeenCalledTimes(1);
@@ -60,6 +62,13 @@ describe("Web Chat failure recovery", () => {
     renderFailure({ code: "model_unavailable", safeMessage: "Model unavailable. Choose another model.", retryable: false, recoveryActions: ["select_provider"] });
     fireEvent.click(screen.getByRole("button", { name: "Choose model Codex could not finish" }));
     expect(await screen.findByRole("listbox", { name: "Models and connections" })).toBeTruthy();
+  });
+
+  // Without the Studio flags there is no fork: a provider lock keeps offering New chat only.
+  it("keeps New chat, and no Fork, for a provider lock while the flags are off", () => {
+    renderFailure({ code: "provider_instance_locked", safeMessage: "Locked.", retryable: false, recoveryActions: ["fork_chat", "start_new_chat"] });
+    expect(screen.getByRole("button", { name: /^New chat .*could not finish/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Fork with another model/ })).toBeNull();
   });
 
   it("starts a new Chat for a run that cannot be resumed", () => {

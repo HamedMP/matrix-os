@@ -715,6 +715,14 @@ interface DeviceCodesTable {
   expires_at: number;
   last_polled_at: number | null;
   created_at: number;
+  trusted_native_client_id?: string | null;
+  approved_via_clerk?: boolean | null;
+  /** Spec 2792 LC-2 (lifecycle migration); null on codes from older clients. */
+  client_kind?: string | null;
+  client_label?: string | null;
+  client_host_label?: string | null;
+  request_ip_prefix?: string | null;
+  denied_at?: number | null;
 }
 
 interface MatrixUsersTable {
@@ -883,7 +891,9 @@ export interface AccountDeletionJobsTable {
 
 import type { GooglePurchaseTable, GoogleCheckoutAttributionTable } from './billing/google-tracking-migration.js';
 
-export interface PlatformDatabase {
+import type { StoreTables } from './store/tables.js';
+
+export interface PlatformDatabase extends StoreTables {
   preview_pairs: import('./preview-pair/types.js').PreviewPairsTable;
   preview_pair_fixtures: import('./preview-pair/types.js').PreviewPairFixturesTable;
   preview_pair_generations: import('./preview-pair/types.js').PreviewPairGenerationsTable;
@@ -912,6 +922,7 @@ export interface PlatformDatabase {
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   free_tier_admission_refusals: import('./free-tier/admission-refusals.js').FreeTierAdmissionRefusalsTable;
   billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
+  workspace_hosts: { clerk_user_id: string; machine_id: string };
   owned_machine_links: import('./owned-machines/types.js').OwnedMachineLinksTable;
   owned_machine_enrollments: import('./owned-machines/types.js').OwnedMachineEnrollmentsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
@@ -941,6 +952,24 @@ export interface PlatformDatabase {
   onboarding_stall_rules: import('./database/migrations/onboarding-guardian.js').OnboardingStallRulesTable;
   onboarding_guardian_incidents: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianIncidentsTable;
   onboarding_guardian_messages: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianMessagesTable;
+  growth_free_regions: import('./database/migrations/growth.js').GrowthFreeRegionsTable;
+  growth_waitlist_entries: import('./database/migrations/growth.js').GrowthWaitlistEntriesTable;
+  growth_waitlist_rejoin_positions: import('./database/migrations/growth.js').GrowthWaitlistRejoinPositionsTable;
+  growth_waitlist_holds: import('./database/migrations/growth.js').GrowthWaitlistHoldsTable;
+  growth_outbox: import('./database/migrations/growth.js').GrowthOutboxTable;
+  growth_gmail_grants: import('./database/migrations/growth.js').GrowthGmailGrantsTable;
+  ai_funded_promotion_campaigns: import('./database/migrations/growth.js').AiFundedPromotionCampaignsTable;
+  ai_funded_promotion_claims: import('./database/migrations/growth.js').AiFundedPromotionClaimsTable;
+  growth_free_ai_policy: import('./database/migrations/growth.js').GrowthFreeAiPolicyTable;
+  growth_owner_milestones: import('./database/migrations/growth.js').GrowthOwnerMilestonesTable;
+  growth_milestone_receipts: import('./database/migrations/growth.js').GrowthMilestoneReceiptsTable;
+  growth_milestone_analytics_outbox: import('./database/migrations/growth.js').GrowthMilestoneAnalyticsOutboxTable;
+  growth_run_shares: import('./database/migrations/growth.js').GrowthRunSharesTable;
+  academy_public_certificates: import('./database/migrations/academy.js').AcademyPublicCertificatesTable;
+  academy_org_assignments: import('./database/migrations/academy.js').AcademyOrgAssignmentsTable;
+  academy_org_assignees: import('./database/migrations/academy.js').AcademyOrgAssigneesTable;
+  growth_referral_codes: import('./database/migrations/growth.js').GrowthReferralCodesTable;
+  growth_referrals: import('./database/migrations/growth.js').GrowthReferralsTable;
   host_bundle_releases: HostBundleReleasesTable;
   host_bundle_channels: HostBundleChannelsTable;
   host_bundle_release_channels: HostBundleReleaseChannelsTable;
@@ -1763,7 +1792,7 @@ export async function listActivePlatformUsersByNormalizedHandle(
   return rows.map(mapPlatformUser);
 }
 
-export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent } from './database/onboarding.js';
+export { getOnboardingFirstRun, upsertOnboardingFirstRun, insertOnboardingFirstRunIfAbsent, listRunningMachinesMissingFirstRun, getLatestJourneyEvent, appendJourneyEvent, appendJourneyTransition } from './database/onboarding.js';
 export {
   ensureGuardianState, getGuardianState, recordGuardianMilestone, setGuardianMuted, reserveGuardianMessage,
   insertGuardianIncident, listGuardianIncidentsAfter, listActiveGuardianUsers, getActivePreVpsMessage,

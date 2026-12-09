@@ -1,0 +1,227 @@
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import {
+  APP_OS_OPERATIONS, appOsFailure, type AppOsCallName, type AppOsCallReply, type AppOsErrorCode, type AppOsOperation,
+} from '@matrix-os/contracts/app-os';
+import {
+  API_TOKEN_AUDIENCE, API_TOKEN_ISSUER, ApiAccessClaimsSchema, PUBLIC_API_BINDINGS, isPublicApiOperationName, isTokenGrantableScope,
+  type PublicApiOperationName, type StudioV2Flag,
+} from '@matrix-os/contracts/public-api';
+import { appOsScopeSatisfied, type AppOsScope } from '@matrix-os/contracts/app-os';
+import {
+  apiAccessBearer, exportApiVerificationKey, isApiAccessTokenLive, verifyPlatformApiAccessJwt, type ApiAccessKeys,
+} from '../api-tokens/access-keys.js';
+import { platformExternalAction } from './external-action-log.js';
+import type { ClerkAuth } from '../clerk-auth.js';
+import type { PlatformDB } from '../db.js';
+import { getActiveUserMachineByHandle, getPlatformUserByHandle, getUserMachine } from '../db.js';
+import { matchRuntimeBearerForHandle } from '../runtime-auth.js';
+import { resolveAppDomainIdentity, type AppDomainIdentity } from '../session-routing-identity.js';
+import { getOwnerComputer, listOwnerComputersPage } from './computers.js';
+import { platformOperationHandlerFor } from './operation-handlers.js';
+import type { PlatformFeatureGate } from './feature-gate.js';
+import { buildPlatformOpenApi } from './openapi.js';
+import { VIEW_KILL_LIST } from '../views/kill-list.js';
+
+export const PLATFORM_PUBLIC_API_BODY_LIMIT = 16 * 1024;
+const HANDLE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+const STATUS: Record<AppOsErrorCode, 400 | 403 | 404 | 409 | 413 | 429 | 503> = {
+  invalid_request: 400, undeclared: 403, approval_required: 403, denied: 403, not_found: 404,
+  conflict: 409, too_large: 413, busy: 429, unavailable: 503,
+};
+
+function failure(c: Context, code: Exclude<AppOsErrorCode, 'approval_required'>) {
+  c.header('Cache-Control', 'no-store');
+  return c.json(appOsFailure(code), STATUS[code]);
+}
+
+/** `computers`: the runtime slots a computer-limited token may see; null for owners and all-computer tokens. */
+type PlatformCall = (userId: string, input: unknown, flags: Readonly<Record<StudioV2Flag, boolean>>, computers: readonly string[] | null) => Promise<AppOsCallReply>;
+
+export interface PlatformPublicApiDeps {
+  db: PlatformDB;
+  clerkAuth?: ClerkAuth;
+  platformJwtSecret: string;
+  apiAccessKeys: ApiAccessKeys | null;
+  platformSecret: string;
+  legacyContainerRoutingEnabled: boolean;
+  gate: PlatformFeatureGate;
+  logRouteError: (route: string, err: unknown) => void;
+  resolveIdentity?: typeof resolveAppDomainIdentity;
+  /** tokens.list / tokens.revoke (the same repository and revocation push as /api/tokens). Absent: unavailable. */
+  apiTokens?: {
+    list(owner: string): Promise<unknown[]>;
+    revoke(owner: string, tokenId: string): Promise<"revoked" | "not_found">;
+  };
+}
+
+/**
+ * Platform half of the public API (spec 2773 A2, F1): `POST /api/v1/<op>` for
+ * `target: "platform"` operations, the public OpenAPI document, and the
+ * internal flag snapshot a computer's `featureGate` reads.
+ */
+export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono {
+  const routes = new Hono();
+  const resolveIdentity = deps.resolveIdentity ?? resolveAppDomainIdentity;
+  const apiPublicKey = exportApiVerificationKey(deps.apiAccessKeys);
+
+  const handlers: Partial<Record<PublicApiOperationName, PlatformCall>> = {
+    'computers.list': async (userId, input, _flags, computers) => {
+      const parsed = APP_OS_OPERATIONS['computers.list'].input.parse(input);
+      return { ok: true, result: await listOwnerComputersPage(deps.db, userId, { ...parsed, slots: computers }) };
+    },
+    'computers.get': async (userId, input, _flags, computers) => {
+      const { computer } = APP_OS_OPERATIONS['computers.get'].input.parse(input);
+      const found = await getOwnerComputer(deps.db, userId, computer, computers);
+      return found ? { ok: true, result: found } : appOsFailure('not_found');
+    },
+    // Admin tokens can list and revoke (spec 2773 22.2); none can create a token.
+    'tokens.list': async (userId) => {
+      if (!deps.apiTokens) return appOsFailure('unavailable');
+      return { ok: true, result: { items: await deps.apiTokens.list(userId) } };
+    },
+    'tokens.revoke': async (userId, input) => {
+      if (!deps.apiTokens) return appOsFailure('unavailable');
+      const { tokenId } = APP_OS_OPERATIONS['tokens.revoke'].input.parse(input);
+      const result = await deps.apiTokens.revoke(userId, tokenId);
+      return result === 'not_found' ? appOsFailure('not_found') : { ok: true, result: { id: tokenId, revoked: true } };
+    },
+  };
+
+  async function identify(c: Context): Promise<AppDomainIdentity | null | 'error'> {
+    try {
+      return await resolveIdentity({
+        authHeader: c.req.header('authorization'), cookieHeader: c.req.header('cookie'),
+        clerkAuth: deps.clerkAuth, db: deps.db, platformJwtSecret: deps.platformJwtSecret,
+        allowUnroutedClerkIdentity: true, clerkPrincipalOnly: true,
+        legacyContainerRoutingEnabled: deps.legacyContainerRoutingEnabled, runtimeSlot: 'primary',
+      });
+    } catch (err: unknown) {
+      deps.logRouteError('/api/v1 auth', err);
+      return 'error';
+    }
+  }
+
+  // Schema only, readable without a session (spec 2773 Security).
+  routes.get('/api/v1/platform/openapi.json', (c) => {
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.json(buildPlatformOpenApi());
+  });
+
+  const platformBodyLimit = bodyLimit({ maxSize: PLATFORM_PUBLIC_API_BODY_LIMIT, onError: (c) => failure(c, 'too_large') });
+
+  async function runOperation(
+    c: Context, name: PublicApiOperationName, owner: string, computers: readonly string[] | null,
+    audit?: ReturnType<typeof platformExternalAction>,
+  ): Promise<AppOsCallReply> {
+    const domain = platformOperationHandlerFor(name as AppOsCallName);
+    const handler: PlatformCall | undefined = handlers[name]
+      ?? (domain ? (userId, input, flags) => domain({ clerkUserId: userId, flags }, input) : undefined);
+    if (!handler) return appOsFailure('unavailable');
+    const flags = await deps.gate.resolved(owner);
+    if (!flags.studio_v2_api) return appOsFailure('unavailable');
+
+    let body: unknown = {};
+    try {
+      const refused = await platformBodyLimit(c, async () => {
+        const text = await c.req.text();
+        if (text.length > 0) body = JSON.parse(text);
+      });
+      if (refused) return appOsFailure('too_large');
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'BodyLimitError') return appOsFailure('too_large');
+      if (!(err instanceof SyntaxError)) deps.logRouteError('/api/v1 body', err);
+      return appOsFailure('invalid_request');
+    }
+    const operation = APP_OS_OPERATIONS[name] as AppOsOperation;
+    if (operation.kind !== 'call') return appOsFailure('invalid_request');
+    const input = operation.input.safeParse(body);
+    if (!input.success) return appOsFailure('invalid_request');
+
+    // Keep targets to validated identifiers. Other inputs can contain user content.
+    const target = name === 'computers.get' ? `computer=${APP_OS_OPERATIONS['computers.get'].input.parse(input.data).computer}`
+      : name === 'tokens.revoke' ? `tokenId=${APP_OS_OPERATIONS['tokens.revoke'].input.parse(input.data).tokenId}` : '';
+    await audit?.start(target);
+
+    const reply = await handler(owner, input.data, flags, computers);
+    if (!reply.ok) return reply;
+    const projected = operation.output.safeParse(reply.result);
+    if (projected.success) return { ok: true, result: projected.data };
+    deps.logRouteError(`/api/v1/${name} projection`, new Error('result does not match its contract'));
+    return appOsFailure('unavailable');
+  }
+
+  // Gateway operations on the app domain fall through to session routing.
+  routes.post('/api/v1/:operation', async (c, next) => {
+    const name = c.req.param('operation');
+    if (!isPublicApiOperationName(name) || (APP_OS_OPERATIONS[name] as AppOsOperation).target !== 'platform') return next();
+    c.header('Cache-Control', 'no-store');
+    const bearer = apiAccessBearer(c.req.header('authorization'));
+    const claims = bearer ? await verifyPlatformApiAccessJwt(bearer, deps.apiAccessKeys) : null;
+    const identity = bearer ? null : await identify(c);
+    if (identity === 'error') return failure(c, 'unavailable');
+    const owner = claims?.sub ?? identity?.userId;
+    if (!owner) return c.json(appOsFailure('denied'), 401);
+
+    const audit = claims ? platformExternalAction(deps.db, claims, name) : undefined;
+    let reply: AppOsCallReply;
+    try {
+      const scope = (APP_OS_OPERATIONS[name] as AppOsOperation).scope as AppOsScope | null;
+      const allowed = !claims || Boolean(scope && (PUBLIC_API_BINDINGS[name].grantableTo as readonly string[]).includes('token')
+        && isTokenGrantableScope(scope) && appOsScopeSatisfied(claims.scp as AppOsScope[], scope)
+        && await isApiAccessTokenLive(deps.db, claims));
+      reply = allowed ? await runOperation(c, name, owner, claims?.cmp ?? null, audit) : appOsFailure('denied');
+    } catch (err: unknown) {
+      deps.logRouteError(`/api/v1/${name}`, err);
+      reply = appOsFailure('unavailable');
+    }
+
+    const code = reply.ok ? null : reply.error.code;
+    const outcome = reply.ok ? 'ok' : code === 'denied' ? 'denied' : 'error';
+    await audit?.finish(outcome, code).catch((err: unknown) => deps.logRouteError('/api/v1 audit', err));
+    return c.json(reply, code ? STATUS[code] : 200);
+  });
+
+  // Authenticated host config: owner flag values and the current API verification key.
+  routes.get('/internal/containers/:handle/feature-flags', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const handle = c.req.param('handle');
+    if (!HANDLE.test(handle)) return c.json({ error: 'Invalid handle' }, 400);
+    if (!deps.platformSecret) return c.json({ error: 'Unavailable' }, 503);
+    const auth = c.req.header('authorization');
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
+    try {
+      const proof = await matchRuntimeBearerForHandle(deps.db, handle, token, deps.platformSecret);
+      if (!proof) return c.json({ error: 'Unauthorized' }, 401);
+      const owner = proof.ownedMachineId
+        ? (await getUserMachine(deps.db, proof.ownedMachineId))?.clerkUserId
+        : (await getActiveUserMachineByHandle(deps.db, handle))?.clerkUserId
+          ?? (await getPlatformUserByHandle(deps.db, handle))?.clerkId;
+      return c.json({ flags: owner ? await deps.gate.rawValues(owner) : {}, MATRIX_API_PUBLIC_KEY: apiPublicKey });
+    } catch (err: unknown) {
+      deps.logRouteError('/internal/containers/:handle/feature-flags', err);
+      return c.json({ error: 'Unavailable' }, 503);
+    }
+  });
+
+  // Views Matrix refuses to launch (spec 2773 B6); the same machine proof as feature-flags.
+  routes.get('/internal/containers/:handle/view-kill-list', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const handle = c.req.param('handle');
+    if (!HANDLE.test(handle)) return c.json({ error: 'Invalid handle' }, 400);
+    if (!deps.platformSecret) return c.json({ error: 'Unavailable' }, 503);
+    const auth = c.req.header('authorization');
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
+    try {
+      const proof = await matchRuntimeBearerForHandle(deps.db, handle, token, deps.platformSecret);
+      if (!proof) return c.json({ error: 'Unauthorized' }, 401);
+      return c.json(VIEW_KILL_LIST);
+    } catch (error: unknown) {
+      deps.logRouteError('/internal/containers/:handle/view-kill-list', error);
+      return c.json({ error: 'Unavailable' }, 503);
+    }
+  });
+
+  return routes;
+}

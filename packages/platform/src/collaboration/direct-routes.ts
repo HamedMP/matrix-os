@@ -8,7 +8,8 @@
  * to an authenticated organization member (U+O). Both apply `bodyLimit`
  * before buffering and answer with generic errors only.
  */
-import { COLLABORATION_DIRECT_LIMITS, COLLABORATION_DIRECT_PROTOCOL_VERSION, CollaborationActorIdSchema } from "@matrix-os/contracts";
+import { COLLABORATION_DIRECT_LIMITS, COLLABORATION_DIRECT_PROTOCOL_VERSION } from "@matrix-os/contracts";
+import { resolveValidatedActor } from "../organizations/actor.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
@@ -79,7 +80,7 @@ export function createPlatformCollaborationDirectRoutes(options: {
   });
 
   app.post("/api/collaboration/connections", jsonLimit, async (c) => {
-    const actorId = await resolveValidatedActor(c, options.resolveActor);
+    const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
     if (!actorId) return safeJson(c, "Unauthorized", 401);
     if (!options.issuer) return safeJson(c, "Collaboration unavailable", 503);
     const body = await readJson(c);
@@ -101,7 +102,7 @@ export function createPlatformCollaborationDirectRoutes(options: {
   });
 
   app.post("/api/collaboration/owner-runtime/connections", jsonLimit, async (c) => {
-    const actorId = await resolveValidatedActor(c, options.resolveActor);
+    const actorId = await resolveValidatedActor(c, options.resolveActor, "platform-collaboration");
     if (!actorId) return safeJson(c, "Unauthorized", 401);
     if (!options.issuer) return safeJson(c, "Collaboration unavailable", 503);
     const body = await readJson(c);
@@ -137,16 +138,6 @@ export async function requireRuntime(
     return await authenticate({ runtimeId: runtimeId.data, bearerToken: bearer.data });
   } catch (error: unknown) {
     console.warn("[platform-collaboration] runtime authentication failed", error instanceof Error ? error.name : "UnknownError");
-    return null;
-  }
-}
-
-async function resolveValidatedActor(c: Context, resolveActor: (c: Context) => Promise<string | null>): Promise<string | null> {
-  try {
-    const parsed = CollaborationActorIdSchema.safeParse(await resolveActor(c));
-    return parsed.success ? parsed.data : null;
-  } catch (error: unknown) {
-    console.warn("[platform-collaboration] actor authentication failed", error instanceof Error ? error.name : "UnknownError");
     return null;
   }
 }

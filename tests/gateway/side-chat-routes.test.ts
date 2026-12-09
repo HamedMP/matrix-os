@@ -15,7 +15,7 @@ it("checks the owner, validates bounded side turns, and returns only the saved s
   const app = createSideChatRoutes({ repository, generate, getPrincipal: () => ({ userId: "owner_a", source: "jwt" }) });
   const created = await app.request("/api/chats/chat_a/side-chat", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   expect(created.status).toBe(200);
-  expect(create).toHaveBeenCalledWith({ type: "personal", ownerId: "owner_a" }, "chat_a");
+  expect(create).toHaveBeenCalledWith({ type: "personal", ownerId: "owner_a" }, "chat_a", {});
   const answered = await app.request("/api/chats/chat_a/side-chat/turns", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ clientRequestId: "req_side_turn", text: "Question" }) });
   expect(answered.status).toBe(200);

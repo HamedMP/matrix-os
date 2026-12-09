@@ -1,6 +1,6 @@
 import type React from "react";
 import type { ChatAgentDraftRequest } from "@matrix-os/ui";
-import { ChatComposerColumn, ChatNewChatContent, ChatAttachments } from "@matrix-os/ui";
+import { ChatComposerColumn, ChatNewChatContent, ChatAttachments, ComposerContextRow, chatPermissionModeLabel, type ChatNewChatStudio } from "@matrix-os/ui";
 import { ChatInput } from "./ChatInput";
 import { ChatProviderOnboarding } from "../chat-provider-onboarding";
 import type { ChatMessage } from "@/lib/chat";
@@ -12,6 +12,7 @@ import { Task } from "@/components/ai-elements/task";
 import { extractThinking } from "@/components/ai-elements/reasoning-utils";
 import { parsePlan } from "@/components/ai-elements/plan-utils";
 import { parseTask } from "@/components/ai-elements/task-utils";
+import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 // The Matrix glyph Electron Desktop shows on a new Chat, drawn from the shipped logo.
 const NEW_CHAT_LOGO_STYLE = {
   width: Math.round((28 * 510) / 660),
@@ -20,6 +21,18 @@ const NEW_CHAT_LOGO_STYLE = {
   WebkitMask: "url('/matrix-logo.svg') no-repeat center / contain",
   mask: "url('/matrix-logo.svg') no-repeat center / contain",
 } as const;
+
+/** Studio v2 new-chat options: the project heading, and a context row unless the Studio composer draws its own. */
+function newChatStudio(
+  composerProps: { permissionMode?: string; studio?: unknown },
+  project?: { name: string; onStartWithoutProject?: () => void },
+): ChatNewChatStudio {
+  return {
+    ...(project ? { projectName: project.name, ...(project.onStartWithoutProject ? { onStartWithoutProject: project.onStartWithoutProject } : {}) } : {}),
+    ...(composerProps.studio ? {} : { contextRow: <ComposerContextRow
+      {...(composerProps.permissionMode ? { permissionLabel: chatPermissionModeLabel(composerProps.permissionMode) } : {})} /> }),
+  };
+}
 
 export function EmptyState({
   composerProps,
@@ -33,6 +46,8 @@ export function EmptyState({
   providerReady,
   attachmentsEnabled,
   projectHome,
+  projectHomeFullBleed = false,
+  studioProject,
 }: {
   composerProps: Pick<
     React.ComponentProps<typeof ChatInput>,
@@ -55,6 +70,7 @@ export function EmptyState({
     | "isCurrentAuthority"
     | "matrixGatewayUrl"
     | "attachmentPolicy"
+    | "studio"
   >;
   composerKey: string;
   onSubmit: React.ComponentProps<typeof ChatInput>["onSubmit"];
@@ -66,8 +82,13 @@ export function EmptyState({
   providerReady: boolean;
   attachmentsEnabled: boolean;
   projectHome?: React.ReactNode;
+  /** The project page fills the pane on its own (the Board view): no composer below it. */
+  projectHomeFullBleed?: boolean;
+  /** Studio v2 (R20): the new Chat's project, named in the heading, with a way to start without it. */
+  studioProject?: { name: string; onStartWithoutProject?: () => void };
 }) {
   const layout = mobile ? "narrow" : "wide";
+  const studio = useWebStudioV2Chat() === true || Boolean(composerProps.studio);
   const input = (
     <ChatInput
       key={composerKey}
@@ -83,6 +104,7 @@ export function EmptyState({
       attachmentsEnabled={attachmentsEnabled}
     />
   );
+  if (projectHome && projectHomeFullBleed) return <div className="flex min-h-0 flex-1 flex-col">{projectHome}</div>;
   if (projectHome) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -100,6 +122,7 @@ export function EmptyState({
       wrapHero={(children) => <ChatProviderOnboarding>{children}</ChatProviderOnboarding>}
       onSelect={(prompt) => composerProps.composer.setText(prompt)}
       composer={input}
+      {...(studio ? { studio: newChatStudio(composerProps, studioProject) } : {})}
     />
   );
 }

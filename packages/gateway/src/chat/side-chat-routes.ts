@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { CanonicalChatIdSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema } from "@matrix-os/contracts";
+import { CanonicalChatIdSchema, CanonicalCreateSideChatRequestSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema } from "@matrix-os/contracts";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { SideChatBusyError, SideChatNotFoundError, type SideChatRepository } from "./side-chat-repository.js";
 
@@ -33,11 +33,12 @@ export function createSideChatRoutes(options: {
       return context.json(CanonicalSideChatSnapshotSchema.parse(await repository().read(owner(context), chatId)));
     } catch (error: unknown) { return failure(context, error); }
   });
-  routes.post("/api/chats/:chatId/side-chat", bodyLimit({ maxSize: 256 }), async context => {
+  routes.post("/api/chats/:chatId/side-chat", bodyLimit({ maxSize: 512 }), async context => {
     try {
       const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
-      if (!z.object({}).strict().safeParse(await context.req.json()).success) throw new z.ZodError([]);
-      return context.json(CanonicalSideChatSnapshotSchema.parse(await repository().create(owner(context), chatId)));
+      const parsed = CanonicalCreateSideChatRequestSchema.safeParse(await context.req.json());
+      if (!parsed.success) throw new z.ZodError([]);
+      return context.json(CanonicalSideChatSnapshotSchema.parse(await repository().create(owner(context), chatId, parsed.data)));
     } catch (error: unknown) { return failure(context, error); }
   });
   // 8,000 UTF-16 units may use six bytes each when JSON-escaped, plus bounded metadata.

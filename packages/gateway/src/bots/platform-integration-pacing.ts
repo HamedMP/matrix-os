@@ -32,7 +32,7 @@ export function createPlatformIntegrationPacer() {
   let lastStart: number | undefined;
   // Bounded active fetches, removed on actual settlement (not caller abort).
   const active = new Set<Promise<void>>();
-  return async (signal: AbortSignal, send: () => Promise<Response>): Promise<Response> => {
+  return async (signal: AbortSignal, send: () => Promise<Response>, beforeSend?: (signal: AbortSignal) => Promise<void>): Promise<Response> => {
     if (signal.aborted || outstanding >= MAX_OUTSTANDING) throw unavailable();
     outstanding++;
     const slot = tail.then(async () => {
@@ -43,6 +43,9 @@ export function createPlatformIntegrationPacer() {
       while (lastStart !== undefined && performance.now() - lastStart < SPACING_MS) {
         await delay(SPACING_MS - (performance.now() - lastStart), signal);
       }
+      if (signal.aborted) throw unavailable();
+      // Keep the reservation through the check so authorizations of different durations cannot bunch request starts.
+      if (beforeSend) await abortable(beforeSend(signal), signal);
       if (signal.aborted) throw unavailable();
       lastStart = performance.now();
       let settled!: () => void;

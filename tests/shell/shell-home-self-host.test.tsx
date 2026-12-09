@@ -32,7 +32,7 @@ vi.mock("@/hooks/useGlobalShortcuts", () => ({ useGlobalShortcuts: vi.fn() }));
 vi.mock("@/stores/commands", () => ({
   useCommandStore: (selector: (state: typeof commands) => unknown) => selector(commands),
 }));
-vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
+vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn(), getShellFeatureFlagSource: () => undefined }));
 vi.mock("@matrix-os/observability/events", () => ({
   MATRIX_TELEMETRY_EVENTS: { SHELL_LOADED: "shell_loaded" },
 }));
@@ -43,6 +43,7 @@ vi.mock("@/components/Desktop", () => ({
 }));
 vi.mock("@/components/mobile/MobileShell", () => ({ MobileShell: () => null }));
 vi.mock("@/components/CommandPalette", () => ({ CommandPalette: () => null }));
+vi.mock("@/components/voice/ShellTalkHost", () => ({ ShellTalkHost: () => null }));
 vi.mock("@/components/ApprovalDialog", () => ({ ApprovalDialog: () => null }));
 
 import * as NotificationContracts from "../../packages/contracts/src/notifications.js";

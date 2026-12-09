@@ -98,6 +98,9 @@ describe('platform schema registration (S01 foundation)', () => {
       'free-owner-compensations',
       'free-tier-admission-refusals',
       'onboarding-guardian',
+      'matrix-store',
+      'growth',
+      'lifecycle',
     ]);
     expect(PLATFORM_MIGRATION_STEPS.every((step) => typeof step.run === 'function')).toBe(true);
   });

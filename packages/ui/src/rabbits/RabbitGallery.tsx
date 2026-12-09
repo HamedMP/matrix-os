@@ -1,0 +1,130 @@
+import { useContext, useEffect, useState } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Ellipsis, LayoutGrid, Plus } from "lucide-react";
+import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
+import { Button } from "../Button.js";
+import { RabbitCard } from "./RabbitCard.js";
+import { RabbitsEmptyState } from "./RabbitsEmptyState.js";
+import type { RabbitMenuActions } from "./rabbit-menu-model.js";
+import type { RabbitSlice } from "./use-rabbits.js";
+import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
+
+const SKELETON_DELAY_MS = 150;
+type GalleryRabbit = RabbitSummary & { computerId: string };
+
+function useDelayedFlag(active: boolean, delayMs: number): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!active) { setShown(false); return; }
+    const timer = setTimeout(() => setShown(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [active, delayMs]);
+  return shown;
+}
+
+function useNow(intervalMs = 15_000): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+interface CardActions {
+  onOpen?: (rabbit: RabbitSummary) => void;
+  onIntent?: (rabbit: RabbitSummary) => void;
+  menu?: RabbitMenuActions;
+}
+
+function RabbitGrid({ rabbits, staleIds, now, actions }: { rabbits: readonly GalleryRabbit[]; staleIds: ReadonlySet<string>; now: Date; actions: CardActions }) {
+  return (
+    <div className="matrix-rabbits-grid">
+      {rabbits.map((rabbit) => <RabbitCard key={`${rabbit.computerId}:${rabbit.rabbitId}`} rabbit={rabbit} now={now}
+        stale={staleIds.has(rabbit.computerId)} onOpen={actions.onOpen} onIntent={actions.onIntent} menu={actions.menu} />)}
+    </div>
+  );
+}
+
+/** One notice per unreachable computer; the rest of the gallery keeps rendering. */
+function ComputerNotices({ slices, onRetry }: { slices: readonly RabbitSlice[]; onRetry: () => void }) {
+  return <>{slices.filter((slice) => slice.stale || slice.state === "error").map((slice) => (
+    <div key={slice.computerId} className="matrix-rabbits-stale" role="status">
+      {slice.stale ? `${slice.label} isn't responding. Showing its rabbits from earlier.` : `${slice.label} isn't responding.`}
+      <button type="button" onClick={onRetry}>Retry</button>
+    </div>
+  ))}</>;
+}
+
+interface GalleryActions {
+  onNewRabbit?: () => void;
+  onTemplates?: () => void;
+  onRelationships?: () => void;
+  onRoutine?: () => void;
+}
+
+function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelationships, onRoutine }: {
+  personal: number; org: number; ready: boolean;
+} & GalleryActions) {
+  const studio = useContext(RabbitStudioPresentation);
+  return (
+    <header className="matrix-rabbits-header">
+      <h1>Your rabbits</h1>
+      {ready ? <span className="matrix-rabbits-count">
+        {personal} {personal === 1 ? "rabbit" : "rabbits"}{org ? ` · ${org} org rabbits` : ""}
+      </span> : null}
+      <span className="matrix-rabbits-header-spacer" />
+      {onRoutine || onRelationships ? <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <Button size="sm" variant="ghost" aria-label="Rabbit views"><Ellipsis size={15} aria-hidden="true" /></Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="matrix-rabbit-menu" data-rabbits-studio={studio || undefined} sideOffset={4} align="end">
+            {onRoutine ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRoutine}>Daily routine</DropdownMenu.Item> : null}
+            {onRelationships ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRelationships}>Relationships</DropdownMenu.Item> : null}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root> : null}
+      {onTemplates ? <Button size="sm" variant="secondary" onClick={onTemplates}><LayoutGrid size={13} aria-hidden="true" />Templates</Button> : null}
+      {onNewRabbit ? <Button size="sm" onClick={onNewRabbit}><Plus size={14} aria-hidden="true" />New rabbit</Button> : null}
+    </header>
+  );
+}
+
+/** R.1 gallery. Also rendered by the Agents page Rabbits tab (3d.1). */
+export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, menu, ...galleryActions }: {
+  slices: readonly RabbitSlice[];
+  rabbits: readonly GalleryRabbit[];
+  onRetry: () => void;
+} & CardActions & GalleryActions) {
+  const now = useNow();
+  const loading = slices.length > 0 && slices.every((slice) => slice.state === "loading");
+  const showSkeleton = useDelayedFlag(loading, SKELETON_DELAY_MS);
+  const failed = slices.length > 0 && slices.every((slice) => slice.state === "error");
+  const staleIds = new Set(slices.filter((slice) => slice.stale).map((slice) => slice.computerId));
+  const personal = rabbits.filter((rabbit) => rabbit.scope === "personal");
+  const org = rabbits.filter((rabbit) => rabbit.scope === "org");
+  const actions = { onOpen, onIntent, menu };
+
+  let body;
+  if (loading) {
+    body = showSkeleton ? <div className="matrix-rabbits-grid" aria-busy="true" aria-label="Loading rabbits">
+      {[0, 1, 2].map((index) => <div key={index} className="matrix-rabbit-card matrix-rabbit-card-skeleton" />)}
+    </div> : null;
+  } else if (failed) {
+    body = <div className="matrix-rabbits-error" role="alert"><p>Rabbits couldn't load.</p><button type="button" onClick={onRetry}>Retry</button></div>;
+  } else {
+    body = <>
+      <ComputerNotices slices={slices} onRetry={onRetry} />
+      <RabbitGrid rabbits={personal} staleIds={staleIds} now={now} actions={actions} />
+      {rabbits.length === 0 ? <RabbitsEmptyState onNewRabbit={galleryActions.onNewRabbit} /> : null}
+      {org.length ? <><h2 className="matrix-rabbits-section">Org rabbits</h2><RabbitGrid rabbits={org} staleIds={staleIds} now={now} actions={actions} /></> : null}
+    </>;
+  }
+  return (
+    <div className="matrix-rabbits-gallery">
+      <GalleryHeader personal={personal.length} org={org.length} ready={!loading && !failed} {...galleryActions} />
+      <div className="matrix-rabbits-gallery-body">{body}</div>
+    </div>
+  );
+}

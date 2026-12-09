@@ -1,0 +1,253 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  POOL_HARNESSES,
+  type AccountPool,
+  type PoolCandidate,
+  type PoolHarness,
+} from "@matrix-os/contracts/ai-accounts";
+import { useProviderPoolObservations, useProviderSnapshot } from "./provider-observations.js";
+import { AccountsOverview } from "./AccountsOverview.js";
+import { SettingsSegmented } from "../settings/SettingsSegmented.js";
+import { InfoTip } from "../studio/primitives/InfoTip.js";
+import { Button } from "../Button.js";
+import { HARNESS_LABELS } from "./harness-labels.js";
+import { AccountQuotaList, type AccountObservation } from "./AccountQuotaList.js";
+import { PoolConflictError, type AccountPoolClient } from "./pool-client.js";
+import { PoolFallbackOrder } from "./PoolFallbackOrder.js";
+import { Menu } from "../studio/shell/Menu.js";
+import { IconButton } from "../studio/primitives/IconButton.js";
+import { Switch } from "../studio/primitives/Switch.js";
+import { Ellipsis, Plus } from "lucide-react";
+
+export const POOL_UNDO_MS = 5_000;
+
+type Members = AccountPool["members"];
+type PoolPatch = Partial<Pick<AccountPool, "onLimit" | "autoContinue" | "offerResumeOnAnotherAccount" | "askBeforePayAsYouGo">>;
+const toUpdate = (pool: AccountPool, members: Members, patch: PoolPatch = {}) => ({
+  harness: pool.harness,
+  members: members.map(({ accountRef, label, provider, kind, enabled }) => ({ accountRef, label, provider, kind, enabled })),
+  onLimit: patch.onLimit ?? pool.onLimit,
+  autoContinue: patch.autoContinue ?? pool.autoContinue,
+  // Run preferences are written only when changed; an omitted one keeps its saved value (WS-15 contract).
+  ...(patch.offerResumeOnAnotherAccount === undefined ? {} : { offerResumeOnAnotherAccount: patch.offerResumeOnAnotherAccount }),
+  ...(patch.askBeforePayAsYouGo === undefined ? {} : { askBeforePayAsYouGo: patch.askBeforePayAsYouGo }),
+  baseRevision: pool.revision,
+});
+
+/**
+ * Account pool (spec 2792 LC-18; Figma 34.11 3148:94294, 5.5 3063:19360):
+ * accounts per harness in fallback order, the policy at a limit and
+ * auto-continue. Reorder and policy apply at once and reconcile by revision;
+ * a conflict keeps the owner's order with Keep mine / Use theirs. Removing
+ * has a 5 s Undo.
+ */
+type PoolCardProps = {
+  client: AccountPoolClient;
+  observations?: Readonly<Record<string, AccountObservation>>;
+};
+
+export function AccountPoolCard(props: PoolCardProps) {
+  const [harness, setHarness] = useState<PoolHarness>("claude");
+  return <HarnessAccountPool key={harness} {...props} harness={harness} setHarness={setHarness} />;
+}
+
+function HarnessAccountPool({ client, observations, harness, setHarness }: PoolCardProps & {
+  harness: PoolHarness;
+  setHarness(harness: PoolHarness): void;
+}) {
+  const liveObservations = useProviderPoolObservations();
+  const provider = useProviderSnapshot();
+  const [pool, setPool] = useState<AccountPool | null>(null);
+  const [local, setLocal] = useState<Members | null>(null);
+  const [candidates, setCandidates] = useState<PoolCandidate[]>([]);
+  const [conflict, setConflict] = useState(false);
+  const [error, setError] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<{ id: string; label: string } | null>(null);
+  const removalTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const behaviorId = useId();
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const [next, options] = await Promise.all([client.get(harness, signal), client.candidates(harness, signal)]);
+      if (signal?.aborted) return;
+      setPool(next);
+      setLocal(next.members);
+      setCandidates(options);
+      setConflict(false);
+      setError(false);
+    } catch (failure: unknown) {
+      if (signal?.aborted) return;
+      console.warn("[ai-accounts] pool unavailable", failure instanceof Error ? failure.name : typeof failure);
+      setError(true);
+    }
+  }, [client, harness]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  const save = async (members: Members, patch: PoolPatch = {}, base = pool) => {
+    if (!base) return;
+    setLocal(members);
+    setPool({ ...base, ...patch });
+    try {
+      const saved = await client.update(toUpdate(base, members, patch));
+      setPool(saved);
+      setLocal(saved.members);
+      setConflict(false);
+    } catch (failure: unknown) {
+      if (failure instanceof PoolConflictError) { setConflict(true); return; }
+      console.warn("[ai-accounts] pool save failed", failure instanceof Error ? failure.name : typeof failure);
+      setError(true);
+    }
+  };
+
+  const pendingRef = useRef<{ id: string; label: string } | null>(null);
+  const flushRemoval = useCallback(() => {
+    if (removalTimer.current) clearTimeout(removalTimer.current);
+    removalTimer.current = null;
+    const current = pendingRef.current;
+    pendingRef.current = null;
+    setPendingRemoval(null);
+    if (!current) return;
+    void client.remove(current.id).then(() => load(), (failure: unknown) => {
+      console.warn("[ai-accounts] remove failed", failure instanceof Error ? failure.name : typeof failure);
+      setError(true);
+      void load();
+    });
+  }, [client, load]);
+
+  useEffect(() => () => { if (removalTimer.current) clearTimeout(removalTimer.current); }, []);
+
+  const members = (local ?? []).filter((member) => member.id !== pendingRemoval?.id);
+  const removeMember = (member: Members[number]) => {
+    flushRemoval();
+    pendingRef.current = { id: member.id, label: member.label };
+    setPendingRemoval(pendingRef.current);
+    removalTimer.current = setTimeout(flushRemoval, POOL_UNDO_MS);
+  };
+  const move = (index: number, delta: number) => {
+    const next = [...members];
+    const [item] = next.splice(index, 1);
+    next.splice(index + delta, 0, item!);
+    void save(next);
+  };
+  const keepMine = async () => {
+    try {
+      const theirs = await client.get(harness);
+      await save(members, {}, theirs);
+    } catch (failure: unknown) {
+      console.warn("[ai-accounts] keep mine failed", failure instanceof Error ? failure.name : typeof failure);
+      setError(true);
+    }
+  };
+  const addable = candidates.filter((candidate) => !members.some((member) => member.accountRef === candidate.accountRef));
+
+  return (
+    <section className="mx-pool" aria-label="Account pool">
+      <header className="mx-settings-card__head">
+        <div>
+          <h3 className="mx-settings-card__title">Agents &amp; accounts</h3>
+          <p className="mx-settings-card__description">Bring your subscriptions · auto-switches on limit.</p>
+        </div>
+        <Menu label="Account pool settings" trigger={<IconButton icon={Ellipsis} label="Account pool settings" />}
+          sections={[{ id: "harness", label: "Account pool · " + HARNESS_LABELS[harness], items: POOL_HARNESSES.map(id => ({
+            id, label: HARNESS_LABELS[id], disabled: id === harness,
+            onSelect: () => { flushRemoval(); setHarness(id); },
+          })) }, ...(pool ? [{ id: "reset", items: [{
+            id: "auto-continue", label: pool.autoContinue ? "Pause after a limit resets" : "Continue automatically after a reset",
+            onSelect: () => void save(members, { autoContinue: !pool.autoContinue }),
+          }] }] : [])]} />
+      </header>
+      {conflict ? (
+        <p className="mx-pool__conflict" role="alert">
+          Changed on another device.{" "}
+          <button type="button" className="mx-button" onClick={() => void keepMine()}>Keep mine</button>{" "}
+          <button type="button" className="mx-button" onClick={() => void load()}>Use theirs</button>
+        </p>
+      ) : null}
+      {provider ? <AccountsOverview snapshot={provider.snapshot} observations={observations ?? liveObservations} now={provider.now}
+        ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))} />
+      : pool && <AccountQuotaList members={members} emptyLabel={`No ${HARNESS_LABELS[harness]} accounts yet. Add a subscription, team seat or API key.`} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
+        candidates={members.length < 8 ? addable : []}
+        onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
+          position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
+      {/* Figma 34.11 (revised 3148:94294, Hamed 15:10): an order for new runs; a running session never switches. */}
+      <div className="mx-pool__section">
+      <header className="mx-pool__rules-head">
+        <div>
+          <h3>Account pool · {HARNESS_LABELS[harness]}</h3>
+          <p>Order for new runs. Running sessions never switch.</p>
+        </div>
+        {provider ? <SettingsSegmented label="Harness" value={harness} onChange={(id) => { flushRemoval(); setHarness(id); }}
+          options={POOL_HARNESSES.map((id) => ({ id, label: HARNESS_LABELS[id] }))} /> : null}
+      </header>
+      {/* Only auto-switch depends on the pool; the account list above reads the provider snapshot. */}
+      {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}
+      {pool ? <PoolFallbackOrder members={members} observations={observations ?? liveObservations} now={provider?.now}
+        onReorder={next => void save(next)} onRemove={removeMember}
+        footer={provider && members.length < 8 && addable.length > 0 ? (
+          <div className="mx-pool__add-row">
+            <Menu label="Add to fallback order" align="start" trigger={
+              <Button tone="studio" size="sm" variant="ghost"><Plus aria-hidden size={12} />Add to order</Button>
+            } sections={[{ id: "candidates", items: addable.map(candidate => ({
+              id: candidate.accountRef, label: candidate.label,
+              onSelect: () => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
+                position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }]),
+            })) }]} />
+          </div>
+        ) : null} /> : null}
+      {pendingRemoval ? (
+        <p className="mx-pool__undo" role="status">
+          Removed {pendingRemoval.label}.{" "}
+          <button type="button" className="mx-button" onClick={() => {
+            if (removalTimer.current) clearTimeout(removalTimer.current);
+            removalTimer.current = null;
+            pendingRef.current = null;
+            setPendingRemoval(null);
+          }}>Undo</button>
+        </p>
+      ) : null}
+      </div>
+      {pool ? (
+      <section className="mx-pool__section" aria-labelledby={behaviorId}>
+      <h3 id={behaviorId} className="mx-pool__section-title">Behavior</h3>
+      <div className="mx-settings-card mx-pool__behavior-card">
+        <div className="mx-pool__toggle">
+          <div>
+            <span>Auto-switch for new runs <InfoTip label="About auto-switch">At a limit, new runs start on the next account in the order below. A running session is never swapped. Provider terms may limit using several personal subscriptions.</InfoTip></span>
+            <small>Off by default. Team seats, API keys or credit only.</small>
+          </div>
+          <Switch label="Auto-switch for new runs" checked={pool.onLimit !== "ask"}
+            onCheckedChange={(on) => void save(members, { onLimit: on ? "switch" : "ask" })} />
+        </div>
+      {/* Shown only where the gateway saves them; an older gateway omits both. */}
+      {typeof pool.offerResumeOnAnotherAccount === "boolean" ? (
+        <div className="mx-pool__toggle">
+          <div>
+            <span>Offer resume on another account</span>
+            <small>A paused session asks first. It never switches by itself.</small>
+          </div>
+          <Switch label="Offer resume on another account" checked={pool.offerResumeOnAnotherAccount}
+            onCheckedChange={(on) => void save(members, { offerResumeOnAnotherAccount: on })} />
+        </div>
+      ) : null}
+      {typeof pool.askBeforePayAsYouGo === "boolean" ? (
+        <div className="mx-pool__toggle">
+          <div><span>Ask before using pay-as-you-go</span></div>
+          <Switch label="Ask before using pay-as-you-go" checked={pool.askBeforePayAsYouGo}
+            onCheckedChange={(on) => void save(members, { askBeforePayAsYouGo: on })} />
+        </div>
+      ) : null}
+        <div className="mx-pool__toggle" title="Personal subscriptions are reserved for your own sessions.">
+          <div><span>Shared team workers use team keys only</span></div>
+          <Switch label="Shared team workers use team keys only." checked disabled onCheckedChange={() => {}} />
+        </div>
+      </div>
+      </section>
+      ) : null}
+    </section>
+  );
+}

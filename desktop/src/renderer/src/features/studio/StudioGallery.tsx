@@ -1,0 +1,28 @@
+import { useSyncExternalStore } from "react";
+import { OrgAppCatalogGallery, TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matrix-os/ui/team";
+import { AgentsGallery, ReviewBatchGallery, TestsCiGallery, UsageSegmentGallery, WatchdogGallery } from "@matrix-os/ui/agents";
+import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { DESKTOP_Z_INDEX } from "../../design/layering";
+import { useDesktopFlagLookup, desktopStudioMaterial, useDesktopStudioGate } from "./use-desktop-studio-flags";
+
+const GALLERY_HASH = "#studio-gallery";
+
+function subscribeHash(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function DesktopStudioGalleryOverlay() {
+  const flags = { shell: useDesktopStudioGate((s) => s.shell) };
+  const isFlagOn = useDesktopFlagLookup();
+  const enabled = flags.shell === true;
+  useStudioRootAttributes(enabled, undefined, desktopStudioMaterial());
+  if (!enabled) return null;
+  return <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery showAgentFixtures={isFlagOn("studio_v2_agents")}>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}<AgentsGallery /><TestsCiGallery /><UsageSegmentGallery /><ReviewBatchGallery /><WatchdogGallery /></StudioGallery></div>;
+}
+
+/** Electron host for the Figma comparison gallery: open with `#studio-gallery` while both flags are on. */
+export function DesktopStudioGalleryGate() {
+  const open = useSyncExternalStore(subscribeHash, () => window.location.hash === GALLERY_HASH, () => false);
+  return open ? <DesktopStudioGalleryOverlay /> : null;
+}

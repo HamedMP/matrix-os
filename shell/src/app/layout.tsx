@@ -82,7 +82,11 @@ export default function RootLayout({
     return (
       <html
         lang="en"
+        data-matrix-dev-owner-inventory={process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1" && process.env.MATRIX_DEV_APP_AUTH_BYPASS === "1" ? "1" : undefined}
         data-matrix-self-hosted={selfHostedMode ? "1" : undefined}
+        // Spec 2707: a self-hosted computer enrolled through the platform manages
+        // owned computers with the owner's account session.
+        data-matrix-substrate={process.env.MATRIX_SUBSTRATE === "owned" ? "owned" : undefined}
         // Runtime replay kill switch: read on the server per request, so
         // setting POSTHOG_DISABLE_REPLAY and restarting matrix-shell stops
         // replay without rebuilding the bundle.

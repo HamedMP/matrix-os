@@ -20,6 +20,8 @@ export const TERMINAL_KEYS_MAX = 64;
 
 const DEFAULT_QUIET_MS = 3_000;
 const DEFAULT_DRAFT_WAIT_MS = 60_000;
+/** Longest a send waits to learn the turn it starts after (D58). */
+const DEFAULT_SEND_TURN_TIMEOUT_MS = 1_000;
 const INTERRUPT_OBSERVE_MS = 5_000;
 const INTERRUPT_POLL_MS = 250;
 const PASTE_OPEN = "\x1b[200~";
@@ -92,6 +94,8 @@ export interface TerminalAgentFacts {
   agentStatus?: TerminalAgentStatus;
 }
 
+export type TerminalInputGuard = (tab: TerminalTab, status?: TerminalAgentStatus) => Promise<void>;
+
 export interface TerminalAgentVerbs {
   get(ref: TerminalRef): Promise<TerminalAgentFacts>;
   read(ref: TerminalRef, input: { lines: number }): Promise<TerminalReadResult>;
@@ -104,11 +108,13 @@ export interface TerminalAgentVerbs {
     signal?: AbortSignal;
     /** A background note: if a person is still typing when the hold ends, refuse (`cancelled`) instead of typing into the draft. */
     deferWhileTyping?: boolean;
+    authorizeInput?: TerminalInputGuard;
   }): Promise<{ sent: true; heldMs: number }>;
-  keys(ref: TerminalRef, input: { keys: string[] }): Promise<{ pressed: number }>;
+  keys(ref: TerminalRef, input: { keys: string[]; authorizeInput?: TerminalInputGuard }): Promise<{ pressed: number }>;
   interrupt(ref: TerminalRef, input?: {
     /** The caller went away: stop looking for what the key did. */
     signal?: AbortSignal;
+    authorizeInput?: TerminalInputGuard;
   }): Promise<TerminalInterruptResult>;
 }
 
@@ -131,8 +137,18 @@ export function createTerminalAgentVerbs(options: {
   runtime: TerminalAgentVerbRuntime;
   inputActivity: TerminalInputActivity;
   agentStatus?: (ref: TerminalRef, tab: TerminalTab) => TerminalAgentStatus | undefined | Promise<TerminalAgentStatus | undefined>;
-  /** Told after every successful send, so a following wait waits for the new turn. */
-  onSent?: (ref: TerminalRef) => void;
+  /**
+   * Told after every successful send, so a following wait waits for the new turn.
+   * `turn` is what `observeSendTurn` saw before the send's final checks.
+   */
+  onSent?: (ref: TerminalRef, turn?: number) => void;
+  /**
+   * Reads the herdr-core turn a send starts after (D58). It runs before the final
+   * blocked, authorization and cancellation checks, and is bounded by
+   * `sendTurnTimeoutMs`; a slow or failed read just leaves the turn unknown.
+   */
+  observeSendTurn?: (ref: TerminalRef) => Promise<number | undefined>;
+  sendTurnTimeoutMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   quietMs?: number;
@@ -163,6 +179,23 @@ export function createTerminalAgentVerbs(options: {
 
   function write(ref: TerminalRef, tab: TerminalTab, data: string): Promise<void> {
     return options.runtime.writeInput(ref, data, tab.incarnation);
+  }
+
+  /** A bounded turn read: slow or failed leaves the turn unknown, so an untimed report cannot end a wait. */
+  async function observeTurn(read: (ref: TerminalRef) => Promise<number | undefined>, ref: TerminalRef): Promise<number | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), options.sendTurnTimeoutMs ?? DEFAULT_SEND_TURN_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([read(ref), timedOut]);
+    } catch (error: unknown) {
+      console.warn("[gateway] send turn unavailable", error instanceof Error ? error.name : "unknown_error");
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function holdForDraft(ref: TerminalRef, limitMs: number, signal?: AbortSignal): Promise<number> {
@@ -220,6 +253,10 @@ export function createTerminalAgentVerbs(options: {
       }
       const limitMs = Math.min(draftWaitMs, z.number().int().min(0).max(DEFAULT_DRAFT_WAIT_MS).parse(input.maxHoldMs ?? draftWaitMs));
       const heldMs = await holdForDraft(ref, limitMs, input.signal);
+      // The turn this send starts after (D58), read before every final check below,
+      // so a slow read can never let a cancelled or newly blocked send through.
+      const sendTurn = options.observeSendTurn ? await observeTurn(options.observeSendTurn, ref) : undefined;
+      if (input.signal?.aborted) throw new TerminalAgentVerbError("cancelled");
       if (input.deferWhileTyping) {
         const lastInput = options.inputActivity.lastInputAt(ref);
         if (lastInput !== undefined && now() - lastInput < quietMs) throw new TerminalAgentVerbError("cancelled");
@@ -228,14 +265,16 @@ export function createTerminalAgentVerbs(options: {
       if (current.incarnation !== tab.incarnation) throw new TerminalAgentVerbError("not_found");
       // The agent may have asked for permission during the tab lookup or the draft hold,
       // so the last check runs right before every write, held or not.
-      if (!input.force && await options.agentStatus?.(ref, current) === "blocked") {
+      const currentStatus = (!input.force || input.authorizeInput) ? await options.agentStatus?.(ref, current) : undefined;
+      if (!input.force && currentStatus === "blocked") {
         throw new TerminalAgentVerbError("blocked");
       }
+      if (input.authorizeInput) await input.authorizeInput(current, currentStatus);
       // Text and Enter in one write, so concurrent sends to a tab cannot interleave.
       // Newlines would submit line by line and tabs would trigger completion, so both paste.
       const paste = text.includes("\n") || text.includes("\t");
       await write(ref, current, `${paste ? `${PASTE_OPEN}${text}${PASTE_CLOSE}` : text}\r`);
-      options.onSent?.(ref);
+      options.onSent?.(ref, sendTurn);
       return { sent: true, heldMs };
     },
 
@@ -248,6 +287,7 @@ export function createTerminalAgentVerbs(options: {
         throw error;
       }
       const tab = await requireLiveTab(ref);
+      if (input.authorizeInput) await input.authorizeInput(tab, await options.agentStatus?.(ref, tab));
       await write(ref, tab, encoded);
       return { pressed: keys.length };
     },
@@ -255,6 +295,7 @@ export function createTerminalAgentVerbs(options: {
     async interrupt(ref, input = {}) {
       const tab = await requireLiveTab(ref);
       const before = await options.agentStatus?.(ref, tab);
+      if (input.authorizeInput) await input.authorizeInput(tab, before);
       // Esc stops an agent's turn; only a turn in progress has one to stop. A tab keeps
       // the last status its agent reported after that agent exits, so idle, done and
       // error mean a program started later in the shell, which needs Ctrl+C.

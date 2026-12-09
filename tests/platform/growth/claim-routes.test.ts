@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Context } from 'hono';
+import { HoldViewSchema, WaitlistEntrySchema } from '../../../packages/contracts/src/growth/index.js';
+import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import { createClaimRoutes, type ClaimRouteDeps } from '../../../packages/platform/src/growth/claim-routes.js';
+import { createWaitlistRoutes } from '../../../packages/platform/src/growth/waitlist-routes.js';
+import { createCampaign, patchCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
+import { patchFreeAiPolicy } from '../../../packages/platform/src/growth/free-ai-policy.js';
+import { loadGrowthConfig } from '../../../packages/platform/src/growth/config.js';
+import { HOLD_DURATION_MS, inviteNext, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
+import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
+import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
+
+/**
+ * Claim routes through the real Hono app (spec 2793 §8, R-WL-5..7). Faults
+ * detected: another owner claiming with a leaked link, an expired claim
+ * reported as success, the operator route open without the secret, and the
+ * invited owner not seeing their hold in-app when no email was sent.
+ */
+// Relative to the real clock: claims commit against the database clock.
+const T0 = new Date(Math.floor(Date.now() / 1000) * 1000);
+const SECRET = 's'.repeat(32);
+
+describe('claim routes', () => {
+  let db: PlatformDB;
+  let deps: ClaimRouteDeps;
+  let now: Date;
+  beforeEach(async () => {
+    db = await growthDb(5);
+    now = T0;
+    deps = {
+      db, gates: { umbrellaOn: true, enabled: async () => true }, now: () => now, operatorSecret: SECRET,
+      resolveUserId: async (c: Context) => c.req.header('x-test-user') ?? null, telemetry: { capture: vi.fn() },
+    };
+    await joinWaitlist(db, { regionId: REGION.id, clerkUserId: 'user_a', emailHmac: 'e'.repeat(64), useCase: 'coding', now: T0 });
+  });
+  afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  const app = () => createClaimRoutes(deps);
+  const call = (path: string, init: RequestInit & { user?: string } = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('x-test-user', init.user ?? 'user_a');
+    headers.set('content-type', 'application/json');
+    return app().request(path, { ...init, headers });
+  };
+
+  it('invites through the operator route only with the platform secret', async () => {
+    const body = JSON.stringify({ count: 1 });
+    expect((await app().request(`/internal/growth/regions/${REGION.id}/invite-next`, { method: 'POST', body })).status).toBe(401);
+    const ok = await app().request(`/internal/growth/regions/${REGION.id}/invite-next`, {
+      method: 'POST', body, headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
+    });
+    expect(await ok.json()).toEqual({ invited: 1 });
+    expect(deps.telemetry!.capture).toHaveBeenCalledWith('matrix_waitlist_invited', 'user_a', { region: REGION.id, source: 'operator' });
+  });
+
+  it('shows the invited owner their hold in-app (no email needed) and claims it by region', async () => {
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET });
+    if (!config.ok) throw new Error('config');
+    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
+    const mine = await (await waitlist.request('/api/growth/waitlist/me', { headers: { 'x-test-user': 'user_a' } })).json();
+    const entry = WaitlistEntrySchema.parse(mine.entries[0]);
+    expect(entry).toMatchObject({ status: 'invited', hold: { state: 'held', region: { label: 'Europe' } } });
+    const claim = await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id }) });
+    expect(await claim.json()).toEqual({ state: 'claimed', region: REGION.id, next: 'provision_free' });
+  });
+
+  it('projects the same starter credit, sleep threshold and server clock from both hold reads', async () => {
+    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET, MATRIX_FREE_SLEEP_AFTER_MINUTES: '95' });
+    if (!config.ok) throw new Error('config');
+    deps.sleepAfterMinutes = config.config.sleepAfterMinutes;
+    const campaign = await createCampaign(db, {
+      campaignId: 'test-starter', audience: 'free', amountMicrousd: 7_000_000, budgetMicrousd: 70_000_000,
+      maxClaims: 10, updatedBy: 'ops', at: T0,
+    });
+    await patchFreeAiPolicy(db, { baseRevision: 1, starterCampaignId: campaign.campaignId, updatedBy: 'ops', at: T0 });
+    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('unexpected');
+    const token = (await rotateClaimToken(db, invited.holds[0]!.holdId))!;
+    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
+    const readToken = async () => HoldViewSchema.parse(await (await call(`/api/growth/waitlist/claim/${token}`)).json());
+    const readInApp = async () => {
+      const mine = await (await waitlist.request('/api/growth/waitlist/me', { headers: { 'x-test-user': 'user_a' } })).json();
+      return WaitlistEntrySchema.parse(mine.entries[0]).hold;
+    };
+
+    const tokenView = await readToken();
+    expect(tokenView).toMatchObject({
+      starterCreditMicrousd: 7_000_000, sleepAfterMinutes: 95, serverNow: T0.toISOString(),
+    });
+    expect(await readInApp()).toEqual(tokenView);
+
+    await patchCampaign(db, { campaignId: campaign.campaignId, patch: { baseRevision: campaign.revision, state: 'paused' }, updatedBy: 'ops', at: T0 });
+    const paused = await readToken();
+    expect(paused).not.toHaveProperty('starterCreditMicrousd');
+    expect(await readInApp()).toEqual(paused);
+  });
+
+  it('refuses a leaked claim link for another owner with 403', async () => {
+    const result = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (result.kind !== 'invited') throw new Error('unexpected');
+    const token = (await rotateClaimToken(db, result.holds[0]!.holdId))!;
+    expect((await call(`/api/growth/waitlist/claim/${token}`, { user: 'user_mallory' })).status).toBe(403);
+    expect((await call('/api/growth/waitlist/claim', { method: 'POST', user: 'user_mallory', body: JSON.stringify({ token }) })).status).toBe(403);
+    const view = HoldViewSchema.parse(await (await call(`/api/growth/waitlist/claim/${token}`)).json());
+    expect(view.state).toBe('held');
+    expect((await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ token }) })).status).toBe(200);
+  });
+
+  it('answers 410 hold_expired after the grace and 404 for an unknown token', async () => {
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    now = new Date(T0.getTime() + 48 * 3_600_000 + 5 * 60_000);
+    const expired = await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id }) });
+    expect(expired.status).toBe(410);
+    expect((await expired.json()).code).toBe('hold_expired');
+    expect((await call(`/api/growth/waitlist/claim/${'A'.repeat(43)}`)).status).toBe(404);
+    expect((await call('/api/growth/waitlist/claim/short')).status).toBe(404);
+  });
+
+  it('uses the arrival time for a claim that crosses expiry during authentication', async () => {
+    const expires = T0.getTime() + 30_000;
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: new Date(expires - HOLD_DURATION_MS), invitedBy: 'ops' });
+    const resolveUserId = deps.resolveUserId;
+    deps.resolveUserId = async (c) => {
+      now = new Date(expires + 1);
+      return resolveUserId(c);
+    };
+
+    const response = await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id }) });
+    expect(response.status).toBe(200);
+  });
+
+  it('limits claim bodies to 1 KiB and validates their shape', async () => {
+    expect((await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ token: 'x'.repeat(2048) }) })).status).toBe(400);
+    expect((await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id, token: 'a' }) })).status).toBe(400);
+  });
+});

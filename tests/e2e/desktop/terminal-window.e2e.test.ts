@@ -208,6 +208,32 @@ suite("Electron Desktop Terminal window", () => {
     await expect.poll(outputLines, { timeout: 15_000 }).toContain("AGAIN_5");
   }, 120_000);
 
+  // P0 (Studio v2 hosts terminals in the main window): New terminal there got
+  // "unknown channel". The main window now creates, attaches and types into a
+  // local terminal itself, and the port reaches the main window.
+  localIt("runs a local terminal from the main window, as Studio v2 does", async () => {
+    const before = (JSON.parse(hc("ls", "--json")).terminals as Array<{ address: string }>).map((item) => item.address);
+    const created = await main.evaluate(() => window.operator.invoke("local-terminal:create", { cols: 80, rows: 24 }));
+    expect(created).toMatchObject({ status: "ready" });
+    const id = (created as { id: string }).id;
+    expect(before).not.toContain(id);
+    const typed = await main.evaluate(async (terminalId) => {
+      const attached = await window.operator.invoke("local-terminal:attach", { id: terminalId, cols: 80, rows: 24 }) as { ok: boolean; attachId?: number };
+      if (!attached.ok || attached.attachId === undefined) return "attach failed";
+      const stream = (window.operator as unknown as {
+        localTerminalStream(attachId: number, handlers: { output(data: Uint8Array): void; closed(): void }): { input(data: string, binary: boolean): void } | null;
+      }).localTerminalStream(attached.attachId, { output: () => undefined, closed: () => undefined });
+      if (!stream) return "no stream";
+      stream.input("echo STUDIO_MAIN_$((40+2))\r", false);
+      return "typed";
+    }, id);
+    expect(typed).toBe("typed");
+    await expect.poll(() => hc("read", id).split("\n").map((line) => line.trim()), { timeout: 15_000 }).toContain("STUDIO_MAIN_42");
+    expect(await main.evaluate(() => window.operator.invoke("terminal-window:focus-main", {})
+      .then(() => "allowed", (error: Error) => error.message))).toBe("unknown channel");
+    hc("kill", id);
+  }, 60_000);
+
   it("closes without closing the main window and restores its bounds on reopen", async () => {
     await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.getURL().includes("window=terminal"))!;

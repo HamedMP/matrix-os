@@ -20,7 +20,7 @@
 .matrix-browser-surface button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0; height: 44px; border: 1px solid var(--browser-border); border-radius: 10px; padding: 0 12px; color: var(--browser-text); background: var(--browser-background); font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 160ms; }
 .matrix-browser-surface button:hover:enabled { background: var(--browser-surface); }
 .matrix-browser-surface button:disabled { opacity: .45; cursor: default; }
-.matrix-browser-surface button:focus-visible { outline: 2px solid var(--browser-focus); outline-offset: 2px; }
+.matrix-browser-surface button:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--browser-focus)); outline-offset: var(--studio-focus-offset, 2px); }
 .matrix-browser-surface .matrix-browser-icon-button { width: 44px; padding: 0; }
 .matrix-browser-error { flex: 0 0 auto; margin: 0; padding: 8px 12px; color: var(--text-danger, var(--destructive, #ba5236)); background: var(--browser-surface); font-size: 13px; }
 .matrix-browser-viewport { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--browser-surface); }

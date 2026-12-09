@@ -1,6 +1,7 @@
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { AppWindowResizeControls } from "../window/AppWindowResizeControls";
-import { useCallback, useRef, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { WindowChromeProvider, type WindowChrome } from "@matrix-os/ui/desktop";
 import type { ChatState } from "@/hooks/useChatState";
 import type { AppWindow } from "@/hooks/useWindowManager";
 import type { DockConfig } from "@/stores/desktop-config";
@@ -18,10 +19,15 @@ import { AppViewer } from "@/components/AppViewer";
 import { publishingAppSlugFromPath } from "@/components/app-viewer-helpers";
 import { AppSiteButton } from "@/components/app-sites/AppSiteButton";
 import { ChatApp } from "@/components/ChatApp";
+import { WebEditorWorkspace } from "@/components/editor/WebEditorWorkspace";
 import { FileBrowser } from "@/components/file-browser/FileBrowser";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
+import { WebWindowIdentityHeader } from "./WebWindowIdentityHeader";
+import { DesktopAppIcon } from "./WebDesktopSurface";
+import "./builtin-surface-mounts";
+import { RegisteredBuiltinSurface } from "./ws9-builtins";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { sharedAppWindowPath, sharedAppWindowTitle } from "@/lib/shared-app-target";
 
@@ -72,6 +78,8 @@ interface DesktopWindowProps {
   onResizeInteractionChange: (active: boolean) => void;
   onToggleFullscreen: (id: string) => void;
   topInset?: number;
+  /** WS-9 `studio_v2_ws9`: the Figma 8.3 identity header; `subtitle` names the computer once known. */
+  studioChrome?: { subtitle?: string | null };
 }
 
 export function DesktopWindow({
@@ -92,6 +100,7 @@ export function DesktopWindow({
   onResizeInteractionChange,
   onToggleFullscreen,
   topInset = 0,
+  studioChrome,
 }: DesktopWindowProps) {
   const onAppOpen = useCallback((name: string, path: string) => routeAppBridgeLaunch(name, path, onOpenWindow), [onOpenWindow]);
   const onSharedAppOpen = useCallback((target: CollaborativeAppDirectoryItem) => {
@@ -109,6 +118,24 @@ export function DesktopWindow({
   const usesTerminalChrome = win.path.startsWith("__terminal__") && !desktopParity;
   const publishingSlug = publishingAppSlugFromPath(win.path);
   const windowRef = useRef<HTMLDivElement>(null);
+  // D-13: an app that draws the window's controls itself (Files, Figma 36.1) claims them, and the
+  // identity header steps aside while it does.
+  const [chromeClaimed, setChromeClaimed] = useState(false);
+  const claimChrome = useCallback(() => {
+    setChromeClaimed(true);
+    return () => setChromeClaimed(false);
+  }, []);
+  const windowChrome = useMemo<WindowChrome | null>(() => (studioChrome ? {
+    controls: <TrafficLights onClose={() => onCloseWindow(win.id)} onMinimize={() => onAnimateMinimize(win.id)} onFullscreen={() => onToggleFullscreen(win.id)} />,
+    dragHandlers: {
+      onPointerDown: (event) => onDragStart(win.id, event as PointerEvent),
+      onPointerMove: (event) => onDragMove(event as PointerEvent),
+      onPointerUp: onDragEnd,
+      onPointerCancel: onDragEnd,
+      onDoubleClick: () => onToggleFullscreen(win.id),
+    },
+    claim: claimChrome,
+  } : null), [claimChrome, onAnimateMinimize, onCloseWindow, onDragEnd, onDragMove, onDragStart, onToggleFullscreen, studioChrome, win.id]);
 
   let dockTargetX = 0;
   let dockTargetY = 0;
@@ -170,7 +197,23 @@ export function DesktopWindow({
       style={windowStyle}
       onMouseDown={() => !isFullscreen && onFocusWindow(win.id)}
     >
-      {!(isFullscreen && desktopParity && win.path === "__chat__") ? <CardHeader
+      {isFullscreen && desktopParity && win.path === "__chat__" ? null : studioChrome && chromeClaimed ? null : studioChrome ? (
+        <WebWindowIdentityHeader
+          title={win.title}
+          subtitle={studioChrome.subtitle}
+          icon={<DesktopAppIcon app={{ name: win.title, path: win.path }} unframed className="size-3.5" />}
+          actions={publishingSlug && visible ? <AppSiteButton appSlug={publishingSlug} appName={win.title} portalContainerRef={windowRef} /> : undefined}
+          onClose={() => onCloseWindow(win.id)}
+          onMinimize={() => onAnimateMinimize(win.id)}
+          onZoom={() => onToggleFullscreen(win.id)}
+          dragHandlers={{
+            onPointerDown: (event) => onDragStart(win.id, event),
+            onPointerMove: onDragMove,
+            onPointerUp: onDragEnd,
+            onPointerCancel: onDragEnd,
+          }}
+        />
+      ) : <CardHeader
         className={cn(
           "relative flex shrink-0 flex-row items-center gap-0 space-y-0 px-4 select-none backdrop-blur-xl md:cursor-grab md:active:cursor-grabbing",
           usesTerminalChrome ? "border-b-0" : "bg-card/85",
@@ -203,9 +246,10 @@ export function DesktopWindow({
             </div>
           ) : null}
         </div>
-      </CardHeader> : null}
+      </CardHeader>}
 
       <CardContent className="relative flex-1 p-0 min-h-0">
+        <WindowChromeProvider value={windowChrome}>
         {win.path.startsWith("__terminal__") ? (
           <TerminalApp
             sharedScopeId={win.sharedTerminalScopeId ?? null}
@@ -228,7 +272,9 @@ export function DesktopWindow({
             }}
           />
         ) : win.path === "__file-browser__" ? (
-          <FileBrowser windowId={win.id} />
+          <FileBrowser windowId={win.id} onOpenApp={onOpenWindow} />
+        ) : win.path === "__editor__" ? (
+          <WebEditorWorkspace />
         ) : win.path === "__preview-window__" ? (
           <PreviewWindow />
         ) : win.path === "__chat__" ? (
@@ -275,7 +321,7 @@ export function DesktopWindow({
                 chatRowActions={chat.chatRowActions}
                 terminalSessionIds={chat.terminalSessionIds}
                 onSubmit={chat.submitMessage}
-              agentClient={chat.agentClient} agentSummaryClient={chat.agentSummaryClient} authorityKey={chat.authorityKey} gatewayUrl={chat.gatewayUrl} composerIdentity={chat.composerIdentity} isCurrentAuthority={chat.isCurrentAuthority} navigationFresh={chat.navigationFresh} navigationClassifications={chat.navigationClassifications} botEventRevision={chat.botEventRevision} routineOriginChat={chat.routineOriginChat} routineOriginEvents={chat.routineOriginEvents} queuedTurns={chat.queuedTurns} onCancelQueuedTurn={chat.cancelQueuedTurn} onSteerQueuedTurn={chat.steerQueuedTurn} canSteerQueuedTurns={chat.canSteerQueuedTurns} chatProjectId={chat.chatProjectId} chatFileScope={chat.chatFileScope} projectSkillRootAvailable={chat.projectSkillRootAvailable} onSetChatProject={chat.setChatProject} navigationTruncated={chat.navigationTruncated} chatChangeRevision={chat.chatChangeRevision} chatReadStateUpdates={chat.chatReadStateUpdates} chatRunStatusChange={chat.chatRunStatusChange}
+              agentClient={chat.agentClient} agentSummaryClient={chat.agentSummaryClient} authorityKey={chat.authorityKey} gatewayUrl={chat.gatewayUrl} composerIdentity={chat.composerIdentity} isCurrentAuthority={chat.isCurrentAuthority} navigationFresh={chat.navigationFresh} navigationClassifications={chat.navigationClassifications} botEventRevision={chat.botEventRevision} routineOriginChat={chat.routineOriginChat} routineOriginEvents={chat.routineOriginEvents} queuedTurns={chat.queuedTurns} onCancelQueuedTurn={chat.cancelQueuedTurn} onSteerQueuedTurn={chat.steerQueuedTurn} canSteerQueuedTurns={chat.canSteerQueuedTurns} chatProjectId={chat.chatProjectId} chatFileScope={chat.chatFileScope} projectSkillRootAvailable={chat.projectSkillRootAvailable} onSetChatProject={chat.setChatProject} navigationTruncated={chat.navigationTruncated} chatChangeRevision={chat.chatChangeRevision} chatReadStateUpdates={chat.chatReadStateUpdates} chatRunStatusChange={chat.chatRunStatusChange} planAwaitingApproval={chat.planAwaitingApproval}
                 onSubmitApproval={chat.submitApproval}
                 onRetryTurn={chat.retryTurn}
                 browserPermissions={chat.browserPermissions}
@@ -291,9 +337,10 @@ export function DesktopWindow({
         ) : win.path === "__activity-monitor__" ? (
           <ActivityMonitorApp />
         ) : (
-          <AppViewer path={win.path} active={active}
-            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />
+          <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={active} visible={visible} mobile={false} presentation="desktop" close={() => onCloseWindow(win.id)} fallback={<AppViewer path={win.path} active={active}
+            sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />} />
         )}
+        </WindowChromeProvider>
         {interacting && (
           <div className="absolute inset-0 z-10" />
         )}

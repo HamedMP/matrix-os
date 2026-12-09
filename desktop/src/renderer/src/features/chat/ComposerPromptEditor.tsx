@@ -48,6 +48,7 @@ import {
 } from "react";
 import { diagnosticErrorKind } from "../../lib/errors";
 import { ComposerResourceGlyph } from "./ComposerResourceGlyph";
+import { captureDictationSelection, replaceDictationSelection, restoreDictationSelection, type ComposerDictationSelection } from "./composer-dictation-selection";
 import {
   CanonicalChatInvocationSchema,
   CanonicalChatResourceReferenceSchema,
@@ -346,10 +347,15 @@ function $selectAbsoluteOffset(offset: number): void {
 
 export interface ComposerPromptEditorHandle {
   focus: () => void;
+  insertText: (text: string, cursor: number) => void;
   insertTextIfEmpty: (text: string) => boolean;
   insertToken: (token: ComposerReferenceToken, trigger?: string, cursor?: number) => void;
   removeTrigger: (trigger: string, cursor: number) => void;
   readValue: () => { value: string; tokens: ComposerReferenceToken[] };
+  /** Dictation (Figma 18.2): keep the selection while the editor is hidden, then replace or restore it. */
+  captureSelection: () => ComposerDictationSelection;
+  replaceSelection: (saved: ComposerDictationSelection, text: string) => ComposerDictationSelection;
+  restoreSelection: (saved: ComposerDictationSelection) => void;
 }
 
 interface ComposerPromptEditorProps {
@@ -513,6 +519,15 @@ function ComposerPromptEditorInner({
 
   useImperativeHandle(editorRef, () => ({
     focus: focusEditor,
+    insertText: (text, cursor) => {
+      if (!editor.isEditable()) return;
+      focusEditor();
+      editor.update(() => {
+        $selectAbsoluteOffset(cursor);
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) selection.insertText(text);
+      }, { discrete: true, tag: SKIP_SCROLL_INTO_VIEW_TAG });
+    },
     insertTextIfEmpty: (text) => {
       if (!editor.isEditable() || editor.getEditorState().read(() => $serializePrompt()) !== "") return false;
       focusEditor();
@@ -526,6 +541,9 @@ function ComposerPromptEditorInner({
       value: $serializePrompt(),
       tokens: collectTokens($getRoot()),
     })),
+    captureSelection: () => captureDictationSelection(editor),
+    replaceSelection: (saved, text) => replaceDictationSelection(editor, saved, text),
+    restoreSelection: (saved) => restoreDictationSelection(editor, saved),
     removeTrigger: (trigger, cursor) => {
       focusEditor();
       editor.update(() => {

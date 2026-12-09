@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { AppearancePreferences } from "@matrix-os/ui/appearance";
 import { appearanceFromWebTheme, updateWebTheme } from "@matrix-os/brand/themes/web-theme";
 
-import { saveTheme, useThemeState } from "@/hooks/useTheme";
+import { AppearanceConflictError, saveTheme, useThemeState } from "@/hooks/useTheme";
 
 /**
  * The owner's appearance (Light, Dark or System) and one way to change it, for
@@ -30,10 +30,12 @@ export function useAppearanceMode() {
     setPending(true);
     setError(null);
     try {
-      await saveTheme(updateWebTheme(theme, patch, systemDark));
+      await saveTheme(updateWebTheme(theme, patch, systemDark), { appearancePatch: patch });
     } catch (failure: unknown) {
       console.warn("[appearance] save failed:", failure instanceof Error ? failure.name : typeof failure);
-      setError("Could not save appearance. Please try again.");
+      setError(failure instanceof AppearanceConflictError
+        ? "Appearance changed elsewhere. Reload and try again."
+        : "Could not save appearance. Please try again.");
     }
     setPending(false);
   }

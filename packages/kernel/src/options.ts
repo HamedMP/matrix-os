@@ -12,10 +12,12 @@ import type { MatrixDB } from "./db.js";
 import { createIpcServer } from "./ipc-server.js";
 import type { OsViewAgentTools } from "./ipc-server.js";
 import { TERMINAL_AGENT_IPC_TOOL_NAMES, type TerminalAgentKernelTools } from "./tools/terminal-agents.js";
+import { AGENT_ORCHESTRATION_IPC_TOOL_NAMES } from "./tools/agent-orchestration.js";
 import type { OwnerAudioTranscriber } from "./tools/transcribe-audio.js";
 import { DOCUMENT_APPROVAL_IPC_TOOL_NAMES, DOCUMENT_IPC_TOOL_NAMES, type DocumentKernelTools } from "./tools/documents.js";
 import { getCoreAgents, loadCustomAgents, loadCustomAgentMcpAllowlists } from "./agents.js";
 import { buildSystemPrompt } from "./prompt.js";
+import { liveKernelMemoryPort } from "./memory-port.js";
 import { ensureSdkSkillsMirror } from "./skills.js";
 import {
   safetyGuardHook,
@@ -251,6 +253,8 @@ export interface KernelConfig {
   terminalTools?: TerminalAgentKernelTools;
   /** Document and sheet tools over the gateway document service, provided by the gateway. */
   documentTools?: DocumentKernelTools;
+  /** WS-5 C4: Postgres memory for the remember/recall/forget/list_memories tools. */
+  memoryPort?: import("./memory-port.js").KernelMemoryPort;
 }
 
 export async function kernelOptions(config: KernelConfig) {
@@ -274,12 +278,18 @@ export async function kernelOptions(config: KernelConfig) {
     config.ownerAudioTranscriber,
     config.terminalTools,
     config.documentTools,
+    config.memoryPort,
   );
   const coreAgents = getCoreAgents(homePath);
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
   const customAgentMcpAllowlists = loadCustomAgentMcpAllowlists(`${homePath}/agents/custom`);
   const agents = { ...coreAgents, ...customAgents };
-  const systemPrompt = buildSystemPrompt(homePath, db);
+  // A failed cutover check or read gives the prompt no memories; it never falls back to the legacy SQLite copy.
+  const portMemories = config.memoryPort ? await liveKernelMemoryPort(config.memoryPort).then((port) => port?.list(20)).catch((error: unknown) => {
+    console.warn("[kernel] Memories unavailable for the prompt:", error instanceof Error ? error.name : "UnknownError");
+    return [];
+  }) : undefined;
+  const systemPrompt = buildSystemPrompt(homePath, db, portMemories);
   console.log("[kernel] System prompt length:", systemPrompt.length, "chars");
   console.log("[kernel] Contains app_data?", systemPrompt.includes("mcp__matrix-os-ipc__app_data"));
   const protectedFilesHook = createProtectedFilesHook(homePath);
@@ -322,6 +332,7 @@ export async function kernelOptions(config: KernelConfig) {
       ...IPC_TOOL_NAMES,
       ...(config.osViewTools ? OS_VIEW_IPC_TOOL_NAMES : []),
       ...(config.terminalTools ? TERMINAL_AGENT_IPC_TOOL_NAMES : []),
+      ...(config.terminalTools?.orchestration ? AGENT_ORCHESTRATION_IPC_TOOL_NAMES : []),
       ...(config.documentTools ? DOCUMENT_IPC_TOOL_NAMES : []),
       ...browserToolNames,
     ],

@@ -71,6 +71,11 @@ import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-man
 import type { ScopeRuntimeHost } from "../scope-runtime-host/index.js";
 import { createPrivateBotAdmission } from "../bots/admission.js";
 import { BotBrokerActionError, createBotBrokerActions, registerBotBroker, type BotToolDispatcher } from "../bots/broker-actions.js";
+import { createRabbitActionGate, createRabbitPauseCheck } from "../rabbits/action-gate.js";
+import { createRabbitActionPolicy, createRabbitPauseHold, createRabbitPauseReader } from "../rabbits/action-policy.js";
+import { envRabbitFeatureGate } from "../rabbits/feature-gate.js";
+import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
+import { createRabbitInstructionAdmission, type RabbitInstructionAdmission } from "../rabbits/profile-service.js";
 import { createMatrixBotChatProviderAdapter, type BotChatState } from "../bots/chat-adapter.js";
 import { bootstrapBotDatabase } from "../bots/database.js";
 import { createBotInstantiation, ensureBotWorkspace, ownerBotExecutor, type BotInstantiation } from "../bots/instantiation.js";
@@ -89,6 +94,7 @@ import type { BotContinuationAdmitter } from "../bots/continuations.js";
 import { createBotStateTransactions } from "../bots/events.js";
 import { createBotGrantService, type BotGrantService } from "../bots/grants-service.js";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../bots/integration-client.js";
+import { EmployeeMailboxes } from "../rabbits/mailboxes.js";
 import { createBotIntegrationTools } from "../bots/integration-tools.js";
 import { createBotInteractionService, type BotInteractionService } from "../bots/interactions.js";
 import { createBotMemoryService, type BotMemoryService } from "../bots/memory-service.js";
@@ -150,6 +156,8 @@ export async function runConnectionReconciliationPass(
 }
 
 export interface BotServices extends RoutineOriginStartup {
+  readonly hasBoundScopeWorker: boolean;
+  mailboxes?: EmployeeMailboxes;
   routineCli?: RoutineCliRuntime;
   routineDestination?: ReturnType<typeof createRoutineCliDestinationService>;
   routines?: BotRoutineExecution;
@@ -175,10 +183,16 @@ export interface BotServices extends RoutineOriginStartup {
   /** Present only when the scope runtime can run bot workloads. */
   adapter?: CanonicalChatProviderAdapter<BotChatState>;
   managedAdapter?: CanonicalChatProviderAdapter;
+  /**
+   * Where the rabbits module, which starts after bot services, connects its instruction sync to run admission.
+   * Present only when bot workloads can run.
+   */
+  rabbitInstructions?: Pick<RabbitInstructionAdmission, "connect">;
   close(): Promise<void>;
 }
 
 export async function startBots(options: {
+  mailboxMembership?: Pick<import("../collaboration/organization-precondition.js").OrganizationPrecondition, "require">;
   /** Native Gmail from chat harnesses: bound to this owner's Google broker runtime. */
   gmailChat?: import('../google-data/runtime/chat-gmail-runtime.js').GmailChatRuntime;
   routineCliTransport?: { binPath: string; endpoint: string };
@@ -295,10 +309,30 @@ export async function startBots(options: {
   await reconciler.start();
   const transact = createBotStateTransactions(options.repository);
   const routineApprovals=createBotRoutineApprovals({db,transact,source:chatgptPlanPeers,now:options.now,definitionRevision:async(ownerId,botId)=>{const agent=await options.agents.get({type:"personal",ownerId},botId);if(!agent?.recipeRef || agent.archived) throw new BotStateError("not_found");return agent.revision;}});
-  const routines=createBotRoutineExecution({db,transact,approvals:routineApprovals,available:()=>Boolean(options.host?.available),now:options.now});
+  // Rabbit rules and pause (FR-16, FR-35), shared by the broker gate and the routine scheduler. TODO(D25): read
+  // studio_v2_rabbits through WS-2's public-api.featureGate port once bots can reach it (bots start before the
+  // Studio v2 composer).
+  const rabbitGate = {
+    enabled: () => envRabbitFeatureGate(process.env).isEnabled("studio_v2_rabbits"),
+    paused: createRabbitPauseReader(db),
+  };
+  // FR-16 rabbit rules and FR-35 pause for tool calls, built at registration (see rabbitGate for the flag source,
+  // TODO(D25)). The broker and the dispatch wrapper below check before a tool starts; each concrete tool with slow
+  // work of its own (integration call, GitHub action, file write) also gets `assertEffect` as its last check.
+  const rabbitActionGate = createRabbitActionGate(createRabbitActionPolicy(db), rabbitGate);
+  // The scheduler reads the pause twice over: `paused` before it claims or authorizes, and `pauseHold` inside the
+  // repository's own scans and dispatch transaction, where the pause and the occurrence are decided together.
+  const routines=createBotRoutineExecution({db,transact,approvals:routineApprovals,available:()=>Boolean(options.host?.available),
+    paused:createRabbitPauseCheck(rabbitGate),pauseHold:createRabbitPauseHold(rabbitGate),now:options.now});
+  // A run never starts on instructions a saved character edit has not reached yet. Built here from the profile
+  // repository alone; the rabbits module connects its sync through `BotServices.rabbitInstructions` when it starts.
+  const rabbitInstructions = createRabbitInstructionAdmission({ enabled: rabbitGate.enabled,
+    repository: new RabbitProfileRepository(db as unknown as import("kysely").Kysely<unknown>) });
   const integrationClient = options.integrations ? createBotIntegrationClient(options.integrations) : undefined;
+  const mailboxes = integrationClient && new EmployeeMailboxes(options.repository.kysely as unknown as import("kysely").Kysely<unknown>, integrationClient, rabbitGate.enabled, options.mailboxMembership);
   const integrationTools = integrationClient
-    ? createBotIntegrationTools({ client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
+    ? createBotIntegrationTools({ mailboxes, client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
+      assertEffect: (binding, args) => rabbitActionGate.assertEffect(binding, { capability: "integration.call", args }),
       assertSharedAttachmentSource: createSharedAttachmentSource({ roots: options.executionRoots, group: options.group }) })
     : undefined;
   const connections = integrationClient && integrationTools
@@ -337,7 +371,7 @@ export async function startBots(options: {
   routineOriginRuntime.routineOrigin?.start();
     return {
       ...routineOriginRuntime,
-      recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
+      mailboxes, recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
       async close() {
         await routineOriginRuntime.routineOrigin?.close();
         await routines.stop();
@@ -461,6 +495,7 @@ export async function startBots(options: {
         encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) }) });
   const githubDeveloper = createBotGithubDeveloperTools({ transact, now: options.now, service: githubDeveloperService,
     authorizeManaged: (binding, request, plan, signal) => ownerTools.authorizeGithub(binding, request, plan, signal),
+    assertEffect: (binding, request) => rabbitActionGate.assertEffect(binding, request),
   });
   let forgetRun: (runId: string) => void = () => undefined;
   const inputHistory = createBotInputHistoryReader(options.repository);
@@ -477,6 +512,8 @@ export async function startBots(options: {
     interactions,
     routineTools:true,
     routineExecution:routines,
+    beforeRun: rabbitInstructions.beforeRun,
+    mailboxes,
     memory,
     agents: options.agents,
     recipes,
@@ -515,6 +552,7 @@ export async function startBots(options: {
     ...(pilot.enabled ? { artifactWrites: createGooglePilotArtifactAdmission(registry) } : {}),
     homePath: options.homePath, githubDeveloper, managedRoutine: { execute: managed.executeRoutine }, routines, ...(jevTools ? { jev: jevTools } : {}), managedTools: ownerTools, managedWorkspace: managedAdmission.workspace, interactions, memory,
     assertSource: revalidateSource,
+    assertEffect: (binding, request) => rabbitActionGate.assertEffect(binding, request),
     submittedArtifact: (binding, args) => isManagedPiBinding(binding) ? managed.readSubmittedArtifact(binding, args) : orchestrator.readSubmittedArtifact(binding, args),
     ...(integrationTools ? { integrations: integrationTools } : {}), ...(nativeTasks ? { nativeTask: nativeTasks } : {}),
   });
@@ -530,6 +568,9 @@ export async function startBots(options: {
       if (isolatedChat?.targets(binding)) throw new BotBrokerActionError("denied");
       await revalidateSource(binding, signal);
       if(!isManagedPiBinding(binding) && binding.requestClass==="background") await routines.assertTool(binding,request);
+      // The rabbit's rule and pause after the awaits above. The concrete tool reads them once more through its
+      // `assertEffect`, after its own slow work and right before the effect.
+      await rabbitActionGate.assertEffect(binding, request);
       return tools.dispatch(binding, request, signal);
     },
   };
@@ -547,6 +588,7 @@ export async function startBots(options: {
     },
     events: { publish: (binding, event) => isManagedPiBinding(binding) ? managed.events.publish(binding, event) : orchestrator.eventSink.publish(binding, event) },
     tools: qualifiedTools,
+    actionGate: rabbitActionGate,
     inference: createBotInferenceComposition({ options, lifetime: lifetime.signal, googleData: googleData.inference,
       isolatedChat, chatgptPlan: chatgptPlanPeers, procedures, revalidateSource, managedAdmission, managed }),
   });
@@ -565,9 +607,12 @@ export async function startBots(options: {
   routineOriginRuntime.routineOrigin?.start();
   return {
     ...routineOriginRuntime, routineCli, routineDestination,
+    get hasBoundScopeWorker() { return registry.size > 0; },
     ...(copyLifecycle ? { purgeGoogleAccount: copyLifecycle.purgeAccount } : {}),
     recipes,
     routines,
+    rabbitInstructions,
+    mailboxes,
     instantiation,
     recovery,
     interactions,

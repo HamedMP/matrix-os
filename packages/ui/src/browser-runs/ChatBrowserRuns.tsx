@@ -1,0 +1,137 @@
+import { useRef } from "react";
+import type { BrowserRunsClient } from "@matrix-os/client";
+import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
+import { SectionStaleBanner } from "../studio-section/SectionStates.js";
+import { useSectionResource } from "../studio-section/use-section-resource.js";
+import { ApprovalCard } from "./ApprovalCard.js";
+import { OverlayBrowserRun } from "./HandoffSurfaces.js";
+import { RunCard } from "./RunCard.js";
+import { hasActiveRun, type RunCardAction } from "./run-copy.js";
+import { StepList } from "./StepList.js";
+import { Button } from "../Button.js";
+import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh, useRefreshHealth } from "./use-live-refresh.js";
+import { useRunActions, type RunActions } from "./use-run-actions.js";
+
+/** Most browser runs one Chat shows inline; older ones stay in Activity. */
+export const MAX_CHAT_BROWSER_RUNS = 20;
+
+export interface ChatBrowserRunsProps {
+  client: BrowserRunsClient;
+  chatId: string;
+  variant?: "thread" | "overlay";
+  /** Watch / Steps: the host's route to this run (Studio: Browser runs tab; Web Desktop: its window). Absent hides them. */
+  onWatch?: (run: BrowserRun) => void;
+  /** Open in Browser: promote the page to a Browser tab. */
+  onOpenInBrowser?: (url: string) => void;
+  /** First-use hint link: Settings › Browser. */
+  onOpenSettings?: () => void;
+  /** Retry a failed or expired run (the Chat re-asks its agent). */
+  onRetry?: (run: BrowserRun) => void;
+  /** Opens the window the run drives after Take control. Without it Take control is hidden, never a dead end. */
+  onOpenRunWindow?: (run: BrowserRun) => void;
+  refreshMs?: number;
+}
+
+/** "Done" result panel (84.6): the last four steps beside the result screenshot and its heading. */
+function RunResult({ client, run }: { client: BrowserRunsClient; run: BrowserRun }) {
+  const steps = useSectionResource((signal) => client.steps({ runId: run.runId }, { signal }), `steps:${run.runId}:${run.stepCount}`);
+  const result = run.result;
+  if (!result?.headline) return null;
+  const atStep = result.atStep ? steps.data?.steps.find((step) => step.seq === result.atStep) : undefined;
+  const at = run.endedAt ? new Date(run.endedAt).toLocaleTimeString("en-GB", { hour12: false }) : null;
+  return (
+    <section className="bu-result ph-no-capture" aria-label="Result" data-testid="browser-run-result">
+      <StepList steps={steps.data?.steps ?? []} last={4} label="Last steps" />
+      <div className="bu-result-side">
+        <div className="bu-result-shot">
+          <strong>{result.headline}</strong>
+          {result.detail ? <span className="bu-caption">{result.detail}</span> : null}
+        </div>
+        {atStep ? <span className="bu-caption">Step {atStep.seq} · {atStep.targetLabel.split(" · ")[0]}{at ? ` · ${at}` : ""}</span> : null}
+      </div>
+    </section>
+  );
+}
+
+function Touched({ run }: { run: BrowserRun }) {
+  const touched = run.result?.touched ?? [];
+  if (touched.length === 0) return null;
+  return (
+    <div className="bu-touched">
+      <span>Touched:</span>
+      {touched.map((site) => <span key={site.origin} className="bu-chip">{site.did ? `${site.origin} · ${site.did}` : site.origin}</span>)}
+    </div>
+  );
+}
+
+function ThreadRun({ client, run, actions, onAction, onOpenSettings, omit, canTakeControl }: {
+  client: BrowserRunsClient; run: BrowserRun; actions: RunActions; onAction: (action: RunCardAction, run: BrowserRun) => void;
+  onOpenSettings?: () => void; omit: readonly RunCardAction[]; canTakeControl: boolean;
+}) {
+  const approvalRef = useRef<HTMLElement>(null);
+  const busy = actions.isBusy(run.runId);
+  const handle = (action: RunCardAction, target: BrowserRun) => {
+    if (action === "review") approvalRef.current?.focus();
+    else onAction(action, target);
+  };
+  return (
+    <>
+      {run.state === "done" ? <RunResult client={client} run={run} /> : null}
+      <RunCard run={run} busy={busy} onAction={handle} omit={omit} canTakeControl={canTakeControl} />
+      {run.state === "done" ? <Touched run={run} /> : null}
+      {run.state === "first_use" ? (
+        <p className="bu-caption">Change anytime in{" "}
+          {onOpenSettings ? <Button tone="studio" size="sm" variant="ghost" onClick={onOpenSettings}>Settings › Browser</Button> : "Settings › Browser"}.
+        </p>
+      ) : null}
+      {run.state === "waiting_approval" && run.approval ? (
+        // Keyed by approval: a new request under a focused card remounts it, so ⌘↵ never answers it unread.
+        <ApprovalCard key={run.approval.approvalId} ref={approvalRef} approval={run.approval} computerName={run.computerName} busy={busy}
+          onDecide={(decision) => actions.decide(run, decision)} onTakeControl={canTakeControl ? () => actions.run("take_control", run) : undefined} />
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The Chat mount for agent browser use (84.1–84.8, WS-5 thread, WS-9 content). Renders this Chat's runs in
+ * start order: the run card, the approval card under a run that waits on the owner, the result panel and
+ * "Touched" chips when a run finishes, and the first-use hint. Mounted after the turns; renders nothing
+ * when the Chat never browsed.
+ */
+export function ChatBrowserRuns({
+  client, chatId, variant = "thread", onWatch, onOpenInBrowser, onOpenSettings, onRetry, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS,
+}: ChatBrowserRunsProps) {
+  const runs = useSectionResource((signal) => client.list({ chatId, limit: MAX_CHAT_BROWSER_RUNS }, { signal }), `chat-runs:${chatId}`);
+  const health = useRefreshHealth(runs.status, refreshMs);
+  const canTakeControl = Boolean(onOpenRunWindow);
+  const actions = useRunActions(client, runs.reload, (action, run) => {
+    const url = run.result?.url ?? run.url;
+    if (action === "open" && url) onOpenInBrowser?.(url);
+    else if (action === "watch" || action === "steps") onWatch?.(run);
+    else if (action === "retry") onRetry?.(run);
+  }, { openRunWindow: onOpenRunWindow });
+  const omit: RunCardAction[] = [
+    ...(onWatch ? [] : (["watch", "steps"] as const)), ...(onOpenInBrowser ? [] : (["open"] as const)), ...(onRetry ? [] : (["retry", "wake"] as const)),
+  ];
+  const list = (runs.data?.runs ?? []).filter((run) => variant !== "overlay" ||
+    (run.actor.kind === "matrix_rabbit" && run.actor.chatId === chatId)).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  // An idle overlay only checks for a new task every 15s. Active runs use the normal 3s cadence.
+  const active = hasActiveRun(list);
+  const interval = variant === "overlay" && !active ? health.intervalMs * 5 : health.intervalMs;
+  useLiveRefresh(variant === "overlay" ? runs.status !== "loading" : active || health.failing, runs.reload, interval);
+  if (list.length === 0) return null;
+  return (
+    <div className="bu-thread st-root ph-no-capture" data-testid="chat-browser-runs">
+      {health.failing ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
+      {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
+      {list.map((run) => variant === "overlay" ? (
+        <OverlayBrowserRun key={run.runId} run={run} busy={actions.isBusy(run.runId)} canTakeControl={canTakeControl}
+          onAction={actions.run} onDecide={actions.decide} omit={omit} voiceApprovalAvailable={false} />
+      ) : (
+        <ThreadRun key={run.runId} client={client} run={run} actions={actions} onAction={actions.run} onOpenSettings={onOpenSettings} omit={omit}
+          canTakeControl={canTakeControl} />
+      ))}
+    </div>
+  );
+}

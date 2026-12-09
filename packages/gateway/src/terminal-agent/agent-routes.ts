@@ -14,11 +14,12 @@ import {
   terminalRuntimeOwnerAccess,
   type TerminalWorkspaceProjectAdmission,
 } from "../shell/workspace-routes.js";
-import { TERMINAL_REPORT_MAX_CHARS, TerminalCallerSchema, TerminalLabelsSchema, type TerminalAgents } from "./agents.js";
+import { TERMINAL_REPORT_MAX_CHARS, TerminalCallerSchema, TerminalLabelsSchema, type TerminalAgents, TerminalWaitCycleError } from "./agents.js";
 import { MAX_TERMINAL_LABELS, TerminalLabelKeySchema } from "./registry.js";
 import type { TerminalTemplates } from "./templates.js";
 import { TerminalAgentVerbError, TERMINAL_SEND_TEXT_MAX_CHARS } from "./verbs.js";
 import { TERMINAL_WAIT_MAX_MS, TerminalWaitCapacityError } from "./wait.js";
+import type { LaunchProjects } from "./launch-project.js";
 
 const RunSchema = z.object({
   projectId: ProjectIdSchema.optional(),
@@ -56,6 +57,7 @@ export function createTerminalAgentOrchestrationRoutes(options: {
   getPreviewTerminalOwner?: (context: Context) => string | undefined;
   terminalOwnerIds: readonly string[];
   projectAdmission: TerminalWorkspaceProjectAdmission;
+  launchProjects: Pick<LaunchProjects, "forLaunch">;
 }): Hono {
   const app = new Hono();
   const mutationLimit = bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: "Request body is too large" }, 413) });
@@ -81,8 +83,9 @@ export function createTerminalAgentOrchestrationRoutes(options: {
   app.post("/agents/run", mutationLimit, async (c) => {
     try {
       const body = RunSchema.parse(await c.req.json());
-      return await options.projectAdmission.withProject(ownerId(c), body.projectId, "run", async () => (
-        c.json(await options.agents.run(body), 201)
+      const projectId = await options.launchProjects.forLaunch(body.projectId, body.cwd);
+      return await options.projectAdmission.withProject(ownerId(c), projectId, "run", async () => (
+        c.json(await options.agents.run({ ...body, ...(projectId ? { projectId } : {}) }), 201)
       ));
     } catch (error) { return failure(c, error); }
   });
@@ -139,9 +142,17 @@ function refFrom(c: Context) {
   return TerminalRefSchema.parse({ workspaceId: c.req.param("workspaceId"), tabId: c.req.param("tabId") });
 }
 
+/** Whole seconds to wait for a rate-limited tab launch. Matched by shape: the class is WS-1's (L3 #4087). */
+function rateLimitedRetryAfter(error: TerminalRuntimeError): number | undefined {
+  if (error.name !== "TerminalRateLimitedError" || error.code !== "capacity") return undefined;
+  const seconds = (error as { retryAfterSeconds?: unknown }).retryAfterSeconds;
+  return typeof seconds === "number" && Number.isInteger(seconds) && seconds >= 1 && seconds <= 3_600 ? seconds : undefined;
+}
+
 function failure(c: Context, error: unknown) {
   if (error instanceof z.ZodError || error instanceof SyntaxError) return c.json({ error: "Invalid request" }, 400);
   if (error instanceof TerminalWaitCapacityError) return c.json({ error: "terminal_capacity_reached" }, 429);
+  if (error instanceof TerminalWaitCycleError) return c.json({ error: "wait_cycle", cycle: error.cycle.slice(0, 64) }, 409);
   if (error instanceof TerminalAgentVerbError) {
     if (error.code === "blocked") return c.json({ error: "terminal_agent_blocked" }, 409);
     if (error.code === "finished") return c.json({ error: "terminal_finished" }, 409);
@@ -157,6 +168,11 @@ function failure(c: Context, error: unknown) {
     return c.json({ error: "Terminal operation unavailable" }, 503);
   }
   if (error instanceof TerminalRuntimeError) {
+    // The tab rate limit (WS-1 TerminalRateLimitedError, code "capacity") is "wait and retry", not "full".
+    const retryAfter = rateLimitedRetryAfter(error);
+    if (retryAfter !== undefined) {
+      return c.json({ error: { code: "rate_limited", message: "Too many terminals opened at once" } }, 429, { "Retry-After": String(retryAfter) });
+    }
     if (error.code === "not_found") return c.json({ error: "Terminal operation failed" }, 404);
     if (error.code === "capacity") return c.json({ error: "terminal_capacity_reached" }, 409);
     if (error.code === "invalid_request") return c.json({ error: "Invalid request" }, 400);

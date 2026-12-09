@@ -520,6 +520,9 @@ importers:
       '@matrix-os/herdr-core-client':
         specifier: workspace:*
         version: link:../packages/herdr-core-client
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../packages/terminal-themes
       '@matrix-os/ui':
         specifier: workspace:*
         version: link:../packages/ui
@@ -650,6 +653,9 @@ importers:
       '@expo-google-fonts/geist':
         specifier: ^0.4.2
         version: 0.4.2
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../packages/client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
@@ -740,6 +746,15 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  packages/client:
+    dependencies:
+      '@matrix-os/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+
   packages/contracts:
     dependencies:
       micromark:
@@ -788,6 +803,9 @@ importers:
       '@hono/node-ws':
         specifier: ^1.3.1
         version: 1.3.1(@hono/node-server@1.19.17(hono@4.13.13))(bufferutil@4.1.0)(hono@4.13.13)(utf-8-validate@6.0.6)
+      '@matrix-os/brand':
+        specifier: workspace:*
+        version: link:../brand
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -809,6 +827,9 @@ importers:
       '@matrix-os/terminal-runtime':
         specifier: workspace:*
         version: link:../terminal-runtime
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../terminal-themes
       '@pipedream/sdk':
         specifier: ^2.4.3
         version: 2.4.3
@@ -824,6 +845,9 @@ importers:
       chokidar:
         specifier: ^4.0.0
         version: 4.0.3
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       glob:
         specifier: ^13.0.6
         version: 13.0.6
@@ -918,6 +942,55 @@ importers:
       wrangler:
         specifier: ^4.49.1
         version: 4.95.0(@cloudflare/workers-types@4.20260530.1)(bufferutil@4.1.0)(utf-8-validate@6.0.6)
+
+  packages/guardian:
+    dependencies:
+      '@anthropic-ai/claude-agent-sdk':
+        specifier: 0.3.301
+        version: 0.3.301(@anthropic-ai/sdk@0.120.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.0(zod@4.6.7))(zod@4.6.7)
+      '@anthropic-ai/sdk':
+        specifier: 0.120.0
+        version: 0.120.0(zod@4.6.7)
+      '@hono/node-server':
+        specifier: ^1.19.15
+        version: 1.19.17(hono@4.13.13)
+      '@matrix-os/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      google-auth-library:
+        specifier: 10.9.1
+        version: 10.9.1
+      hono:
+        specifier: ^4.13.11
+        version: 4.13.13
+      kysely:
+        specifier: ^0.28.17
+        version: 0.28.18
+      pg:
+        specifier: ^8.21.0
+        version: 8.21.0
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+    devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.4.0
+        version: 0.4.1
+      '@types/node':
+        specifier: ^25.2.3
+        version: 25.5.0
+      '@types/pg':
+        specifier: ^8.18.0
+        version: 8.20.0
+      kysely-pglite:
+        specifier: ^0.6.1
+        version: 0.6.1(@electric-sql/pglite@0.4.1)(better-sqlite3@12.10.0)(kysely@0.28.18)(pg@8.21.0)
+      tsx:
+        specifier: ^4.21.0
+        version: 4.21.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
   packages/herdr-core-client:
     dependencies:
@@ -1301,6 +1374,9 @@ importers:
 
   packages/sync-client:
     dependencies:
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1372,9 +1448,28 @@ importers:
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@matrix-os/herdr-core-client':
+        specifier: workspace:*
+        version: link:../herdr-core-client
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.0
+        version: 25.5.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/terminal-themes:
+    dependencies:
+      '@matrix-os/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -1406,9 +1501,15 @@ importers:
       '@matrix-os/brand':
         specifier: workspace:*
         version: link:../brand
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../terminal-themes
       '@noble/hashes':
         specifier: 2.3.0
         version: 2.3.0
@@ -1436,9 +1537,15 @@ importers:
       '@radix-ui/react-tabs':
         specifier: 1.1.13
         version: 1.1.13(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      d3-force:
+        specifier: 3.0.0
+        version: 3.0.0
       lucide-react:
         specifier: ^0.563.0
         version: 0.563.0(react@19.2.6)
+      radix-ui:
+        specifier: ^1.4.3
+        version: 1.4.3(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       react-day-picker:
         specifier: 9.14.0
         version: 9.14.0(react@19.2.6)
@@ -1458,6 +1565,9 @@ importers:
         specifier: ^4.6.6
         version: 4.6.7
     devDependencies:
+      '@types/d3-force':
+        specifier: 3.0.10
+        version: 3.0.10
       '@types/react':
         specifier: ~19.2.14
         version: 19.2.14
@@ -1563,12 +1673,18 @@ importers:
       '@matrix-os/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../packages/client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
       '@matrix-os/observability':
         specifier: workspace:*
         version: link:../packages/observability
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../packages/terminal-themes
       '@matrix-os/ui':
         specifier: workspace:*
         version: link:../packages/ui
@@ -25848,7 +25964,7 @@ snapshots:
       react-refresh: 0.14.2
     optionalDependencies:
       '@babel/runtime': 7.29.2
-      expo: 58.0.23(794e4542f44dec5bbd1ef265eb1cc16c)
+      expo: 58.0.23(1b97d579faa71dfb1a075b0653902b84)
     transitivePeerDependencies:
       - '@babel/core'
       - supports-color

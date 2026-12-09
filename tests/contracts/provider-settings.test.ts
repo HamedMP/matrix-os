@@ -9,6 +9,8 @@ import {
   ProviderSettingsSupportedActionSchema,
   ProviderUsageSchema,
   isNativeGenericHarnessCredentialRoute,
+  isKeylessNativeHarnessRoute,
+  isLocallyObservedNativeHarnessRoute,
   isPortableGenericHarnessCredentialRoute,
   isRunnableGenericHarnessCredentialRoute,
   isSupportedGenericHarnessCredentialRoute,
@@ -807,5 +809,50 @@ describe("provider settings contracts", () => {
       kind: "open_browser",
       authorizationUrl: "https://provider.example/authorize?access_token=secret",
     }).success).toBe(false);
+  });
+});
+
+// Hamed: "pi and opencode are not fully working". OpenCode's built-in `opencode` provider (Zen free models)
+// needs no sign-in, so a route on it is runnable without auth.json and without a fresh credential observation,
+// in Settings, the Chat catalog and execution alike (one shared predicate). Faults caught: Chat says
+// "authentication required" for a free OpenCode model; the free rule leaks to Pi or to paid providers.
+describe("keyless OpenCode routes", () => {
+  function keyless(overrides: { harness?: "pi" | "opencode"; providerId?: string; state?: "not_required" | "present_unverified" | "absent"; staleAfter?: string; eligible?: boolean } = {}) {
+    const snapshot = makeSnapshot();
+    const providerId = overrides.providerId ?? "opencode";
+    const owner = overrides.harness ?? "opencode";
+    const source = {
+      ...snapshot.accessSources[0]!,
+      id: `harness_${owner}_${providerId}`,
+      kind: "harness_profile" as const,
+      harness: owner,
+      fundingKind: "owner_account" as const,
+      providerId,
+      accountId: null,
+      eligibleModelIds: overrides.eligible === false ? [] : [`${providerId}:big-pickle`],
+      readiness: { state: "unknown" as const, checkedAt: null, staleAfter: null, action: "retry" as const, safeReason: "unknown" as const },
+      localObservation: { state: overrides.state ?? "not_required" as const, checkedAt: "2026-12-09T17:00:00.000Z", staleAfter: overrides.staleAfter ?? "2026-12-09T17:00:05.000Z" },
+    };
+    const harness = {
+      ...snapshot.harnesses[0]!, harness: owner, accessSourceId: source.id,
+      route: { kind: "configurable" as const, providerId, modelId: `${providerId}:big-pickle` },
+    };
+    return { harness, source };
+  }
+  const later = new Date("2026-12-09T18:00:00.000Z");
+
+  it("lets a free OpenCode model run with no sign-in, however old the observation", () => {
+    const { harness, source } = keyless();
+    expect(isLocallyObservedNativeHarnessRoute(harness, source as never, later)).toBe(true);
+    expect(isKeylessNativeHarnessRoute(harness, source as never)).toBe(true);
+  });
+
+  it("still needs a fresh credential for anything else", () => {
+    const stale = keyless({ state: "present_unverified" });
+    expect(isLocallyObservedNativeHarnessRoute(stale.harness, stale.source as never, later)).toBe(false);
+    for (const other of [keyless({ harness: "pi" }), keyless({ providerId: "anthropic" }), keyless({ eligible: false })]) {
+      expect(isKeylessNativeHarnessRoute(other.harness, other.source as never)).toBe(false);
+      expect(isLocallyObservedNativeHarnessRoute(other.harness, other.source as never, later)).toBe(false);
+    }
   });
 });

@@ -39,6 +39,7 @@ import {
   isSubscriptionEvent,
   projectSubscription,
   readClerkUserIdFromCheckoutSession,
+  readClerkUserIdFromStripeEventObject,
   readClerkUserIdFromStripeMetadata,
   readInvoiceProjection,
   readPrebillingIntentIdFromStripeMetadata,
@@ -62,6 +63,7 @@ import {
   rearmCompensationsForSubscription,
   freeEntitlementToRestoreAfterCompensation,
 } from '../free-tier/free-owner-compensation.js';
+import { errorCodeOf, errorNameOf, logEvent } from '../structured-log.js';
 const BILLING_CHECKOUT_COMPLETED_EVENT =
   MATRIX_TELEMETRY_EVENTS.BILLING_CHECKOUT_COMPLETED ?? 'matrix_billing_checkout_completed';
 const BILLING_CHECKOUT_EXPIRED_EVENT =
@@ -113,7 +115,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
   ): Promise<void> {
     const machine = await getActiveUserMachineByClerkId(trx, action.clerkUserId, action.runtimeSlot);
     if (machine && await isFreeMetalRuntime(trx.executor, machine.machineId)) {
-      console.warn('[billing] skipped a billing runtime action for a free runtime');
+      logEvent('INFO', 'billing.free_runtime_action_skipped', { clerkUserId: action.clerkUserId, runtimeSlot: action.runtimeSlot });
       return;
     }
     await enqueueBillingRuntimeAction(trx, action);
@@ -129,11 +131,33 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
     try {
       event = options.stripe.constructWebhookEvent(rawBody, signature, webhookSecret);
     } catch (err: unknown) {
-      console.warn('[billing] invalid Stripe webhook signature:', err instanceof Error ? err.name : typeof err);
+      logEvent('WARNING', 'billing.stripe_webhook_invalid_signature', { errorName: errorNameOf(err) });
       emitTelemetry(MATRIX_TELEMETRY_EVENTS.BILLING_WEBHOOK_FAILED, {
         properties: { reason: 'invalid_signature' },
       });
       return c.json({ error: 'Invalid webhook' }, 400);
+    }
+
+    // WS-11 org billing (D7, WS-15 review R1/R3): an org event re-reads Stripe outside any transaction,
+    // so it is safe to repeat; it never reaches the per-user branches below. A failure answers 500 so
+    // Stripe retries; the event id is recorded in the shared store only after it succeeds.
+    if (options.orgBillingWebhook) {
+      let orgEvent: Awaited<ReturnType<typeof options.orgBillingWebhook.match>>;
+      try {
+        orgEvent = await options.orgBillingWebhook.match(event);
+        if (orgEvent) await options.orgBillingWebhook.handle(orgEvent);
+      } catch (error: unknown) {
+        console.warn('[billing] org billing webhook failed:', error instanceof Error ? error.name : typeof error);
+        return c.json({ error: 'Webhook processing failed' }, 500);
+      }
+      if (orgEvent) {
+        const processedAt = now().toISOString();
+        const recorded = await runBillingWebhookTransaction(options.db, (trx) => insertBillingWebhookEvent(trx, {
+          stripeEventId: event.id, eventType: event.type, createdAtFromStripe: epochSecondsToIso(event.created),
+          processedAt, status: 'processed', errorCode: null,
+        }));
+        return c.json(recorded.inserted ? { received: true, processed: true } : { received: true, duplicate: true }, 200);
+      }
     }
 
     // Queue the signed invoice immediately; payment-detail lookup belongs to
@@ -144,6 +168,8 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
     // Owners whose stored entitlement this event wrote: after the commit their plan reaches Clerk
     // and PostHog person properties (ENG-520), so a rolled-back plan is never published.
     const entitlementOwners = new Set<string>();
+    // The owner this event resolved from stored billing rows, so a later failure still names them.
+    let storedOwner: string | undefined;
     const persistEntitlement: typeof persistStoredEntitlement = async (trx, record) => {
       await persistStoredEntitlement(trx, record);
       entitlementOwners.add(record.clerkUserId);
@@ -190,7 +216,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
 
         // Checkout session lifecycle drives the settling-attempt status: a
         // confirmed payment marks the attempt `paid` (sticky), an expiry marks
-        // it `expired`. Both only transition `open` rows.
+        // it `expired` while open. Confirmed completion supersedes expiry.
         if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') {
           const sessionId = readStripeObjectId(event.data.object);
           const sessionOwner = event.type === 'checkout.session.completed'
@@ -212,7 +238,9 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
             await retireFreeOwnerCheckoutAttempt(trx, sessionId, 'abandoned', at, true);
             await options.prebilling?.expireCheckout(trx, { stripeSessionId: sessionId, clerkUserId: blocked.owner, now: at });
             if (queued) {
-              console.error('[billing] ALERT free owner paid a blocked checkout; queued for cancel and refund');
+              logEvent('ERROR', 'billing.free_owner_paid_blocked_checkout', {
+                clerkUserId: blocked.owner, compensation: 'cancel_and_refund_queued',
+              });
               emitTelemetry(FREE_OWNER_CHARGE_COMPENSATION_EVENT, {
                 distinctId: blocked.owner,
                 properties: { stripe_event_type: event.type, compensation: 'cancel_and_refund_queued' },
@@ -271,6 +299,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
           if (!invoice) return { received: true, ignored: true };
           const subscription = await getBillingSubscriptionByStripeId(trx, invoice.stripeSubscriptionId);
           if (!subscription) return { received: true, ignored: true };
+          storedOwner = subscription.clerkUserId;
           emitTelemetry(
             event.type === 'invoice.paid'
               ? BILLING_INVOICE_PAID_EVENT
@@ -363,6 +392,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
 
         const projection = await projectSubscription(trx, event.data.object, webhookProcessedAt);
         if (!projection) return { received: true, ignored: true };
+        storedOwner = projection.clerkUserId;
         // A subscription from a blocked free checkout is never projected (no paid
         // entitlement on the free VM); its checkout's compensation cancels it.
         if (await blockedCheckoutHoldsSubscription(trx, {
@@ -523,15 +553,16 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
         try {
           options.planSync?.schedule(owner);
         } catch (err: unknown) {
-          console.error('[billing] plan metadata sync scheduling failed:', err instanceof Error ? err.name : typeof err);
+          logEvent('ERROR', 'billing.plan_sync_schedule_failed', { clerkUserId: owner, errorName: errorNameOf(err) });
         }
       }
       if (preparationToResume && options.prebilling) {
         void options.prebilling.resumePreparation(preparationToResume).catch((err: unknown) => {
-          console.error(
-            `[billing] paid preparation kick failed intent=${preparationToResume?.intentId ?? 'unknown'}`,
-            err instanceof Error ? err.name : typeof err,
-          );
+          logEvent('ERROR', 'billing.paid_preparation_kick_failed', {
+            clerkUserId: preparationToResume?.clerkUserId,
+            intentId: preparationToResume?.intentId ?? 'unknown',
+            errorName: errorNameOf(err),
+          });
         });
       }
       if (googlePurchase && env.GOOGLE_ANALYTICS_MEASUREMENT_ID && env.GOOGLE_ANALYTICS_API_SECRET) {
@@ -547,7 +578,10 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
       );
       return c.json(result, 200);
     } catch (err: unknown) {
-      console.error('[billing] Stripe webhook processing failed:', err instanceof Error ? err.name : typeof err);
+      logEvent('ERROR', 'billing.stripe_webhook_processing_failed', {
+        clerkUserId: storedOwner ?? readClerkUserIdFromStripeEventObject(event.data.object) ?? undefined,
+        stripeEventType: event.type, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       emitTelemetry(MATRIX_TELEMETRY_EVENTS.BILLING_WEBHOOK_FAILED, {
         properties: { reason: 'processing_error', event_type: event.type },
       });

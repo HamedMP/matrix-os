@@ -7,7 +7,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "pnpm --dir .. --filter @matrix-os/brand build && install-electron --no && electron-vite dev",
-    "build": "pnpm --dir .. --filter @matrix-os/brand build && electron-vite build",
+    "build": "pnpm --dir .. --filter @matrix-os/brand build && electron-vite build && node scripts/check-main-build.mjs",
     "preview": "install-electron --no && electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "package": "pnpm run build && electron-builder --mac --publish never"
@@ -35,6 +35,7 @@
     "@lezer/highlight": "^1.2.3",
     "@matrix-os/brand": "workspace:*",
     "@matrix-os/herdr-core-client": "workspace:*",
+    "@matrix-os/terminal-themes": "workspace:*",
     "@matrix-os/ui": "workspace:*",
     "@radix-ui/react-context-menu": "^2.2.16",
     "@radix-ui/react-dialog": "^1.1.15",
@@ -80,6 +81,7 @@
   "devDependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
     "@expo-google-fonts/geist": "^0.4.2",
+    "@matrix-os/client": "workspace:*",
     "@matrix-os/contracts": "workspace:*",
     "@resvg/resvg-js": "^2.6.2",
     "@tailwindcss/vite": "^4.1.18",

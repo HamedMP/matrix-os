@@ -30,7 +30,8 @@ export type DesktopAppId =
   | "browser"
   | "cloud-desktop"
   | "notes"
-  | "whiteboard";
+  | "whiteboard"
+  | "matrix-store";
 
 export interface DesktopAppConfig {
   id: DesktopAppId;

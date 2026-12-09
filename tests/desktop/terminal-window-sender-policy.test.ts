@@ -40,7 +40,7 @@ describe("IPC sender policy", () => {
     const expected = [
       "app:get-version", "app:get-zoom", "app:set-zoom", "auth:status", "runtime:list-computers",
       "shortcuts:get", "shortcuts:set-terminal-claims", "terminal:read-clipboard-files", "terminal-window:focus-main",
-      "local-terminal:attach", "local-terminal:create", "local-terminal:detach",
+      "local-terminal:agents", "local-terminal:attach", "local-terminal:create", "local-terminal:detach",
       "local-terminal:kill", "local-terminal:list", "local-terminal:put", "local-terminal:remove",
       "local-terminal:machines", "local-terminal:machine-add", "local-terminal:machine-remove", "local-terminal:machine-connect",
       "local-terminal:ssh-login", "local-terminal:tailscale-peers", "local-terminal:machine-login",
@@ -49,6 +49,17 @@ describe("IPC sender policy", () => {
     ].sort();
     const { terminal, authorize, from } = setup();
     expect(allChannels.filter((channel) => authorize(from(terminal), channel)).sort()).toEqual(expected);
+  });
+
+  // P0: Studio v2 runs local terminals in the main window. Only focus-main stays
+  // Terminal-window-only; the main window passes the same local-terminal checks.
+  it("lets the main window use every local terminal channel, and keeps focus-main for the Terminal window", () => {
+    const { main, authorize, from } = setup();
+    const localTerminalChannels = allChannels.filter((channel) => channel.startsWith("local-terminal:"));
+    expect(localTerminalChannels.length).toBeGreaterThan(10);
+    for (const channel of localTerminalChannels) expect(authorize(from(main), channel), channel).toBe(true);
+    expect(authorize(from(main), "terminal-window:focus-main")).toBe(false);
+    expect([...terminalOnly]).toEqual(["terminal-window:focus-main"]);
   });
 
   it("lets only the main window recolour the native title bar overlay", () => {

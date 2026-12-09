@@ -68,7 +68,8 @@ function WebMobileSessionScreen({ openSession, sessions, onBack, agents }: {
       {agents ? <WebSessionAgents key={sessionId} sessionId={sessionId} name={listed?.name ?? "agent"} {...agents} /> : null}
       <div className="min-h-0 flex-1">
         {/* Its own durable layout: never the user's saved layout, and never ephemeral (an ephemeral terminal deletes its tabs on close, ending the session). */}
-        <TerminalApp key={sessionId} mobile initialSessionId={sessionId} layoutId={WEB_MOBILE_TERMINAL_LAYOUT} />
+        {/* D45: the phone opens a session watching; Take control asks for the writer lease. */}
+        <TerminalApp key={sessionId} mobile ownership="observe-first" initialSessionId={sessionId} layoutId={WEB_MOBILE_TERMINAL_LAYOUT} />
       </div>
     </div>
   );

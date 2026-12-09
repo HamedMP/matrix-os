@@ -24,6 +24,18 @@ import { createSystemActivityRoutes } from "../system-activity/routes.js";
 import { createTerminalAgentRoutes } from "../terminal-agent/routes.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import { createTerminalAgentOrchestrationRoutes } from "../terminal-agent/agent-routes.js";
+import { createTerminalEngineRoutes, terminalEngineRuntimeFromSocket } from "../terminal/engine-routes.js";
+import { createTerminalDirectoryRoutes } from "../terminal-search/directory-routes.js";
+import { createTerminalSearchRoutes } from "../terminal-search/search-routes.js";
+import { createTerminalSpawnRoutes } from "../terminal/spawn-routes.js";
+import { createTerminalAgentRegistry } from "../terminal-agent/registry.js";
+import { TerminalAppearanceRepository } from "../terminal-appearance/repository.js";
+import { createTerminalAppearanceRoutes, legacyTerminalAppearance } from "../terminal-appearance/routes.js";
+import { TerminalThemeFiles } from "../terminal-appearance/theme-files.js";
+import { createTerminalThemeRoutes } from "../terminal-appearance/theme-routes.js";
+import { BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
+import type { Kysely } from "kysely";
+import type { ServerMessage } from "./types.js";
 
 export interface ShellTerminalRouteOptions {
   app: Hono;
@@ -39,6 +51,10 @@ export interface ShellTerminalRouteOptions {
   terminalAgentServices: TerminalAgentServices;
   /** The owner's Herdr terminals (spec 2701), so pasted files reach Herdr panes too; null when off. */
   herdrSessions?: HerdrAdapter | null;
+  /** The owner database (spec 2772 B1): the terminal appearance document lives there. */
+  ownerKysely?: Kysely<unknown> | null;
+  /** Sends a generic event to the owner's connected clients (main `/ws`). */
+  notifyOwner(ownerId: string, message: ServerMessage): void;
 }
 
 export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) {
@@ -171,6 +187,40 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
       projectOperationAdmission: gatewayCollaboration.projectOperationAdmission,
     } : {}),
   });
+  app.route("/api/terminal/engine", createTerminalEngineRoutes({
+    runtime: terminalEngineRuntimeFromSocket(terminalWorkspaceRuntime),
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+  }));
+  app.route("/api/terminal/directory", createTerminalDirectoryRoutes({
+    runtime: terminalWorkspaceRuntime,
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+    ...(chatRepository
+      ? {
+          listChatBoundRefs: (principal: RequestPrincipal, refKeys: readonly string[]) =>
+            chatRepository.listBoundTerminalSessionIds({ type: "personal", ownerId: principal.userId }, refKeys),
+        }
+      : {}),
+  }));
+  app.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
+    repository: options.ownerKysely ? new TerminalAppearanceRepository(options.ownerKysely) : null,
+    legacy: legacyTerminalAppearance(homePath, () => shellPreferencesStore.loadGlobal()),
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+    notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
+  }));
+  app.route("/api/terminal/themes", createTerminalThemeRoutes({
+    files: new TerminalThemeFiles({ homePath, reservedIds: BUILTIN_TERMINAL_THEME_IDS }),
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+    notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
+  }));
+  app.route("/api/terminal/search", createTerminalSearchRoutes({
+    runtime: terminalWorkspaceRuntime,
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+  }));
   app.route("/api/terminal", createTerminalWorkspaceRoutes({
     runtime: terminalWorkspaceRuntime,
     managedLaunch: options.managedLaunch,
@@ -189,13 +239,28 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   app.route("/api/terminal", createTerminalAgentOrchestrationRoutes({
     agents: terminalAgents,
     templates: terminalTemplates,
+    launchProjects: terminalAgentServices.launchProjects,
     getPrincipal: (c) => requireRequestPrincipal(c),
     getPreviewTerminalOwner: readPreviewTerminalOwner,
     terminalOwnerIds: terminalRuntimeOwnerIds,
     projectAdmission: terminalWorkspaceProjectAdmission,
   }));
+  // Spawn primitives (spec 2772 X1–X3); the registry is read here only, for labels and parents.
+  app.route("/api/terminal", createTerminalSpawnRoutes({
+    agents: terminalAgents,
+    verbs: terminalAgentVerbs,
+    waiter: terminalWaiter,
+    registry: createTerminalAgentRegistry({ homePath }),
+    workspaces: { list: () => terminalWorkspaceRuntime.listWorkspaces() },
+    status: terminalAgentServices.status,
+    projectAdmission: terminalWorkspaceProjectAdmission,
+    getPrincipal: (c) => requireRequestPrincipal(c),
+    terminalOwnerIds: terminalRuntimeOwnerIds,
+  }));
   app.route("/api/terminal", createTerminalAgentRoutes({
     verbs: terminalAgentVerbs,
+    describeAgent: terminalAgents.describe,
+    hasOpenApproval: terminalAgentServices.hasOpenApproval,
     waiter: terminalWaiter,
     getPrincipal: (c) => requireRequestPrincipal(c),
     getPreviewTerminalOwner: readPreviewTerminalOwner,

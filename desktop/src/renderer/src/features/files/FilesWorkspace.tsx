@@ -13,15 +13,18 @@ import { DesktopResourceSharing } from "./DesktopResourceSharing";
 import { DesktopOrganizationDrivesView } from "./DesktopOrganizationDrivesView";
 import { PreviewPane, resolveActivePath, type FileSelection } from "./FilePreviewPane";
 import { openExactFileInDesktopEditor } from "../editor/desktop-editor-store";
-import { openFileWithDefaultApp, openWithFailureMessage, openWithTargetPath } from "./office-open-with";
+import { openFileWithDefaultApp, openWithFailureMessage, openWithLabel, openWithTargetPath } from "./office-open-with";
 
 export { resolveActivePath } from "./FilePreviewPane";
 export type { FileSelection } from "./FilePreviewPane";
 
 import { useDesktopFileDownload } from "./use-file-download";
+import { useFilesActions } from "./use-files-actions";
 import { useFileTrash } from "./use-file-trash";
 import { FileDownloadStatus } from "./FileDownloadStatus";
 import { InspectorFilesPanel, InspectorFilePreview, type InspectorFileTarget } from "../panels/InspectorFilesPanel";
+import { useNativeWs9Flags } from "./use-native-ws9-flags";
+import { Ws9NativeFiles } from "./Ws9NativeFiles";
 
 const MAX_FILE_TABS = 12;
 const SAFE_FOLDER_NAME = /^[^/\\\u0000-\u001f]{1,128}$/;
@@ -47,7 +50,14 @@ function joinPath(parent: string, name: string): string {
   return parent ? `${parent}/${name}` : name;
 }
 
+/** WS-9: the shared multi-computer explorer replaces this one while `studio_v2_ws9` is on. */
 export default function FilesWorkspace() {
+  const flags = useNativeWs9Flags();
+  if (flags?.studio_v2_ws9) return <Ws9NativeFiles transfersDisabled={flags.ws9_file_transfer_kill === true} />;
+  return <LegacyFilesWorkspace />;
+}
+
+function LegacyFilesWorkspace() {
   const navigation = useFilesNavigation(state => state.request);
   const download = useDesktopFileDownload();
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
@@ -73,19 +83,34 @@ export default function FilesWorkspace() {
     currentTabs.current = tabs;
   }, [tabs]);
 
-  const trash = useFileTrash(runtimeSlot, authGeneration, (path, removed) => {
-    const contains = (target: string) => target === path || target.startsWith(`${path}/`);
-    const parent = path.split("/").slice(0, -1).join("/");
-    const affected = currentTabs.current.filter((tab) => !tab.project && (tab.path === parent || contains(tab.path)));
-    setRefreshes((current) => {
-      const next = { ...current };
-      for (const tab of affected) next[tab.id] = (current[tab.id] ?? 0) + 1;
-      return next;
-    });
+  const refreshAfterFileChange = (source: string, destination: string | null, removed: boolean) => {
+    const contains = (target: string) => target === source || target.startsWith(source + "/");
+    const parent = source.split("/").slice(0, -1).join("/");
+    const destinationParent = destination?.split("/").slice(0, -1).join("/");
+    const movedTo = (tab: FileTab) => removed && destination !== null && !tab.project && contains(tab.path)
+      ? destination + tab.path.slice(source.length)
+      : null;
+    const needsRefresh = (tab: FileTab) => !tab.project && movedTo(tab) === null && (
+      tab.path === parent || tab.path === destinationParent || contains(tab.path)
+      || (destination !== null && (tab.path === destination || tab.path.startsWith(destination + "/")))
+    );
+    const settledTabs = currentTabs.current;
+    setRefreshes((current) => Object.fromEntries(settledTabs.map((tab) => [
+      tab.id, (current[tab.id] ?? 0) + (needsRefresh(tab) ? 1 : 0),
+    ])));
+    if (removed && destination !== null) {
+      // A new seed loads the relocated directory. Refreshing its old listing
+      // in the same commit would issue a second request to the missing path.
+      setTabs((current) => current.map((tab) => {
+        const path = movedTo(tab);
+        return path === null ? tab : { ...tab, path, initialPath: path, title: pathTitle(path) };
+      }));
+    }
     if (removed) setSelections((current) => Object.fromEntries(
       Object.entries(current).map(([tabId, selection]) => [tabId, selection && contains(selection.path) ? null : selection]),
     ));
-  });
+  };
+  const trash = useFileTrash(runtimeSlot, authGeneration, (path, removed) => refreshAfterFileChange(path, null, removed));
 
   useLayoutEffect(() => () => {
     const operation = pendingCreation.current;
@@ -169,6 +194,9 @@ export default function FilesWorkspace() {
   const visibleActiveTabId = activeTabId === ORGANIZATION_DRIVES_TAB && !organizationDrivesAvailable
     ? HOME_TAB.id
     : activeTabId;
+
+  const personalFilesActive = tabs.some((tab) => tab.id === visibleActiveTabId && !tab.project);
+  const fileActions = useFilesActions(personalFilesActive, refreshAfterFileChange);
 
   const closeTab = useCallback((tabId: string) => {
     if (tabs.length === 1) return;
@@ -294,7 +322,7 @@ export default function FilesWorkspace() {
           {tabs.map((tab) => {
             const active = tab.id === visibleActiveTabId;
             return (
-              <RetainedPane key={tab.id} active={active} visible={active}>
+              <RetainedPane key={tab.id} active={active} visible={active} className={tab.project ? undefined : "min-h-0 flex-1"}>
                 {tab.project ? <div className="flex min-h-0 flex-1">
                   <section aria-label="Project files" className="flex min-h-0 w-64 shrink-0 flex-col border-r" style={{ borderColor: "var(--border-subtle)" }}>
                     <InspectorFilesPanel scope={{ kind: "project", chatId: tab.id, projectId: tab.project.target.projectId, worktreeId: tab.project.target.worktreeId, label: tab.title }} browserOnly revealKey={tab.project.revealKey} selectedDirectory={tab.project.directory} selectedFile={tab.project.target}
@@ -307,6 +335,10 @@ export default function FilesWorkspace() {
                   initialPath={tab.initialPath}
                   onPathChange={(path) => updateTabPath(tab.id, path)}
                   onSelectionChange={(next: BrowserSelection | null) => setSelections((current) => ({ ...current, [tab.id]: next ? { slot: runtimeSlot, authGeneration, path: next.path, entry: next.entry } : null }))}
+                  fileActions={active ? fileActions : undefined}
+                  onContextOpenFile={({ path, entry }) => {
+                    if (openWithLabel(path, entry.sizeBytes)) openWithDefaultApp(path);
+                  }}
                   onDownload={download.download}
                   downloadPending={download.pending}
                   onMoveToTrash={active ? trash.move : undefined}

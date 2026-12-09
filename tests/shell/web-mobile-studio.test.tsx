@@ -7,8 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
-  TerminalApp: ({ initialSessionId, persistence, layoutId }: { initialSessionId?: string; persistence?: string; layoutId?: string }) => (
-    <div data-testid="terminal-app" data-persistence={persistence ?? "durable"} data-layout-id={layoutId}>{initialSessionId}</div>
+  TerminalApp: ({ initialSessionId, persistence, layoutId, ownership }: { initialSessionId?: string; persistence?: string; layoutId?: string; ownership?: string }) => (
+    <div data-testid="terminal-app" data-persistence={persistence ?? "durable"} data-layout-id={layoutId} data-ownership={ownership}>{initialSessionId}</div>
   ),
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
@@ -515,10 +515,11 @@ describe("Web Mobile arrival from another computer (Codex P0)", () => {
   it("opens the session named in ?mobileSession and drops the parameter", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
     const ref = `tws_${"a".repeat(32)}:tt_${"b".repeat(32)}`;
-    window.history.replaceState(null, "", `/?mobileSession=${encodeURIComponent(ref)}`);
+    window.history.replaceState(null, "", `/vm/computer?runtime=selected&mobileSession=${encodeURIComponent(ref)}`);
     renderSwitch();
     expect(await screen.findByTestId("terminal-app")).toHaveTextContent(ref);
-    expect(window.location.search).toBe("");
+    expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-ownership", "observe-first");
+    expect(window.location.pathname + window.location.search).toBe("/vm/computer?runtime=selected");
   });
 
   it("ignores a reference the terminal would refuse, instead of opening a blank terminal (Greptile #4217)", async () => {

@@ -42,9 +42,13 @@ import {
 import type { Orchestrator } from './orchestrator.js';
 import { createSocialApi } from './social.js';
 import { createStoreApi } from './store-api.js';
+import { createStoreAdminRoutes } from './store/routes.js';
+import { mountMatrixStore } from './store/mount.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createSocialFeedApi } from './social-api.js';
 import type { ClerkAuth } from './clerk-auth.js';
 import type { MatrixProvisioner } from './matrix-provisioning.js';
+import { createFreeTierIdleSleepMinutesResolver } from './free-tier/config.js';
 import { createAuthRoutes } from './auth-routes.js';
 import { issueSyncJwt, verifySyncJwt } from './sync-jwt.js';
 import {
@@ -67,12 +71,18 @@ import { createAccountDeletionBillingWebhookGuard } from './account-deletion/bil
 import { getAccountDeletionAdmission } from './account-deletion/admission.js';
 import { createAccountDeletionGuardedStripeClient } from './account-deletion/billing-admission.js';
 import { createBillingRoutes, type BillingTelemetryOptions } from './billing-routes.js';
+import { createBillingOffersRoutes } from './lifecycle/offers-route.js';
+import { createBillingDetailsRoutes } from './lifecycle/billing-details-route.js';
 import type { OwnerPlanSync } from './owner-plan-identity.js';
 import { createRedditConversionsClient } from './reddit-conversions.js';
 import { createPrebillingProvisioningCoordinator } from './prebilling-provisioning.js';
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
+import { registerGrowthRoutes } from './growth/register.js';
+import { academyCertificatesInstalled, createAcademyCertificateRoutes } from './academy/certificate-routes.js';
+import { createInternalGrowthClassifier } from './growth/internal-analytics.js';
+import { CLAIM_PATH, captureClaimArrival } from './growth/claim-routes.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
@@ -85,6 +95,7 @@ import {
 } from './stripe-billing.js';
 import type { CustomerVpsObjectStore } from './customer-vps-r2.js';
 import { deriveSiteEmailReadiness, registerSiteRoutesIfConfigured } from './sites/registration.js';
+import { registerDiscoveryPlatformRoutes } from './discovery/wiring.js';
 import { recordPlatformHttpRequest } from './metrics.js';
 import {
   createLaunchReadinessService,
@@ -103,6 +114,14 @@ import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
+import { createPlatformPublicApiRoutes } from './public-api/routes.js';
+import { registerDevOwnedComputerInventory } from './owned-machines/inventory.js';
+import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
+import { createRevocationPush } from './api-tokens/revocation-push.js';
+import { startApiTokenRevocationWorker } from './api-tokens/revocation-queue.js';
+import { createApiTokenRepository } from './api-tokens/repository.js';
+import { readApiAccessKeys } from './api-tokens/access-keys.js';
+import { createPlatformFeatureGate } from './public-api/feature-gate.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { registerCustomMcpRoutes } from './custom-mcp-route-registration.js';
@@ -279,6 +298,9 @@ export function createApp(deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   platformSecret?: string;
+  /** Studio v2 flags for the public API (spec 2773 F1). */
+  studioFlags?: ServerFeatureFlags;
+  startApiTokenRevocationWorker?: boolean;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
   gmailLaunchRoutes?: Hono<any>;
@@ -292,7 +314,12 @@ export function createApp(deps: {
   externalCoreMcp?: ExternalCoreMcp;
   /** Organization → Connections admin routes (spec 2691); platform-owned, never proxied to a VPS. */
   orgMcpRoutes?: Hono<any>;
+  /** Studio v2 WS-11 Team, org and sharing routes (spec 2789); platform-owned, gated by studio-v2-team-org. */
+  teamOrgRoutes?: Hono<any>;
+  /** WS-11 org billing webhook branch (D7); null or absent when org billing is not wired. */
+  orgBillingWebhook?: Parameters<typeof createBillingRoutes>[0]['orgBillingWebhook'];
   /** Matrix Core repo webhook, admin sync, and VPS tarball routes (spec 2691); platform-owned. */
+  assignedComputerRoutes?: Hono<any>;
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -319,10 +346,19 @@ export function createApp(deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  /** Read-only metal capacity for one Studio v2 Builder (spec 2792 LC-3); absent without metal. */
+  builderAvailability?: import('./lifecycle/builder-availability.js').BuilderAvailabilityReader;
+  /** Server-side PostHog flags (Studio v2 lifecycle switch, spec 2792). */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
+  computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
+  growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  /** PostHog runtime switches (the Store rollout switch reads it). */
+  featureFlags?: ServerFeatureFlags;
+  growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -355,14 +391,19 @@ export function createApp(deps: {
     service: 'matrix-platform',
   });
   const posthogShutdowns: Array<() => Promise<void>> = [() => posthogErrorTracker.shutdown()];
+  const classifyInternalGrowth = createInternalGrowthClassifier(appEnv);
   function capturePlatformEvent(
     event: MatrixTelemetryEvent,
     properties: Record<string, string | number | boolean | null | undefined>,
     options?: { distinctId?: string },
   ): void {
-    void posthogErrorTracker.captureEvent(event, {
-      distinctId: options?.distinctId ?? 'matrix-platform',
-      properties,
+    const distinctId = options?.distinctId ?? 'matrix-platform';
+    void classifyInternalGrowth(event, posthogErrorTracker.enabled ? distinctId : undefined).then((internal) => {
+      return posthogErrorTracker.captureEvent(event, {
+        distinctId,
+        properties,
+        ...(internal === undefined ? {} : { set: { matrix_internal: internal } }),
+      });
     }).catch((err: unknown) => {
       const kind = err instanceof Error ? err.name : typeof err;
       console.warn(`[posthog] Failed to queue platform event ${event}: ${kind}`);
@@ -436,6 +477,7 @@ export function createApp(deps: {
     }
   });
 
+  app.use(CLAIM_PATH, captureClaimArrival());
   app.use('*', createPilotCohortAccessGuard({ policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
     jwtSecret: process.env.PLATFORM_JWT_SECRET ?? '' }));
 
@@ -513,6 +555,7 @@ export function createApp(deps: {
       '/',
       createAuthRoutes({
         db,
+        flags: deps.flags,
         clerkAuth,
         pilotCohortPolicy,
         jwtSecret: platformJwtSecret,
@@ -520,6 +563,7 @@ export function createApp(deps: {
         platformUrl: deviceAuthPublicUrl,
         gatewayUrlForHandle: getGatewayUrlForHandle,
         ignoreLegacyContainers: Boolean(deps.customerVpsService),
+        ownHostSetup: Boolean(deps.ownedMachineRoutes),
         fetchUserProfile: (clerkUserId) => fetchDeviceDisplayProfile(clerkUserId, process.env),
         captureEvent: (event, properties) => {
           capturePlatformEvent(MATRIX_TELEMETRY_EVENTS.CLI_COMMAND_RUN, {
@@ -546,7 +590,39 @@ export function createApp(deps: {
     logRouteError: logPlatformRouteError,
     getGatewayUrlForHandle,
   }));
+  const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
+  const apiAccessKeys = readApiAccessKeys(appEnv, (err) => logPlatformRouteError('API signing key', err));
+  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
+  if (deps.startApiTokenRevocationWorker) {
+    app.shutdownApiTokenRevocations = startApiTokenRevocationWorker({
+      db, log: (event, details) => console.warn(`[api-tokens] ${event}`, details), push: createRevocationPush({
+        platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher,
+        computersOf: (owner) => listActiveUserMachinesByClerkId(db, owner),
+      }),
+    });
+  }
+  const apiTokenRepository = createApiTokenRepository(db);
+  app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
+    gate: studioGate, logRouteError: logPlatformRouteError,
+    apiTokens: {
+      list: (owner) => apiTokenRepository.list(owner),
+      revoke: async (owner, tokenId) => {
+        const result = await apiTokenRepository.revoke(owner, tokenId, 'token');
+        return result === 'not_found' ? 'not_found' : 'revoked';
+      },
+    } }));
+  app.route('/', createApiTokenRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
+    edgeSecret: appEnv.EDGE_ROUTER_SECRET,
+    ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
+  if (deps.computeNetworkRoutes) app.route('/', deps.computeNetworkRoutes);
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
+  else {
+    const owner = devTokenOwner(appEnv);
+    if (owner && clerkAuth && appEnv.CLERK_JWT_KEY?.trim() && !appEnv.CLERK_SECRET_KEY) {
+      registerDevOwnedComputerInventory(app, { db, owner, clerkAuth, noStore: applyNoStoreHeaders, log: logPlatformRouteError });
+    }
+    app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
+  }
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({
@@ -604,18 +680,23 @@ export function createApp(deps: {
     catch(error:unknown){logPlatformRouteError('account-deletion billing admission',error);return c.json({error:'Billing unavailable'},503);}
     await next();
   });
+  app.route('/billing', createBillingDetailsRoutes({ db, stripe: billingStripe, env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId }));
+  app.route('/billing', createBillingOffersRoutes({ env: appEnv, flags: deps.flags, resolveClerkUserId: resolveBillingClerkUserId, freeOfferState: deps.freeTier?.provisioner?.offerState, builderAvailability: deps.builderAvailability }));
   app.route('/billing', createBillingRoutes({
     db,
     stripe:billingStripe,
     env: appEnv,
+    flags: deps.flags,
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
     ...(deps.ownerPlanSync ? { planSync: deps.ownerPlanSync } : {}),
     redditConversions: createRedditConversionsClient({ env: appEnv }),
     resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,
+    builderAvailability: deps.builderAvailability,
     prebilling,
     fundedAiRepository: deps.fundedAiRepository,
     fundedModelProbes: deps.fundedModelProbes,
+    ...(deps.orgBillingWebhook ? { orgBillingWebhook: deps.orgBillingWebhook } : {}),
   }));
 
   // Onboarding journey (spec 092): one server-owned signup-to-ready state every
@@ -645,7 +726,6 @@ export function createApp(deps: {
     clerkAuth: clerkAuth ?? undefined,
     syncJwtSecret: platformJwtSecret ?? undefined,
   });
-  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
   // One journey configuration for /api/journey and the Guardian API, so both derive the same phase.
   const journeyLoaderConfig = {
     db, appOrigin: journeyAppOrigin, env: appEnv,
@@ -706,6 +786,8 @@ export function createApp(deps: {
   // without a provisioned computer reach the owner's registered authority.
   deps.collaboration?.register(app);
   if (deps.orgMcpRoutes) app.route('/', deps.orgMcpRoutes);
+  if (deps.teamOrgRoutes) app.route('/', deps.teamOrgRoutes);
+  if (deps.assignedComputerRoutes) app.route('/', deps.assignedComputerRoutes);
   if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });
@@ -730,13 +812,21 @@ export function createApp(deps: {
   if (deps.internalFundedAiOperatorRoutes) {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
-  registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
+  registerFreeTierOperatorRoutes(app, { db, platformSecret, env: appEnv, config: deps.freeTier?.config, releaseHolds: deps.freeTier?.capacity?.releaseInviteHolds });
+  registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
+    flags: deps.growthFlags, legacyPromotion: deps.growthLegacyPromotion, fundedRepository: deps.fundedAiRepository });
+  // WS-18 Academy verify pages: off unless MATRIX_ACADEMY_CERTIFICATES=on AND the owner's studio_v2_academy is on.
+  app.route('/', createAcademyCertificateRoutes({
+    db, platformSecret, installed: () => academyCertificatesInstalled(appEnv),
+    academyOn: async (clerkUserId) => (await studioGate.resolved(clerkUserId)).studio_v2_academy,
+  }));
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,
     dispatcher: customerVpsProxyDispatcher, env: appEnv, captureEvent: capturePlatformEvent,
     clerkAuth: clerkAuth ?? undefined, emailReadiness: deriveSiteEmailReadiness(appEnv, { accountDeletionWired: Boolean(deps.accountDeletion?.service) }),
     substrates: deps.substrateRegistry });
+  registerDiscoveryPlatformRoutes(app, { db, platformSecret, env: appEnv, dispatcher: customerVpsProxyDispatcher, ...(deps.substrateRegistry ? { substrates: deps.substrateRegistry } : {}) });
 
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy
@@ -744,6 +834,9 @@ export function createApp(deps: {
   if (deps.internalSyncRoutes) {
     app.route('/internal/containers/:handle/sync', deps.internalSyncRoutes);
   }
+
+  // Matrix Store (spec 2786): mounted before session routing and its 10 MiB guard (see store/mount.ts).
+  app.shutdownStore = mountMatrixStore(app, { db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, platformSecret, sitesObjectStore: deps.sitesObjectStore, env: process.env, featureFlags: deps.featureFlags });
 
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
@@ -757,11 +850,15 @@ export function createApp(deps: {
     clerkAuth,
     appEnv,
     browserApprovals,
+    apiAccessKeys,
     platformSecret,
     platformJwtSecret,
     legacyContainerRoutingEnabled,
     freePlanAvailable: Boolean(deps.freeTier?.provisioner),
     freeSignupOffer: Boolean(deps.freeTier?.provisioner) && deps.freeTier?.config.inviteRequired === false,
+    resolveFreeSleepMinutes: deps.freeTier?.provisioner
+      ? createFreeTierIdleSleepMinutesResolver({ env: appEnv, flags: deps.flags })
+      : undefined,
     proxyTimeoutMs: PROXY_TIMEOUT_MS,
     authShellProxyTimeoutMs: AUTH_SHELL_PROXY_TIMEOUT_MS,
     codeServerPort: CODE_SERVER_PORT,
@@ -906,6 +1003,7 @@ export function createApp(deps: {
   // --- Store API (public, no auth) ---
 
   app.route('/api/store', createStoreApi(db));
+  app.route('/admin/store', createStoreAdminRoutes({ db }));
 
   // --- Social Feed API (public) ---
 

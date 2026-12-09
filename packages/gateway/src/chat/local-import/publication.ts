@@ -117,8 +117,65 @@ export class LocalChatImportPublisher {
     await trx.updateTable("local_chat_import_jobs").set({ lease_expires_at: new Date(Date.now() + LEASE_MS), updated_at: new Date() }).where("id", "=", jobId).where("lease_token", "=", token).execute();
     return job;
   }
+  /**
+   * Publishes one conversation already read and projected on this computer
+   * (a staged ChatGPT export, spec 2793 D2). Same records, lease and commit as
+   * an uploaded archive, without the object-store original. An unchanged
+   * conversation (same source and hash) that was already published is
+   * returned as deduplicated instead of imported twice.
+   */
+  async publishProjected(owner: ChatOwner, input: { harness: "chatgpt" | "claude_ai" | "gemini"; sourceId: string; sourceHash: string; title: string;
+    rawSize: number; events: Iterable<ImportProjection> | AsyncIterable<ImportProjection>; signal?: AbortSignal }): Promise<{ chatId: string; messageCount: number; deduplicated: boolean }> {
+    const ownerId = this.owner(owner);
+    if (!z.uuid().safeParse(input.sourceId).success || !/^[0-9a-f]{64}$/.test(input.sourceHash)) throw new LocalChatImportJobError("invalid");
+    const jobId = uuid(); const token = uuid();
+    const inserted = await sql<{ id: string }>`INSERT INTO local_chat_import_jobs (id, owner_id, harness, source_id, source_agent_id, source_hash, raw_size, title,
+        status, object_key, lease_token, lease_expires_at, expires_at)
+      VALUES (${jobId}, ${ownerId}, ${input.harness}, ${input.sourceId}, '', ${input.sourceHash}, ${Math.max(1, Math.min(input.rawSize, 21474836480))},
+        ${input.title.slice(0, 200)}, 'verifying', ${`local-staged/${input.harness}/${jobId}/original.jsonl`}, ${token},
+        ${new Date(Date.now() + LEASE_MS)}, ${new Date(Date.now() + 24 * 3_600_000)})
+      ON CONFLICT (owner_id, harness, source_id, source_agent_id, source_hash) WHERE status NOT IN ('failed','cancelled','expired') DO NOTHING
+      RETURNING id`.execute(this.db);
+    if (!inserted.rows.length) {
+      const live = await this.db.selectFrom("local_chat_import_jobs").selectAll().where("owner_id", "=", ownerId).where("harness", "=", input.harness)
+        .where("source_id", "=", input.sourceId).where("source_hash", "=", input.sourceHash).where("status", "not in", ["failed", "cancelled", "expired"]).executeTakeFirst();
+      if (live?.status === "published" && live.chat_id && await this.options.repository.get(owner, live.chat_id)) {
+        const chat = await this.options.repository.get(owner, live.chat_id);
+        return { chatId: live.chat_id, messageCount: chat!.chat.messageCount, deduplicated: true };
+      }
+      // Another import of the same conversation is still running (or left an expired lease).
+      if (live?.status === "verifying" && live.lease_expires_at && new Date(live.lease_expires_at).getTime() <= Date.now()) {
+        await this.db.updateTable("local_chat_import_jobs").set({ status: "failed", cleanup_pending: true, error_code: "lease_expired", lease_token: null, lease_expires_at: null, updated_at: new Date() })
+          .where("id", "=", live.id).where("status", "=", "verifying").execute();
+        return this.publishProjected(owner, input);
+      }
+      throw new LocalChatImportJobError("conflict");
+    }
+    const job = await this.db.selectFrom("local_chat_import_jobs").selectAll().where("id", "=", jobId).executeTakeFirstOrThrow();
+    const staging = { count: 0 };
+    try {
+      for await (const event of input.events) {
+        if (input.signal?.aborted) throw new ChatArchiveVerificationError("cancelled");
+        await this.stage(job, token, event, staging);
+      }
+      return { ...await this.commit(owner, jobId, token, staging.count), deduplicated: false };
+    } catch (error: unknown) {
+      await this.db.transaction().execute(async trx => {
+        const changed = await trx.updateTable("local_chat_import_jobs").set({ status: "failed", cleanup_pending: true,
+          error_code: error instanceof ChatArchiveVerificationError ? error.code : "projection_failed", lease_token: null, lease_expires_at: null, updated_at: new Date() })
+          .where("id", "=", jobId).where("status", "=", "verifying").where("lease_token", "=", token).returning("id").executeTakeFirst();
+        if (changed) {
+          await trx.updateTable("local_chat_import_assets").set({ cleanup_pending: true }).where("job_id", "=", jobId).where("chat_id", "is", null).execute();
+          await trx.deleteFrom("local_chat_import_records").where("job_id", "=", jobId).execute();
+        }
+      });
+      throw error;
+    }
+  }
   async publish(owner: ChatOwner, jobId: string, signal?: AbortSignal): Promise<{ chatId: string; messageCount: number }> {
     const original = await this.ownedJob(owner, jobId);
+    // Staged exports have no object-store original; they publish only through publishProjected.
+    if (original.harness !== "codex" && original.harness !== "claude" && original.status !== "published") throw new LocalChatImportJobError("conflict");
     if (original.status === "published") {
       const chatId = await this.livePublished(owner, original); const chat = await this.options.repository.get(owner, chatId);
       return { chatId, messageCount: chat!.chat.messageCount };

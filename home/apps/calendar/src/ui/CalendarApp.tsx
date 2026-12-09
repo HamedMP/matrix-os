@@ -3,9 +3,12 @@
  * popover, the composer or agent panel, and the confirmations that guard
  * anything that notifies other people.
  */
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
-import { AppFrame } from "../../../_shared/office-ui";
+import { AppFrame, ShortcutSheet, aiAccessMessage, openIntegrationsSettings, useAiAccess, useOfficeHomeFlag, useShortcutSheet, type AiAccessBridge, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
+import { CalendarHome } from "./home/CalendarHome";
+import { DeclineFeedback } from "./home/DeclineFeedback";
+import { usePendingDeclines } from "./home/pending-declines";
 import { instantToMs, type EventResponse } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
 import { AgentSlot } from "./AgentSlot";
@@ -20,7 +23,10 @@ import { canEdit } from "./eventActions";
 import { EventComposer } from "./EventComposer";
 import { EventPopover } from "./EventPopover";
 import { formatZoneShort, wallInputValue } from "./format";
-import { isEditableTarget, keyCommand } from "./gridMath";
+import { SHORTCUTS, isEditableTarget, keyCommand } from "./gridMath";
+
+/** The grid's key map for the `?` sheet (spec 2788 X-4). */
+const CALENDAR_SHORTCUT_ROWS = SHORTCUTS.map((entry) => ({ label: entry.action, keys: [entry.keys.split(" / ")] }));
 import { useCalendarState, useNow } from "./hooks";
 import { statusBanners } from "./StatusBanners";
 import { useEventChanges } from "./useEventChanges";
@@ -31,6 +37,8 @@ export interface CalendarAppProps {
   now?: () => number;
   /** Provider free-busy for the agent panel, so its lookups do not repaint the grid's overlays. */
   getFreeBusy?: AgentSlotPanelProps["getFreeBusy"];
+  /** The host bridge, for the office flag (`studio_v2 && studio_v2_office`, spec 2788 CAL-3). */
+  officeBridge?: OfficeHomeBridge;
 }
 
 /** The element drawn for an event, proposal or marker id, if it is on screen. */
@@ -39,8 +47,23 @@ function findDrawn(id: string): HTMLElement | undefined {
     .find((item) => item.dataset.eventId === id || item.dataset.proposalId === id || item.dataset.markerId === id);
 }
 
-export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppProps) {
+export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }: CalendarAppProps) {
   const state = useCalendarState(store);
+  // With the office home on, Calendar opens on the Today home (H.4); the grid views stay one click away.
+  const officeHomeOn = useOfficeHomeFlag(officeBridge) === true;
+  // CAL-2 also holds when a composer was opened before the proposal's start and saved after it.
+  useEffect(() => { store.setProposalExpiry(officeHomeOn); }, [store, officeHomeOn]);
+  // Pending declines belong to the app, so Decline and its Undo survive switching from Today to the grid.
+  const declines = usePendingDeclines(store);
+  // Ask a rabbit needs AI allowed for Calendar; otherwise Today says so instead of offering it.
+  const aiAccess = useAiAccess(typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined));
+  const isDeclined = useCallback((proposalId: string) => declines.declining.includes(proposalId), [declines.declining]);
+  // A declined proposal waiting out its Undo is not drawn on the grid and cannot be opened (Codex P1).
+  const gridState = useMemo(() => (declines.declining.length === 0 ? state
+    : { ...state, proposals: state.proposals.filter((proposal) => !declines.declining.includes(proposal.id)) }), [state, declines.declining]);
+  const [homeOpen, setHomeOpen] = useState(true);
+  const [rabbitRequest, setRabbitRequest] = useState<{ text: string } | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
   const currentTime = useNow(now);
   const calendarsById = useMemo(() => calendarIndex(state.calendars), [state.calendars]);
   const pendingIds = useMemo(() => new Set(state.pendingEventIds), [state.pendingEventIds]);
@@ -76,6 +99,9 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
   }
 
   /** The marker belongs to the agent's answers, so it goes with the panel (and hides behind the composer, like the panel). */
+  // The panel ran the home's request; a reopened panel must not run it again.
+  const takeRabbitRequest = useCallback(() => setRabbitRequest(null), []);
+
   function closeAgent() {
     setAgentOpen(false);
     setMarker(null);
@@ -94,7 +120,10 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
     event.preventDefault();
     if (command.type === "today") store.goToToday();
     else if (command.type === "shift") store.shift(command.steps);
-    else if (command.type === "view") store.setView(command.view);
+    else if (command.type === "view") {
+      setHomeOpen(false);
+      store.setView(command.view);
+    }
     else openNew();
   });
 
@@ -128,7 +157,9 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
 
   function onProposal(proposalId: string) {
     const proposal = state.proposals.find((item) => item.id === proposalId);
-    if (!proposal) return;
+    if (!proposal || declines.declining.includes(proposalId)) return;
+    // An agent proposal whose start has passed cannot be added (spec 2788 CAL-2).
+    if (officeHomeOn && proposal.source === "agent" && instantToMs(proposal.start) <= currentTime) return;
     if (state.draft) {
       const zone = state.draft.draft.allDay ? state.timeZone : state.draft.draft.timeZone;
       store.setDraftTimes(wallInputValue(proposal.start, zone), wallInputValue(proposal.end, zone), zone);
@@ -157,16 +188,51 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
         {state.draft && <EventComposer store={store} state={state} draftState={state.draft} onApplyProposal={onProposal} />}
         {agentOpen && (
           <div className="cal-agent-holder" hidden={Boolean(state.draft)}>
-            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} />
+            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} onRequestTaken={takeRabbitRequest} expireProposals={officeHomeOn} isDeclined={isDeclined} />
           </div>
         )}
       </CalendarSheet>
     )
     : null;
   const pendingCount = state.pendingEventIds.length;
+  const showHome = officeHomeOn && homeOpen && !state.draft;
 
   return (
     <>
+      {showHome ? (
+        <CalendarHome
+          state={state}
+          now={currentTime}
+          canCreate={defaultCalendar(state.calendars) !== null}
+          readEvents={store.readEventRange}
+          onToggleCalendar={store.setCalendarVisible}
+          onView={(view) => {
+            setHomeOpen(false);
+            store.goToToday();
+            store.setView(view);
+          }}
+          onNew={() => {
+            setHomeOpen(false);
+            openNew();
+          }}
+          onProposal={(proposalId) => {
+            setHomeOpen(false);
+            onProposal(proposalId);
+          }}
+          onDecline={store.dismissProposal}
+          declines={declines}
+          onRecheckAccounts={() => void store.loadAccounts()}
+          aiUnavailable={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(aiAccess, "Calendar", "calendar")}
+          aiChecking={aiAccess === "checking"}
+          onConnect={() => openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
+          onAskRabbit={(text) => {
+            if (aiAccess !== "available") return;
+            setHomeOpen(false);
+            setRabbitRequest({ text });
+            setAgentOpen(true);
+          }}
+        />
+      ) : (
       <AppFrame
         className="cal-app"
         title="Calendar"
@@ -183,6 +249,11 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
             onNew={openNew}
             onRefresh={() => void store.refresh()}
             onToggleAgent={() => (agentOpen ? closeAgent() : setAgentOpen(true))}
+            {...(officeHomeOn ? {
+              // Today reads today's events: go back to the range holding today, so the home never
+              // draws another week's events (it shows no "Free" until they are loaded).
+              onHome: () => { store.goToToday(); setHomeOpen(true); },
+            } : {})}
           />
         )}
         banner={statusBanners({
@@ -204,7 +275,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
         <div className="cal-stage">
           <CalendarMain
             store={store}
-            state={state}
+            state={gridState}
             now={currentTime}
             calendarsById={calendarsById}
             isEditable={isEditable}
@@ -215,13 +286,16 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
             }}
             onChangeTime={changes.changeTime}
             onProposal={onProposal}
+            expireProposals={officeHomeOn}
             onPickDay={pickDay}
             onNewEvent={openNew}
             marker={state.draft ? null : marker}
           />
           {sheet}
+          <DeclineFeedback pending={declines} attempts={state.proposalDeclines} onRetry={store.dismissProposal} />
         </div>
       </AppFrame>
+      )}
       {selected && (
         <EventPopover
           event={selected}
@@ -242,6 +316,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy }: CalendarAppP
           onRespond={respond}
         />
       )}
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} rows={CALENDAR_SHORTCUT_ROWS} />
       <ConfirmGuestChange change={changes.pending} onNotify={() => changes.finish(true)} onSilent={() => changes.finish(false)} onCancel={changes.cancel} />
     </>
   );

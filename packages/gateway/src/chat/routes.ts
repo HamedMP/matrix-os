@@ -29,6 +29,7 @@ import {
   CanonicalChatRecordSchema,
   CanonicalChatRequestIdSchema,
   CanonicalChatApprovalSubmissionResponseSchema,
+  CanonicalChatApprovalOutcomeResponseSchema,
   CanonicalChatRunCancellationResponseSchema,
   CanonicalChatRunSteeringResponseSchema,
   CanonicalChatRunAdmissionResponseSchema,
@@ -58,6 +59,7 @@ import {
   type CanonicalChatListResponse,
   type CanonicalChatRecord,
   type CanonicalChatApprovalSubmissionResponse,
+  type CanonicalChatApprovalOutcomeResponse,
   type CanonicalChatRunCancellationResponse,
   type CanonicalChatRunSteeringResponse,
   type CanonicalChatRunAdmissionResponse,
@@ -104,6 +106,7 @@ const CHAT_TURN_BODY_LIMIT = 128 * 1024;
 const CHAT_CANCEL_BODY_LIMIT = 4 * 1024;
 const CHAT_UPDATE_BODY_LIMIT = 4 * 1024;
 const CHAT_ACKNOWLEDGEMENT_BODY_LIMIT = 4 * 1024;
+const ChatApprovalIdSchema = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/);
 
 const ChatListQuerySchema = z.object({
   unread: z.enum(["true", "false"]).optional(),
@@ -186,6 +189,7 @@ export interface CanonicalChatRouteService {
   getTurnAdmission?(
     owner: ChatOwner, chatId: string, clientRequestId: string, requestHash: string,
   ): Promise<CanonicalChatTurnAdmissionResponse | null>;
+  getApprovalOutcome(owner: ChatOwner, chatId: string, runId: string, approvalId: string): Promise<CanonicalChatApprovalOutcomeResponse | null>;
   admitTurn(
     principal: RequestPrincipal,
     owner: ChatOwner,
@@ -888,13 +892,26 @@ export function createCanonicalChatRoutes(options: {
     }
   });
 
-  routes.post("/api/chats/:chatId/runs/:runId/approvals/:approvalId", cancelBodyLimit, async (context) => {
+  const approvalPath = "/api/chats/:chatId/runs/:runId/approvals/:approvalId";
+  routes.get(approvalPath, async (context) => {
+    context.header("Cache-Control", "private, no-store");
+    try {
+      const owner = ownerFromPrincipal(options.getPrincipal(context));
+      const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
+      const runId = CanonicalChatRunIdSchema.parse(context.req.param("runId"));
+      const approvalId = ChatApprovalIdSchema.parse(context.req.param("approvalId"));
+      const outcome = await options.service.getApprovalOutcome(owner, chatId, runId, approvalId);
+      return outcome ? context.json(CanonicalChatApprovalOutcomeResponseSchema.parse(outcome)) : notFound(context);
+    } catch (error: unknown) {
+      return handleError(context, error);
+    }
+  });
+
+  routes.post(approvalPath, cancelBodyLimit, async (context) => {
     try {
       const chatId = CanonicalChatIdSchema.parse(context.req.param("chatId"));
       const runId = CanonicalChatRunIdSchema.parse(context.req.param("runId"));
-      const approvalId = z.string().trim().min(1).max(128)
-        .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/)
-        .parse(context.req.param("approvalId"));
+      const approvalId = ChatApprovalIdSchema.parse(context.req.param("approvalId"));
       const parsed = CanonicalSubmitChatApprovalRequestSchema.safeParse(await context.req.json());
       if (!parsed.success) return validationError(context);
       const proof = context.req.header("x-matrix-custom-mcp-approval-proof");

@@ -4,7 +4,7 @@
 // everything else goes to the Matrix runtime unchanged.
 import type { TerminalRef, TerminalWorkspace } from "@matrix-os/contracts";
 import { isHerdrTerminalRef } from "@matrix-os/contracts/herdr-terminals";
-import type { TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
+import type { TerminalAgentFactsEntry, TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
 import { TerminalAgentVerbError, type TerminalAgentVerbRuntime } from "../terminal-agent/verbs.js";
 import type { HerdrScreen } from "./adapter.js";
 
@@ -19,6 +19,8 @@ export interface HerdrTerminalSource {
 
 export type TerminalAgentPipelineRuntime = TerminalAgentVerbRuntime & {
   listAgentStatuses?(): Promise<TerminalAgentStatusEntry[]>;
+  /** Herdr-style agent facts of Matrix tabs (spec 2772 agent-status S1). */
+  listAgentFacts?(): Promise<TerminalAgentFactsEntry[]>;
 };
 
 function warn(message: string, error: unknown): void {
@@ -73,6 +75,8 @@ export function withHerdrTerminals(
       ]);
       return [...own, ...extra];
     },
+
+    ...(runtime.listAgentFacts ? { listAgentFacts: () => runtime.listAgentFacts!() } : {}),
   };
 }
 

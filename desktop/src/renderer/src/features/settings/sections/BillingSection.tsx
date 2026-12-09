@@ -3,6 +3,7 @@ import {
   MatrixBillingStatusSchema,
   getMatrixBillingDefaultPlanSlug,
   getMatrixBillingTrialDurationDays,
+  MATRIX_BILLING_DEFAULT_PLAN_HEADER,
   MATRIX_HOSTED_TRIAL_RETENTION_NOTICE,
   MATRIX_HOSTED_BILLING_REGIONS,
   closestMatrixRegionSlug,
@@ -68,10 +69,10 @@ const DEVELOPER_TOOL_LABELS: Record<string, string> = {
   pi: "Pi",
 };
 
+// Max is not sold (Hamed, 2026-12-08): 64 GB is Contact us / waitlist. Existing Max owners keep their plan label.
 const PLANS: Array<{ slug: BillingPlan; label: string }> = [
   { slug: "matrix_starter", label: "Starter · $20/month" },
   { slug: "matrix_builder", label: "Builder · $100/month" },
-  { slug: "matrix_max", label: "Max · $200/month" },
 ];
 
 const REGIONS: Array<{ slug: BillingRegion; label: string }> = MATRIX_HOSTED_BILLING_REGIONS.map(
@@ -142,7 +143,9 @@ function useBillingStatus() {
     setLoading(true);
     setError(false);
     try {
-      const raw = await api.get<unknown>("/billing/status?trialOfferVersion=2");
+      const raw = await api.get<unknown>("/billing/status?trialOfferVersion=2", {
+        headers: { [MATRIX_BILLING_DEFAULT_PLAN_HEADER]: "1" },
+      });
       const parsed = MatrixBillingStatusSchema.parse(raw);
       if (refreshSequence !== refreshSequenceRef.current) return;
       setStatus(parsed);

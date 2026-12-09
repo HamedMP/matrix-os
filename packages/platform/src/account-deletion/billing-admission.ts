@@ -25,6 +25,8 @@ export function createAccountDeletionGuardedStripeClient(
       : {}),
     ...(client.retrieveTrackingCheckout ? { retrieveTrackingCheckout: client.retrieveTrackingCheckout.bind(client) } : {}),
     ...(client.retrieveTrackingInvoice ? { retrieveTrackingInvoice: client.retrieveTrackingInvoice.bind(client) } : {}),
+    // Read-only (spec 2792 LC-9): owners keep seeing invoices during the deletion grace period.
+    ...(client.listBillingDetails ? { listBillingDetails: client.listBillingDetails.bind(client) } : {}),
     retrieveCheckoutSession: client.retrieveCheckoutSession.bind(client),
     retrieveRecurringPrice: client.retrieveRecurringPrice.bind(client),
     constructWebhookEvent: client.constructWebhookEvent.bind(client),

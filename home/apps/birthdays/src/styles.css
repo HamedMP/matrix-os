@@ -1,0 +1,76 @@
+@import "../../_shared/app-foundation.css";
+
+/* Brain personal apps: a header, a main column and a quiet side panel. OS bridge tokens win. */
+:root {
+  --app-bg: var(--matrix-bg, #ffffff); --app-fg: var(--matrix-fg, #1c2737); --app-card: var(--matrix-card, #ffffff);
+  --app-muted: var(--matrix-muted, #f3f5f8); --app-muted-fg: var(--matrix-muted-fg, #6b7686); --app-border: var(--matrix-border, #e3e7ee);
+  --app-accent: var(--matrix-accent, #2f6fdf); --app-primary: var(--matrix-primary, #17202c); --app-primary-fg: var(--matrix-primary-fg, #ffffff);
+  --app-warn-bg: color-mix(in srgb, #f26b1d 14%, transparent); --app-warn-fg: #c2410c;
+  --app-good: #5d8a3a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--app-bg); color: var(--app-fg); font: 14px/1.45 var(--matrix-font-sans, "Matrix App Geist", system-ui, sans-serif); }
+button { font: inherit; color: inherit; }
+.bp-app { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
+.bp-header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--app-border); flex: none; }
+.bp-header__icon { width: 28px; height: 28px; border-radius: 7px; }
+.bp-header h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.bp-header__sub { color: var(--app-muted-fg); font-size: 13px; }
+.bp-header__spacer { flex: 1; }
+.bp-body { display: flex; flex: 1; min-height: 0; }
+.bp-main { flex: 1; min-width: 0; overflow: auto; padding: 20px 24px 32px; }
+.bp-aside { width: 300px; flex: none; border-left: 1px solid var(--app-border); padding: 20px 18px; overflow: auto; }
+.bp-label { color: var(--app-muted-fg); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; margin: 0 0 10px; }
+.bp-btn { min-height: 32px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--app-border); background: var(--app-card); cursor: pointer; }
+.bp-btn:hover { background: var(--app-muted); }
+.bp-btn--primary { background: var(--app-primary); color: var(--app-primary-fg); border-color: transparent; }
+.bp-btn--primary:hover { background: var(--app-primary); opacity: 0.9; }
+.bp-btn--quiet { border-color: transparent; background: transparent; }
+.bp-card { border: 1px solid var(--app-border); border-radius: 10px; background: var(--app-card); }
+.bp-table { width: 100%; border-collapse: collapse; }
+.bp-table th { text-align: left; font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--app-muted-fg); padding: 10px 14px; border-bottom: 1px solid var(--app-border); }
+.bp-table td { padding: 12px 14px; border-bottom: 1px solid var(--app-border); vertical-align: middle; }
+.bp-table tr:last-child td { border-bottom: 0; }
+.bp-table tr[aria-selected="true"] td { background: var(--app-muted); }
+.bp-table tbody tr { cursor: pointer; }
+.bp-chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 5px; font-size: 12px; background: var(--app-muted); color: var(--app-muted-fg); }
+.bp-chip--warn { background: var(--app-warn-bg); color: var(--app-warn-fg); }
+.bp-avatar { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--app-accent) 14%, transparent); color: var(--app-accent); flex: none; }
+.bp-num { font-variant-numeric: tabular-nums; font-family: var(--matrix-font-mono, ui-monospace, monospace); }
+.bp-muted { color: var(--app-muted-fg); }
+.bp-note { color: var(--app-muted-fg); font-size: 12px; margin-top: 16px; }
+.bp-empty { display: grid; place-items: center; text-align: center; gap: 8px; padding: 64px 24px; color: var(--app-muted-fg); }
+.bp-empty img { width: 56px; height: 56px; border-radius: 12px; }
+.bp-empty h2 { margin: 0; font-size: 17px; color: var(--app-fg); }
+.bp-error { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--app-warn-bg); color: var(--app-warn-fg); }
+.bp-form { display: grid; gap: 10px; padding: 16px; margin-bottom: 16px; }
+.bp-form__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.bp-field { display: grid; gap: 4px; font-size: 12px; color: var(--app-muted-fg); }
+.bp-field input, .bp-field select, .bp-field textarea { font-size: 14px; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--app-border); background: var(--app-bg); color: var(--app-fg); }
+.bp-form__actions { display: flex; gap: 8px; justify-content: flex-end; }
+.bp-date { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 9px; background: var(--app-muted); line-height: 1.1; flex: none; }
+.bp-date small { font-size: 10px; letter-spacing: 0.06em; color: var(--app-muted-fg); }
+.bp-date strong { font-size: 17px; }
+.bp-date--now { background: var(--app-primary); color: var(--app-primary-fg); }
+.bp-date--now small { color: inherit; opacity: 0.8; }
+.bp-list { display: grid; gap: 10px; }
+.bp-item { display: flex; align-items: center; gap: 14px; padding: 12px 14px; }
+.bp-item__text { flex: 1; min-width: 0; }
+.bp-item__title { font-weight: 500; }
+.bp-item__sub { color: var(--app-muted-fg); font-size: 13px; }
+.bp-loading { padding: 24px; color: var(--app-muted-fg); }
+@media (max-width: 760px) { .bp-body { flex-direction: column; } .bp-aside { width: auto; border-left: 0; border-top: 1px solid var(--app-border); } .bp-main { padding: 16px; } }
+@media (prefers-color-scheme: dark) { :root { --app-warn-fg: #fdba74; --app-good: #9cc27a; } }
+
+/* Birthdays & dates (Figma D4). */
+.bday-group { margin-bottom: 20px; }
+.bday-item { width: 100%; text-align: left; cursor: pointer; }
+.bday-item--selected { border-color: var(--app-warn-fg); }
+.bday-gift { display: block; font-size: 13px; color: var(--app-good); }
+.bday-check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.bday-toggle { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
+.bday-gifts-label { margin-top: 20px; }
+.bday-gifts { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 4px; }
+.bday-gifts li { display: flex; justify-content: space-between; align-items: center; }
+.bday-gift-form input { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--app-border); background: var(--app-bg); color: var(--app-fg); margin-bottom: 16px; }
+.people-actions { display: flex; gap: 8px; }

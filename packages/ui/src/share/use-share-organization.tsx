@@ -79,6 +79,9 @@ export function useShareOrganization(host: ShareOrganizationHost): { slot: Share
     shared: flow.shared,
     slot: {
       shared: flow.shared,
+      readiness: sharing.readiness?.status === "ready" || sharing.readiness?.status === "blocked" ? sharing.readiness.status : null,
+      organizationName: selected.name,
+      ...(host.allowNewSharing === false ? {} : { enable: () => flow.share(selected.organizationId) }),
       content: <OrganizationTab organizations={organizations} selectedId={selected.organizationId} onSelect={setChosenId}
         flow={flow} orgLink={sharing.share && flow.shared ? safeOrgLink(host, sharing.share, selected.name) : null} onOpenChat={host.openChat} busy={busy} />,
     },

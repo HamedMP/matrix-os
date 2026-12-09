@@ -210,7 +210,8 @@ describe("ChatTab", () => {
     expect(receipt.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("I’ll inspect it.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ran command: git status --short" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "2 previous activities" }));
+    // Figma 3b.3: every step of the turn is listed under the work header, no "+N previous" fold.
+    expect(screen.queryByRole("button", { name: "2 previous activities" })).toBeNull();
     expect(screen.getByRole("button", { name: "Searched tools: repository tools" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Read file: README.md" })).toBeTruthy();
 
@@ -365,7 +366,7 @@ describe("ChatTab", () => {
     expect(screen.getByText(/^Working for \d+s$/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Running command: bun run test" })).toBeTruthy();
     const commandChip = screen.getByText("bun run test");
-    expect(commandChip.className).toContain("border");
+    expect(commandChip.className).toContain("st-work-detail");
     expect(commandChip.getAttribute("title")).toBe("bun run test");
     expect(screen.queryByRole("button", { name: "Copy assistant message" })).toBeNull();
     expect(screen.queryByText("Thought process")).toBeNull();
@@ -396,11 +397,10 @@ describe("ChatTab", () => {
     const failureNotice = screen.getByRole("status", { name: "Agent work failed" });
     expect(failureNotice.textContent).toContain("Agent work failed");
     expect(failureNotice.textContent).toContain("The command failed.");
-    expect(failureNotice.className).toContain("rounded-xl");
-    expect(failureNotice.className).toContain("border");
-    expect(failureNotice.className).toContain("px-3");
+    // One notice for every host: classic card outside Studio, Figma 3b.5 Error banner inside (chat-transcript.css).
+    expect(failureNotice.className).toContain("st-chat-notice");
+    expect(failureNotice.getAttribute("data-failed")).toBe("true");
     expect(failureNotice.style.background).toBe("");
-    expect(failureNotice.style.borderColor).toBe("var(--danger)");
     expect(screen.queryByRole("button", { name: "Running command: bun run test" })).toBeNull();
   });
 

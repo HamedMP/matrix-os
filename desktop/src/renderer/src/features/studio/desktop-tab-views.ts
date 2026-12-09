@@ -1,0 +1,42 @@
+import type { StudioTabKind } from "@matrix-os/contracts/studio";
+import { tabSurfaceMeta, type ComputerIdentity, type TabView, type TreeComputer } from "@matrix-os/ui/studio";
+import type { Tab, TabKind } from "../../stores/tabs";
+import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
+
+const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
+  home: "builtin", browser: "builtin", work: "chat", chat: "chat", projects: "project", project: "project",
+  task: "project", terminal: "terminal", terminals: "terminal", files: "builtin", editor: "builtin",
+  vscode: "builtin", notes: "app", apps: "app", app: "app", settings: "builtin", shared: "chat", studio: "builtin",
+};
+
+export type StudioComputerChip = TabView["computer"];
+
+/**
+ * Electron tabs → Studio tab strip entries, including the actual local/SSH terminal computer (R10) with its
+ * identity mark (Figma section 89), and a registered surface's scope chip (D68).
+ */
+export function desktopTabViews(
+  tabs: readonly Tab[],
+  computer: StudioComputerChip,
+  localComputers: readonly TreeComputer[] = [],
+  identityFor: (computerId: string) => ComputerIdentity | undefined = () => undefined,
+  /** A terminal tab's agent and status (Herdr presence), for its mark and badge. */
+  presenceFor: (tab: Tab) => { agent: string | null; badge: TabView["badge"] } | null = () => null,
+): TabView[] {
+  return tabs.map((tab) => {
+    const localId = tab.kind === "terminal" && tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length) : null;
+    const machine = localId?.includes("/") ? `ssh:${localId.slice(0, localId.indexOf("/"))}` : "local";
+    const local = localId ? localComputers.find((candidate) => candidate.id === machine) : undefined;
+    const presence = tab.kind === "terminal" ? presenceFor(tab) : null;
+    return {
+      id: tab.id,
+      title: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
+      kind: tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
+      badge: presence?.badge ?? "none",
+      agent: presence?.agent ?? null,
+      scope: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).scope : null,
+      icon: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).icon : null,
+      computer: local ? { name: local.label, kind: local.kind, connection: local.connection, identity: identityFor(local.id) } : computer,
+    };
+  });
+}

@@ -215,6 +215,7 @@ write_files:
       {{collaborationPairEnv}}
       UPGRADE_TOKEN={{platformVerificationToken}}
       MATRIX_AUTH_TOKEN={{platformVerificationToken}}
+      MATRIX_API_PUBLIC_KEY={{apiPublicKey}}
       MATRIX_SYNC_RUNTIME_TOKEN={{syncRuntimeToken}}
       MATRIX_FUNDED_AI_RUNTIME_TOKEN={{fundedAiRuntimeToken}}
       MATRIX_PLATFORM_SPEECH_ENABLED={{platformSpeechEnabled}}

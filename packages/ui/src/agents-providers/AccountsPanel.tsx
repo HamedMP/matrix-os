@@ -184,7 +184,7 @@ export function AccountsPanel({
           </h3>
         </div>
         {supportsLogin && needsGenericLogin ? (
-          <button
+          <button data-studio-connection-action
             type="button"
             className="matrix-ap-button"
             disabled={disabled || pending}
@@ -315,7 +315,9 @@ export function AccountsPanel({
                 : matrixSelected
                   ? "Choose a supported connection."
                   : selectedSource?.kind === "harness_profile"
-                    ? `${harness.displayName} manages this connection.`
+                    ? selectedSource.localObservation?.state === "not_required"
+                      ? "Free models · no sign-in needed."
+                      : `${harness.displayName} manages this connection.`
                     : harness.harness === "hermes" ||
                         harness.harness === "openclaw"
                       ? "Connect your provider account in Settings."
@@ -394,7 +396,7 @@ export function AccountsPanel({
                   ) : account.authState !== "authenticated" &&
                     supportsLogin &&
                     harness.loginMethods.includes(account.authMethod) ? (
-                    <button
+                    <button data-studio-connection-action
                       type="button"
                       className="matrix-ap-link-button"
                       disabled={disabled || pending}

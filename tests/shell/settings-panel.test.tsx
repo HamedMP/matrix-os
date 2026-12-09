@@ -128,7 +128,7 @@ describe("Settings panel", () => {
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual([
       "Agents & providers", "Connect Apps", "Messaging", "AI usage", "Import chats", "Notifications", "Appearance", "Organization",
-      "Identity & personality", "Billing", "System",
+      "Identity & personality", "Billing", "Computers", "System",
     ]);
     expect(screen.getByRole("button", { name: "Agents & providers" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByText("Agents and providers settings").isConnected).toBe(true);
@@ -189,6 +189,30 @@ describe("Settings panel", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  // Bug (t14m, fid-chat-qa4/01): the Chat composer's "Open Agents & providers settings" gear landed on Billing for an
+  // account with no plan, because an explicit request for the default page looked like a generic opening.
+  it("opens Agents & providers when asked for it explicitly, and Billing only for a generic opening", async () => {
+    billingState.active = false;
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const { useSettingsNavigation } = await import("../../shell/src/hooks/useSettingsNavigation.js");
+    function Harness() {
+      const navigation = useSettingsNavigation();
+      return <>
+        <button type="button" onClick={() => navigation.openSettings("agents-providers")}>gear</button>
+        <button type="button" onClick={() => navigation.openSettings()}>generic</button>
+        <Settings open={navigation.settingsOpen} defaultSection={navigation.settingsDefaultSection}
+          sectionExplicit={navigation.settingsSectionExplicit}
+          navigationRequestId={navigation.settingsNavigationRequestId} onOpenChange={navigation.setSettingsOpen} />
+      </>;
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "gear" }));
+    expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
+    expect(screen.queryByText("Billing settings settings")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "generic" }));
+    expect(await screen.findByText("Billing settings settings")).toBeTruthy();
   });
 
   it("keeps an explicit provisioning billing lock when a closed panel receives an integrations link", async () => {

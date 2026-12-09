@@ -1,0 +1,132 @@
+import { useMemo, useState } from "react";
+import { Globe } from "lucide-react";
+import type { BrowserRunsClient } from "@matrix-os/client";
+import type { BrowserAgentAccess, BrowserRun } from "@matrix-os/contracts/browser-runs";
+
+import { EmptyState } from "../studio/shell/EmptyState.js";
+import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from "../studio-section/SectionStates.js";
+import { useSectionResource } from "../studio-section/use-section-resource.js";
+import { ApprovalCard } from "./ApprovalCard.js";
+import { LiveTile } from "./LiveTile.js";
+import { OwnerControlSurface } from "./OwnerControlSurface.js";
+import { useLiveFrame } from "./use-live-frame.js";
+import { useBrowserViewConnector } from "./view-connector.js";
+import { RunCard } from "./RunCard.js";
+import { groupRunsByComputer, hasActiveRun, type ComputerRunGroup } from "./run-copy.js";
+import { groupCapacityLine } from "./format.js";
+import { useFocusedBrowserRun } from "./run-focus.js";
+import { StepList } from "./StepList.js";
+import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh, useRefreshHealth } from "./use-live-refresh.js";
+import { useRunActions, type RunActions } from "./use-run-actions.js";
+
+/** Runs whose window an agent holds; only these stream. */
+const WATCHABLE = new Set<BrowserRun["state"]>(["browsing", "waiting_approval", "handoff", "owner_control"]);
+/** Tiles that stream at once (the gateway allows 8 viewers per owner; the run card's view needs one). */
+const MAX_STREAMING_TILES = 6;
+
+function StreamingTile({ run, live, openStream, onOpen }: { run: BrowserRun; live: boolean; openStream: BrowserRunsClient["openStream"]; onOpen: (run: BrowserRun) => void }) {
+  const connect = useBrowserViewConnector();
+  const frameUrl = useLiveFrame({ runId: run.runId, live, openStream, connect });
+  return <LiveTile run={run} frameUrl={frameUrl} onOpen={onOpen} />;
+}
+
+function ComputerGroup({ group, access, streaming, openStream, onOpen }: {
+  group: ComputerRunGroup; access?: BrowserAgentAccess; streaming: ReadonlySet<string>; openStream: BrowserRunsClient["openStream"]; onOpen: (run: BrowserRun) => void;
+}) {
+  return (
+    <section aria-label={group.computerName} className="bu-group">
+      <header className="bu-group-head">
+        <h2>{group.computerName}</h2>
+        <span className="bu-caption">{groupCapacityLine(group, access)}</span>
+      </header>
+      <div className="bu-grid">
+        {[...group.live, ...group.queued].map((run) => (
+          <StreamingTile key={run.runId} run={run} live={streaming.has(run.runId)} openStream={openStream} onOpen={onOpen} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function SelectedRun({ client, run, actions, canTakeControl, openStream }: {
+  client: BrowserRunsClient; run: BrowserRun; actions: RunActions; canTakeControl: boolean; openStream: BrowserRunsClient["openStream"];
+}) {
+  const connect = useBrowserViewConnector();
+  const steps = useSectionResource((signal) => client.steps({ runId: run.runId }, { signal }), `steps:${run.runId}:${run.stepCount}`);
+  const busy = actions.isBusy(run.runId);
+  return (
+    <div className="ph-no-capture">
+      <RunCard run={run} busy={busy} onAction={actions.run} omit={["watch", "review", "open", "retry", "steps", "wake"]} canTakeControl={canTakeControl} />
+      {run.state === "waiting_approval" && run.approval ? (
+        <ApprovalCard key={run.approval.approvalId} approval={run.approval} computerName={run.computerName} busy={busy}
+          onDecide={(decision) => actions.decide(run, decision)} onTakeControl={canTakeControl ? () => actions.run("take_control", run) : undefined} />
+      ) : null}
+      {run.state === "owner_control" ? <OwnerControlSurface runId={run.runId} openStream={openStream} connect={connect} /> : null}
+      <h3 className="bu-overline">Steps</h3>
+      <StepList steps={steps.data?.steps ?? []} />
+    </div>
+  );
+}
+
+/**
+ * Browser runs (Figma 84.15): agents browsing in parallel, as live tiles grouped by computer with the
+ * queue after the live windows. Selecting a tile shows its card, any approval and the step trail. WS-4's
+ * Running view mounts the same tiles under its "Browsers" filter.
+ */
+export function BrowserRunsView({ client, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS }: {
+  client: BrowserRunsClient;
+  /** Opens the window the run drives after Take control. Without it Take control is hidden. */
+  onOpenRunWindow?: (run: BrowserRun) => void;
+  refreshMs?: number;
+}) {
+  const runs = useSectionResource((signal) => client.list({ limit: 100 }, { signal }), "runs:all");
+  const health = useRefreshHealth(runs.status, refreshMs);
+  const access = useSectionResource((signal) => client.agentAccess.list({ signal }), "access:all");
+  // A Watch or Steps from Chat selects its run, here or in an already-open tab.
+  const focused = useFocusedBrowserRun();
+  const [selected, setSelected] = useState<string | null>(focused);
+  const [seenFocus, setSeenFocus] = useState(focused);
+  if (focused !== seenFocus) {
+    setSeenFocus(focused);
+    setSelected(focused);
+  }
+  const actions = useRunActions(client, runs.reload, (_action, run) => setSelected(run.runId), { openRunWindow: onOpenRunWindow });
+  const list = runs.data?.runs ?? [];
+  useLiveRefresh(hasActiveRun(list) || health.failing, runs.reload, health.intervalMs);
+  const selectedRun = list.find((run) => run.runId === selected) ?? null;
+  const accessById = new Map((access.data?.computers ?? []).map((row) => [row.computerId, row]));
+  const streaming = new Set(list.filter((run) => WATCHABLE.has(run.state)).slice(0, MAX_STREAMING_TILES).map((run) => run.runId));
+  // Stable per client, so a refresh doesn't reconnect every tile.
+  const openStream = useMemo(() => client.openStream?.bind(client), [client]);
+  const subtitle = runs.data
+    ? `${list.filter((run) => run.state === "browsing").length} browsing · ${list.filter((run) => run.state === "queued").length} queued`
+    : undefined;
+
+  let body;
+  // The error stays up through each automatic retry (no flash back to a loading screen).
+  if (!runs.data) body = health.failing ? <SectionError title="Browser runs unavailable" onRetry={runs.reload} /> : <SectionLoading slow={runs.slow} label="Loading browser runs" />;
+  else if (list.length === 0) body = <EmptyState icon={Globe} title="No agent is browsing" description="Agents open pages here when a task needs the web" />;
+  else {
+    body = (
+      <>
+        {groupRunsByComputer(list).map((group) => (
+          <ComputerGroup key={group.computerId} group={group} access={accessById.get(group.computerId)} streaming={streaming} openStream={openStream} onOpen={(run) => setSelected(run.runId)} />
+        ))}
+        <p className="bu-caption">Isolated windows per agent · click to watch.</p>
+      </>
+    );
+  }
+
+  return (
+    <div className="ph-no-capture bu-contents" data-testid="browser-runs-masked">
+      <SectionPage icon={Globe} title="Browser runs" subtitle={subtitle} info="Agents browse in their own windows on each computer. Risky steps wait for you."
+        testId="browser-runs-view" aside={selectedRun
+          ? <SelectedRun key={selectedRun.runId} client={client} run={selectedRun} actions={actions} canTakeControl={Boolean(onOpenRunWindow)} openStream={openStream} />
+          : undefined}>
+        {health.failing && runs.data ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
+        {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
+        {body}
+      </SectionPage>
+    </div>
+  );
+}

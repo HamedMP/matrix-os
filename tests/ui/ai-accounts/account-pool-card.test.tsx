@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AccountPool, AccountPoolUpdate } from "@matrix-os/contracts/ai-accounts";
+import { AccountPoolCard, POOL_UNDO_MS } from "../../../packages/ui/src/ai-accounts/AccountPoolCard.js";
+import { createAccountPoolClient, PoolConflictError, type AccountPoolClient } from "../../../packages/ui/src/ai-accounts/pool-client.js";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+// Spec 2792 LC-18, Figma 34.11 (3148:94294) / 5.5 (3063:19360). User outcomes:
+// reorder applies at once and is saved with the revision; a conflict keeps the
+// owner's order with Keep mine / Use theirs; removing has a 5 s Undo; a
+// personal subscription is shown as manual only. Faults caught: a silent
+// revert on conflict, a delete before the Undo window closes, a stale base.
+const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+function pool(revision: number, refs: string[]): AccountPool {
+  return {
+    harness: "claude", onLimit: "ask", autoContinue: false, revision,
+    members: refs.map((ref, index) => ({
+      id: id(index + 1), harness: "claude", accountRef: ref, label: ref, provider: "anthropic",
+      kind: ref.startsWith("personal") ? "personal_subscription" : "api_key", position: index, enabled: true,
+      autoSwitchTarget: !ref.startsWith("personal"),
+    })),
+  };
+}
+function client(overrides: Partial<AccountPoolClient> = {}): AccountPoolClient & { updates: AccountPoolUpdate[] } {
+  const updates: AccountPoolUpdate[] = [];
+  return {
+    updates,
+    get: vi.fn(async () => pool(3, ["key-a", "personal-max"])),
+    update: vi.fn(async (update: AccountPoolUpdate) => { updates.push(update); return pool(update.baseRevision + 1, update.members.map((m) => m.accountRef)); }),
+    remove: vi.fn(async () => undefined),
+    candidates: vi.fn(async () => [{ accountRef: "matrix-ai-credit", label: "Matrix AI credit", provider: "matrix", kind: "matrix_credit" as const }]),
+    ...overrides,
+  };
+}
+
+describe("AccountPoolCard", () => {
+  // t14m 34.11: a personal subscription keeps its recorded position in the order, labelled manual only; it never
+  // reorders or becomes Next (auto-switch stays with eligible accounts).
+  it("lists members in order and marks a personal subscription manual only", async () => {
+    render(<AccountPoolCard client={client()} />);
+    const list = await screen.findByRole("list", { name: "Fallback order" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(["key-a", "personal-max"]);
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Next", "Manual only"]);
+    expect(within(rows[1]!).queryByRole("button", { name: "Reorder personal-max" })).toBeNull();
+    expect(within(rows[0]!).getByRole("button", { name: "Reorder key-a" })).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+    const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
+    expect(shared.getAttribute("aria-checked")).toBe("true");
+    expect(shared.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("shows measured account windows and saves the limit rule for the selected harness", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} observations={{ "key-a": {
+      windows: [{ label: "5h", percent: 82, detail: "82% · resets in 1h 12m" }], inUseBy: 4, harnesses: ["opencode", "pi"],
+    } }} />);
+    const accounts = await screen.findByRole("region", { name: "Accounts" });
+    expect(within(accounts).getByRole("progressbar", { name: "key-a 5h" }).getAttribute("aria-valuenow")).toBe("82");
+    expect(within(accounts).getAllByRole("progressbar")).toHaveLength(1);
+    expect(within(accounts).getByText("In use · 4 agents")).toBeTruthy();
+    expect(within(accounts).getByText("OpenCode, Pi · API key")).toBeTruthy();
+    expect(within(accounts).getByText("Claude Code · subscription")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-switch for new runs" }));
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ harness: "claude", onLimit: "switch", baseRevision: 3 }));
+  });
+
+  it("reorders at once and saves with the current revision", async () => {
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "personal-max", "key-b"])) });
+    render(<AccountPoolCard client={api} />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
+    const order = () => within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem").map((row) => row.querySelector("strong")?.textContent);
+    // The personal subscription keeps its slot; only eligible accounts swap.
+    expect(order()).toEqual(["key-b", "personal-max", "key-a"]);
+    await act(async () => undefined);
+    expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "key-b" }, { accountRef: "personal-max" }, { accountRef: "key-a" }] });
+  });
+
+  it("keeps the owner's order on a conflict and offers Keep mine / Use theirs", async () => {
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "key-b"])), update: vi.fn().mockRejectedValueOnce(new PoolConflictError()).mockImplementation(async (update: AccountPoolUpdate) => pool(update.baseRevision + 1, update.members.map((m) => m.accountRef))) });
+    render(<AccountPoolCard client={api} />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
+    expect(await screen.findByText(/Changed on another device/)).toBeTruthy();
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
+    fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    await vi.waitFor(() => expect(screen.queryByText(/Changed on another device/)).toBeNull());
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
+  });
+
+  it("waits 5 s before removing, and Undo cancels it", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    await screen.findByRole("button", { name: "Remove key-a" });
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
+    expect(screen.queryByText("key-a")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Remove key-a" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
+    await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
+    expect(api.remove).toHaveBeenCalledWith(id(1));
+  });
+
+  // Figma 34.11 (revised, 3148:94294): "Account pool · Claude Code" over a card of account rows (usage, then
+  // Limit reached / Next / Standby), and a separate "Behavior" card holding the switches.
+  // Fault: rows without state, or the switches mixed into the order card.
+  it("shows the order as Figma rows with state, and the switches in a Behavior card", async () => {
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "key-b", "key-c"])) });
+    const soon = new Date(Date.now() + 2 * 3_600_000 + 14 * 60_000).toISOString();
+    render(<AccountPoolCard client={api} observations={{
+      "key-a": { windows: [{ label: "5h", percent: 100, detail: "100%", resetsAt: soon }] },
+      "key-b": { windows: [{ label: "5h", percent: 41, detail: "41%" }] },
+    }} />);
+    expect(await screen.findByRole("heading", { name: "Account pool · Claude Code" })).toBeTruthy();
+    const rows = within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Limit reached", "Next", "Standby"]);
+    expect(rows[0]!.textContent).toContain("5h 100%");
+    expect(rows[0]!.textContent).toMatch(/resets in 2h 1[34]m/);
+    expect(rows[2]!.textContent).toContain("Pay as you go");
+    // No provider-quota reset action exists: reset timing is text only, never a "Reset now" button.
+    expect(screen.queryByRole("button", { name: /Reset now/ })).toBeNull();
+    const behavior = screen.getByRole("region", { name: "Behavior" });
+    expect(within(behavior).getByRole("switch", { name: "Auto-switch for new runs" })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Fallback order" })).queryByRole("switch")).toBeNull();
+  });
+
+  it("adds Matrix AI credit from the candidates", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const add = await screen.findByRole("button", { name: "Add account" });
+    fireEvent.keyDown(add, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Matrix AI credit" }));
+    await act(async () => undefined);
+    expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
+  });
+});
+
+it("logs malformed conflict JSON and preserves the generic save error", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response("<html>private upstream detail</html>", { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ error: "revision_conflict" }, { status: 409 }));
+  const api = createAccountPoolClient(fetcher);
+  const update: AccountPoolUpdate = { harness: "claude", onLimit: "ask", autoContinue: false, baseRevision: 3, members: [] };
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    await expect(api.update(update)).rejects.toThrow(/^pool_request_failed_409$/);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("[ai-accounts]"), "SyntaxError");
+    await expect(api.update(update)).rejects.toBeInstanceOf(PoolConflictError);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+// Revised 34.11 (Hamed 15:10, figma-additions-92): auto-switch is opt-in, for new runs only, and turning it off
+// returns the pool to asking. Fault: a radio offered handoff/switch as peers with no clear "off".
+describe("Revised 34.11 auto-switch", () => {
+  it("is off for an asking pool and turns back to asking", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), onLimit: "switch" as const })) });
+    render(<AccountPoolCard client={api} />);
+    const toggle = await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Order for new runs. Running sessions never switch.")).toBeTruthy();
+    fireEvent.click(toggle);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "ask" }));
+  });
+});
+
+// Revised 34.11 run preferences (WS-15 ae04355683): offer resume and ask before pay-as-you-go save per harness, and
+// stay hidden on a gateway that does not report them. Faults: a toggle with no saved preference behind it; a policy
+// write that resets the other preference.
+describe("Revised 34.11 run preferences", () => {
+  it("binds both toggles where the gateway reports them and writes only the changed one", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), offerResumeOnAnotherAccount: true, askBeforePayAsYouGo: true })) });
+    render(<AccountPoolCard client={api} />);
+    const resume = await screen.findByRole("switch", { name: "Offer resume on another account" });
+    expect(resume.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Ask before using pay-as-you-go" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(resume);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ offerResumeOnAnotherAccount: false }));
+    expect(api.updates[0]).not.toHaveProperty("askBeforePayAsYouGo");
+  });
+
+  it("hides them on an older gateway", async () => {
+    render(<AccountPoolCard client={client()} />);
+    await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(screen.queryByRole("switch", { name: "Offer resume on another account" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Ask before using pay-as-you-go" })).toBeNull();
+  });
+});

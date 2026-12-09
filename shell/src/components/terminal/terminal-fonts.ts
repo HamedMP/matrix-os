@@ -9,7 +9,11 @@ const TERMINAL_FONT_STACKS = {
   "Fira Code": '"Fira Code", "MesloLGS NF", "JetBrains Mono"',
 } satisfies Record<TerminalFontFamily, string>;
 
-export function buildTerminalFontStack(fontFamily: TerminalFontFamily, themeMono: string | undefined): string {
+export function buildTerminalFontStack(fontFamily: TerminalFontFamily | string, themeMono: string | undefined): string {
   const fallback = themeMono ? `${themeMono}, ${NERD_FONT_FALLBACK}` : NERD_FONT_FALLBACK;
-  return `${TERMINAL_FONT_STACKS[fontFamily]}, ${fallback}`;
+  // An account font (spec 2772 T5) may be any validated family; a missing one falls back.
+  const stack = Object.hasOwn(TERMINAL_FONT_STACKS, fontFamily)
+    ? TERMINAL_FONT_STACKS[fontFamily as TerminalFontFamily]
+    : `"${fontFamily.replace(/["\\]/g, "")}"`;
+  return `${stack}, ${fallback}`;
 }

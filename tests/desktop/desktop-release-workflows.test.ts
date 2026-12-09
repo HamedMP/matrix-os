@@ -124,7 +124,8 @@ describe("desktop release workflows", () => {
     const brandBuild = "pnpm --dir .. --filter @matrix-os/brand build";
 
     expect(desktopPackage.scripts.dev).toBe(`${brandBuild} && install-electron --no && electron-vite dev`);
-    expect(desktopPackage.scripts.build).toBe(`${brandBuild} && electron-vite build`);
+    // Brand first, then the bundle, then the guard that fails a build whose main entry came out empty (0c770f3b6d).
+    expect(desktopPackage.scripts.build).toBe(`${brandBuild} && electron-vite build && node scripts/check-main-build.mjs`);
     expect(desktopPackage.scripts.package).toBe("pnpm run build && electron-builder --mac --publish never");
   });
 

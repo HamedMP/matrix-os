@@ -49,6 +49,23 @@ describe("desktop shell-session synchronization", () => {
     expect(useTabs.getState().tabs.map((tab) => tab.id)).toEqual([home]);
   });
 
+  it.each(["local:t1", "local:build-server/t1"])("preserves %s and its navigation request on gateway refresh", async (sessionName) => {
+    const tabs = useTabs.getState();
+    const localId = tabs.openTab({ kind: "terminal", sessionName, title: "Terminal" });
+    tabs.openTab({ kind: "terminal", sessionName: "matrix-missing", title: "Deleted terminal" });
+    tabs.focusTab(localId);
+    tabs.requestTerminalSession(sessionName);
+    const pending = useTabs.getState().terminalSessionRequest;
+    const get = vi.fn().mockResolvedValue({ workspaces: [] });
+
+    expect(await syncShellSessions({ get } as unknown as ApiClient)).toEqual([]);
+    expect(get).toHaveBeenCalledWith("/api/terminal/workspaces");
+    const after = useTabs.getState();
+    expect(after.tabs.map((tab) => tab.id)).toEqual([localId]);
+    expect(after.activeTabId).toBe(localId);
+    expect(after.terminalSessionRequest).toBe(pending);
+  });
+
   it("does not reconcile native shared terminal tabs against owner shell sessions", async () => {
     const shared = useTabs.getState().openTab({
       kind: "terminal",

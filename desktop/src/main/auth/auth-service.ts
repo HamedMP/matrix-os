@@ -53,7 +53,8 @@ export type AuthStatus =
 
 export type PollResult = {
   status: "pending" | "authorized" | "expired";
-  reason?: "preview_account_mismatch";
+  /** `denied`: the owner pressed Deny on the approval page (spec 2792 LC-2). */
+  reason?: "preview_account_mismatch" | "denied";
   profile?: { handle: string; userId: string };
 };
 
@@ -128,7 +129,7 @@ export class AuthService {
   private profile: ConnectionProfile | null = null;
   private flowState: "idle" | "pending" | "authorized" | "expired" = "idle";
   private flowNonce = 0;
-  private flowFailureReason: "preview_account_mismatch" | undefined;
+  private flowFailureReason: "preview_account_mismatch" | "denied" | undefined;
   private persistenceTail: Promise<void> = Promise.resolve();
   private pendingDeviceCode: Pick<DeviceCodeResponse, "userCode" | "verificationUri" | "expiresIn"> | null = null;
   private readonly deps: AuthServiceDeps;
@@ -346,6 +347,7 @@ export class AuthService {
         if (nonce !== this.flowNonce) return;
         if (err instanceof PreviewPairAuthMismatch) this.flowFailureReason = "preview_account_mismatch";
         if (err instanceof DeviceFlowError) {
+          if (err.code === "denied") this.flowFailureReason = "denied";
           this.flowState = "expired";
           this.pendingDeviceCode = null;
           return;
@@ -516,6 +518,8 @@ export class AuthService {
     if (!currentCredential) throw new Error("Runtime computers unavailable");
 
     const endpoint = new URL("/api/auth/computers", this.deps.platformHost);
+    // Spec 2707: this build understands owned computers; older builds never see them.
+    endpoint.searchParams.set("include", "owned");
     const fetchFn = this.deps.fetchFn ?? ((input: string, init?: RequestInit) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) }));
     try {
       const response = await fetchFn(endpoint.toString(), {

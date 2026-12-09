@@ -8,6 +8,10 @@ fi
 if [ -r /opt/matrix/bin/matrix-owner-env ]; then
   source /opt/matrix/bin/matrix-owner-env
 fi
+# Studio v2 dev build only (ENG-756).
+if [ -r /opt/matrix/bin/matrix-studio-v2-dev-flags ]; then
+  source /opt/matrix/bin/matrix-studio-v2-dev-flags
+fi
 
 NODE_BIN="${MATRIX_NODE_BIN:-/opt/matrix/runtime/node/bin/node}"
 APP_DIR="${MATRIX_APP_DIR:-/opt/matrix/app}"
@@ -59,15 +63,6 @@ sync_bundled_home_assets() {
   fi
 }
 
-gateway_pid=""
-cleanup() {
-  if [ -n "$gateway_pid" ] && kill -0 "$gateway_pid" 2>/dev/null; then
-    kill "$gateway_pid"
-    wait "$gateway_pid" || true
-  fi
-}
-trap cleanup EXIT INT TERM
-
 sync_bundled_home_assets
 if [ -x "$APP_DIR/scripts/sync-matrix-agent-skills.sh" ] && [ -d "$APP_DIR/skills/matrix" ]; then
   MATRIX_SKILL_TARGETS=matrix,claude,codex \
@@ -83,9 +78,6 @@ if [ -f "$APP_DIR/packages/gateway/dist/shell/register-agent-bridges-cli.js" ]; 
 fi
 cd "$APP_DIR"
 if [ -f "$APP_DIR/packages/gateway/dist/main.js" ]; then
-  "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/dist/main.js" &
-else
-  "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/src/main.ts" &
+  exec "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/dist/main.js"
 fi
-gateway_pid="$!"
-wait "$gateway_pid"
+exec "$NODE_BIN" --import=tsx "$APP_DIR/packages/gateway/src/main.ts"

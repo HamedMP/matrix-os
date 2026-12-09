@@ -23,8 +23,12 @@ import {
   OSWindow,
   OS_WINDOW_SIDEBAR_WIDTH,
   TopBar,
+  TrafficLights,
 } from "./OSWindow";
+import { WindowChromeProvider, type WindowChrome } from "@matrix-os/ui/desktop";
 import { BotDetailsContext, SurfaceChromeContext, type SurfaceChromeSpec } from "./SurfaceChrome";
+import SurfaceIcon from "./SurfaceIcon";
+import { OSWindowStudioHeader, STUDIO_WINDOW_HEADER_HEIGHT } from "./StudioWindowHeader";
 import { HostedWorkSidebar, HOSTED_WORK_SIDEBAR_WIDTH } from "../work/HostedWorkSidebar";
 import { WorkSurfaceRuntimeProvider } from "../work/WorkSurfaceRuntime";
 import { MATRIX_FILE_DRAG_TYPE } from "../chat/attachments/matrix-file-attachment";
@@ -81,7 +85,10 @@ export default function DesktopSurfaceFrame({
   onMinimize,
   onMaximize,
   onBoundsChange,
+  studioChrome,
 }: {
+  /** WS-9 `studio_v2_ws9`: windows get the Figma 8.3 identity header; `subtitle` names the computer. */
+  studioChrome?: { subtitle: string };
   tab: Tab;
   surface: DesktopSurface;
   active: boolean;
@@ -203,6 +210,22 @@ export default function DesktopSurfaceFrame({
     captureTarget.addEventListener("lostpointercapture", finish);
   }, [interactionScale, isWindow, changeBounds, onFocus, bounds]);
 
+  // D-13: an app that draws the window's controls itself (Files, Figma 36.1) claims them, and the
+  // identity header steps aside while it does.
+  const [chromeClaimed, setChromeClaimed] = useState(false);
+  const claimChrome = useCallback(() => {
+    setChromeClaimed(true);
+    return () => setChromeClaimed(false);
+  }, []);
+  const windowChrome = useMemo<WindowChrome | null>(() => (isWindow && studioChrome ? {
+    controls: <TrafficLights onClose={onClose} onMinimize={onMinimize} onMaximize={onMaximize} />,
+    dragHandlers: {
+      onPointerDown: (event) => startPointerInteraction(event as ReactPointerEvent),
+      onDoubleClick: () => onMaximize(),
+    },
+    claim: claimChrome,
+  } : null), [claimChrome, isWindow, onClose, onMaximize, onMinimize, startPointerInteraction, studioChrome]);
+
   if (surface.mode === "closed") return null;
 
   const layoutRevision = [
@@ -247,10 +270,26 @@ export default function DesktopSurfaceFrame({
   const workChatTitle = isWorkSurface && tab.chatId
     ? surfaceChrome?.title ?? tab.chatTitle ?? "Chat"
     : undefined;
-  const showsSurfaceTopBar = isWindow
+  const studioWindow = Boolean(isWindow && studioChrome);
+  const studioHeader = studioWindow && studioChrome && !chromeClaimed ? (
+    <OSWindowStudioHeader
+      title={typeof workChatTitle === "string" ? workChatTitle : tab.title}
+      subtitle={studioChrome.subtitle}
+      icon={<SurfaceIcon tab={tab} size={14} />}
+      actions={surfaceChrome?.leftActions || surfaceChrome?.rightActions
+        ? <>{surfaceChrome.leftActions}{surfaceChrome.rightActions}</>
+        : undefined}
+      panelLabel={isWorkSurface ? "Toggle Chat sidebar" : "Toggle sidebar"}
+      onClose={onClose}
+      onMinimize={onMinimize}
+      onMaximize={onMaximize}
+      onDragStart={(event) => startPointerInteraction(event)}
+    />
+  ) : null;
+  const showsSurfaceTopBar = !studioWindow && (isWindow
     || isWorkSurface
     || Boolean(workChatTitle)
-    || Boolean(surfaceChrome && (!isWorkSurface || surfaceChrome.rightActions));
+    || Boolean(surfaceChrome && (!isWorkSurface || surfaceChrome.rightActions)));
 
   const frame = (
     <SurfaceChromeContext.Provider value={surfaceChromeHost}>
@@ -264,6 +303,8 @@ export default function DesktopSurfaceFrame({
       ) : undefined}
       safeAreaLayout={sidebarOwnsChrome ? "sidebar" : "pane"}
       topBarReservesSafeArea={isWindow || !isWorkSurface}
+      header={studioHeader}
+      headerHeight={STUDIO_WINDOW_HEADER_HEIGHT}
       topBar={showsSurfaceTopBar ? (
         <TopBar
           title={surfaceChrome?.hideTitle ? undefined : workChatTitle ?? (sidebarHidesTitle && !surfaceChrome?.showTitle ? undefined : surfaceChrome ? surfaceChrome.title : tab.title)}
@@ -318,6 +359,7 @@ export default function DesktopSurfaceFrame({
         inert={!interactive ? true : undefined}
       >
         <TabErrorBoundary tabTitle={tab.title} onClose={onClose}>
+          <WindowChromeProvider value={windowChrome}>
           <TabPane
             tab={tab}
             active={paneActive}
@@ -327,6 +369,7 @@ export default function DesktopSurfaceFrame({
             settingsSection={tab.kind === "settings" ? settingsSection : undefined}
             onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined}
           />
+          </WindowChromeProvider>
         </TabErrorBoundary>
       </div>
       </BotDetailsContext.Provider>

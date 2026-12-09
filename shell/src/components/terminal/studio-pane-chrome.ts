@@ -1,0 +1,37 @@
+"use client";
+
+import { createContext } from "react";
+import type { MachineConnection, StudioComputerIconKind, StudioStatusKind } from "@matrix-os/ui/studio";
+import type { TerminalPaneAction } from "@matrix-os/contracts";
+
+/**
+ * Studio's pane chrome for the Web Terminal (Figma 3b.1): with it, every pane gets the shared Studio pane header
+ * (title, directory, computer, its controls) instead of the floating "Pane controls" bar. Desktop and Canvas
+ * Terminal windows render without it and keep their own look.
+ */
+export interface StudioPaneChrome {
+  computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
+  /** The user's name for a pane's terminal (`workspaceId:tabId`), when known. */
+  titleOf: (sessionId: string | undefined) => string | null;
+  /** Herdr presence for a pane's terminal: agent, status and what it is doing. */
+  presenceOf?: (sessionId: string | undefined) => { agent: string | null; status: StudioStatusKind; activity: string | null } | null;
+  /** Herdr F2: renames a pane's terminal; omitted where renaming is unavailable. */
+  rename?: (sessionId: string, name: string) => void;
+  /** Bumped by F2; the focused pane's header starts renaming. */
+  renameRequest?: number;
+  /** Bumped by Cmd+F; the focused pane opens its find bar. */
+  findRequest?: number;
+  /** The hint row's right slot: "2 panes · <focused name>" (Figma 3b.1 Pane hints). */
+  summarySlot?: HTMLElement | null;
+}
+
+export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);
+
+/**
+ * Studio's Terminal tab runs pane actions (split, close, zoom, focus) on its own pane tree, as client-side views
+ * (spec 2706 "Panes"), instead of the computer's Zellij panes. Null outside Studio.
+ */
+export const StudioClientPaneActionsContext = createContext<((paneId: string, action: TerminalPaneAction) => void) | null>(null);
+
+/** The pane header's controls slot: undefined outside Studio (floating controls), null until it mounts. */
+export const PaneControlsHostContext = createContext<HTMLElement | null | undefined>(undefined);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { createSocketHealth } from "@/lib/socket-health";
 import { useTerminalSettings } from "@/stores/terminal-settings";
@@ -10,7 +10,8 @@ import { ImageAddon } from "@xterm/addon-image";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
-import { TerminalControls, createTerminalNativeHistory } from "@matrix-os/ui";
+import { createTerminalNativeHistory } from "@matrix-os/ui";
+import { PaneControls } from "./PaneControls";
 import { createTerminalKeyHandler } from "./terminal-key-handler";
 import { useWebTerminalControls } from "./useWebTerminalControls";
 import type { TerminalFontFamily, TerminalThemeId } from "@/stores/terminal-settings";
@@ -29,6 +30,8 @@ import {
   terminalLinksReducer,
 } from "./terminal-links";
 import { WebLinkProvider } from "./web-link-provider";
+import { registerTerminalAddressLinks } from "./terminal-address-links";
+import { watchTerminalLineReveal } from "./terminal-line-reveal";
 import { cacheTerminal, removeCached, takeCached, type CachedTerminal } from "./terminal-cache";
 import {
   closeStaleCachedSocket,
@@ -37,6 +40,7 @@ import {
 } from "./terminal-restore";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
 import { applyTerminalAppearance } from "./terminal-appearance";
+import { ringTerminalBell } from "./terminal-bell";
 import { buildTerminalFontStack } from "./terminal-fonts";
 import { createCodexTuiCompatTransform, transformTerminalOutputForCompat, type CodexTuiCompatTransform } from "./codex-tui-compat";
 import { createWebTerminalGridPresentation } from "./terminal-grid-presentation";
@@ -59,6 +63,8 @@ import {
   MAX_OSC52_BASE64_LENGTH,
   OSC52_ALLOWED_TARGETS,
   TERMINAL_FAST_SCROLL_SENSITIVITY,
+  TERMINAL_LEGACY_LINE_HEIGHT,
+  TERMINAL_LEGACY_OPTION_IS_META,
   TERMINAL_SCROLLBACK_LINES,
   TERMINAL_SCROLL_SENSITIVITY,
   applyXtermScrollOptions,
@@ -82,6 +88,8 @@ import {
   terminalWebSocketPathForSession,
 } from "./terminal-session-id";
 import { createXtermLogger } from "./xterm-logger";
+import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { createTerminalCreditAcker, type TerminalCreditAcker } from "@matrix-os/ui/terminal-credit";
 import { buildTerminalConnectionQuery } from "./terminal-connection-query";
 import { createColdReplayVisibility, type ColdReplayVisibility } from "./cold-replay-visibility";
 import { parseTerminalServerMessage, stripTerminalControls } from "./terminal-server-message";
@@ -93,23 +101,9 @@ import {
 } from "./terminal-clipboard-feedback";
 import { useTerminalFocusRequest } from "./useTerminalFocusRequest";
 import { useTerminalFilePaste } from "./useTerminalFilePaste";
+import { TERMINAL_OVERLAY_BASE_STYLE, TerminalConnectionNotice, type ConnectionNotice } from "./TerminalConnectionNotice";
 import type { TerminalCompatMode } from "@/stores/terminal-store";
 
-const TERMINAL_OVERLAY_BASE_STYLE: CSSProperties = {
-  position: "absolute",
-  top: 8,
-  left: 8,
-  right: 8,
-  zIndex: 20,
-  color: "#fff",
-  borderRadius: 8,
-  padding: "8px 12px",
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  fontSize: 13,
-  boxShadow: "0 2px 8px rgba(0,0,0,0.3)",
-};
 const TERMINAL_INPUT_CHUNK_CHARS = 32_768;
 
 function sendTerminalBinaryFrame(ws: WebSocket, terminalKey: string | null, data: string): boolean {
@@ -164,16 +158,25 @@ export function TerminalPane({
   shouldDestroyOnUnmount,
   allowRemoteResize = true,
   suppressNativeKeyboard = false,
+  ownership,
   canvasZoom = 1,
 }: TerminalPaneProps) {
+  const observeFirst = ownership === "observe-first";
   const terminalThemeId = useTerminalSettings((s) => s.themeId);
-  const terminalFontSize = useTerminalSettings((s) => s.fontSize);
-  const terminalFontFamily = useTerminalSettings((s) => s.fontFamily);
-  const terminalLigatures = useTerminalSettings((s) => s.ligatures);
-  const terminalCursorStyle = useTerminalSettings((s) => s.cursorStyle);
+  // The account look (spec 2772 B1) when studio_v2_terminals is on; local settings otherwise.
+  const accountXtermTheme = useTerminalSettings((s) => s.account?.xtermTheme ?? null);
+  const terminalFontSize = useTerminalSettings((s) => s.account?.fontSize ?? s.fontSize);
+  const terminalFontFamily = useTerminalSettings((s) => s.account?.fontFamily ?? s.fontFamily);
+  const terminalLigatures = useTerminalSettings((s) => s.account?.ligatures ?? s.ligatures);
+  const terminalCursorStyle = useTerminalSettings((s) => s.account?.cursorStyle ?? s.cursorStyle);
   const terminalSmoothScroll = useTerminalSettings((s) => s.smoothScroll);
-  const cursorBlink = useTerminalSettings((s) => s.cursorBlink);
-  const terminalSurfaceTheme = buildXtermTheme(theme, terminalThemeId);
+  const cursorBlink = useTerminalSettings((s) => s.account?.cursorBlink ?? s.cursorBlink);
+  const accountLineHeight = useTerminalSettings((s) => s.account?.lineHeight);
+  const accountScrollback = useTerminalSettings((s) => s.account?.scrollback);
+  const accountOptionAsMeta = useTerminalSettings((s) => s.account?.optionAsMeta);
+  const accountPadding = useTerminalSettings((s) => s.account?.padding);
+  const accountBell = useTerminalSettings((s) => s.account?.bell ?? "off");
+  const terminalSurfaceTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
   const terminalSurfaceBackground = terminalSurfaceTheme.background;
   // Visual-viewport state drives keyboard-aware re-fitting on mobile: when the
   // iOS soft keyboard opens the layout viewport doesn't shrink, so the terminal
@@ -203,13 +206,23 @@ export function TerminalPane({
   const webglAddonRef = useRef<DisposableWebglAddon | null>(null);
   const webglContextLossDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const webglRecreateAttemptedRef = useRef(false);
+  // One of the window's bounded WebGL contexts (spec 2772 P9); evicted, the pane draws with the DOM renderer.
+  const webglLeaseRef = useRef<WebglLease | null>(null);
+  // credit-v1 acks (spec 2772 P7); kept across cache restores that reuse the socket and its offer.
+  const creditAckerRef = useRef<TerminalCreditAcker | null>(null);
   const onDataDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const onBinaryDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const binaryInputSupportedRef = useRef(false);
   const hasWriteOwnershipRef = useRef(false);
   const hasExclusiveOwnershipRef = useRef(false);
-  const requestedOwnershipRef = useRef<"exclusive" | "observe" | null>(isFocused ? "exclusive" : null);
+  const requestedOwnershipRef = useRef<"exclusive" | "observe" | null>(observeFirst ? "observe" : isFocused ? "exclusive" : null);
   const onResizeDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const onBellDisposableRef = useRef<{ dispose: () => void } | null>(null);
+  const bellModeRef = useRef(accountBell);
+  // The account look can arrive while xterm is still loading; a terminal created
+  // after that reads these and re-applies the latest look once it exists.
+  const accountTerminalOptionsRef = useRef<{ lineHeight?: number; scrollback?: number; optionAsMeta?: boolean }>({});
+  const applyAccountAppearanceRef = useRef<() => void>(() => undefined);
   const initialStartupCommandRef = useRef(startupCommand);
   const [searchOpen, setSearchOpen] = useState(false);
   const [terminalLinks, dispatchTerminalLinks] = useReducer(
@@ -218,14 +231,14 @@ export function TerminalPane({
   );
   const [linkContextMenu, setLinkContextMenu] = useState<TerminalLinkMenuState | null>(null);
   const [clipboardFeedback, setClipboardFeedback] = useState<TerminalClipboardFeedback | null>(null);
-  const [connectionNotice, setConnectionNotice] = useState<"reconnecting" | "disconnected" | "elsewhere" | null>(null);
+  const [connectionNotice, setConnectionNotice] = useState<ConnectionNotice | null>(null);
   const [controlsConnection, setControlsConnection] = useState<{ sessionName: string | null; connected: boolean }>({ sessionName: null, connected: false });
-  const { controls, handleKeyEvent: handleControlKeyEvent } = useWebTerminalControls({
+  const { controls, handleKeyEvent: handleControlKeyEvent, paneMenu } = useWebTerminalControls({
     paneId, sessionName: controlsConnection.sessionName,
     enabled: controlsConnection.connected && isFocused && !isClosing,
     wsRef, termRef,
   });
-  const resumeLeaseRef = useRef<() => void>(() => undefined);
+  const resumeLeaseRef = useRef<(reason?: "session-change") => void>(() => undefined);
   const wasFocusedRef = useRef(isFocused);
   const outputBufferRef = useRef("");
   const commandBlockBufferRef = useRef("");
@@ -476,7 +489,7 @@ export function TerminalPane({
       hasReplayCursorRef.current = false;
       lastPresentationRevisionRef.current = -1;
       setControlsConnection({ sessionName: null, connected: false });
-      resumeLeaseRef.current();
+      resumeLeaseRef.current("session-change");
     }
   }, [initialSessionId]);
 
@@ -496,6 +509,7 @@ export function TerminalPane({
         setSearchOpen((prev) => !prev);
         return;
       }
+      if (detail.action === "clear") { termRef.current?.clear(); return; }
       if (detail.action === "paste") {
         pasteTerminalClipboardEvent(detail.submit === true);
         return;
@@ -597,6 +611,8 @@ export function TerminalPane({
       // renderer (the default once no WebGL addon is loaded).
       const disposeWebgl = () => {
         teardownWebglSubscription();
+        webglLeaseRef.current?.release();
+        webglLeaseRef.current = null;
         const addon = webglAddonRef.current;
         webglAddonRef.current = null;
         if (addon) {
@@ -617,7 +633,8 @@ export function TerminalPane({
       const cachedRestore = getCachedTerminalRestorePlan(takeCached(paneId));
       const cached = cachedRestore.cached;
       const canReuseCachedTerminal = cachedRestore.reuseTerminal;
-      const canReuseCachedSocket = cachedRestore.reuseSocket;
+      const canReuseCachedSocket = !observeFirst && cachedRestore.reuseSocket;
+      if (observeFirst) requestedOwnershipRef.current = "observe";
       if (cached && !canReuseCachedTerminal) {
         sessionIdRef.current = cachedRestore.sessionId;
         lastSeqRef.current = cachedRestore.lastSeq;
@@ -637,9 +654,19 @@ export function TerminalPane({
       let fitAddon: FitAddon;
       let searchAddon: unknown = null;
       let webglAddon: unknown = null;
+      let cancelWebglAfterPaint: (() => void) | null = null;
+      // Acks ride the pane's current socket; a gateway without credit-v1 never gets one.
+      const creditAcker = creditAckerRef.current ??= createTerminalCreditAcker({
+        send: (ack) => {
+          const ref = parseTerminalRefKey(sessionIdRef.current);
+          if (ref && wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: "credit", terminalRef: ref, ...ack }));
+          }
+        },
+      });
       let coldReplayVisibility: ColdReplayVisibility | null = null;
       let webSocketConnectPending = false;
-      const xtermTheme = buildXtermTheme(theme, terminalThemeId);
+      const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
       codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
 
       const nativeHistory = createTerminalNativeHistory({
@@ -733,6 +760,12 @@ export function TerminalPane({
           const addon = new WebglAddon();
           term.loadAddon(addon);
           webglAddonRef.current = addon;
+          webglLeaseRef.current?.release();
+          webglLeaseRef.current = terminalWebglPool.acquire(() => {
+            log("webgl-evicted");
+            webglLeaseRef.current = null;
+            disposeWebgl();
+          });
           wireWebglContextLoss(addon);
           log("webgl-enabled");
           return addon;
@@ -800,11 +833,13 @@ export function TerminalPane({
 
         if (disposed) return;
 
+        const accountTerminalOptions = accountTerminalOptionsRef.current;
         const xterm = new XTerm({
           cursorBlink,
           cursorStyle: terminalCursorStyle,
           smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
-          scrollback: TERMINAL_SCROLLBACK_LINES,
+          scrollback: accountTerminalOptions.scrollback ?? TERMINAL_SCROLLBACK_LINES,
+          ...(accountTerminalOptions.lineHeight !== undefined ? { lineHeight: accountTerminalOptions.lineHeight } : {}),
           scrollSensitivity: TERMINAL_SCROLL_SENSITIVITY,
           fastScrollSensitivity: TERMINAL_FAST_SCROLL_SENSITIVITY,
           scrollOnUserInput: true,
@@ -818,7 +853,7 @@ export function TerminalPane({
           linkHandler: { activate: activateTerminalLink },
           // Make ⌥ (Option) on macOS act as Meta — without this, Option+Left/Right
           // never reaches the shell as ESC-b / ESC-f, so word-jump is broken.
-          macOptionIsMeta: true,
+          macOptionIsMeta: accountTerminalOptions.optionAsMeta ?? TERMINAL_LEGACY_OPTION_IS_META,
           // Send a Unicode bullet for Option+key combos that fall through to the
           // browser instead of producing accented characters.
           macOptionClickForcesSelection: true,
@@ -843,12 +878,21 @@ export function TerminalPane({
         fitAddon = nextFitAddon;
         termRef.current = xterm;
         fitAddonRef.current = nextFitAddon;
+        // The options effect ran before this terminal existed; apply the latest account look now.
+        applyAccountAppearanceRef.current();
         scheduleStableFit();
 
-        // GPU renderer — instantiated after open() + initial fit(). Falls back
-        // to the DOM renderer automatically if WebGL is unavailable or the GL
-        // context is later lost (see enableWebgl / wireWebglContextLoss).
-        webglAddon = await enableWebgl();
+        // GPU renderer — after open(), the initial fit() and the first paint,
+        // so it never delays a terminal opening (spec 2772 P9). Falls back to
+        // the DOM renderer if WebGL is unavailable, evicted from the pool or
+        // its context is lost (see enableWebgl / wireWebglContextLoss).
+        if (!webglDisabled) {
+          cancelWebglAfterPaint = afterFirstPaint(() => {
+            void enableWebgl().then((addon) => {
+              webglAddon = addon;
+            });
+          });
+        }
 
         // Search addon
         try {
@@ -876,6 +920,8 @@ export function TerminalPane({
 
         // Link provider
         xterm.registerLinkProvider(new WebLinkProvider(xterm));
+        registerTerminalAddressLinks(xterm);
+        watchTerminalLineReveal(xterm, () => sessionIdRef.current);
 
         // OSC 52 clipboard handler — used by TUIs (Claude Code, tmux, neovim, ...)
         // to copy text to the host clipboard. Format: "<Pc>;<Pd>" where Pc is the
@@ -1091,6 +1137,7 @@ export function TerminalPane({
           wsRef.current = null;
           hasWriteOwnershipRef.current = false;
           hasExclusiveOwnershipRef.current = false;
+          if (observeFirst) requestedOwnershipRef.current = "observe";
           setControlsConnection({ sessionName: null, connected: false });
           heartbeatRef.current?.stop();
           nativeHistory.attach(false);
@@ -1147,10 +1194,16 @@ export function TerminalPane({
         };
 
         ws.onmessage = (evt) => {
+          const raw = typeof evt.data === "string" ? evt.data : "";
           if (!isCurrentWs()) {
+            // Output this pane no longer shows still counts as taken under credit-v1;
+            // otherwise a socket kept across a cache restore would stall at its window.
+            if (wsRef.current === ws && raw.includes("\"end\"")) {
+              const dropped = parseTerminalServerMessage(raw);
+              if (dropped?.type === "output" && dropped.end !== null) creditAcker.written(dropped.end, creditAcker.token());
+            }
             return;
           }
-          const raw = typeof evt.data === "string" ? evt.data : "";
           const msg = parseTerminalServerMessage(raw);
           if (!msg) {
             return;
@@ -1173,13 +1226,14 @@ export function TerminalPane({
               binaryInputSupportedRef.current = msg.capabilities.includes("binary-input-v1");
               hasWriteOwnershipRef.current = msg.ownership === "writer";
               nativeHistory.attach(msg.capabilities.includes("native-scroll-v1"));
+              creditAcker.offer(msg.credit);
               hasExclusiveOwnershipRef.current = msg.leaseEpoch !== null;
               requestedOwnershipRef.current = hasExclusiveOwnershipRef.current
                 ? "exclusive"
                 : msg.ownership === "observer"
                   ? "observe"
                   : null;
-              setConnectionNotice(msg.ownership === "observer" ? "elsewhere" : null);
+              setConnectionNotice(msg.ownership === "observer" ? (observeFirst ? "watching" : "elsewhere") : null);
               log("attached", {
                 attachedSessionId: msg.sessionId,
                 state: msg.state,
@@ -1228,12 +1282,20 @@ export function TerminalPane({
               applyCanonicalGridSize(msg);
               break;
 
-            case "output":
-              term.write(transformTerminalOutputForCompat(
+            case "output": {
+              const outputText = transformTerminalOutputForCompat(
                 msg.data,
                 compatModeRef.current,
-                codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId)),
-              ));
+                codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId, accountXtermTheme)),
+              );
+              const creditEnd = msg.end;
+              if (creditEnd === null) {
+                term.write(outputText);
+              } else {
+                // credit-v1: the bytes count as consumed once xterm has parsed them.
+                const creditToken = creditAcker.token();
+                term.write(outputText, () => creditAcker.written(creditEnd, creditToken));
+              }
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
                 hasReplayCursorRef.current = true;
@@ -1263,6 +1325,16 @@ export function TerminalPane({
                   commandBlockBufferRef.current = commandBlockBufferRef.current.slice(-1_000_000);
                 }
               }
+              break;
+            }
+
+            case "resync":
+              // credit-v1: this viewer fell behind; an authoritative screen follows and replaces it.
+              log("credit-resync", { reason: msg.reason, generation: msg.generation });
+              creditAcker.resync(msg.generation);
+              hasReplayCursorRef.current = false;
+              clearLinkDetectTimer();
+              outputBufferRef.current = "";
               break;
 
             case "snapshot":
@@ -1441,10 +1513,11 @@ export function TerminalPane({
           });
       }
 
-      resumeLeaseRef.current = () => {
+      resumeLeaseRef.current = (reason) => {
         if (disposed || isClosingRef.current) return;
-        if (hasExclusiveOwnershipRef.current) return;
-        requestedOwnershipRef.current = "exclusive";
+        const switchingObservedSession = observeFirst && reason === "session-change";
+        if (hasExclusiveOwnershipRef.current && !switchingObservedSession) return;
+        requestedOwnershipRef.current = switchingObservedSession ? "observe" : "exclusive";
         if (webSocketConnectPending) {
           // The pending URL was built with the focus state captured when the
           // request started. Invalidate it before reconnecting so a pane that
@@ -1512,6 +1585,7 @@ export function TerminalPane({
       document.addEventListener("visibilitychange", onVisibilityChange);
 
       const onLinkContextMenu = (event: MouseEvent) => {
+        if (paneMenu) return; // Studio: the pane menu (Figma 19.5) owns right-click.
         const cell = terminalCellFromPointer(term, event.clientX, event.clientY);
         const link = cell ? findTerminalLinkAtCell(term, cell) : null;
         event.preventDefault();
@@ -1552,6 +1626,11 @@ export function TerminalPane({
             return;
           }
         }
+      });
+
+      onBellDisposableRef.current?.dispose();
+      onBellDisposableRef.current = term.onBell(() => {
+        ringTerminalBell(bellModeRef.current, containerRef.current);
       });
 
       onResizeDisposableRef.current?.dispose();
@@ -1614,7 +1693,11 @@ export function TerminalPane({
         // Drop the context-loss subscription on every path. Cache paths dispose
         // the live WebGL renderer before detaching the retained xterm element;
         // destroy paths let term.dispose() dispose loaded addons.
+        cancelWebglAfterPaint?.();
         teardownWebglSubscription();
+        // Every path gives the pool slot back; the addon itself goes with the terminal or below.
+        webglLeaseRef.current?.release();
+        webglLeaseRef.current = null;
         onDataDisposableRef.current?.dispose();
         onDataDisposableRef.current = null;
         onBinaryDisposableRef.current?.dispose();
@@ -1622,6 +1705,8 @@ export function TerminalPane({
         binaryInputSupportedRef.current = false;
         onResizeDisposableRef.current?.dispose();
         onResizeDisposableRef.current = null;
+        onBellDisposableRef.current?.dispose();
+        onBellDisposableRef.current = null;
         const shouldCache = !isClosingRef.current && (shouldCacheOnUnmountRef.current?.(paneId) ?? true);
         const shouldDestroy = shouldDestroyOnUnmountRef.current?.(paneId) ?? false;
         log("cleanup", {
@@ -1663,7 +1748,7 @@ export function TerminalPane({
           }
 
           const cachedSessionId = sessionIdRef.current ?? "";
-          const retainSocket = !isCanonicalShellSessionId(cachedSessionId);
+          const retainSocket = !observeFirst && !isCanonicalShellSessionId(cachedSessionId);
           cacheTerminal(paneId, {
             terminal: term,
             fitAddon,
@@ -1697,15 +1782,26 @@ export function TerminalPane({
     claudeMode,
     cwd,
     allowRemoteResize,
+    observeFirst,
     paneId,
     suppressNativeKeyboard,
   ]);
 
   useEffect(() => {
-    const xtermTheme = buildXtermTheme(theme, terminalThemeId);
-    codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
+    bellModeRef.current = accountBell;
+  }, [accountBell]);
 
-    if (termRef.current && fitAddonRef.current) {
+  useEffect(() => {
+    const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
+    codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
+    accountTerminalOptionsRef.current = {
+      ...(accountLineHeight !== undefined ? { lineHeight: accountLineHeight } : {}),
+      ...(accountScrollback !== undefined ? { scrollback: accountScrollback } : {}),
+      ...(accountOptionAsMeta !== undefined ? { optionAsMeta: accountOptionAsMeta } : {}),
+    };
+
+    const apply = () => {
+      if (!termRef.current || !fitAddonRef.current) return;
       applyXtermSurfaceBackground(
         (termRef.current as { element?: HTMLElement }).element,
         xtermTheme.background,
@@ -1723,12 +1819,26 @@ export function TerminalPane({
           smoothScrollDuration: terminalSmoothScroll ? 125 : 0,
           ligatures: terminalLigatures,
           fit: !Boolean(sessionIdRef.current && isCanonicalShellSessionId(sessionIdRef.current)),
+          // Without the account look a reused terminal returns to the local values, not the last account ones.
+          lineHeight: accountLineHeight ?? TERMINAL_LEGACY_LINE_HEIGHT,
+          scrollback: accountScrollback ?? TERMINAL_SCROLLBACK_LINES,
+          macOptionIsMeta: accountOptionAsMeta ?? TERMINAL_LEGACY_OPTION_IS_META,
+          // Without the account look the xterm element has no padding (the container keeps its gutter).
+          padding: accountPadding ?? 0,
         },
       );
       softGridLayoutRef.current?.();
       viewportMeasureRef.current?.();
-    }
+    };
+    // Only the account look needs a late re-apply; local settings are read at creation.
+    applyAccountAppearanceRef.current = accountXtermTheme ? apply : () => undefined;
+    apply();
   }, [
+    accountLineHeight,
+    accountOptionAsMeta,
+    accountPadding,
+    accountScrollback,
+    accountXtermTheme,
     cursorBlink,
     terminalCursorStyle,
     terminalFontFamily,
@@ -1744,8 +1854,8 @@ export function TerminalPane({
   useEffect(() => {
     const becameFocused = isFocused && !wasFocusedRef.current;
     wasFocusedRef.current = isFocused;
-    if (becameFocused) resumeLeaseRef.current();
-  }, [isFocused]);
+    if (becameFocused && !observeFirst) resumeLeaseRef.current();
+  }, [isFocused, observeFirst]);
 
   // Re-fit the terminal whenever the visual viewport changes (soft keyboard
   // open/close, URL-bar collapse, orientation). The document viewport is
@@ -1800,7 +1910,7 @@ export function TerminalPane({
 
   return (
     <div className="ph-no-capture flex h-full w-full min-h-0 min-w-0 flex-col" style={{ backgroundColor: terminalSurfaceBackground }}>
-      <TerminalControls layers={{ popover: SHELL_Z_INDEX.popover, dialog: SHELL_Z_INDEX.appDialog }} controls={controls} theme={terminalSurfaceTheme}
+      <PaneControls layers={{ popover: SHELL_Z_INDEX.popover, dialog: SHELL_Z_INDEX.appDialog }} controls={controls} theme={terminalSurfaceTheme}
         attachment={{ enabled: controls.enabled, onSelectFiles: attachFiles }} />
     {/* react-doctor-disable-next-line react-doctor/no-static-element-interactions, react-doctor/click-events-have-key-events -- presentational click-to-focus wrapper: clicking anywhere in the pane forwards focus to the embedded xterm terminal, which is itself the keyboard-interactive element (its textarea is in natural tab order). This div is not a control, so a role/tabIndex would be misleading; keyboard users interact with the terminal directly. */}
     <div
@@ -1812,8 +1922,9 @@ export function TerminalPane({
       style={{
         outline: isFocused ? "1px solid var(--primary)" : "none",
         outlineOffset: "-1px",
-        // Left gutter so the prompt isn't jammed against the window edge.
-        paddingLeft: 12,
+        // Left gutter so the prompt isn't jammed against the window edge; the
+        // account look pads the xterm element itself instead (fit subtracts it).
+        paddingLeft: accountPadding !== undefined ? 0 : 12,
         backgroundColor: terminalSurfaceBackground,
       }}
       onPointerDown={handleFocus}
@@ -1842,34 +1953,16 @@ export function TerminalPane({
               padding: "0 4px",
               lineHeight: 1,
             }}
-          >
-            x
-          </button>
+          >x</button>
         </div>
       )}
       {connectionNotice && !clipboardFeedback && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            ...TERMINAL_OVERLAY_BASE_STYLE,
-            top: terminalLinks.presentation === "expanded" ? 76 : 8,
-            left: "50%",
-            right: "auto",
-            transform: "translateX(-50%)",
-            width: "max-content",
-            maxWidth: "calc(100% - 32px)",
-            background: connectionNotice === "reconnecting"
-              ? "rgba(146, 64, 14, 0.95)"
-              : "rgba(63, 63, 70, 0.95)",
-          }}
-        >
-          {connectionNotice === "reconnecting"
-            ? "Reconnecting terminal..."
-            : connectionNotice === "elsewhere"
-              ? <><span>Live on another device.</span><button type="button" onClick={() => resumeLeaseRef.current()}>Continue here</button></>
-              : "Terminal disconnected"}
-        </div>
+        <TerminalConnectionNotice
+          notice={connectionNotice}
+          top={terminalLinks.presentation === "expanded" ? 76 : 8}
+          observeFirst={observeFirst}
+          onClaim={() => resumeLeaseRef.current()}
+        />
       )}
       <TerminalLinksTray
         state={terminalLinks}

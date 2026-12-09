@@ -1,18 +1,18 @@
 import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons";
-import { useEffect } from "react";
+import { useMemo, useEffect } from "react";
+import { createOwnedComputersTransport } from "../owned-computers-transport";
+import { OwnedComputersPanel } from "@matrix-os/ui/owned-computers";
+import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { studioHost } from "@matrix-os/ui/studio";
+import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
+  matrixComputerAvailabilityLabel,
   type MatrixComputer,
 } from "@matrix-os/contracts";
 import { Button } from "../../../design/primitives";
 import { useConnection } from "../../../stores/connection";
 import { useRuntimeComputers } from "../../../stores/runtime-computers";
 import { Card, Empty, SettingsSectionHeader } from "./section-kit";
-
-const STATUS_LABEL: Record<MatrixComputer["availability"], string> = {
-  available: "Available",
-  starting: "Starting",
-  unavailable: "Unavailable",
-};
 
 function ComputerCard({
   computer,
@@ -29,7 +29,7 @@ function ComputerCard({
   const buttonLabel = selected
     ? "Current computer"
     : unavailable
-      ? `${computer.label} is ${computer.availability}`
+      ? `${computer.label} is ${matrixComputerAvailabilityLabel(computer).toLowerCase()}`
       : `Use ${computer.label}`;
 
   return (
@@ -60,7 +60,7 @@ function ComputerCard({
           <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-tertiary)" }}>
             <span className="truncate">{computer.handle}</span>
             <span aria-hidden="true">·</span>
-            <span>{STATUS_LABEL[computer.availability]}</span>
+            <span>{matrixComputerAvailabilityLabel(computer)}</span>
           </div>
         </div>
       </div>
@@ -79,6 +79,10 @@ function ComputerCard({
 }
 
 export default function RuntimeSection() {
+  const isFlagOn = useDesktopFlagLookup();
+  // Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card.
+  // Figma 3g.8: a paired node's row chevron opens its detail in place of the list.
+  const nodes = useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG), withDetail: true });
   const connectionStatus = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const platformHost = useConnection((state) => state.platformHost);
@@ -94,6 +98,9 @@ export default function RuntimeSection() {
   // The inventory response's selectedSlot reflects the credential in use; the
   // persisted profile slot is only a fallback until the first refresh lands.
   const selectedSlot = serverSelectedSlot ?? runtimeSlot;
+  const api = useConnection((state) => state.api);
+  const userId = useConnection((state) => state.userId);
+  const ownedTransport = useMemo(() => api && createOwnedComputersTransport(api), [api]);
 
   useEffect(() => {
     void refresh();
@@ -160,6 +167,17 @@ export default function RuntimeSection() {
             Couldn&apos;t switch computers. Try again.
           </p>
         ) : null}
+      </Card>
+      <Card>
+        {nodes.selected ? (
+          <ComputeNodeDetailPanel key={nodes.selected.id} node={nodes.selected} at={nodes.at} client={computeNodesClient()}
+            onBack={nodes.closeDetail} onRemoved={() => { nodes.closeDetail(); nodes.refresh(); }} />
+        ) : ownedTransport ? (
+          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodes.rows}
+            onPairNode={isFlagOn(COMPUTE_NODES_FLAG) ? () => studioHost.host.openTab(addComputerTabRef(), { title: ADD_COMPUTER_TITLE }) : undefined} />
+        ) : (
+          <Empty text="Sign in to manage your own computers." />
+        )}
       </Card>
     </>
   );

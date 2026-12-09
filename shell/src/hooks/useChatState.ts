@@ -35,6 +35,8 @@ export interface ChatState {
   chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
   /** The newest run start/end/wait changes, each tagged with its revision. */
   chatRunStatusChange?:import("@/hooks/useCanonicalChatState").ChatRunStatusChanges;
+  /** WS-5 Plan mode: the latest message is the reply of a completed Plan run (Approve plan). */
+  planAwaitingApproval?: boolean;
   navigationPage?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["navigationPage"];
   searchConversations?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["search"];
   navigationUpdatedAt?: number;
@@ -78,7 +80,7 @@ export interface ChatState {
   /** Cancellable run from the selected canonical Chat detail, separate from admission/loading. */
   activeRunId?: string;
   /** Name of the currently-running tool, or null when the agent is just
-      generating text. Drives the global AgentStatusCard's stage label. */
+      generating text. */
   currentTool: string | null;
   connected: boolean;
   queue: QueuedMessage[];
@@ -143,6 +145,8 @@ export interface ChatSubmitOptions {
   modelOptions?: Array<{ id: string; value: string | boolean }>;
   effort?: string;
   accessSourceId?: string;
+  /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
+  replyToMessageId?: string;
 }
 
 export function useChatState(): ChatState {

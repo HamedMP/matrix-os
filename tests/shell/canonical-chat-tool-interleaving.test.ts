@@ -78,4 +78,19 @@ describe("Web canonical transcript tool interleaving", () => {
     const value = detail([assistant("msg_a", 2, "Answer")], [tool("t1", 1), tool("t2", 2), delta("msg_a", 3)]);
     expect(shape(value)).toEqual(["Prompt", "tools:Tool t1,Tool t2", "Answer"]);
   });
+
+  it("gives each tool row its run's start and end so the work header can say how long it took", () => {
+    const value = detail([assistant("msg_a", 2, "Answer")], [tool("t1", 1), delta("msg_a", 2)]);
+    value.runs[0] = { ...value.runs[0]!, startedAt: at(0), completedAt: at(48) } as typeof value.runs[number];
+    const row = projectCanonicalTranscript(value).find((message) => message.tool);
+    expect(row?.timestamp).toBe(Date.parse(at(0)));
+    expect(row?.metadata?.runCompletedAt).toBe(Date.parse(at(48)));
+  });
+
+  it("marks only the live tail of an active run as running work", () => {
+    const value = detail([assistant("msg_a", 2, "First")], [tool("t1", 1), delta("msg_a", 2), tool("t2", 3)]);
+    value.runs[0] = { ...value.runs[0]!, status: "running", startedAt: at(0), completedAt: undefined } as typeof value.runs[number];
+    const rows = projectCanonicalTranscript(value).filter((message) => message.tool);
+    expect(rows.map((row) => [row.tool, row.metadata?.runActive === true])).toEqual([["Tool t1", false], ["Tool t2", true]]);
+  });
 });

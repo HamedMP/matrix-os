@@ -1,4 +1,8 @@
 import { bootstrapProjectSetups, type ChatProjectSetupsTable } from "./project-setup-database.js";
+import { bootstrapMasterChats } from "./master-chat-database.js";
+import { bootstrapChatBranching, bootstrapChatRewoundColumn } from "./branching-database.js";
+import { bootstrapMemory } from "../memory/database.js";
+import { bootstrapChatDefaults } from "./chat-defaults-repository.js";
 import { bootstrapCompanyDriveSharingIndexes } from "./drive-sharing-guard.js";
 import { bootstrapBrowserApprovalMetadata } from "./browser-approval-database.js";
 import { bootstrapChatDriveProjects } from "./drive-project-database.js";
@@ -41,6 +45,7 @@ export interface ChatsTable {
   archived_at: Timestamp | null;
   attention: "none" | "approval_required" | "input_required" | "failed";
   revision: ColumnType<number, number | undefined, number>;
+  last_turn_revision: Generated<number | null>;
   message_count: ColumnType<number, number | undefined, number>;
   collaboration: JsonValue | null;
   user_state: JsonValue | null;
@@ -91,6 +96,8 @@ export interface ChatMessagesTable {
   byte_count: number;
   search_text: string;
   created_at: Timestamp;
+  /** Assistant replies: the Run's latest activity sequence when the reply last changed. Added by `bootstrapChatRewoundColumn`. */
+  run_activity_seq?: string | number | null;
 }
 
 export interface ChatSideThreadsTable {
@@ -111,6 +118,8 @@ export interface ChatSideMessagesTable {
   content: string;
   client_request_id: string;
   created_at: Timestamp;
+  /** The anchor this message was asked under (null: the whole chat). Added by `bootstrapChatBranching`. */
+  forked_from_seq?: string | number | null;
 }
 
 /** Encrypted assistant-prose values are never projected into normal Chat rows. */
@@ -230,6 +239,8 @@ export interface ChatRunEventsTable {
   chat_id: string;
   run_id: string;
   run_seq: Generated<number | null>;
+  /** Position in the Run's write order, moved by every insert and rewrite. Added by `bootstrapChatBranching`. */
+  write_seq?: string | number | null;
   event: JsonValue;
   occurred_at: Timestamp;
 }
@@ -268,6 +279,7 @@ export interface ChatOutboxTable {
   chat_id: string;
   revision: number;
   event_type: string;
+  revision_run_id: Generated<string | null>;
   payload: JsonValue;
   created_at: Timestamp;
 }
@@ -370,6 +382,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
     )
   `.execute(db);
   await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE chats ADD COLUMN IF NOT EXISTS last_turn_revision BIGINT`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_side_threads (
       id TEXT PRIMARY KEY,
@@ -441,6 +454,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   // can run before the columns exist.
   await sql`ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS actor_id TEXT`.execute(db);
   await bootstrapMessagePurpose(db);
+  await bootstrapChatRewoundColumn(db);
   await sql`
     CREATE TABLE IF NOT EXISTS chat_attachments (
       id TEXT PRIMARY KEY,
@@ -774,6 +788,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
+  await sql`ALTER TABLE chat_outbox ADD COLUMN IF NOT EXISTS revision_run_id TEXT`.execute(db);
   // Pre-release previews wrote draft parts into messages and captured outbox
   // content. Remove those optional drafts once, keeping the reply and cursor.
   // The column and cleanup commit together so a failed upgrade can retry.
@@ -855,11 +870,16 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_messages_search ON chat_messages USING GIN (to_tsvector('simple', search_text)) WHERE state = 'committed'`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_outbox_owner_cursor ON chat_outbox(owner_type, owner_id, cursor)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chat_outbox_chat_revision ON chat_outbox(chat_id, revision)`.execute(db);
   await bootstrapChatReadState(db);
   await bootstrapChatDriveProjects(db);
   await bootstrapChatExecutionDefaults(db);
   await bootstrapCompanyDriveSharingIndexes(db);
   await bootstrapBrowserApprovalMetadata(db);
+  await bootstrapMasterChats(db);
+  await bootstrapChatBranching(db);
+  await bootstrapMemory(db);
+  await bootstrapChatDefaults(db);
 }
 
 // Existing history starts read once on upgrade; subsequent bootstraps preserve user choices.

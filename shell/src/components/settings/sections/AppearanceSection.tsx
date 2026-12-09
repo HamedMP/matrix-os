@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useId } from "react";
+import { StudioThemesBlock } from "./StudioThemesBlock";
 import { useTheme } from "@/hooks/useTheme";
 import { saveDesktopConfigPatch, useDesktopConfig, buildMeshGradient, BUNDLED_WALLPAPERS, wallpaperUrl, type DesktopConfig } from "@/hooks/useDesktopConfig";
 import { useDesktopConfigStore, type DockConfig } from "@/stores/desktop-config";
@@ -156,11 +157,9 @@ export function AppearanceSection() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-6 space-y-8">
+    <div className="space-y-8">
       <h2 className="text-lg font-semibold">Appearance</h2>
-
-      {/* ── Design ───────────────────────────── */}
-      <ThemeSettings />
+      <StudioThemesBlock>{(galleryReady) => <ThemeSettings showThemePickers={!galleryReady} />}</StudioThemesBlock>
       <DesignPicker />
 
       {/* ── Background ─────────────────────────── */}

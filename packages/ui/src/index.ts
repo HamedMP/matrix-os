@@ -31,6 +31,7 @@ export type { TooltipProps } from "./Tooltip.js";
 export { cn } from "./cn.js";
 
 export { AgentsProvidersView } from "./agents-providers/AgentsProvidersView.js";
+export { StudioChatDefaults } from "./agents-providers/StudioChatDefaults.js";
 export {
   GITHUB_DEVELOPER_SERVICE_ID,
   GithubDeveloperAccess,
@@ -94,11 +95,13 @@ export {
   deriveCanonicalProviderChoices,
   orderCanonicalProviderInstancesForDefault,
 } from "./canonical-provider-choice.js";
+export { readProviderSettingsStream } from "./agents-providers/provider-settings-stream.js";
 export { canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "./provider-projection-paths.js";
 export type { CanonicalProviderChoice } from "./canonical-provider-choice.js";
 export {
   applyCanonicalComposerPreference,
   canonicalComposerSelectionIsAvailable,
+  canonicalComposerSelectionIsRunnable,
   changeCanonicalComposerInstance,
   createCanonicalComposerSelection,
   providerInstanceIsLocked,
@@ -281,6 +284,7 @@ export { ChatNoticeCard, type ChatNoticeCardAction } from "./chat/ChatNoticeCard
 export { useFileDownload, type FileDownloadTransport, type FileDownloadController } from "./files/use-file-download.js";
 export { filePreviewContentUrl, filePreviewMetadataUrl } from "./files/file-preview-policy.js";
 export { FilePreviewContent, type FilePreviewContentProps } from "./files/FilePreviewContent.js";
+export { EditorFileTabs } from "./files/EditorFileTabs.js";
 export { FilePreviewActions } from "./files/FilePreviewActions.js";
 export { copyFileImage, savePreviewBlob } from "./files/file-image-actions.js";
 
@@ -346,6 +350,7 @@ export {
   type ConnectPollOptions,
 } from "./integrations/connect-poll.js";
 export { WhatsAppSettingsPanel } from './messaging/WhatsAppSettingsPanel.js';
+export { SlackStorageNotice, useMessagingV2, SlackWorkspacePanel, MessagingOverviewList, RabbitChannelPanel, createMessagingClient, createFetchMessagingTransport, MessagingRequestError, type MessagingClient, type MessagingTransport } from './messaging/index.js';
 export type { LocalChatgptPlanClient, LocalChatgptPlanStatus } from "./agents-providers/local-chatgpt-plan-client.js";
 export { createMatrixAnthropicConnectionClient, type MatrixAnthropicConnectionClient } from "./agents-providers/matrix-anthropic-connection-client.js";
 
@@ -358,6 +363,8 @@ export { botSubmissionParts } from "./chat-agents/bots/bot-submission.js";
 export { ChatRailSection } from "./chat/ChatRailSection.js";
 export { SideChatPanel, type SideChatClient } from "./chat/SideChatPanel.js";
 export { ArchivedChatsPage, type ChatArchiveClient } from "./chat/ArchivedChatsPage.js";
+export { archivedPlaceLabel, archivedRestoredSentence, ARCHIVE_RESTORE_UNDO_MS, ARCHIVE_DELETE_HOLD_MS, type ArchivedStudioOptions } from "./chat/archive-studio.js";
+export { ARCHIVED_SOURCE_LIMIT, mergeArchivedItems, type ArchivedItem, type ArchivedKind, type ArchivedSource, type ArchivedSourceState } from "./chat/archived-items.js";
 export { ChatArchiveFeedback, ChatLifecycleToast, type ChatArchiveNotice } from "./chat/ChatArchiveFeedback.js";
 export { requestChatArchiveUndoShortcut } from "./chat-archive-shortcut.js";
 export { ChatInspectorFileRoot, ChatMessageFileLink, ChatInspectorTabs, ChatInspectorNewTab, ChatInspectorFileHeader, InspectorToolIcon, type InspectorTabItem, type InspectorTool } from "./chat/ChatInspectorTabs.js";
@@ -365,6 +372,7 @@ export { ChatInspectorResizeHandle } from "./chat/ChatInspectorTabs.js";
 export { ChatMenuActionLabel } from "./chat/ChatContextMenu.js";
 export { ChatSourceFilterMenu } from "./chat/ChatContextMenu.js";
 export { SupervisedToolApprovalBar, SupervisedToolApprovalCard } from "./chat/SupervisedToolApprovalCard.js";
+export { ChatApprovalDock, ChatApprovalDockProvider } from "./chat/chat-approval-dock.js";
 
 export { OverflowingChatTitle } from "./chat/OverflowingChatTitle.js";
 
@@ -406,9 +414,13 @@ export { ChatComposerSelect, type ChatComposerSelectOption } from "./chat/compos
 export { ChatComposerOptionControls, ChatComposerAttachButton, type ChatComposerOptionControl } from "./chat/composer/ChatComposerOptionControls.js";
 export { chatPermissionModeLabel } from "./chat/composer/permission-mode-label.js";
 export { ChatModelPicker } from "./chat/composer/ChatModelPicker.js";
+export { StudioModelPickerContent, type StudioModelPickerContentProps, type StudioModelPickerEffort } from "./chat/composer/StudioModelPicker.js";
+export { ChatDiffCard, chatDiffDisplayPath, type ChatDiffCardProps } from "./chat/ChatDiffCard.js";
+export { ChatPlanCard, type ChatPlanCardProps } from "./chat/ChatPlanCard.js";
+export { ChatRunOnMenu, type ChatRunOnMenuProps, type ChatRunOnComputer, type ChatRunOnHarness, type ChatRunOnLoginState } from "./chat/composer/ChatRunOnMenu.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
-export { ChatSpeechInputButton, ChatSpeechQuotaStatus } from "./speech/ChatSpeechInputButton.js";
+export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";
 export { ChatNewChatContent, ChatStarterCards, ChatComposerColumn } from "./chat/new-chat/ChatNewChatContent.js";
 export { createRoutineActionClient, createRoutineActionBrowserClient, type RoutineActionClient, type RoutineActionRequest } from "./routine-action/client.js";
 export { RoutineActionConfirmation } from "./routine-action/RoutineActionConfirmation.js";
@@ -447,3 +459,7 @@ export { GmailConnectionChoice } from "./integrations/GmailConnectionChoice.js";
 export { useGmailConnectionChoice } from "./integrations/use-gmail-connection-choice.js";
 
 export { NotificationSettingsPanel } from "./notifications/NotificationSettingsPanel.js";
+export * from "./chat/ws5-index.js";
+export * from "./memory/index.js";
+export * from "./source-control/index.js";
+export * from "./studio-ports/index.js";

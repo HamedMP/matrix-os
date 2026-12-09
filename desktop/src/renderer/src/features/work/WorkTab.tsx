@@ -9,7 +9,7 @@ import { ChatAgentsWorkspace, ChatAgentsContent, useChatAgentsNavigation } from 
 import { ChatSharingButton } from "../chat/ChatSharingButton";
 import { ChatFileNavigationProvider } from "./ChatFileNavigation";
 import { CanonicalChatClientProvider } from "../chat/CanonicalChatClientContext";
-import { ArrowLeft, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen } from "@renderer/lib/hugeicons";
+import { ArrowLeft, FileText, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen, SquareTerminal } from "@renderer/lib/hugeicons";
 import {
   useCallback,
   useEffect,
@@ -41,8 +41,9 @@ import { ProjectLanding } from "../project/ProjectLanding";
 import ProjectChatsView from "../project/ProjectChatsView";
 import ProjectsIndex from "../project/ProjectsIndex";
 import { WorkRail } from "./WorkRail";
+import { useDesktopRowFork } from "../chat/use-desktop-row-fork";
 import { WorkArchiveProvider, WorkArchiveOutlet, useWorkArchiveNavigation } from "./WorkSurfaceRuntime";
-import { WorkFilesInspector } from "./WorkFilesInspector";
+import { WorkFilesInspector, type WorkInspectorShowTabRequest } from "./WorkFilesInspector";
 import { BotHeaderBindingContext, BotHeaderContext, useSurfaceChromeHost } from "../desktop-shell/SurfaceChrome";
 import { useWorkBotHeaderBinding } from "./use-work-bot-header-binding";
 import { OS_WINDOW_GESTURE_HEIGHT, OS_WINDOW_PANE_TRIGGER_CLASS_NAME } from "../desktop-shell/OSWindow";
@@ -76,6 +77,7 @@ export function ResponsiveWorkInspector({
   initialTerminal,
   resolveDraftChatId,
   onDraftTerminalCreated,
+  showTabRequest,
 }: {
   detail?: CanonicalChatDetailResponse;
   scope?: WorkFilesScope;
@@ -97,6 +99,7 @@ export function ResponsiveWorkInspector({
   initialTerminal?: { chatId: string; session: TerminalSessionSummary };
   resolveDraftChatId?: () => Promise<string | null>;
   onDraftTerminalCreated?: (chatId: string, session: TerminalSessionSummary) => void;
+  showTabRequest?: WorkInspectorShowTabRequest;
 }) {
   return <>
     <div
@@ -119,6 +122,7 @@ export function ResponsiveWorkInspector({
         initialTerminal={initialTerminal}
         resolveDraftChatId={resolveDraftChatId}
         onDraftTerminalCreated={onDraftTerminalCreated}
+        {...(showTabRequest ? { showTabRequest } : {})}
         active={active && visible}
         className="h-full w-full"
         onClose={showInlineControls ? onClose : undefined}
@@ -241,7 +245,7 @@ function WorkTabContent({
     if (hostedRuntime || !api || !visible) return null;
     return createCanonicalChatEventSource({
       openStream({ cursor, signal }) {
-        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatFollowUpSuggestionsUrl(chatMessageVersionUrl("/api/chats/events", true))))), {
+        return api.openStream(chatImportSourceVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatFollowUpSuggestionsUrl(chatMessageVersionUrl("/api/chats/events", true))), "2")), {
           accept: "text/event-stream",
           signal,
           timeoutMs: 5 * 60 * 1000,
@@ -379,6 +383,15 @@ function WorkTabContent({
       ? { ...current, inspectorOpen: true, narrowPane: "inspector", narrowPaneRouteKey: routeKey }
       : { ...current, inspectorOpen: true, ...(layout === "medium" ? { navigationOpen: false } : {}) });
   }, [hostedChrome, layout, routeKey]);
+  // Figma 3b.2 header Files and Terminal (D38): a new request object per click; the inspector focuses the tab it opens.
+  const [showTabRequest, setShowTabRequest] = useState<WorkInspectorShowTabRequest | undefined>(undefined);
+  const showTabRequestSeq = useRef(0);
+  const openInspectorTab = useCallback((tab: WorkInspectorShowTabRequest["tab"]) => {
+    openInspector();
+    pendingFocusRef.current = null;
+    showTabRequestSeq.current += 1;
+    setShowTabRequest({ id: showTabRequestSeq.current, tab });
+  }, [openInspector]);
   const closeInspector = useCallback(() => {
     pendingFocusRef.current = showToolsRef;
     setResponsive((current) => layout === "narrow"
@@ -642,6 +655,7 @@ function WorkTabContent({
       regionRef={inspectorRegionRef}
       showInlineControls={!hostedChrome}
       initialTerminal={draftTerminalLaunch?.chatId === detail.record.chat.id ? draftTerminalLaunch : undefined}
+      showTabRequest={showTabRequest}
     />
   );
   const draftScope = useMemo<WorkFilesScope>(() => {
@@ -671,6 +685,7 @@ function WorkTabContent({
       showInlineControls={!hostedChrome}
       resolveDraftChatId={resolveDraftChatId}
       onDraftTerminalCreated={handleDraftTerminalCreated}
+      showTabRequest={showTabRequest}
     />
   ) : null;
   const canonicalInspector = initialChatId ? renderInspector : undefined;
@@ -699,9 +714,10 @@ function WorkTabContent({
     useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat", chatId, chatView: "conversation", closable: false });
   }, [archiveNavigation, layout, showChat]);
   const navigationVisible = layout === "narrow" ? narrowPane === "rail" : navigationOpen;
+  const rowFork = useDesktopRowFork(hostedRuntime ? null : api, (record) => selectRailChat(record));
   const navigationRail = useMemo(() => (
     <WorkRail
-      client={client}
+      client={client} rowFork={rowFork}
       eventSource={eventSource ?? undefined}
       projects={projects}
       active={active}
@@ -726,7 +742,7 @@ function WorkTabContent({
       onStartAgentChat={openAgentDraft}
       onOpenBotChat={openBotChat}
     />
-  ), [active, visible, navigationVisible, applyRenamedChat, client, collapseRail, eventSource, handleRailChatDeleted, hostedChrome, initialChatId, openAgentDraft, openBotChat, openCreateProject, openGlobalDraft, openProjectDraft, projectSlug, projects, route, selectProject, selectRailChat, layout, showChat]);
+  ), [active, visible, navigationVisible, applyRenamedChat, client, collapseRail, eventSource, handleRailChatDeleted, hostedChrome, initialChatId, openAgentDraft, openBotChat, openCreateProject, openGlobalDraft, openProjectDraft, projectSlug, projects, route, rowFork, selectProject, selectRailChat, layout, showChat]);
   const chromeTitle = useMemo(() => initialChatId && initialChatId !== draftTerminalLaunch?.chatId
     ? <WorkChatTitle title={activeChatTitle} shared={Boolean(sharedScopeId)} editing={editingChatTitle}
         renaming={renamingChatTitle} onCommit={(title) => { void renameActiveChat(title); }}
@@ -761,6 +777,12 @@ function WorkTabContent({
     rightActions: archiveNavigation?.open || agentsOpen ? null : hasInspector ? (
       <div className="flex items-center gap-1">
         {sharedChromeSlot}
+        <PaneButton label="Files" controls="work-inspector" compact onClick={() => openInspectorTab("files")}>
+          <FileText size={15} aria-hidden />
+        </PaneButton>
+        <PaneButton label="New terminal" controls="work-inspector" compact onClick={() => openInspectorTab("new-terminal")}>
+          <SquareTerminal size={15} aria-hidden />
+        </PaneButton>
         <PaneButton
           buttonRef={showToolsRef}
           label={inspectorVisible ? "Hide inspector" : "Show inspector"}
@@ -775,7 +797,7 @@ function WorkTabContent({
         </PaneButton>
       </div>
     ) : sharedChromeSlot,
-  }), [archiveNavigation?.open, agentsOpen, agentsNavigation?.opened?.title, headerAgentId, sharedChromeSlot, chromeTitle, closeInspector, hasInspector, hostedChrome, inspectorVisible, inspectorWidth, layout, navigationVisible, openInspector]);
+  }), [archiveNavigation?.open, agentsOpen, agentsNavigation?.opened?.title, headerAgentId, sharedChromeSlot, chromeTitle, closeInspector, hasInspector, hostedChrome, inspectorVisible, inspectorWidth, layout, navigationVisible, openInspector, openInspectorTab]);
 
   useLayoutEffect(() => {
     if (!surfaceChromeHost) return;
@@ -793,8 +815,9 @@ function WorkTabContent({
     <div
       ref={workRef}
       data-chat-notification-host={!hostedChrome || undefined}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&_[data-slot=shared-chat-surface]]:pt-12" : ""}`}
-      style={{ paddingTop: hostedChrome && agentsOpen ? "3rem" : undefined }}
+      /* Hosted in Studio, the shared subheader (40px, Figma 3b.2/4.2) overlays the top; content starts below it. */
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&_[data-slot=shared-chat-surface]]:pt-10" : ""}`}
+      style={{ paddingTop: hostedChrome && agentsOpen ? "2.5rem" : undefined }}
       data-chat-header-reserved={hostedChrome && (hasInspector || agentsOpen) || undefined}
       data-layout={layout}
       data-pane={layout === "narrow" ? narrowPane : undefined}
@@ -878,7 +901,11 @@ function WorkTabContent({
           <BotHeaderContext.Provider value={!agentsOpen && headerAgentId ? botHeaderContainer : null}>
           <ChatAgentsContent hostedChrome client={client?.agents} scopeKey={`${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? "draft"}`}
             onOpenBotChat={openBotChat} providerCatalog={agentProviderCatalog}>
-            <WorkArchiveOutlet client={client} projects={projects}>{content}{draftInspector}</WorkArchiveOutlet>
+            <WorkArchiveOutlet client={client} projects={projects} onOpenChat={(chatId) => {
+              void client?.getDetail(chatId, { limit: 1 }).then((detail) => { if (detail) selectRailChat(detail.record); }).catch((error: unknown) => {
+                console.warn("[work] Restored chat could not open:", error instanceof Error ? error.name : "UnknownError");
+              });
+            }}>{content}{draftInspector}</WorkArchiveOutlet>
           </ChatAgentsContent>
           </BotHeaderContext.Provider>
           </BotHeaderBindingContext.Provider>

@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, mkdir, readdir, readFile, rename, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createFileBlobRoutes } from "../../packages/gateway/src/file-blob-routes.js";
+import { withOwnerFileLock } from "@matrix-os/contracts/owner-file-lock";
 
 describe("file blob routes", () => {
   let homePath: string;
@@ -80,7 +81,7 @@ describe("file blob routes", () => {
     expect((await stat(localPath)).mode & 0o777).toBe(0o600);
 
     const opened = await app.request(blob);
-    expect(opened.headers.get("cache-control")).toBe("private, no-store");
+    expect(opened.headers.get("cache-control")).toBe("private, no-store, no-transform");
     expect(await opened.text()).toBe(body);
   });
 
@@ -102,6 +103,51 @@ describe("file blob routes", () => {
     });
     expect(replaced.status).toBe(200);
     expect(await readFile(join(homePath, "notes/today.md"), "utf8")).toBe("new");
+  });
+
+  it("uses the same publish lock as the sync writer and rechecks after waiting", async () => {
+    const target = join(homePath, "notes.txt");
+    const url = "/blob?path=notes.txt";
+    await writeFile(target, "before");
+    const loaded = await app.request(url);
+    const revision = loaded.headers.get("etag") ?? "";
+    expect(revision).toMatch(/^"[0-9a-f]{64}"$/);
+
+    let update: Promise<Response> | undefined;
+    await withOwnerFileLock(homePath, target, async lock => {
+      update = Promise.resolve(app.request(url, { method: "PUT", headers: { "If-Match": revision }, body: "editor" }));
+      await vi.waitFor(async () => {
+        expect((await readdir(homePath)).some(name => name.startsWith("notes.txt.matrix-upload-"))).toBe(true);
+      });
+      const copy = join(homePath, "sync-tmp");
+      await writeFile(copy, "synced");
+      await lock.assertHeld();
+      await rename(copy, target);
+    });
+
+    const rejected = await update;
+    expect(rejected?.status).toBe(412);
+    expect(await readFile(target, "utf8")).toBe("synced");
+    expect((await readdir(homePath)).filter(name => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("returns the saved revision and never recreates a deleted file from a stale revision", async () => {
+    const target = join(homePath, "notes.txt");
+    const url = "/blob?path=notes.txt";
+    await writeFile(target, "before", { mode: 0o600 });
+    const load = await app.request(url);
+    const first = load.headers.get("etag") ?? "";
+    const saved = await app.request(url, { method: "PUT", headers: { "If-Match": first }, body: "after" });
+    expect(saved.status).toBe(200);
+    const revision = saved.headers.get("etag") ?? "";
+    expect(revision).not.toBe(first);
+    expect(revision).toBe((await app.request(url)).headers.get("etag"));
+    expect((await stat(target)).mode & 0o777).toBe(0o600);
+    await rm(target);
+
+    const rejected = await app.request(url, { method: "PUT", headers: { "If-Match": revision }, body: "draft" });
+    expect(rejected.status).toBe(412);
+    await expect(readFile(target)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("rejects traversal, directories, oversized bodies, and symlink parents without leaking paths", async () => {

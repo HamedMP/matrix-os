@@ -5,6 +5,7 @@ import type { RoutableMachine, RuntimeUpstream } from '../substrates/types.js';
 import type { SubstrateRegistry } from '../substrates/registry.js';
 import { readRuntimeAsleep } from '../substrates/runtime-asleep.js';
 import { applyUpstreamCredentials, needsVerifiedTransport, verifiedDispatcher } from '../substrates/upstream-transport.js';
+import { errorNameOf, logEvent } from '../structured-log.js';
 
 export const GUARDIAN_VPS_MESSAGE_PATH = '/api/guardian/message';
 const VPS_DELIVERY_TIMEOUT_MS = 10_000;
@@ -38,6 +39,8 @@ export function resolveGuardianRuntimeRoute(
 
 export interface GuardianVpsDeliveryInput {
   handle: string;
+  /** The owner the message is for; used only to attribute delivery logs. */
+  clerkUserId?: string;
   upstream: RuntimeUpstream;
   message: GuardianVpsMessage;
   platformSecret: string;
@@ -76,10 +79,14 @@ export async function deliverGuardianMessageToVps(input: GuardianVpsDeliveryInpu
     await peeked.response.body?.cancel();
     if (peeked.response.ok) return 'delivered';
     if (peeked.response.status === 409) return 'refused';
-    console.warn(`[guardian] VPS delivery rejected handle=${input.handle} status=${peeked.response.status}`);
+    logEvent('WARNING', 'guardian.vps_delivery_rejected', {
+      clerkUserId: input.clerkUserId, handle: input.handle, status: peeked.response.status,
+    });
     return 'unreachable';
   } catch (err: unknown) {
-    console.warn(`[guardian] VPS delivery failed handle=${input.handle}:`, err instanceof Error ? err.name : typeof err);
+    logEvent('WARNING', 'guardian.vps_delivery_failed', {
+      clerkUserId: input.clerkUserId, handle: input.handle, errorName: errorNameOf(err),
+    });
     return 'unreachable';
   }
 }

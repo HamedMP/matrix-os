@@ -5,6 +5,7 @@ import { createHostdClient, createHostdDispatcher } from './hostd-client.js';
 import { loadMetalSubstrateConfig } from './metal-config.js';
 import { createMetalHostsRepository } from './metal-hosts-repository.js';
 import { createMetalProvisioner, type MetalBuildLifecycle, type MetalProvisioner } from './metal-provisioner.js';
+import { createPaidBuilder, type PaidBuilder, type WaitingBuilderBuild } from './metal-paid-builder.js';
 import { createMetalVmDeletionDrainer } from './metal-vm-deletions.js';
 import { createLifecycleReader } from './metal-lifecycle-reader.js';
 import { createMetalSleeper, startMetalSleeperWorker, type MetalSleeperDeps, type MetalSleeperWorker } from './metal-sleeper.js';
@@ -57,6 +58,8 @@ export interface MetalMaintenanceWorker {
 export function startMetalMaintenanceWorker(input: {
   reconcileStale: () => Promise<unknown>;
   drainOnce: () => Promise<unknown>;
+  /** Builds paid Builders waiting in line, after teardowns freed their memory (spec 2792 LC-3). */
+  retryWaitingBuilders?: () => Promise<unknown>;
   intervalMs?: number;
   /**
    * Runs a pass only while holding a cluster-wide lock, so two worker
@@ -83,6 +86,7 @@ export function startMetalMaintenanceWorker(input: {
     const run = async () => {
       await step('reconcile_stale', input.reconcileStale);
       if (!stopped) await step('drain_deletions', input.drainOnce);
+      if (!stopped && input.retryWaitingBuilders) await step('retry_waiting_builders', input.retryWaitingBuilders);
     };
     const pass = (async () => {
       if (!input.singleton) return run();
@@ -113,6 +117,8 @@ export function startMetalMaintenanceWorker(input: {
 
 export interface MetalRuntime {
   provisioner: MetalProvisioner;
+  /** Studio v2 Builder on metal: availability before payment, the build and the line after it. */
+  paidBuilder: PaidBuilder;
   /** Stops scheduling maintenance passes (synchronous; call first on shutdown). */
   stop(): void;
   /** Stops the maintenance pass, waits for the one in flight, and closes hostd connections. */
@@ -128,12 +134,18 @@ export function createConfiguredMetalRuntime(input: {
   substrates?: SubstrateRegistry;
   /** Signs the platform runtime credential the sleeper reads the gateway lifecycle with. */
   platformSecret?: string;
-  /** Server-side PostHog flags (ENG-608) for the `free-tier-sleep` switch; absent keeps env behavior. */
+  /** Server-side PostHog flags for sleep and its lifecycle threshold. */
   flags?: ServerFeatureFlags;
   /** Build start/failure hooks for free runtime telemetry (ENG-520). */
   lifecycle?: MetalBuildLifecycle;
   /** Called after the sleeper records a free runtime asleep (ENG-520 telemetry). */
   onSlept?: MetalSleeperDeps['onSlept'];
+  /**
+   * Builds one waiting Builder through the paid provisioning path, which checks
+   * the owner's entitlement again (builderRetryThroughService). Absent, the
+   * line is only built when its owner retries from the journey.
+   */
+  buildWaitingBuilder?: WaitingBuilderBuild;
   log?: Log;
 }): MetalRuntime | undefined {
   const log = input.log ?? defaultLog;
@@ -169,20 +181,24 @@ export function createConfiguredMetalRuntime(input: {
     cloudInitTemplate,
     ...(input.lifecycle ? { lifecycle: input.lifecycle } : {}),
   });
+  const paidBuilder = createPaidBuilder({ db: input.db, metal: provisioner, log });
+  const buildWaitingBuilder = input.buildWaitingBuilder;
   const worker = input.backgroundWorkersEnabled
     ? startMetalMaintenanceWorker({
       reconcileStale: () => provisioner.reconcileStale(),
       drainOnce: () => drainer.drainOnce(),
+      ...(buildWaitingBuilder ? { retryWaitingBuilders: () => paidBuilder.retryWaiting(buildWaitingBuilder) } : {}),
       singleton: (run) => runAsSingleton(input.db, METAL_MAINTENANCE_LOCK_KEY, run),
       log,
     })
     : undefined;
   const sleeper = input.backgroundWorkersEnabled && isFreeTierSleepEnabled(input.env)
-    ? startConfiguredSleeper(input.db, input.substrates, input.platformSecret, log, input.flags, input.onSlept)
+    ? startConfiguredSleeper(input.db, input.substrates, input.platformSecret, input.env, log, input.flags, input.onSlept)
     : undefined;
   let closing: Promise<void> | undefined;
   return {
     provisioner,
+    paidBuilder,
     stop() {
       worker?.stop();
       sleeper?.stop();
@@ -202,6 +218,7 @@ function startConfiguredSleeper(
   db: PlatformDB,
   substrates: SubstrateRegistry | undefined,
   platformSecret: string | undefined,
+  env: NodeJS.ProcessEnv,
   log: Log,
   flags: ServerFeatureFlags | undefined,
   onSlept: MetalSleeperDeps['onSlept'],
@@ -218,6 +235,8 @@ function startConfiguredSleeper(
   }
   const sleeper = createMetalSleeper({
     db,
+    env,
+    flags,
     substrate: metal as OnDemandRuntimeSubstrate,
     readLifecycle: createLifecycleReader({ substrates, platformSecret }),
     sleepAllowed: createFreeTierSleepSwitch(flags),

@@ -33,6 +33,11 @@ interface OSWindowSidebarContextValue {
 
 const OSWindowSidebarContext = createContext<OSWindowSidebarContextValue | null>(null);
 
+/** The window's sidebar visibility, for chrome rendered inside the window. */
+export function useOSWindowSidebar(): OSWindowSidebarContextValue | null {
+  return useContext(OSWindowSidebarContext);
+}
+
 /** Shared trigger for sidebars whose visibility is owned by OSWindow. */
 export function OSWindowSidebarTrigger({
   label = "Toggle sidebar",
@@ -348,6 +353,8 @@ export function OSWindow({
   sidebarWidth,
   sidebar,
   topBar,
+  header,
+  headerHeight = 0,
   frameControls,
   topBarReservesSafeArea = true,
   safeAreaLayout = "pane",
@@ -360,6 +367,9 @@ export function OSWindow({
   sidebarWidth?: number;
   sidebar?: ReactNode;
   topBar?: ReactNode;
+  /** A solid header above the sidebar and pane (Studio windows); the body starts below it. */
+  header?: ReactNode;
+  headerHeight?: number;
   frameControls?: ReactNode;
   topBarReservesSafeArea?: boolean;
   safeAreaLayout?: OSWindowSafeArea;
@@ -399,7 +409,8 @@ export function OSWindow({
       {...props}
     >
       <div data-os-window-clip className="absolute inset-0 overflow-hidden" style={{ borderRadius: "inherit" }}>
-      <div data-os-window-body className="absolute inset-0 flex min-h-0">
+      {header ? <div data-os-window-header className="absolute inset-x-0 top-0 z-20">{header}</div> : null}
+      <div data-os-window-body className="absolute inset-x-0 bottom-0 flex min-h-0" style={{ top: header ? headerHeight : 0 }}>
         {sidebarWidth ? (
           <aside
             id={sidebarId}

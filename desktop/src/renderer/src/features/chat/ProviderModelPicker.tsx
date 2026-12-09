@@ -1,3 +1,4 @@
+import type React from "react";
 import type {
   CanonicalProviderCatalog, CanonicalProviderInstanceDescriptor, CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
@@ -10,7 +11,7 @@ import { openProviderSettings } from "../settings/open-provider-settings";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 
 export function ProviderModelPicker({ catalog, selection, instanceLocked, disabled = false, loading = false,
-  unavailableProviderLabel, menuSide = "top", onSetupAction, onNewChat, openRequest, onChange,
+  unavailableProviderLabel, menuSide = "top", onSetupAction, onNewChat, openRequest, onChange, studio,
 }: {
   catalog: CanonicalProviderCatalog;
   selection: CanonicalComposerSelection | null;
@@ -23,6 +24,8 @@ export function ProviderModelPicker({ catalog, selection, instanceLocked, disabl
   onNewChat?: () => void;
   openRequest?: number;
   onChange: (selection: CanonicalComposerSelection) => void;
+  /** Studio v2 (3034:335/346): compact trigger with muted effort, and the effort control in the menu. */
+  studio?: { effortLabel?: string; menuFooter?: React.ReactNode };
 }) {
   const selectedInstance = catalog.instances.find((instance) => instance.id === selection?.instanceId);
   const selectedModel = selectedInstance?.models.find((model) => model.id === selection?.model);
@@ -37,6 +40,9 @@ export function ProviderModelPicker({ catalog, selection, instanceLocked, disabl
     triggerIcon={selectedInstance ? <ProviderDriverGlyph kind={isManagedPiBotRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind }) || isChatgptPlanChatRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind }) || (isMatrixAnthropicChatRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind }) || isMatrixOpenAiChatRoute({ instanceId: selectedInstance.id, driverKind: selectedInstance.driverKind })) ? "kernel" : selectedInstance.driverKind} /> : <Cpu size={15} />}
     lockedInstanceId={instanceLocked ? selection?.instanceId : undefined}
     disabled={disabled} loading={loading} menuSide={menuSide} openRequest={openRequest} menuZIndex={DESKTOP_Z_INDEX.popover}
+    settingsInMenu={Boolean(studio)}
+    {...(studio && selectedModel ? { compactLabel: { model: selectedModel.displayName, ...(studio.effortLabel ? { effort: studio.effortLabel } : {}) } } : {})}
+    {...(studio?.menuFooter ? { menuFooter: studio.menuFooter } : {})}
     renderDriverIcon={(kind) => <ProviderDriverGlyph kind={kind} size={17} />}
     renderIcon={(choice) => <ProviderDriverGlyph kind={isManagedPiBotRoute({ instanceId: choice.instanceId, driverKind: choice.driverKind }) || (isChatgptPlanChatRoute(choice) || (isMatrixAnthropicChatRoute(choice) || isMatrixOpenAiChatRoute(choice))) ? "kernel" : choice.driverKind} size={13} />}
     onSetupAction={onSetupAction} onNewChat={onNewChat} onOpenSettings={openProviderSettings}

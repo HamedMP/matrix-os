@@ -148,9 +148,11 @@ describe("shortcut input matcher", () => {
 
   it("leaves actions outside the Apps group to the page and the menu", () => {
     const { run, press } = setup();
-    for (const key of ["n", "k", "w", "j"]) {
+    for (const key of ["n", "k", "w"]) {
       expect(press({ key, code: `Key${key.toUpperCase()}`, meta: true }), `Cmd+${key}`).not.toHaveBeenCalled();
     }
+    // New agent thread moved to Cmd+Shift+J (Q41) and stays with the menu.
+    expect(press({ key: "J", code: "KeyJ", meta: true, shift: true })).not.toHaveBeenCalled();
     expect(press({ key: "T", code: "KeyT", meta: true, alt: true })).not.toHaveBeenCalled();
     expect(run).not.toHaveBeenCalled();
   });
@@ -185,13 +187,13 @@ describe("shortcut input matcher", () => {
 });
 
 describe("isMainProcessShortcut", () => {
-  it("is true exactly for the Apps group", () => {
+  it("is true exactly for the Apps group and the focus-anywhere actions", () => {
     expect(isMainProcessShortcut("app.next")).toBe(true);
     expect(isMainProcessShortcut("app.switch-9")).toBe(true);
     expect(isMainProcessShortcut("app.open-files")).toBe(true);
     expect(isMainProcessShortcut("app.tile-left")).toBe(true);
     expect(isMainProcessShortcut("app.restore-size")).toBe(true);
-    for (const id of ["nav.palette", "tabs.new-context", "chat.new-thread", "terminal.focus", "terminal.window"] as const) {
+    for (const id of ["nav.palette", "tabs.new-context", "chat.new-thread", "terminal.focus", "terminal.window", "agent.side-panel", "brain.capture"] as const) {
       expect(isMainProcessShortcut(id), id).toBe(false);
     }
   });
@@ -260,5 +262,114 @@ describe("isTerminalControlChord", () => {
     for (const binding of ["Ctrl+Tab", "Ctrl+1", "Ctrl+Shift+T", "Ctrl+Alt+T", "Cmd+W", "Cmd+Ctrl+W", "W", "Ctrl+,", "Ctrl+F1", "Alt+Space", "Ctrl+Shift+Space"]) {
       expect(isTerminalControlChord(binding), binding).toBe(false);
     }
+  });
+});
+
+describe("hold-to-talk key-up (Studio v2 voice)", () => {
+  const TALK = { key: " ", code: "Space", meta: true, shift: true };
+
+  function setupHold(platform: ShortcutPlatform = "mac") {
+    const run = vi.fn();
+    const runUp = vi.fn();
+    const matcher = createShortcutInputMatcher({
+      effective: () => (platform === "mac" ? MAC_DEFAULTS : OTHER_DEFAULTS),
+      platform, isRecording: () => false, isAvailable: () => true, isClaimed: () => false, run, runUp,
+    });
+    const press = (value: Partial<ShortcutInput>) => {
+      const event = { preventDefault: vi.fn() };
+      matcher(event, input(value), DEFAULT_SOURCE);
+      return event.preventDefault;
+    };
+    return { run, runUp, press, matcher };
+  }
+
+  it("ends a hold whose key-up cannot arrive, once, and ignores the late key-up", () => {
+    const { runUp, press, matcher } = setupHold();
+    press(TALK);
+    matcher.releaseHold();
+    expect(runUp).toHaveBeenCalledTimes(1);
+    expect(runUp).toHaveBeenCalledWith("voice.talk");
+    matcher.releaseHold();
+    expect(press({ ...TALK, type: "keyUp" })).not.toHaveBeenCalled();
+    expect(runUp).toHaveBeenCalledTimes(1);
+  });
+
+  // Running the press can move focus to another window; that blur must not report a release ahead of the press.
+  it("never reports a release from inside the press it belongs to", () => {
+    const { run, runUp, press, matcher } = setupHold();
+    run.mockImplementationOnce(() => matcher.releaseHold());
+    press(TALK);
+    expect(runUp).not.toHaveBeenCalled();
+    press({ ...TALK, type: "keyUp" });
+    expect(runUp).toHaveBeenCalledExactlyOnceWith("voice.talk");
+  });
+
+  it("has no hold to end before a press, or after a press that is not a hold", () => {
+    const { runUp, press, matcher } = setupHold();
+    matcher.releaseHold();
+    press(CTRL_TAB);
+    matcher.releaseHold();
+    expect(runUp).not.toHaveBeenCalled();
+  });
+
+  it("runs talk on key-down anywhere, ignores its auto-repeat, and reports the release once", () => {
+    const { run, runUp, press } = setupHold();
+    expect(press(TALK)).toHaveBeenCalled();
+    expect(press({ ...TALK, isAutoRepeat: true })).toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith("voice.talk");
+    expect(press({ ...TALK, type: "keyUp" })).toHaveBeenCalled();
+    expect(runUp).toHaveBeenCalledTimes(1);
+    expect(runUp).toHaveBeenCalledWith("voice.talk");
+    // A second release is not a second end of talk.
+    press({ ...TALK, type: "keyUp" });
+    expect(runUp).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the hold when a modifier is released before the key", () => {
+    const { runUp, press } = setupHold();
+    press(TALK);
+    press({ key: "Meta", code: "MetaLeft", meta: false, shift: true, type: "keyUp" });
+    expect(runUp).toHaveBeenCalledWith("voice.talk");
+  });
+
+  it.each([
+    ["Ctrl+E", false],
+    ["Ctrl+Alt+E", true],
+  ] as const)("reports both phases of the %s dictation binding on Windows and Linux", (binding, alt) => {
+    const run = vi.fn();
+    const runUp = vi.fn();
+    const effective = { ...OTHER_DEFAULTS, "voice.dictate": [binding] };
+    const matcher = createShortcutInputMatcher({ effective: () => effective, platform: "other", isRecording: () => false, isAvailable: () => true, isClaimed: () => false, run, runUp });
+    const preventDefault = vi.fn();
+    const dictate = { key: "e", code: "KeyE", control: true, alt };
+    matcher({ preventDefault }, input(dictate), DEFAULT_SOURCE);
+    expect(run).toHaveBeenCalledExactlyOnceWith("voice.dictate");
+    expect(runUp).not.toHaveBeenCalled();
+    matcher({ preventDefault }, input({ ...dictate, type: "keyUp" }), DEFAULT_SOURCE);
+    expect(runUp).toHaveBeenCalledExactlyOnceWith("voice.dictate");
+    expect(preventDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves Cmd+E to the page while dictation is unbound", () => {
+    const { run, press } = setupHold("mac");
+    expect(press({ key: "e", code: "KeyE", meta: true })).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("leaves key-up of actions without a hold alone", () => {
+    const { runUp, press } = setupHold();
+    press(CTRL_TAB);
+    expect(press({ ...CTRL_TAB, type: "keyUp" })).not.toHaveBeenCalled();
+    expect(runUp).not.toHaveBeenCalled();
+  });
+
+  it("carries the agent toggle before the page on macOS, but leaves Ctrl+J to the terminal elsewhere", () => {
+    expect(isMainProcessShortcut("agent.toggle")).toBe(true);
+    const mac = setupHold("mac");
+    expect(mac.press({ key: "j", code: "KeyJ", meta: true })).toHaveBeenCalled();
+    expect(mac.run).toHaveBeenCalledWith("agent.toggle");
+    const other = setupHold("other");
+    expect(other.press({ key: "j", code: "KeyJ", control: true })).not.toHaveBeenCalled();
   });
 });

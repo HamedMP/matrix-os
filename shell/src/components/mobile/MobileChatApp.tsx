@@ -72,6 +72,7 @@ export function MobileChatApp({ visible, onOpenSharedApp }: {
       chatChangeRevision={chat.chatChangeRevision}
       chatReadStateUpdates={chat.chatReadStateUpdates}
       chatRunStatusChange={chat.chatRunStatusChange}
+      planAwaitingApproval={chat.planAwaitingApproval}
       loadNavigationPage={chat.navigationPage}
       searchConversations={chat.searchConversations}
       navigationUpdatedAt={chat.navigationUpdatedAt}

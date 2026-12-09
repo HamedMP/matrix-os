@@ -1,0 +1,189 @@
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Laptop, ListFilter, Plus, Server } from "lucide-react";
+import { Button } from "../../Button.js";
+import { IconButton } from "../primitives/IconButton.js";
+import { SidebarSearch } from "../primitives/SidebarSearch.js";
+import { STUDIO_RAIL_ICONS } from "../icon-map.js";
+import type { SidebarRow, TreeComputer } from "../model/session-tree.js";
+import { computerMeta, countRunning } from "../model/session-tree.js";
+import { clampPaneSplit } from "../model/layout.js";
+import { ComputerRow } from "./SidebarRows.js";
+import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
+import { SectionHeader } from "./SectionHeader.js";
+import { SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
+import { EmptyState } from "./EmptyState.js";
+
+/** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
+export const TOP_PANE_MAX_ROWS = 6;
+
+export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
+  computers: readonly TreeComputer[];
+  rows: readonly SidebarRow[];
+  selection: "all" | string;
+  onSelect: (selection: "all" | string) => void;
+  signedIn: boolean;
+  search: string;
+  onSearch: (value: string) => void;
+  /** Pane split 0.2–0.8 (fraction for the top pane), remembered by the host. */
+  split: number;
+  onSplitChange?: (split: number) => void;
+  onAddComputer?: () => void;
+  onUseThisMac?: () => void;
+  onSignIn?: () => void;
+  onNew?: () => void;
+  /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
+  notice?: ReactNode;
+}
+
+function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<StudioSidebarProps, "search" | "onSearch" | "onAddComputer" | "onUseThisMac">) {
+  return (
+    <div className="st-sidebar">
+      <SidebarSearch value={search} onChange={onSearch} />
+      <SectionHeader label="Computers" count={0} />
+      <EmptyState
+        align="start"
+        icon={Laptop}
+        title="No computers yet"
+        description="Connect a computer to run terminals and agents on it."
+        actions={(
+          <>
+            <Button tone="studio" variant="primary" size="sm" onClick={onAddComputer}>Connect a computer</Button>
+            {onUseThisMac ? <Button tone="studio" variant="outline" size="sm" onClick={onUseThisMac}>Use This Mac</Button> : null}
+          </>
+        )}
+      />
+    </div>
+  );
+}
+
+function ComputersList({ computers, selection, onSelect, identities }: Pick<StudioSidebarProps, "computers" | "selection" | "onSelect"> & { identities: ReadonlyMap<string, ComputerIdentity> | null }) {
+  const showAll = computers.length > 1;
+  const running = computers.reduce((sum, c) => sum + countRunning(c), 0);
+  const scrolls = computers.length + (showAll ? 1 : 0) > TOP_PANE_MAX_ROWS;
+  const ids = [...(showAll ? ["all"] : []), ...computers.map((c) => c.id)];
+  const current = ids.includes(selection) ? selection : ids[0];
+  // Instance-scoped and position-based, so ids like `ssh:host.one` and `ssh:host-one` never share a DOM id.
+  const instance = useId();
+  const optionId = (id: string) => `${instance}-computer-${ids.indexOf(id)}`;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = ids.indexOf(current ?? "");
+    let next = -1;
+    if (event.key === "ArrowDown") next = Math.min(ids.length - 1, index + 1);
+    else if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = ids.length - 1;
+    else return;
+    event.preventDefault();
+    const id = ids[next];
+    if (!id) return;
+    onSelect(id);
+    const list = event.currentTarget;
+    requestAnimationFrame(() => list.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus());
+  };
+  return (
+    <div role="listbox" aria-label="Computers" onKeyDown={onKeyDown} style={{ maxHeight: TOP_PANE_MAX_ROWS * 28, overflowY: scrolls ? "auto" : undefined }}>
+      {showAll ? (
+        <div id={optionId("all")} role="option" aria-selected={selection === "all"} tabIndex={current === "all" ? 0 : -1} className="st-row" onClick={() => onSelect("all")} onKeyDown={(e) => { if (e.key === "Enter") onSelect("all"); }}>
+          <STUDIO_RAIL_ICONS.studio aria-hidden strokeWidth={1.75} />
+          <span className="st-row-label" data-weight="medium">All computers</span>
+          <span className="st-row-meta">{running > 0 ? `${running} running` : "idle"}</span>
+        </div>
+      ) : null}
+      {computers.map((computer) => (
+        <ComputerRow
+          key={computer.id}
+          id={optionId(computer.id)}
+          role="option"
+          label={computer.label}
+          kind={computer.kind}
+          connection={computer.connection}
+          identity={identities?.get(computer.id)}
+          meta={computerMeta(computer)}
+          stale={computer.stale}
+          selected={selection === computer.id || !showAll}
+          focused={current === computer.id}
+          onClick={() => onSelect(computer.id)}
+          onKeyDown={(event) => { if (event.key === "Enter") onSelect(computer.id); }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PaneDivider({ container, split, onPreview, onCommit }: { container: RefObject<HTMLDivElement | null>; split: number; onPreview: (split: number | null) => void; onCommit?: (split: number) => void }) {
+  const dragging = useRef<number | null>(null);
+  const commit = () => { if (dragging.current !== null) onCommit?.(dragging.current); stop(); };
+  const stop = () => { dragging.current = null; onPreview(null); };
+  return (
+    <div
+      className="st-pane-divider"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize computers pane"
+      aria-valuenow={Math.round(split * 100)}
+      tabIndex={0}
+      onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const rect = container.current?.getBoundingClientRect();
+        if (!rect || rect.height === 0) return;
+        const next = clampPaneSplit((event.clientY - rect.top) / rect.height);
+        dragging.current = next;
+        onPreview(next);
+      }}
+      onPointerUp={commit}
+      onPointerCancel={stop}
+      onLostPointerCapture={commit}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowUp") onCommit?.(clampPaneSplit(split - 0.05));
+        if (event.key === "ArrowDown") onCommit?.(clampPaneSplit(split + 0.05));
+      }}
+    />
+  );
+}
+
+/**
+ * Figma Sidebar board `3097:50985`: two panes. Top: "Computers N", All computers, one row per computer.
+ * Bottom: the tree for the selection. Variants: all, one computer (no All row), many (top scrolls),
+ * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
+ */
+export function StudioSidebar(props: StudioSidebarProps) {
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, ...tree } = props;
+  const container = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  // Computer identity (Figma section 89): the same deterministic marks the tabs use, only with several computers.
+  const computerIds = computers.map((computer) => computer.id).join("\n");
+  const identities = useMemo(() => (computers.length > 1 ? assignComputerIdentities(computerIds.split("\n")) : null), [computerIds, computers.length]);
+  const [preview, setPreview] = useState<number | null>(null);
+  if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
+  const selected = computers.find((c) => c.id === selection);
+  // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
+  const focusSearch = () => searchRef.current?.focus();
+  return (
+    <div className="st-sidebar" ref={container}>
+      <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
+      <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
+        <SectionHeader label="Computers" count={computers.length} actions={<>
+          <IconButton icon={ListFilter} label="Filter computers" onClick={focusSearch} />
+          {onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null}
+        </>} />
+        <ComputersList computers={computers} selection={selection} onSelect={onSelect} identities={identities} />
+        {signedIn ? null : (
+          <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
+        )}
+      </div>
+      <PaneDivider container={container} split={split} onPreview={setPreview} onCommit={onSplitChange} />
+      <div className="st-sidebar-bottom">
+        <SectionHeader
+          label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
+          note={selection === "all" ? "grouped by computer" : undefined}
+          emphasis="strong"
+          actions={<IconButton icon={ListFilter} label="Filter sessions" onClick={focusSearch} />}
+        />
+        {notice}
+        {/* Figma 3b.13: "+" sits on each computer row; a host without per-computer targeting gets its New there. */}
+        <SidebarTree rows={rows} {...tree} onNewInComputer={tree.onNewInComputer ?? (onNew ? () => onNew() : undefined)} />
+      </div>
+    </div>
+  );
+}

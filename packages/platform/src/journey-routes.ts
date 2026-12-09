@@ -18,6 +18,7 @@ import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import { verifySyncJwt } from './sync-jwt.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import { FREE_CAPACITY_RETRY_AFTER_SECONDS } from './free-tier/provision-free-route.js';
+import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
 
 export interface JourneyClerkAuth {
   extractToken: (authorization?: string, cookie?: string) => string | null;
@@ -181,7 +182,7 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       await options.reconcileStaleRuntime(clerkUserId, runtimeSlot);
     } catch (err: unknown) {
       // The journey still answers from current state; the next read retries.
-      console.error('[journey] stale runtime reconciliation failed:', err instanceof Error ? err.name : typeof err);
+      logEvent('ERROR', 'journey.stale_runtime_reconcile_failed', { clerkUserId, runtimeSlot, errorName: errorNameOf(err) });
     }
   }
 
@@ -202,7 +203,10 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       await reconcileStale(clerkUserId, parsedQuery.data.runtimeSlot ?? 'primary');
       return c.json(await buildJourney(clerkUserId, parsedQuery.data.runtimeSlot), 200);
     } catch (err: unknown) {
-      console.error('[journey] state derivation failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] state derivation failed', err);
+      logEvent('ERROR', 'journey.state_derivation_failed', {
+        clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'journey_unavailable' }, 503);
     }
   });
@@ -278,7 +282,10 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
           return c.json({ error: FREE_CAPACITY_FULL_CODE }, 503);
         }
       }
-      console.error('[journey] retry-provision failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] retry-provision failed', err);
+      logEvent('ERROR', 'journey.retry_provision_failed', {
+        clerkUserId, runtimeSlot, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'provisioning_unavailable' }, 503);
     }
   });
@@ -329,7 +336,10 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       });
       return c.body(null, 204);
     } catch (err: unknown) {
-      console.error('[journey] first-run upsert failed:', err instanceof Error ? err.message : String(err));
+      logOperatorDetail('[journey] first-run upsert failed', err);
+      logEvent('ERROR', 'journey.first_run_upsert_failed', {
+        clerkUserId: parsed.data.clerkUserId, errorName: errorNameOf(err), errorCode: errorCodeOf(err),
+      });
       return c.json({ error: 'first_run_unavailable' }, 503);
     }
   });
@@ -379,7 +389,9 @@ export function createJourneyRoutes(options: JourneyRoutesOptions): Hono {
       });
       return c.body(null, 204);
     } catch (err: unknown) {
-      console.error('[journey] guardian milestone failed:', err instanceof Error ? err.name : 'UnknownError');
+      logEvent('ERROR', 'journey.guardian_milestone_failed', {
+        clerkUserId: parsed.data.clerkUserId, milestone: parsed.data.milestone, errorName: errorNameOf(err),
+      });
       return c.json({ error: 'milestone_unavailable' }, 503);
     }
   });

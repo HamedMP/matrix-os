@@ -239,7 +239,7 @@ export function createCanonicalShellChatClient(options: {
     }),
     async openEventStream({ cursor, signal }) {
       const path = chatFollowUpSuggestionsUrl(`${options.gatewayUrl}/api/chats/events`, options.followUpSuggestions === true);
-      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true))))), {
+      const response = await fetchFn(chatImportSourceVersionUrl(chatFundingVersionUrl(chatEventVersionUrl(chatReadStateVersionUrl(chatMessageVersionUrl(path, true)), "2"))), {
         method: "GET",
         headers: {
           Accept: "text/event-stream",

@@ -32,6 +32,7 @@ interface GatewayHomeMirrorLifecycleOptions {
   env?: NodeJS.ProcessEnv;
   logger?: HomeMirrorLifecycleLogger;
   createMirror?: (config: HomeMirrorConfig) => HomeMirror;
+  appManifests?: HomeMirrorConfig["appManifests"];
 }
 
 export interface GatewayHomeMirrorLifecycle {
@@ -93,6 +94,7 @@ export function createGatewayHomeMirrorLifecycle(
       userId: scope.ownerId,
       scope,
       peerId,
+      appManifests: options.appManifests,
       peerRegistry: options.peerRegistry ?? undefined,
       logger: {
         info: (message, ...args) => logger.info(`[home-mirror] ${message}`, ...args),

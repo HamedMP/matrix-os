@@ -168,8 +168,8 @@ Every person who signs up for Matrix should finish onboarding without getting st
 | Gateway → platform | `POST /internal/guardian/milestone` | Same per-handle auth as `/internal/first-run`; `bodyLimit` 4 KB; Zod enum |
 | Central → platform | `/internal/guardian/*` | New Guardian service credential (**credentials change: Hamed approves**); `bodyLimit` 16 KB; Zod on every route |
 | VPS → platform (central pulls) | `POST /internal/guardian/incidents` | Existing per-handle `verifyInternalToken` + owner binding; `bodyLimit` 4 KB; fixed Zod summary schema |
-| PostHog → central | `POST /guardian/posthog` | HMAC webhook secret; `bodyLimit` 64 KB |
-| Pub/Sub → central | push endpoint | Google OIDC token, audience pinned to the endpoint |
+| PostHog → central | `POST /ingest/posthog` | HMAC webhook secret; `bodyLimit` 64 KB |
+| Pub/Sub → central | `POST /ingest/pubsub` | Google OIDC token, audience pinned to the endpoint |
 | Central → platform → VPS gateway | `POST /api/guardian/message` | Platform forwards with the existing `x-platform-verified` proof; no new VPS key; `bodyLimit` 4 KB |
 | User → platform | `POST /api/journey/guardian-message/:id/dismiss` | Clerk session; the message must belong to the caller; `bodyLimit` |
 
@@ -203,6 +203,8 @@ Every person who signs up for Matrix should finish onboarding without getting st
 3. Pre-VPS help card, onboarding notice and Settings toggle.
 4. VPS Guardian: the host-bundle unit and migration, the gateway `/api/guardian/message` endpoint, the Guardian thread and the notification.
 5. Turn on automatic send, after the team reviews a week of Slack-only cases.
+
+Public docs: a separate PR in the private `FinnaAI/matrix-os-site` repository adds a user page under `content/docs/`. It ships before automatic send is turned on (layer 5) and covers what the Guardian watches, what a user sees (help card, Guardian thread, notification), the 3-per-day limit and the 14-day window, and how to mute it. It names no internal hosts, rules or vendors. The internal runbook `docs/dev/onboarding-guardian.md` does not replace it.
 
 Later: a separate spec to package the central Guardian for other companies.
 

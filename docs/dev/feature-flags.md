@@ -111,6 +111,12 @@ deploy, then target internal Clerk user ids before widening.
 
 The flag is optional: without it new connections stay open. Create it and turn it off for `platform:owned-machines-enrollment` only to pause new connections.
 
+## Matrix Store flag (spec 2786)
+
+| Flag | Gates | Flag known | Cold start / missing | No key configured |
+| --- | --- | --- | --- | --- |
+| `matrix-store` | Platform rollout and kill switch for the Store: `/api/store/v2/*`, the machine routes under `/internal/containers/:handle/store/*` and the checks worker, evaluated for the subject `platform:matrix-store`. Closed answers `503 paused`; operator review under `/admin/store` keeps working. | flag | closed | open (local development and self-hosting) |
+
 ## Client-side flags
 
 Web and Electron gates use `useFeatureFlag` from `packages/ui/src/feature-flags.ts`.

@@ -11,7 +11,7 @@ import {
   updateUserMachine,
 } from './db.js';
 import type { HetznerClient } from './customer-vps-hetzner.js';
-import { CustomerVpsError, genericProviderError, logCustomerVpsError } from './customer-vps-errors.js';
+import { CustomerVpsError, customerVpsLogOwner, genericProviderError, logCustomerVpsError } from './customer-vps-errors.js';
 import { renderCloudInitTemplate } from './customer-vps-cloud-init.js';
 import { type RecoverRequest } from './customer-vps-schema.js';
 import {
@@ -91,7 +91,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
         if (action?.status === 'success') return 'success';
         if (action?.status === 'error') return 'error';
       } catch (err: unknown) {
-        logCustomerVpsError(`recovery create action refresh failed actionId=${actionId}`, err);
+        logCustomerVpsError(`recovery create action refresh failed actionId=${actionId}`, err, {}, 'INFO');
       }
       if (attempt + 1 < RECOVERY_CREATE_ACTION_POLL_ATTEMPTS) {
         await sleep(RECOVERY_CREATE_ACTION_POLL_INTERVAL_MS);
@@ -120,7 +120,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
       }
       return true;
     } catch (err: unknown) {
-      logCustomerVpsError('rejected snapshot recovery clone cleanup failed', err);
+      logCustomerVpsError('rejected snapshot recovery clone cleanup failed', err, { handle: input.handle, machineId: input.machineId }, 'INFO');
       await queueProviderDeletion({
         providerServerId: input.serverId,
         reason: 'rejected_snapshot_recovery_clone',
@@ -145,7 +145,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
       try {
         payload = openProvisioningPayload(encryptedPayload, deps.config.platformSecret);
       } catch (err: unknown) {
-        logCustomerVpsError(`recovery rollback intent decode failed machineId=${row.machineId}`, err);
+        logCustomerVpsError(`recovery rollback intent decode failed machineId=${row.machineId}`, err, customerVpsLogOwner(row));
         return false;
       }
       if (!payload.recovery) return false;
@@ -201,7 +201,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
         await deps.hetzner.deleteServer(row.hetznerServerId);
         if (await deps.hetzner.getServer(row.hetznerServerId)) return 'pending';
       } catch (err: unknown) {
-        logCustomerVpsError(`expired recovery replacement cleanup failed machineId=${row.machineId}`, err);
+        logCustomerVpsError(`expired recovery replacement cleanup failed machineId=${row.machineId}`, err, customerVpsLogOwner(row), 'INFO');
         return 'pending';
       }
       return await restoreOldMachine(row.recoveryEncryptedPayload) ? 'settled' : 'pending';
@@ -212,7 +212,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
       try {
         payload = openProvisioningPayload(row.recoveryEncryptedPayload, deps.config.platformSecret);
       } catch (err: unknown) {
-        logCustomerVpsError(`recovery intent decode failed machineId=${row.machineId}`, err);
+        logCustomerVpsError(`recovery intent decode failed machineId=${row.machineId}`, err, customerVpsLogOwner(row));
         return 'pending';
       }
       if (!payload.recovery) return 'pending';
@@ -225,7 +225,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
       try {
         candidates = await deps.hetzner.listServersByLabel(`machine_id=${row.machineId}`);
       } catch (err: unknown) {
-        logCustomerVpsError(`recovery create label reconciliation failed machineId=${row.machineId}`, err);
+        logCustomerVpsError(`recovery create label reconciliation failed machineId=${row.machineId}`, err, customerVpsLogOwner(row), 'INFO');
         return 'pending';
       }
       const matches = candidates.filter((candidate) => {
@@ -248,6 +248,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
           logCustomerVpsError(
             `recovery create provenance ambiguous machineId=${row.machineId}`,
             new Error('Multiple exact-labeled replacement servers'),
+            customerVpsLogOwner(row),
           );
         }
         return 'pending';
@@ -279,6 +280,8 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
       logCustomerVpsError(
         `recovery create action reconciliation failed actionId=${row.recoveryCreateActionId}`,
         err,
+        customerVpsLogOwner(row),
+        'INFO',
       );
       return 'pending';
     }
@@ -395,7 +398,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
             },
           }, cleanTarget);
         } catch (err: unknown) {
-          logCustomerVpsError(`recovery clean fallback create ambiguous machineId=${row.machineId}`, err);
+          logCustomerVpsError(`recovery clean fallback create ambiguous machineId=${row.machineId}`, err, customerVpsLogOwner(row), 'INFO');
           return 'pending';
         }
         const persisted = await runInPlatformTransaction(deps.db, async (trx) => {
@@ -430,7 +433,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
               throw new Error('Unclaimed recovery fallback server deletion has not completed');
             }
           } catch (cleanupErr: unknown) {
-            logCustomerVpsError('unclaimed recovery fallback cleanup failed', cleanupErr);
+            logCustomerVpsError('unclaimed recovery fallback cleanup failed', cleanupErr, customerVpsLogOwner(row), 'INFO');
             await queueProviderDeletion({
               providerServerId: cleanServer.id,
               reason: 'unclaimed_recovery_fallback',
@@ -446,7 +449,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
         // atomically activates the replacement and enqueues old-server cleanup.
         return 'pending';
       } catch (err: unknown) {
-        logCustomerVpsError(`recovery clean fallback failed machineId=${row.machineId}`, err);
+        logCustomerVpsError(`recovery clean fallback failed machineId=${row.machineId}`, err, customerVpsLogOwner(row));
       }
     }
 
@@ -828,7 +831,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
         try {
           await deps.hetzner.deleteServer(newServerId);
         } catch (cleanupErr: unknown) {
-          logCustomerVpsError('recover compensation delete failed', cleanupErr);
+          logCustomerVpsError('recover compensation delete failed', cleanupErr, { clerkUserId: input.clerkUserId, handle: existing.handle, machineId }, 'INFO');
           await queueProviderDeletion({
             providerServerId: newServerId,
             reason: 'recover_compensation',
@@ -885,7 +888,7 @@ export function createCustomerVpsRecovery(context: CustomerVpsContext) {
           await remapRecoveredSites(trx, input.clerkUserId, recoveryRow.machine_id, oldMachineId);
         });
       } catch (statusErr: unknown) {
-        logCustomerVpsError('recover failure status update failed', statusErr);
+        logCustomerVpsError('recover failure status update failed', statusErr, { clerkUserId: input.clerkUserId, handle: existing.handle, machineId });
       }
       throw mapped;
     }

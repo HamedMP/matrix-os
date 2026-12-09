@@ -7,8 +7,15 @@ import type {
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { useDesktopPlanMode } from "./use-desktop-plan-mode";
+import { ChatEffortControl, findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
+import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
+import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
+import { useDesktopChatDictation } from "./use-desktop-chat-dictation";
+import { ChatDictationEditorSlot, ChatDictationMicButton } from "@matrix-os/ui/chat/dictation";
 import * as Popover from "@radix-ui/react-popover";
+import { AtSign } from "lucide-react";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { PromptInput } from "./elements/prompt-input";
@@ -29,8 +36,12 @@ import {
 } from "./composer-reference-tokens";
 import { useConnectedDesktopSpeechInput } from "./DesktopSpeechInputControl";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
+import { useConnection } from "../../stores/connection";
+import { useRuntimeComputers } from "../../stores/runtime-computers";
 
 export type { ComposerReferenceToken, SharedChatComposerSubmission } from "./composer-reference-tokens";
+
+const DEFAULT_PLACEHOLDER = "How can I help you today?";
 
 export function supportsNativeFileAttachments(
   instance: CanonicalProviderInstanceDescriptor | undefined,
@@ -115,7 +126,7 @@ export function SharedChatComposer({
   busy,
   submitWhileBusy = false,
   disabled = false,
-  placeholder = "How can I help you today?",
+  placeholder = DEFAULT_PLACEHOLDER,
   ariaLabel = "Message chat",
   catalog,
   selection,
@@ -131,6 +142,7 @@ export function SharedChatComposer({
   onNewChat,
   attachments,
   leadingControls,
+  studioBranch,
   footer,
   runActions,
   canSubmit,
@@ -141,6 +153,10 @@ export function SharedChatComposer({
   menuSide = "top",
   layout = "default",
   speech,
+  planApprovable = false,
+  chatId = null,
+  memorySwitch,
+  btw,
 }: {
   permissionModeRequest?: number;
   /** Bumping this opens the model and provider picker. */
@@ -156,7 +172,8 @@ export function SharedChatComposer({
   onReferenceTokensChange?: (tokens: ComposerReferenceToken[]) => void;
   onAgentMention?: (resource: CanonicalChatResourceReference, text: string, insertLegacy: () => void) => boolean;
   mentionActions?: readonly ComposerMentionAction[];
-  onSubmit: (submission: SharedChatComposerSubmission) => void;
+  /** May return the submission's promise; Plan approval waits for it before switching to Act mode. */
+  onSubmit: (submission: SharedChatComposerSubmission) => void | Promise<unknown>;
   onAbort?: () => void;
   busy: boolean;
   submitWhileBusy?: boolean;
@@ -181,6 +198,7 @@ export function SharedChatComposer({
   providerCatalogLoading?: boolean;
   attachments?: ReactNode;
   leadingControls?: ReactNode;
+  studioBranch?: string;
   footer?: ReactNode;
   runActions?: ReactNode;
   canSubmit?: boolean;
@@ -191,13 +209,50 @@ export function SharedChatComposer({
   menuSide?: "top" | "bottom";
   layout?: "default" | "narrow";
   speech?: { scopeKey: string; onDraft: (text: string) => void };
+  /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
+  planApprovable?: boolean;
+  /** The open chat, so a Plan approval that settles after a chat switch never changes the next chat. */
+  chatId?: string | null;
+  /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
+  memorySwitch?: ReactNode;
+  /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
+  btw?: { onBtw(question: string): void; sheet: ReactNode; reply?: { messageId: string; label: string; clear(): void } | null } | null;
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [cursor, setCursor] = useState(value.length);
   const speechDraft = useConnectedDesktopSpeechInput(speech);
-  const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
+  const studioChat = useDesktopStudioV2Chat() === true;
+  const dictation = useDesktopChatDictation({ studioChat: studioChat && !setupAnswer, disabled, editorRef });
+  const speechActive = (speechDraft ? platformSpeechControlState(speechDraft).active : false) || Boolean(dictation?.active);
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const computerLabel = useRuntimeComputers((state) => studioChat
+    ? state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label
+    : undefined);
+  const composerPlaceholder = studioChat && placeholder === DEFAULT_PLACEHOLDER
+    ? "Ask anything. @ files, / commands"
+    : placeholder;
+  const currentValue = useRef(value);
+  useLayoutEffect(() => { currentValue.current = value; });
+  const submitOrBtw = (submission: SharedChatComposerSubmission) => {
+    const question = btw ? parseBtwCommand(submission.text) : null;
+    if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
+    const reply = btw?.reply;
+    if (reply) {
+      // Keep the reply target until the send settles: a failed send restores the draft, and the reply with it.
+      const sent = onSubmit({ ...submission, replyToMessageId: reply.messageId });
+      void Promise.resolve(sent).catch((error: unknown) => {
+        console.warn("[chat] Reply send failed:", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => {
+        // A failed send restores exactly the sent text: keep the reply then. Anything else (sent, or a new draft) clears it.
+        if (currentValue.current.trim() !== submission.text.trim() || !submission.text.trim()) reply.clear();
+      });
+      return;
+    }
+    onSubmit(submission);
+  };
+  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
   useEffect(() => {
@@ -230,6 +285,17 @@ export function SharedChatComposer({
   const suggestionDismissed = suggestionKey !== null && suggestionKey === dismissedSuggestionKey;
   const slashMenuOpen = slashQuery !== null && !suggestionDismissed;
   const resourceMenuOpen = resourceQuery !== null && !suggestionDismissed;
+  const openResourcePicker = () => {
+    setDismissedSuggestionKey(null);
+    if (resourceQuery !== null) {
+      editorRef.current?.focus();
+      return;
+    }
+    const trigger = valueBeforeCursor && !/\s$/.test(valueBeforeCursor) ? " @" : "@";
+    if (maxLength === undefined || value.length + trigger.length <= maxLength) {
+      editorRef.current?.insertText(trigger, cursor);
+    }
+  };
   useEffect(() => {
     if (suggestionKey === null) setDismissedSuggestionKey(null);
   }, [suggestionKey]);
@@ -382,7 +448,7 @@ export function SharedChatComposer({
           && !blockedDriveContext
           && (draftCanSubmit || canSendProjectSkill)
         ) {
-          if (!waitingForProvider) onSubmit(currentSubmission());
+          if (!waitingForProvider) submitOrBtw(currentSubmission());
         }
         return true;
       }
@@ -411,22 +477,32 @@ export function SharedChatComposer({
   const composerOptions = selection
     ? instance?.options.filter((option) => option.placement === "composer") ?? []
     : [];
+  // Studio v2 (3034:335/346): effort moves from the toolbar into the model menu.
+  const effortOption = studioChat && selection ? findEffortOption(composerOptions) : undefined;
+  const effortValue = effortOption && selection ? String(selectedOptionValue(selection, effortOption.id) ?? effortOption.values?.[0]?.value ?? "") : "";
+  const effortChoices = (effortOption?.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label }));
+  const pickerStudio = studioChat ? {
+    ...(effortValue ? { effortLabel: effortChoices.find((choice) => choice.value === effortValue)?.label ?? effortValue } : {}),
+    ...(effortOption && selection ? { menuFooter: <ChatEffortControl value={effortValue} options={effortChoices}
+      onChange={(next) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next))} /> } : {}),
+  } : undefined;
+  const permissionControl: ChatComposerOptionControl | undefined = selection ? {
+    id: "permission-mode",
+    label: "Permission mode",
+    value: selection.permissionMode,
+    options: (instance?.supports.permissionModes ?? []).map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) })),
+    openRequest: permissionModeRequest,
+    onChange: (permissionMode) => onSelectionChange({ ...selection, permissionMode }),
+  } : undefined;
   const optionControls: ChatComposerOptionControl[] = selection ? [
-    ...composerOptions.flatMap((option) => option.kind === "enum" ? [{
+    ...composerOptions.flatMap((option) => option.kind === "enum" && option.id !== effortOption?.id ? [{
       id: option.id,
       label: option.label,
       value: String(selectedOptionValue(selection, option.id) ?? option.values?.[0]?.value ?? ""),
       options: (option.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label })),
       onChange: (next: string) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, option.id, next)),
     }] : []),
-    {
-      id: "permission-mode",
-      label: "Permission mode",
-      value: selection.permissionMode,
-      options: (instance?.supports.permissionModes ?? []).map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) })),
-      openRequest: permissionModeRequest,
-      onChange: (permissionMode: string) => onSelectionChange({ ...selection, permissionMode }),
-    },
+    ...(!studioChat && permissionControl ? [permissionControl] : []),
   ] : [];
   const showResourceSuggestions = resourceMenuOpen && (canAttach || filteredResources.length > 0 || filteredMentionActions.length > 0);
   const suggestionMenuOpen = slashMenuOpen || showResourceSuggestions;
@@ -465,7 +541,7 @@ export function SharedChatComposer({
     };
   }, [searchingWithoutMenu]);
   const composer = (
-    <Popover.Anchor ref={anchorRef} className="matrix-chat-composer relative @container/chat-composer" data-slot="shared-chat-composer" data-project-setup-answer={setupAnswer || undefined}>
+    <Popover.Anchor ref={anchorRef} className="matrix-chat-composer relative @container/chat-composer" data-slot="shared-chat-composer" data-project-setup-answer={setupAnswer || undefined} data-studio-chat={studioChat || undefined}>
       {slashMenuOpen ? (
         <SuggestionMenu label="Skills and commands" menuSide={menuSide} anchorRef={anchorRef}>
           <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: "var(--text-tertiary)" }}>
@@ -511,7 +587,7 @@ export function SharedChatComposer({
         onSubmit={() => {
           if (!blockedDriveContext && !speechActive) {
             const submission = currentSubmission();
-            if (!waitingForProvider) onSubmit(submission);
+            if (!waitingForProvider) submitOrBtw(submission);
           }
         }}
         onAbort={onAbort}
@@ -522,10 +598,11 @@ export function SharedChatComposer({
         autoFocus={autoFocus}
         focusRequestId={focusRequestId}
         layout={layout}
+        sendInline={dictation?.active}
         maxLength={maxLength}
-        placeholder={placeholder}
+        placeholder={composerPlaceholder}
         ariaLabel={ariaLabel}
-        editor={(
+        editor={(<ChatDictationEditorSlot dictation={dictation}>
           <ChatFollowUpEditor suggestion={suggestion}>
             <ComposerPromptEditor
               ref={editorRef}
@@ -538,7 +615,7 @@ export function SharedChatComposer({
                 onReferenceTokensChange?.(nextTokens);
               }}
               onKeyDown={onSuggestionKeyDown}
-              placeholder={suggestion ? "" : placeholder}
+              placeholder={suggestion ? "" : composerPlaceholder}
               ariaLabel={ariaLabel}
               disabled={disabled}
               maxLength={maxLength}
@@ -546,26 +623,32 @@ export function SharedChatComposer({
               focusRequestId={focusRequestId}
             />
           </ChatFollowUpEditor>
-        )}
-        attachments={attachments || projectSkillDraft.paths.length ? (
+        </ChatDictationEditorSlot>)}
+        attachments={attachments || projectSkillDraft.paths.length || btw?.reply ? (
           <>
+            {btw?.reply ? <div className="pt-2"><ReplyChip label={btw.reply.label} onClear={btw.reply.clear} /></div> : null}
             {projectSkillDraft.paths.length ? <div className="px-4 pt-3">
               <ProjectSkillDraftChips paths={projectSkillDraft.paths} onRemove={projectSkillDraft.remove} />
             </div> : null}
             {attachments ? <ComposerReferenceTokenRow tokens={[]} attachments={attachments} /> : null}
           </>
         ) : null}
-        footer={footer}
+        footer={footer || btw?.sheet ? <>{footer}{btw?.sheet}</> : undefined}
         status={speechDraft ? <ChatSpeechQuotaStatus speech={speechDraft} /> : undefined}
-        controls={(
+        controls={dictation?.active ? null : (
           <>
-            {canAttach ? <ChatComposerAttachButton disabled={disabled} onClick={() => onAttach?.()} /> : null}
-            {leadingControls}
+            {canAttach || (studioChat && onAttach) ? <ChatComposerAttachButton studio={studioChat} disabled={disabled || !canAttach}
+              title={canAttach ? undefined : selection ? "Attachments are unavailable in this chat" : "Choose a model to attach files"}
+              onClick={() => onAttach?.()} /> : null}
+            {studioChat && !setupAnswer ? <Button type="button" tone="studio" variant="ghost" size="icon" aria-label="Add context" title="Add context"
+              className="size-7 px-0" disabled={disabled || !(canAttach || availableResources.length || resourceSearch || mentionActions?.length)}
+              onClick={openResourcePicker}><AtSign size={15} aria-hidden /></Button> : null}
+            {studioChat ? null : leadingControls}
           </>
         )}
-        trailingControls={(
+        trailingControls={dictation?.active ? null : (
           <>
-            {speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
+            {!studioChat && speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
             {runActions}
             {automaticRouting ? botControls : <ProviderModelPicker
               catalog={catalog}
@@ -579,11 +662,22 @@ export function SharedChatComposer({
               onNewChat={onNewChat}
               openRequest={modelPickerRequest}
               onChange={onSelectionChange}
+              {...(pickerStudio ? { studio: pickerStudio } : {})}
             />}
             <ChatComposerOptionControls controls={optionControls} openRequest={permissionModeRequest} menuSide={menuSide} />
+            {planControl}
+            {memorySwitch}
+            {dictation ? <ChatDictationMicButton dictation={dictation} disabled={disabled || busy} />
+              : studioChat ? speechDraft && chatSpeechControlVisible(speechDraft)
+              ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : <DictationUnavailableButton /> : null}
           </>
         )}
       />
+      {studioChat ? <ComposerContextRow branch={studioBranch} computerLabel={computerLabel} projectControl={leadingControls}
+        permissionLabel={permissionControl && chatPermissionModeLabel(permissionControl.value)}
+        permissionControl={permissionControl && permissionControl.options.length > 1 ? <ChatComposerSelect
+          openRequest={permissionControl.openRequest} label={permissionControl.label} value={permissionControl.value}
+          options={permissionControl.options} menuSide={menuSide} onChange={permissionControl.onChange} /> : undefined} /> : null}
     </Popover.Anchor>
   );
   return (

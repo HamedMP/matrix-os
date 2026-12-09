@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { DeleteOrganizationDialog, InviteMembersDialog, LeaveOrganizationDialog, MakeAdminDialog, RemoveMemberDialog, RenameOrganizationDialog } from "@/components/organization/OrganizationDialogs";
 import { OrganizationMark } from "@/components/organization/OrganizationMark";
 import { OrganizationSwitcherMenu } from "@/components/organization/OrganizationSwitcher";
+import { ShellTeamPanel } from "@/components/organization/ShellTeamPanel";
 import { organizationInitials } from "@/components/organization/organization-mark";
 import { useShellOrganizationDirectory } from "@/components/organization/useShellOrganizationDirectory";
 import { useShellOrganizationActions } from "@/components/organization/useShellOrganizationActions";
@@ -150,6 +151,7 @@ export default function OrganizationSection() {
 
   return <>
     {actions.error ? <div role="alert" className="mx-auto mt-6 max-w-2xl rounded-lg border border-destructive/50 px-3 py-2 text-sm text-destructive">{actions.error}</div> : null}
+    <ShellTeamPanel organizationId={organization.organizationId} organizationName={organization.name} />
     <OrganizationSectionView
       organization={organization}
       currentActorId={userId ?? null}

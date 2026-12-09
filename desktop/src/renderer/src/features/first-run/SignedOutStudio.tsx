@@ -1,0 +1,219 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { localTerminalNoticeText } from "../terminal-window/local-terminal-notices";
+import { Plus, Terminal } from "lucide-react";
+import { Button } from "@matrix-os/ui";
+import {
+  buildSessionTree, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
+  useStudioActiveViewMarker, useStudioRootAttributes, type FirstAgentOption, type SidebarRow, type TabView,
+} from "@matrix-os/ui/studio";
+import { invoke } from "../../lib/operator";
+import TerminalView from "../terminal/TerminalView";
+import { createPaneAttachManager } from "../terminal/terminal-runtime";
+import type { AttachManager } from "../terminal/attach-manager";
+import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
+import { useSshMachines } from "../terminal-window/use-ssh-machines";
+import { useStudioShell } from "../../stores/studio/studio-shell";
+import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { useFirstRun } from "./first-run-store";
+import { localStudioComputers } from "./local-studio-model";
+import type { LocalMachine, LocalTerminalAgent, LocalTerminalFact } from "../../../../shared/local-terminals";
+
+const NO_FACTS: readonly LocalTerminalFact[] = [];
+const SIGNED_OUT_RAIL: readonly string[] = ["studio"];
+const NO_MACHINES: readonly LocalMachine[] = [];
+const FIRST_AGENTS: ReadonlyArray<{ id: LocalTerminalAgent; label: string }> = [
+  { id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "pi", label: "Pi" },
+];
+
+const AGENT_RECHECK_MS = 30_000;
+
+/**
+ * Which agents This Mac's login shell can start (L3.1); null when the check is unavailable, so no card shows.
+ * Re-checked on window focus and every 30 s while wanted, so an agent installed meanwhile turns into Start.
+ */
+function useFirstAgents(wanted: boolean): readonly FirstAgentOption[] | null {
+  const [agents, setAgents] = useState<readonly FirstAgentOption[] | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    let check = 0;
+    const load = () => {
+      const current = ++check;
+      invoke("local-terminal:agents", {}).then(
+        (result) => {
+          if (!live || current !== check) return;
+          setAgents(result.status === "ready" ? FIRST_AGENTS.map((agent) => ({ ...agent, installed: result.agents[agent.id] === true })) : null);
+        },
+        (error: unknown) => {
+          console.warn("[first-run] agent check unavailable:", error instanceof Error ? error.name : "UnknownError");
+          if (live && current === check) setAgents(null);
+        },
+      );
+    };
+    load();
+    const timer = setInterval(load, AGENT_RECHECK_MS);
+    window.addEventListener("focus", load);
+    return () => { live = false; clearInterval(timer); window.removeEventListener("focus", load); };
+  }, [wanted]);
+  return agents;
+}
+
+function LocalPane({ id, active }: { id: string; active: boolean }) {
+  const [manager, setManager] = useState<AttachManager | null>(null);
+  useEffect(() => {
+    const created = createPaneAttachManager();
+    // react-doctor-disable-next-line react-doctor/no-derived-state-effect -- an external resource made and disposed with the pane
+    setManager(created);
+    return () => created.dispose();
+  }, []);
+  if (!manager) return null;
+  return <TerminalView sessionName={localSessionName(id)} snapshotKey={id} attachManager={manager} active={active} focused={active} followAppTheme />;
+}
+
+export interface SignedOutStudioProps { onSignIn: () => void; onAddSsh: () => void }
+
+/**
+ * Signed-out Studio on This Mac (Figma 3a.6 `3041:6024`, 6.6 `3070:23514`, R32): This Mac and SSH
+ * machines, a quiet sign-in card, and "Not signed in" in the status bar. No platform call is made here.
+ */
+export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
+  const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+  const isFlagOn = useDesktopFlagLookup();
+  const layout = useStudioShell((s) => s.layout);
+  const setLayout = useStudioShell((s) => s.setLayout);
+  const local = useLocalTerminals();
+  const ssh = useSshMachines();
+  const observe = useFirstRun((s) => s.observe);
+  const checklistFacts = useFirstRun((s) => s.state.facts);
+  const [openIds, setOpenIds] = useState<string[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<"all" | string>("all");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [search, setSearch] = useState("");
+  const [agentPromptDismissed, setAgentPromptDismissed] = useState(false);
+  const [startingAgent, setStartingAgent] = useState<LocalTerminalAgent | null>(null);
+  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
+  useStudioActiveViewMarker(true);
+
+  const facts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
+  const machines = ssh.state.status === "ready" ? ssh.state.machines : NO_MACHINES;
+  const computers = useMemo(() => localStudioComputers(platform, facts, machines), [platform, facts, machines]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
+  const byId = useMemo(() => new Map(facts.map((fact) => [fact.id, fact])), [facts]);
+  const tabs: TabView[] = openIds.filter((id) => byId.has(id)).map((id) => {
+    const machine = id.includes("/") ? id.slice(0, id.indexOf("/")) : null;
+    return {
+      id, title: byId.get(id)?.title || "Terminal", kind: "terminal", badge: byId.get(id)?.status === "working" ? "working" : "none",
+      computer: { name: machine ?? computers[0]!.label, kind: machine ? "ssh" : "local", connection: "connected" },
+    };
+  });
+  const wantsAgentPrompt = tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
+  const firstAgents = useFirstAgents(wantsAgentPrompt);
+  const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), false);
+
+  const openTerminal = (id: string) => {
+    setOpenIds((ids) => (ids.includes(id) ? ids : [...ids, id].slice(-50)));
+    setActiveId(id);
+    observe("terminal-opened");
+  };
+  const lastMachine = useRef<string | undefined>(undefined);
+  const newTerminal = async (machine?: string) => {
+    lastMachine.current = machine;
+    const id = await local.create(machine ? { machine } : {});
+    if (id) openTerminal(machine ? `${machine}/${id}` : id);
+  };
+  // L3.1: the first agent runs in its own visible tab; the fact is recorded only once that tab exists.
+  const startAgent = async (agent: LocalTerminalAgent) => {
+    setStartingAgent(agent);
+    try {
+      const id = await local.create({ agent });
+      if (id) {
+        openTerminal(id);
+        observe("agent-started");
+      }
+    } finally {
+      setStartingAgent(null);
+    }
+  };
+  // Failures always show with a way forward (never a silent button): a failed start, or an unreachable service.
+  const startFailed = localTerminalNoticeText(local.notice, local.createFailure);
+  const serviceDown = local.state.status !== "ready" && local.state.status !== "loading";
+  const failure = startFailed
+    ? { text: startFailed, retry: () => void newTerminal(lastMachine.current) }
+    : serviceDown ? { text: "Couldn't reach this Mac's terminal service. Try again.", retry: local.retry } : null;
+  const closeTab = (id: string) => {
+    const next = openIds.filter((x) => x !== id);
+    setOpenIds(next);
+    if (activeId === id) setActiveId(next.at(-1) ?? null);
+  };
+  const openRow = (row: SidebarRow) => {
+    if (row.type === "session") openTerminal(row.session.id);
+    else if (row.type === "computer") setSelection(row.computer.id);
+  };
+
+  useEffect(() => { observe("computer-connected"); }, [observe]);
+
+  return (
+    <div className="st-studio-root" data-testid="signed-out-studio">
+      <ShellLayout
+        sidebarWidth={layout.sidebarWidth}
+        sidebarCollapsed={layout.sidebarCollapsed}
+        onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
+        titlebar={<Titlebar signedIn={false} trafficLights={desktopTrafficLights()} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        // Everything else on the rail needs an account; offering it here would be a button that does nothing.
+        rail={<Rail activeId="studio" isFlagOn={isFlagOn} only={SIGNED_OUT_RAIL} onSelect={() => undefined} />}
+        banner={failure ? (
+          <div className="st-notice" role="alert">
+            <span>{failure.text}</span>
+            <Button tone="studio" variant="outline" size="sm" onClick={failure.retry}>Try again</Button>
+          </div>
+        ) : undefined}
+        sidebar={(
+          <StudioSidebar
+            computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn={false} search={search} onSearch={setSearch}
+            split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })} onOpen={openRow}
+            onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
+            onAddComputer={onAddSsh} onSignIn={onSignIn} onNew={() => void newTerminal()}
+            onNewInComputer={(computerId) => void newTerminal(computerId.startsWith("ssh:") ? computerId.slice(4) : undefined)}
+          />
+        )}
+        main={(
+          <>
+            <TabBar tabs={tabs} activeId={activeId} onActivate={setActiveId} onClose={closeTab} onNew={() => void newTerminal()} />
+            <div className="st-tab-panels">
+              {tabs.length === 0 ? (
+                <div className="st-empty-with-checklist">
+                <EmptyState
+                  icon={Terminal}
+                  title={`Matrix is ready on ${computers[0]!.label}`}
+                  description="No account, no email. Terminals, projects and coding agents work right away."
+                  actions={<>
+                    <Button tone="studio" variant="primary" size="md" onClick={() => void newTerminal()} disabled={local.creating}><Plus aria-hidden />New terminal</Button>
+                    <Button tone="studio" variant="outline" size="md" onClick={onAddSsh}>Add an SSH server</Button>
+                  </>}
+                />
+                  <SetupChecklist facts={checklistFacts} />
+                </div>
+              ) : tabs.map((tab) => (
+                <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeId}>
+                  <LocalPane id={tab.id} active={tab.id === activeId} />
+                </div>
+              ))}
+              {wantsAgentPrompt && firstAgents ? (
+                <FirstAgentPrompt
+                  computerLabel={computers[0]!.label}
+                  description={`Runs free on ${computers[0]!.label}. Sign in for cloud sync.`}
+                  agents={firstAgents}
+                  starting={startingAgent}
+                  onStart={(id) => void startAgent(id as LocalTerminalAgent)}
+                  onDismiss={() => setAgentPromptDismissed(true)}
+                />
+              ) : null}
+            </div>
+          </>
+        )}
+        statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} />} />}
+      />
+    </div>
+  );
+}

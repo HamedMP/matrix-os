@@ -81,19 +81,19 @@ export function gatewayChatAvailableMicrousd(source: ProviderAccessSource | null
   return Math.min(projection.availableBalanceMicrousd, usage.budget.remainingBudgetMicrousd);
 }
 
-export function gatewayCreditLines(source: ProviderAccessSource, now = Date.now()): { primary: string; secondary: string | null; stale: boolean } {
-  if (source.usage.kind !== "managed_credit") {
-    return { primary: "Chat credit unavailable", secondary: null, stale: false };
+export function gatewayCreditLines(source: ProviderAccessSource | null, now = Date.now()): { available: boolean; primary: string; secondary: string | null; stale: boolean } {
+  if (source?.usage.kind !== "managed_credit") {
+    return { available: false, primary: "Credit unavailable", secondary: null, stale: false };
   }
   const stale = source.usage.state === "stale" || !isManagedCreditTimestampCurrent(source.usage.asOf, now);
   const balance = gatewayChatAvailableMicrousd(source, now);
   if (balance === null) {
-    return { primary: "Chat credit unavailable", secondary: null, stale };
+    return { available: false, primary: "Credit unavailable", secondary: null, stale };
   }
   const display = balance > 0 && balance < 10_000
     ? new Intl.NumberFormat("en-US", { style: "currency", currency: source.usage.currency, minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(balance / 1_000_000)
     : money(balance, source.usage.currency);
-  return { primary: display, secondary: null, stale: false };
+  return { available: true, primary: display, secondary: null, stale: false };
 }
 
 export function selectedHarness(snapshot: ProviderSettingsSnapshot, id: string | null): ProviderHarnessInstance | null {

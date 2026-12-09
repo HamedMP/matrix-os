@@ -1,0 +1,107 @@
+import { DANGER_TEXT_COLOR, WARNING_TEXT_COLOR } from "../status-text.js";
+import type { SourceControlDiffLine, SourceControlFile, SourceControlFileStatus, SourceControlHunk, SourceControlStatus } from "./source-control-port.js";
+
+export const SOURCE_CONTROL_STATUS_LABEL: Record<SourceControlFileStatus, string> = {
+  M: "Modified",
+  A: "Added",
+  D: "Deleted",
+  R: "Renamed",
+  U: "Untracked",
+};
+
+/** Status letter colours: Studio tint text tokens, with the shared accessible danger and warning colours. */
+export const SOURCE_CONTROL_STATUS_COLOR: Record<SourceControlFileStatus, string> = {
+  M: "var(--studio-tint-text-info, currentColor)",
+  A: "var(--studio-tint-text-done, currentColor)",
+  D: DANGER_TEXT_COLOR,
+  R: "var(--studio-tint-text-working, currentColor)",
+  U: WARNING_TEXT_COLOR,
+};
+
+export const SOURCE_CONTROL_COPY = {
+  emptyTitle: "No changes",
+  emptyDescription: "Edits on this branch show up here, ready to commit.",
+  loadError: "Couldn't load changes. Try again.",
+  loadErrorTitle: "Couldn't load changes",
+  loadErrorDescription: "Check that this computer is online.",
+  diffError: "Couldn't load this diff.",
+  commitError: "Couldn't commit. Try again.",
+  actionError: "That didn't work. Try again.",
+  pickFile: "Click a file for diff.",
+  messagePlaceholder: "Commit message",
+} as const;
+
+export function fileName(path: string): string {
+  const index = path.lastIndexOf("/");
+  return index >= 0 ? path.slice(index + 1) : path;
+}
+
+export function changeTotals(files: readonly SourceControlFile[]): { additions: number; deletions: number } {
+  return files.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 });
+}
+
+/** "3 files · +18 −4" (3h.1 diff toolbar). */
+export function changeSummary(files: readonly SourceControlFile[]): string {
+  const { additions, deletions } = changeTotals(files);
+  return `${files.length} ${files.length === 1 ? "file" : "files"} · +${additions} −${deletions}`;
+}
+
+export function commitLabel(count: number): string {
+  return `Commit ${count} ${count === 1 ? "file" : "files"}`;
+}
+
+/** The base without its remote: "origin/main" → "main". */
+export function baseName(base: string | null): string | null {
+  if (!base) return null;
+  const index = base.indexOf("/");
+  return index >= 0 ? base.slice(index + 1) : base;
+}
+
+/** "fix-ci · 2 ahead of main" (83.7 branch row). */
+export function branchLine(status: SourceControlStatus): string {
+  const base = baseName(status.base);
+  if (!base) return status.branch;
+  const parts: string[] = [];
+  if (status.ahead > 0) parts.push(`${status.ahead} ahead`);
+  if (status.behind > 0) parts.push(`${status.behind} behind`);
+  return parts.length > 0 ? `${status.branch} · ${parts.join(", ")} of ${base}` : `${status.branch} · up to date with ${base}`;
+}
+
+export interface SplitDiffRow {
+  left: SourceControlDiffLine | null;
+  right: SourceControlDiffLine | null;
+}
+
+/** Pairs each run of removed lines with the added lines after it, for the Split view. */
+export function splitDiffRows(hunk: SourceControlHunk): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let index = 0;
+  while (index < hunk.lines.length) {
+    const current = hunk.lines[index]!;
+    if (current.kind === "context") {
+      rows.push({ left: current, right: current });
+      index += 1;
+      continue;
+    }
+    const removed: SourceControlDiffLine[] = [];
+    const added: SourceControlDiffLine[] = [];
+    while (index < hunk.lines.length && hunk.lines[index]!.kind === "del") removed.push(hunk.lines[index++]!);
+    while (index < hunk.lines.length && hunk.lines[index]!.kind === "add") added.push(hunk.lines[index++]!);
+    for (let row = 0; row < Math.max(removed.length, added.length); row += 1) {
+      rows.push({ left: removed[row] ?? null, right: added[row] ?? null });
+    }
+  }
+  return rows;
+}
+
+/** A PR link the panel may render: https on github.com only; anything else stays plain text. */
+export function pullRequestHref(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") ? parsed.toString() : null;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}

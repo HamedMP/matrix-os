@@ -1,3 +1,4 @@
+import { useAccountTarget, type ReportAccountTarget } from "./studio-account-target.js";
 import { randomUUID } from "../random-uuid.js";
 import type { MatrixOpenAiConnection } from "@matrix-os/contracts";
 import type { MatrixOpenAiConnectionClient } from "./matrix-openai-connection-client.js";
@@ -32,7 +33,8 @@ function sameAuthority(left: ApiConnection | null | undefined, right: ApiConnect
 }
 
 /** Matrix-only API connection; native Claude Code login and credential removal remain independent. */
-export function MatrixAnthropicConnectionCard({ client, initialStatus, disabled, readOnly, refreshRevision = 0, provider = "anthropic", onChanged }: {
+export function MatrixAnthropicConnectionCard({ actionRef, client, initialStatus, disabled, readOnly, refreshRevision = 0, provider = "anthropic", onChanged }: {
+  actionRef?: ReportAccountTarget;
   client?: ApiClient; initialStatus?: ApiConnection | null;
   disabled: boolean; readOnly: boolean; refreshRevision?: number; provider?: "anthropic" | "openai"; onChanged(): void;
 }) {
@@ -152,23 +154,24 @@ export function MatrixAnthropicConnectionCard({ client, initialStatus, disabled,
     }
   }
 
+  const targetRef = useAccountTarget(`${status?.enabled ? "Manage" : "Add"} ${vendorName} API key`, actionRef);
   const label = busy ? "Updating connection…" : status ? STATE_LABEL[status.state]
     : client && initialStatus === undefined && error !== client ? "Checking connection…" : "Unavailable";
-  return <article className="matrix-ap-subscription" aria-label={`${labelName} API connection`} aria-busy={busy ? "true" : undefined}>
+  return <article className="matrix-ap-subscription" aria-label={`${labelName} API connection`}
+    aria-description={readOnly || status?.state === "read_only" ? "Only this computer’s owner can manage connections." : undefined} aria-busy={busy ? "true" : undefined}>
     <div className="matrix-ap-subscription-head"><strong>{provider === "openai" ? "OpenAI API" : "Claude · Anthropic API"}</strong>
       <span className="matrix-ap-status-chip" data-state={status?.state === "ready" ? "ready" : "attention"}><i aria-hidden="true"/>{label}</span>
     </div>
-    <p className="matrix-ap-help">{vendorName} bills API requests separately from subscriptions and Matrix AI credit.</p>
+    <p className="matrix-ap-help">Billed by {vendorName}, separate from subscriptions and Matrix credit.</p>
     {status?.state === "ready" ? <p className="matrix-ap-help">{status.supports.rootChat && status.supports.recipeBots
-      ? "Available for chats and Matrix Bots on this Computer." : status.supports.rootChat
-        ? "Available for chats on this Computer." : status.supports.recipeBots
-          ? "Available for Matrix Bots on this Computer." : "Connection saved. Model execution is unavailable on this Computer."}</p> : null}
-    {!client || status?.state === "unsupported" ? <p className="matrix-ap-help">This Computer does not support the {labelName} API connection. Refresh or update this Computer to check again.</p> : null}
-    {readOnly || status?.state === "read_only" ? <p className="matrix-ap-help">Only this Computer’s owner can manage connections.</p> : null}
+      ? "Available for chats and rabbits on this computer." : status.supports.rootChat
+        ? "Available for chats on this computer." : status.supports.recipeBots
+          ? "Available for rabbits on this computer." : "Connection saved. Model execution is unavailable on this computer."}</p> : null}
+    {!client || status?.state === "unsupported" ? <p className="matrix-ap-help">Update this computer to check for {labelName} API support.</p> : null}
     {error === client && client ? <p className="matrix-ap-help" role="alert">{provider === "openai" ? "Connection could not be updated. Check again." : ACTION_ERROR}</p> : null}
     {keyForm && !readOnly ? <form className="matrix-ap-key-form" onSubmit={event => { event.preventDefault(); void act("connect"); }}>
       <label className="matrix-ap-field"><span>{vendorName} API key</span>
-        <input type="password" autoComplete="off" spellCheck={false} maxLength={4096} value={keyForm.apiKey} disabled={blocked}
+        <input type="password" autoComplete="off" ref={blocked ? undefined : targetRef} spellCheck={false} maxLength={4096} value={keyForm.apiKey} disabled={blocked}
           onChange={event => setForm({ client: keyForm.client, apiKey: event.target.value })}/>
       </label>
       <div className="matrix-ap-workflow-actions matrix-ap-subscription-actions">
@@ -178,7 +181,7 @@ export function MatrixAnthropicConnectionCard({ client, initialStatus, disabled,
         <button type="button" className="matrix-ap-button" disabled={busy} onClick={() => { setForm(null); lastAttempt.current = null; }}>Cancel</button>
       </div>
     </form> : client && !readOnly && status?.state !== "read_only" ? <div className="matrix-ap-workflow-actions matrix-ap-subscription-actions">
-      {status?.actions.includes("connect") ? <button type="button" className="matrix-ap-button" disabled={blocked}
+      {status?.actions.includes("connect") ? <button ref={blocked ? undefined : targetRef} type="button" className="matrix-ap-button" disabled={blocked}
         onClick={() => setForm({ client, apiKey: "" })}>{status.enabled ? "Change API key" : `Connect ${labelName}`}</button> : null}
       {status?.actions.includes("refresh") ? <button type="button" className="matrix-ap-button" disabled={blocked} onClick={() => void act("refresh")}>Check {labelName} connection</button> : null}
       {status?.actions.includes("disconnect") ? <button type="button" className="matrix-ap-button" disabled={blocked} onClick={() => void act("disconnect")}>Disconnect {labelName}</button> : null}

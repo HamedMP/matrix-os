@@ -13,6 +13,7 @@ import { TerminalCommandStateRefSchema } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema } from './terminal-command-state.js';
 import { TerminalEndedTabArchiveRequestSchema } from "./terminal-ended-tab-archive.js";
 import { TerminalScreenCaptureRequestSchema } from "./screen-capture.js";
+import { TerminalSearchRequestSchema } from "./terminal-search.js";
 
 const RequestIdSchema = z.string().regex(/^req_[0-9a-f]{32}$/);
 const RequestBase = { version: z.literal(1), requestId: RequestIdSchema };
@@ -33,6 +34,13 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("CompleteNativeTab"), input: NativeTabCompletionSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListWorkspaces"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ListAgentStatuses"), input: z.object({}).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("ListAgentFacts"), input: z.object({}).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("EngineMigration"), input: z.object({
+    action: z.enum(["request", "migrate", "rollback"]),
+  }).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("EngineStatus"), input: z.object({}).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("Directory"), input: z.object({}).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("Search"), input: TerminalSearchRequestSchema }).strict(),
   z.object({
     ...RequestBase,
     operation: z.literal("ResolvePane"),

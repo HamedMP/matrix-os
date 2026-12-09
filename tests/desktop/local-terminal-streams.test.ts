@@ -3,9 +3,12 @@
 // with Node MessagePorts standing in for Electron's.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectHc } from "@matrix-os/herdr-core-client/client";
-import { HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
+import { encodeFrame, HC_FRAME } from "@matrix-os/herdr-core-client/protocol";
 import { createHcSessions } from "@matrix-os/herdr-core-client/sessions";
 import { createOperatorBridge } from "@desktop/shared/operator-bridge";
+import { registerLocalTerminalIpc } from "@desktop/main/local-terminals/ipc";
+import type { LocalTerminalHost } from "@desktop/main/local-terminals/host";
+import { createLocalTerminalStreams } from "@desktop/main/local-terminals/streams";
 import { fakeCore } from "./fixtures/fake-herdr-core";
 import { LOCAL_TERMINAL_VERSION } from "@desktop/shared/local-terminals";
 import { localTerminalPorts } from "./fixtures/local-terminal-ports";
@@ -32,7 +35,7 @@ describe("local terminal streams", () => {
     const sessions = createHcSessions({ ensure: async () => connection }, ports.streams.sink);
     ports.streams.bind(sessions);
     const attachId = await sessions.attach("t1", { cols: 80, rows: 24 });
-    expect(ports.streams.open(attachId)).toBe(true);
+    expect(ports.open(attachId)).toBe(true);
     const view = window(attachId);
     // "é" is two bytes; the core may cut between them.
     const encoded = bytes("café \u{1F600}\r\n");
@@ -59,7 +62,7 @@ describe("local terminal streams", () => {
     const sessions = createHcSessions({ ensure: async () => connection }, ports.streams.sink);
     ports.streams.bind(sessions);
     const attachId = await sessions.attach("t1", { cols: 80, rows: 24 });
-    ports.streams.open(attachId);
+    ports.open(attachId);
     const view = window(attachId);
     view.stream.focus(true);
     view.stream.facts({ fg: "#eeeeee", bg: "#123456", cursor: "#ff0000", cell: [9, 18] });
@@ -75,7 +78,7 @@ describe("local terminal streams", () => {
   });
 
   it("drops display facts that are not plain colours and sizes", async () => {
-    ports.streams.open(4);
+    ports.open(4);
     for (const message of [
       { type: "facts", bg: "red" }, { type: "facts", fg: "#12345" }, { type: "facts", cell: [0, 18] },
       { type: "facts", cell: [9, 18, 1] }, { type: "facts", bg: "#000000", argv: ["x"] }, { type: "focus", focused: "yes" },
@@ -87,7 +90,7 @@ describe("local terminal streams", () => {
   });
 
   it("validates what the window sends before it reaches the core", async () => {
-    ports.streams.open(4);
+    ports.open(4);
     const view = window(4);
     view.stream.input("x".repeat(70_000), false);
     view.stream.input("€", true);
@@ -101,7 +104,7 @@ describe("local terminal streams", () => {
   });
 
   it("checks in main what arrives on a port, whatever the preload let through", async () => {
-    ports.streams.open(5);
+    ports.open(5);
     for (const message of [
       { type: "input", data: "x".repeat(70_000) }, { type: "input", data: "\u20ac", binary: true }, { type: "ack", count: 0 },
       { type: "ack", count: 1, extra: true }, { type: "exec", argv: ["rm"] }, "ls\r", null,
@@ -114,7 +117,7 @@ describe("local terminal streams", () => {
 
   it("tells the window when it types into an attachment the core no longer holds", async () => {
     ports.host.input.mockReturnValue(false);
-    ports.streams.open(6);
+    ports.open(6);
     const view = window(6);
     view.stream.input("ls\r", false);
     await vi.waitFor(() => expect(view.closed).toHaveBeenCalledTimes(1));
@@ -122,6 +125,7 @@ describe("local terminal streams", () => {
   });
 
   it("keeps the order of output and the end of a terminal that exited before the window took its port", async () => {
+    ports.open(7);
     ports.output(7, "bye\r\n");
     ports.closed(7);
     const view = window(7);
@@ -130,7 +134,7 @@ describe("local terminal streams", () => {
   });
 
   it("sends the window only the output's own bytes, not the socket read around them", async () => {
-    ports.streams.open(3);
+    ports.open(3);
     const view = window(3);
     // Socket reads arrive as Node Buffers, whose slice() is a view, not a copy.
     const read = Buffer.alloc(64 * 1024, 0x61);
@@ -148,19 +152,95 @@ describe("local terminal streams", () => {
   });
 
   it("closes every port when the window goes", () => {
-    ports.streams.open(1);
-    ports.streams.open(2);
+    ports.open(1);
+    ports.open(2);
     ports.streams.releaseAll();
     expect(ports.streams.size()).toBe(0);
   });
 });
 
+// Studio v2 hosts terminals in the main window (P0: nothing opened there): each
+// attachment's port goes to the window that asked for it, and only that window's
+// ports close when it reloads or goes.
+describe("local terminal ports per window", () => {
+  function fakeTarget() {
+    return { postMessage: vi.fn() };
+  }
+  function streamsWithFakePorts() {
+    const channel = () => {
+      const port1 = { postMessage: vi.fn(), close: vi.fn(), on: vi.fn(), start: vi.fn() };
+      return { port1, port2: {} };
+    };
+    return createLocalTerminalStreams({ createChannel: channel });
+  }
+
+  it("hands the port to the window that asked for the attachment, not the Terminal window", () => {
+    const terminalWindow = fakeTarget();
+    const mainWindow = fakeTarget();
+    const streams = streamsWithFakePorts();
+    expect(streams.open(1, mainWindow)).toBe(true);
+    expect(mainWindow.postMessage).toHaveBeenCalledWith("local-terminal:port", { attachId: 1 }, [expect.anything()]);
+    expect(terminalWindow.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("opens attachments in the main window while the Terminal window is closed", () => {
+    const mainWindow = fakeTarget();
+    const streams = streamsWithFakePorts();
+    expect(streams.open(4, mainWindow)).toBe(true);
+    expect(streams.size()).toBe(1);
+  });
+
+  it("routes replay in the attach reply's socket read to the requesting window", async () => {
+    const core = fakeCore();
+    core.onCall((call) => {
+      if (call.method !== "terminal.attach") return;
+      core.socket.emit("data", Buffer.concat([
+        core.replyBytes(call.id, { result: { channel: 3 } }),
+        encodeFrame(3, HC_FRAME.DATA, Buffer.from("shell prompt")),
+      ]));
+    });
+    const connection = await connectHc({ open: () => core.socket, expectedVersion: LOCAL_TERMINAL_VERSION });
+    try {
+      const terminalWindow = fakeTarget();
+      const studioWindow = fakeTarget();
+      const port1 = { postMessage: vi.fn(), close: vi.fn(), on: vi.fn(), start: vi.fn() };
+      const streams = createLocalTerminalStreams({ createChannel: () => ({ port1, port2: {} }) });
+      streams.open(99, terminalWindow);
+      terminalWindow.postMessage.mockClear();
+      const sessions = createHcSessions({ ensure: async () => connection }, streams.sink);
+      streams.bind(sessions);
+      const handlers = new Map<string, (event: unknown, payload: unknown) => unknown>();
+      registerLocalTerminalIpc({ handle: (channel, listener) => { handlers.set(channel, listener); } }, sessions as LocalTerminalHost, () => true, streams);
+
+      const reply = await handlers.get("local-terminal:attach")!({ sender: studioWindow }, { id: "t1", cols: 80, rows: 24 });
+      expect(reply).toMatchObject({ ok: true, attachId: expect.any(Number) });
+      expect(studioWindow.postMessage).toHaveBeenCalledOnce();
+      expect(terminalWindow.postMessage).not.toHaveBeenCalled();
+      expect(port1.postMessage).toHaveBeenCalledWith(bytes("shell prompt"));
+    } finally {
+      connection.close();
+    }
+  });
+
+  it("closes only the ports of the window that went, and names their attachments", () => {
+    const terminalWindow = fakeTarget();
+    const mainWindow = fakeTarget();
+    const streams = streamsWithFakePorts();
+    streams.open(1, mainWindow);
+    streams.open(2, terminalWindow);
+    streams.open(3, mainWindow);
+    expect(streams.releaseFor(mainWindow)).toEqual([1, 3]);
+    expect(streams.size()).toBe(1);
+  });
+});
+
 describe("local terminal stream bridge", () => {
-  it("is offered to the Terminal window only", () => {
-    const ipc = { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
-    expect("localTerminalStream" in createOperatorBridge(ipc, "main")).toBe(false);
-    expect(ipc.on).not.toHaveBeenCalled();
-    expect(typeof (createOperatorBridge(ipc, "terminal") as { localTerminalStream?: unknown }).localTerminalStream).toBe("function");
+  it("is offered to both the main window (Studio) and the Terminal window", () => {
+    const mainIpc = { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
+    expect(typeof (createOperatorBridge(mainIpc, "main") as { localTerminalStream?: unknown }).localTerminalStream).toBe("function");
+    expect(mainIpc.on.mock.calls.map(([channel]) => channel)).toEqual(["local-terminal:port"]);
+    const terminalIpc = { invoke: vi.fn(), on: vi.fn(), removeListener: vi.fn() };
+    expect(typeof (createOperatorBridge(terminalIpc, "terminal") as { localTerminalStream?: unknown }).localTerminalStream).toBe("function");
   });
 
   it("connects a window that asked for its port before the port arrived, and sends what it typed meanwhile", async () => {
@@ -169,6 +249,7 @@ describe("local terminal stream bridge", () => {
       const output: Uint8Array[] = [];
       const stream = ports.bridge(9, { output: (data) => output.push(data), closed: () => undefined })!;
       stream.input("early", false);
+      ports.open(9);
       ports.output(9, "hello");
       await vi.waitFor(() => expect(output).toHaveLength(1));
       await vi.waitFor(() => expect(ports.host.input).toHaveBeenCalledWith(9, "early", false));

@@ -19,12 +19,16 @@
           "category": "text",
           "status": "text",
           "done": "boolean",
-          "recur": "text"
+          "recur": "text",
+          "source_kind": "text",
+          "source_ref": "text",
+          "linked_note_path": "text"
         },
         "indexes": [
           "due",
           "project",
-          "status"
+          "status",
+          "source_ref"
         ]
       }
     }

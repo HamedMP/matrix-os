@@ -24,11 +24,13 @@ import {
 
 import { APP_CAPABILITY_CHANNEL, createNativeAppCapabilityClient, settleAppCapabilityClient } from "../shared/native-app-capabilities";
 import { APP_FILES_CHANNEL, NATIVE_APP_OPEN_REQUEST_CHANNEL, createNativeAppFilesBridge, watchOpenRequestSignals } from "../shared/native-app-files";
+import { APP_OFFICE_HOME_CHANNEL, createNativeAppOfficeHomeBridge } from "../shared/native-app-office-home";
 import { NATIVE_APP_COLLABORATION_CHANNEL, NATIVE_COLLABORATION_ERROR_KEY, NativeAppCollaborationError, createNativeAppCollaboration } from "../shared/native-app-collaboration";
 import { CollaborationSafeErrorCodeSchema } from "@matrix-os/contracts";
 import { APP_DATA_CHANGE_CHANNEL, APP_DATA_CHANNEL, AppDataChangeSchema } from "@matrix-os/contracts/app-data";
 import { createNativeAppData } from "../shared/native-app-data";
 import { CollaborativeAppParticipantSchema } from "@matrix-os/contracts";
+import { STUDIO_PRESENTATION_EVENT, createStudioPresentationReceiver } from "../shared/studio-presentation";
 
 const NATIVE_APP_BRIDGE_ARG = "--matrix-app-bridge";
 
@@ -42,6 +44,7 @@ const api = createOperatorBridge(
 export type OperatorBridge = typeof api;
 
 if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
+  ipcRenderer.on(STUDIO_PRESENTATION_EVENT, createStudioPresentationReceiver(globalThis as unknown as Window));
   const participantArgument = process.argv.find((value) => value.startsWith("--matrix-app-participant="));
   let ownerParticipant = null;
   if (participantArgument && participantArgument.length < 2_048) {
@@ -98,6 +101,7 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
       invokeOpenRequest: (request) => ipcRenderer.invoke(NATIVE_APP_OPEN_REQUEST_CHANNEL, request),
       watchOpenRequests: (check) => watchOpenRequestSignals(window, check),
     }),
+    officeHome: createNativeAppOfficeHomeBridge((input) => ipcRenderer.invoke(APP_OFFICE_HOME_CHANNEL, input)),
     // Advertise only capabilities this view can use. Other apps retain the
     // pre-#1624 surface so feature detection does not select an unusable API.
     ...((process.argv.includes(NATIVE_APP_ACTIVITY_BRIDGE_ARG) || process.argv.includes(NATIVE_APP_GALLERY_BRIDGE_ARG) || process.argv.includes(NATIVE_APP_BROWSER_BRIDGE_ARG)) ? {
@@ -116,6 +120,7 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
       type CapabilityResult = { ok: boolean; value?: unknown; status?: number; invalid?: boolean };
       const { capabilityResults, ...native } = (window as unknown as { __matrixNativeBridge: {
         collaboration: Record<string, unknown>; files: Record<string, (...args: unknown[]) => Promise<FileResult>>;
+        officeHome: Record<string, (...args: unknown[]) => Promise<FileResult>>;
         capabilityResults: Record<string, (...args: unknown[]) => Promise<CapabilityResult>>;
       } }).__matrixNativeBridge;
       // The same for integration calls: a safe gateway status reaches the app as `error.status`.
@@ -137,8 +142,12 @@ if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
       };
       const files = Object.freeze({ ...native.files, ...Object.fromEntries(["list", "stat", "read", "write", "mkdir"].map((method) =>
         [method, (...args: unknown[]) => native.files[method]!(...args).then(settle)])) });
+      const officeHome = Object.freeze(Object.fromEntries(["enabled", "list", "touch", "pin", "remove", "restore", "import", "thumbnail"].map((method) => [method, (...args: unknown[]) => native.officeHome[method]!(...args).then((result: FileResult) => {
+        if (result?.ok) return result.value;
+        throw Object.assign(new Error(result?.message || "Office home is unavailable"), { name: "OfficeHomeBridgeError", code: result?.code || "unavailable" });
+      })])));
       Object.defineProperty(window, "MatrixOS", {
-        value: Object.freeze({ ...native, ...capabilityCalls, files, collaboration: { ...native.collaboration, participant } }),
+        value: Object.freeze({ ...native, ...capabilityCalls, files, officeHome, collaboration: { ...native.collaboration, participant } }),
         configurable: false, writable: false,
       });
     },

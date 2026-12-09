@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GettingStartedVisibilityProvider, useGettingStartedVisibility } from "@matrix-os/ui";
+import { GettingStartedVisibilityProvider, OnboardingChatSlot, useGettingStartedVisibility } from "@matrix-os/ui";
+import { createMatrixAgentStore, MatrixAgentOverlay, MatrixAgentPanel, MatrixAgentStoreProvider } from "@matrix-os/ui/matrix-agent";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { CanonicalShellChatRequestError } from "@/lib/canonical-chat-client";
@@ -23,12 +24,15 @@ import { useShellOnboardingIntegrations } from "@/components/onboarding-widget/u
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ connected: true, subscribe: () => () => undefined, send: () => undefined }) }));
 
 const GATEWAY = "https://app.example.test";
+const rabbitEnabled = vi.hoisted(() => ({ value: false }));
+vi.mock("@/components/matrix-agent/use-shell-matrix-agent-enabled", () => ({ useShellMatrixAgentEnabled: () => rabbitEnabled.value }));
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
 afterEach(() => {
+  rabbitEnabled.value = false;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -60,6 +64,42 @@ describe("web onboarding widget host", () => {
   function renderHost() {
     return render(hostScene(new QueryClient({ defaultOptions: { queries: { retry: false } } })));
   }
+
+  it("keeps the setup session in the single rabbit chat when it closes and reopens", async () => {
+    stubGateway();
+    rabbitEnabled.value = true;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const store = createMatrixAgentStore();
+    const port = { openChatTab: vi.fn(() => true) };
+    const onboardingContent = createElement(OnboardingChatSlot);
+    render(createElement(GettingStartedVisibilityProvider, {
+      scope: "user_a", children: [
+        createElement("div", { key: "session" }, hostScene(client)),
+        createElement(MatrixAgentStoreProvider, { key: "rabbit", store, children: [
+          createElement(MatrixAgentOverlay, { key: "overlay", port, onboardingContent, zIndex: 45 }),
+          createElement(MatrixAgentPanel, { key: "panel", port, onboardingContent }),
+        ] }),
+      ],
+    }));
+    await waitFor(() => expect(Object.keys(localStorage).some(key => key.includes("onboarding-widget"))).toBe(true));
+    expect(document.querySelector(".mxo-root")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pick up where we left off" })).toBeNull();
+    act(() => store.open());
+    const chat = within(screen.getByRole("dialog", { name: "Matrix" }));
+    fireEvent.change(chat.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "my draft" } });
+    fireEvent.click(await chat.findByRole("button", { name: "Pick up where we left off" }));
+    fireEvent.click(chat.getByRole("button", { name: "Connect apps first" }));
+    fireEvent.change(chat.getByRole("textbox", { name: "Search apps" }), { target: { value: "calendar" } });
+    fireEvent.keyDown(chat.getByRole("textbox", { name: "Search apps" }), { key: "Escape" });
+    expect(document.querySelector(".mxo-root")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
+    act(() => store.open());
+    act(() => store.setSurface("panel"));
+    const panel = within(screen.getByRole("region", { name: "Matrix" }));
+    expect((await panel.findByRole("textbox", { name: "Search apps" }) as HTMLInputElement).value).toBe("calendar");
+    expect((panel.getByRole("textbox", { name: "Message Matrix" }) as HTMLTextAreaElement).value).toBe("my draft");
+    expect(screen.getAllByRole("textbox", { name: "Message Matrix" })).toHaveLength(1);
+  });
 
   it("re-reads identity and keeps prefs apart when another account signs in", async () => {
     stubGateway();

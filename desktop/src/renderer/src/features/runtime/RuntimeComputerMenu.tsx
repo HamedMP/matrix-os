@@ -1,20 +1,17 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons";
+import { matrixComputerAvailabilityLabel } from "@matrix-os/contracts";
+import { displayComputerName } from "@matrix-os/ui/studio";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useUi } from "../../stores/ui";
 
-const STATUS_LABEL = {
-  available: "Available",
-  starting: "Starting",
-  unavailable: "Unavailable",
-} as const;
 
 function fallbackComputerLabel(slot: string): string {
-  if (slot === "primary") return "Main Computer";
-  return `${slot.split("-").map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join(" ")} Computer`;
+  if (slot === "primary") return "Main computer";
+  return `${slot.split("-").map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join(" ")} computer`;
 }
 
 export default function RuntimeComputerMenu({ collapsed }: { collapsed: boolean }) {
@@ -53,15 +50,17 @@ export default function RuntimeComputerMenu({ collapsed }: { collapsed: boolean 
       ?? null,
     [computers, selectedSlot],
   );
-  const currentLabel = current?.label ?? fallbackComputerLabel(selectedSlot);
+  const currentLabel = current ? displayComputerName(current.label) : fallbackComputerLabel(selectedSlot);
   const baseVisibleLabel = selectedSlot === "primary" ? "Main computer" : currentLabel;
   const inventoryLoading = loadStatus === "loading" && current === null;
   const visiblyUnavailable = loadStatus === "error" || current?.availability === "unavailable";
   const visiblyStarting = current?.availability === "starting";
+  // Shared copy: owned computers read "offline"/"connecting", hosted ones "unavailable"/"starting".
+  const currentState = current ? matrixComputerAvailabilityLabel(current).toLowerCase() : "unavailable";
   const visibleLabel = visiblyUnavailable
-    ? `${baseVisibleLabel} unavailable`
+    ? `${baseVisibleLabel} ${currentState}`
     : visiblyStarting
-      ? `${baseVisibleLabel} starting…`
+      ? `${baseVisibleLabel} ${currentState}…`
       : inventoryLoading
         ? "Loading computers…"
         : baseVisibleLabel;
@@ -70,9 +69,9 @@ export default function RuntimeComputerMenu({ collapsed }: { collapsed: boolean 
     : inventoryLoading
       ? "Loading computers"
       : visiblyStarting
-        ? `Change computer, currently ${currentLabel}, starting`
+        ? `Change computer, currently ${currentLabel}, ${currentState}`
         : current?.availability === "unavailable"
-          ? `Change computer, currently ${currentLabel}, unavailable`
+          ? `Change computer, currently ${currentLabel}, ${currentState}`
           : `Change computer, currently ${currentLabel}`;
   const switchComputer = async (runtimeSlotValue: string) => {
     const computer = computers.find((candidate) => candidate.runtimeSlot === runtimeSlotValue);
@@ -169,9 +168,9 @@ export default function RuntimeComputerMenu({ collapsed }: { collapsed: boolean 
                       {switching ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : <Monitor size={14} aria-hidden="true" />}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium" style={{ color: "var(--text-primary)" }}>{computer.label}</span>
+                      <span className="block truncate text-xs font-medium" style={{ color: "var(--text-primary)" }}>{displayComputerName(computer.label)}</span>
                       <span className="block truncate text-[10px]" style={{ color: "var(--text-tertiary)" }}>
-                        {selected ? "Current" : STATUS_LABEL[computer.availability]} · {computer.handle}
+                        {selected ? "Current" : matrixComputerAvailabilityLabel(computer)} · {computer.handle}
                       </span>
                     </span>
                     <span className="flex w-4 items-center justify-center">

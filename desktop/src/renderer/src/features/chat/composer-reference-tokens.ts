@@ -21,6 +21,10 @@ export interface SharedChatComposerSubmission {
   projectSkill?: { projectId: string; isCurrent(): boolean; onAccepted(): void };
   invocations: CanonicalChatInvocation[];
   resources: CanonicalChatResourceReference[];
+  /** WS-5 Approve plan: this turn runs in Act mode even before the selection state catches up. */
+  interactionMode?: string;
+  /** WS-5 A3: the message this turn replies to; the gateway quotes it. */
+  replyToMessageId?: string;
 }
 
 export function composerReferenceTokenKey(token: ComposerReferenceToken): string {

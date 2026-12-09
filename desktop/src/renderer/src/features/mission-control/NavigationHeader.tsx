@@ -4,9 +4,15 @@ import { desktopPlatform } from "../../lib/desktop-platform";
 import { titlebarLayout } from "../../lib/titlebar-chrome";
 import DesktopHeaderTabs from "../desktop-shell/DesktopHeaderTabs";
 import DesktopModeControls from "../desktop-shell/DesktopModeControls";
+import { useClientViewMode } from "../../stores/studio/studio-shell";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 
 export default function NavigationHeader() {
   const layout = titlebarLayout(desktopPlatform());
+  // While Studio is shown its own titlebar is the window's header: this one must not stay mounted beneath it,
+  // where assistive tech would still find its tabs and a second Talk mic.
+  const studioShown = useClientViewMode(useDesktopStudioGate((s) => s.shell === true)) === "studio";
+  if (studioShown) return null;
   const handleTitlebarDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
     const target = event.target;
     if (target instanceof Element && target.closest("button,input,a,[role='button'],[role='tab']")) return;
