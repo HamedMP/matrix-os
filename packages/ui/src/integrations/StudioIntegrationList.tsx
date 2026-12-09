@@ -14,7 +14,7 @@ const SHOWN_PER_SECTION = 5;
  */
 export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   services, connectedIds, connectingId, onConnect, rowPresentation, failedIds, lockWhileConnecting = true, addAccounts = true,
-  preselectId = null, onPreselectShown,
+  preselectId = null, onPreselectShown, expiredIds = [],
 }: {
   services: readonly T[];
   connectedIds: readonly string[];
@@ -26,6 +26,7 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
   addAccounts?: boolean;
   preselectId?: string | null;
   onPreselectShown?: (id: string) => void;
+  expiredIds?: readonly string[];
 }) {
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -46,8 +47,17 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
     onPreselectShown?.(preselected);
   }, [preselected, onPreselectShown]);
 
+  const expired = services.filter((service) => expiredIds.includes(service.id) && connectedIds.includes(service.id));
+  const locked = lockWhileConnecting && Boolean(connectingId);
   return (
     <div className="mx-connect" data-testid="integrations-grid" ref={listRef}>
+      {expired[0] ? (
+        // Figma 3g.20: the first expired app leads the page until it is reconnected.
+        <div className="mx-connect__banner" role="alert">
+          <span>{expired[0].name} expired{expired.length > 1 ? ` (and ${expired.length - 1} more)` : ""}. Reconnect to keep it working.</span>
+          <Button tone="studio" size="sm" variant="outline" disabled={locked} onClick={() => onConnect(expired[0]!.id)}>Reconnect</Button>
+        </div>
+      ) : null}
       <input type="search" className="mx-connect__search" aria-label="Search apps" placeholder={services.length > 1 ? `Search ${services.length} apps` : "Search apps"}
         value={query} onChange={(event) => setQuery(event.target.value.slice(0, 80))} />
       {sections.map((section) => {
@@ -66,9 +76,11 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
             <div className="mx-settings-card mx-connect__card">
               {visible.map((service) => {
                 const connected = connectedIds.includes(service.id);
+                const lapsed = connected && expiredIds.includes(service.id);
                 const presentation = rowPresentation?.(service);
                 const connecting = connectingId === service.id;
-                const action = presentation ? presentation.action : connected && !addAccounts ? undefined : {
+                const action = lapsed ? { label: `Reconnect ${service.name}`, text: connecting ? "Connecting…" : "Reconnect", disabled: locked, onClick: () => onConnect(service.id) }
+                  : presentation ? presentation.action : connected && !addAccounts ? undefined : {
                   label: connected ? `Add another ${service.name} account` : failed.has(service.id) ? `Try connecting ${service.name} again` : `Connect ${service.name}`,
                   text: connecting ? "Connecting…" : connected ? "Add account" : failed.has(service.id) ? "Try again" : "Connect",
                   disabled: lockWhileConnecting && Boolean(connectingId),
@@ -76,23 +88,24 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
                 };
                 const detail = presentation?.detail ?? integrationDescription(service);
                 return (
-                  <div key={service.id} className="mx-connect__row" data-integration-id={service.id} data-testid={`integration-card-${service.id}`}
+                  <div key={service.id} className="mx-connect__row" data-integration-id={service.id} data-testid={`integration-card-${service.id}`} data-expired={lapsed ? "" : undefined}
                     data-preselected={service.id === preselected ? "true" : undefined}>
                     <AppMark name={service.name} logoUrl={service.logoUrl} />
                     <div className="mx-connect__text">
                       <strong>{service.name}</strong>
                       <small title={detail} role={presentation?.detailIsError ? "alert" : undefined} data-error={presentation?.detailIsError ? "" : undefined}>
-                        {failed.has(service.id) ? "Sign-in didn't finish" : detail}
+                        {lapsed ? "Access expired. Reconnect to keep it working." : failed.has(service.id) ? "Sign-in didn't finish" : detail}
                       </small>
                     </div>
                     <div className="mx-connect__actions">
-                      {connected || presentation?.ready ? <Pill tone="done">{presentation?.ready ? "Ready" : "Connected"}</Pill> : null}
+                      {lapsed ? <Pill tone="failed">Reconnect needed</Pill>
+                        : connected || presentation?.ready ? <Pill tone="done">{presentation?.ready ? "Ready" : "Connected"}</Pill> : null}
                       {presentation?.accountAction ? (
                         <Button tone="studio" size="sm" variant="ghost" aria-label={presentation.accountAction.label}
                           disabled={presentation.accountAction.disabled} onClick={presentation.accountAction.onClick}>{presentation.accountAction.text}</Button>
                       ) : null}
                       {action ? (
-                        <Button tone="studio" size="sm" variant={connected ? "ghost" : "outline"} aria-label={action.label}
+                        <Button tone="studio" size="sm" variant={lapsed ? "primary" : connected ? "ghost" : "outline"} aria-label={action.label}
                           disabled={action.disabled} onClick={action.onClick}>{action.text}</Button>
                       ) : null}
                     </div>

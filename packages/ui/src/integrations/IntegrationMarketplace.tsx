@@ -32,6 +32,8 @@ export function IntegrationMarketplace<T extends IntegrationCatalogItem>(props: 
 type MarketplaceProps<T extends IntegrationCatalogItem> = {
   /** "studio": Studio Settings rows (Figma 3g.4). Default: the tile grid. */
   variant?: "default" | "studio";
+  /** Studio only (Figma 3g.20): connected apps whose sign-in expired. */
+  expiredIds?: readonly string[];
   services: readonly T[];
   connectedIds: readonly string[];
   connectingId?: string | null;
