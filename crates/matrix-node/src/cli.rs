@@ -49,6 +49,11 @@ Commands:
   power [--json] [--keep-awake-ac on|off]
                     Show the power source; keep this machine awake while
                     it is plugged in and the node runs
+  panes [--json]    List your running tmux, zellij and herdr sessions
+  panes read ID [--lines N]
+  panes input ID    Type what arrives on standard input into a tmux pane
+  panes resize ID COLS ROWS
+                    Use a running tmux pane where it is; nothing is restarted
   herdr-core [--json]
                     Show the terminal engine this node keeps running
   device-policy [--json]
@@ -86,6 +91,8 @@ pub enum Command {
     DevicePolicy {
         json: bool,
     },
+    /// List or use sessions that are already running here.
+    Panes(crate::panes::PanesCommand),
     /// Show the terminal engine's state.
     HerdrCore {
         json: bool,
@@ -134,6 +141,8 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let (mut json, mut qr, mut tailscale, mut yes, mut local) = (false, false, false, false, false);
     let mut keep_pairing = false;
     let mut keep_awake_ac = None;
+    let mut rest: Vec<String> = Vec::new();
+    let mut lines: Option<u32> = None;
     let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
 
@@ -155,7 +164,14 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                 if matches!(
                     command,
                     Some(
-                        "status" | "pair" | "capacity" | "health" | "device-policy" | "power" | "herdr-core"
+                        "status"
+                            | "pair"
+                            | "capacity"
+                            | "health"
+                            | "device-policy"
+                            | "power"
+                            | "herdr-core"
+                            | "panes"
                     )
                 ) =>
             {
@@ -191,6 +207,18 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                     .ok_or_else(|| Error::usage("--wait takes a number of seconds from 1 to 600."))?;
                 update.wait = std::time::Duration::from_secs(seconds);
             }
+            Long("lines") if command == Some("panes") => {
+                let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
+                lines = Some(
+                    raw.to_str()
+                        .and_then(|text| text.parse::<u32>().ok())
+                        .filter(|lines| (1..=crate::panes::tmux::MAX_READ_LINES).contains(lines))
+                        .ok_or_else(|| Error::usage("--lines takes a number from 1 to 10000."))?,
+                );
+            }
+            Value(value) if command == Some("panes") && rest.len() < 4 => {
+                rest.push(value.into_string().map_err(|_| Error::usage("That argument is not valid text."))?);
+            }
             Value(value) if name.is_none() => {
                 let text = value.into_string().map_err(|_| Error::usage("The command is not valid text."))?;
                 // `join` is the name the `matrix` CLI and the docs use.
@@ -208,6 +236,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("health") => Command::Health { json },
         Some("device-policy") => Command::DevicePolicy { json },
         Some("herdr-core") => Command::HerdrCore { json },
+        Some("panes") => Command::Panes(panes_command(&rest, json, lines)?),
         Some("power") => Command::Power { json, keep_awake_ac },
         Some("install") => Command::Install,
         Some("start") => Command::Start,
@@ -362,6 +391,9 @@ fn execute(
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
         Command::DevicePolicy { json } => crate::policy::command(ctx.env, json, stdout),
+        Command::Panes(command) => {
+            crate::panes::command(ctx.env, &command, &mut std::io::stdin().lock(), stdout)
+        }
         Command::HerdrCore { json } => crate::herdr::command(&ctx.paths, ctx.env, json, stdout),
         Command::Power { json, keep_awake_ac } => crate::power::command(&ctx, keep_awake_ac, json, stdout),
         Command::Install => install::install(&ctx, stdout),
@@ -375,6 +407,30 @@ fn execute(
             supervise::run(&ctx.paths, &daemon::shutdown_requested)
         }
         Command::Help | Command::Version => Ok(()),
+    }
+}
+
+fn panes_command(rest: &[String], json: bool, lines: Option<u32>) -> Result<crate::panes::PanesCommand> {
+    use crate::panes::PanesCommand;
+    let usage = || {
+        Error::usage(
+            "Use `matrix-node panes [--json]`, `panes read ID [--lines N]`, `panes input ID` or \
+             `panes resize ID COLS ROWS`.",
+        )
+    };
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match rest.as_slice() {
+        [] if lines.is_none() => Ok(PanesCommand::List { json }),
+        ["read", id] if !json => Ok(PanesCommand::Read {
+            id: (*id).to_string(),
+            lines: lines.unwrap_or(crate::panes::DEFAULT_READ_LINES),
+        }),
+        ["input", id] if !json && lines.is_none() => Ok(PanesCommand::Input { id: (*id).to_string() }),
+        ["resize", id, cols, rows] if !json && lines.is_none() => match (cols.parse(), rows.parse()) {
+            (Ok(cols), Ok(rows)) => Ok(PanesCommand::Resize { id: (*id).to_string(), cols, rows }),
+            _ => Err(usage()),
+        },
+        _ => Err(usage()),
     }
 }
 
