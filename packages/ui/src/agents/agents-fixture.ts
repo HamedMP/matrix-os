@@ -1,5 +1,5 @@
 import type { ActivityInboxItem, AgentNode, InboxCounts, InboxTarget, SpawnHarness } from "@matrix-os/contracts/agents-orchestration";
-import { isNeedsYou, PREVENTED_WAIT_SOURCE_REF, type WaitEdge } from "@matrix-os/contracts/agents-orchestration";
+import { isNeedsYou, PREVENTED_WAIT_SOURCE_REF, type Race, type WaitEdge } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentsClient, type AgentsSocket, type AgentsTransport } from "./agents-client.js";
 import { createAgentsInboxStore, type AgentsInboxStore } from "./inbox-store.js";
 
@@ -111,6 +111,25 @@ class FixtureSocket implements AgentsSocket {
 
 export type FixtureScenario = "studio" | "watchdog";
 
+/** Figma 5.3b: four agents on one task, one still working, one with failing tests. */
+function fixtureRace(now: number): Race {
+  const entry = (n: number, harness: "claude" | "codex" | "opencode" | "agy", model: string, state: "running" | "done", timeMs: number, costUsd: number, tokens: number, passed: number, files: number, add: number, del: number, testsExit: number | null) => ({
+    id: `00000000-0000-4000-8000-0000000000f${n}`, harness, model, branch: `race/${harness === "agy" ? "antigravity" : harness}`, nodeId: null,
+    workspaceId: "matrix-os", tabId: `race-${harness}`, state, failure: null, worktreeState: null,
+    metrics: { timeMs, costUsd, tokens, testsPassed: passed, testsTotal: 18, testsRan: testsExit !== null, testsExitCode: testsExit, filesChanged: files, additions: add, deletions: del },
+  });
+  return {
+    id: "00000000-0000-4000-8000-0000000000f0", projectId: "matrix-os", task: "Fix the flaky reconnect test", baseRef: "main", baseCommit: null, testCommand: "bun run test --filter reconnect",
+    state: "running", winnerEntryId: null, mergedBranch: null, revision: 1, createdAt: new Date(now - 7 * MINUTE).toISOString(),
+    entries: [
+      entry(1, "claude", "Opus 5", "done", 372_000, 1.84, 412_000, 18, 3, 42, 11, 0),
+      entry(2, "codex", "GPT-5.5", "running", 423_000, 1.21, 388_000, 17, 4, 61, 18, null),
+      entry(3, "opencode", "GLM 5.3 Flash", "done", 280_000, 0.22, 290_000, 16, 2, 30, 4, 1),
+      entry(4, "agy", "Gemini 3 Pro", "done", 321_000, 0.96, 350_000, 18, 2, 28, 9, 0),
+    ],
+  };
+}
+
 const CYCLE_ID = "0f3c2a9d8e7b6a5c4d3e2f1a0b9c8d7e";
 const WATCHDOG_NODES: NodeSeed[] = [
   { name: "ws4-agents", computer: "primary", harness: "claude", status: "working", message: "Waiting for schema", ageMin: 8 },
@@ -145,6 +164,7 @@ function fixtureTransport(computerId: string, now: () => number, scenario: Fixtu
     ? (computerId === "primary" ? watchdogItems(nodes, now(), () => ++seq) : [])
     : ITEMS.filter((seed) => seed.computer === computerId).map((seed) => itemFrom(seed, nodes, ++seq, now()));
   const party = (name: string) => ({ kind: "node" as const, id: nodes.find((node) => node.name === name)?.id ?? "fixture.unknown", name });
+  let race: Race | null = !watchdog && computerId === "primary" ? fixtureRace(now()) : null;
   let edges: WaitEdge[] = watchdog && computerId === "primary" ? [
     { id: "00000000-0000-4000-8000-0000000000e1", waiter: party("ws4-agents"), target: party("ws15-billing"), reason: "wait", leaseExpiresAt: new Date(now() + 142_000).toISOString(), startedAt: new Date(now() - 8 * MINUTE).toISOString() },
     { id: "00000000-0000-4000-8000-0000000000e2", waiter: party("ws15-billing"), target: party("ws4-agents"), reason: "wait_children", leaseExpiresAt: new Date(now() + 118_000).toISOString(), startedAt: new Date(now() - 6 * MINUTE).toISOString() },
@@ -282,7 +302,17 @@ function fixtureTransport(computerId: string, now: () => number, scenario: Fixtu
         const delivered = recipients.filter((entry) => entry.state === "delivered").length;
         return json({ broadcast: { id: uuid(), recipients, counts: { total: recipients.length, delivered, failed: recipients.length - delivered, uncertain: 0, pending: 0 }, createdAt: new Date(now()).toISOString() } });
       }
-      if (url.pathname === "/api/agents/races") return json(method === "GET" ? { races: [] } : { error: "unavailable" }, method === "GET" ? 200 : 503);
+      if (url.pathname === "/api/agents/races" && method === "GET") return json({ races: race ? [race] : [] });
+      if (parts[2] === "races" && race && parts[3] === race.id) {
+        const current: Race = race;
+        if (method === "GET" && !parts[4]) return json({ race: current });
+        if (parts[4] === "pick") { race = { ...current, state: "picked", winnerEntryId: String(body.entryId), revision: current.revision + 1 }; return json({ race }); }
+        if (parts[4] === "unpick") { race = { ...current, state: "running", winnerEntryId: null, revision: current.revision + 1 }; return json({ race }); }
+        if (parts[4] === "cancel") { race = { ...current, state: "cancelled", revision: current.revision + 1 }; return json({ race }); }
+        if (parts[4] === "benchmark") return json({ benchmark: { id: uuid(), raceId: current.id, projectId: current.projectId, task: current.task, baseCommit: null, testCommand: current.testCommand,
+          entries: current.entries.map((entry) => ({ harness: entry.harness, ...(entry.model ? { model: entry.model.replace(/ /g, "-") } : {}) })), createdAt: new Date(now()).toISOString() } });
+      }
+      if (url.pathname === "/api/agents/races") return json({ error: "unavailable" }, 503);
       if (url.pathname === "/api/terminal/workspaces") return json({ workspaces: [] });
       return json({ error: "not_found" }, 404);
     }

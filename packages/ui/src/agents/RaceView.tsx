@@ -1,7 +1,24 @@
 import { useMemo } from "react";
 import { bestEntryIds, type Race, type RaceEntry } from "@matrix-os/contracts/agents-orchestration";
 import { ComparisonBar } from "./ComparisonBar.js";
-import { muted, border } from "./agent-styles.js";
+import { Check, ChartColumn, FileDiff, Zap } from "lucide-react";
+import { Button } from "../Button.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
+import { isAgentMarkKind, type AgentMarkKind } from "../studio/primitives/primitive-model.js";
+import "./agents-page.css";
+
+/** Race harness ids to Agent mark kinds (`agy` is Antigravity). */
+const markOf = (harness: string) => (harness === "agy" ? "antigravity" : harness);
+
+/** Figma 5.3b state pill: Done, Working, Tests failed, Failed, Starting. */
+function paneState(entry: RaceEntry): { label: string; tone: "done" | "working" | "failed" | "neutral" } {
+  if (entry.state === "failed") return { label: "Failed", tone: "failed" };
+  if (entry.state === "pending") return { label: "Starting", tone: "neutral" };
+  const testsFailed = entry.metrics.testsRan && entry.metrics.testsExitCode !== 0 && entry.metrics.testsExitCode !== undefined;
+  if (entry.state === "done") return testsFailed ? { label: "Tests failed", tone: "failed" } : { label: "Done", tone: "done" };
+  return { label: "Working", tone: "working" };
+}
 
 const HARNESS_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi", agy: "Antigravity", hermes: "Hermes" };
 const ENTRY_STATE: Record<RaceEntry["state"], string> = { pending: "creating worktree…", running: "working", done: "done", failed: "failed" };
@@ -32,31 +49,39 @@ export function RaceView({ race, onOpenEntry, onCancel, onPick, onBenchmark, onM
   onMerge?(): void;
 }) {
   const best = useMemo(() => bestCells(race.entries), [race.entries]);
-  return <section aria-label="Race" className="flex flex-col gap-3" data-testid="race-view">
-    <header className="flex items-baseline gap-2 text-xs">
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{race.task}</h2>
-      <span style={muted}>{race.projectId} · from {race.baseRef}{race.baseCommit ? ` (${race.baseCommit.slice(0, 7)})` : ""} · {race.state}</span>
-      {race.state !== "picked" && race.state !== "cancelled" && onPick ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onPick}
-        disabled={!race.entries.some((entry) => entry.state === "done" || entry.state === "running")}>Pick winner</button> : null}
-      {race.mergedBranch ? <span style={{ color: "var(--studio-tint-text-done, #15803D)" }}>Merged · {race.mergedBranch}</span>
-        : onMerge && race.entries.filter((entry) => entry.state === "done" || entry.state === "running").length >= 2
-          ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onMerge}>Merge the best parts</button> : null}
-      {onBenchmark ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onBenchmark}>Save as benchmark</button> : null}
-      {race.state === "running" && onCancel ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onCancel}>Cancel race</button> : null}
+  const live = race.entries.filter((entry) => entry.state === "done" || entry.state === "running");
+  return <section aria-label="Race" className="agents-race" data-testid="race-view">
+    <header className="agents-race-head">
+      <Zap aria-hidden size={14} />
+      <h2>Race · {race.task}</h2>
+      <span className="agents-race-meta">{race.entries.length} agents · {race.projectId} · from {race.baseRef}{race.baseCommit ? ` (${race.baseCommit.slice(0, 7)})` : ""}</span>
+      <span className="agents-race-actions">
+        {race.mergedBranch ? <Pill tone="done">Merged · {race.mergedBranch}</Pill>
+          : onMerge && live.length >= 2 ? <Button tone="studio" size="sm" variant="outline" onClick={onMerge}><FileDiff aria-hidden size={13} />Merge the best parts</Button> : null}
+        {onBenchmark ? <Button tone="studio" size="sm" variant="outline" onClick={onBenchmark}><ChartColumn aria-hidden size={13} />Save as benchmark</Button> : null}
+        {race.state === "running" && onCancel ? <Button tone="studio" size="sm" variant="ghost" onClick={onCancel}>Cancel race</Button> : null}
+        {race.state !== "picked" && race.state !== "cancelled" && onPick ? <Button tone="studio" size="sm" disabled={live.length === 0} onClick={onPick}>
+          <Check aria-hidden size={13} />Pick winner</Button> : null}
+      </span>
     </header>
-    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${race.entries.length}, minmax(0, 1fr))` }}>
-      {race.entries.map((entry) => <article key={entry.id} data-testid="race-pane" className="flex flex-col gap-2 rounded-lg border p-2 text-xs"
-        style={{ ...border, ...(race.winnerEntryId === entry.id ? { borderColor: "var(--studio-tint-text-done, #16A34A)" } : {}) }}>
-        {race.winnerEntryId === entry.id ? <p className="font-medium" style={{ color: "var(--studio-tint-text-done, #15803D)" }}>✓ Kept</p> : null}
-        <div className="flex items-center gap-2">
-          <span className="font-medium">{HARNESS_LABEL[entry.harness] ?? entry.harness}{entry.model ? ` · ${entry.model}` : ""}</span>
-          <span className="ml-auto" style={muted}>{ENTRY_STATE[entry.state]}</span>
-        </div>
-        <p className="truncate font-mono text-[11px]" style={muted}>{entry.branch}</p>
-        {entry.failure ? <p role="alert" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>Failed · {FAILURE[entry.failure]}</p> : null}
-        <ComparisonBar metrics={entry.metrics} best={best.get(entry.id)} />
-        {entry.workspaceId && entry.tabId ? <button type="button" className="self-start rounded-md border px-2 py-0.5" style={border} onClick={() => onOpenEntry(entry)}>Open pane</button> : null}
-      </article>)}
+    <div className="agents-race-grid" data-count={race.entries.length}>
+      {race.entries.map((entry) => {
+        const state = paneState(entry);
+        return <article key={entry.id} data-testid="race-pane" className="agents-race-pane" data-winner={race.winnerEntryId === entry.id ? "true" : undefined}>
+          <header className="agents-race-pane-head">
+            {isAgentMarkKind(markOf(entry.harness)) ? <span aria-hidden><AgentMark agent={markOf(entry.harness) as AgentMarkKind} /></span> : null}
+            <span className="agents-race-pane-name">{HARNESS_LABEL[entry.harness] ?? entry.harness}{entry.model ? ` · ${entry.model}` : ""}</span>
+            <span className="agents-race-pane-branch">{entry.branch}</span>
+            {race.winnerEntryId === entry.id ? <Pill tone="done">✓ Kept</Pill> : <Pill tone={state.tone}>{state.label}</Pill>}
+          </header>
+          <div className="agents-race-pane-body">
+            {entry.failure ? <p role="alert" style={{ color: "var(--studio-tint-text-failed)" }}>Failed · {FAILURE[entry.failure]}</p>
+              : <p className="agents-race-pane-state">{ENTRY_STATE[entry.state]}</p>}
+            {entry.workspaceId && entry.tabId ? <Button tone="studio" size="sm" variant="outline" onClick={() => onOpenEntry(entry)}>Open pane</Button> : null}
+          </div>
+          <ComparisonBar metrics={entry.metrics} best={best.get(entry.id)} />
+        </article>;
+      })}
     </div>
   </section>;
 }

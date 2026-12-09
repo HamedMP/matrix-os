@@ -28,6 +28,11 @@ describe("Agents gallery fixture", () => {
       await vi.waitFor(() => expect(Object.values(store.getSnapshot()[0]!.nodes).some((node) => node.id === spawned.node.id)).toBe(true));
       const broadcast = await client.broadcasts.send({ nodeIds: [spawned.node.id], text: "rebase on main", clientRequestId: "gallery-cast-1" });
       expect(broadcast.counts).toMatchObject({ total: 1, delivered: 1 });
+      // Races (5.3b): the fixture race reads, picks a winner and saves as a benchmark.
+      const [race] = await client.races.list();
+      expect(race!.entries).toHaveLength(4);
+      expect((await client.races.pick(race!.id, { entryId: race!.entries[0]!.id, baseRevision: race!.revision, confirmNoTests: false })).winnerEntryId).toBe(race!.entries[0]!.id);
+      expect((await client.races.saveBenchmark(race!.id)).entries).toHaveLength(4);
     } finally {
       store.stop();
     }
