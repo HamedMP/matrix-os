@@ -2,7 +2,7 @@
 import { OwnedMachineNameSchema, type OwnedComputerSummary } from "@matrix-os/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button";
-import { Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Crown, Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
 import { Pill } from "../studio/primitives/Pill";
 import { Menu } from "../studio/shell/Menu";
@@ -234,8 +234,9 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
           <p>Free on your own laptop or server · {list.computers.length} of {list.limit} used.</p>
         </div>
         <div className="mx-computers__actions">
-          <Button tone="studio" variant="ghost" size="sm" onClick={() => setShowHost(true)}>Host computer</Button>
-          <Button tone="studio" variant="ghost" size="sm" onClick={() => load("background")}>Refresh</Button>
+          {/* Figma 3g.8 shows only Add; host choice and refresh stay one quiet icon away. */}
+          <IconButton icon={Crown} label="Host computer" onClick={() => setShowHost(true)} />
+          <IconButton icon={RefreshCw} label="Refresh" onClick={() => load("background")} />
           {onPairNode ? (
             // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
             <Menu label="Add a computer" align="end" trigger={
