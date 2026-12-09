@@ -6,9 +6,29 @@ import { StoreListingIdSchema } from "./listing.js";
  * rating also come with the publisher listing itself; this adds the daily series, where installs came
  * from and the latest ratings. Counts only, never who installed (R-OR-1 privacy).
  */
+/**
+ * Where an install started (R-PS-3), as the computer reports it and the platform stores it:
+ * - `search`: a search result; `category`: a category page or browse list;
+ * - `made_for_you`: the Made for you row; `link`: a share link to the listing;
+ * - `org`: the organization's store; `other`: anywhere else, or not known.
+ * Coarse on purpose: no query, no category name, no org id.
+ */
+export const STORE_INSTALL_SOURCES = ["search", "category", "made_for_you", "link", "org", "other"] as const;
+export const StoreInstallSourceSchema = z.enum(STORE_INSTALL_SOURCES);
+export type StoreInstallSource = z.infer<typeof StoreInstallSourceSchema>;
+
+/**
+ * Day semantics: a day is a UTC calendar day. An install belongs to the UTC date on which the
+ * platform recorded it. `daily` has exactly `days` entries, oldest first, one per consecutive UTC
+ * date ending on today's UTC date; a day without installs is present with `installs: 0`. Each
+ * `date` is `YYYY-MM-DD` and names that UTC date: label it as written (or format it with
+ * `timeZone: "UTC"`), never by converting it to the reader's local time. `timeZone` says so in the
+ * report; the platform always sends it.
+ */
 export const StoreListingAnalyticsSchema = z.strictObject({
   listingId: StoreListingIdSchema,
   days: z.number().int().min(1).max(90),
+  timeZone: z.literal("UTC").optional(),
   installs: z.strictObject({
     total: z.number().int().min(0),
     /** Change against the previous window, as a fraction (0.18 = +18%); null without a previous window. */

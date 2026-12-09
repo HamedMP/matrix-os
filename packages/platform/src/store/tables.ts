@@ -110,6 +110,7 @@ export interface StoreInstallEventsTable {
   id: string;
   listing_id: string;
   version_id: string | null;
+  /** StoreInstallSource (contracts); the column's CHECK constraint lists the same six ids. */
   source: 'search' | 'category' | 'made_for_you' | 'link' | 'org' | 'other';
   day: string;
 }
