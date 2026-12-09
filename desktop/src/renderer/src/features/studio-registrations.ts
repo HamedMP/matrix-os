@@ -39,8 +39,9 @@ import { registerComputeOnboardingStudio } from "@matrix-os/ui/compute-onboardin
 import { registerSetupImportStudio } from "@matrix-os/ui/setup-import"; // spec 2798 setup import
 import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
-import { createAgentsMissionClient } from "@matrix-os/client";
-import { matrixClientFor } from "../lib/matrix-client";
+import { createAgentsMissionClient, createMissionHumanTransport } from "@matrix-os/client";
+import { electronFetch, matrixClientFor } from "../lib/matrix-client";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import "@matrix-os/ui/browser-runs.css";
 import "./compute/bind-compute-clients"; // spec 2798 gateway clients
 
@@ -70,10 +71,11 @@ registerMissionControlStudio(host); // WS-4 mission control
 registerAcademyDesktopStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
-setMissionClientResolver(() => {
+// The signed-in computer's client, re-resolved on sign-in, reconnect and computer switch (useConnection notifies).
+setMissionClientResolver((computerId) => {
   const api = useConnection.getState().api;
-  return api ? createAgentsMissionClient(matrixClientFor(api)) : null;
-});
+  return api && computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(matrixClientFor(api), createMissionHumanTransport({ fetch: electronFetch(api) })) : null;
+}, (onChange) => useConnection.subscribe(onChange));
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1

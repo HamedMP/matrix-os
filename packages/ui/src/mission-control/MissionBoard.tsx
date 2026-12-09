@@ -31,7 +31,7 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
   return (
     <tr data-tone={tone} data-testid="board-row">
       <td>
-        <button type="button" className="mc-goal-button" onClick={onOpen}>
+        <button type="button" className="mc-goal-button" data-mc-sheet-toggle="" onClick={onOpen}>
           <Status status={GOAL_STATE_STATUS[goal.state]} stale={stale} />
           <span>{goal.title}</span>
         </button>
