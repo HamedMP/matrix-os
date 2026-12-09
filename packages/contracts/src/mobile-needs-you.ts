@@ -18,6 +18,8 @@ export const MobileNeedsYouItemSchema = z.object({
   id: z.string().min(1).max(128),
   kind: z.enum(MOBILE_NEEDS_YOU_KINDS),
   nodeId: z.string().min(1).max(128),
+  /** The agent page to open (M17.6). Asked of WS-4; absent until #4264 adds it. */
+  lineageId: z.string().min(1).max(128).optional(),
   agentLabel: z.string().max(80),
   harness: z.string().max(32),
   computerName: z.string().max(64),
