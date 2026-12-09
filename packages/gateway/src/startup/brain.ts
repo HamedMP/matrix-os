@@ -4,7 +4,7 @@ import { PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2Module
 import { safeBrainAnalytics } from "../brain/analytics.js";
 import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT, type BrainDailyPort, type BrainEntitiesPort } from "../brain/ports.js";
 import { BrainDateSchema } from "@matrix-os/contracts/brain";
-import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
+import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
 import { BrainEventBus } from "../brain/events.js";
@@ -46,6 +46,7 @@ export interface StartBrainOptions {
   flags?: BrainFeatureGate;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
+  onboardingAnswer?: BrainAnswerPort | null;
   /** WS-14's interview ports, read lazily (voice starts after Brain); absent means typed-only Her. */
   voicePorts?: () => HerVoicePorts | null;
   /** Tests and perf lanes may start without the vault watcher (default on). */
@@ -128,7 +129,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
-    const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics);
+    const sessions = new BrainOnboardingService(db, options.onboardingAnswer ?? null, undefined, analytics);
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
       voice: options.voicePorts ? new HerVoiceBridge(options.voicePorts, sessions, options.ownerIds) : null,
@@ -235,7 +236,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
 
 /**
  * WS-7's Studio v2 module (program D18): mounts `/api/brain` from the shared startup context and
- * answers Ask on the owner's kernel AI access. One line in STUDIO_V2_MODULES; closes in reverse order.
+ * resolves the owner's selected app-AI route independently for Ask and Her. One line in STUDIO_V2_MODULES; closes in reverse order.
  */
 export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   // Composer contract: every fallible step first, routes mounted last (Hono cannot unmount).
@@ -250,7 +251,8 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
   };
   const brain = await startBrain({
     app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env, flags,
-    answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
+    answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
+    onboardingAnswer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null, builtIn: BRAIN_ONBOARDING_BUILT_IN_AI_ID }),
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
     analytics: () => {
       const port = ctx.ports.get(PRODUCT_ANALYTICS_PORT);

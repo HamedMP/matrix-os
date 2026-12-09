@@ -37,7 +37,7 @@ export interface BrainHarness {
 }
 
 /** A gateway-shaped app: auth middleware sets the principal, then the real Brain startup mounts its routes. */
-export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string>; installApps?: boolean; analytics?: (event: string, props: Record<string, string | number | boolean>) => void } = {}): Promise<BrainHarness> {
+export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; onboardingAnswer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string>; installApps?: boolean; analytics?: (event: string, props: Record<string, string | number | boolean>) => void } = {}): Promise<BrainHarness> {
   const home = await mkdtemp(join(tmpdir(), "brain-home-"));
   // The five suggestable apps ship in home/apps, so a real home has them; tests can opt out.
   if (options.installApps !== false) {
@@ -56,7 +56,7 @@ export async function createBrainHarness(options: { db?: "none"; principal?: str
     await next();
   });
   const flags = flagsOn();
-  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, appPlacer: () => options.appPlacer ?? null, watchVault: options.watchVault ?? true, analytics: () => options.analytics ?? null, ...(options.voicePorts ? { voicePorts: options.voicePorts } : {}) });
+  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, onboardingAnswer: options.onboardingAnswer ?? null, appPlacer: () => options.appPlacer ?? null, watchVault: options.watchVault ?? true, analytics: () => options.analytics ?? null, ...(options.voicePorts ? { voicePorts: options.voicePorts } : {}) });
   return {
     home, app, brain, flags, db: store?.db as Kysely<BrainDatabase>,
     request(path, init = {}) {

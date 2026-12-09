@@ -16,7 +16,7 @@ export interface ChatGptPlanAuthority {
     resolve(selection: CanonicalChatModelSelection, ownerId: string, requestClass: 'interactive' | 'background' | 'routine'): Promise<ResolvedBotRoute>;
     revalidate(binding: PiRuntimeBinding, signal: AbortSignal): Promise<boolean>;
     /** Local owner device performs inference. OAuth tokens never reach this gateway. */
-    infer(binding: PiRuntimeBinding, body: string, signal: AbortSignal): Promise<{
+    infer(binding: PiRuntimeBinding, body: string, signal: AbortSignal, beforeEnqueue?: () => Promise<boolean>): Promise<{
         status: number;
         headers: Record<string, string>;
         body: string;
