@@ -92,11 +92,16 @@ export async function openNewStudioTerminal(computerId?: string): Promise<void> 
     toast.info("Open that computer to start a terminal there.");
     return;
   }
+  // A terminal takes seconds to start. If the user switches tabs meanwhile (Ctrl+1, a click), their choice
+  // stands: the new terminal opens behind it instead of taking over when it arrives.
+  let movedOn = false;
+  const background = () => (movedOn = useTabs.getState().activeTabId !== activeTabId);
   if (target.kind === "local") {
-    if (!(await openLocalTerminalTab(target.machine))) return;
+    if (!(await openLocalTerminalTab(target.machine, { background }))) return;
   } else {
-    await openSingleTerminalTab();
+    await openSingleTerminalTab({ background });
   }
+  if (movedOn) return;
   const active = useTabs.getState().activeTabId;
   if (active) activateStudioTab(active);
 }

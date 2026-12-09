@@ -37,7 +37,7 @@ import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell
 import { useAppearance } from "@desktop/renderer/src/stores/appearance";
 import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
-import { runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
+import { activateStudioTab, openNewStudioTerminal, runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -449,6 +449,28 @@ describe("Electron Studio root", () => {
         await act(async () => { runStudioShortcut("tabs.new"); });
         expect(localCalls()).toHaveLength(1);
         expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    // Integrator 115dfee5ae (sc-docs-focused-keys): a new terminal takes 1.5–3 s to start. Ctrl+1 pressed in that
+    // time was undone when the terminal arrived, because opening it always took over the active tab.
+    it("a tab the user switches to while a new terminal starts stays active; the terminal opens behind it", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t7" });
+      let finish: (value: unknown) => void = () => undefined;
+      vpsCreate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }) as never);
+      try {
+        const first = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
+        useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        let pending: Promise<void> = Promise.resolve();
+        act(() => { pending = openNewStudioTerminal(); });
+        act(() => { activateStudioTab(first); });
+        await act(async () => {
+          finish({ name: "tws_0123:t7", subtitle: "shell 7", workspaceId: "tws_0123", tabId: "t7", revision: 1, workspaceRevision: 1, cwd: "~" });
+          await pending;
+        });
+        expect(useTabs.getState().activeTabId).toBe(first);
+        expect(useTabs.getState().tabs.some((t) => t.sessionName === "tws_0123:t7")).toBe(true);
       } finally { restore(); }
     });
 

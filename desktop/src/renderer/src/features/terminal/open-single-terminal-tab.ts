@@ -11,7 +11,21 @@ import { useTabs } from "../../stores/tabs";
  * which shows the failure and its retry. Lives with the terminal features so the Studio view stays free of
  * connection and session store reads (D14 view-import ratchet).
  */
-export async function openSingleTerminalTab(): Promise<void> {
+export interface OpenTerminalOptions {
+  /**
+   * Asked when the session is ready, just before its tab opens. True when the user has moved on (switched
+   * tabs while the terminal started): the tab then opens behind the one they chose instead of taking over.
+   */
+  background?: () => boolean;
+}
+
+function openTerminalTab(spec: Parameters<ReturnType<typeof useTabs.getState>["openTab"]>[0], options: OpenTerminalOptions): void {
+  const keep = options.background?.() ? useTabs.getState().activeTabId : null;
+  useTabs.getState().openTab(spec);
+  if (keep) useTabs.getState().focusTab(keep);
+}
+
+export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): Promise<void> {
   const api = useConnection.getState().api;
   let created: Awaited<ReturnType<ReturnType<typeof useShellSessions.getState>["create"]>> = null;
   if (api) {
@@ -22,8 +36,8 @@ export async function openSingleTerminalTab(): Promise<void> {
     }
   }
   // The tab shows the session's display name; `name` is the workspace-scoped id (tws_…:tab).
-  if (created) useTabs.getState().openTab({ kind: "terminal", title: created.subtitle ?? "Terminal", sessionName: created.name });
-  else useTabs.getState().openTab({ kind: "terminals", title: "Terminal" });
+  if (created) openTerminalTab({ kind: "terminal", title: created.subtitle ?? "Terminal", sessionName: created.name }, options);
+  else openTerminalTab({ kind: "terminals", title: "Terminal" }, options);
 }
 
 /**
@@ -32,11 +46,11 @@ export async function openSingleTerminalTab(): Promise<void> {
  * back to the Matrix computer; a failed start says so and offers Try again on the same machine.
  * Resolves true when a tab opened.
  */
-export async function openLocalTerminalTab(machine?: string): Promise<boolean> {
+export async function openLocalTerminalTab(machine?: string, options: OpenTerminalOptions = {}): Promise<boolean> {
   try {
     const result = await invoke("local-terminal:create", { cols: 100, rows: 30, ...(machine ? { machine } : {}) });
     if (result.status === "ready") {
-      useTabs.getState().openTab({ kind: "terminal", title: machine ?? "Terminal", sessionName: localSessionName(result.id) });
+      openTerminalTab({ kind: "terminal", title: machine ?? "Terminal", sessionName: localSessionName(result.id) }, options);
       return true;
     }
   } catch (error: unknown) {
