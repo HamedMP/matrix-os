@@ -27,7 +27,8 @@ function UsageLine({ label, pct, text, low }: { label: string; pct: number | nul
   );
 }
 
-function AccountCard({ account, now }: { account: MobileFleetAccount; now: number }) {
+/** One account's 5-hour and weekly windows (Fleet, and Usage under Agents and providers). */
+export function FleetAccountCard({ account, now }: { account: MobileFleetAccount; now: number }) {
   const badge = fleetAccountBadge(account);
   const low = account.level !== "ok";
   return (
@@ -90,7 +91,7 @@ export function FleetScreen({ computerLabel, data, error, onMove, onRefresh }: {
           </View>
           <View style={styles.section}>
             <SettingsSectionTitle>Accounts</SettingsSectionTitle>
-            {data.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} />)}
+            {data.accounts.map((account) => <FleetAccountCard key={account.accountId} account={account} now={now} />)}
           </View>
           {moveCount > 0 && onMove ? <Button label={`Move ${moveCount} ${moveCount === 1 ? "agent" : "agents"}`} fullWidth onPress={onMove} /> : null}
         </>

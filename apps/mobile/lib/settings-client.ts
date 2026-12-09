@@ -3,7 +3,7 @@
 // Screens reach it through `useMobileClient()`; request helpers stay in lib/requests.
 import { AccessibilityInfo } from "react-native";
 import { ProviderSettingsSnapshotSchema, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
-import { harnessRowsFromSnapshot, settingsComputerOf, type ProviderHarnessRow, type SettingsComputer } from "@matrix-os/contracts/mobile";
+import { accountUsageRows, harnessRowsFromSnapshot, settingsComputerOf, type AccountUsageRow, type ProviderHarnessRow, type SettingsComputer } from "@matrix-os/contracts/mobile";
 
 import { billingPlanName } from "@/lib/billing-plan";
 import { FeatureUnsupportedError, type MobileClientDeps } from "@/lib/client";
@@ -55,7 +55,7 @@ export interface SettingsClientMembers {
       records(): Promise<string>;
     };
   };
-  providers: { snapshot(): Promise<{ harnesses: ProviderHarnessRow[] }> };
+  providers: { snapshot(): Promise<{ harnesses: ProviderHarnessRow[]; usage: AccountUsageRow[] }> };
 }
 
 const PROVIDERS_UNAVAILABLE = "Agents and providers unavailable. Try again.";
@@ -155,7 +155,7 @@ export function createSettingsClient(deps: MobileClientDeps, listComputers: () =
           errorMessage: PROVIDERS_UNAVAILABLE,
           timeoutMs: PROVIDER_TIMEOUT_MS,
         });
-        return { harnesses: harnessRowsFromSnapshot(snapshot) };
+        return { harnesses: harnessRowsFromSnapshot(snapshot), usage: accountUsageRows(snapshot) };
       },
     },
   };
