@@ -51,57 +51,69 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
   onStarted(node: AgentNode, computerId: string): void;
 }) {
   const launchable = computers.filter((computer) => computer.client);
+  const openingComputerId = initialComputerId ?? launchable[0]?.computerId ?? null;
   const [task, setTask] = useState("");
-  const [computerId, setComputerId] = useState<string | null>(initialComputerId);
-  const [projectId, setProjectId] = useState<string | null>(null);
-  const [projects, setProjects] = useState<readonly string[]>([]);
+  const [computerId, setComputerId] = useState(openingComputerId);
+  const [wasOpen, setWasOpen] = useState(open);
+  const [projectList, setProjectList] = useState<{ computerId: string; ids: string[]; selected: string | null } | null>(null);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [agent, setAgent] = useState<SpawnHarness>("claude");
   const [openTab, setOpenTab] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submissionId = useRef<string | null>(null);
+  const submission = useRef<{ intent: string; id: string } | null>(null);
   // Menus portal into the dialog: outside a modal <dialog> the page is inert.
   const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null);
-  const computer = launchable.find((entry) => entry.computerId === computerId) ?? launchable[0] ?? null;
+  const computer = launchable.find((entry) => entry.computerId === computerId) ?? null;
   const agentLabel = TASK_AGENTS.find((entry) => entry.id === agent)?.label ?? agent;
 
   // The dialog stays mounted: each open starts on the computer the page is showing.
-  useEffect(() => {
-    if (open) setComputerId(initialComputerId);
-  }, [open, initialComputerId]);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setComputerId(openingComputerId);
+  }
   const loadFrom = computer?.computerId ?? null;
+  const scopedProjects = projectList?.computerId === loadFrom ? projectList : null;
+  const projects = scopedProjects?.ids ?? [];
+  const projectId = scopedProjects?.selected ?? null;
+  const loading = projectsLoading || !scopedProjects;
+  function chooseProject(selected: string | null) {
+    setProjectList(current => current && current.computerId === loadFrom ? { ...current, selected } : current);
+  }
   useEffect(() => {
     if (!open || !loadFrom) return;
     const controller = new AbortController();
     setProjectsLoading(true);
     loadProjects(loadFrom, controller.signal).then((ids) => {
+      if (controller.signal.aborted) return;
       setProjectsLoading(false);
-      setProjects(ids.filter((id) => PROJECT_ID.test(id)));
-      setProjectId((current) => (current && ids.includes(current) ? current : null));
+      const valid = ids.filter((id) => PROJECT_ID.test(id));
+      setProjectList(current => ({ computerId: loadFrom, ids: valid,
+        selected: current?.computerId === loadFrom && current.selected && valid.includes(current.selected) ? current.selected : null }));
     }, (failure: unknown) => {
       if (controller.signal.aborted) return;
       console.warn("[agents] project list failed:", failure instanceof Error ? failure.name : "unknown_error");
       setProjectsLoading(false);
-      setProjects([]);
+      setProjectList({ computerId: loadFrom, ids: [], selected: null });
     });
     return () => controller.abort();
   }, [open, loadFrom, loadProjects]);
 
   async function submit() {
-    if (!computer?.client || busy) return;
+    if (!computer?.client || loading || busy) return;
     if (!task.trim()) { setError("Describe the task"); return; }
-    submissionId.current ??= randomRequestId();
+    const intent = JSON.stringify([computer.computerId, task.trim(), agent, projectId, openTab]);
+    if (submission.current?.intent !== intent) submission.current = { intent, id: randomRequestId() };
     const parsed = SpawnRequestSchema.safeParse({
       target: "tab", harness: agent, name: taskName(task), task: task.trim(), ...(projectId ? { projectId } : {}),
-      background: !openTab, lifetime: "outlive", keep: true, pinSide: false, clientRequestId: submissionId.current,
+      background: !openTab, lifetime: "outlive", keep: true, pinSide: false, clientRequestId: submission.current.id,
     });
     if (!parsed.success) { setError("Check the task and project"); return; }
     setBusy(true);
     setError(null);
     try {
       const { node } = await computer.client.spawn(parsed.data);
-      submissionId.current = null;
+      submission.current = null;
       setTask("");
       onStarted(node, computer.computerId);
       onClose();
@@ -120,7 +132,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
   }
 
   const steps = [
-    `Starts ${agentLabel} on ${computer?.name ?? "this computer"}${projectId ? ` in ${projectId}` : ""}`,
+    computer ? `Starts ${agentLabel} on ${computer.name}${projectId ? ` in ${projectId}` : ""}` : "Choose the computer that will run this task",
     openTab ? "Opens in a new tab" : "Runs in the background · status in Agents",
     "Pings you when it needs a decision",
   ];
@@ -140,18 +152,18 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
           </div>
           <div className="agents-new-task-row">
             <span className="agents-new-task-label">Project</span>
-            <Menu label="Project" align="start" container={menuHost} trigger={<button type="button" className="agents-new-task-select" disabled={projectsLoading}>
+            <Menu label="Project" align="start" container={menuHost} trigger={<button type="button" className="agents-new-task-select" disabled={!computer || loading}>
               <Folder aria-hidden size={16} /><span>{projectId ?? "No project"}</span>
-              <small>{projectsLoading ? "Loading projects…" : projectId ? "" : projects.length ? `${projects.length} on this computer` : "home folder"}</small><ChevronDown aria-hidden size={16} />
+              <small>{!computer ? "" : loading ? "Loading projects…" : projectId ? "" : projects.length ? `${projects.length} on this computer` : "home folder"}</small><ChevronDown aria-hidden size={16} />
             </button>} sections={[{ id: "projects", items: [
-              { id: "none", label: "No project", onSelect: () => setProjectId(null) },
-              ...projects.map((id) => ({ id: `project:${id}`, label: id, onSelect: () => setProjectId(id) })),
+              { id: "none", label: "No project", onSelect: () => chooseProject(null) },
+              ...projects.map((id) => ({ id: `project:${id}`, label: id, onSelect: () => chooseProject(id) })),
             ] }]} />
           </div>
           <div className="agents-new-task-row">
             <span className="agents-new-task-label">Computer</span>
             <Menu label="Computer" align="start" container={menuHost} trigger={<button type="button" className="agents-new-task-select" disabled={launchable.length === 0}>
-              <HardDrive aria-hidden size={16} /><span>{computer?.name ?? "No computer can start agents"}</span>
+              <HardDrive aria-hidden size={16} /><span>{computer?.name ?? (launchable.length ? "Choose a computer" : "No computer can start agents")}</span>
               <small>{computer?.running != null ? `${computer.running} ${computer.running === 1 ? "agent" : "agents"} running` : ""}</small><ChevronDown aria-hidden size={16} />
             </button>} sections={[{ id: "computers", items: launchable.map((entry) => ({
               id: `computer:${entry.computerId}`, label: entry.name, onSelect: () => setComputerId(entry.computerId),
@@ -181,7 +193,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
         {error ? <p role="alert" className="agents-new-task-error">{error}</p> : null}
         <span className="agents-new-task-spacer" />
         <Button tone="studio" variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button tone="studio" disabled={busy || !computer} onClick={() => void submit()} data-testid="new-task-submit">
+        <Button tone="studio" disabled={busy || !computer || loading} onClick={() => void submit()} data-testid="new-task-submit">
           {busy ? "Starting…" : "Start task"}<span className="agents-new-task-kbd" aria-hidden>{formatShortcut("Mod+Enter")}</span>
         </Button>
       </footer>

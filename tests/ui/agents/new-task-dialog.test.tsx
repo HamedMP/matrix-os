@@ -18,6 +18,45 @@ describe("New task dialog (5.3)", () => {
     expect(taskName("!!")).toBe("task");
   });
 
+  it("keeps an open task on its chosen computer when inventory removes it", async () => {
+    const spawn = vi.fn();
+    const primary = { computerId: "main", name: "Main computer", client: { spawn } as unknown as AgentsClient, running: 0 };
+    const build = { ...primary, computerId: "build", name: "Build server" };
+    const props = { open: true, onClose: vi.fn(), onStarted: vi.fn(), loadProjects: async () => [] };
+    const view = render(<NewTaskDialog {...props} computers={[primary, build]} initialComputerId="build" />);
+    fireEvent.change(screen.getByLabelText("Describe the task"), { target: { value: "Review this project" } });
+    view.rerender(<NewTaskDialog {...props} computers={[primary]} initialComputerId="main" />);
+    expect(screen.getByTestId("new-task-submit")).toBeDisabled();
+    fireEvent.keyDown(screen.getByLabelText("Describe the task"), { key: "Enter", ctrlKey: true });
+    expect(spawn).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Describe the task")).toHaveValue("Review this project");
+  });
+
+  it("requires a fresh project selection after switching computers with equal project IDs", async () => {
+    const spawn = vi.fn().mockResolvedValue({ node: { id: "n1" } });
+    const client = { spawn } as unknown as AgentsClient;
+    let finish!: (projects: string[]) => void;
+    const pending = new Promise<string[]>((resolve) => { finish = resolve; });
+    render(<NewTaskDialog open onClose={vi.fn()} onStarted={vi.fn()} initialComputerId="main"
+      computers={[{ computerId: "main", name: "Main", client, running: 0 }, { computerId: "build", name: "Build", client, running: 0 }]}
+      loadProjects={async id => id === "main" ? ["shared"] : pending} />);
+    fireEvent.change(screen.getByLabelText("Describe the task"), { target: { value: "Check notes" } });
+    await screen.findByText("1 on this computer");
+    fireEvent.keyDown(screen.getByRole("button", { name: /No project/ }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "shared" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Main/ }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Build" }));
+    expect(screen.queryByText("@shared")).toBeNull();
+    expect(screen.getByTestId("new-task-submit")).toBeDisabled();
+    fireEvent.keyDown(screen.getByLabelText("Describe the task"), { key: "Enter", ctrlKey: true });
+    expect(spawn).not.toHaveBeenCalled();
+    await act(async () => finish(["shared"]));
+    expect(screen.getByRole("button", { name: /No project/ })).toBeEnabled();
+    await act(async () => { fireEvent.click(screen.getByTestId("new-task-submit")); });
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawn.mock.calls[0]![0]).not.toHaveProperty("projectId");
+  });
+
   it("starts the task with the chosen agent, computer and project, and keeps the text when it fails", async () => {
     const node = { id: "n1", workspaceId: "w", tabId: "t", focus: false } as never;
     const mainSpawn = vi.fn();
@@ -49,5 +88,21 @@ describe("New task dialog (5.3)", () => {
     expect(second.clientRequestId).toBe(first.clientRequestId);
     expect(started).toHaveBeenCalledWith(node, "build");
     expect(close).toHaveBeenCalled();
+  });
+
+  it("uses a new request ID when the owner edits a task after a failed start", async () => {
+    const spawn = vi.fn().mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce({ node: { id: "n2" } });
+    render(<NewTaskDialog open onClose={vi.fn()} onStarted={vi.fn()} initialComputerId="main"
+      computers={[{ computerId: "main", name: "Main", client: { spawn } as unknown as AgentsClient, running: 0 }]}
+      loadProjects={async () => []} />);
+    await screen.findByText("home folder");
+    const text = screen.getByLabelText("Describe the task");
+    fireEvent.change(text, { target: { value: "Review this project" } });
+    await act(async () => { fireEvent.click(screen.getByTestId("new-task-submit")); });
+    await screen.findByRole("alert");
+    fireEvent.change(text, { target: { value: "Review a different task" } });
+    await act(async () => { fireEvent.click(screen.getByTestId("new-task-submit")); });
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(spawn.mock.calls[0]![0].clientRequestId).not.toBe(spawn.mock.calls[1]![0].clientRequestId);
   });
 });
