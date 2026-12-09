@@ -1,10 +1,11 @@
 /* 85 · Swarm mission control (Figma 3313:213851). Only --studio-* tokens: Light and Dark follow
    Settings › Appearance through the Studio root attributes (85.12, 85.18, 85.23 are the dark frames). */
 
-/* Figma 85.2/85.5: the goal and fleet drawers slide over the board's right edge; the board keeps its width. */
-.mc-root { position: relative; }
-.mc-root .sx-page { position: relative; }
-.mc-root .sx-aside { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 460px; max-width: 100%; padding: var(--studio-space-5); background: var(--studio-surface-base); }
+.mc-root { position: relative; height: 100%; }
+/* Drawers overlay the board (UX rule 3); painted above it by DOM order, so no z-index is needed. */
+.mc-sheet { position: absolute; top: 0; right: 0; bottom: 0; width: min(460px, 100%); overflow-y: auto; padding: var(--studio-space-6) var(--studio-space-5);
+  background: var(--studio-surface-raised); border-left: 1px solid var(--studio-border-default); box-shadow: var(--studio-shadow-dialog); }
+.mc-sheet:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: -2px; }
 .mc-tabs { display: flex; gap: var(--studio-space-5); border-bottom: 1px solid var(--studio-border-default); }
 .mc-tab { display: inline-flex; align-items: center; gap: var(--studio-space-1-5); padding: var(--studio-space-2) 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--studio-text-muted); font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); cursor: pointer; margin-bottom: -1px; }
 .mc-tab[aria-selected="true"] { color: var(--studio-text-primary); border-bottom-color: var(--studio-text-primary); }
