@@ -14,7 +14,7 @@ import { registerWebTerminalRowMenu, setWebTerminalRowMenuState } from "../../sh
 const ctx = { rowKind: "session" as const, id: "tws_a:tt_1", computerId: "computer:primary" };
 const labels = (c = ctx) => buildRowMenu(c, sidebarRowMenus.list(), () => true).flatMap((section) => section.items.map((item) => item.label));
 
-beforeEach(() => { sidebarRowMenus.clear(); registerWebTerminalRowMenu(() => undefined); });
+beforeEach(() => { sidebarRowMenus.clear(); registerWebTerminalRowMenu(); });
 afterEach(() => { sidebarRowMenus.clear(); vi.restoreAllMocks(); });
 
 describe("Web terminal row menu", () => {

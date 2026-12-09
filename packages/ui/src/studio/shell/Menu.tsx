@@ -53,7 +53,8 @@ function MenuItems({ sections, Item, Separator, Label }: {
 function openContextMenuFromKeyboard(event: KeyboardEvent<HTMLElement>) {
   if (!(event.shiftKey && event.key === "F10") && event.key !== "ContextMenu") return;
   event.preventDefault();
-  const rect = event.currentTarget.getBoundingClientRect();
+  // A display:contents wrapper has no box: anchor at the focused row (the event target) instead.
+  const rect = (event.target as HTMLElement).getBoundingClientRect();
   event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
 }
 

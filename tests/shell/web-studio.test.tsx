@@ -423,6 +423,16 @@ describe("Web Studio", () => {
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
   });
 
+  // Fault: the row menu read the terminals after the first render, so right-clicking a terminal row showed nothing.
+  it("right-clicking a terminal row opens its menu on the first try", async () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const row = screen.getAllByRole("treeitem").find((r) => r.textContent?.includes("api"))!;
+    fireEvent.contextMenu(row);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: /Open in new tab/ })).toBeInTheDocument();
+  });
+
   // Herdr keymap (spec 2706): Cmd+] opens the next terminal in sidebar order (Ctrl+Shift+] off macOS), even from a terminal.
   it("Cmd+] / Ctrl+Shift+] opens the next real terminal in sidebar order", () => {
     openWebTerminalRef.mockClear();

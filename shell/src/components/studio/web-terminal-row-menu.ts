@@ -11,11 +11,13 @@ export const WEB_TERMINAL_RENAME_EVENT = "matrix:studio-terminal-rename";
 const API_TIMEOUT_MS = 10_000;
 let sessions: readonly SessionSummaryLike[] = [];
 let currentComputerId = "computer:primary";
+let onChanged: () => void = () => undefined;
 
-/** Web Studio hands the menu its live terminals (with event status) and computer. */
-export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[]): void {
+/** Web Studio hands the menu its live terminals (with event status), computer and refresh, before it renders. */
+export function setWebTerminalRowMenuState(computerId: string, live: readonly SessionSummaryLike[], refresh?: () => void): void {
   currentComputerId = computerId;
   sessions = live;
+  if (refresh) onChanged = refresh;
 }
 
 const sessionOf = (ctx: RowMenuContext) => (ctx.computerId === currentComputerId ? sessions.find((session) => session.name === ctx.id) : undefined);
@@ -39,13 +41,16 @@ async function tabRequest(terminalRef: string, suffix: string, method: "POST" | 
  * Figma L10.2 on Web: Open in new tab, Rename, Stop agent (while an agent works or waits), Delete (an idle
  * terminal only, since Web has no in-pane "End?" yet; a running one is stopped first). No dead items.
  */
-export function registerWebTerminalRowMenu(onChanged: () => void): void {
+export function registerWebTerminalRowMenu(): void {
   if (sidebarRowMenus.get("web.session.open")) return;
   registerSidebarRowMenu({ id: "web.session.open", rowKinds: ["session"], group: "open", label: "Open in new tab", icon: PanelTopOpen, when: (ctx) => Boolean(sessionOf(ctx)), run: (ctx) => openWebTerminalRef(ctx.id) });
   registerSidebarRowMenu({ id: "web.session.rename", rowKinds: ["session"], group: "edit", label: "Rename", icon: Pencil, when: (ctx) => Boolean(sessionOf(ctx)),
     run: (ctx) => { openWebTerminalRef(ctx.id); window.setTimeout(() => window.dispatchEvent(new CustomEvent(WEB_TERMINAL_RENAME_EVENT, { detail: { terminalRef: ctx.id } })), 250); } });
   registerSidebarRowMenu({ id: "web.session.stop", rowKinds: ["session"], group: "edit", label: "Stop agent", icon: Square, when: (ctx) => running(sessionOf(ctx)),
-    run: (ctx) => { void tabRequest(ctx.id, "/interrupt", "POST").then(onChanged); } });
+    run: (ctx) => { void tabRequest(ctx.id, "/interrupt", "POST").then(() => onChanged()); } });
   registerSidebarRowMenu({ id: "web.session.delete", rowKinds: ["session"], group: "destructive", label: "Delete", icon: Trash2, when: (ctx) => Boolean(sessionOf(ctx)) && !running(sessionOf(ctx)),
-    run: (ctx) => { void tabRequest(ctx.id, "", "DELETE").then(onChanged); } });
+    run: (ctx) => { void tabRequest(ctx.id, "", "DELETE").then(() => onChanged()); } });
 }
+
+// Registered when Web Studio loads this module, so the first right-click already has its items.
+registerWebTerminalRowMenu();

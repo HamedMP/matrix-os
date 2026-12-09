@@ -32,7 +32,7 @@ import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./we
 import { webStudioComputer } from "./web-studio-terminals";
 import { openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
-import { registerWebTerminalRowMenu, setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
+import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
@@ -93,7 +93,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => retainEvents(), [retainEvents]);
   const liveSessions = useMemo(() => mergeTerminalAgentStatus(terminals.sessions, eventTabs), [terminals.sessions, eventTabs]);
   // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
-  useEffect(() => { setWebTerminalRowMenuState(COMPUTER_ID, liveSessions); registerWebTerminalRowMenu(terminals.refresh); }, [liveSessions, terminals.refresh]);
+  // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
+  // (no re-render), so an effect would leave the first open with an empty menu.
+  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh), [liveSessions, terminals.refresh]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   const computers = useMemo(() => [computer], [computer]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);

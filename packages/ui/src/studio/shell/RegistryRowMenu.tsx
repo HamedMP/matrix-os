@@ -11,5 +11,7 @@ export function RegistryRowMenu({ row, isFlagOn, children }: { row: SidebarRow; 
   const ctx = rowMenuContext(row);
   if (!ctx) return children;
   const sections = rowMenuToSections(buildRowMenu(ctx, entries, isFlagOn), ctx);
-  return <ContextMenu sections={sections} label={`${ctx.rowKind} actions`}>{children}</ContextMenu>;
+  // The row is a component that forwards only its own props, so the menu's trigger props (onContextMenu, ref)
+  // land on a layout-neutral wrapper; right-click and ⇧F10 on the row bubble to it.
+  return <ContextMenu sections={sections} label={`${ctx.rowKind} actions`}><div className="st-row-menu-trigger" style={{ display: "contents" }}>{children}</div></ContextMenu>;
 }
