@@ -107,7 +107,11 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
   }
 
   registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input)));
-  registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId)));
+  registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, async (s) => {
+    const detail = await s.board.getGoal(s.ownerId, input.goalId);
+    if (!detail.plan || !s.conductor) return detail;
+    return { ...detail, orchestration: await s.conductor.status(s.ownerId, input.goalId, detail.goal.revision) };
+  }));
   registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, (s) => s.board.createGoal(s.ownerId, input)));
   registerOperationHandler("agents.fleet.get", (p, _input, ctx) => run(p, ctx, false, (s) => s.board.fleet(s.ownerId)));
   registerOperationHandler("agents.moves.list", (p, _input, ctx) => run(p, ctx, false, async (s) => ({ moves: await s.board.listMoves(s.ownerId) })));

@@ -43,6 +43,16 @@ export function createConductor(db: Kysely<MissionDatabase>, now: () => Date = (
   };
   return {
     readDriver,
+    async status(owner: string, goal: string, revision: number) {
+      const flags = await sql<{ all_paused: boolean; approved: boolean; paused: boolean; expired: boolean }>`
+        SELECT EXISTS(SELECT 1 FROM mission_pause_all WHERE owner_id=${owner} AND paused) AS all_paused,
+          c.plan_revision = ${revision} AS approved, c.paused, c.deadline <= ${now()} AS expired
+        FROM (SELECT 1) anchor LEFT JOIN mission_conductor c ON c.owner_id=${owner} AND c.goal_id=${goal}
+      `.execute(db);
+      const flag = flags.rows[0]!;
+      const state = !flag.approved ? "awaiting_approval" : flag.paused ? "paused" : flag.expired ? "expired" : "approved";
+      return { state, allPaused: flag.all_paused } as const;
+    },
     async approve(owner: string, goal: string, revision: number, tokens: number, costMinor: number) {
       if (!bounded.safeParse(tokens).success || !bounded.safeParse(costMinor).success) throw new AgentsError("invalid_request");
       return db.transaction().execute(async trx => {
