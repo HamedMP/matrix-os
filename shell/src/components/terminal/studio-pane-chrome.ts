@@ -21,6 +21,8 @@ export interface StudioPaneChrome {
   renameRequest?: number;
   /** Bumped by Cmd+F; the focused pane opens its find bar. */
   findRequest?: number;
+  /** The hint row's right slot: "2 panes · <focused name>" (Figma 3b.1 Pane hints). */
+  summarySlot?: HTMLElement | null;
 }
 
 export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
 import { ContextMenu, presenceActivity, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
 import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
@@ -31,7 +32,12 @@ interface PaneGridProps {
 
 export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds = [], onRecoverSession, onSessionEnded }: PaneGridProps) {
   const studioChrome = useContext(StudioPaneChromeContext);
-  return (
+  const leaves = paneLeaves(paneTree);
+  const focusedLeaf = leaves.find((leaf) => leaf.id === focusedPaneId) ?? leaves[0];
+  const focusedTitle = studioChrome ? studioChrome.titleOf(focusedLeaf?.sessionId) ?? "Terminal" : null;
+  const summary = focusedTitle ? (leaves.length > 1 ? `${leaves.length} panes · ${focusedTitle}` : focusedTitle) : null;
+  return (<>
+    {summary && studioChrome?.summarySlot ? createPortal(summary, studioChrome.summarySlot) : null}
     // In Studio the 8 px between pane cards is the Studio surface, never the Terminal app's dark body (Figma 3b.1/4.1).
     <div className={studioChrome ? "flex-1 min-h-0 min-w-0 overflow-hidden st-pane-grid" : "flex-1 min-h-0 min-w-0 overflow-hidden"}>
       <PaneNodeRenderer
@@ -50,9 +56,15 @@ export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, o
         unavailableSessionIds={unavailableSessionIds}
         onRecoverSession={onRecoverSession}
         onSessionEnded={onSessionEnded}
+        split={leaves.length > 1}
       />
     </div>
-  );
+  </>);
+}
+
+/** The panes of a tree, in reading order. */
+function paneLeaves(node: PaneNode): Array<Extract<PaneNode, { type: "pane" }>> {
+  return node.type === "pane" ? [node] : node.children.flatMap((child) => paneLeaves(child));
 }
 
 interface PaneNodeRendererProps {
@@ -80,7 +92,7 @@ function paneDirectory(cwd: string | undefined): string | null {
 }
 
 /** Figma 3b.1: in Studio each pane carries the shared pane header; its controls portal into the header slot. */
-function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: { chrome: StudioPaneChrome; paneId: string; sessionId?: string; cwd?: string; focused: boolean; children: ReactNode }) {
+function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, children }: { chrome: StudioPaneChrome; paneId: string; sessionId?: string; cwd?: string; focused: boolean; split: boolean; children: ReactNode }) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   // Rename requests: F2 on the focused pane (chrome) or this pane's own menu, one counter for the header.
   const [renameRequest, setRenameRequest] = useState(0);
@@ -115,6 +127,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: 
         title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
         onRename={canRename ? (name) => chrome.rename!(sessionId!, name) : undefined}
         renameRequest={renameRequest}
+        onClose={split ? () => dispatchTerminalPaneAction(paneId, { type: "close" }) : undefined}
         agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presenceActivity(presence)}
       />
       <PaneControlsHostContext.Provider value={controlsHost}>
@@ -126,12 +139,12 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: 
   );
 }
 
-function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: PaneNodeRendererProps) {
+function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded, split = false }: PaneNodeRendererProps) {
   const studioChrome = useContext(StudioPaneChromeContext);
   if (node.type === "pane") {
     const focused = focusedPaneId === node.id;
     const frame = (content: ReactNode) => (studioChrome
-      ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused}>{content}</StudioPaneFrame>
+      ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused} split={split}>{content}</StudioPaneFrame>
       : content);
     return (
       <div
@@ -271,6 +284,7 @@ function SplitContainer({ direction, ratio, left, right, theme, focusedPaneId, f
     >
       <div style={{ [isHorizontal ? "width" : "height"]: firstSize, minWidth: 0, minHeight: 0, overflow: "hidden" }}>
         <PaneNodeRenderer
+          split
           node={left}
           theme={theme}
           focusedPaneId={focusedPaneId}
@@ -296,6 +310,7 @@ function SplitContainer({ direction, ratio, left, right, theme, focusedPaneId, f
       />
       <div style={{ [isHorizontal ? "width" : "height"]: secondSize, minWidth: 0, minHeight: 0, overflow: "hidden" }}>
         <PaneNodeRenderer
+          split
           node={right}
           theme={theme}
           focusedPaneId={focusedPaneId}

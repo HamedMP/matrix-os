@@ -94,6 +94,22 @@ describe("PaneGrid in Studio", () => {
     expect(actions).toEqual([{ paneId: "p2", action: { type: "split", direction: "right" } }]);
   });
 
+  // Integration lead (3b.1 on QA): split pane headers had no ×, and the hint row said "Terminal" instead of
+  // "2 panes · <focused name>".
+  it("gives split panes a × that closes that pane, and fills the hint summary", () => {
+    const actions: unknown[] = [];
+    const listener = (event: Event) => actions.push((event as CustomEvent).detail);
+    window.addEventListener("matrix:terminal-pane-action", listener);
+    const slot = document.createElement("span");
+    document.body.appendChild(slot);
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, summarySlot: slot }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(slot).toHaveTextContent("2 panes · warm-tide");
+    fireEvent.click(within(screen.getByRole("group", { name: "Terminal pane" })).getByRole("button", { name: "Close pane" }));
+    window.removeEventListener("matrix:terminal-pane-action", listener);
+    expect(actions).toEqual([{ paneId: "p2", action: { type: "close" } }]);
+    slot.remove();
+  });
+
   it("keeps the floating controls and no header outside Studio", () => {
     render(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
     expect(screen.queryByRole("group", { name: /pane$/ })).toBeNull();
