@@ -6,7 +6,9 @@ import { allSessions, needsYouCount, type MergedInboxItem, type StudioComputer, 
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { parseTerminalRefKey } from "@/components/terminal/terminal-session-id";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useChatContext } from "@/stores/chat-context";
 import { useMobileShellStore } from "@/stores/mobile-shell-store";
+import { MobileChatApp } from "../MobileChatApp";
 import { WebMobileTabBar } from "../m/TabBar";
 import { BackGlyph } from "../m/icons";
 import { InboxTab } from "./InboxTab";
@@ -72,6 +74,23 @@ function WebMobileSessionScreen({ openSession, sessions, onBack, agents }: {
   );
 }
 
+/** M5 Chat on Web Mobile, full screen inside Studio with "‹ Studio" back. */
+function WebMobileChatScreen({ onBack, onOpenSharedApp }: { onBack: () => void; onOpenSharedApp: () => void }) {
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background" data-testid="web-mobile-chat">
+      <div className="flex items-center gap-1 px-2 pt-[max(env(safe-area-inset-top),8px)]">
+        <button type="button" aria-label="Back to Studio" onClick={onBack} className="flex min-h-11 items-center gap-1 px-2 text-base">
+          <BackGlyph className="size-5" aria-hidden />
+          Studio
+        </button>
+      </div>
+      <div className="min-h-0 flex-1">
+        <MobileChatApp visible onOpenSharedApp={onOpenSharedApp} />
+      </div>
+    </div>
+  );
+}
+
 /**
  * Web Mobile Studio v2 (spec 2794 A6): Studio, Inbox, Rabbits, Brain and More,
  * on the same model as Native Mobile. Only behind `studio_v2` + `studio_v2_mobile`.
@@ -112,18 +131,27 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   };
   const open = (session: StudioSession) => openRef(session.computerId, session.id);
 
+  // M5: Chat opens in place, inside Studio, on the same shared chat the classic launcher draws.
+  const chat = useChatContext();
+  const [chatOpen, setChatOpen] = useState(false);
   // M2.1 "+" opens M2.11: a new agent, terminal or chat on this page's own computer, opened in place.
-  const openInClassic = useMobileShellStore((state) => state.openInClassic);
   const thisComputerLabel = data.computers.find((computer) => isThisComputer(computer, gateway))?.label ?? "this computer";
   const newSession = useWebNewSession({
     gatewayUrl: gateway,
     computerLabel: thisComputerLabel,
     openSession: openSessionView,
-    openChat: () => openInClassic("__chat__"),
+    openChat: () => {
+      void chat?.newChat(undefined);
+      setChatOpen(true);
+    },
     refresh: () => void data.refresh(),
   });
 
   const thisComputer = data.computers.find((computer) => isThisComputer(computer, gateway));
+  if (chatOpen) {
+    // A shared app opened from Chat needs the classic launcher's app frame.
+    return <WebMobileChatScreen onBack={() => setChatOpen(false)} onOpenSharedApp={onClassic} />;
+  }
   if (openSession) {
     return (
       <WebMobileSessionScreen
@@ -137,7 +165,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
-      <WebMobileOverlays openChat={onClassic} />
+      <WebMobileOverlays openChat={() => setChatOpen(true)} />
       {tab === "studio" ? (
         <div className="relative flex min-h-0 flex-1 flex-col">
           <StudioTab data={data} now={now} onOpen={open} onNewSession={newSession.show} />

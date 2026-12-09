@@ -11,6 +11,9 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => false }));
+vi.mock("../../shell/src/components/mobile/MobileChatApp.js", () => ({ MobileChatApp: () => <div data-testid="mobile-chat-app" /> }));
+const { mockNewChat } = vi.hoisted(() => ({ mockNewChat: vi.fn(async () => undefined) }));
+vi.mock("../../shell/src/stores/chat-context.js", () => ({ useChatContext: () => ({ newChat: mockNewChat }) }));
 
 import { MobileShellSwitch } from "../../shell/src/components/mobile/studio/MobileShellSwitch.js";
 import { useMobileShellStore } from "../../shell/src/stores/mobile-shell-store.js";
@@ -91,12 +94,17 @@ describe("Web Mobile New session sheet matches M2.11 (Figma 3216:2170)", () => {
     expect(screen.getByRole("textbox", { name: "Task" })).toHaveValue("Write the release notes");
   });
 
-  it("Chat opens a new conversation", async () => {
+  it("Chat opens a new conversation in place, inside Studio (M5.1), and Back returns", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(routes());
     await openSheet();
     fireEvent.click(screen.getByRole("radio", { name: "Chat" }));
     expect(screen.queryByRole("textbox", { name: "Task" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Start on / }));
-    expect(useMobileShellStore.getState()).toMatchObject({ classic: true, classicLaunch: "__chat__" });
+    expect(await screen.findByTestId("mobile-chat-app")).toBeInTheDocument();
+    expect(mockNewChat).toHaveBeenCalledTimes(1);
+    expect(useMobileShellStore.getState()).toMatchObject({ classic: false });
+    fireEvent.click(screen.getByRole("button", { name: "Back to Studio" }));
+    expect(screen.queryByTestId("mobile-chat-app")).toBeNull();
+    expect(await screen.findByRole("button", { name: "New session" })).toBeInTheDocument();
   });
 });
