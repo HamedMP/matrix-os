@@ -207,9 +207,10 @@ export function SettingsSidebar({
  * app the host's sidebar is the nav (SettingsSidebar), so a controlled view
  * renders only the page area; standalone, it renders nav and page together.
  */
-function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRefreshEnabled, active }: {
+function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRefreshEnabled, active, onClose }: {
   section: string;
   controlled: boolean;
+  onClose?: () => void;
   onNavigate: (id: string) => void;
   automaticCreditRefreshEnabled: boolean;
   active: boolean;
@@ -219,7 +220,7 @@ function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRe
   return (
     <div className="flex min-h-0 flex-1">
       {controlled
-        ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} />
+        ? <SettingsPageArea activeId={section} context={context} flagOn={flagOn} onClose={onClose} />
         : <StudioSettingsFrame activeId={section} onNavigate={onNavigate} flagOn={flagOn} context={context} />}
     </div>
   );
@@ -228,6 +229,7 @@ function StudioSettingsView({ section, controlled, onNavigate, automaticCreditRe
 export default function SettingsView({
   section: controlledSection,
   onSectionChange,
+  onClose,
   automaticCreditRefreshEnabled = false,
   active = true,
 }: {
@@ -235,6 +237,7 @@ export default function SettingsView({
   active?: boolean;
   section?: SettingsSectionId;
   onSectionChange?: (section: SettingsSectionId) => void;
+  onClose?: () => void;
 } = {}) {
   const studio = useStudioLifecycleEnabled();
   const [localSection, setLocalSection] = useState<SettingsSectionId>("agents-providers");
@@ -259,6 +262,7 @@ export default function SettingsView({
       <StudioSettingsView
         section={section}
         controlled={controlledSection !== undefined}
+        onClose={onClose}
         onNavigate={(id) => selectSection(id as SettingsSectionId)}
         automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
         active={active}

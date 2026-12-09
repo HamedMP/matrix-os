@@ -58,6 +58,7 @@ export function TabPane({
   visualScale = 1,
   settingsSection,
   onSettingsSectionChange,
+  onCloseSettings,
 }: {
   tab: Tab;
   active: boolean;
@@ -66,6 +67,7 @@ export function TabPane({
   visualScale?: number;
   settingsSection?: SettingsSectionId;
   onSettingsSectionChange?: (section: SettingsSectionId) => void;
+  onCloseSettings?: () => void;
 }) {
   // D42: a terminal hosted in Studio follows the app Light/Dark mode; Desktop and Canvas keep their look.
   const inStudio = useContext(InStudioPaneContext);
@@ -120,7 +122,7 @@ export function TabPane({
         ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} followAppTheme={inStudio} controlsHost={inStudio ? paneControlsHost : undefined} />
         : null;
     case "settings":
-      return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
+      return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} onClose={onCloseSettings} />;
     case "shared":
       return <DesktopChatCollaboration />;
     case "studio":

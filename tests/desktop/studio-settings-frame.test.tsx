@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Spec 2792 LC-11 (D1), Electron Desktop. User outcome: with the Studio v2
@@ -37,6 +37,26 @@ describe("Electron Settings with the Studio v2 frame", () => {
     expect(within(nav).queryByRole("button", { name: "Installed apps" })).toBeNull();
     fireEvent.click(within(nav).getByRole("button", { name: "AI usage" }));
     expect(await screen.findByText("Electron usage page")).toBeTruthy();
+  });
+
+  it("closes Settings from the breadcrumb and restores the previously selected Studio tab", { timeout: 60_000 }, async () => {
+    vi.stubEnv("VITE_MATRIX_FLAGS", "all");
+    const { DesktopStudioRoot } = await import("../../desktop/src/renderer/src/features/studio/DesktopStudioRoot");
+    const { useTabs } = await import("../../desktop/src/renderer/src/stores/tabs");
+    const { activateStudioTab } = await import("../../desktop/src/renderer/src/features/studio/studio-actions");
+    const { openTab } = useTabs.getState();
+    useTabs.setState({ tabs: [], activeTabId: null });
+    const previous = openTab({ kind: "notes", title: "Notes" });
+    const settings = openTab({ kind: "settings", title: "Settings" });
+    openTab({ kind: "notes", title: "Other notes", slug: "other-notes" });
+    activateStudioTab(previous);
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => activateStudioTab(settings));
+    const page = await screen.findByText("Electron agents page");
+    const header = page.closest(".mx-settings-main")!.querySelector("header")!;
+    fireEvent.click(within(header).getByRole("button", { name: "Close Settings" }));
+    expect(useTabs.getState().activeTabId).toBe(previous);
+    expect(useTabs.getState().tabs.map((tab) => tab.id)).not.toContain(settings);
   });
 
   it("renders the shared nav in the host sidebar and the page in the controlled pane", { timeout: 60_000 }, async () => {

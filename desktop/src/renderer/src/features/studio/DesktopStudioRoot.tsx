@@ -138,11 +138,11 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // "Back to app" (3g.1): the tab that was showing before Settings, else the last other tab, else close Settings.
   const lastAppTab = useRef<string | null>(null);
   useEffect(() => { if (activeTabId && !settingsActive) lastAppTab.current = activeTabId; }, [activeTabId, settingsActive]);
-  const backFromSettings = () => {
+  const backFromSettings = (close = false) => {
     const open = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
     const target = open.find((t) => t.id === lastAppTab.current && t.kind !== "settings") ?? open.filter((t) => t.kind !== "settings").at(-1);
     if (target) activateStudioTab(target.id);
-    else if (activeTabId) closeStudioTab(activeTabId);
+    if ((close || !target) && activeTabId) closeStudioTab(activeTabId);
   };
   const [settingsSection, setSettingsSection] = useHostedSettingsSection(tabs.some((t) => t.kind === "settings"));
   useOverlayLease(sheetOpen);
@@ -252,6 +252,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 </StudioTerminalPane>
               ) : (
                 <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId}
+                  onCloseSettings={tab.kind === "settings" ? () => backFromSettings(true) : undefined}
                   settingsSection={tab.kind === "settings" ? settingsSection : undefined} onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined} />
               )}
             </TabErrorBoundary>
@@ -285,7 +286,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
         }} />}
-        sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
+        sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={() => backFromSettings()} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={computers}
             rows={rows}

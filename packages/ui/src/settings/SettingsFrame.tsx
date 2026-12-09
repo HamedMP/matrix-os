@@ -9,6 +9,8 @@ import {
 import { resolveSettingsDeepLink, resolveSettingsSectionId } from "./section-redirects.js";
 import { SettingsNav } from "./SettingsNav.js";
 import { SettingsPageView } from "./SettingsPageView.js";
+import { X } from "lucide-react";
+import { IconButton } from "../studio/primitives/IconButton.js";
 
 interface RegistryProps {
   flagOn?: (flag: string) => boolean;
@@ -45,9 +47,10 @@ export function SettingsRegistryNav({ activeId, onNavigate, footer, ...registry 
 }
 
 /** The breadcrumb and 720 px column for the active page alone. */
-export function SettingsPageArea({ activeId, context, ...registry }: RegistryProps & {
+export function SettingsPageArea({ activeId, context, onClose, ...registry }: RegistryProps & {
   activeId: string;
   context: SettingsHostContext;
+  onClose?: () => void;
 }) {
   const pages = useVisibleSettingsPages(registry);
   const active = resolveActiveSettingsPage(pages, activeId);
@@ -65,6 +68,7 @@ export function SettingsPageArea({ activeId, context, ...registry }: RegistryPro
         <span>Settings</span>
         <span aria-hidden="true"> / </span>
         <span className="mx-settings-breadcrumb__current">{active.label}</span>
+        {onClose && <IconButton className="mx-settings-breadcrumb__close" icon={X} label="Close Settings" onClick={onClose} />}
       </header>
       <div className="mx-settings-scroll">
         <div className="mx-settings-column">
