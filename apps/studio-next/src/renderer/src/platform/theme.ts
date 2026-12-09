@@ -6,6 +6,10 @@ import { launchParams } from "./launch";
 import { notify } from "./notifications";
 import { readPersisted, writePersisted } from "./persist";
 
+const RESYNC_MIN_MS = 1_000;
+const RESYNC_MAX_MS = 60_000;
+const RESYNC_QUIET_MS = 30_000;
+
 /**
  * Light/Dark follows the computer's theme setting (`themes.active`, `themes.events`),
  * "system" follows the OS, and `?theme=` forces one for captures.
@@ -93,11 +97,27 @@ export function useThemeController(): void {
       }
     };
     void load();
+    // The SDK re-opens the stream right after every resync, so a stream the server keeps
+    // refusing (429) became ~3 reconnects a second. Resyncs that come back to back wait
+    // longer each time (1 s doubling to 60 s); 30 quiet seconds start over.
+    let resyncDelay = 0;
+    let lastResync = 0;
+    let wait: ReturnType<typeof setTimeout> | null = null;
+    const resync = async () => {
+      const now = Date.now();
+      resyncDelay = now - lastResync < RESYNC_QUIET_MS ? Math.min(Math.max(resyncDelay * 2, RESYNC_MIN_MS), RESYNC_MAX_MS) : 0;
+      lastResync = now;
+      if (resyncDelay) await new Promise<void>((resolve) => { wait = setTimeout(resolve, resyncDelay); });
+      wait = null;
+      // Quiet is measured from when this resync went ahead, not from when it was asked for.
+      lastResync = Date.now();
+      return cancelled ? undefined : load();
+    };
     let subscription: { close(): void } | null = null;
     try {
       subscription = client.subscribe("themes.events", {
         onEvent: () => void load(),
-        resync: load,
+        resync,
         onError: (code) => console.warn("[studio] themes.events refused", code),
       });
     } catch (error: unknown) {
@@ -105,6 +125,7 @@ export function useThemeController(): void {
     }
     return () => {
       cancelled = true;
+      if (wait) clearTimeout(wait);
       subscription?.close();
     };
   }, [client]);
