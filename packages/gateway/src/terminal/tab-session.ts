@@ -287,6 +287,9 @@ export function createTerminalTabSession(
       // Only the newest stream's frames count; a retired one's late frames are dropped.
       const token = ++streamToken;
       const current = () => token === streamToken;
+      // A replacement succeeds only with an authoritative screen: the runtime may end a
+      // replay with no snapshot (toSeq null), and live bytes alone cannot rebuild the screen.
+      let sawSnapshot = false;
       const opened = terminalWorkspaceRuntime.attach({
         ref: terminalRef,
         ...(expectedIncarnation ? { expectedIncarnation } : {}),
@@ -296,6 +299,13 @@ export function createTerminalTabSession(
         size: lastSize,
         onFrame: (frame) => {
           if (gone() || !current()) return;
+          if (resync) {
+            if (frame.type === "snapshot") sawSnapshot = true;
+            else if (frame.type === "replay-end" && !sawSnapshot) {
+              endForResync();
+              return;
+            }
+          }
           try {
             const capableFrame = terminalFrameForInputCapabilities(frame, request.binaryInput, request.nativeScroll);
             if (capableFrame.type === "replay-end") confirmed.resolve();
@@ -363,6 +373,10 @@ export function createTerminalTabSession(
       } catch (error: unknown) {
         logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", error);
       }
+      // Nothing more reaches this viewer, even before the transport's close arrives.
+      closed = true;
+      streamToken += 1;
+      stream?.close();
       sink.close();
     };
     resyncStream = (reason) => {
@@ -395,7 +409,8 @@ export function createTerminalTabSession(
       "run",
       async () => {
         if (joinsLate && (gone() || (request.confirmLease && !await request.confirmLease()) || gone())) return null;
-        return openStream(request.fromSeq);
+        // A credit viewer's first stream and any resync stream name the same workload.
+        return openStream(request.fromSeq, undefined, incarnation);
       },
     );
     if (gone() || !stream) { stream?.close(); stream = null; return; }

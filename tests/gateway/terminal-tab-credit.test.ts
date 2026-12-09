@@ -124,6 +124,28 @@ describe("terminal tab credit (credit-v1)", () => {
     expect(v.sink.close).not.toHaveBeenCalled();
   });
 
+  it("a credit viewer's first stream already names the incarnation a resync will use", async () => {
+    const v = await (await fixture()).make();
+    expect(v.attach.mock.calls[0]![0]).toMatchObject({ expectedIncarnation: "inc_1" });
+    const legacy = await (await fixture()).make(false);
+    expect(legacy.attach.mock.calls[0]![0]).not.toHaveProperty("expectedIncarnation");
+  });
+
+  it("a replacement that ends its replay without a snapshot fails instead of streaming onto a stale screen", async () => {
+    const v = await (await fixture()).make();
+    v.emit(0, "attached", { canonicalSize: { cols: 80, rows: 24 }, nextSeq: 0 });
+    for (let seq = 0; seq < 4 + 16 + 1; seq += 1) v.emit(0, "output", { seq, data: chunk });
+    v.session.receive({ type: "credit", terminalRef: REF, attachment: v.offer()!.attachment, generation: 0, consumed: 256 * KIB });
+    await vi.waitFor(() => expect(v.attach).toHaveBeenCalledTimes(2));
+    v.emit(1, "attached", { canonicalSize: { cols: 80, rows: 24 }, nextSeq: 500 });
+    v.emit(1, "replay-start", { fromSeq: 500 });
+    v.emit(1, "replay-end", { nextSeq: 500, toSeq: null });
+    v.emit(1, "output", { seq: 500, data: "after" });
+    expect(v.sink.close).toHaveBeenCalled();
+    expect(v.frames().at(-1)).toMatchObject({ type: "error", code: "runtime_unavailable" });
+    expect(v.frames().some((frame) => frame.type === "replay-end" || frame.data === "after")).toBe(false);
+  });
+
   it("without the tab's incarnation it never resyncs blind: the viewer reconnects instead", async () => {
     const v = await (await fixture()).make(true, "");
     v.emit(0, "attached", { canonicalSize: { cols: 80, rows: 24 }, nextSeq: 0 });
