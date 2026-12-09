@@ -2,7 +2,8 @@
 .st-chat-dictation-transcript { color: var(--studio-text-primary); font: var(--studio-text-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .st-chat-dictation-transcript > span, .st-chat-dictation-hint { color: var(--studio-text-muted); }
 .st-chat-dictation-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font: var(--studio-text-small); }
-.st-chat-dictation-mic { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; color: var(--studio-text-muted); background: var(--studio-tint-failed); }
+.st-chat-dictation-controls .st-chat-dictation-mic { border-radius: 50%; background: var(--studio-tint-failed); }
+span.st-chat-dictation-mic { display: grid; place-items: center; width: var(--studio-size-control); height: var(--studio-size-control); color: var(--studio-text-muted); }
 .st-chat-dictation-time { color: var(--studio-tint-text-failed); font-variant-numeric: tabular-nums; }
 .st-chat-dictation-hint button { font: inherit; color: inherit; cursor: pointer; }
 .st-chat-dictation-source { margin-inline-start: auto; padding: 2px 6px; border-radius: 4px; background: var(--studio-action-secondary); color: var(--studio-text-muted); font: var(--studio-text-caption); }

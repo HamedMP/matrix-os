@@ -2,6 +2,7 @@
 
 import { Mic } from "lucide-react";
 import { Button } from "../Button.js";
+import { IconButton } from "../studio/primitives/IconButton.js";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { VoiceWaveform } from "../voice/VoiceWaveform.js";
 import { formatSpeechClock } from "./use-platform-speech-draft.js";
@@ -38,12 +39,12 @@ export function ChatDictationPill({ view, onCancel, onFinish, onAction, sourceLa
     </div>
     <div className="st-chat-dictation-controls">
       {listening && onFinish
-        ? <button className="st-chat-dictation-mic" type="button" aria-label="Finish dictation" onClick={onFinish}><Mic size={16} aria-hidden /></button>
+        ? <IconButton className="st-chat-dictation-mic" icon={Mic} size="md" label="Finish dictation" onClick={onFinish} />
         : <span className="st-chat-dictation-mic"><Mic size={16} aria-hidden /></span>}
       <VoiceWaveform height={20} bars={18} level={listening ? view.level : 0} tone="var(--studio-status-failed)" />
       <span className="st-chat-dictation-time">{listening ? `Listening · ${formatSpeechClock(view.elapsedMs)}` : "Finishing…"}</span>
       <span className="st-chat-dictation-hint">{listening && <>{view.releaseHint ?? `Release ${formatShortcut("Mod+E")} to stop`} · </>}
-        <button type="button" aria-label="Cancel dictation" onClick={onCancel}>Esc to cancel</button>
+        <button className="st-focus" type="button" aria-label="Cancel dictation" onClick={onCancel}>Esc to cancel</button>
       </span>
       {sourceLabel && <span className="st-chat-dictation-source">{sourceLabel}</span>}
     </div>
