@@ -31,8 +31,6 @@
 .agents-card-source { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 22px; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking, normal); color: var(--studio-text-muted); }
 .agents-card-source > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-card-line { display: block; min-width: 0; padding-left: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-mono); letter-spacing: var(--studio-text-mono-tracking, 0); color: var(--studio-text-faint); }
-.agents-card-select { position: absolute; top: 10px; left: 10px; width: 14px; height: 14px; margin: 0; accent-color: var(--studio-text-primary); }
-.agents-card[data-selecting="true"] .agents-card-row > .st-status { visibility: hidden; }
 /* Card tools (Notes, ⋯) show on hover or keyboard focus, over the age. */
 .agents-card-tools { position: absolute; top: 6px; right: 6px; display: flex; align-items: center; gap: 2px; padding-left: 6px; border-radius: 6px; background: inherit; opacity: 0; pointer-events: none; }
 .agents-card:hover .agents-card-tools, .agents-card:focus-within .agents-card-tools, .agents-card-tools:has([aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
@@ -153,3 +151,15 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-toast-more:hover { color: var(--studio-text-primary); }
 .agents-toast-more:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 2px; }
 .agents-toast-close { position: absolute; top: 8px; right: 8px; }
+
+/* 3c.6 Send to several (`3096:50432`): checkboxes beside live cards, a floating bar at the bottom. */
+.agents-card[data-selectable="true"] { margin-left: 22px; }
+.agents-card-select { position: absolute; top: 1px; left: -22px; width: 14px; height: 14px; margin: 0; accent-color: var(--studio-text-primary); }
+.agents-running[data-selecting="true"] { padding-bottom: 96px; }
+.agents-broadcast { position: absolute; left: 50%; bottom: 24px; z-index: 2; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: min(760px, calc(100% - 56px)); min-height: 48px; padding: 8px 8px 8px 12px; transform: translateX(-50%); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg, 10px); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); }
+.agents-broadcast-input { flex: 1 1 0; min-width: 0; height: 28px; padding: 0; border: 0; outline: none; background: transparent; color: var(--studio-text-primary); font: var(--studio-text-body); }
+.agents-broadcast-input::placeholder { color: var(--studio-text-faint); }
+.agents-broadcast-outcome { display: flex; flex: 1 1 0; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px 10px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-broadcast-outcome ul { display: contents; list-style: none; }
+.agents-broadcast-summary { margin: 0; font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.agents-broadcast-error { margin: 0; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }

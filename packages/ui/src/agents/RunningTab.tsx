@@ -45,7 +45,7 @@ function RunningGroup({ root, childNodes, computerId, computerName, client, now,
   // Figma Studio/Terminal card: needs-you cards say so; the others show their age (failed in red).
   const meta = attention === "needs_you" ? ATTENTION_LABEL.needs_you : formatAge(root.createdAt, now);
   return <li className="agents-card" data-wide={childNodes.length || notesOpen ? "true" : undefined}
-    data-selecting={selection ? "true" : undefined} data-testid="running-group">
+    data-selectable={selection ? "true" : undefined} data-testid="running-group">
     {selection ? <input type="checkbox" className="agents-card-select" aria-label={`Select ${root.name}`} checked={selection.checked} disabled={selection.disabled} onChange={selection.toggle} /> : null}
     <button type="button" className="agents-card-open" onClick={() => onOpenNode(root, computerId)}>
       <span className="agents-card-row">
@@ -152,11 +152,11 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
       ? current.filter((entry) => !(entry.nodeId === target.nodeId && entry.computerId === target.computerId))
       : current.length >= BROADCAST_MAX ? current : [...current, target]);
   return <div>{toolbar}{availability}
-    {selected ? <div className="pt-3"><BroadcastComposer targets={selected} clientFor={(id) => store.clientFor(id)} onClose={stopSelecting} /></div> : null}
+    {selected ? <BroadcastComposer targets={selected} clientFor={(id) => store.clientFor(id)} onClose={stopSelecting} /> : null}
     {projects && [...projects.values()].some((entry) => entry === null) ? <div role="status" className="agents-running-toolbar" style={muted}>
       Project information unavailable <Button tone="studio" size="sm" variant="outline" onClick={retryProjects}>Retry projects</Button>
     </div> : null}
-    <div className="agents-running">
+    <div className="agents-running" data-selecting={selected ? "true" : undefined}>
       {sections.map(({ key, label, attention, groups: sectionGroups }) => <section key={key} className="agents-group">
         <h2 className="agents-group-title">
           {attention ? <span aria-hidden><Status status={attention === "needs_you" ? "needs-you" : attention} /></span> : null}
@@ -170,7 +170,7 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
             const live = root.state === "live" || root.state === "starting";
             return <RunningGroup key={key} root={root} childNodes={children} computerId={computer.computerId} computerName={computer.name}
               client={store.clientFor(computer.computerId)} now={now} notesOpen={notesFor === key}
-              selection={selected ? { checked, disabled: !checked && (!live || selected.length >= BROADCAST_MAX), toggle: () => toggle(target) } : null}
+              selection={selected && live ? { checked, disabled: !checked && selected.length >= BROADCAST_MAX, toggle: () => toggle(target) } : null}
               onToggleNotes={() => setNotesFor(notesFor === key ? null : key)} onNotice={setNotice} onOpenNode={onOpenNode} />;
           })}
         </ul>
