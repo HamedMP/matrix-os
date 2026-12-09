@@ -1,7 +1,10 @@
 /* 85 · Swarm mission control (Figma 3313:213851). Only --studio-* tokens: Light and Dark follow
    Settings › Appearance through the Studio root attributes (85.12, 85.18, 85.23 are the dark frames). */
 
-.mc-root .sx-aside { width: 460px; }
+/* Figma 85.2/85.5: the goal and fleet drawers slide over the board's right edge; the board keeps its width. */
+.mc-root { position: relative; }
+.mc-root .sx-page { position: relative; }
+.mc-root .sx-aside { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 460px; max-width: 100%; padding: var(--studio-space-5); background: var(--studio-surface-base); }
 .mc-tabs { display: flex; gap: var(--studio-space-5); border-bottom: 1px solid var(--studio-border-default); }
 .mc-tab { display: inline-flex; align-items: center; gap: var(--studio-space-1-5); padding: var(--studio-space-2) 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--studio-text-muted); font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); cursor: pointer; margin-bottom: -1px; }
 .mc-tab[aria-selected="true"] { color: var(--studio-text-primary); border-bottom-color: var(--studio-text-primary); }
@@ -12,7 +15,7 @@
 /* Fleet strip (Mission/Fleet strip) */
 .mc-strip { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--studio-space-2); padding: var(--studio-space-2); border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); overflow: hidden; }
 /* Figma Mission/Fleet strip: one row; chips shrink (172 computer, ~150 account) before anything wraps. */
-.mc-strip > .mc-chip { flex: 0 1 172px; }
+.mc-strip > .mc-chip { flex: 0 1 172px; min-width: 132px; }
 .mc-strip > .mc-chip:has(.sx-meter) { flex: none; }
 .mc-strip > .st-btn { flex: none; }
 .mc-chip .mc-stack { min-width: 0; }
@@ -147,7 +150,9 @@
 .mc-children { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--studio-space-3); }
 .mc-child { display: flex; flex-direction: column; gap: var(--studio-space-1); padding: var(--studio-space-3); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mc-child[data-state="finished_unread"] { border-color: var(--studio-status-done); }
-.mc-child[data-state="blocked"] { border-color: var(--studio-status-needs-you); }
+/* Figma 85.2: a blocked agent keeps the plain card border; the orange "Needs you" label carries the state. */
+.mc-child[data-state="blocked"] .mc-row-end { color: var(--studio-tint-text-needs-you); font: var(--studio-text-small); }
+.mc-child:hover { background: var(--studio-surface-hover); }
 .mc-child-last { font: var(--studio-text-mono); color: var(--studio-text-muted); }
 .mc-embed { display: flex; flex-direction: column; gap: var(--studio-space-1-5); padding: var(--studio-space-3) var(--studio-space-4); border: 1px solid var(--studio-border-default); border-left: 3px solid var(--studio-status-info); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised); }
 .mc-embed[data-status="stale"], .mc-embed[data-status="copy"] { border-left-color: var(--studio-status-idle); }
