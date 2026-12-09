@@ -14,15 +14,15 @@ const fields = Object.assign({}, ...variants.map(schema => schema.properties ?? 
 fields.operation = {
   type: "string",
   enum: interactiveOperations.map(schema => schema.shape.operation.value),
-  description: "list returns rules, workspaceRules and enrolledSource when available. preview requires sourceId, definition, and ownerInstruction. preview_workspace_scope requires selection and ownerInstruction. Include an immediate definition to draft a standing workspace rule. For edits, also supply ruleId and baseRevision. confirm and cancel_draft require draftId and ownerInstruction. get requires ruleId; pause, resume, and delete require ruleId, baseRevision, and ownerInstruction. Omit fields belonging to other operations.",
+  description: "list returns rules, workspaceRules, scopedSource or enrolledSource when available. preview requires sourceId, definition, and ownerInstruction. preview_workspace_scope requires selection and ownerInstruction. Include an immediate definition to draft a standing workspace rule. For edits, also supply ruleId and baseRevision. confirm and cancel_draft require draftId and ownerInstruction. get requires ruleId; pause, resume, and delete require ruleId, baseRevision, and ownerInstruction. Omit fields belonging to other operations.",
 };
 fields.definition = {
   ...z.toJSONSchema(SlackRuleDefinitionSchema),
-  description: "A nested JSON object, never a JSON string. Required: trigger, cadence, focus, language. Workspace rules require cadence {kind:'immediate'}. Enrolled channel rules allow {kind:'immediate'} or {kind:'coalesce',seconds:10..3600}.",
+  description: "A nested JSON object, never a JSON string. Required: trigger, cadence, focus, language. An Agent channel grant (scopedSource) supports new_message with cadence {kind:'immediate'}. Workspace rules require immediate cadence. Pilot enrollment rules also allow {kind:'coalesce',seconds:10..3600}.",
 };
 fields.sourceId = {
   ...fields.sourceId,
-  description: "For preview: copy enrolledSource.sourceId from this tool's list operation after matching enrolledSource.label.",
+  description: "For preview: match the requested channel label against scopedSource or enrolledSource from list, then copy its sourceId.",
 };
 fields.draftId = {
   ...fields.draftId,

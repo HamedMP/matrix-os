@@ -1,7 +1,15 @@
 import { sql } from "kysely";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import type { SlackRuleOperation } from "@matrix-os/contracts";
 import type { SlackWorkspaceSourceResponse, SlackWorkspaceSubscriptionRequest } from "@matrix-os/contracts/slack-bridge";
 import { createBotBindingsRepository } from "../../packages/gateway/src/bots/repositories/bindings.js";
+import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
+import { routeCandidates } from "../../packages/gateway/src/bots/resource-grant-candidates.js";
+import { createBotResourceGrantService } from "../../packages/gateway/src/bots/resource-grant-service.js";
+import { ChatAgentStore } from "../../packages/gateway/src/chat/agent-store.js";
+import { createSlackAgentRouteResolver, routedSlackPublicationCurrent } from "../../packages/gateway/src/slack/agent-routes.js";
 import { createBotCheckpointsRepository } from "../../packages/gateway/src/bots/repositories/checkpoints.js";
 import { createBotTasksRepository } from "../../packages/gateway/src/bots/repositories/tasks.js";
 import { readWorkspaceRule } from "../../packages/gateway/src/slack/workspace-rules.js";
@@ -18,6 +26,90 @@ afterEach(async () => { for (const close of clean.splice(0).reverse())
 const definition = { trigger: "new_message" as const, cadence: { kind: "immediate" as const }, focus: "release risks", language: "English" };
 const instruction = "From now on summarize every new message in #tech immediately in English, focus on release risks.";
 async function setup() { const f = await ownerRuleHarness(); clean.push(f.destroy); return f; }
+
+it("drafts and saves against an existing Agent channel grant, fences legacy jobs, and rechecks grant revocation", async () => {
+    const source = { ownerId: "user_rules", runtimeId: "preview_runtime", appId: "A123", teamId: "T123", channelId: "C123",
+        name: "alert-linear-eng", installationGeneration: 3, senderId: "U123", sourceId: "e".repeat(64) };
+    const when = "2036-01-02T00:00:00.000Z";
+    const lookup = vi.fn(async (_signal: AbortSignal, _channelId: string) => [source]);
+    const f = await ownerRuleHarness({
+        context: { enrollment: async () => undefined }, listScopedChannels: lookup, now: () => new Date(when),
+    });
+    clean.push(f.destroy);
+    const homePath = await mkdtemp(join(tmpdir(), "scoped-rule-test-"));
+    const agents = new ChatAgentStore({ homePath, db: f.repository.kysely });
+    clean.push(async () => { await agents.close(); await rm(homePath, { recursive: true, force: true }); });
+    await agents.bootstrap();
+    const transact = createBotStateTransactions(f.repository);
+    const agent = await f.db.selectFrom("bot_chat_bindings").select(["bot_id", "chat_id"]).executeTakeFirstOrThrow();
+    const service = createBotResourceGrantService({
+        transact, providers: { list: async () => routeCandidates([source]) }, isActiveManagedAgent: async () => true,
+        now: () => new Date("2036-01-01T00:00:00Z"),
+    });
+    const grant = async () => {
+        const list = await service.list(source.ownerId, agent.bot_id);
+        const option = list.candidates.find(candidate => candidate.routeKind === "summary")!;
+        return (await service.grant(source.ownerId, agent.bot_id, option.id)).grant;
+    };
+    const assigned = await grant();
+    const resolver = createSlackAgentRouteResolver({ ownerId: source.ownerId, runtimeId: source.runtimeId,
+        transact, isActiveManagedAgent: async () => true });
+    const whenSeconds = Date.parse(when) / 1_000;
+    const resolve = (ts = `${whenSeconds + 1}.000001`) => transact(source.ownerId, tx => resolver.resolve({
+        ...source, ts, threadTs: ts, eventId: "Ev123", userId: source.senderId, text: "A new release-risk alert",
+    }, tx.db));
+    const publication = (snapshot: NonNullable<Awaited<ReturnType<typeof resolve>>>) =>
+        transact(source.ownerId, tx => routedSlackPublicationCurrent(tx.db, snapshot));
+    const before = (await resolve())!;
+    expect(before).toMatchObject({ routeId: assigned.id, chatId: agent.chat_id });
+    const ownerInstruction = "Summarize every new message in #alert-linear-eng immediately in English, focus on release risks.";
+    const origin = await f.turn(ownerInstruction);
+    const list = await f.call(origin, { operation: "list" });
+    expect(list.scopedSource).toMatchObject({ label: "#alert-linear-eng", sourceId: expect.stringMatching(/^slack_enrolled_/) });
+    const preview = { operation: "preview" as const, sourceId: list.scopedSource.sourceId, definition, ownerInstruction };
+    expect(await f.call(origin, { ...preview, definition: { ...definition, trigger: "owner_mention" } }))
+        .toMatchObject({ saved: false, reason: "unsupported_scoped_rule" });
+    const { draft } = await f.call(origin, preview);
+    expect(draft).toMatchObject({ source: "#alert-linear-eng", destination: "This private Matrix Chat" });
+    expect(draft.saveCommand).toBe(slackRuleDraftReply(draft.draftId, "save"));
+    expect(await f.call(origin, { operation: "confirm", draftId: draft.draftId, ownerInstruction })).toMatchObject({ saved: false });
+    const confirm = { operation: "confirm" as const, draftId: draft.draftId, ownerInstruction: draft.saveCommand };
+    const approval = await f.turn(draft.saveCommand);
+    lookup.mockResolvedValueOnce([{ ...source, installationGeneration: 4 }]);
+    expect(await f.call(approval, confirm)).toMatchObject({ saved: false, reason: "source_unavailable" });
+    expect(await f.call(approval, confirm)).toMatchObject({ saved: true, receipt: { revision: 1, source: "#alert-linear-eng" } });
+    expect(lookup.mock.calls.every(([, channelId]) => channelId === source.channelId)).toBe(true);
+    expect(await resolve(`${whenSeconds}.000000`)).toBeNull();
+    expect(await publication(before)).toBe(false);
+    const active = (await resolve())!;
+    expect(active.scopedRule).toMatchObject({ revision: 1, definition });
+    expect(await publication(active)).toBe(true);
+    const pause = "Pause my Slack summary rule.";
+    const currentRule = (await f.call(approval, { operation: "list" })).rules[0]!;
+    expect(await f.call(await f.turn(pause), { operation: "pause", ruleId: currentRule.ruleId, baseRevision: 1, ownerInstruction: pause }))
+        .toMatchObject({ saved: true, receipt: { state: "paused" } });
+    expect(await resolve()).toBeNull();
+    expect(await publication(active)).toBe(false);
+    const resume = "Resume my Slack summary rule.";
+    expect(await f.call(await f.turn(resume), { operation: "resume", ruleId: currentRule.ruleId, baseRevision: 2, ownerInstruction: resume }))
+        .toMatchObject({ saved: true, receipt: { state: "active", revision: 3 } });
+    const resumed = (await resolve())!;
+    expect(await publication(resumed)).toBe(true);
+    const { draft: edit } = await f.call(await f.turn(ownerInstruction), { ...preview, ruleId: currentRule.ruleId, baseRevision: 3 });
+    await service.revoke(source.ownerId, agent.bot_id, assigned.id, assigned.revision);
+    expect(await resolve()).toBeNull();
+    expect(await publication(resumed)).toBe(false);
+    const replaced = await grant();
+    expect(await resolve()).toMatchObject({ routeId: replaced.id });
+    expect((await resolve())?.scopedRule).toBeUndefined();
+    expect(await publication(resumed)).toBe(false);
+    expect(await f.call(await f.turn(edit.saveCommand), { operation: "confirm", draftId: edit.draftId, ownerInstruction: edit.saveCommand }))
+        .toMatchObject({ saved: false, reason: "source_unavailable" });
+    lookup.mockClear();
+    await f.db.updateTable("bot_chat_bindings").set({ created_at: new Date(when) }).where("bot_id", "=", agent.bot_id).execute();
+    expect(await f.call(await f.turn("List my Slack sources."), { operation: "list" })).not.toHaveProperty("scopedSource");
+    expect(lookup).not.toHaveBeenCalled();
+});
 it("commits an exact HTTP owner standing instruction and receipt; old create cannot undo later pause", async () => {
     const f = await setup(), binding = await f.turn(instruction);
     const args = { operation: "create" as const, sourceId: f.sourceId, definition, ownerInstruction: instruction };

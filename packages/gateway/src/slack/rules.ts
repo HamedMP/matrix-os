@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { SlackRuleDefinitionSchema, type SlackRuleDefinition } from "@matrix-os/contracts";
-import { sql, type Kysely, type Transaction } from "kysely";
+import { sql, type Kysely, type QueryExecutorProvider, type Transaction } from "kysely";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import { hasNonPrivateChatScope } from "../chat/private-routine-authority.js";
 import { BotStateError } from "../bots/repositories/shared.js";
@@ -35,7 +35,7 @@ export async function lockSlackRuleChat(tx: SlackRuleExecutor, target: SlackRule
     if (!chat || !binding || await hasNonPrivateChatScope(tx, { type: "personal", ownerId: target.ownerId }, target.chatId))
         throw new BotStateError("invalid_input");
 }
-export async function findSlackRule(tx: SlackRuleExecutor, target: SlackRuleTarget, grantId: string): Promise<SlackRule | undefined> {
+export async function findSlackRule(tx: QueryExecutorProvider, target: SlackRuleTarget, grantId: string): Promise<SlackRule | undefined> {
     const rows = await sql<Row> `SELECT document FROM slack_summary_rules WHERE owner_id=${target.ownerId} AND bot_id=${target.botId} AND grant_id=${grantId}`.execute(tx);
     return rows.rows[0] ? parse(rows.rows[0]) : undefined;
 }

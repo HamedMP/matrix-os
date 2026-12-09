@@ -59,7 +59,7 @@ const SPECS: ToolSpec[] = [
     name: "slack_summary_rules", capability: "slack.rules",
     description: [
       "Manage private standing Slack summaries for enrolled channels or eligible linked workspace channels.",
-      "Start with list. For the already enrolled pilot channel, use preview with its enrolledSource.sourceId. For other linked workspace channels, verify the scope with preview_workspace_scope.",
+      "Start with list. For a channel assigned to this Agent, use preview with scopedSource.sourceId if its label matches. It supports immediate new_message summaries. For the enrolled pilot channel use enrolledSource.sourceId; for other linked workspace channels verify scope with preview_workspace_scope.",
       "Every new message with or without an @mention uses new_message. Messages that mention the owner only use owner_mention.",
       "Use focus 'key points' when the owner gives no focus. Ask one short question at a time if the channel, trigger, timing or language is unclear.",
       "For an enrolled channel standing summary, use preview with the interpreted definition. For an edit, pass the current ruleId and baseRevision. The Chat shows the draft and the owner’s Save and Cancel replies. Do not use the legacy create or update operations for this conversational setup.",

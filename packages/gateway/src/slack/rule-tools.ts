@@ -18,6 +18,7 @@ import type { PrivateSlackThreadContext } from "./private-thread-context.js";
 import { enrolledSlackSourceId } from "./enrolled-read-source.js";
 import { z } from "zod/v4";
 import { createWorkspaceRuleOperations, listWorkspaceRules } from "./workspace-rules.js";
+import { discoverScopedSlackRuleSource, scopedSlackRuleGrantCurrent, supportsScopedSlackRule, type ScopedSlackRuleChannels } from "./agent-routes.js";
 
 const result = (value: unknown): BotToolResult => ({ ok: true, content: [{ type: "text", text: JSON.stringify(value) }] });
 const clarification = (operation: SlackRuleOperation["operation"]) => result({
@@ -47,6 +48,7 @@ export function createSlackRuleTools(options: {
     afterCommit?(chatId: string): Promise<void>;
     workspaceSource?(input: SlackWorkspaceSourceRequest, signal: AbortSignal): Promise<SlackWorkspaceSourceResponse>;
     registerWorkspaceSource?(input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal): Promise<boolean>;
+    listScopedChannels?: ScopedSlackRuleChannels;
 }) {
     const repository = createSlackRulesRepository(options.db);
     const now = options.now ?? (() => new Date());
@@ -124,8 +126,20 @@ export function createSlackRuleTools(options: {
                     throw error;
                 }
             }
+            const checkedDraft = options.listScopedChannels && args.operation === "confirm"
+                ? await readSlackRuleDraft(options.db, target) : undefined;
+            const scopedConfirm = checkedDraft?.scoped === true;
+            let scoped: Awaited<ReturnType<typeof discoverScopedSlackRuleSource>>;
+            if (options.listScopedChannels && (args.operation === "list" || args.operation === "preview" || args.operation === "resume" || scopedConfirm)) {
+                try {
+                    scoped = await discoverScopedSlackRuleSource(options.db, target, options.listScopedChannels, signal);
+                } catch (error: unknown) {
+                    if (!signal.aborted) console.warn("[slack-rules] scoped source discovery unavailable", error instanceof Error ? error.name : "UnknownError");
+                }
+            }
+            const scopedPreview = args.operation === "preview" && args.sourceId === scoped?.source.sourceId;
             const needsEnrollment = ["create", "update", "resume", "preview"].includes(args.operation);
-            let enrolled = needsEnrollment || args.operation === "confirm"
+            let enrolled = (needsEnrollment && !scopedPreview) || (args.operation === "confirm" && !scopedConfirm)
                 ? await options.context.enrollment({ ...target, signal }) : undefined;
             if (args.operation === "list") {
                 try {
@@ -134,17 +148,18 @@ export function createSlackRuleTools(options: {
                     if (!signal.aborted) console.warn("[slack-rules] source discovery unavailable", error instanceof Error ? error.name : "UnknownError");
                 }
             }
-            if (needsEnrollment && !enrolled)
+            if (needsEnrollment && !enrolled && !scopedPreview && !(args.operation === "resume" && scoped))
                 throw new BotBrokerActionError("not_granted");
             const sourceId = enrolled ? enrolledSlackSourceId(enrolled) : undefined;
             const enrolledLabel = enrolled?.channel.name ? `#${enrolled.channel.name}` : enrolled?.channel.id;
-            if ((args.operation === "create" || args.operation === "preview") && args.sourceId !== sourceId)
+            if ((args.operation === "create" || args.operation === "preview" && !scopedPreview) && args.sourceId !== sourceId)
                 throw new BotBrokerActionError("not_granted");
-            const draftSource: SlackRuleDraftSource | undefined = enrolled && "scope" in enrolled && enrolled.scope === "channel"
+            const enrolledDraftSource: SlackRuleDraftSource | undefined = enrolled && "scope" in enrolled && enrolled.scope === "channel"
                 && sourceId && enrolledLabel && !signal.aborted ? {
                     sourceId, grantId: enrolled.access.grantId, appId: enrolled.appId,
                     teamId: enrolled.teamId, channelId: enrolled.channel.id, source: enrolledLabel,
                 } : undefined;
+            const draftSource = scopedPreview || scopedConfirm ? scoped?.source : enrolledDraftSource;
             if (args.operation === "preview" && !draftSource)
                 throw new BotBrokerActionError("not_granted");
             let committed=false;
@@ -157,10 +172,13 @@ export function createSlackRuleTools(options: {
                     if (!origin)
                         throw new BotBrokerActionError("denied");
                     const rules = await repository.list(target, tx);
+                    const scopedSource = scoped && !signal.aborted && await scopedSlackRuleGrantCurrent(tx, scoped.route)
+                        ? scoped.source : undefined;
                     if (args.operation === "list")
                         return result({
                             rules, ...(options.registerWorkspaceSource ? { workspaceRules: await listWorkspaceRules(tx, target) } : {}),
                             ...(sourceId && enrolledLabel && !signal.aborted ? { enrolledSource: { sourceId, label: enrolledLabel } } : {}),
+                            ...(scopedSource ? { scopedSource: { sourceId: scopedSource.sourceId, label: scopedSource.source } } : {}),
                         });
                     const existing = "ruleId" in args ? rules.find(rule => rule.ruleId === args.ruleId) : undefined;
                     if (args.operation === "get")
@@ -196,6 +214,10 @@ export function createSlackRuleTools(options: {
                             if (newerInput)
                                 return result({ saved: false, superseded: true });
                             const source = draftSource!;
+                            if (source.scoped && !scopedSource)
+                                return result({ saved: false, reason: "source_unavailable" });
+                            if (source.scoped && !supportsScopedSlackRule(args.definition))
+                                return result({ saved: false, reason: "unsupported_scoped_rule", clarification: "This channel grant supports immediate summaries of each approved new message." });
                             const base = rules.find(rule => rule.grantId === source.grantId);
                             if (args.ruleId
                                 ? base?.ruleId !== args.ruleId || base.revision !== args.baseRevision || base.status === "deleted"
@@ -227,9 +249,13 @@ export function createSlackRuleTools(options: {
                             await recordIntent({ canceled: true });
                             return result({ saved: false, canceled: true });
                         }
-                        const source = draftSource;
-                        if (!source || Object.entries(source).some(([key, value]) => pending[key as keyof SlackRuleDraftSource] !== value))
+                        const source = pending.scoped ? scopedSource : enrolledDraftSource;
+                        if (!source || source.scoped !== pending.scoped
+                            || Object.entries(source).some(([key, value]) => pending[key as keyof SlackRuleDraftSource] !== value))
                             return result({ saved: false, reason: "source_unavailable" });
+                        if (pending.scoped && (!supportsScopedSlackRule(pending.definition)
+                            || await hasNewerOwnerRuleTurn(tx, target, origin.seq)))
+                            return result({ saved: false, superseded: true });
                         const base = rules.find(rule => rule.grantId === pending.grantId);
                         if (base?.ruleId !== pending.baseRuleId || base?.revision !== pending.baseRevision)
                             return result({ saved: false, reason: "revision_conflict" });
@@ -249,7 +275,10 @@ export function createSlackRuleTools(options: {
                     const definition = args.operation === "create" || args.operation === "update" ? args.definition : undefined;
                     if (!permitsSlackRuleInstruction(origin.text, args.operation, definition, definition ? label : undefined))
                         return clarification(args.operation);
-                    if (needsEnrollment && existing && (existing.grantId !== enrolled!.access.grantId || existing.sourceId !== sourceId))
+                    const canResumeScoped = args.operation === "resume" && scopedSource && existing?.grantId === scopedSource.grantId
+                        && existing.sourceId === scopedSource.sourceId && supportsScopedSlackRule(existing.definition);
+                    if (needsEnrollment && existing && !canResumeScoped
+                        && (existing.grantId !== enrolled?.access.grantId || existing.sourceId !== sourceId))
                         throw new BotBrokerActionError("not_granted");
                     if (prior)
                         return replayRule(rules, prior.receipt);
@@ -279,11 +308,12 @@ const DraftSchema = SlackRuleDraftPreviewSchema.omit({ destination: true }).exte
     appId: z.string().min(1).max(80),
     teamId: z.string().min(1).max(80),
     channelId: z.string().min(1).max(80),
+    scoped: z.literal(true).optional(),
     baseRevision: z.number().int().positive().optional(),
     baseRuleId: z.string().regex(/^srule_[a-f0-9]{32}$/).optional(),
 });
 type SlackRuleDraft = z.infer<typeof DraftSchema>;
-type SlackRuleDraftSource = Pick<SlackRuleDraft, "sourceId" | "grantId" | "appId" | "teamId" | "channelId" | "source">;
+type SlackRuleDraftSource = Pick<SlackRuleDraft, "sourceId" | "grantId" | "appId" | "teamId" | "channelId" | "source" | "scoped">;
 type Tx = Transaction<OwnerBotDatabase>;
 
 const destination = "This private Matrix Chat" as const;
@@ -305,7 +335,15 @@ function describeSlackRuleDraft(draft: SlackRuleDraft) {
         cancelCommand: slackRuleDraftReply(draft.draftId, "cancel") };
 }
 
-async function readSlackRuleDraft(tx: Tx, target: SlackRuleTarget) {
+async function hasNewerOwnerRuleTurn(tx: Tx, target: SlackRuleTarget, seq: number) {
+    return Boolean(await tx.selectFrom("chat_messages as message")
+        .innerJoin("chat_turns as turn", "turn.input_message_id", "message.id")
+        .select("message.id").where("message.chat_id", "=", target.chatId).where("turn.chat_id", "=", target.chatId)
+        .where("message.actor_id", "=", target.ownerId).where("message.role", "=", "user").where("message.state", "=", "committed")
+        .where("turn.owner_http_input", "=", true).where("message.seq", ">", seq).limit(1).executeTakeFirst());
+}
+
+async function readSlackRuleDraft(tx: Kysely<OwnerBotDatabase>, target: SlackRuleTarget) {
     const { rows } = await sql<{ draft: unknown; origin_message_id: string }>`
         SELECT draft, origin_message_id FROM slack_summary_rule_drafts
         WHERE chat_id = ${target.chatId} AND owner_id = ${target.ownerId}

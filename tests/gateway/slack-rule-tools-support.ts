@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Kysely } from "kysely";
 import { expect } from "vitest";
+import type { SlackAgentChannel } from "@matrix-os/contracts/slack-bridge";
 import { MATRIX_BOT_INSTANCE_ID, MATRIX_BOT_SELECTION, type SlackRuleOperation } from "@matrix-os/contracts";
 import { createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import { createSlackRuleTools } from "../../packages/gateway/src/slack/rule-tools.js";
@@ -34,6 +35,7 @@ export async function ownerRuleHarness(options?: {
         };
     };
     context?: Parameters<typeof createSlackRuleTools>[0]["context"];
+    listScopedChannels?: (signal: AbortSignal, channelId: string) => Promise<readonly SlackAgentChannel[]>;
     workspaceSource?: Parameters<typeof createSlackRuleTools>[0]["workspaceSource"];
     registerWorkspaceSource?: Parameters<typeof createSlackRuleTools>[0]["registerWorkspaceSource"];
     afterCommit?: Parameters<typeof createSlackRuleTools>[0]["afterCommit"];
@@ -61,6 +63,7 @@ export async function ownerRuleHarness(options?: {
     const tools = createSlackRuleTools({
         db: f.db, ownerId, runtimeId,
         context: options?.context ?? { enrollment: async () => allowed ? { ...enrollment, scope: "channel" as const } : undefined },
+        ...options?.listScopedChannels && { listScopedChannels: options.listScopedChannels },
         workspaceSource: options?.workspaceSource,
         registerWorkspaceSource: options?.registerWorkspaceSource,
         afterCommit: options?.afterCommit,
