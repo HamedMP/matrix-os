@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createActions, railItems, studioCommands, tabSurfaces, visibleEntries } from "../../packages/ui/src/studio/registry/index.js";
 import { createFixtureResearchClient, RESEARCH_FLAG } from "../../packages/ui/src/office-research/research-model";
 import { registerResearchStudio } from "../../packages/ui/src/office-research/studio-registration";
-import { registerResearchDesktopStudio } from "../../desktop/src/renderer/src/features/office/research-registrations";
-import { registerResearchWebStudio } from "../../shell/src/components/office/research-registrations";
+import { registerOfficeResearchStudio as registerDesktop } from "../../desktop/src/renderer/src/features/office/research-registrations";
+import { registerOfficeResearchStudio as registerWeb } from "../../shell/src/components/office/research-registrations";
 
 const host = () => ({ openTab: vi.fn(), openSettings: vi.fn() });
 const root = path.resolve(__dirname, "../..");
@@ -49,24 +49,24 @@ describe("Research Studio registration (WS-10, 38.7)", () => {
   });
 
   it("Electron and Web hosts register only when their fixture flag says so", () => {
-    const offDesktop = registerResearchDesktopStudio(host(), { flags: undefined, dev: true });
-    const offWeb = registerResearchWebStudio(host(), { flags: undefined, dev: true });
+    const offDesktop = registerDesktop(host(), { flags: undefined, dev: true });
+    const offWeb = registerWeb(host(), { flags: undefined, dev: true });
     expect(tabSurfaces.get("builtin:__research__")).toBeUndefined();
     offDesktop(); offWeb();
-    const onDesktop = registerResearchDesktopStudio(host(), { flags: "studio_v2,studio_v2_research_fixture", dev: false });
+    const onDesktop = registerDesktop(host(), { flags: "studio_v2,studio_v2_research_fixture", dev: false });
     expect(tabSurfaces.get("builtin:__research__")).toBeDefined();
     onDesktop();
-    const onWeb = registerResearchWebStudio(host(), { flags: "all", dev: true });
+    const onWeb = registerWeb(host(), { flags: "all", dev: true });
     expect(studioCommands.get("research.new")).toBeDefined();
     onWeb();
   });
 
-  it("each registration host adds exactly one Research call", () => {
-    const desktop = readFileSync(path.join(root, "desktop/src/renderer/src/features/studio-registrations.ts"), "utf8");
-    const web = readFileSync(path.join(root, "shell/src/components/studio/studio-registrations.ts"), "utf8");
-    expect(desktop.match(/^registerResearchDesktopStudio\(host\);/gm)).toHaveLength(1);
-    expect(desktop.match(/^import \{ registerResearchDesktopStudio \}/gm)).toHaveLength(1);
-    expect(web.match(/^registerResearchWebStudio\(host\);/gm)).toHaveLength(1);
-    expect(web.match(/^import \{ registerResearchWebStudio \}/gm)).toHaveLength(1);
+  it("each registration host adds exactly one import and one registerOfficeResearchStudio(host) call", () => {
+    for (const file of ["desktop/src/renderer/src/features/studio-registrations.ts", "shell/src/components/studio/studio-registrations.ts"]) {
+      const source = readFileSync(path.join(root, file), "utf8");
+      expect(source.match(/^registerOfficeResearchStudio\(host\);/gm)).toHaveLength(1);
+      expect(source.match(/^import \{ registerOfficeResearchStudio \}/gm)).toHaveLength(1);
+      expect(source).not.toMatch(/registerResearch(Desktop|Web)Studio/);
+    }
   });
 });
