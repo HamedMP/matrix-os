@@ -14,6 +14,7 @@ import type { RequestPrincipal } from "./request-principal.js";
 import { getMimeType } from "./file-utils.js";
 import { parseByteRange } from "./file-download-stream.js";
 import { isDeniedFileApiPath, resolveExistingFileApiPath } from "./path-security.js";
+import { storeQuarantinedFileResponse, storeServedFilePolicy } from "./store/served-content.js";
 
 const READ_CHUNK_BYTES = 64 * 1024;
 const SNIFF_BYTES = 512;
@@ -339,6 +340,10 @@ export function createFilePreviewService(options: FilePreviewServiceOptions): Fi
           headers["Content-Disposition"] = safeDisposition(descriptor.name, true);
           headers["Content-Security-Policy"] = "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'";
         }
+        // Matrix Store app code is returned inert, and refused when its listing is quarantined.
+        const store = await storeServedFilePolicy(options.homePath, opened.path, descriptor.mimeType);
+        if (store?.blocked) return storeQuarantinedFileResponse();
+        if (store) Object.assign(headers, store.headers);
         if (range) headers["Content-Range"] = `bytes ${position}-${end}/${size}`;
         const status = range ? 206 : 200;
         if (request.head || size === 0) return new Response(null, { status, headers });

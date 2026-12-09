@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import {
   lstat,
   mkdir as mkdirAsync,
+  readFile as readFileAsync,
   realpath,
   writeFile as writeFileAsync,
 } from "node:fs/promises";
@@ -40,6 +41,7 @@ import { ChatExecutionRootError, type ChatExecutionRootResolver } from "../chat/
 import { withProjectLock } from "../state-ops.js";
 import { isFsError, pinDirectory } from "../app-gallery/pinned-directory.js";
 import { createProjectAgentConfigFile } from "../project-agent-context.js";
+import { storeQuarantinedFileResponse, storeServedFilePolicy } from "../store/served-content.js";
 
 const ProjectConfigTouchSchema = z.strictObject({
   path: z.string().min(1).max(4096),
@@ -306,7 +308,7 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     return c.json({ root: result.root, projects: result.projects });
   });
 
-  app.on("HEAD", "/files/*", (c) => {
+  app.on("HEAD", "/files/*", async (c) => {
     const filePath = c.req.path.replace("/files/", "");
     const fullPath = resolveServedFilePath(homePath, filePath);
     if (!fullPath) return c.text("Forbidden", 403);
@@ -316,10 +318,11 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       return c.text("Not found", 404);
     }
     if (statSync(fullPath).isDirectory()) return c.text("Is a directory", 400);
+    if ((await storeServedFilePolicy(homePath, fullPath))?.blocked) return storeQuarantinedFileResponse();
     return c.body(null, 200);
   });
 
-  app.get("/files/*", (c) => {
+  app.get("/files/*", async (c) => {
     const filePath = c.req.path.replace("/files/", "");
     const fullPath = resolveServedFilePath(homePath, filePath);
 
@@ -356,6 +359,11 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       webp: "image/webp",
       svg: "image/svg+xml",
     };
+
+    // Matrix Store app code is not the owner's document: inert here, refused when quarantined.
+    const store = await storeServedFilePolicy(homePath, fullPath, imageMimeTypes[ext] ?? textMimeTypes[ext] ?? "text/plain");
+    if (store?.blocked) return storeQuarantinedFileResponse();
+    if (store) return c.body(await readFileAsync(fullPath), 200, store.headers);
 
     if (imageMimeTypes[ext]) {
       const stat = statSync(fullPath);
