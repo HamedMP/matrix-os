@@ -29,6 +29,7 @@
 @import "@matrix-os/ui/chat-composer.css";
 @import "@matrix-os/ui/chat-import.css";
 @import "@matrix-os/ui/studio.css";
+@import "@matrix-os/ui/source-control.css";
 
 @keyframes native-desktop-window-hide {
   from { opacity: 1; transform: translate3d(0, 0, 0); }

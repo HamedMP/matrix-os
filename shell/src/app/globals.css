@@ -26,6 +26,7 @@
 @import "@matrix-os/ui/chat-import.css";
 @import "@matrix-os/ui/ai-usage.css";
 @import "@matrix-os/ui/studio.css";
+@import "@matrix-os/ui/source-control.css";
 
 /* Opt-in command-list motion: immediate entry, delayed fade on exit. */
 [data-instant-list-hover] {

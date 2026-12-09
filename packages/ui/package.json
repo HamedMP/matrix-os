@@ -55,6 +55,7 @@
     "./studio": "./src/studio/index.ts",
     "./studio/model": "./src/studio/model/index.ts",
     "./studio.css": "./src/studio/studio.css",
+    "./source-control.css": "./src/source-control/source-control.css",
     "./owned-computers": "./src/owned-computers/index.ts"
   },
   "dependencies": {

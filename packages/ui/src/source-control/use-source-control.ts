@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { SOURCE_CONTROL_MESSAGE_MAX, type SourceControlDiff, type SourceControlPort, type SourceControlStatus } from "./source-control-port.js";
+
+export type SourceControlDiffEntry = { state: "loading" } | { state: "ready"; diff: SourceControlDiff } | { state: "error" };
+export type SourceControlBusy = "commit" | "push" | "pull" | "pull-request" | "suggest" | null;
+
+export interface SourceControlView {
+  status: SourceControlStatus | null;
+  loadState: "loading" | "ready" | "error";
+  selectedPath: string | null;
+  diffs: Readonly<Record<string, SourceControlDiffEntry>>;
+  message: string;
+  /** Paths switched off in the 83.7 list; everything else is committed. */
+  excluded: readonly string[];
+  includedPaths: readonly string[];
+  busy: SourceControlBusy;
+  actionError: string | null;
+  canCommit: boolean;
+  refresh(): Promise<void>;
+  select(path: string | null): void;
+  loadDiff(path: string): void;
+  setMessage(message: string): void;
+  setIncluded(path: string, included: boolean): void;
+  commit(options?: { openPullRequest?: boolean }): Promise<void>;
+  push(): Promise<void>;
+  pull(): Promise<void>;
+  createDraftPullRequest(): Promise<void>;
+  suggestMessage(): Promise<void>;
+}
+
+/**
+ * Loads status and diffs through the port; every failure shows a generic message and is logged, never thrown.
+ * Hosts key the view by computer and project, so a new port mounts a fresh view.
+ */
+export function useSourceControl(port: SourceControlPort): SourceControlView {
+  const [status, setStatus] = useState<SourceControlStatus | null>(null);
+  const [loadState, setLoadState] = useState<SourceControlView["loadState"]>("loading");
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [diffs, setDiffs] = useState<Record<string, SourceControlDiffEntry>>({});
+  const [message, setMessageState] = useState("");
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [busy, setBusy] = useState<SourceControlBusy>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const alive = useRef(true);
+  const loadSeq = useRef(0);
+  const diffsRef = useRef(diffs);
+  useEffect(() => { diffsRef.current = diffs; }, [diffs]);
+
+  const refresh = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    try {
+      const next = await port.getStatus();
+      if (!alive.current || seq !== loadSeq.current) return;
+      const paths = new Set(next.files.map((file) => file.path));
+      setStatus(next);
+      setLoadState("ready");
+      setDiffs((current) => Object.fromEntries(Object.entries(current).filter(([path]) => paths.has(path))));
+      setExcluded((current) => current.filter((path) => paths.has(path)));
+      setSelectedPath((current) => (current && paths.has(current) ? current : null));
+    } catch (error) {
+      console.warn("[source-control] status failed", error);
+      if (alive.current && seq === loadSeq.current) setLoadState("error");
+    }
+  }, [port]);
+
+  useEffect(() => {
+    alive.current = true;
+    void refresh();
+    return () => { alive.current = false; };
+  }, [refresh]);
+
+  const loadDiff = useCallback((path: string) => {
+    const existing = diffsRef.current[path];
+    if (existing && existing.state !== "error") return;
+    // Child effects run before this hook's ref sync; mark the request now so a second caller does not refetch.
+    diffsRef.current = { ...diffsRef.current, [path]: { state: "loading" } };
+    setDiffs((current) => ({ ...current, [path]: { state: "loading" } }));
+    port.getDiff(path).then(
+      (diff) => { if (alive.current) setDiffs((current) => (path in current ? { ...current, [path]: { state: "ready", diff } } : current)); },
+      (error: unknown) => {
+        console.warn("[source-control] diff failed", error);
+        if (alive.current) setDiffs((current) => ({ ...current, [path]: { state: "error" } }));
+      },
+    );
+  }, [port]);
+
+  const select = useCallback((path: string | null) => {
+    setSelectedPath(path);
+    if (path) loadDiff(path);
+  }, [loadDiff]);
+
+  const files = status?.files ?? [];
+  const includedPaths = files.filter((file) => !excluded.includes(file.path)).map((file) => file.path);
+  const canCommit = busy === null && includedPaths.length > 0 && message.trim().length > 0;
+
+  const run = useCallback(async (kind: Exclude<SourceControlBusy, null>, action: () => Promise<void>, failure: string) => {
+    setBusy(kind);
+    setActionError(null);
+    try {
+      await action();
+      await refresh();
+    } catch (error) {
+      console.warn(`[source-control] ${kind} failed`, error);
+      if (alive.current) setActionError(failure);
+    } finally {
+      if (alive.current) setBusy(null);
+    }
+  }, [refresh]);
+
+  const commit = useCallback(async (options?: { openPullRequest?: boolean }) => {
+    if (!canCommit) return;
+    const all = includedPaths.length === files.length;
+    await run("commit", async () => {
+      await port.commit(message.trim(), all ? undefined : { paths: includedPaths });
+      if (alive.current) setMessageState("");
+      if (options?.openPullRequest && port.createDraftPullRequest) await port.createDraftPullRequest();
+    }, SOURCE_CONTROL_COPY.commitError);
+  }, [canCommit, files.length, includedPaths, message, port, run]);
+
+  const optional = (kind: Exclude<SourceControlBusy, null>, action: (() => Promise<unknown>) | undefined) => async () => {
+    if (!action || busy) return;
+    await run(kind, async () => { await action(); }, SOURCE_CONTROL_COPY.actionError);
+  };
+
+  const suggestMessage = async () => {
+    if (!port.suggestCommitMessage || busy) return;
+    const suggest = port.suggestCommitMessage.bind(port);
+    await run("suggest", async () => {
+      const suggestion = await suggest();
+      if (alive.current) setMessageState(suggestion.slice(0, SOURCE_CONTROL_MESSAGE_MAX));
+    }, SOURCE_CONTROL_COPY.actionError);
+  };
+
+  return {
+    status, loadState, selectedPath, diffs, message, excluded, includedPaths, busy, actionError, canCommit,
+    refresh, select, loadDiff,
+    setMessage: (next) => setMessageState(next.slice(0, SOURCE_CONTROL_MESSAGE_MAX)),
+    setIncluded: (path, included) => setExcluded((current) => (included ? current.filter((entry) => entry !== path) : current.includes(path) ? current : [...current, path])),
+    commit,
+    push: optional("push", port.push?.bind(port)),
+    pull: optional("pull", port.pull?.bind(port)),
+    createDraftPullRequest: optional("pull-request", port.createDraftPullRequest?.bind(port)),
+    suggestMessage,
+  };
+}
