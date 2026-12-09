@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { NodeIdSchema } from "./spawn.js";
-import { AgentsEventTypeSchema, AgentsSubjectKindSchema } from "./stream.js";
+import { NodeIdSchema } from "#agents-orchestration/spawn";
+import { AgentsEventTypeSchema, AgentsSubjectKindSchema } from "#agents-orchestration/stream";
 
 const timeout = z.number().int().min(0).max(8_000);
 export const AgentWaitInputSchema = z.strictObject({

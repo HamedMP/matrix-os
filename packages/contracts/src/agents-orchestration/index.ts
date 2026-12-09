@@ -9,4 +9,4 @@ export * from "#agents-orchestration/decisions";
 export * from "#agents-orchestration/broadcast";
 export * from "#agents-orchestration/review";
 export * from "#agents-orchestration/handoffs";
-export * from "./observe.js";
+export * from "#agents-orchestration/observe";

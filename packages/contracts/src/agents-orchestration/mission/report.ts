@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { NodeIdSchema } from "../spawn.js";
-import { MissionId } from "./goals.js";
+import { NodeIdSchema } from "#agents-orchestration/spawn";
+import { MissionId } from "#agents-orchestration/mission/goals";
 
 const line = z.string().trim().min(1).max(400);
 export const MissionReportSchema = z.strictObject({
