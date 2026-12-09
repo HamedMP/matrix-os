@@ -4,7 +4,6 @@ import { z } from 'zod/v4';
 import {
   STORE_CATALOG_PAGE_MAX,
   StoreError,
-  StoreListingDetailSchema,
   StoreListingIdSchema,
   StoreListingReleaseSchema,
   StoreListingSchema,
@@ -29,7 +28,7 @@ export function publicListingsQuery(db: PlatformDB) {
     .select([
       'l.id', 'l.slug', 'l.kind', 'l.name', 'l.tagline', 'l.description', 'l.category', 'l.icon', 'l.accent',
       'l.works_with', 'l.highlights', 'l.first_party', 'l.install_count', 'l.rating_sum', 'l.rating_count',
-      'l.published_at', 'l.updated_at', 'v.version', 'p.display_name', 'p.kind as publisher_kind',
+      'l.published_at', 'l.updated_at', 'v.version', 'v.min_matrix_version', 'p.display_name', 'p.kind as publisher_kind',
     ]);
 }
 
@@ -60,6 +59,8 @@ export function listingFromRow(row: ListingRow): StoreListing | null {
     rating: { average: row.rating_count > 0 ? Math.round((row.rating_sum / row.rating_count) * 10) / 10 : 0, count: row.rating_count },
     installCount: row.install_count, worksWith: json(row.works_with), highlights: json(row.highlights),
     publishedAt: row.published_at ?? row.updated_at, updatedAt: row.updated_at,
+    // The live release's own minimum: the computer decides from it whether it can install (R-ER-4).
+    ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
   });
   if (!parsed.success) {
     console.warn('[store] dropped an invalid listing row', row.id);
@@ -131,7 +132,7 @@ export async function listPublicCatalog(db: PlatformDB, query: StorePlatformCata
  * has no entry. A row that does not validate is dropped and logged, never served.
  */
 export async function lookupPublicReleases(db: PlatformDB, ids: readonly string[]): Promise<StoreListingRelease[]> {
-  const rows = await publicListingsQuery(db).select('v.min_matrix_version').where('l.id', 'in', [...new Set(ids)]).orderBy('l.id', 'asc').execute();
+  const rows = await publicListingsQuery(db).where('l.id', 'in', [...new Set(ids)]).orderBy('l.id', 'asc').execute();
   const releases: StoreListingRelease[] = [];
   for (const row of rows) {
     const parsed = StoreListingReleaseSchema.safeParse({
@@ -145,11 +146,6 @@ export async function lookupPublicReleases(db: PlatformDB, ids: readonly string[
 }
 
 export async function getPublicListing(db: PlatformDB, id: string): Promise<StoreListingDetail | null> {
-  const row = await publicListingsQuery(db).select('v.min_matrix_version').where('l.id', '=', id).executeTakeFirst();
-  const listing = row ? listingFromRow(row) : null;
-  if (!row || !listing) return null;
-  return StoreListingDetailSchema.parse({
-    ...listing,
-    ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
-  });
+  const row = await publicListingsQuery(db).where('l.id', '=', id).executeTakeFirst();
+  return row ? listingFromRow(row) : null;
 }

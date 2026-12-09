@@ -86,7 +86,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const owners = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
   const gallery = options.gallery;
   const platform = options.platform === undefined ? platformFromEnv(env) : options.platform;
-  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform, homePath: options.homePath });
+  const computer = options.computer ?? { name: storeComputerName(env), version: "unknown" };
+  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform, homePath: options.homePath, computer });
 
   const smallBody = bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "too_large" }, 413) });
   const UuidSchema = z.uuid();
@@ -157,8 +158,6 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       return c.json(await platform.setRating(id.data, body.data));
     } catch (error) { return mapStoreError(c, error); }
   });
-
-  const computer = options.computer ?? { name: storeComputerName(env), version: "unknown" };
 
   // Detail says whether this computer can run the live release (R-ER-4), from the same rule as
   // the install plan, so the page shows what the app needs instead of a Get that would be refused.

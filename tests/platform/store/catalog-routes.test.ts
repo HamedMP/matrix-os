@@ -64,6 +64,21 @@ describe('platform store catalog (public)', () => {
     expect(StoreListingSchema.parse(await (await app().request('/api/store/v2/listings/pub-live')).json()).id).toBe('pub-live');
   });
 
+  // Codex r6 P1-6. Outcome: a computer can tell, from the browse and search pages, that an app
+  // needs a newer Matrix. Fault: the catalog query left the live release's minimum Matrix version
+  // out, so only the detail page knew and a featured incompatible app still offered Get.
+  it('browse and search items carry the live release\'s minimum Matrix version', async () => {
+    await insertListing('needs-newer', { installs: 40 });
+    await db.executor.updateTable('store_listing_versions').set({ min_matrix_version: '2027.1.0' }).where('id', '=', 'needs-newer@1').execute();
+    const browse = StoreCatalogPageSchema.parse(await (await app().request('/api/store/v2/catalog')).json());
+    expect(browse.items.find(i => i.id === 'needs-newer')?.minMatrixVersion).toBe('2027.1.0');
+    expect(browse.items.find(i => i.id === 'pub-live')).not.toHaveProperty('minMatrixVersion');
+    const search = await (await app().request('/api/store/v2/search?q=needs-newer')).json() as { items: { listing: { id: string; minMatrixVersion?: string } }[] };
+    expect(search.items.find(i => i.listing.id === 'needs-newer')?.listing.minMatrixVersion).toBe('2027.1.0');
+    // The suites below count the catalog: leave it as it was.
+    await db.executor.updateTable('store_listings').set({ live_version_id: null, status: 'removed' }).where('id', '=', 'needs-newer').execute();
+  });
+
   it('the legacy unauthenticated POST routes are gone (anyone could publish, rate or inflate installs as anyone)', async () => {
     for (const path of ['/api/store/apps', '/api/store/apps/x/rate', '/api/store/apps/x/install']) {
       const res = await app().request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ authorId: 'victim', userId: 'victim' }) });

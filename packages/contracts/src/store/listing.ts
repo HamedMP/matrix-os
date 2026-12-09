@@ -120,13 +120,17 @@ export const StoreListingSchema = z.strictObject({
    * publishers can use one slug). Share uses it as given. Absent when the platform was not asked.
    */
   permalink: z.url({ protocol: /^https?$/ }).max(300).optional(),
+  /**
+   * The live release's minimum Matrix version, on every listing the platform serves (browse,
+   * search and detail). The computer turns it into `incompatible` for itself (R-ER-4) and does not
+   * pass it on to the Store UI. Absent or null: the release runs on any Matrix.
+   */
+  minMatrixVersion: StoreVersionNumberSchema.nullish(),
 });
 export type StoreListing = z.infer<typeof StoreListingSchema>;
 
-/** The live version's install requirements travel with platform listing detail. */
-export const StoreListingDetailSchema = StoreListingSchema.extend({
-  minMatrixVersion: StoreVersionNumberSchema.nullish(),
-});
+/** Platform listing detail: the same listing (its install requirement is `minMatrixVersion`). */
+export const StoreListingDetailSchema = StoreListingSchema;
 export type StoreListingDetail = z.infer<typeof StoreListingDetailSchema>;
 
 /** R-ER-4: a release needs a newer Matrix than this computer runs. */
@@ -140,7 +144,7 @@ export type StoreIncompatibility = z.infer<typeof StoreIncompatibilitySchema>;
 export const StoreListingViewSchema = StoreListingSchema.extend({
   installed: z.boolean(),
   launchPath: z.string().max(512).optional(),
-  /** On listing detail: the live release cannot be installed on this computer yet (no Get). */
+  /** On home, browse, search and detail: the live release cannot be installed on this computer yet (no Get). */
   incompatible: StoreIncompatibilitySchema.optional(),
 });
 export type StoreListingView = z.infer<typeof StoreListingViewSchema>;
