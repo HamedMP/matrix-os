@@ -136,6 +136,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     };
   }, [terminals.sessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
+  const studioTabs = useMemo(() => tabs.map((tab) => {
+    if (tab.kind !== "terminal" || !openedTerminal) return tab;
+    const presence = paneChrome.presenceOf?.(openedTerminal) ?? null;
+    const badge = presence?.status === "working" ? "working" as const : presence?.status === "needs-you" ? "needs-you" as const : presence?.status === "done" ? "done" as const : tab.badge;
+    return { ...tab, title: paneChrome.titleOf(openedTerminal) ?? tab.title, agent: presence?.agent ?? null, badge };
+  }), [tabs, openedTerminal, paneChrome]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   useFocusActivePane(activeId);
@@ -312,7 +319,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onBuild={() => { setPage(null); openMatrixChat(); }} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={page !== null || settingsTakeover} aria-hidden={page !== null || settingsTakeover ? true : undefined}>
-            <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} newMenu={newMenu} />
+            <TabBar tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} newMenu={newMenu} />
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (

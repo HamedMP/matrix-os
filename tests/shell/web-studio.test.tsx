@@ -433,6 +433,15 @@ describe("Web Studio", () => {
     expect(within(menu).getByRole("menuitem", { name: /Open in new tab/ })).toBeInTheDocument();
   });
 
+  // Figma 3b.1: once a terminal is opened from the sidebar, its Terminal tab carries that terminal's name.
+  it("names the Terminal tab after the terminal it shows", () => {
+    useWindowManager.setState({ windows: [{ id: "t1", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "t1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("web"))!);
+    expect(screen.getByRole("tab", { name: /web/ })).toBeInTheDocument();
+  });
+
   // Herdr keymap (spec 2706): Cmd+] opens the next terminal in sidebar order (Ctrl+Shift+] off macOS), even from a terminal.
   it("Cmd+] / Ctrl+Shift+] opens the next real terminal in sidebar order", () => {
     openWebTerminalRef.mockClear();
