@@ -38,6 +38,11 @@ export async function getUserMachine(db: PlatformDB, machineId: string): Promise
   return row ? mapUserMachine(row) : undefined;
 }
 
+// Applied only to owner-scoped default routing. Explicit slot and machine-token
+// lookups keep their original binding.
+const electedHostFirst = sql`EXISTS (SELECT 1 FROM workspace_hosts h
+  WHERE h.clerk_user_id = user_machines.clerk_user_id AND h.machine_id = user_machines.machine_id)`;
+
 export async function getActiveUserMachineByClerkId(
   db: PlatformDB,
   clerkUserId: string,
@@ -53,6 +58,7 @@ export async function getActiveUserMachineByClerkId(
     query = query.where('runtime_slot', '=', runtimeSlot);
   } else {
     query = query
+      .orderBy(electedHostFirst, 'desc')
       .orderBy(sql`CASE WHEN runtime_slot = 'primary' THEN 0 ELSE 1 END`)
       .orderBy('provisioned_at', 'desc');
   }
@@ -88,6 +94,7 @@ export async function getAccessibleActiveUserMachineByClerkId(
     query = query.where('runtime_slot', '=', runtimeSlot);
   } else {
     query = query
+      .orderBy(electedHostFirst, 'desc')
       .orderBy(sql`CASE WHEN clerk_user_id = ${clerkUserId} AND runtime_slot = 'primary' THEN 0 ELSE 1 END`)
       .orderBy('provisioned_at', 'desc');
   }

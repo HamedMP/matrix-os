@@ -81,7 +81,9 @@ function tooManyRequests(c: Context) {
 }
 
 // /api/mobile/actions authenticates in its handler by single-use action token plus device proof (spec 2794 §6).
-const PUBLIC_PATHS = ["/health", "/api/integrations/available", "/api/mobile/actions"];
+const PUBLIC_PATHS = [
+  "/api/internal/assigned-computers/desktop-move", // Exact route verifies the platform signature and destination.
+  "/health", "/api/integrations/available", "/api/mobile/actions"];
 const PUBLIC_PREFIXES = [
   "/icons/",
   "/files/system/icons/",

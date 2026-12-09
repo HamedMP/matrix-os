@@ -48,11 +48,17 @@ export function expiresIn(expiresAt: string, now: number): string {
 
 const TRANSPORT_LABEL = { tailscale: "Tailscale", ssh: "SSH", desktop_link: "Direct", tunnel: "Tunnel" } as const;
 
+/** The approval card's handshake pill (87.2); null means nothing checked it yet. */
+export function handshakePill(pending: PendingEnrollment): { tone: PillTone; label: string } {
+  if (pending.handshakeVerified === null) return { tone: "neutral", label: "Handshake unknown" };
+  return pending.handshakeVerified ? { tone: "done", label: "Handshake verified" } : { tone: "needs-you", label: "Handshake pending" };
+}
+
 /** The mono identity block on the approval card (87.2). */
 export function hostIdentityLines(pending: PendingEnrollment): string[] {
   return [
-    `${pending.hostname} · ${pending.osLabel} · ${pending.arch}`,
-    `${pending.cpuCores} cores · ${formatBytes(pending.ramBytes)} RAM · ${formatBytes(pending.diskFreeBytes)} free`,
+    `${pending.hostname} · ${pending.osLabel ?? "Unknown OS version"} · ${pending.arch}`,
+    `${pending.cpuCores ?? "Unknown"} cores · ${formatBytes(pending.ramBytes)} RAM · ${formatBytes(pending.diskFreeBytes)} free`,
     `${shortFingerprint(pending.fingerprint)} (Ed25519)`,
     `${TRANSPORT_LABEL[pending.transport]}${pending.reachAddress ? ` · ${pending.reachAddress}` : ""}`,
   ];
@@ -95,8 +101,8 @@ export function capacityChips(node: ComputeNode): string[] {
 export function nodeStatusPill(node: ComputeNode): { tone: PillTone; label: string } {
   if (!node.online) return { tone: "neutral", label: "Offline" };
   if (node.capacity?.pressureLevel === "critical") return { tone: "needs-you", label: "Paused (RAM)" };
-  if (node.runningAgents > 0) return { tone: "done", label: `${node.runningAgents} ${node.runningAgents === 1 ? "agent" : "agents"}` };
-  if (node.profile !== "standard" && node.capacity) return { tone: "info", label: `Cap: ${node.capacity.maxConcurrentAgents} ${node.capacity.maxConcurrentAgents === 1 ? "agent" : "agents"}` };
+  if (node.runningAgents !== null && node.runningAgents > 0) return { tone: "done", label: `${node.runningAgents} ${node.runningAgents === 1 ? "agent" : "agents"}` };
+  if (node.profile !== null && node.profile !== "standard" && node.capacity) return { tone: "info", label: `Cap: ${node.capacity.maxConcurrentAgents} ${node.capacity.maxConcurrentAgents === 1 ? "agent" : "agents"}` };
   return { tone: "done", label: "Online" };
 }
 

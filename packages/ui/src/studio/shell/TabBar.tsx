@@ -9,6 +9,10 @@ import { MachineChip, shortComputerName } from "../primitives/MachineChip.js";
 import { machineConnectionLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import { ComputerHoverCard } from "./ComputerHoverCard.js";
+import { PaneAgentMark } from "./StudioPaneHeader.js";
+import { isAgentLogoKind } from "../../agent-logo-kind.js";
+
+const isAgentTab = (agent: string) => isAgentLogoKind(agent === "claude-code" ? "claude" : agent);
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 
@@ -25,6 +29,8 @@ export interface TabView {
   pulse?: boolean;
   /** D68 scope chip from the tab surface's `scopeLabel` ("Company"); none when null or empty. */
   scope?: string | null;
+  /** The agent running in a terminal tab: its real mark replaces the terminal glyph (Herdr, Figma 3b.1). */
+  agent?: string | null;
 }
 
 const KIND_ICON = {
@@ -75,7 +81,7 @@ function TabBadgeDot({ badge }: { badge: TabBadge }) {
   return <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} />;
 }
 
-export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, agent, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
   const Icon = KIND_ICON[kind];
   const computerLabel = `${computer.name}, ${machineConnectionLabel(computer.connection)}`;
   const mark = showComputerName && computer.identity ? computer.identity : null;
@@ -117,7 +123,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, a
         {...hoverCard.focus}
       >
         {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
-        <Icon aria-hidden strokeWidth={1.75} />
+        {agent && isAgentTab(agent) ? <PaneAgentMark agent={agent} size={14} /> : <Icon aria-hidden strokeWidth={1.75} />}
         <span className="st-tab-label">{title}</span>
         {badge === "working" ? <Status status="working" /> : null}
         {scope ? <span className="st-tab-scope">{scope}</span> : null}

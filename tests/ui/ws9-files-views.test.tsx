@@ -94,7 +94,7 @@ describe("WS-9 B2 Files views on a real gateway", () => {
     const explorer = document.querySelector("[data-files-explorer]")!;
     fireEvent.keyDown(explorer, { key: " " });
     const dialog = await screen.findByRole("dialog", { name: "Quick Look: a-notes.md" });
-    await waitFor(() => expect(within(dialog).getByText("# Alpha")).toBeTruthy());
+    await waitFor(() => expect(within(dialog).getByRole("heading", { name: "Alpha" })).toBeTruthy());
     fireEvent.keyDown(explorer, { key: "ArrowDown" });
     expect(await screen.findByRole("dialog", { name: "Quick Look: b-notes.md" })).toBeTruthy();
     fireEvent.keyDown(explorer, { key: " " });
@@ -149,8 +149,8 @@ describe("WS-9 B2 Files views on a real gateway", () => {
       return element;
     });
     fireEvent.click(parentEntry);
-    await waitFor(() => expect(screen.getByText("# Docs notes")).toBeTruthy());
-    expect(screen.queryByText("# Sub notes")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Docs notes" })).toBeTruthy());
+    expect(screen.queryByRole("heading", { name: "Sub notes" })).toBeNull();
   });
 
   it("opens a focused tile with Enter in the Icons view", async () => {
@@ -201,8 +201,8 @@ describe("WS-9 B2 Files views on a real gateway", () => {
     await waitFor(() => expect(within(history).getAllByRole("listitem")).toHaveLength(3));
     // The preview reads the restored bytes, not the content from before the restore.
     const pane = screen.getByRole("complementary", { name: "Preview of a-notes.md" });
-    await waitFor(() => expect(within(pane).getByText("# Alpha")).toBeTruthy());
-    expect(within(pane).queryByText("# Alpha two")).toBeNull();
+    await waitFor(() => expect(within(pane).getByRole("heading", { name: "Alpha" })).toBeTruthy());
+    expect(within(pane).queryByRole("heading", { name: "Alpha two" })).toBeNull();
   });
 
   it("reads binary files byte for byte and big files from their beginning", async () => {

@@ -69,3 +69,4 @@ export * from "./shell/StudioHome.js";
 export * from "./computers/ComputersPage.js";
 export * from "./shell/StudioPaneHeader.js";
 export * from "./shell/use-terminal-navigation-keys.js";
+export * from "./shell/terminal-pane-menu.js";

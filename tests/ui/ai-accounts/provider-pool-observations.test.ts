@@ -54,3 +54,28 @@ it("maps every current allowance window to its own bar and drops a window once i
     { label: "Week", percent: 46, detail: "46% used", resetsAt: week },
   ]);
 });
+
+// WS-15 edge: the summary resetsAt is the primary (5h) window. Once it passes, a still-current weekly window must
+// keep the account visible. Fault: the whole account vanished at the 5h reset.
+it("keeps a current weekly window after the primary five-hour reset passes", () => {
+  const data = snapshot();
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const soon = new Date(now + 60_000).toISOString();
+  const week = new Date(now + 3 * 86_400_000).toISOString();
+  const source: ProviderAccessSource = { ...data.accessSources[0]!, id: "claude-profile", kind: "provider_account",
+    providerId: "anthropic", fundingKind: "owner_subscription", accountId: "max", usage: { kind: "subscription_allowance",
+      authority: "provider_allowance", state: "current", scope: "account", usedBasisPoints: 8200,
+      asOf: new Date(now).toISOString(), resetsAt: soon, windows: [
+        { id: "five_hour", label: "5h", usedBasisPoints: 8200, resetsAt: soon },
+        { id: "seven_day", label: "Week", usedBasisPoints: 4600, resetsAt: week },
+      ] } };
+  data.accounts = [{ id: "max", authState: "authenticated", authMethod: "terminal", displayName: "Max", providerId: "anthropic",
+    accessSourceId: source.id, lastCheckedAt: null, dependencies: { activeChatCount: 0, resumableChatCount: 0, harnessInstanceCount: 0 } }];
+  data.accessSources = [source];
+  expect(providerPoolObservations(data, now + 60_000).max?.windows).toEqual([
+    { label: "Week", percent: 46, detail: "46% used", resetsAt: week },
+  ]);
+  const { windows: _windows, ...legacy } = source.usage as typeof source.usage & { windows?: unknown };
+  source.usage = legacy as typeof source.usage;
+  expect(providerPoolObservations(data, now + 60_000).max).toBeUndefined();
+});

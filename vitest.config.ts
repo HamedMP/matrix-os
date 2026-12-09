@@ -48,6 +48,8 @@ export default defineConfig({
       "@matrix-os/terminal-runtime/native-host-unit": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-unit.ts"),
       "@matrix-os/terminal-runtime/native-host-lifecycle": path.resolve(__dirname, "packages/terminal-runtime/src/native-host-lifecycle.ts"),
       "@matrix-os/terminal-runtime/generation-lock": path.resolve(__dirname, "packages/terminal-runtime/src/generation-lock.ts"),
+      "@matrix-os/contracts/work-computer-host": path.resolve(__dirname, "packages/contracts/src/work-computer-host.ts"),
+      "@matrix-os/contracts/work-computers": path.resolve(__dirname, "packages/contracts/src/work-computers.ts"),
       "@matrix-os/contracts/studio": path.resolve(__dirname, "packages/contracts/src/studio/index.ts"),
       "@matrix-os/brand/studio": path.resolve(__dirname, "packages/brand/src/studio/index.ts"),
       "@matrix-os/ui/studio/model": path.resolve(__dirname, "packages/ui/src/studio/model/index.ts"),

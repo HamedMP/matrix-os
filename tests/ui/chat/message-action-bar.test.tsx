@@ -22,6 +22,14 @@ it("renders Fork · Rewind · Reply · Copy in order and omits actions without a
   expect(container.innerHTML).toBe("");
 });
 
+// Fault: Studio can't show Figma 34.12's text labels because the buttons only carry icons.
+it("carries a short visible label per action for the Studio toolbar, keeping the accessible names", () => {
+  render(<MessageActionBar onFork={() => {}} onRewind={() => {}} onReply={() => {}} onAskSide={() => {}} />);
+  const labels = [...document.querySelectorAll("[data-testid=message-action-bar] .message-action-label")].map((n) => n.textContent);
+  expect(labels).toEqual(["Fork", "Rewind", "Reply", "Side chat"]);
+  expect(screen.getByRole("button", { name: "Ask on the side" })).toBeTruthy();
+});
+
 it("is keyboard reachable, disables the busy action and announces its failure", () => {
   const onFork = vi.fn();
   render(<MessageActionBar onFork={onFork} busy="fork" error={FORK_FAILED} />);

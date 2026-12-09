@@ -174,7 +174,6 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
           <button type="button" className="mx-button" onClick={() => void load()}>Use theirs</button>
         </p>
       ) : null}
-      {error ? <p className="mx-settings-error" role="alert">The account pool is unavailable right now. <button type="button" className="mx-button" onClick={() => void load()}>Retry</button></p> : null}
       {provider ? <AccountsOverview snapshot={provider.snapshot} observations={observations ?? liveObservations} now={provider.now}
         ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))} />
       : pool && <AccountQuotaList members={members} emptyLabel={`No ${HARNESS_LABELS[harness]} accounts yet. Add a subscription, team seat or API key.`} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
@@ -187,6 +186,8 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
         <SettingsSegmented label="Harness" value={harness} onChange={(id) => { flushRemoval(); setHarness(id); }}
           options={POOL_HARNESSES.map((id) => ({ id, label: HARNESS_LABELS[id] }))} />
       </header> : null}
+      {/* Only auto-switch depends on the pool; the account list above reads the provider snapshot. */}
+      {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}
       {pool && <fieldset className="mx-pool__policies">
         <legend>When a limit is hit mid-task</legend>
         {(Object.keys(POLICY_LABELS) as PoolLimitPolicy[]).map(id => <label key={id}>

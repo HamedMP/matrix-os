@@ -27,6 +27,9 @@ describe("Web Studio Apps page", () => {
     await waitFor(() => expect(screen.getByText("Notes")).toBeInTheDocument());
     expect(screen.getByText("Terminal")).toBeInTheDocument();
     expect(screen.getByText("Files")).toBeInTheDocument();
+    // Figma 3b.8 cards: a built-in says "Built in"; an installed app makes no claim about its origin.
+    expect(screen.getByRole("button", { name: /^Terminal/ })).toHaveTextContent("Built in");
+    expect(screen.getByRole("button", { name: /^Notes/ })).toHaveTextContent(/^Notes$/);
   });
 
   it("a failed catalog says so with a retry, and built-ins stay launchable", async () => {

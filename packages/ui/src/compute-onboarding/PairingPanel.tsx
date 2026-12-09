@@ -5,7 +5,7 @@ import { READINESS_CHECKS, type PendingEnrollment, type Readiness, type Readines
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
-import { READINESS_TITLES, expiresIn, hostIdentityLines, readinessPill, readinessSettled } from "./compute-model.js";
+import { READINESS_TITLES, expiresIn, handshakePill, hostIdentityLines, readinessPill, readinessSettled } from "./compute-model.js";
 import { DetailsToggle, PageHero } from "./PageHero.js";
 
 export const READINESS_POLL_MS = 1500;
@@ -86,10 +86,11 @@ function ApprovalCard({ pending, left, decided, busy, error, onDecide }: {
   error: string | null;
   onDecide: (decision: "approve" | "deny") => void;
 }) {
+  const handshake = handshakePill(pending);
   return (
     <section className="cx-card" aria-label="Approve this computer" data-testid="pairing-approval">
       <div className="cx-card-head">
-        <Pill tone={pending.handshakeVerified ? "done" : "needs-you"}>{pending.handshakeVerified ? "Handshake verified" : "Handshake pending"}</Pill>
+        <Pill tone={handshake.tone}>{handshake.label}</Pill>
         <span className="cx-meta">{left === "Expired" ? "Expired" : `Expires in ${left}`}</span>
       </div>
       <div className="cx-code-box"><span className="cx-code-box-label">Pairing code</span><span className="cx-code-box-value">{pending.userCode}</span></div>

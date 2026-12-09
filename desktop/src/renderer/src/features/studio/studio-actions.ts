@@ -6,6 +6,8 @@ import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import type { SidebarRow } from "@matrix-os/ui/studio";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
+import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
+import { useShellSessions } from "../../stores/shell-sessions";
 
 const MAX_HIDDEN = 50;
 
@@ -29,6 +31,7 @@ export const useStudioTabsView = create<StudioTabsView>()((set) => ({
   hide: (id) => set((state) => (state.hidden.includes(id) ? state : { hidden: [...state.hidden, id].slice(-MAX_HIDDEN) })),
   show: (id) => set((state) => (state.hidden.includes(id) ? { hidden: state.hidden.filter((h) => h !== id) } : state)),
 }));
+
 
 export function visibleStudioTabs(tabs: readonly Tab[], hidden: readonly string[]): Tab[] {
   return tabs.filter((tab) => !hidden.includes(tab.id));
@@ -175,6 +178,16 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   }
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
+    const tab = useTabs.getState().tabs.find((candidate) => candidate.id === active);
+    // Herdr Cmd+W ends a current-computer terminal after asking; Cmd+Shift+W (studio terminal keys) only hides it.
+    const session = tab?.kind === "terminal" && tab.sessionName ? useShellSessions.getState().sessions.find((candidate) => candidate.name === tab.sessionName) : undefined;
+    if (id === "tabs.close" && tab && session) {
+      // Herdr: ask only while a program runs; an idle shell just ends.
+      const program = runningProgram(session);
+      if (program) useEndTerminalRequest.getState().request({ tabId: tab.id, sessionName: session.name, title: session.subtitle || tab.title, program });
+      else void endTerminal(session.name).then((ok) => { if (ok) closeStudioTab(tab.id); });
+      return true;
+    }
     if (active) closeStudioTab(active);
     return true;
   }

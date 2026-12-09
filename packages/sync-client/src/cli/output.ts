@@ -28,6 +28,8 @@ const GENERIC_MESSAGES: Record<string, string> = {
   unknown_command: "Request failed",
   unsupported_version: "Request failed",
   auth_expired: "Matrix CLI auth expired. Run `mos login` to refresh your session.",
+  workspace_host_unavailable: "Could not check which computer holds your workspace. Try again shortly.",
+  workspace_host_disabled: "Setup on your own computer is unavailable on this platform.",
   billing_required: "Choose a plan before running setup. Visit https://app.matrix-os.com/?plans=1.",
   not_authenticated: "Not signed in. Run `mos login` first.",
   retry_exhausted: "Setup has failed repeatedly. Contact support@matrix-os.com.",

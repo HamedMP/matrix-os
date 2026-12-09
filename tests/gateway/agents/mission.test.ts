@@ -184,6 +184,24 @@ describe("heavy queue (MC-6)", () => {
 });
 
 describe("capacity and job computers", () => {
+  it("allocates exactly one simulated machine per approved quote and exposes its expiry receipt on the goal", async () => {
+    const { developmentWorkComputerProvider } = await import("../../../packages/gateway/src/work-computers/provider.js");
+    const provider = developmentWorkComputerProvider({ NODE_ENV: "development" })!;
+    const allocate = vi.spyOn(provider, "allocate");
+    let time = +NOW;
+    const board = createBoardService({ db, fleet: localFleetSource("primary"), provisioner: provider, now: () => new Date(time) });
+    await db.insertInto("mission_goals").values({ id: "job-goal", owner_id: OWNER, program_id: "p", program_name: "P",
+      title: "Test goal", computer_id: "primary", created_at: NOW, updated_at: NOW } as never).execute();
+    const quote = await board.quoteJobComputer(OWNER, { goalId: "job-goal", jobLabel: "Checks" });
+    expect(allocate).not.toHaveBeenCalled();
+    const jobs = await Promise.all([randomUUID(), randomUUID()].map(clientRequestId =>
+      board.createJobComputer(OWNER, { quoteId: quote.quoteId, clientRequestId })));
+    expect(jobs[0]).toMatchObject({ state: "running" });
+    expect(jobs[1]).toEqual(jobs[0]);
+    expect(allocate).toHaveBeenCalledTimes(1);
+    time += 3600_001;
+    expect((await board.getGoal(OWNER, "job-goal")).archive).toMatchObject({ jobComputerId: jobs[0]!.id, verified: true, costMinor: 0 });
+  });
   it("approves only proven reclaim items at the seen revision, and records a job computer without provisioning", async () => {
     await db.insertInto("mission_reclaim").values({
       id: "rc-1", owner_id: OWNER, computer_id: "mac", computer_name: "This Mac", pressure: "critical", signal: "PSI 14%",

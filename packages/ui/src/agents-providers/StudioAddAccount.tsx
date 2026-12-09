@@ -6,7 +6,7 @@ import { Button } from "../Button.js";
 import { Menu } from "../studio/shell/Menu.js";
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability } from "./types.js";
 
-export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open, onAccounts, triggerRef }: {
+export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open, onAccounts, triggerRef, inAccounts = false }: {
   capabilities: ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
   personal: readonly (StudioAccountTarget | null)[];
@@ -17,6 +17,8 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
   triggerRef?: Ref<HTMLButtonElement>;
   onAccounts?: (target?: HTMLElement) => void;
   open: (id: string, kind: ProviderHarnessInstance["harness"]) => void;
+  /** Rendered on the Accounts page itself: no "Manage accounts and fallback" item. */
+  inAccounts?: boolean;
 }) {
   const frame = useRef<number | null>(null);
   useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current); }, [client]);
@@ -51,7 +53,7 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
     if (saved.length && saved.every(account => account.authState === "authenticated")) continue;
     choices.push({id: harness.id, label: `Connect ${harness.displayName}`, onSelect: () => open(harness.id, harness.harness)});
   }
-  if (onAccounts) choices.push({ id: "studio-account-pool", label: "Manage accounts and fallback", onSelect: () => onAccounts() });
+  if (onAccounts && !inAccounts) choices.push({ id: "studio-account-pool", label: "Manage accounts and fallback", onSelect: () => onAccounts() });
   const single = choices.length === 1 ? choices[0] : undefined;
   const trigger = <Button ref={triggerRef} tone="studio" variant="secondary" size="sm" disabled={disabled || choices.length === 0}
     title={!choices.length ? "No supported account connection on this computer" : undefined}

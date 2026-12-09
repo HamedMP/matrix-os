@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext } from "react";
-import type { MachineConnection, StudioComputerIconKind } from "@matrix-os/ui/studio";
+import type { MachineConnection, StudioComputerIconKind, StudioStatusKind } from "@matrix-os/ui/studio";
 
 /**
  * Studio's pane chrome for the Web Terminal (Figma 3b.1): with it, every pane gets the shared Studio pane header
@@ -12,6 +12,14 @@ export interface StudioPaneChrome {
   computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
   /** The user's name for a pane's terminal (`workspaceId:tabId`), when known. */
   titleOf: (sessionId: string | undefined) => string | null;
+  /** Herdr presence for a pane's terminal: agent, status and what it is doing. */
+  presenceOf?: (sessionId: string | undefined) => { agent: string | null; status: StudioStatusKind; activity: string | null } | null;
+  /** Herdr F2: renames a pane's terminal; omitted where renaming is unavailable. */
+  rename?: (sessionId: string, name: string) => void;
+  /** Bumped by F2; the focused pane's header starts renaming. */
+  renameRequest?: number;
+  /** Bumped by Cmd+F; the focused pane opens its find bar. */
+  findRequest?: number;
 }
 
 export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);

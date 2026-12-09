@@ -44,6 +44,7 @@ export function approvalPage(
    * script fetches them with the Clerk bearer after sign-in.
    */
   requestDetails = false,
+  ownHostSetup = false,
 ): string {
   // Renders an HTML page that lets a Clerk-authenticated user confirm the
   // device pairing. The Clerk widget is loaded for sign-in if needed; once a
@@ -458,6 +459,18 @@ export function approvalPage(
         if (res.status === 402 || res.status === 404) {
           // New and unprovisioned clients continue through browser billing and return here afterward.
           // With the request details on screen, the owner can deny first instead of being sent away.
+          if (${ownHostSetup}) {
+            renderActionState('Choose a computer', 'Host your workspace for free on your own computer, then come back to this tab to connect this device.', 'Check computers again', continueDeviceOnboarding);
+            var actions = document.querySelector('#signin-area .device-state');
+            var link = document.createElement('a');
+            link.href = '/connect?host=1'; link.target = '_blank'; link.rel = 'noopener';
+            link.textContent = 'Use your own computer'; link.className = 'host-action';
+            actions.appendChild(link);
+            var cloud = document.createElement('button');
+            cloud.type = 'button'; cloud.className = 'deny-button'; cloud.textContent = 'View hosting plans';
+            cloud.onclick = redirectToBillingSetup; actions.appendChild(cloud);
+            return;
+          }
           var denyArea = document.getElementById('deny-area');
           if (denyArea && !denyArea.hidden) {
             renderActionState('Approve after setup', 'Set up your Matrix computer, then come back here to approve. Or deny this sign-in now.', 'Continue setup', redirectToBillingSetup);
@@ -782,7 +795,7 @@ export function approvalPage(
       line-height: 1.02;
     }
     p { margin: 0; color: var(--ink-muted); line-height: 1.55; }
-    button {
+    button, .host-action {
       width: 100%;
       min-height: 48px;
       background: var(--forest);
@@ -795,8 +808,9 @@ export function approvalPage(
       cursor: pointer;
       transition: transform 160ms ease, background 160ms ease;
     }
-    button:hover:not(:disabled) { transform: translateY(-1px); background: var(--forest-hover); }
-    button:focus-visible, select:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+    .host-action { text-align: center; text-decoration: none; }
+    .host-action:hover, button:hover:not(:disabled) { transform: translateY(-1px); background: var(--forest-hover); }
+    .host-action:focus-visible, button:focus-visible, select:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
     button:disabled { opacity: 0.65; cursor: wait; }
     .status { min-height: 1.25rem; color: var(--danger); font-size: 13px; }
     .identity {

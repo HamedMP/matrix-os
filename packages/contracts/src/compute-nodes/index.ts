@@ -48,6 +48,39 @@ export const InstallCommandSchema = z.strictObject({
 });
 export type InstallCommand = z.infer<typeof InstallCommandSchema>;
 
+export const COMPUTE_NODE_INSTALLER_URL = "https://get.matrix-os.com";
+/** matrix-node's default platform; a command for any other platform names it. */
+export const COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN = "https://app.matrix-os.com";
+
+/** Origins appear in pairing links and the install command. Keep them canonical and shell-safe. */
+export function isComputeEnrollmentOrigin(value: string, allowHttpLoopback = false): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.origin !== value || !/^(?:[a-z0-9._-]+|\[[a-f0-9:]+\])$/i.test(url.hostname)) return false;
+  if (url.protocol === "https:") return true;
+  return allowHttpLoopback && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+}
+
+/**
+ * The one-line "Add a computer" command (spec 2798 §3.3). It carries only the single-use pair code:
+ * no token, key or owner id. The installer verifies its own SHA-256 and signature (WS-2), then
+ * `matrix-node` enrolls with the code at `platformOrigin`, a bare HTTPS origin or an explicitly enabled development loopback.
+ */
+export function buildComputeNodeInstallCommand(userCode: string, request: InstallCommandRequest, platformOrigin: string = COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN,
+  options: { allowHttpLoopback?: boolean } = {}): string {
+  const code = PairingCodeSchema.parse(userCode);
+  if (!isComputeEnrollmentOrigin(platformOrigin, options.allowHttpLoopback)) throw new Error("Invalid platform origin");
+  const flags = [
+    "--join", `--pair ${code}`,
+    request.transport === "tailscale" ? "--tailscale" : null,
+    request.footprint === "full" ? "--full" : null,
+    request.browserSidecar ? "--browser" : null,
+    request.keepAwake ? "--keep-awake-ac" : null,
+  ].filter(Boolean);
+  const target = platformOrigin === COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN ? "" : `MATRIX_PLATFORM_URL=${platformOrigin} `;
+  return `curl -fsSL ${COMPUTE_NODE_INSTALLER_URL} | ${target}sh -s -- ${flags.join(" ")}`;
+}
+
 export const EnrollmentStatusSchema = z.enum(["pending", "approved", "denied", "delivered", "expired"]);
 export type EnrollmentStatus = z.infer<typeof EnrollmentStatusSchema>;
 
@@ -59,10 +92,11 @@ export const PendingEnrollmentSchema = z.strictObject({
   userCode: PairingCodeSchema,
   hostname: z.string().max(64),
   os: ComputeOsSchema,
-  /** "Ubuntu 24.04", "macOS 15.2". */
-  osLabel: Label(48),
+  /** "Ubuntu 24.04", "macOS 15.2"; null when the node did not report a version (render "Unknown"). */
+  osLabel: Label(48).nullable(),
   arch: z.string().max(16),
-  cpuCores: z.number().int().positive().max(65_536),
+  /** Null when the node did not report it. */
+  cpuCores: z.number().int().positive().max(65_536).nullable(),
   ramBytes: Bytes,
   diskFreeBytes: Bytes,
   uid: z.number().int().positive(),
@@ -70,8 +104,8 @@ export const PendingEnrollmentSchema = z.strictObject({
   /** Tailscale IP or SSH host the owner's Matrix will use; null until the node reports one. */
   reachAddress: Label(64).nullable(),
   fingerprint: NodeFingerprintSchema,
-  /** The node proved it holds the key behind the fingerprint. */
-  handshakeVerified: z.boolean(),
+  /** The node proved it holds the key behind the fingerprint; null while nothing checked it. */
+  handshakeVerified: z.boolean().nullable(),
   /** /24 or /48 prefix of the requester. */
   ipPrefix: z.string().max(64),
   status: EnrollmentStatusSchema,
@@ -140,8 +174,8 @@ export const ComputeNodeSchema = z.strictObject({
   id: Id,
   displayName: z.string().min(1).max(64),
   os: ComputeOsSchema,
-  /** "Ubuntu 24.04", "macOS 15.2", "Raspberry Pi". */
-  osLabel: Label(48),
+  /** "Ubuntu 24.04", "macOS 15.2", "Raspberry Pi"; null when the node did not report a version. */
+  osLabel: Label(48).nullable(),
   /** "Laptop", "Server", "M2 Pro", "arm64". */
   hardwareLabel: Label(32).nullable(),
   arch: z.string().max(16),
@@ -149,14 +183,16 @@ export const ComputeNodeSchema = z.strictObject({
   transport: ComputeTransportSchema,
   /** Last round trip from the owner's Main computer. */
   latencyMs: z.number().int().nonnegative().nullable(),
-  profile: ComputeProfileSchema,
+  /** Null until the node reported a capacity sample. */
+  profile: ComputeProfileSchema.nullable(),
   agentVersion: z.string().max(32),
   /** A newer signed matrix-node release the node can update to. */
   updateAvailable: z.string().max(32).nullable(),
   hasBrowser: z.boolean(),
   keepAwakeOnAc: z.boolean(),
   online: z.boolean(),
-  runningAgents: z.number().int().nonnegative(),
+  /** Null while the node is offline or sent no capacity sample. */
+  runningAgents: z.number().int().nonnegative().nullable(),
   /** Memory the owner can free from finished agents (shown under Needs you). */
   reclaimableBytes: Bytes.nullable(),
   lastSeenAt: Timestamp.nullable(),
@@ -196,3 +232,5 @@ export function fromNodeHost(host: NodeHostReport): ComputeOs {
   if (host.os === "macos") return "macos";
   return host.arch === "armv7" ? "raspberry_pi" : "linux";
 }
+
+export * from "./node-wire.js";

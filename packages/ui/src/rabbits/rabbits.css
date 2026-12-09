@@ -63,7 +63,9 @@
 }
 .matrix-rabbits-primary:focus-visible, .matrix-rabbit-card-open:focus-visible, .matrix-rabbit-row:focus-visible,
 .matrix-rabbits-header .matrix-btn:focus-visible, .matrix-rabbits-sidebar .matrix-btn:focus-visible,
-.matrix-rabbits-search input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.matrix-rabbits-search input:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--ring)); outline-offset: var(--studio-focus-offset, 2px); }
+/* Studio fields show focus by their border colour only, no ring (fid-polish 34d97a9877). */
+[data-studio-v2] .matrix-rabbits-search input:focus-visible { outline: none; border-color: var(--studio-focus-color); }
 .matrix-rabbits-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 300px)); gap: 12px; }
 .matrix-rabbits-section { margin: 4px 0 0; font-size: 15px; font-weight: 500; }
 .matrix-rabbit-card {
@@ -171,6 +173,19 @@
 .matrix-rabbit-profile-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; }
 .matrix-rabbit-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
 .matrix-rabbit-section h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.matrix-employee-mailbox { min-width: 0; align-items: flex-start; }
+.team-employee-panel .matrix-employee-mailbox {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-surface-raised);
+}
+.matrix-employee-mailbox fieldset, .matrix-employee-mailbox ul { display: grid; min-width: 0; gap: 8px; padding: 0; margin: 0; border: 0; list-style: none; }
+.matrix-employee-mailbox p { margin: 0; }
+.matrix-employee-mailbox li { overflow-wrap: anywhere; }
+.matrix-employee-mailbox details p { margin-top: 6px; white-space: pre-wrap; }
+.matrix-mailbox-permission { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .matrix-rabbit-caption, .matrix-rabbit-empty-line { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 .matrix-rabbit-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .matrix-rabbit-chips li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; background: var(--secondary); font-size: 12px; }
@@ -262,7 +277,7 @@
 .matrix-rabbit-activity td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .matrix-rabbit-run-open { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .matrix-rabbit-run-open[aria-expanded="true"] { font-weight: 600; }
-.matrix-rabbit-run-open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 2px; }
+.matrix-rabbit-run-open:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--ring)); outline-offset: var(--studio-focus-offset, 2px); border-radius: 2px; }
 .matrix-rabbit-run-detail { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .matrix-rabbit-run-detail header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .matrix-rabbit-run-detail h3 { margin: 0; font-size: 13px; font-weight: 600; }
@@ -290,7 +305,7 @@
 .matrix-rabbit-template { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; min-height: 90px; padding: 12px;
   border: 1px solid var(--border); border-radius: 10px; background: var(--card, var(--background)); color: inherit; text-align: left; cursor: pointer; }
 .matrix-rabbit-template:hover { background: var(--bg-hover, var(--secondary)); }
-.matrix-rabbit-template:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.matrix-rabbit-template:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .matrix-rabbit-template-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
 .matrix-rabbit-template-description { font-size: 12px; color: var(--muted-foreground); }
 .matrix-warren { display: flex; flex-direction: column; gap: 14px; padding: 20px; min-height: 0; height: 100%; color: var(--foreground); }

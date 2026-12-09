@@ -101,7 +101,7 @@ export function TeamRoster(props: RosterProps) {
   const tickets = details?.tickets;
   const hasEmployees = employees !== undefined || Boolean(aside);
   const items = [{ id: "everyone", label: "Everyone" }, { id: "people", label: "People" }];
-  if (hasEmployees) items.push({ id: "rabbits", label: "Rabbits" });
+  if (hasEmployees) items.push({ id: "rabbits", label: aside ? "Employees" : "Rabbits" });
   if (tickets) items.push({ id: "tickets", label: "Tickets" });
   const tab = items.some(item => item.id === selected) ? selected : "everyone";
   const subtitle = employees ? `${view.subtitle} · ${employees.length} ${employees.length === 1 ? "rabbit" : "rabbits"}` : view.subtitle;

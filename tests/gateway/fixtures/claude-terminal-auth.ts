@@ -8,13 +8,7 @@ import {createProviderSettingsRoutes} from "../../../packages/gateway/src/ai-pro
 import {initialProviderSettingsConfiguration} from "../../../packages/gateway/src/ai-providers/provider-settings-persistence.js";
 import {providerSettingsCanonicalFixture} from "../provider-settings-test-support.js";
 
-/** Synthetic CLI status process, real reader/store/routes. Never accesses an owner's credentials. */
-export async function createTerminalClaudeFixture(){
- const root=await mkdtemp(join(tmpdir(),"matrix-terminal-auth-")),home=join(root,"home");await mkdir(home);
- const statusPath=join(home,"fixture-status.json"),executable=join(root,"fixture-claude.cjs");
- await writeFile(executable,`#!${process.execPath}\nconst fs=require('node:fs');if(JSON.stringify(process.argv.slice(2))!==JSON.stringify(['auth','status','--json']))process.exit(2);const s=JSON.parse(fs.readFileSync(${JSON.stringify(statusPath)},'utf8'));if(s.failure)process.exit(2);process.stdout.write(JSON.stringify({...s,configDirectory:${JSON.stringify(join(home,'.claude'))}}));process.exitCode=s.loggedIn?0:1;`,{mode:0o700});
- const setStatus=async(email:string|null,failure=false)=>writeFile(statusPath,JSON.stringify({loggedIn:email!==null,authMethod:email?'claude.ai':'none',apiProvider:'firstParty',...(email?{email}:{}),failure}));
- await setStatus(null);
+export function terminalClaudeCanonicalFixture(){
  const canonical=providerSettingsCanonicalFixture();
  const unknown={state:'unknown' as const,checkedAt:null,staleAfter:null,action:'retry' as const,safeReason:'unknown' as const};
  const original=canonical.accessSources.find(s=>s.id==='owner_anthropic_profile')!;Object.assign(original,unknown);
@@ -24,6 +18,17 @@ export async function createTerminalClaudeFixture(){
  for(const model of canonical.models)if(model.eligibleAccessSourceIds.includes(original.id)){
   model.eligibleAccessSourceIds.push('owner_claude_profile');model.dataPolicies.push({...model.dataPolicies.find(p=>p.accessSourceId===original.id)!,accessSourceId:'owner_claude_profile'});
  }
+ return canonical;
+}
+
+/** Synthetic CLI status process, real reader/store/routes. Never accesses an owner's credentials. */
+export async function createTerminalClaudeFixture(){
+ const root=await mkdtemp(join(tmpdir(),"matrix-terminal-auth-")),home=join(root,"home");await mkdir(home);
+ const statusPath=join(home,"fixture-status.json"),executable=join(root,"fixture-claude.cjs");
+ await writeFile(executable,`#!${process.execPath}\nconst fs=require('node:fs');if(JSON.stringify(process.argv.slice(2))!==JSON.stringify(['auth','status','--json']))process.exit(2);const s=JSON.parse(fs.readFileSync(${JSON.stringify(statusPath)},'utf8'));if(s.failure)process.exit(2);process.stdout.write(JSON.stringify({...s,configDirectory:${JSON.stringify(join(home,'.claude'))}}));process.exitCode=s.loggedIn?0:1;`,{mode:0o700});
+ const setStatus=async(email:string|null,failure=false)=>writeFile(statusPath,JSON.stringify({loggedIn:email!==null,authMethod:email?'claude.ai':'none',apiProvider:'firstParty',...(email?{email}:{}),failure}));
+ await setStatus(null);
+ const canonical=terminalClaudeCanonicalFixture();
  AiProviderSnapshotV3Schema.parse({...canonical,refreshedAt:new Date().toISOString()});
  const store=new ProviderSettingsStore({homePath:home,privateRootPath:join(root,'private'),providerSnapshotReader:{getSnapshot:async()=>structuredClone({...canonical,refreshedAt:new Date().toISOString()})},
   claudeNativeAccountMetadataReader:createClaudeNativeAccountMetadataReader({executable,cwd:home,environment:{HOME:home,PATH:process.env.PATH??''},usageReader:async()=>null})});

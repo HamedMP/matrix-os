@@ -65,6 +65,14 @@ describe("matrix computers ls", () => {
     expect((out.data ?? out).items).toEqual([expect.objectContaining({ runtimeSlot: "primary", gatewayPath: "/vm/alice-primary", kind: "customer" })]);
   });
 
+  it("points owners with no visible computers to onboarding", async () => {
+    const platform = await startPlatform();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await loginCommand.run!({ args: { dev: true, json: true } } as never);
+    await ls.run({ args: { dev: true, platform } });
+    expect(log).toHaveBeenCalledWith("No computers are visible to this login. Run `mos login` to see your account’s setup options.");
+  });
+
   it("exits 3 without a login", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await ls.run({ args: { dev: true, platform: "http://127.0.0.1:9", json: true } });

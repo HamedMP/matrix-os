@@ -35,3 +35,4 @@ export { ReviewBatchPanel } from "./ReviewBatchPanel.js";
 export { reviewFooter, commentLocation } from "./review-model.js";
 export { resolveOpenTarget } from "./open-target.js";
 export { MergeHunksPanel } from "./MergeHunksPanel.js";
+export { AgentsGallery } from "./AgentsGallery.js";

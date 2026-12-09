@@ -36,6 +36,12 @@ export function runningSections(computers: readonly ComputerInboxState[], groupi
       }
     }
   }
-  if (grouping === "Status") return NODE_ATTENTION_ORDER.flatMap((attention) => sections.get(attention) ?? []);
+  if (grouping === "Status") {
+    // Figma 3c.1 "Done today": only when every finished agent in it finished today (local time).
+    const done = sections.get("done");
+    const today = new Date().toDateString();
+    if (done && done.groups.every(({ root }) => new Date(root.lastProgressAt).toDateString() === today)) done.label = "Done today";
+    return NODE_ATTENTION_ORDER.flatMap((attention) => sections.get(attention) ?? []);
+  }
   return [...sections.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
 }

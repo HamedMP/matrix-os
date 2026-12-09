@@ -101,7 +101,7 @@ import { createCodexHarnessAdmission } from "./coding-agents/codex-harness-admis
 import { createCodingAgentSessionStopReconciler } from "./coding-agents/session-stop-reconciler.js";
 import { createCodingAgentSourceControlStore } from "./coding-agents/source-control.js";
 import { createCodingAgentThreadRelationValidator } from "./coding-agents/thread-relations.js";
-import { createCodingAgentThreadStore, createFakeCodingAgentProvider, type CodingAgentProviderAdapter, type CodingAgentThreadStore, type CodingAgentTurnStore } from "./coding-agents/thread-store.js";
+import { createCodingAgentThreadStore, createFakeCodingAgentProvider, type CodingAgentProviderAdapter } from "./coding-agents/thread-store.js";
 import { createCodingAgentThreadStream } from "./coding-agents/thread-stream.js";
 import { createCodingAgentTurnLifecycle } from "./coding-agents/turn-lifecycle.js";
 import { resolveWorkspaceProviderRuntime } from "./coding-agents/workspace-provider-config.js";
@@ -437,7 +437,7 @@ export async function createGateway(config: GatewayConfig) {
       return resolveAgentCredentialProbe(homePath, agent, status);
     },
   });
-  let codingAgentThreadStore: (CodingAgentThreadStore & CodingAgentTurnStore) | undefined;
+  let codingAgentThreadStore: ReturnType<typeof createCodingAgentThreadStore> | undefined;
   let chatRepository: ChatRepository | null = null;
   let codexEventBridge: CodexEventBridge | undefined;
   let codingAgentWorkspaceRuntime: WorkspaceSessionOrchestrator | null = null;
@@ -1211,8 +1211,8 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
-    && (canonicalChatOrchestrator?.activeCount ?? 0) === 0
-    && (canonicalChatOrchestrator?.pendingCount ?? 0) === 0;
+    && (codingAgentThreadStore?.idleForRestart ?? true)
+    && (canonicalChatOrchestrator?.idleForRestart ?? true);
   const managedFeatureRestart = createManagedFeatureRestartCoordinator({
     fence: executionAdmissionFence, isIdle: isManagedFeatureRestartIdle,
   });
@@ -1328,6 +1328,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   registerAppIntegrationCapabilities(app, {
+    employeeMail: () => botServices?.mailboxes,
     homePath, ownerIds: codingAgentOwnerIds,
     integrationTransport: internalIntegrationBaseUrl && internalPlatformToken
       ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken })
@@ -1537,6 +1538,7 @@ export async function createGateway(config: GatewayConfig) {
       console.warn("[chat-usage] startup unavailable", error instanceof Error ? error.name : "UnknownError");
     }
     botServices = await startBots({
+      mailboxMembership: gatewayCollaboration?.organizationPrecondition,
       gmailChat,
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
       routineCliTransport,
@@ -1799,7 +1801,7 @@ export async function createGateway(config: GatewayConfig) {
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
-    pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
+    organizationPrecondition: gatewayCollaboration?.organizationPrecondition, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 
@@ -1856,7 +1858,11 @@ export async function createGateway(config: GatewayConfig) {
     proactiveHeartbeat,
     pluginRegistry,
     hookRunner,
-    async close() {
+    async close(options: { drainForRestart?: boolean } = {}) {
+      if (options.drainForRestart) {
+        codingAgentThreadStore?.beginRestartDrain();
+        await managedFeatureRestart.drain();
+      }
       terminalTabCredentials.close();
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();

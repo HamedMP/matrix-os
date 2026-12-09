@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Folder, Home, Plus, X } from "lucide-react";
 import { useWindowChrome } from "../desktop/window-chrome-context";
 import type { FilesLocation } from "./FilesExplorer";
+import { IconButton } from "../studio/primitives/IconButton";
 
 /** Folder tabs per window (spec 2787 F-1), bounded so a window cannot grow its tab list forever. */
 export const MAX_FOLDER_TABS = 12;
@@ -73,6 +74,7 @@ export function FilesWindowTopRow({ tabs, search }: { tabs: ReturnType<typeof us
     <div
       role="toolbar"
       aria-label="Files window"
+      data-files-toprow=""
       className="flex h-10 shrink-0 select-none items-center gap-2 border-b px-3"
       style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}
       onPointerDown={own(drag.onPointerDown)}
@@ -91,8 +93,8 @@ export function FilesWindowTopRow({ tabs, search }: { tabs: ReturnType<typeof us
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                className={TAB}
-                style={{ background: selected ? "var(--bg-selected, rgba(0,0,0,.06))" : undefined, color: "var(--text-primary, inherit)" }}
+                data-files-tab=""
+                className={`${TAB} text-[var(--text-primary,inherit)] aria-selected:bg-[var(--bg-selected,rgba(0,0,0,.06))]`}
                 onClick={() => tabs.select(tab.id)}
               >
                 {tab.home ? <Home size={13} aria-hidden="true" /> : <Folder size={13} aria-hidden="true" />}
@@ -112,9 +114,8 @@ export function FilesWindowTopRow({ tabs, search }: { tabs: ReturnType<typeof us
             </div>
           );
         })}
-        <button type="button" aria-label="New folder tab" disabled={tabs.full} className="rounded p-1 opacity-70 hover:opacity-100 disabled:opacity-30" onClick={tabs.onNew}>
-          <Plus size={14} aria-hidden="true" />
-        </button>
+        <IconButton icon={Plus} label="New folder tab" disabled={tabs.full} onClick={tabs.onNew} />
+
       </div>
       <span aria-hidden="true" className="min-w-4 flex-1 self-stretch" onPointerDown={drag.onPointerDown} onDoubleClick={drag.onDoubleClick} />
       {search}

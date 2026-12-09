@@ -1,8 +1,17 @@
+import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { StallInspector } from "./StallInspector.js";
 import type { AgentsClient } from "./agents-client.js";
 import { Fragment, useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button.js";
-import { inboxPill, isNeedsYou, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
+import { inboxPill, isNeedsYou, type InboxActionType, type InboxPill } from "@matrix-os/contracts/agents-orchestration";
+import { AlarmClock, Maximize2, X } from "lucide-react";
+import { Status } from "../studio/primitives/Status.js";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
+import { MachineChip } from "../studio/primitives/MachineChip.js";
+import { IconButton } from "../studio/primitives/IconButton.js";
+import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
+import type { StudioStatusKind } from "../studio/icon-map.js";
+import "./agents-page.css";
 import { inboxRowKey, inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
@@ -81,11 +90,16 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     const key = inboxRowKey(row);
     const select = () => setSelectedKey(key);
     if (isPreventedWait(row)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
-    if (expanded && isWatchdogRow(row)) return <Fragment key={key}><ActivityWatchdogRow row={row} now={now}
-      selected={row === selected} onSelect={select} cycleActionsRef={setCycleActionsTarget}
-      onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />
-      {row === selected && row.item.kind === "stalled" && <div className="contents" ref={setStallStatusTarget} />}
-    </Fragment>;
+    if (expanded && isWatchdogRow(row)) {
+      const computer = computers.find(entry => entry.computerId === row.computerId);
+      const node = row.item.sourceRef.startsWith("stall:") ? computer?.nodes[row.item.sourceRef.slice(6)] : undefined;
+      const progressAt = node?.state === "live" && node.agentStatus === "working" ? node.lastProgressAt : undefined;
+      return <Fragment key={key}><ActivityWatchdogRow row={row} now={row.lastSeenAt ?? now} progressAt={progressAt}
+        selected={row === selected} onSelect={select} cycleActionsRef={setCycleActionsTarget}
+        onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />
+        {row === selected && row.item.kind === "stalled" && <div className="contents" ref={setStallStatusTarget} />}
+      </Fragment>;
+    }
     return <InboxRow key={key} row={row} now={now} selected={row === selected} onSelect={select} />;
   }
 
@@ -93,17 +107,17 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     {expanded && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
     {selected ? <div className={expanded
       ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
-      : "grid min-h-0 flex-1 grid-cols-[minmax(240px,320px)_minmax(0,1fr)]"}>
-      <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "min-h-0 overflow-y-auto border-r p-2"} style={border}>
+      : "agents-activity"}>
+      <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "agents-activity-list"} style={expanded ? border : undefined}>
         {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
-        {grouped.map(group => <div key={group.id} className={expanded ? "contents" : "mb-2"}>
-          {!expanded && <p className="px-3 pb-1 pt-2 text-[11px] font-medium" style={muted}>{group.label}</p>}
+        {grouped.map(group => <div key={group.id} className={expanded ? "contents" : "agents-activity-group"}>
+          {!expanded && <p className="agents-activity-section">{group.label}</p>}
           {group.rows.map(rowButton)}
         </div>)}
       </section>
-      <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "min-h-0 overflow-y-auto p-4 outline-none"}>
+      <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "agents-activity-preview"}>
         <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)} stallStatusTarget={stallStatusTarget}
-          approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget)} onAction={type => actions.run(selected, type)} />
+          approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget, () => actions.run(selected, "dismiss"))} onAction={type => actions.run(selected, type)} />
       </div>
     </div> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto"
       style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
@@ -132,8 +146,8 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget }: { r
   const deadlock = row.item.source === "watchdog" && row.item.kind === "deadlock" && approval;
   if (deadlock) return <article aria-label={row.item.title} className="rounded-xl border p-5" style={border}>
     {approval}
-    {row.item.actions.some(action => action.type === "dismiss") && <Button tone="studio" size="sm" variant="ghost" className="mt-2" onClick={() => void run("dismiss")}>Dismiss</Button>}
   </article>;
+  if (!stalled && !approval) return <TerminalPanePreview row={row} pill={pill} waiting={waiting} onAction={onAction} />;
   return <article aria-label={row.item.title} className="flex flex-col gap-3 rounded-xl border p-4" style={waiting && !stalled ? { borderColor: DOT[pill] } : border}>
     {stalled && client ? <StallInspector key={row.item.id} client={client} itemId={row.item.id} statusTarget={stallStatusTarget}
       title={row.item.title} subtitle={[row.item.harness, row.computerName].filter(Boolean).join(" · ")} /> : <>
@@ -157,8 +171,38 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget }: { r
         <Button tone="studio" variant="outline" size="sm" disabled aria-describedby={moveDescription}
           title="Switching this agent’s harness or account is unavailable on this computer.">Move…</Button>
         <span id={moveDescription} className="sr-only">Switching this agent’s harness or account is unavailable on this computer.</span>
-        <p className="text-xs" style={muted}>Re-pings once at 30m.</p>
+        <p className="ml-auto flex items-center gap-1 text-xs" style={muted}>Re-pings once at 30m.
+          <AgentsInfoTip text="An unread, delivered stall gets one reminder after 30 minutes." /></p>
       </>}
+    </div>
+  </article>;
+}
+
+/**
+ * Figma 3c.3 `3039:5826`: the selected item as its terminal pane: header (status, agent mark, name, where,
+ * computer, actions) over a mono body; a needs-you prompt is tinted. Open jumps to the live terminal.
+ */
+function TerminalPanePreview({ row, pill, waiting, onAction }: { row: InboxRowModel; pill: InboxPill; waiting: boolean; onAction(type: InboxActionType): Promise<void> }) {
+  const { item } = row;
+  const canOpen = item.target.kind !== "none";
+  const where = item.target.kind === "terminal" || item.target.kind === "approval" ? `${item.target.workspaceId} · ${item.target.tabId}` : item.source === "rabbit" ? "rabbit" : null;
+  const status: StudioStatusKind = pill === "needs_you" || pill === "stalled" ? "needs-you" : pill === "failed" ? "failed" : pill === "done" ? "done" : "idle";
+  return <article aria-label={item.title} className="agents-pane" data-tone={waiting ? "needs-you" : undefined}>
+    <header className="agents-pane-header">
+      <Status status={status} label={PILL_LABEL[pill]} />
+      {item.harness && isAgentMarkKind(item.harness) ? <AgentMark agent={item.harness} /> : null}
+      <span className="agents-pane-name">{item.title}</span>
+      <span className="agents-pane-where">{where}</span>
+      <MachineChip name={row.computerName} kind="matrix" connection="connected" />
+      {canOpen ? <IconButton icon={Maximize2} label="Open in Studio" onClick={() => void onAction("open")} /> : null}
+      {item.actions.some((action) => action.type === "snooze") ? <IconButton icon={AlarmClock} label="Snooze 1 day" onClick={() => void onAction("snooze")} /> : null}
+      {item.actions.some((action) => action.type === "dismiss") ? <IconButton icon={X} label="Dismiss" onClick={() => void onAction("dismiss")} /> : null}
+    </header>
+    <div className="agents-pane-body">
+      {item.preview ? <div className="agents-pane-prompt" data-tone={waiting ? "needs-you" : undefined}>
+        <p>{item.preview}</p>
+        {waiting && canOpen ? <p><button type="button" className="agents-pane-answer" onClick={() => void onAction("open")}>› Answer in the terminal</button></p> : null}
+      </div> : <p className="agents-pane-empty">{PILL_LABEL[pill]}</p>}
     </div>
   </article>;
 }

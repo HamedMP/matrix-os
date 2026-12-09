@@ -25,6 +25,37 @@ describe("Studio pane header and hints", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  // Herdr/Figma 3b.1: a pane running an agent shows its status, the agent's mark and what it is doing.
+  it("shows the agent's mark and activity next to the status, and nothing extra for a plain shell", () => {
+    const { rerender } = render(<StudioPaneHeader title="fix-ci" path="~/matrix-os" status="working" agent="claude" activity="Running tests again" />);
+    const header = screen.getByRole("group", { name: "fix-ci pane" });
+    expect(within(header).getByRole("img", { name: "Claude" })).toBeInTheDocument();
+    expect(header).toHaveTextContent("Running tests again");
+    rerender(<StudioPaneHeader title="shell" />);
+    expect(screen.queryByRole("img", { name: "Claude" })).toBeNull();
+  });
+
+  // Herdr F2 rename: the host bumps renameRequest; the title becomes a field; Enter saves, Escape keeps the name.
+  it("renames on request or double-click: Enter saves a trimmed name, Escape cancels", () => {
+    const onRename = vi.fn();
+    const props = { title: "warm-tide", onRename };
+    const { rerender } = render(<StudioPaneHeader {...props} renameRequest={0} />);
+    expect(screen.queryByRole("textbox", { name: "Terminal name" })).toBeNull();
+    rerender(<StudioPaneHeader {...props} renameRequest={1} />);
+    const field = screen.getByRole("textbox", { name: "Terminal name" });
+    expect(field).toHaveValue("warm-tide");
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: "  api server  " } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("api server");
+    expect(screen.queryByRole("textbox", { name: "Terminal name" })).toBeNull();
+    fireEvent.doubleClick(screen.getByText("warm-tide"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Terminal name" }), { target: { value: "nope" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Terminal name" }), { key: "Escape" });
+    expect(onRename).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("warm-tide")).toBeInTheDocument();
+  });
+
   it("lists the Herdr pane keys, not Figma's older ⌘[ ⌘] focus keys", () => {
     expect(studioPaneHints(true)).toEqual([
       { keys: "⌘D", label: "split right" },

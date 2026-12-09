@@ -66,8 +66,10 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   const preview = screen.getByRole("article", { name: "ux-pass" });
   expect(preview).toBeVisible();
   expect(screen.queryByText("You're all caught up")).not.toBeInTheDocument();
-  expect(screen.getByTestId("agents-inbox-row").style.background).toBe("var(--studio-sidebar-selected, var(--accent))");
-  expect(within(preview).getByText("Wants to edit 3 files").style.background).toBe("var(--studio-tint-needs-you, var(--muted))");
+  // Figma 3c.3: the first row is selected and its waiting prompt is tinted in the pane.
+  expect(screen.getByTestId("agents-inbox-row")).toHaveAttribute("aria-current", "true");
+  expect(preview).toHaveAttribute("data-tone", "needs-you");
+  expect(within(preview).getByText("Wants to edit 3 files").closest(".agents-pane-prompt")).toHaveAttribute("data-tone", "needs-you");
   expect(screen.getByRole("tab", { name: "Activity 1" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
   expect(store.markAllRead).toHaveBeenCalledWith("test");
@@ -98,7 +100,8 @@ it("groups Running cards by the attention their agents need across computers", (
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" computerCount={2} />);
   fireEvent.click(screen.getByRole("tab", { name: "Running 2" }));
-  expect(screen.getByText("across 2 computers")).toBeVisible();
+  // Figma 3c.1 subtitle: "<running> across <n> computers".
+  expect(screen.getByText("2 across 2 computers")).toBeVisible();
   const sections = screen.getAllByRole("list", { name: /Needs you|Working/ });
   expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual(["Needs you", "Working"]);
   expect(within(sections[0]!).getByText("ux-pass")).toBeVisible();

@@ -344,7 +344,7 @@ describe("Electron Studio root", () => {
     const chat = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
     expect(chat?.chatView).toBe("draft");
     fireEvent.keyDown(window, { key: "?" });
-    fireEvent.click(screen.getByRole("button", { name: "Customize in Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Customize" }));
     expect(useTabs.getState().tabs.some((t) => t.kind === "settings")).toBe(true);
     // Studio hosts the Settings nav and consumes the request: the Settings tab opens on Shortcuts.
     const settingsPane = screen.getAllByTestId("pane").find((pane) => pane.textContent?.startsWith("Settings"));

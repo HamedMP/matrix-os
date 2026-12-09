@@ -21,7 +21,7 @@
 }
 .st-sc-file:hover { background: var(--studio-surface-hover); }
 .st-sc-file[aria-current="true"] { background: var(--studio-sidebar-selected); }
-.st-sc-file:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: -2px; }
+.st-sc-file:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; }
 .st-sc-file-icon { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
 .st-sc-file-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-sc-meta { display: inline-flex; align-items: center; gap: 6px; flex: none; }
@@ -47,7 +47,7 @@
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 14px; border: 0; background: transparent;
   color: var(--studio-text-primary); cursor: pointer; text-align: left;
 }
-.st-sc-card-toggle:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: -2px; }
+.st-sc-card-toggle:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; }
 .st-sc-chevron { width: 12px; height: 12px; flex: none; color: var(--studio-text-muted); }
 .st-sc-card-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-mono-medium); }
 .st-sc-card-header .st-sc-counts { font: var(--studio-text-mono-medium); gap: 8px; }

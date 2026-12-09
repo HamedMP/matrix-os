@@ -1,5 +1,8 @@
+import { useState, type KeyboardEvent } from "react";
 import { SquareTerminal, X } from "lucide-react";
 import { terminalDefaultBindings } from "@matrix-os/contracts";
+import { AgentLogo } from "../../agent-logo.js";
+import { isAgentLogoKind } from "../../agent-logo-kind.js";
 import type { StudioComputerIconKind, StudioStatusKind } from "../icon-map.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { MachineChip } from "../primitives/MachineChip.js";
@@ -17,16 +20,87 @@ export interface StudioPaneHeaderProps {
   controlsRef?: (element: HTMLElement | null) => void;
   focused?: boolean;
   onClose?: () => void;
+  /** Herdr F2 rename: the new name, trimmed and non-empty. Without it the title is plain text. */
+  onRename?: (name: string) => void;
+  /** Bumped by the host (F2) to start renaming this pane. */
+  renameRequest?: number;
+  /** The agent running in the pane ("claude", "codex", "opencode", "pi"…): its real mark follows the status. */
+  agent?: string | null;
+  /** What it is doing now (Herdr status line, last action), faint after the path. */
+  activity?: string | null;
+  /** Terminals its agents started (Herdr children): a quiet "2 agents" chip that names them. */
+  children?: ReadonlyArray<{ id: string; title: string; status: StudioStatusKind }>;
+}
+
+/** "claude-code" (Herdr's app name) and "claude" both mean Claude. */
+function agentKind(agent: string | null | undefined) {
+  const kind = agent === "claude-code" ? "claude" : agent ?? "";
+  return isAgentLogoKind(kind) ? kind : null;
+}
+
+const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", pi: "Pi", hermes: "Hermes", openclaw: "OpenClaw" };
+
+/** The agent's real mark at Figma's 16 px (Agent mark `3030:230`), named for assistive tech. */
+export function PaneAgentMark({ agent, size = 16 }: { agent: string | null | undefined; size?: number }) {
+  const kind = agentKind(agent);
+  if (!kind) return null;
+  return <span className="st-pane-agent" role="img" aria-label={AGENT_NAMES[kind] ?? kind}><AgentLogo kind={kind} label={kind} size={size} /></span>;
+}
+
+const MAX_TERMINAL_NAME = 120;
+
+function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeaderProps, "title" | "onRename" | "renameRequest">) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const [seenRequest, setSeenRequest] = useState(renameRequest);
+  // A new F2 request opens the field (adjusting state during render, not in an effect).
+  if (renameRequest !== seenRequest) {
+    setSeenRequest(renameRequest);
+    if (onRename && renameRequest > seenRequest) { setDraft(title); setEditing(true); }
+  }
+  if (!editing || !onRename) {
+    return <span className="st-pane-header-title" onDoubleClick={onRename ? () => { setDraft(title); setEditing(true); } : undefined}>{title}</span>;
+  }
+  const commit = () => {
+    setEditing(false);
+    const next = draft.trim().slice(0, MAX_TERMINAL_NAME);
+    if (next && next !== title) onRename(next);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.key === "Enter") { event.preventDefault(); commit(); }
+    if (event.key === "Escape") { event.preventDefault(); setEditing(false); }
+  };
+  return (
+    <input
+      className="st-pane-header-title st-pane-header-rename"
+      aria-label="Terminal name"
+      value={draft}
+      maxLength={MAX_TERMINAL_NAME}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setDraft(event.target.value)}
+      onKeyDown={onKeyDown}
+      onBlur={commit}
+    />
+  );
 }
 
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
-export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose }: StudioPaneHeaderProps) {
+export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
-      {status ? <Status status={status} /> : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
-      <span className="st-pane-header-title">{title}</span>
-      {path ? <span className="st-pane-header-context">{path}</span> : null}
+      {status ? <Status status={status} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
+      <PaneAgentMark agent={agent} />
+      <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
+      {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}
       <span className="st-pane-header-spacer" />
+      {children && children.length > 0 ? (
+        <span className="st-pane-children" title={children.map((child) => `${child.title} · ${child.status}`).join("\n")} aria-label={`${children.length} started here: ${children.map((child) => child.title).join(", ")}`}>
+          {children.slice(0, 3).map((child) => <Status key={child.id} status={child.status} />)}
+          {`${children.length} ${children.length === 1 ? "agent" : "agents"}`}
+        </span>
+      ) : null}
       {computer ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} /> : null}
       <span className="st-pane-header-controls" ref={controlsRef} />
       {onClose ? <IconButton icon={X} label="Close pane" onClick={onClose} /> : null}
@@ -60,10 +134,11 @@ export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; la
   return hints.flatMap((hint) => (hint.keys ? [{ keys: hint.keys, label: hint.label }] : []));
 }
 
-export function StudioPaneHints({ summary, mac }: { summary?: string; mac?: boolean }) {
+/** `extra`: host keys after the pane keys (Web's browser-safe ⌥⇧T / ⌥⇧W). */
+export function StudioPaneHints({ summary, mac, extra = [] }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }> }) {
   return (
     <div className="st-pane-hints" role="note" aria-label="Pane keys">
-      {studioPaneHints(mac).map((hint) => <span key={hint.label}>{`${hint.keys} ${hint.label}`}</span>)}
+      {[...studioPaneHints(mac), ...extra].map((hint) => <span key={hint.label}>{`${hint.keys} ${hint.label}`}</span>)}
       <span className="st-pane-hints-spacer" />
       {summary ? <span>{summary}</span> : null}
     </div>
