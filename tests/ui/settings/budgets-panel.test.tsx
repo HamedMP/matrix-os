@@ -34,9 +34,13 @@ describe("BudgetsPanel", () => {
     });
     render(<BudgetsPanel client={{ get: async () => budgets, update: vi.fn() }} />);
     expect(await screen.findByText("On track to $2,890 by Dec 31")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Caps" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "When a cap is reached" }).textContent).toContain("Switch to next account");
+    expect(screen.getByText("If no accounts are left")).toBeTruthy();
+    expect(screen.getByText("Pause and ask")).toBeTruthy();
     expect(screen.getByText("$2,422 of $3,000")).toBeTruthy();
     expect(screen.getByText("Spend not tracked yet · cap $600")).toBeTruthy();
-    expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+    expect(screen.queryByRole("progressbar", { name: "kiki budget used" })).toBeNull();
   });
 
   it("sets an owner cap with the current revision and keeps other caps", async () => {
