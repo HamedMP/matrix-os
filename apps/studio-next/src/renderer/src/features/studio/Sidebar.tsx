@@ -20,7 +20,8 @@ import { fixtureActive } from "@/platform/launch";
 import { openAddProject } from "./AddProject";
 import { useGroupOpen } from "./collapse";
 import { FIXTURE_STATUS } from "./fixtures";
-import { computerIcon, launch, LaunchPicker, type LaunchKind } from "./LaunchPicker";
+import { computerIcon, launch, type LaunchKind } from "./LaunchPicker";
+import { NewTabPicker } from "@/shell/NewTabPicker";
 import { useFollowProjects, useProjectsStore } from "./projects";
 import { buildSessionTree, countStatuses, KIND_LABEL, rowCount, type ComputerGroup, type KindGroup, type ProjectGroup, type SessionKind } from "./tree";
 import { useKindedRows } from "./use-sessions";
@@ -206,14 +207,35 @@ function Row({ lead, label, badge, meta, selected, dim, strong, onClick }: {
   );
 }
 
-/** A "+" that opens the New… launch picker, anchored to itself. */
-function NewButton({ label, computer, project, className }: { label: string; computer: string; project?: string; className?: string }) {
+/** Sessions a project's New… menu starts inside the project (its folder, its workspace). */
+const PROJECT_SESSIONS: Record<string, LaunchKind> = { "terminals.new": "terminal", "terminals.agent": "agent", "chat.new-tab": "chat" };
+
+/**
+ * A "+" on a computer or project row: the same New… menu as the tab bar's "+" (Figma L7.1), already
+ * on that computer. On a project row, New terminal / agent / chat start in the project.
+ */
+function NewButton({ label, computer, project, className }: { label: string; computer: string; project?: { id: string; cwd: string; name: string }; className?: string }) {
+  const client = useClient();
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
     <>
       <IconButton ref={anchor} icon={Plus} label={label} onClick={() => setOpen((value) => !value)} className={className} />
-      <LaunchPicker anchor={anchor} open={open} onClose={() => setOpen(false)} computer={computer} {...(project ? { project } : {})} />
+      <NewTabPicker
+        anchor={anchor}
+        open={open}
+        onClose={() => setOpen(false)}
+        computer={computer}
+        {...(project ? {
+          place: project.name,
+          runAction: (action, slot) => {
+            const kind = PROJECT_SESSIONS[action.id];
+            if (!kind) return false;
+            launch(client, { kind, computer: slot, project: { id: project.id, cwd: project.cwd }, split: false });
+            return true;
+          },
+        } : {})}
+      />
     </>
   );
 }
@@ -277,7 +299,7 @@ function ProjectSection({ computer, project }: { computer: string; project: Proj
           <span className="type-caption shrink-0 pr-1 text-text-faint group-focus-within:hidden group-hover:hidden">{project.meta || (!open && count ? String(count) : "")}</span>
         </ToggleArea>
         {project.project ? (
-          <NewButton label={`New in ${project.name}`} computer={computer} project={project.project.id} className="hidden! group-focus-within:flex! group-hover:flex!" />
+          <NewButton label={`New in ${project.name}`} computer={computer} project={{ ...project.project, name: project.name }} className="hidden! group-focus-within:flex! group-hover:flex!" />
         ) : null}
       </div>
       {open ? project.kinds.map((kinds) => (

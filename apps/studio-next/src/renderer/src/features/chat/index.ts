@@ -1,4 +1,5 @@
 import { Globe, History, MessageSquare } from "lucide-react";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 import { defineFeature, type ShellContext } from "@/platform/feature";
 import { useWorkspace } from "@/platform/workspace";
 import { useComputerFilter } from "@/shell/computer-filter";
@@ -91,7 +92,7 @@ export default defineFeature({
     { id: "chat.changes", title: "Changes", component: ChatChangesPanel },
   ],
   newTab: [
-    { id: "chat.new-tab", label: "Chat", icon: MessageSquare, order: 20, hint: "⌘N", run: (ctx, computer) => { openNewChat(ctx, computer); } },
+    { id: "chat.new-tab", label: "Chat", icon: MessageSquare, order: 20, hint: formatKeys("mod+n", IS_MAC), run: (ctx, computer) => { openNewChat(ctx, computer); } },
     { id: "chat.master-tab", label: "Master chat", icon: Globe, order: 21, run: () => openMaster() },
     { id: "chat.history-tab", label: "Chat history", icon: History, order: 22, run: (ctx) => ctx.toggleRightPanel("chat.history") },
   ],

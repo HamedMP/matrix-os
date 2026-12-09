@@ -1,4 +1,5 @@
 import { Calendar, FileText, FolderOpen, Globe, LayoutGrid, Mail } from "lucide-react";
+import { formatKeys, IS_MAC } from "@/platform/keys";
 import { defineFeature, type ShellContext } from "@/platform/feature";
 import { useComputerFilter } from "@/shell/computer-filter";
 import { AppFrame } from "./AppFrame";
@@ -51,8 +52,8 @@ export default defineFeature({
     app("mail", "Open Mail"),
   ],
   newTab: [
-    { id: "files.new-tab", label: "Files", icon: FolderOpen, order: 30, hint: "⇧⌘E", run: (_ctx, computer) => { openFilesTab(computer); } },
-    { id: "browser.new-tab", label: "Browser", icon: Globe, order: 40, hint: "⇧⌘B", run: (_ctx, computer) => { openBrowserTab(computer); } },
+    { id: "files.new-tab", label: "Files", icon: FolderOpen, order: 30, hint: formatKeys("mod+shift+e", IS_MAC), run: (_ctx, computer) => { openFilesTab(computer); } },
+    { id: "browser.new-tab", label: "Browser", icon: Globe, order: 40, hint: formatKeys("mod+shift+b", IS_MAC), run: (_ctx, computer) => { openBrowserTab(computer); } },
     { id: "docs.new-tab", label: "Docs", icon: FileText, order: 50, run: (_ctx, computer) => { openAppTab("docs", computer); } },
     { id: "sheets.new-tab", label: "Sheets", icon: LayoutGrid, order: 60, run: (_ctx, computer) => { openAppTab("sheets", computer); } },
     { id: "calendar.new-tab", label: "Calendar", icon: Calendar, order: 70, run: (_ctx, computer) => { openAppTab("calendar", computer); } },
