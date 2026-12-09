@@ -36,6 +36,7 @@ import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; //
 import { registerAcademyDesktopStudio } from "./academy/academy-studio"; // WS-18 Academy
 import { registerComputeOnboardingStudio } from "@matrix-os/ui/compute-onboarding"; // spec 2798 compute nodes
 import { registerSetupImportStudio } from "@matrix-os/ui/setup-import"; // spec 2798 setup import
+import "./compute/bind-compute-clients"; // spec 2798 gateway clients
 
 const host = studioHost.host;
 registerStudioBuiltins();

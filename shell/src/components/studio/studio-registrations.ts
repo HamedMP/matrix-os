@@ -27,6 +27,7 @@ import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; //
 import { registerAcademyWebStudio } from "@/components/academy/academy-registrations"; // WS-18 Academy
 import { registerComputeOnboardingStudio } from "@matrix-os/ui/compute-onboarding"; // spec 2798 compute nodes
 import { registerSetupImportStudio } from "@matrix-os/ui/setup-import"; // spec 2798 setup import
+import "@/components/compute/bind-compute-clients"; // spec 2798 gateway clients
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
