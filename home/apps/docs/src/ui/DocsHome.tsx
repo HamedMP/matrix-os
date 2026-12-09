@@ -37,7 +37,7 @@ export interface DocsHomeScreenProps {
   refreshKey?: number;
 }
 
-const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Draft a one-page project brief", "Write an offer letter"] as const;
+const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Redline the Acme MSA", "Write an offer letter for Ana"] as const;
 
 function hostAi(): AiAccessBridge | undefined {
   return typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined);
@@ -75,7 +75,7 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
         ...(drive === "disconnected" ? { onConnectDrive: () => void openIntegrationsSettings(hostAi() as ConnectBridge | undefined, "google_drive") } : {}),
       }}
       askRabbit={{
-        example: "Draft an NDA for Northwind from our template",
+        example: "Draft Northwind NDA from template",
         suggestions: RABBIT_SUGGESTIONS,
         onSubmit: onAskRabbit,
         busy: loading || access === "checking",
@@ -85,7 +85,7 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       empty={{
         icon: <FileText size={24} />,
         headline: "No documents yet",
-        description: "Start blank, from a template, or open a .docx from This computer, Matrix home or Drive.",
+        description: "Start blank, use a template, or open .docx.",
         primary: { label: "New document", icon: <Plus size={15} aria-hidden="true" />, onClick: onNewBlank },
         secondary: "templates",
       }}

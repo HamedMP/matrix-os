@@ -11,8 +11,8 @@ import type { DragEvent } from "react";
 import type { BridgeFileEntry, MatrixOSFiles } from "../../../../_shared/matrix-os";
 import { Badge, EmptyState, Spinner, useOfficeHomeFlag, type OfficeHomeBridge } from "../../../../_shared/office-ui";
 import { earlierVersions, sameBytes, siblingCandidates, siblingFolder, versionsApiOf, type FileVersionEntry, type FilesVersionsApi } from "./version-sources";
-import { MAX_COMPARE_BYTES, compareWithBytes, compareWithFile } from "../../compare/index";
-import type { CompareFlowResult } from "../../compare/index";
+import { MAX_COMPARE_BYTES, applyComparison, compareWithBytes, compareWithFile, prepareComparison, prepareComparisonWithFile } from "../../compare/index";
+import type { CompareFlowResult, ComparePrepareResult, PreparedComparison } from "../../compare/index";
 import type { DocumentEditorController, ViewMode } from "../../editor/index";
 import type { DocumentSession } from "../../session/index";
 import { CompareSummaryCard } from "./CompareSummaryCard";
@@ -34,7 +34,13 @@ export interface ComparePanelProps {
   suggestVersions?: boolean;
 }
 
-type PanelState = { status: "idle" } | { status: "working" } | { status: "done"; result: Extract<CompareFlowResult, { status: "compared" }> } | { status: "error"; message: string; documentKey: number };
+type PanelState =
+  | { status: "idle" }
+  | { status: "working" }
+  /** Built, not opened (spec 2788 OFF-2): nothing changes until the owner applies it. */
+  | { status: "preview"; prepared: PreparedComparison }
+  | { status: "done"; result: Extract<CompareFlowResult, { status: "compared" }> }
+  | { status: "error"; message: string; documentKey: number };
 
 const DOCX = /\.docx$/i;
 
@@ -116,6 +122,9 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
   const working = state.status === "working";
   // The answer and its jump links describe the comparison document; once another one is open they no longer apply.
   const result = state.status === "done" && state.result.documentKey === openKey && hasDocument ? state.result : null;
+  // A preview applies only to the document it was built from, unedited since.
+  const preview = state.status === "preview" && state.prepared.documentKey === openKey && session.editMark() === state.prepared.editMark && hasDocument
+    ? state.prepared : null;
   // So is a failure note: it stays with the document it was about.
   const error = state.status === "error" && state.documentKey === openKey ? state.message : null;
 
@@ -129,10 +138,16 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
     setState({ status: "done", result });
   };
 
-  const run = async (work: () => Promise<CompareFlowResult>) => {
+  // With the office flag on, a comparison is a preview until the owner applies it (spec 2788 OFF-2):
+  // opening the result leaves the original, which would save its unsaved edits without a click.
+  const previewFirst = suggestVersions ?? officeOn;
+
+  const run = async (work: () => Promise<CompareFlowResult | ComparePrepareResult>) => {
     setState({ status: "working" });
     try {
-      finish(await work());
+      const outcome = await work();
+      if (outcome.status === "prepared") setState({ status: "preview", prepared: outcome });
+      else finish(outcome);
     } catch (error) {
       log("docs compare: the comparison failed", error instanceof Error ? error.name : error);
       setState({ status: "error", message: "The comparison could not be made. Try again.", documentKey: session.getState().documentKey });
@@ -143,23 +158,37 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
   // for a document the owner has since left or edited is dropped instead of replacing the one now open.
   const mark = () => ({ documentKey: session.getState().documentKey, editMark: session.editMark() });
 
+  const fromFile = (taken: { documentKey: number; editMark: number }, path: string) => {
+    const deps = { session, ...taken, files: files ?? bridgeFiles(), log };
+    return previewFirst ? prepareComparisonWithFile(deps, path) : compareWithFile(deps, path);
+  };
+
+  const fromBytes = (taken: { documentKey: number; editMark: number }, bytes: Uint8Array, name: string) => {
+    const deps = { session, ...taken, log };
+    return previewFirst ? prepareComparison(deps, bytes, name) : compareWithBytes(deps, bytes, name);
+  };
+
   const chooseFromFiles = async () => {
     if (pickDocument === undefined) return;
     const taken = mark();
     const path = await pickDocument({ title: "Compare with another version" });
     if (path === null) return;
-    await run(() => compareWithFile({ session, ...taken, files: files ?? bridgeFiles(), log }, path));
+    await run(() => fromFile(taken, path));
   };
 
   const compareWithPath = async (path: string) => {
     const taken = mark();
-    await run(() => compareWithFile({ session, ...taken, files: files ?? bridgeFiles(), log }, path));
+    await run(() => fromFile(taken, path));
   };
 
   const compareWithVersion = async (api: FilesVersionsApi, path: string, version: FileVersionEntry) => {
     const taken = mark();
     const name = `${path.slice(path.lastIndexOf("/") + 1)} (${new Date(version.date).toLocaleDateString()})`;
-    await run(async () => compareWithBytes({ session, ...taken, log }, (await api.read(path, version.commit)).bytes, name));
+    await run(async () => fromBytes(taken, (await api.read(path, version.commit)).bytes, name));
+  };
+
+  const apply = async (prepared: PreparedComparison, saveOriginal: boolean) => {
+    await run(() => applyComparison(session, prepared, { saveOriginal, log }));
   };
 
   const compareFile = async (file: File | undefined) => {
@@ -174,7 +203,7 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
       return;
     }
     const taken = mark();
-    await run(async () => compareWithBytes({ session, ...taken, log }, new Uint8Array(await file.arrayBuffer()), file.name));
+    await run(async () => fromBytes(taken, new Uint8Array(await file.arrayBuffer()), file.name));
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -252,6 +281,20 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
         <p role="alert" className="docs-compare__error">
           <Badge tone="danger">Could not compare</Badge> {error}
         </p>
+      )}
+      {preview !== null && (
+        <>
+          <CompareSummaryCard result={preview} />
+          <div className="docs-compare__actions">
+            {openDirty ? (
+              <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={() => void apply(preview, true)}>Save changes and apply</button>
+            ) : (
+              <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={() => void apply(preview, false)}>Apply as tracked changes</button>
+            )}
+            <button type="button" className="oui-button" disabled={working} onClick={() => setState({ status: "idle" })}>Discard</button>
+          </div>
+          {openDirty && <p className="docs-compare__hint">Your unsaved edits are saved to this document first, then the comparison opens as a new document.</p>}
+        </>
       )}
       {result !== null && <CompareSummaryCard result={result} onJump={(blockId) => editor?.scrollTo(blockId)} />}
     </div>
