@@ -129,7 +129,38 @@ pub enum Restart {
     TimedOut,
 }
 
+const LIST_CALL_ID: i64 = 3;
+
 impl Connection {
+    /// The terminals the core holds (`terminal.list`), as it describes
+    /// them. `None` when it does not answer in time or answers with an
+    /// error; each entry is untrusted and for the caller to read.
+    pub fn list_terminals(&mut self, wait: Duration) -> Option<Vec<serde_json::Value>> {
+        #[derive(Deserialize)]
+        struct Listed {
+            terminals: Vec<serde_json::Value>,
+        }
+        let deadline = Instant::now() + wait;
+        let call = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{LIST_CALL_ID},\"method\":\"terminal.list\",\"params\":{{}}}}"
+        );
+        self.stream.write_all(&frame(call.as_bytes())).ok()?;
+        loop {
+            match self.read_frame(deadline) {
+                Frame::Got { channel: 0, kind: FRAME_DATA, payload } => {
+                    let Ok(reply) = serde_json::from_slice::<Reply<Listed>>(&payload) else {
+                        continue;
+                    };
+                    if reply.id == Some(LIST_CALL_ID) {
+                        return reply.result.map(|listed| listed.terminals);
+                    }
+                }
+                Frame::Got { .. } => {}
+                Frame::End | Frame::Late => return None,
+            }
+        }
+    }
+
     /// Asks the core for a planned restart (`server.restart`: it saves every
     /// screen and leaves the programs running in their holders, for the next
     /// core to adopt) and waits until it has closed this connection.
@@ -142,12 +173,7 @@ impl Connection {
         let call = format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{RESTART_CALL_ID},\"method\":\"server.restart\",\"params\":{{}}}}"
         );
-        let mut frame = Vec::with_capacity(FRAME_HEADER + call.len());
-        frame.extend_from_slice(&0u32.to_le_bytes());
-        frame.push(FRAME_DATA);
-        frame.extend_from_slice(&(call.len() as u32).to_le_bytes());
-        frame.extend_from_slice(call.as_bytes());
-        if self.stream.write_all(&frame).is_err() {
+        if self.stream.write_all(&frame(call.as_bytes())).is_err() {
             // Already gone.
             return Restart::Stopped;
         }
@@ -187,6 +213,16 @@ impl Connection {
             Filled::Late => Frame::Late,
         }
     }
+}
+
+/// One DATA frame on the control channel.
+fn frame(payload: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(FRAME_HEADER + payload.len());
+    frame.extend_from_slice(&0u32.to_le_bytes());
+    frame.push(FRAME_DATA);
+    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    frame.extend_from_slice(payload);
+    frame
 }
 
 enum Frame {
@@ -297,6 +333,10 @@ pub(crate) mod testing {
             let mut stream = stream;
             let mut first = String::new();
             reader.read_line(&mut first).unwrap();
+            if first.is_empty() {
+                // Someone connected only to see who is listening.
+                return Vec::new();
+            }
             assert!(first.contains("\"method\":\"hello\"") && first.contains("\"framed\":true"), "{first}");
             stream.write_all(hello_line.as_bytes()).unwrap();
             stream.write_all(b"\n").unwrap();
@@ -308,6 +348,14 @@ pub(crate) mod testing {
                 reader.read_exact(&mut payload).unwrap();
                 assert_eq!((&header[0..4], header[4]), (&[0u8, 0, 0, 0][..], 0), "channel 0, DATA");
                 calls.push(String::from_utf8(payload).unwrap());
+                if calls.last().is_some_and(|call| call.contains("terminal.list")) {
+                    let reply = br#"{"jsonrpc":"2.0","id":3,"result":{"terminals":[{"address":"t1","state":"live","title":"claude","argv":["claude"]},{"address":"t2","state":"exited"},"junk"]}}"#;
+                    let mut frame = vec![0, 0, 0, 0, 0];
+                    frame.extend_from_slice(&(reply.len() as u32).to_le_bytes());
+                    frame.extend_from_slice(reply);
+                    stream.write_all(&frame).unwrap();
+                    continue;
+                }
                 match after {
                     After::StopOnRestart => break,
                     After::Refuse => {
@@ -397,6 +445,19 @@ mod tests {
         assert!(matches!(dial(&socket, Duration::from_millis(200)).unwrap(), Dial::NotACore));
         assert!(started.elapsed() < Duration::from_secs(3));
         drop(listener);
+    }
+
+    #[test]
+    fn the_terminals_a_core_holds_can_be_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("mx.sock");
+        let core = fake_core(&socket, &hello("0.1.23"), After::Stall);
+        let mut connection = connect(&socket);
+        let terminals = connection.list_terminals(SOON).unwrap();
+        assert_eq!(terminals.len(), 3, "entries are handed over as they came");
+        assert_eq!(terminals[0]["address"], "t1");
+        drop(connection);
+        let _ = core.join();
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub mod install;
 pub mod log;
 pub mod node;
 pub mod pairing;
+pub mod panes;
 pub mod paths;
 pub mod policy;
 pub mod power;
