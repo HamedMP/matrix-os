@@ -36,11 +36,23 @@ const CATEGORY_ART: Record<StoreCategoryId, string> = {
   games: "gallery-chess-coach",
 };
 
-function CategoryIcon({ category, systemIconUrl }: { category: StoreCategoryId; systemIconUrl?(slug: string): string }) {
+/** Figma 79.3 category head: one short line under the category name. */
+export const CATEGORY_BLURB: Record<StoreCategoryId, string> = {
+  work: "Notes, meetings, projects and follow-ups.",
+  money: "Invoices, budgets, subscriptions and spend.",
+  sales: "Pipeline, deals and campaigns.",
+  engineering: "Releases, analytics and on-call.",
+  "home-life": "Plans, trips, meals and the house.",
+  health: "Workouts, habits and focus.",
+  learning: "Reading, study notes and courses.",
+  games: "Chess and other games.",
+};
+
+export function CategoryIcon({ category, systemIconUrl, size = 40 }: { category: StoreCategoryId; systemIconUrl?(slug: string): string; size?: number }) {
   const src = systemIconUrl?.(CATEGORY_ART[category]) ?? "";
   const [failed, setFailed] = useState(false);
   if (!src || failed) return <span className="mxst-category__icon" aria-hidden="true">{CATEGORY_ICONS[category]}</span>;
-  return <img className="mxst-category__art" src={src} alt="" width={40} height={40} onError={() => setFailed(true)} />;
+  return <img className="mxst-category__art" src={src} alt="" width={size} height={size} style={{ width: size, height: size }} onError={() => setFailed(true)} />;
 }
 
 /** The home sections that have a "See all" page (79.1). */

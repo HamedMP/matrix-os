@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUp, Search } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronRight, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   storeCategoryLabel,
@@ -7,7 +7,7 @@ import {
   type StoreHome,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
-import { StoreDiscover, StoreSectionPage, type StoreHomeSectionKey } from "./StoreDiscover.js";
+import { CATEGORY_BLURB, CategoryIcon, StoreDiscover, StoreSectionPage, type StoreHomeSectionKey } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
 import { StoreReviews } from "./StoreReviews.js";
 import { MyApps } from "./MyApps.js";
@@ -16,7 +16,7 @@ import { Publishing } from "./Publishing.js";
 import { OrgStore } from "./OrgStore.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
-import { StoreAppRow, StoreShowMore } from "./StoreParts.js";
+import { StoreAppTile, StoreShowMore } from "./StoreParts.js";
 import { useMorePages } from "./use-more-pages.js";
 import { StoreListingDetail } from "./StoreListingDetail.js";
 import { StoreToolbarFilters } from "./StoreToolbarFilters.js";
@@ -72,15 +72,22 @@ type CatalogViewPage = Awaited<ReturnType<StoreClient["catalog"]>>;
 
 /** A category page, or every app ("All categories") when `category` is null. `refresh` changes after an
  * install, so Get buttons turn into Open without leaving the page. */
-function CategoryPage({ client, category, refresh, iconUrl, actions }: {
-  client: StoreClient; category: StoreCategoryId | null; refresh: number; iconUrl(l: StoreListingView): string;
+function CategoryPage({ client, category, refresh, iconUrl, systemIconUrl, actions }: {
+  client: StoreClient; category: StoreCategoryId | null; refresh: number; iconUrl(l: StoreListingView): string; systemIconUrl(slug: string): string;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
   const [state, retry] = useStoreLoad(`category:${category ?? "all"}:${refresh}`, signal => client.catalog(category ? { category } : {}, signal));
   const title = category ? storeCategoryLabel(category) : "All apps";
   return (
-    <section aria-labelledby="mxst-category-title">
-      <h2 id="mxst-category-title" className="mxst-page-title">{title}</h2>
+    <section aria-labelledby="mxst-category-title" className="mxst-category-page">
+      {/* Figma 79.3 Category head: art, name, one line. */}
+      <header className="mxst-category-head">
+        {category ? <CategoryIcon category={category} systemIconUrl={systemIconUrl} size={56} /> : null}
+        <div>
+          <h2 id="mxst-category-title" className="mxst-page-title">{title}</h2>
+          <p className="mxst-category-head__blurb">{category ? CATEGORY_BLURB[category] : "Every app in the Matrix Store."}</p>
+        </div>
+      </header>
       {render(state, retry, page => page.items.length === 0
         ? <p className="mxst-empty">{category ? `No ${title} apps yet.` : "No apps yet."} Ask Matrix to build one from New app.</p>
         : <CategoryRows client={client} category={category} page={page} iconUrl={iconUrl} actions={actions} />)}
@@ -96,9 +103,9 @@ function CategoryRows({ client, category, page, iconUrl, actions }: {
   const more = useMorePages(page, fetchPage);
   return (
     <>
-      <ul className="mxst-rows mxst-rows--grid">
-        {more.items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
-      </ul>
+      <div className="mxst-tiles">
+        {more.items.map(listing => <StoreAppTile key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
+      </div>
       <StoreShowMore more={more} />
     </>
   );
@@ -165,7 +172,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
     case "search":
       return <SearchRoute key={route.worksWith?.join(",") ?? ""} client={client} q={route.q} initialWorksWith={route.worksWith} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
     case "category":
-      return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} actions={actions} />;
+      return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} systemIconUrl={slug => port.iconUrl({ type: "system", slug })} actions={actions} />;
     case "listing":
       return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl} actions={actions} />;
     default: {
@@ -264,6 +271,12 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
             {backLabel(route.from)}
           </button>
         </div>
+      ) : route.kind === "category" ? (
+        <nav className="mxst-toolbar mxst-toolbar--back" aria-label="Breadcrumb">
+          <button type="button" className="mxst-backlink" onClick={() => setRoute({ kind: "discover" })}>Categories</button>
+          <ChevronRight size={12} className="mxst-crumb-sep" aria-hidden="true" />
+          <span className="mxst-crumb-current" aria-current="page">{route.category ? storeCategoryLabel(route.category) : "All apps"}</span>
+        </nav>
       ) : <div className="mxst-toolbar">
         {route.kind !== "discover" ? (
           <StoreButton variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</StoreButton>

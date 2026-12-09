@@ -466,3 +466,17 @@ html:not([data-studio-v2]) .matrix-store {
 .mxst-apps-pane__body { overflow: auto; padding-bottom: 8px; }
 .mxst-apps-pane__icon { width: 16px; height: 16px; flex: none; border-radius: 4px; object-fit: cover; display: inline-grid; place-items: center; font-size: 10px; font-weight: 600; background: var(--studio-surface-sunken, transparent); color: var(--studio-text-muted); }
 .mxst-apps-pane__note { margin: 2px 8px 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+
+/* 79.3 Category (3189:148939): breadcrumb, tinted head with the category art, tile grid. */
+.mxst-crumb-sep { color: var(--mxs-faint); }
+.mxst-crumb-current { font-size: 12px; font-weight: 500; }
+.mxst-category-page { display: flex; flex-direction: column; gap: 18px; }
+.mxst-category-head { display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-radius: 14px; background: var(--mxs-hero); }
+.mxst-category-head .mxst-page-title { margin: 0 !important; }
+.mxst-category-head__blurb { color: var(--mxs-muted); }
+[data-studio-v2] .mxst-toolbar--back { gap: 6px; }
+[data-studio-v2] .mxst-crumb-current { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-primary); }
+[data-studio-v2] .mxst-category-head { border-radius: var(--studio-radius-xl); background: var(--studio-tint-done); }
+[data-studio-v2] .mxst-category-head .mxst-page-title { font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); }
+[data-studio-v2] .mxst-category-head__blurb { margin-top: 4px !important; font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-text-muted); }
+[data-studio-v2] .mxst-toolbar--back + .mxst-body .mxst-category-page { margin-top: -6px; }
