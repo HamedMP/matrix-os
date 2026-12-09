@@ -600,7 +600,7 @@ function ChatAppContent({
     mobile={mobile}
     editing={editingChat?.source === "rail" && editingChat.id === conv.id}
     renamePending={renamePending && editingChat?.id === conv.id}
-    onSelect={() => onSwitchConversation(conv.id)}
+    onSelect={() => onSwitchConversation(conv.id)} onOpenChat={onSwitchConversation}
     onRenameStart={!mobile && onRenameConversation && !renamePending ? () => setEditingChat({ id: conv.id, source: "rail" }) : undefined}
     onRenameCancel={() => setEditingChat(null)}
     onDelete={!mobile && deleteChat.open ? () => deleteChat.open?.({ id: conv.id, title: conv.title || conv.preview || "New chat" }) : undefined}
@@ -917,7 +917,7 @@ function ChatAppContent({
           <div className="flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
             {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too. */}
-            <WebChatBranchingScope chatId={sessionId} transcriptKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`}>
+            <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`

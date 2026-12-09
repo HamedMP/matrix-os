@@ -27,7 +27,8 @@ export function ws5ErrorCode(error: unknown): string | undefined {
   return typeof nested === "string" ? nested : undefined;
 }
 
-function forkErrorCopy(error: unknown): string {
+/** Allowlisted copy for a failed fork (row menu or message action). */
+export function forkErrorCopy(error: unknown): string {
   return ws5HttpStatus(error) === 413 ? FORK_TOO_LARGE : FORK_FAILED;
 }
 

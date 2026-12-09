@@ -1,0 +1,83 @@
+import { useCallback, useEffect, useState } from "react";
+import type { MemoryItem } from "@matrix-os/contracts";
+import type { MemoryClient } from "../memory/memory-client.js";
+
+/** Notices show for memories learned in this chat within this window, once per memory (L12.2). */
+export const REMEMBERED_NOTICE_WINDOW_MS = 30 * 60_000;
+const MAX_DISMISSED = 200;
+
+function requestId(): string { return `req_mem_${globalThis.crypto.randomUUID().replaceAll("-", "")}`; }
+
+/**
+ * "Remembered: “<fact>”" cards (L12.2, R15): nothing is remembered silently. Active facts offer Undo; suggestions
+ * offer Keep. Edit opens Memory. Failures use one allowlisted sentence; memory text is never logged.
+ */
+export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemory, now = Date.now, dismissed: heldDismissed, onDismiss }: {
+  client: MemoryClient | null;
+  chatId: string | null;
+  /** Changes when the transcript changes (message count), so a fresh fact appears after the turn. */
+  refreshKey: number | string;
+  onOpenMemory?: () => void;
+  now?: () => number;
+  /** Held by a host that remounts the notices under a moving last message, so dismissals survive the move. */
+  dismissed?: readonly string[];
+  onDismiss?(id: string): void;
+}) {
+  const [items, setItems] = useState<MemoryItem[]>([]);
+  const [localDismissed, setDismissed] = useState<readonly string[]>([]);
+  const dismissed = heldDismissed ?? localDismissed;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!client || !chatId) { setItems([]); return; }
+    let current = true;
+    client.list({ sourceRef: chatId, includeSuggested: true, limit: 10 }).then((page) => {
+      if (!current) return;
+      const cutoff = now() - REMEMBERED_NOTICE_WINDOW_MS;
+      setItems(page.items.filter((item) => Date.parse(item.createdAt) >= cutoff));
+    }).catch((cause: unknown) => {
+      console.warn("[memory] Remembered notices unavailable:", cause instanceof Error ? cause.name : "UnknownError");
+    });
+    return () => { current = false; };
+  }, [chatId, client, now, refreshKey]);
+  const dismiss = useCallback((id: string) => {
+    if (onDismiss) onDismiss(id);
+    else setDismissed((value) => [...value.slice(-(MAX_DISMISSED - 1)), id]);
+  }, [onDismiss]);
+  const act = useCallback(async (item: MemoryItem, action: "undo" | "keep") => {
+    if (!client) return;
+    setError(null);
+    try {
+      if (action === "undo") await client.forget(item.id, { baseRevision: item.revision, suppress: false, clientRequestId: requestId() });
+      else await client.confirm(item.id, item.revision);
+      dismiss(item.id);
+    } catch (cause: unknown) {
+      console.warn("[memory] Remembered notice action failed:", cause instanceof Error ? cause.name : "UnknownError");
+      setError("Couldn't change that memory. Try again from Memory.");
+    }
+  }, [client, dismiss]);
+  const visible = items.filter((item) => !dismissed.includes(item.id));
+  if (visible.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5 px-4 py-2" data-testid="memory-remembered-notices">
+      {visible.map((item) => (
+        <div key={item.id} role="status" className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm"
+          style={{ borderColor: "var(--border-default)" }}>
+          <div className="min-w-0 flex-1">
+            <p style={{ color: "var(--text-primary)" }}>
+              {item.state === "active" ? "Remembered" : "Matrix suggests remembering"}: “{item.content}”
+            </p>
+            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+              {item.state === "active" ? "Used in your chats. Change it any time in Memory." : "Nothing is used until you keep it."}
+            </p>
+          </div>
+          {onOpenMemory ? <button type="button" className="text-xs font-medium underline-offset-2 hover:underline" onClick={onOpenMemory}>Edit</button> : null}
+          {item.state === "active"
+            ? <button type="button" className="text-xs font-medium underline-offset-2 hover:underline" onClick={() => void act(item, "undo")}>Undo</button>
+            : <button type="button" className="text-xs font-medium underline-offset-2 hover:underline" onClick={() => void act(item, "keep")}>Keep</button>}
+          <button type="button" aria-label="Dismiss" className="text-xs" style={{ color: "var(--text-secondary)" }} onClick={() => dismiss(item.id)}>✕</button>
+        </div>
+      ))}
+      {error ? <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>{error}</p> : null}
+    </div>
+  );
+}

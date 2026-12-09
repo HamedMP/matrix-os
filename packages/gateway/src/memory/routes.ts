@@ -63,6 +63,8 @@ export function createMemoryRoutes(options: {
         ...(context.req.query("limit") ? { limit: context.req.query("limit") } : {}),
         ...(context.req.query("cursor") ? { cursor: context.req.query("cursor") } : {}),
         ...(context.req.query("state") ? { state: context.req.query("state") } : {}),
+        ...(context.req.query("sourceRef") ? { sourceRef: context.req.query("sourceRef") } : {}),
+        ...(context.req.query("includeSuggested") === "true" ? { includeSuggested: true } : {}),
       });
       if (query.tab === "rabbits") return context.json({ error: { code: "invalid", message: "Rabbit memories are listed by Rabbits." } }, 400);
       return context.json(MemoryListResponseSchema.parse(await repository.list(owner, query)));

@@ -143,6 +143,7 @@ export function SharedChatComposer({
   layout = "default",
   speech,
   planApprovable = false,
+  chatId = null,
   memorySwitch,
 }: {
   permissionModeRequest?: number;
@@ -159,7 +160,8 @@ export function SharedChatComposer({
   onReferenceTokensChange?: (tokens: ComposerReferenceToken[]) => void;
   onAgentMention?: (resource: CanonicalChatResourceReference, text: string, insertLegacy: () => void) => boolean;
   mentionActions?: readonly ComposerMentionAction[];
-  onSubmit: (submission: SharedChatComposerSubmission) => void;
+  /** May return the submission's promise; Plan approval waits for it before switching to Act mode. */
+  onSubmit: (submission: SharedChatComposerSubmission) => void | Promise<unknown>;
   onAbort?: () => void;
   busy: boolean;
   submitWhileBusy?: boolean;
@@ -196,6 +198,8 @@ export function SharedChatComposer({
   speech?: { scopeKey: string; onDraft: (text: string) => void };
   /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
   planApprovable?: boolean;
+  /** The open chat, so a Plan approval that settles after a chat switch never changes the next chat. */
+  chatId?: string | null;
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
   memorySwitch?: ReactNode;
 }) {
@@ -205,7 +209,7 @@ export function SharedChatComposer({
   const [cursor, setCursor] = useState(value.length);
   const speechDraft = useConnectedDesktopSpeechInput(speech);
   const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
-  const planControl = useDesktopPlanMode({ catalog, selection, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
+  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
   useEffect(() => {

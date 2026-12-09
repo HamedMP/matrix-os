@@ -13,3 +13,6 @@ export { PlanModeControl } from "./composer/PlanModeControl.js";
 export { planAwaitingApproval, planModeSupported, nextPlanInteractionMode, PLAN_INTERACTION_MODE, ACT_INTERACTION_MODE, PLAN_MODE_SENTENCE, APPROVE_PLAN_TEXT, PLAN_MODE_UNAVAILABLE } from "./composer/plan-mode.js";
 export { ChatMemorySwitch } from "./ChatMemorySwitch.js";
 export { useChatMemoryLearning, MEMORY_OFF_SENTENCE, MEMORY_SWITCH_FAILED } from "./use-chat-memory-learning.js";
+export { chatMenuItems, type ChatMenuHandlers, type ChatMenuKind } from "./chat-menu-items.js";
+export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRememberedNotices.js";
+export { forkErrorCopy } from "./use-chat-branching.js";
