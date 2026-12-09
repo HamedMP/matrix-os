@@ -89,6 +89,7 @@ import {
 } from "./terminal-session-id";
 import { createXtermLogger } from "./xterm-logger";
 import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { createTerminalCreditAcker, type TerminalCreditAcker } from "@matrix-os/ui/terminal-credit";
 import { buildTerminalConnectionQuery } from "./terminal-connection-query";
 import { createColdReplayVisibility, type ColdReplayVisibility } from "./cold-replay-visibility";
 import { parseTerminalServerMessage, stripTerminalControls } from "./terminal-server-message";
@@ -207,6 +208,8 @@ export function TerminalPane({
   const webglRecreateAttemptedRef = useRef(false);
   // One of the window's bounded WebGL contexts (spec 2772 P9); evicted, the pane draws with the DOM renderer.
   const webglLeaseRef = useRef<WebglLease | null>(null);
+  // credit-v1 acks (spec 2772 P7); kept across cache restores that reuse the socket and its offer.
+  const creditAckerRef = useRef<TerminalCreditAcker | null>(null);
   const onDataDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const onBinaryDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const binaryInputSupportedRef = useRef(false);
@@ -652,6 +655,15 @@ export function TerminalPane({
       let searchAddon: unknown = null;
       let webglAddon: unknown = null;
       let cancelWebglAfterPaint: (() => void) | null = null;
+      // Acks ride the pane's current socket; a gateway without credit-v1 never gets one.
+      const creditAcker = creditAckerRef.current ??= createTerminalCreditAcker({
+        send: (ack) => {
+          const ref = parseTerminalRefKey(sessionIdRef.current);
+          if (ref && wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: "credit", terminalRef: ref, ...ack }));
+          }
+        },
+      });
       let coldReplayVisibility: ColdReplayVisibility | null = null;
       let webSocketConnectPending = false;
       const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
@@ -1182,10 +1194,16 @@ export function TerminalPane({
         };
 
         ws.onmessage = (evt) => {
+          const raw = typeof evt.data === "string" ? evt.data : "";
           if (!isCurrentWs()) {
+            // Output this pane no longer shows still counts as taken under credit-v1;
+            // otherwise a socket kept across a cache restore would stall at its window.
+            if (wsRef.current === ws && raw.includes("\"end\"")) {
+              const dropped = parseTerminalServerMessage(raw);
+              if (dropped?.type === "output" && dropped.end !== null) creditAcker.written(dropped.end, creditAcker.generation());
+            }
             return;
           }
-          const raw = typeof evt.data === "string" ? evt.data : "";
           const msg = parseTerminalServerMessage(raw);
           if (!msg) {
             return;
@@ -1208,6 +1226,7 @@ export function TerminalPane({
               binaryInputSupportedRef.current = msg.capabilities.includes("binary-input-v1");
               hasWriteOwnershipRef.current = msg.ownership === "writer";
               nativeHistory.attach(msg.capabilities.includes("native-scroll-v1"));
+              creditAcker.offer(msg.credit);
               hasExclusiveOwnershipRef.current = msg.leaseEpoch !== null;
               requestedOwnershipRef.current = hasExclusiveOwnershipRef.current
                 ? "exclusive"
@@ -1263,12 +1282,20 @@ export function TerminalPane({
               applyCanonicalGridSize(msg);
               break;
 
-            case "output":
-              term.write(transformTerminalOutputForCompat(
+            case "output": {
+              const outputText = transformTerminalOutputForCompat(
                 msg.data,
                 compatModeRef.current,
                 codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId, accountXtermTheme)),
-              ));
+              );
+              const creditEnd = msg.end;
+              if (creditEnd === null) {
+                term.write(outputText);
+              } else {
+                // credit-v1: the bytes count as consumed once xterm has parsed them.
+                const creditGeneration = creditAcker.generation();
+                term.write(outputText, () => creditAcker.written(creditEnd, creditGeneration));
+              }
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
                 hasReplayCursorRef.current = true;
@@ -1298,6 +1325,16 @@ export function TerminalPane({
                   commandBlockBufferRef.current = commandBlockBufferRef.current.slice(-1_000_000);
                 }
               }
+              break;
+            }
+
+            case "resync":
+              // credit-v1: this viewer fell behind; an authoritative screen follows and replaces it.
+              log("credit-resync", { reason: msg.reason, generation: msg.generation });
+              creditAcker.resync(msg.generation);
+              hasReplayCursorRef.current = false;
+              clearLinkDetectTimer();
+              outputBufferRef.current = "";
               break;
 
             case "snapshot":
