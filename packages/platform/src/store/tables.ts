@@ -1,6 +1,8 @@
 import type { ColumnType, Generated } from 'kysely';
 
 type Json<T> = ColumnType<T, string, string>;
+/** A JSONB column with a database default: an insert may leave it out. */
+type JsonWithDefault<T> = ColumnType<T, string | undefined, string>;
 
 export interface StorePublishersTable {
   id: string;
@@ -117,8 +119,11 @@ export interface OrgStoreRequestsTable {
   id: string; org_id: string; requester_clerk_id: string; requester_name: Generated<string>; listing_id: string; reason: Generated<string>;
   scopes: Json<unknown>; status: Generated<'pending' | 'approved' | 'declined' | 'expired'>; decided_by: string | null; revision: Generated<number>;
   created_at: string; decided_at: string | null;
+  /** The live release when the member asked; null on rows from before approvals were bound to a release. */
+  version_id: string | null;
 }
-export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number> }
+/** `version_id` and `scopes`: the release an admin reviewed and every `service.action` it declared. */
+export interface OrgStoreListingApprovalsTable { org_id: string; listing_id: string; enabled: Generated<boolean>; revision: Generated<number>; version_id: string | null; scopes: JsonWithDefault<unknown> }
 
 /** Quarantined listings (kill list); `seq` is the published list's sequence when this row last changed. */
 export interface StoreKillListTable { listing_id: string; quarantined: boolean; reason: Generated<string>; seq: string | number; actor: string; updated_at: string }

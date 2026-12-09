@@ -463,7 +463,7 @@ export type CapabilityGrant = { services: Record<string, string[]> };
  */
 export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; namespaceExists?: StoreNamespaceLookup; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null; commitLookupTimeoutMs?: number }): Promise<{ path: string; slug: string }> {
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; namespaceExists?: StoreNamespaceLookup; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null; commitLookupTimeoutMs?: number; authorize?: () => Promise<void> }): Promise<{ path: string; slug: string }> {
   const { homePath, signed, signal } = options;
   signal?.throwIfAborted();
   const slug = StoreSlugSchema.parse(signed.slug);
@@ -526,7 +526,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     // old one back (reconcileInterruptedInstalls).
     const commitToken = hasTables ? randomUUID() : null;
     const commit = { awaited: false };
-    const publish = () => withOwnerFileMutation(homePath, async () => {
+    const publishLocked = () => withOwnerFileMutation(homePath, async () => {
       signal?.throwIfAborted();
       // An earlier publication of this app that is still waiting for that answer is decided
       // first, at the next start: publishing over it would overwrite what the decision needs.
@@ -614,6 +614,14 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         if (settled && !commit.awaited) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
       }
     });
+    // The caller's last word (an org approval can be revoked while the app is downloaded, staged
+    // and migrated). It is asked after all of that and before the owner-file lock is taken, so the
+    // lock is never held across a network call. A refusal publishes nothing, and the transaction
+    // that created the tables rolls back.
+    const publish = async () => {
+      await options.authorize?.();
+      await publishLocked();
+    };
     // The tables are created or migrated, the app is published, and only then are the tables
     // committed: one transaction (provisionStoreAppTables). A migration or a publication that fails
     // leaves the owner database as it was, so the installed version keeps the schema it runs on.

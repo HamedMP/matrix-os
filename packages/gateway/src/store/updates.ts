@@ -72,6 +72,12 @@ export function createStoreUpdates(options: {
   homePath: string; platform: StorePlatformClient | null; keyring: () => Promise<StoreKeyring>; tables?: StoreAppRegistry | null;
   /** This computer's Matrix version: a release that needs a newer one is offered as such and never installed (R-ER-4). */
   computer: { version: string };
+  /**
+   * The org gate for one release (R-OR-3, R-OR-5): rejects unless the owner's organization allows
+   * this release on this computer. An update is asked about like an install, because the new
+   * release can declare more than the one the org let in. Absent: no gate (no platform org).
+   */
+  authorize?: (listingId: string, versionId: string) => Promise<void>;
 }) {
   async function applyUpdate(slug: string, allowNewAccess: boolean, expectedVersion?: string, approvedAccess: readonly string[] = []): Promise<{ version: string }> {
     if (!options.platform?.artifact) throw new StoreError("unavailable");
@@ -101,8 +107,14 @@ export function createStoreUpdates(options: {
     // a working app is never swapped for a version this computer cannot run.
     if (storeIncompatibility(options.computer, signed.minMatrixVersion)) throw new StoreError("incompatible");
     const { files, manifest } = verifySignedArtifact(signed, await options.keyring());
+    // The org answers for this exact release before anything is staged, migrated or replaced, and
+    // once more right before the new version is published (`authorize` below): the member's own
+    // consent is not the org's, and an approval can be revoked while the update runs.
+    const authorize = options.authorize ? () => options.authorize!(signed.listingId, signed.versionId) : undefined;
+    await authorize?.();
     const approved = new Set(allowNewAccess ? approvedAccess : []);
     await installCommunityApp({
+      ...(authorize ? { authorize } : {}),
       // Its own staging folder for every attempt: never a name another attempt could have.
       homePath: options.homePath, signed: { ...signed, slug }, files, manifest, skipped: [], jobId: `update-${slug}-${randomUUID()}`,
       // The new version's tables and columns exist before the old app is replaced.

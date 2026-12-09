@@ -15,19 +15,28 @@ export type StoreOrgDecision = StoreOrgGate | null | "unavailable";
 
 /**
  * The org gate for installs (R-OR-2, R-OR-5), asked of the platform every time: when a plan is
- * made, when its install starts, and when the install job runs or resumes. The member's first org
- * governs. Only a gateway with no platform, or a member of no org, has no gate. A lookup that
- * fails is "unavailable", never "no gate": an outage or a misconfigured platform must not let an
- * install through that an admin has not allowed.
+ * made, when its install starts, when the install job runs or resumes, and once more right before
+ * a downloaded release is published. The member's first org governs. Only a gateway with no
+ * platform, or a member of no org, has no gate. A lookup that fails is "unavailable", never "no
+ * gate": an outage or a misconfigured platform must not let an install through that an admin has
+ * not allowed.
+ *
+ * An approval is for a release (R-OR-3). Before anything is downloaded the live release is judged.
+ * Once the computer holds a release it names it (`versionId`), and only an answer about that same
+ * release counts: one about any other release is "unavailable".
  */
 export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "orgs" | "orgGate"> | null | undefined) {
-  async function decide(listingId: string): Promise<StoreOrgDecision> {
+  async function decide(listingId: string, versionId?: string): Promise<StoreOrgDecision> {
     if (!platform) return null;
     if (!platform.orgs || !platform.orgGate) return "unavailable";
     try {
       const [org] = await platform.orgs();
       if (!org) return null;
-      const gate = await platform.orgGate(org.id, listingId);
+      const gate = await platform.orgGate(org.id, listingId, versionId);
+      if (versionId !== undefined && gate.versionId !== versionId) {
+        console.warn("[store] org install policy answered for another release");
+        return "unavailable";
+      }
       return { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons };
     } catch (error) {
       if (!(error instanceof StoreError)) throw error;
@@ -39,12 +48,14 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
     decide,
     /**
      * Throws unless the listing may be installed right now: `unavailable` (retryable) when the
-     * policy cannot be read, `approval_required` when the org has not approved it.
+     * policy cannot be read, `approval_required` when the org has not approved it. An update
+     * refuses with `org_approval_required` instead: there `approval_required` already means the
+     * owner's own permission prompt, which the owner can answer and this they cannot.
      */
-    async require(listingId: string): Promise<void> {
-      const decision = await decide(listingId);
+    async require(listingId: string, versionId?: string, refusal: "approval_required" | "org_approval_required" = "approval_required"): Promise<void> {
+      const decision = await decide(listingId, versionId);
       if (decision === "unavailable") throw new StoreError("unavailable");
-      if (decision?.decision === "approval_required") throw new StoreError("approval_required");
+      if (decision?.decision === "approval_required") throw new StoreError(refusal);
     },
   };
 }

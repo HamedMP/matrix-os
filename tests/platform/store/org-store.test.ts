@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'kysely';
 import { classifyStoreRisk, orgInstallDecision } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrgApproval, setOrgPolicy } from '../../../packages/platform/src/store/org-store.js';
+import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from '../../../packages/platform/src/store/org-store.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
 
@@ -75,5 +75,84 @@ describe('org store (S-C1/S-C2, R-OR-1..5)', () => {
     expect(store.queue.some(r => r.id === req.id)).toBe(false);
     const row = await db.executor.selectFrom('org_store_requests').select('status').where('id', '=', req.id).executeTakeFirstOrThrow();
     expect(row.status).toBe('expired');
+  });
+});
+
+// Codex r5 P0-2. Fault: an approval stored by listing id alone, so a later release that asks for
+// more (mail, payments) installed under the approval an admin gave an earlier, narrower release.
+describe('an org approval covers the release the admin reviewed (R-OR-3, R-OR-5)', () => {
+  /** Publishes another version of a listing and makes it the live one. */
+  async function release(listingId: string, n: number, capabilities: { id: string; actions: string[] }[]) {
+    const id = `${listingId}@${n}`;
+    await db.executor.insertInto('store_listing_versions').values({ id, listing_id: listingId, version: `1.${n}.0`, manifest: '{}', capabilities: JSON.stringify(capabilities), state: 'live', submitted_at: NOW, decided_at: NOW, min_matrix_version: null, artifact_sha256: null, artifact_bytes: null, signature: null, signing_key_id: null, scrub_summary: null, release_notes: null }).execute();
+    await db.executor.updateTable('store_listings').set({ live_version_id: id }).where('id', '=', listingId).execute();
+    return id;
+  }
+  const approve = async (listingId: string) => {
+    const request = await requestOrgApproval(db, { userId: 'user_maya', userName: 'maya', orgId: 'org_beta', listingId, reason: '' });
+    return request.id;
+  };
+  const decide = (requestId: string) => decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_beta', requestId, baseRevision: 1, decision: 'approved' });
+
+  beforeAll(async () => {
+    await sql`INSERT INTO organizations (organization_id, name, slug, ai_submission, lifecycle, source_updated_at) VALUES ('org_beta', 'Beta Works', 'beta', 'members', 'active', now())`.execute(db.executor);
+    for (const [actor, role] of [['user_rosa', 'org:admin'], ['user_maya', 'org:member']]) {
+      await sql`INSERT INTO organization_memberships (organization_id, actor_id, membership_id, role, state, membership_epoch, source_updated_at) VALUES ('org_beta', ${actor}, ${`beta_${actor}`}, ${role}, 'active', 1, now())`.execute(db.executor);
+    }
+  });
+
+  it('answers the gate with the release and scopes it judged', async () => {
+    await listing('inbox-helper', [{ id: 'gmail', actions: ['send_email'] }]);
+    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper')).toEqual({
+      decision: 'approval_required', risk: 'broad', reasons: ['gmail'], versionId: 'inbox-helper@1', scopes: ['gmail.send_email'],
+    });
+  });
+
+  it('a later release that asks for more needs its own approval; one that asks for no more keeps it', async () => {
+    await decide(await approve('inbox-helper'));
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper')).decision).toBe('instant');
+
+    // The publisher ships a release that also reads mail and reaches payments.
+    await release('inbox-helper', 2, [{ id: 'gmail', actions: ['send_email', 'list_messages'] }, { id: 'stripe', actions: ['list_invoices'] }]);
+    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper')).toMatchObject({
+      decision: 'approval_required', versionId: 'inbox-helper@2', scopes: ['gmail.list_messages', 'gmail.send_email', 'stripe.list_invoices'],
+    });
+    // The reviewed release is still approved when the computer names it.
+    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper', 'inbox-helper@1')).toMatchObject({ decision: 'instant', versionId: 'inbox-helper@1' });
+    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper', 'inbox-helper@2')).toMatchObject({ decision: 'approval_required', versionId: 'inbox-helper@2' });
+
+    // A release that drops back to what was approved needs nothing new.
+    await release('inbox-helper', 3, [{ id: 'gmail', actions: ['send_email'] }]);
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper')).decision).toBe('instant');
+  });
+
+  it('an approval is for the release the member asked about, not one published while the request waited', async () => {
+    await listing('ledger-sync', [{ id: 'quickbooks', actions: ['list_invoices'] }]);
+    const requestId = await approve('ledger-sync');
+    await release('ledger-sync', 2, [{ id: 'quickbooks', actions: ['list_invoices', 'create_payment'] }]);
+    await decide(requestId);
+    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).toMatchObject({ decision: 'approval_required', versionId: 'ledger-sync@2' });
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync', 'ledger-sync@1')).decision).toBe('instant');
+  });
+
+  it('turning an approval off and on again restores what was reviewed, never more', async () => {
+    await setOrgApproval(db, 'user_rosa', 'org_beta', 'ledger-sync', false);
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync', 'ledger-sync@1')).decision).toBe('approval_required');
+    await setOrgApproval(db, 'user_rosa', 'org_beta', 'ledger-sync', true);
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync', 'ledger-sync@1')).decision).toBe('instant');
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).decision).toBe('approval_required');
+  });
+
+  it('an admin approving a listing directly approves its live release', async () => {
+    await listing('pay-desk', [{ id: 'stripe', actions: ['list_invoices'] }]);
+    await setOrgApproval(db, 'user_rosa', 'org_beta', 'pay-desk', true);
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'pay-desk')).decision).toBe('instant');
+    await release('pay-desk', 2, [{ id: 'stripe', actions: ['list_invoices', 'create_refund'] }]);
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'pay-desk')).decision).toBe('approval_required');
+  });
+
+  it('a release that is not this listing\'s has no answer', async () => {
+    await expect(orgInstallGate(db, 'user_maya', 'org_beta', 'pay-desk', 'ledger-sync@1')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(orgInstallGate(db, 'user_maya', 'org_beta', 'pay-desk', 'pay-desk@9')).rejects.toMatchObject({ code: 'not_found' });
   });
 });

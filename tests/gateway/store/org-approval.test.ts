@@ -14,7 +14,10 @@ import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gatewa
 const gallery = AppGalleryCatalogSchema.parse(catalogJson);
 const starter = gallery.apps[0]!;
 const LISTING_ID = `matrix:${starter.id}`;
-type Gate = { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] };
+type Decision = { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] };
+/** The platform's answer: its decision and the release it judged. */
+type Gate = Decision & { versionId: string | null; scopes: string[] };
+const LIVE = "live-release";
 
 let root: string;
 let runtime: StoreRuntime | undefined;
@@ -22,15 +25,16 @@ beforeEach(async () => { root = await mkdtemp(join(await realpath(tmpdir()), "ma
 afterEach(async () => { await runtime?.close(); runtime = undefined; await rm(root, { recursive: true, force: true }); });
 
 /** The real gateway routes and platform client; only the platform's HTTP answers are scripted. */
-function build(answer: { gate: Gate; onGateCheck?(nth: number): void }) {
+function build(answer: { gate: Decision; onGateCheck?(nth: number): void }) {
   let gateChecks = 0;
   const install = vi.fn(async (): Promise<GalleryInstallResult> => { throw new Error("the starter must not be published"); });
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async url => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
+      if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/store/orgs")) return Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] });
-      if (path.endsWith("/store/gate")) { gateChecks += 1; answer.onGateCheck?.(gateChecks); return Response.json(answer.gate); }
+      if (path.endsWith("/store/gate")) { gateChecks += 1; answer.onGateCheck?.(gateChecks); return Response.json({ ...answer.gate, versionId: LIVE, scopes: [] }); }
       return new Response(null, { status: 404 });
     },
   });
@@ -75,12 +79,42 @@ describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix i
 });
 
 describe("createStoreInstallApproval", () => {
-  const instant: Gate = { decision: "instant", risk: "low", reasons: [] };
+  const instant: Gate = { decision: "instant", risk: "low", reasons: [], versionId: LIVE, scopes: [] };
+  const member = async () => [{ id: "org_acme", name: "Acme Studio", role: "member" as const }];
+
+  // Codex r5 P0-2 (round 6). Fault: an approval read per listing, so the answer for whatever
+  // release is live cleared a different release this computer had already downloaded.
+  it("names the release it holds, and only an answer about that release clears it", async () => {
+    const asked: (string | undefined)[] = [];
+    const approval = createStoreInstallApproval({ orgs: member, orgGate: async (_org, _listing, versionId) => { asked.push(versionId); return { ...instant, versionId: versionId ?? LIVE }; } });
+    await approval.require("abc123:garden");
+    await approval.require("abc123:garden", "release-2");
+    expect(asked).toEqual([undefined, "release-2"]);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // The platform judged the live release, not the one about to be published: not an approval.
+    const other = createStoreInstallApproval({ orgs: member, orgGate: async () => instant });
+    expect(await other.decide("abc123:garden", "release-2")).toBe("unavailable");
+    await expect(other.require("abc123:garden", "release-2")).rejects.toMatchObject({ code: "unavailable" });
+    vi.restoreAllMocks();
+  });
+
+  it("an answer that does not say which release it judged is no answer", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // A platform from before approvals were bound to a release.
+    const platform = createStorePlatformClient({
+      url: "http://platform.test", machine: { token: "t", handle: "maya" },
+      fetchImpl: async url => new URL(String(url)).pathname.endsWith("/store/orgs")
+        ? Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] })
+        : Response.json({ decision: "instant", risk: "low", reasons: [] }),
+    });
+    expect(await createStoreInstallApproval(platform).decide("abc123:garden")).toBe("unavailable");
+    vi.restoreAllMocks();
+  });
 
   it("has no gate without a platform or outside an org, and reports the org's decision inside one", async () => {
     expect(await createStoreInstallApproval(null).decide("matrix:folio")).toBeNull();
     expect(await createStoreInstallApproval({ orgs: async () => [], orgGate: async () => instant }).decide("matrix:folio")).toBeNull();
-    const governed = createStoreInstallApproval({ orgs: async () => [{ id: "org_acme", name: "Acme Studio", role: "member" }], orgGate: async () => ({ decision: "approval_required", risk: "broad", reasons: ["gmail"] }) });
+    const governed = createStoreInstallApproval({ orgs: async () => [{ id: "org_acme", name: "Acme Studio", role: "member" }], orgGate: async () => ({ decision: "approval_required", risk: "broad", reasons: ["gmail"], versionId: LIVE, scopes: ["gmail.send_email"] }) });
     expect(await governed.decide("matrix:folio")).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"] });
     await expect(governed.require("matrix:folio")).rejects.toMatchObject({ code: "approval_required" });
   });

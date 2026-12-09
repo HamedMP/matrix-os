@@ -82,7 +82,7 @@ beforeEach(async () => {
   await mkdir(join(homePath, "system"), { recursive: true });
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { "my-crm": { services: { hubspot: ["list_contacts"] } } } }));
 });
-afterEach(async () => { orgGate = null; orgPolicyDown = false; gateChecks = 0; onGateCheck = null; await runtime?.close(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { orgGate = null; orgPolicyDown = false; gateChecks = 0; onGateCheck = null; gateAsked = []; gateJudges = null; await runtime?.close(); await rm(root, { recursive: true, force: true }); });
 
 let currentListing: InstallableListing;
 let lookupListing: ((path: string, signal?: AbortSignal | null) => Promise<Response>) | undefined;
@@ -95,7 +95,11 @@ let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad";
 let orgPolicyDown = false;
 /** Gate decisions the platform was asked for, and a hook that runs before the nth is answered. */
 let gateChecks = 0;
-let onGateCheck: ((nth: number) => void) | null = null;
+let onGateCheck: ((nth: number, versionId: string | null) => void) | null = null;
+/** The release each gate check named (null: none, the live release is judged). */
+let gateAsked: (string | null)[] = [];
+/** Set: the platform answers every gate check about this release, whatever was named. */
+let gateJudges: string | null = null;
 function build(
   artifact: StoreSignedArtifact | ((signal?: AbortSignal | null) => StoreSignedArtifact | Promise<StoreSignedArtifact>),
   namespaceExists?: (slug: string) => Promise<boolean>,
@@ -108,6 +112,8 @@ function build(
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
+      // PostHog has installs and publishing on for this owner (the platform's answer).
+      if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact(init?.signal) : artifact);
       // An update check asks for a batch of live releases in one request; each is answered like a listing read.
       if (path.endsWith("/store/listings/lookup")) {
@@ -136,7 +142,14 @@ function build(
       }
       if ((path.endsWith("/store/orgs") || path.endsWith("/store/gate")) && orgPolicyDown) return Response.json({ error: "unavailable" }, { status: 503 });
       if (path.endsWith("/store/orgs")) return Response.json({ items: orgGate ? [{ id: "org_acme", name: "Acme Studio", role: "member" }] : [] });
-      if (path.endsWith("/store/gate")) { gateChecks += 1; onGateCheck?.(gateChecks); return Response.json(orgGate); }
+      if (path.endsWith("/store/gate")) {
+        // The platform judges the release the computer names, or else the live one, and says which.
+        const asked = new URL(String(url)).searchParams.get("versionId");
+        gateChecks += 1;
+        gateAsked.push(asked);
+        onGateCheck?.(gateChecks, asked);
+        return Response.json({ ...orgGate, versionId: gateJudges ?? asked ?? "live-release", scopes: [] });
+      }
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
@@ -527,6 +540,137 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(gateChecks).toBe(3);
     expect(artifact).not.toHaveBeenCalled();
     expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  // Codex r5 P0-2 (round 6). Fault: the job's last org check was before the download, so an
+  // approval revoked while the artifact was downloaded, staged or migrated still published the app.
+  it("asks the org about the downloaded release right before it publishes: an approval revoked during the install publishes nothing", async () => {
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    const artifact = vi.fn(() => signed(GOOD));
+    const app = build(artifact);
+    // Checks 1-3 are the plan, the start and the job before its download. The fourth is the
+    // publication: the admin revoked the approval while the app was downloaded and staged.
+    onGateCheck = nth => { if (nth === 4) orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] }; };
+    const job = await install(app);
+    expect(job).toMatchObject({ state: "failed", launchPath: null });
+    expect(artifact).toHaveBeenCalledTimes(1);
+    // The last check names the release that was downloaded, not whatever is live by then.
+    expect(gateAsked).toEqual([null, null, null, "11111111-2222-4333-8444-555555555555"]);
+    expect(await readdir(homePath)).not.toContain("apps");
+    await expect(readFile(join(homePath, "data/store-installs/garden.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await gardenGrant()).toBeUndefined();
+    // Approved again, the same app installs.
+    onGateCheck = null;
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    expect((await install(app)).state).toBe("installed");
+  });
+
+  it("an org answer about another release approves nothing: the app with tables is not published and its tables are not committed", async () => {
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    const committed: string[] = [];
+    appRegistry = { register: async (app, beforeCommit) => { await beforeCommit?.(); committed.push(app.slug); } };
+    const app = build(signed(WITH_TABLES));
+    // The platform approves a release, but not the one this computer downloaded.
+    onGateCheck = nth => { if (nth === 4) gateJudges = "99999999-2222-4333-8444-555555555555"; };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await install(app)).toMatchObject({ state: "failed", launchPath: null });
+    vi.restoreAllMocks();
+    expect(gateChecks).toBe(4);
+    expect(committed).toEqual([]);
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  it("an org policy that stops answering during the install publishes nothing", async () => {
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    const app = build(signed(GOOD));
+    onGateCheck = nth => { if (nth === 3) orgPolicyDown = true; };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await install(app)).toMatchObject({ state: "failed", launchPath: null });
+    vi.restoreAllMocks();
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  // Codex r6 P0-2. Fault: My apps updated on the member's consent alone, so an app installed
+  // under the default policy took an update adding mail access that the org never approved.
+  describe("an update goes through the org gate, by release (R-OR-3, R-OR-5)", () => {
+    const V2 = "22222222-2222-4333-8444-555555555555";
+    const mailRelease = (): StoreSignedArtifact => {
+      const next = { ...signed({ ...GOOD, "index.html": "<html>Garden v2</html>" }, {}, privateKey, V2), version: "1.1.0" };
+      return { ...next, capabilities: [next.capabilities[0]!, { id: "gmail", name: "Gmail", optional: true, actions: ["send_email", "list_messages"] }] };
+    };
+    const update = (app: Hono) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true, version: "1.1.0", newAccess: ["gmail.list_messages"] });
+    const unchanged = async () => {
+      expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe(GOOD["index.html"]);
+      expect(JSON.parse(await readFile(join(homePath, "data/store-installs/garden.json"), "utf8"))).toMatchObject({ version: "1.0.0" });
+      expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+      expect((await trashList(homePath)).entries.filter(entry => entry.originalPath.includes("apps/garden"))).toEqual([]);
+    };
+    /** The org approves the installed release only: the one with more access needs an admin. */
+    const approveOnlyInstalled = (_nth: number, versionId: string | null) => {
+      orgGate = versionId === V2 ? { decision: "approval_required", risk: "broad", reasons: ["gmail"] } : { decision: "instant", risk: "low", reasons: [] };
+    };
+
+    it("refuses an update the org has not approved, even with the member's consent, and says the org must approve it", async () => {
+      orgGate = { decision: "instant", risk: "low", reasons: [] };
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
+      onGateCheck = approveOnlyInstalled;
+      const before = gateAsked.length;
+      const refused = await update(app);
+      expect(refused.status).toBe(423);
+      // Not the member's own permission prompt (`approval_required`): nothing they can allow.
+      expect(await refused.json()).toEqual({ error: "org_approval_required" });
+      // The org was asked about the release that would replace the app.
+      expect(gateAsked.slice(before)).toEqual([V2]);
+      await unchanged();
+      // An admin approves that release: the same update goes through.
+      onGateCheck = null;
+      orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+      expect(await (await update(app)).json()).toEqual({ version: "1.1.0" });
+      expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden v2</html>");
+    });
+
+    it("asks again right before the update replaces the app: an approval revoked while it was staged changes nothing", async () => {
+      orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      const before = gateChecks;
+      // The first check of the update passes; the admin revokes before the second, at publication.
+      onGateCheck = nth => { if (nth === before + 2) orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] }; };
+      const refused = await update(app);
+      expect(refused.status).toBe(423);
+      expect(await refused.json()).toEqual({ error: "org_approval_required" });
+      expect(gateAsked.slice(before)).toEqual([V2, V2]);
+      await unchanged();
+    });
+
+    it("does not update while the org policy cannot be read", async () => {
+      orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      orgPolicyDown = true;
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const refused = await update(app);
+      vi.restoreAllMocks();
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toEqual({ error: "unavailable" });
+      await unchanged();
+    });
+
+    it("an owner in no org updates on their own consent, as before", async () => {
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      expect(await (await update(app)).json()).toEqual({ version: "1.1.0" });
+    });
   });
 
   it("a version published while a plan is open is not installed under the old approval (Greptile #4109)", async () => {

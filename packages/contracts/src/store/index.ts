@@ -13,3 +13,4 @@ export * from "./review.js";
 export * from "./analytics.js";
 export * from "./org.js";
 export * from "./kill-list.js";
+export * from "./switches.js";

@@ -76,6 +76,8 @@ function fakeSubmissionPlatform(options: FakeSubmissionOptions = {}) {
   const client = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "machine-token", handle: "sam" },
     fetchImpl: async (url, init) => {
+      // PostHog has installs and publishing on for this owner (the platform's answer).
+      if (new URL(String(url)).pathname.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (String(url).includes("/store/submissions")) {
         const body = StoreSubmissionSchema.parse(JSON.parse(String(init?.body)));
         submitted.push({ auth: new Headers(init?.headers).get("authorization"), body });
