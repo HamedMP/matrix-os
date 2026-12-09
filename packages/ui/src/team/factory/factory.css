@@ -64,3 +64,16 @@
 .fx-form label { display: grid; gap: 4px; }
 .fx-form > div { display: flex; justify-content: flex-end; gap: 8px; }
 @container (max-width: 620px) { .fx-trigger-count { min-width: 0; } .fx-triggers li { flex-wrap: wrap; } .fx-trigger-title { min-width: 150px; } }
+.fx-linked { padding: 20px; }
+.fx-origin { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; background: var(--studio-surface-sunken); border-radius: var(--studio-radius-md); color: var(--studio-text-muted); font: var(--studio-text-small); text-decoration: none; }
+.fx-origin strong { color: var(--studio-text-primary); font-weight: 500; }
+.fx-origin .fx-mark { width: 14px; height: 14px; }
+.fx-linked .fx-summary { color: var(--studio-text-primary); font-size: 14px; margin: 12px 0 6px; }
+.fx-model { display: flex; align-items: center; gap: 4px; color: var(--studio-text-faint); font: var(--studio-text-caption); }
+.fx-origin-card { margin-top: 12px; padding: 16px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); }
+.fx-origin-card header, .fx-origin-card li { display: flex; align-items: center; gap: 8px; }
+.fx-origin-card header .st-pill { margin-left: auto; }
+.fx-origin-card p, .fx-origin-card ol { font: var(--studio-text-small); }
+.fx-origin-card ol { margin: 0; padding: 10px; list-style: none; background: var(--studio-surface-sunken); border-radius: var(--studio-radius-md); }
+.fx-origin-card li + li { margin-top: 6px; }
+.fx-matrix-avatar { width: 22px; height: 22px; display: grid; place-items: center; flex: none; border-radius: 50%; color: var(--studio-tint-text-done); background: var(--studio-tint-done); }
