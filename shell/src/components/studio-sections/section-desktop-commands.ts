@@ -19,6 +19,7 @@ export interface SectionDesktopCommand {
 
 export const SECTION_DESKTOP_COMMANDS: readonly SectionDesktopCommand[] = [
   { id: "app:__browser-runs__", label: "Browser runs", path: "__browser-runs__", flag: "browser_agent_runs", keywords: ["agent browser", "browser use", "approvals"] },
+  { id: "app:__mission-control__", label: "Board", path: "__mission-control__", flag: "agents_mission_control", keywords: ["mission control", "goals", "fleet", "swarm"] },
 ];
 
 /** Registers each section command whose flag is on; re-runs when flags resolve or change. */
