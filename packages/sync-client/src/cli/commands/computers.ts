@@ -40,7 +40,7 @@ export const computersCommand = defineCommand({
             return;
           }
           if (items.length === 0) {
-            console.log("No computers yet. Run `matrix login` to create one, or connect this machine from Settings.");
+            console.log("No computers are visible to this login. Run `mos login` to see your account’s setup options.");
             return;
           }
           console.log(`${"SLOT".padEnd(14)} ${"KIND".padEnd(9)} ${"STATUS".padEnd(12)} NAME`);
