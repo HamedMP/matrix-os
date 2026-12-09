@@ -106,7 +106,8 @@ export function createLocalAgentDetector(options: {
   const env = { ...options.env, PATH: `${options.extraPath}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}` };
 
   async function candidateFolders(): Promise<string[]> {
-    const folders: string[] = [];
+    // Login profiles can replace PATH. Remember this directory for the agent launch too.
+    const folders: string[] = [options.extraPath];
     for (const [dir, bin] of VERSIONED) {
       const root = join(options.home, dir);
       for (const version of newestFirst(await list(root))) folders.push(join(root, version, bin));

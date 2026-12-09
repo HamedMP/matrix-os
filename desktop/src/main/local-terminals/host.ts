@@ -27,6 +27,7 @@ import {
 import { prepareChatTerminalProbe } from "./chat-terminal-probe";
 import { openExistingTerminalReader } from "./existing-terminal";
 import { createLocalAgentDetector, type LocalAgentDetection } from "./agent-detection";
+import { TERMINAL_AGENT_OPTIONS, terminalAgentVisibleInstallCommand } from "@matrix-os/ui/terminal-launch";
 
 const SESSION = "mx";
 // The longest socket herdr-core creates is `<session>.holder.<8 hex>.sock`.
@@ -392,7 +393,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
      */
     async create(
       size: { cols: number; rows: number },
-      launch: { agent?: LocalTerminalAgent; folder?: string; machine?: string } = {},
+      launch: { agent?: LocalTerminalAgent; install?: LocalTerminalAgent; folder?: string; machine?: string } = {},
     ): Promise<string | null> {
       if (launch.machine) {
         // That machine's own shell, in its home (spec 2706 layer 7). Its address is `machine/t7`.
@@ -402,7 +403,13 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
       const cwd = launch.folder ? await folderUnderHome(launch.folder) : options.home;
       const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
       const folder = launch.agent ? await agentFolder(launch.agent) : undefined;
-      const command = launch.agent ? (folder ? withAgentFolder(AGENT_COMMANDS[launch.agent]) : AGENT_COMMANDS[launch.agent]) : undefined;
+      let command = launch.agent ? AGENT_COMMANDS[launch.agent] : undefined;
+      if (command && folder) command = withAgentFolder(command);
+      if (launch.install) {
+        const option = TERMINAL_AGENT_OPTIONS.find(({ id }) => id === launch.install);
+        if (!option?.installPackage) throw new Error("Local agent installer unavailable");
+        command = terminalAgentVisibleInstallCommand(option);
+      }
       return sessions.run({
         argv: command
           ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, command]
@@ -411,6 +418,7 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
         ...(launch.agent ? { labels: { "matrix.agent": launch.agent } } : {}),
         env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS",
           PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
+          ...(launch.install ? { MATRIX_NODE_PREFIX: options.dataDir } : {}),
           ...(folder ? { MATRIX_AGENT_DIR: folder } : {}) },
         size,
         no_parent: true,

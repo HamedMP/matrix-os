@@ -475,6 +475,23 @@ describe("local terminal host against a scripted core", () => {
     expect(runs).toHaveLength(1);
   });
 
+  it("opens a visible Pi installer in its own local shell with a discoverable user prefix", async () => {
+    const runs: Call[] = [];
+    const { host, opts } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: "t9" } }); }
+    });
+    await expect(host.create({ cols: 100, rows: 30 }, { install: "pi" })).resolves.toBe("t9");
+    const { argv, env, cwd, labels, on } = runs[0]!.params;
+    expect(cwd).toBe(opts.home);
+    expect(on).toBeUndefined();
+    expect(labels).toBeUndefined();
+    expect(env).toMatchObject({ MATRIX_NODE_PREFIX: opts.dataDir });
+    expect((env as Record<string, string>).PATH.split(":")).toContain(join(opts.dataDir, "bin"));
+    const command = (argv as string[]).at(-1);
+    expect(command).toContain("printf");
+    expect(command).toContain('npm install -g --ignore-scripts --prefix "$MATRIX_NODE_PREFIX" @earendil-works/pi-coding-agent@1.6.0');
+  });
+
   // Fault detected: Pi installed under another fnm Node version opens as "command not found: pi".
   it("starts an agent found only in a version manager's folder with that folder first on its PATH", async () => {
     const runs: Call[] = [];

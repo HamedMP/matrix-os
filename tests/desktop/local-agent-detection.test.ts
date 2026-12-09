@@ -18,7 +18,7 @@ function detector(stdout: string | Error, now = { t: 0 }, home = fakeHome()) {
     return stdout;
   });
   const detector = createLocalAgentDetector({
-    shell: "/bin/zsh", env: { PATH: "/usr/bin:/bin", HOME: "/Users/me" }, home: "/Users/me", extraPath: "/app/bin", run, now: () => now.t, ...home,
+    shell: "/bin/zsh", env: { PATH: "/usr/bin:/bin", HOME: "/Users/me" }, home: "/Users/me", extraPath: "/Users/me/app/bin", run, now: () => now.t, ...home,
   });
   return { detect: async () => (await detector()).agents, detector, run, now, home };
 }
@@ -31,8 +31,14 @@ describe("This Mac agent detection", () => {
     expect(shell).toBe("/bin/zsh");
     expect(args.slice(0, 3)).toEqual(["-l", "-i", "-c"]);
     expect(args[3]).toContain("command -v");
-    expect(options.env.PATH).toBe("/app/bin:/usr/bin:/bin");
+    expect(options.env.PATH).toBe("/Users/me/app/bin:/usr/bin:/bin");
     expect(options.timeoutMs).toBeGreaterThan(0);
+  });
+
+  it("finds the locally installed agent when the login profile replaces PATH", async () => {
+    const home = fakeHome({}, ["/Users/me/app/bin/pi"]);
+    const { detector: detect } = detector("", { t: 0 }, home);
+    await expect(detect()).resolves.toMatchObject({ agents: { pi: true }, folders: { pi: "/Users/me/app/bin" } });
   });
 
   it("reports only the agents the shell found, ignoring profile noise", async () => {

@@ -284,6 +284,19 @@ describe("local terminal IPC", () => {
     expect(await invoke("local-terminal:read", { id: "t1" })).toEqual({ ok: false });
   });
 
+  it("accepts a known installer only on a fresh local terminal", async () => {
+    const { host, invoke } = setup();
+    const size = { cols: 80, rows: 24 };
+    for (const install of ["claude", "codex", "opencode", "pi"]) {
+      await expect(invoke("local-terminal:create", { ...size, install })).resolves.toEqual({ status: "ready", id: "t2" });
+      expect(host.create).toHaveBeenLastCalledWith(size, { install });
+    }
+    for (const conflicting of [{ install: "unknown" }, { machine: "box" }, { agent: "pi" }, { folder: "projects" }, { command: "custom" }]) {
+      await expect(invoke("local-terminal:create", { ...size, install: "pi", ...conflicting })).rejects.toThrow("invalid request");
+    }
+    expect(host.create).toHaveBeenCalledTimes(4);
+  });
+
   // Fault detected: the renderer can launch an arbitrary program, escape home, or
   // push an oversized or path-shaped file into the core.
   it("accepts only known agents, home-relative folders, bounded names and safe pasted files", async () => {
