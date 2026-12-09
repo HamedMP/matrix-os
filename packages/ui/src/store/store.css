@@ -21,6 +21,8 @@
   height: 100%;
   min-height: 0;
   font-size: 13px;
+  /* Layout follows the Store pane, not the viewport (a narrow window or a phone). */
+  container-type: inline-size;
 }
 
 [data-studio-v2] .matrix-store {
@@ -107,12 +109,12 @@
 .mxst-chip[data-state="needs_connecting"] .mxst-chip__state, .mxst-chip[data-state="failed"] .mxst-chip__state { color: var(--mxs-warning); }
 .mxst-chip[data-state="optional"] .mxst-chip__state, .mxst-chip[data-state="unknown"] .mxst-chip__state { color: var(--mxs-faint); }
 
-.mxst-categories { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; }
+.mxst-categories { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 110px), 1fr)); gap: 12px; }
 .mxst-category { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px; border: 1px solid var(--mxs-border); border-radius: 10px; background: var(--mxs-card); cursor: pointer; }
 .mxst-category:hover { background: var(--mxs-sunken); }
 .mxst-category__icon { color: var(--mxs-accent); }
 
-.mxst-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.mxst-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 12px; }
 .mxst-tile { border: 1px solid var(--mxs-border); border-radius: 12px; padding: 8px 8px 12px; display: flex; flex-direction: column; gap: 6px; }
 [data-studio-v2] .mxst-tile { background: var(--mxs-card); }
 .mxst-tile__art { border: 0; border-radius: 8px; background: var(--mxs-sunken); height: 124px; display: grid; place-items: center; cursor: pointer; }
@@ -124,9 +126,9 @@
 .mxst-creator__avatar { width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; font-size: 9px; font-weight: 700; background: var(--mxs-sunken); }
 .mxst-creator__avatar[data-kind="matrix"] { background: var(--mxs-text); color: var(--mxs-surface); }
 
-.mxst-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; }
+.mxst-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 24px; }
 .mxst-rows { display: flex; flex-direction: column; gap: 6px; }
-.mxst-rows--grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px 24px; }
+.mxst-rows--grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 8px 24px; }
 .mxst-row { display: flex; align-items: center; gap: 12px; }
 .mxst-row__main { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: center; background: none; border: 0; padding: 6px 4px; border-radius: 8px; cursor: pointer; text-align: left; }
 .mxst-row__main:hover { background: var(--mxs-sunken); }
@@ -150,7 +152,7 @@
 .mxst-detail__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 330px); gap: 24px; align-items: start; }
 .mxst-detail__main { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .mxst-detail__aside { display: flex; flex-direction: column; gap: 16px; }
-@media (max-width: 760px) { .mxst-detail__body { grid-template-columns: minmax(0, 1fr); } .mxst-detail__head { flex-wrap: wrap; } }
+@container (max-width: 760px) { .mxst-detail__body { grid-template-columns: minmax(0, 1fr); } .mxst-detail__head { flex-wrap: wrap; } }
 .mxst-card { border: 1px solid var(--mxs-border); border-radius: 12px; padding: 14px 16px; background: var(--mxs-card); }
 .mxst-section-title__count { font-size: 12px; font-weight: 450; margin-left: 6px; }
 .mxst-integrations { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px !important; }
@@ -250,6 +252,8 @@
 .mxst-installed__actions, .mxst-installed__confirm { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 .mxst-limited { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--mxs-warning) 16%, var(--mxs-surface)); color: var(--mxs-warning); }
 .mxst-toast { position: sticky; bottom: 12px; margin-top: 16px; display: inline-flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 10px; background: var(--mxs-text); color: var(--mxs-surface); }
+/* Inverse toast: the shared Button reads --matrix-* tokens, so the toast flips them (Codex r6 P1-5). */
+.mxst-toast { --matrix-fg: var(--mxs-surface); --matrix-border: color-mix(in srgb, var(--mxs-surface) 45%, transparent); --mxs-focus: var(--mxs-surface); }
 .mxst-toast .mxst-btn--soft { background: color-mix(in srgb, var(--mxs-surface) 20%, transparent); color: inherit; }
 @media (max-width: 640px) { .mxst-installed { grid-template-columns: 36px 1fr; } .mxst-installed__chips, .mxst-installed__actions, .mxst-installed__confirm { grid-column: 1 / -1; justify-content: flex-start; } }
 

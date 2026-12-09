@@ -35,7 +35,8 @@ describe("Store app detail laid out as Figma 79.4", () => {
     expect(screen.getByText("Maya Ruiz")).toBeTruthy();
     expect(screen.getByText("Independent creator · 6 apps")).toBeTruthy();
     const meta = screen.getByTestId("mxst-detail-meta");
-    expect(meta.textContent).toBe("★ 4.8 · 312 reviews2.1k installsVersion 1.4.0Money");
+    // Codex r6 P2: the aggregate counts star-only ratings too, so it says ratings.
+    expect(meta.textContent).toBe("★ 4.8 · 312 ratings2.1k installsVersion 1.4.0Money");
   });
 
   it("an app nobody has rated says so instead of showing a zero rating", () => {
@@ -68,6 +69,8 @@ describe("Store app detail laid out as Figma 79.4", () => {
     expect(permissions).toEqual(["GmailRead threads · Send draft", "StripeRead invoices", "Slack (optional)Post message", "Its own database tablesIn your Matrix database"]);
     expect(within(aside).getByText("1.4.0")).toBeTruthy();
     expect(within(aside).getByText("Current")).toBeTruthy();
+    // No date: the listing's updatedAt moves with a pending submission, not the live release (Codex r6 P2).
+    expect(within(within(aside).getByRole("region", { name: "Version history" })).queryByText(/20\d\d/)).toBeNull();
   });
 
   it("an app that uses no integrations has no Works with section and still lists its own tables", () => {

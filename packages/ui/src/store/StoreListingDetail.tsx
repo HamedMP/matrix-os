@@ -43,7 +43,7 @@ export function StoreListingDetail({ listing, inventory, iconUrl, share, reviews
           <p className="mxst-detail__tagline">{listing.tagline}</p>
           <p className="mxst-detail__by"><StoreCreatorAvatar creator={listing.creator} /> <span className="mxst-muted">{creatorLine(listing.creator)}</span></p>
           <p className="mxst-detail__meta" data-testid="mxst-detail-meta">
-            {listing.rating.count > 0 ? <span>★ {listing.rating.average.toFixed(1)} · {listing.rating.count} review{listing.rating.count === 1 ? "" : "s"}</span> : <span>No ratings yet</span>}
+            {listing.rating.count > 0 ? <span>★ {listing.rating.average.toFixed(1)} · {listing.rating.count} rating{listing.rating.count === 1 ? "" : "s"}</span> : <span>No ratings yet</span>}
             {listing.installCount > 0 ? <span>{formatInstalls(listing.installCount)} installs</span> : null}
             <span>Version {listing.version}</span>
             <span>{storeCategoryLabel(listing.category)}</span>
@@ -110,7 +110,6 @@ export function StoreListingDetail({ listing, inventory, iconUrl, share, reviews
             <h3 id="mxst-versions" className="mxst-section-title">Version history</h3>
             <p className="mxst-version">
               <span className="mxst-version__number">{listing.version}</span>
-              <span className="mxst-muted">{new Date(listing.updatedAt).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}</span>
               <span className="mxst-badge">Current</span>
             </p>
           </section>

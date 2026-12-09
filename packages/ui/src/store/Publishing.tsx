@@ -46,7 +46,7 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
       <aside className="mxst-preview" aria-label="How publishing works">
         <h3 className="mxst-section-title">How publishing works</h3>
         <ol className="mxst-highlights">
-          {/* Figma 79.12 copy; its "Public, org-only, or link-only." waits until org-only and link-only work (Codex P0-4). */}
+          {/* Figma 79.12 copy, except: "Public, org-only, or link-only." waits until org-only and link-only work (Codex P0-4), and a blocked secret can't be restored, only fixed or left out (Codex r6 P2). */}
           <li>Local privacy scrub removes secrets before publish.</li>
           <li>You review every removal before it publishes.</li>
           <li>Automated checks · first public release human-reviewed.</li>
