@@ -8,6 +8,7 @@ import { AgentMark, Avatar, ComputerMark, MachineChip } from "../components/iden
 import { BRAND_LOGOS, BrandLogo, type BrandName } from "../components/brand-logo";
 import { AVATAR_COLORS, MemberTile } from "../components/member-tile";
 import { FilterChip, InboxRow } from "../components/activity";
+import { Mascot3D, MASCOTS_3D, type Mascot3DName } from "../components/mascot";
 import { Menu, MenuItem, MenuSeparator } from "../components/popover";
 import { StatusGlyph } from "../components/status";
 import { Board, Row } from "./Board";
@@ -146,6 +147,9 @@ export function Primitives({ notify }: { notify(message: string): void }) {
           ))}
           <MemberTile name="Nova" kind="ai" />
           <MemberTile name="Rex" kind="ai" size={24} />
+        </Row>
+        <Row>
+          {(Object.keys(MASCOTS_3D) as Mascot3DName[]).map((name) => <Mascot3D key={name} name={name} size={64} />)}
         </Row>
       </Board>
       <Board title="Inbox row · Filter chip" node="3314:223965" note="One Activity row everywhere (34.4, 3c.3, 90.x): context + pill, 14 medium title, muted line, fixed actions. The selected row is outlined in its kind's colour." className="col-span-2">
