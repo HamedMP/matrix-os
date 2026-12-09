@@ -27,6 +27,18 @@ export interface ApprovalCardProps {
  * agent's reason, then the decisions its risk class allows. Purchase and delete never offer "for this chat";
  * sign-in is a hand-off (Take control only). ⌘↵ approves while the card has focus.
  */
+type Field = NonNullable<BrowserApproval["fields"]>[number];
+
+/** Stable keys for page fields that may repeat a label ("Passenger", "Passenger"). */
+function keyedFields(fields: readonly Field[]): Array<{ key: string; field: Field }> {
+  const seen = new Map<string, number>();
+  return fields.map((field) => {
+    const count = seen.get(field.label) ?? 0;
+    seen.set(field.label, count + 1);
+    return { key: `${field.label}#${count}`, field };
+  });
+}
+
 export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeControl, ref }: ApprovalCardProps) {
   const handoff = HANDOFF_CLASSES.has(approval.riskClass);
   const offered = browserDecisionsFor(approval.riskClass).filter((decision) => decision !== "cancel");
@@ -57,8 +69,8 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
         <span className="bu-thumb-lg" aria-hidden />
         <dl className="bu-fields">
           <div className="bu-fields-where"><Globe aria-hidden strokeWidth={1.75} />{approval.page ? `${approval.page} · ${approval.origin}` : approval.origin}</div>
-          {fields.map((field, index) => (
-            <div key={`${index}:${field.label}`} className="bu-field">
+          {keyedFields(fields).map(({ key, field }) => (
+            <div key={key} className="bu-field">
               <dt>{field.label}</dt>
               <dd data-mono={field.mono && field.value !== null ? "true" : undefined} data-hidden={field.value === null ? "true" : undefined}>{field.value ?? "hidden"}</dd>
             </div>

@@ -108,6 +108,14 @@ describe("P2 · approvals answer once, only the request on screen", () => {
     expect(document.activeElement).not.toBe(second.closest("[data-testid='browser-approval']"));
   });
 
+  // Fault: two page fields with one label collide and one disappears.
+  it("shows every field even when labels repeat", async () => {
+    const approval = { ...(await seeded("run-booking")).approval!, fields: [{ label: "Passenger", value: "Hamed M." }, { label: "Passenger", value: "Sara K." }] };
+    render(<ApprovalCard approval={approval} computerName="Main computer" onDecide={vi.fn()} />);
+    expect(screen.getByText("Hamed M.")).toBeTruthy();
+    expect(screen.getByText("Sara K.")).toBeTruthy();
+  });
+
   it("says the request changed when the answer arrives late", async () => {
     const client = createBrowserRunsFixtureClient({ now });
     const stale = { ...client, decide: async () => { throw new Error("stale_approval"); } };

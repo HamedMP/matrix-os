@@ -22,7 +22,8 @@ export interface ControlBarProps {
  */
 export function ControlBar({ run, wide, busy, text, canTakeControl = true, omit, onAction }: ControlBarProps) {
   const copy = controlBarCopy(run, wide, canTakeControl);
-  const actions = omit ? copy.actions.filter((action) => !omit.includes(action)) : copy.actions;
+  const hidden = omit && omit.length > 0 ? new Set(omit) : null;
+  const actions = hidden ? copy.actions.filter((action) => !hidden.has(action)) : copy.actions;
   return (
     <div className="bu-bar ph-no-capture" data-mode={copy.mode} data-testid="browser-control-bar" role="toolbar" aria-label="Browser control">
       <span className="bu-bar-text">{canTakeControl ? text ?? copy.text : copy.text}</span>
