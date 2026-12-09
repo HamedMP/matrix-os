@@ -24,6 +24,7 @@ import { encryptSlackToken } from "../../packages/platform/src/slack/security.js
 import type { SlackDatabase } from "../../packages/platform/src/slack/database.js";
 import { createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import { summaryRuntime } from "./slack-summary-runtime-support.js";
+import { ownerRuleHarness } from "./slack-rule-tools-support.js";
 
 it.each([false, true])("routes signed events to two private Chats (channel-wide summaries: %s)", async (channelSummary) => {
   const fixture = await createRealBotStateDatabase();
@@ -90,6 +91,7 @@ it.each([false, true])("routes signed events to two private Chats (channel-wide 
     close.push(worker.close);
     const bridge=registerOwnerSlack({app:gateway,ownerId,token,devTarget:target,summaries:worker,startDrain:false,authority:{authorize:vi.fn()}});
     close.push(bridge.close);
+    let summaryGrant: { id: string; revision: number } | undefined;
     const openApps=()=>createBotResourceGrantService({transact,isActiveManagedAgent,providers:createBotResourceCandidates({
       runtimeOwnerId:ownerId,client:github,githubReview:repo,slackRouteChannels:lane.listChannels})});
     for (const i of [1, 0]) {
@@ -103,10 +105,11 @@ it.each([false, true])("routes signed events to two private Chats (channel-wide 
         candidate.routeKind === "review" && candidate.label.startsWith("#summary "))).toBe(!channelSummary);
       const c = candidates.find(c=>c.routeKind===(i===0?"summary":"review") && c.label.includes("#"+channels[i]!.name));
       expect(c).toBeDefined();
-      await apps.grant(ownerId,id,c!.id);
+      const { grant } = await apps.grant(ownerId,id,c!.id);
+      if (i === 0) summaryGrant = grant;
       expect((await openApps().list(ownerId,id)).grants).toHaveLength(i+1);
     }
-    const eventSeconds = Math.floor(Date.now() / 1000) + 1;
+    let eventSeconds = Math.floor(Date.now() / 1000) + 1;
     async function push(i: number, text: string, sequence = i + 1, eventFields: Record<string, unknown> = {}) {
       const ts = eventSeconds + "." + String(sequence).padStart(6, "0");
       const body=JSON.stringify({type:"event_callback",api_app_id:appId,team_id:teamId,event_id:"EvRoute" + sequence,
@@ -157,6 +160,34 @@ it.each([false, true])("routes signed events to two private Chats (channel-wide 
       expect(runtime.modelRequests).toHaveLength(3);
       expect(JSON.stringify(runtime.modelRequests)).toContain("Linear moved the ticket to In Progress.");
       expect(runtime.modelRequests.every(request => !Array.isArray(request.tools) || request.tools.length === 0)).toBe(true);
+
+      const harness = await ownerRuleHarness({ fixture, context: { enrollment: async () => undefined },
+        enrollment: { access: { ownerId, botId: agents[0]!, chatId: chats[0]!, runtimeId: machineId, grantId: "a".repeat(64) },
+          appId, teamId, channel: { id: "C101", name: "summary" } }, listScopedChannels: lane.listChannels });
+      const instruction = "Summarize every new message in #summary immediately in English, focus on release risks.";
+      const origin = await harness.turn(instruction);
+      const { scopedSource } = await harness.call(origin, { operation: "list" });
+      const { draft } = await harness.call(origin, { operation: "preview", sourceId: scopedSource.sourceId, ownerInstruction: instruction,
+        definition: { trigger: "new_message", cadence: { kind: "immediate" }, focus: "release risks", language: "English" } });
+      expect(await harness.call(await harness.turn(draft.saveCommand), { operation: "confirm", draftId: draft.draftId,
+        ownerInstruction: draft.saveCommand })).toMatchObject({ saved: true });
+      await harness.finish();
+      eventSeconds = Math.floor(Date.now() / 1000) + 1;
+      expect((await push(0, "Linear reported a rollback blocker.", 18, notification)).status).toBe(200);
+      expect((await push(0, "Linear reported a rollback blocker.", 18, notification)).status).toBe(200);
+      expect(await jobCount()).toBe(4);
+      await vi.waitFor(async () => {
+        await worker.drain();
+        expect((await harness.repository.getDetailPage(harness.owner, chats[0]!, { limit: 20 }))?.messages)
+          .toEqual(expect.arrayContaining([expect.objectContaining({ role: "assistant", state: "committed",
+            parts: expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining(`https://app.slack.com/client/${teamId}/C101/${eventSeconds}.000018`) })]) })]));
+        expect(JSON.stringify(runtime.modelRequests.at(-1))).toContain("release risks");
+      }, { timeout: 15_000 });
+      expect(summaryGrant).toBeDefined();
+      await openApps().revoke(ownerId, agents[0]!, summaryGrant!.id, summaryGrant!.revision);
+      expect((await push(0, "Linear posted another update.", 19, notification)).status).toBe(200);
+      expect(await jobCount()).toBe(4);
+      expect(runtime.modelRequests).toHaveLength(4);
       expect(githubCall).not.toHaveBeenCalled();
       expect(api.postMessage).not.toHaveBeenCalled();
       expect(api.addReaction).not.toHaveBeenCalled();
