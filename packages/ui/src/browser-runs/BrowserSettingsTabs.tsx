@@ -67,7 +67,9 @@ function Preferences({ settings, section }: { settings: NonNullable<BrowserRunsC
     queue.current = (queue.current ?? Promise.resolve()).then(async () => {
       if (gen !== generation.current) return settle();
       try {
-        const result = await settings.set({ baseRevision: revision.current ?? base, ...change });
+        // The newer of the last returned revision and the one shown when the change was made: a reload that
+        // brought another device's newer row must not leave the next save on a stale base.
+        const result = await settings.set({ baseRevision: Math.max(revision.current ?? base, base), ...change });
         revision.current = result.revision;
         setSaved(result);
         settle();
