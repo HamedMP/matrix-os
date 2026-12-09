@@ -228,6 +228,8 @@
 .mx-account-quotas__windows [data-level="ok"] { background: var(--studio-status-done); }
 .mx-account-quotas__windows [data-level="warn"] { background: var(--studio-status-needs-you); }
 .mx-pool__rules { padding: 14px; margin-top: 20px; }
+.mx-pool__rules-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.mx-pool__rules-head h4 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; }
 .mx-pool__rules h4 { font-size: 13px; font-weight: 500; margin-block: 12px 6px; }
 .mx-pool__policies { border: 0; margin: 0; padding: 0; }
 .mx-pool__policies legend { font-weight: 600; font-size: 13px; }

@@ -10,7 +10,7 @@ import { Pill } from "../studio/primitives/Pill.js";
 import { Menu } from "../studio/shell/Menu.js";
 
 export interface AccountObservation {
-  windows: readonly { label: string; percent: number; detail: string; showLabel?: boolean }[];
+  windows: readonly { label: string; percent: number; detail: string; showLabel?: boolean; resetsAt?: string | null }[];
   inUseBy?: number;
   harnesses?: readonly PoolHarness[];
   fallbackDetail?: string;

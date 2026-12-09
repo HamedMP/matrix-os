@@ -17,7 +17,7 @@ it("attributes a current allowance only to its exact authenticated account and s
   data.accounts = [account, { ...account, id: "work" }];
   data.accessSources = [source];
   const result = providerPoolObservations(data, now);
-  expect(result.personal?.windows).toEqual([{ label: "Allowance", percent: 61, detail: "61% used" }]);
+  expect(result.personal?.windows).toEqual([{ label: "Allowance", percent: 61, detail: "61% used", resetsAt }]);
   expect(result.personal?.inUseBy).toBeUndefined();
   expect(result.work).toBeUndefined();
   expect(providerPoolObservations(data, Date.parse(resetsAt))).toEqual({});

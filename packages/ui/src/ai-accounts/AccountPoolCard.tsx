@@ -6,7 +6,11 @@ import {
   type PoolHarness,
   type PoolLimitPolicy,
 } from "@matrix-os/contracts/ai-accounts";
-import { useProviderPoolObservations } from "./provider-observations.js";
+import { useProviderPoolObservations, useProviderSnapshot } from "./provider-observations.js";
+import { AccountsOverview } from "./AccountsOverview.js";
+import { SettingsSegmented } from "../settings/SettingsSegmented.js";
+import { InfoTip } from "../studio/primitives/InfoTip.js";
+import { Button } from "../Button.js";
 import { HARNESS_LABELS } from "./harness-labels.js";
 import { AccountQuotaList, type AccountObservation } from "./AccountQuotaList.js";
 import { PoolConflictError, type AccountPoolClient } from "./pool-client.js";
@@ -14,7 +18,7 @@ import { PoolFallbackOrder } from "./PoolFallbackOrder.js";
 import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { Switch } from "../studio/primitives/Switch.js";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, Plus } from "lucide-react";
 
 export const POOL_UNDO_MS = 5_000;
 const POLICY_LABELS: Record<PoolLimitPolicy, string> = {
@@ -58,6 +62,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
   setHarness(harness: PoolHarness): void;
 }) {
   const liveObservations = useProviderPoolObservations();
+  const provider = useProviderSnapshot();
   const policyGroup = useId();
   const [pool, setPool] = useState<AccountPool | null>(null);
   const [local, setLocal] = useState<Members | null>(null);
@@ -170,11 +175,18 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
         </p>
       ) : null}
       {error ? <p className="mx-settings-error" role="alert">The account pool is unavailable right now. <button type="button" className="mx-button" onClick={() => void load()}>Retry</button></p> : null}
-      {pool && <AccountQuotaList members={members} emptyLabel={`No ${HARNESS_LABELS[harness]} accounts yet. Add a subscription, team seat or API key.`} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
+      {provider ? <AccountsOverview snapshot={provider.snapshot} observations={observations ?? liveObservations} now={provider.now}
+        ranks={Object.fromEntries(members.filter(member => member.enabled && member.autoSwitchTarget).map((member, index) => [member.accountRef, index + 1]))} />
+      : pool && <AccountQuotaList members={members} emptyLabel={`No ${HARNESS_LABELS[harness]} accounts yet. Add a subscription, team seat or API key.`} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
         candidates={members.length < 8 ? addable : []}
         onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
       <div className="mx-settings-card mx-pool__rules">
+      {provider ? <header className="mx-pool__rules-head">
+        <h4>Auto-switch <InfoTip label="About auto-switch">Off until you choose a switch below. It moves new runs to the next account at a limit and never swaps a running session. Provider terms may limit using several personal subscriptions.</InfoTip></h4>
+        <SettingsSegmented label="Harness" value={harness} onChange={(id) => { flushRemoval(); setHarness(id); }}
+          options={POOL_HARNESSES.map((id) => ({ id, label: HARNESS_LABELS[id] }))} />
+      </header> : null}
       {pool && <fieldset className="mx-pool__policies">
         <legend>When a limit is hit mid-task</legend>
         {(Object.keys(POLICY_LABELS) as PoolLimitPolicy[]).map(id => <label key={id}>
@@ -185,6 +197,15 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
       </fieldset>}
       <PoolFallbackOrder members={members} observations={observations ?? liveObservations}
         onReorder={next => void save(next)} onRemove={removeMember} />
+      {provider && pool && members.length < 8 && addable.length > 0 ? (
+        <Menu label="Add to fallback order" align="start" trigger={
+          <Button tone="studio" size="sm" variant="ghost"><Plus aria-hidden size={12} />Add to order</Button>
+        } sections={[{ id: "candidates", items: addable.map(candidate => ({
+          id: candidate.accountRef, label: candidate.label,
+          onSelect: () => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
+            position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }]),
+        })) }]} />
+      ) : null}
       {pendingRemoval ? (
         <p className="mx-pool__undo" role="status">
           Removed {pendingRemoval.label}.{" "}

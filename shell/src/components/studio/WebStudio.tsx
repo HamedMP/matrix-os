@@ -112,7 +112,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Opening or activating a tab closes a full page over it, so the requested tab is visible.
   // Opening or activating a tab here also leaves Settings. A focus change alone does not: window focus syncs
   // from the owner's other devices, and Settings must not close under them.
-  const open = useCallback((name: string, path: string) => { setPage(null); setSettingsOpen(false); useWindowManager.getState().openWindow(name, path, 0); }, [setSettingsOpen]);
+  const openBehind = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
+  const open = useCallback((name: string, path: string) => { setSettingsOpen(false); openBehind(name, path); }, [openBehind, setSettingsOpen]);
   const activate = (id: string) => { setPage(null); setSettingsOpen(false); useWindowManager.getState().restoreAndFocusWindow(id); };
   // Any other focus change (palette focusing an open app, a notification, a deep link) also uncovers the tab.
   useEffect(() => useWindowManager.subscribe((state, previous) => {
@@ -125,7 +126,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [chat, openMatrixChat]);
   const openMatrixModelSettings = useCallback(() => openSettings("agents-providers"), [openSettings]);
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
-  useWebStudioStartup({ ...startup, openSettings, open });
+  // Startup restores (Chat, launch links) open behind Settings, so an early Settings open is not closed under the owner.
+  useWebStudioStartup({ ...startup, openSettings, open: openBehind });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
   // Project Chat's file, preview and MCP-settings handoffs (Web Desktop supplies the same from Desktop.tsx).
   const projectNavigation = useMemo(() => ({
