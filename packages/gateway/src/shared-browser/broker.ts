@@ -4,6 +4,7 @@ import { classifyBrowserRisk, type RiskVerdict, type TargetFacts } from "./risk-
 import type { SharedBrowserApprovalRequest } from "./approval-policy.js";
 import type { RiskyStepInput } from "../browser-runs/store.js";
 import type { ScreencastFrame } from "../browser-runs/view-relay.js";
+import type { CdpInputCall } from "./cdp-input.js";
 import type { BrowserRiskClass } from "@matrix-os/contracts/browser-runs";
 
 /** Actions that can change something; reads (snapshot, tabs, status) and waits are never gated. */
@@ -38,6 +39,8 @@ export interface SharedBrowserDriver {
   describeTarget?(input: SharedBrowserAction, signal: AbortSignal): Promise<{ facts: TargetFacts | null; origin: string; page: string }>;
   /** Live view: screencast the agent's current page; returns the stop, or null without a page session. */
   screencast?(onFrame: (frame: ScreencastFrame) => void): (() => void) | null;
+  /** Live view: the owner's input on the agent's current page, in order. */
+  input?(calls: readonly CdpInputCall[], signal: AbortSignal): Promise<void>;
 }
 export class SharedBrowserError extends Error {
   constructor(readonly code: "run_unavailable" | "browser_busy" | "browser_changed" | "observe_again" | "browser_unavailable" | "approval_unavailable" | "invalid_action" | "tab_limit", readonly dispatched = false) {
@@ -475,6 +478,18 @@ export function createSharedBrowserBroker(options: {
     if(!row || !driver.screencast)return null;
     return{start:(onFrame)=>driver.screencast?.(onFrame) ?? (()=>{})};
   }
-  return{openRun,execute,closeRun,resolveCapability,status,observeState,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction,screencastFor};
+  /**
+   * Live-view input (V2): only while the owner has control (`human`) of this exact ledger run. Returns false
+   * otherwise, so a stale viewer can never type into the agent's page.
+   */
+  async function ownerInput(ledgerRunId:string,calls:readonly CdpInputCall[]):Promise<boolean>{
+    const row=active;
+    if(closed || phase!=="human" || !row || row.ledgerRunId!==ledgerRunId)return false;
+    const driver=row.publicDriver ?? options.driver;
+    if(!driver.input)return false;
+    await driver.input(calls,AbortSignal.any([row.signal,AbortSignal.timeout(5_000)]));
+    return true;
+  }
+  return{openRun,execute,closeRun,resolveCapability,status,observeState,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction,screencastFor,ownerInput};
 }
 export type SharedBrowserBroker=ReturnType<typeof createSharedBrowserBroker>;

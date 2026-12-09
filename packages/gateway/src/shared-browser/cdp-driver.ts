@@ -613,6 +613,13 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
       if (!client || !sessionId) return null;
       return screencast.start(sessionId, onFrame);
     },
+    /** The owner's live-view input on the agent's page; the broker allows it only while the owner has control. */
+    async input(calls, signal) {
+      const current = client, session = sessionId;
+      if (!current || !session) throw new SharedBrowserError('browser_unavailable');
+      invalidateObservation();
+      for (const call of calls) await current.request(call.method, call.params, session, signal);
+    },
     /** G3: read the target's risk facts in the page; facts are null when the observation is stale or unreadable. */
     async describeTarget(input, signal) {
       const current = observation;

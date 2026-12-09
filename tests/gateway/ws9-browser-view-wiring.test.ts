@@ -47,6 +47,24 @@ describe("browser view wiring", () => {
     view.close();
   });
 
+  it("maps owner input onto the last frame's size and sends it to the broker, capped at 30 a second", async () => {
+    let emit: ((frame: { data: Uint8Array; cssWidth: number; cssHeight: number; scrollX: number; scrollY: number; ts: number }) => void) | null = null;
+    const ownerInput = vi.fn(async () => true);
+    const view = createBrowserViewWiring({ ownerId: "owner", now: () => 0, ownerInput,
+      screencastFor: () => ({ start: (onFrame) => { emit = onFrame; return () => {}; } }) });
+    view.viewTicket(run("brun_1"));
+    // No frame yet: a tap has no page size to map onto.
+    expect(await view.input("brun_1", { t: "tap", seq: 1, x: 0.5, y: 0.5 })).toBe(false);
+    view.relay.attach({ ownerId: "owner", runId: "brun_1", sink: sink() });
+    emit!({ data: new Uint8Array([1]), cssWidth: 1000, cssHeight: 500, scrollX: 0, scrollY: 0, ts: 0 });
+    expect(await view.input("brun_1", { t: "tap", seq: 2, x: 0.5, y: 0.5 })).toBe(true);
+    expect(ownerInput).toHaveBeenCalledWith("brun_1", expect.arrayContaining([
+      expect.objectContaining({ params: expect.objectContaining({ type: "mousePressed", x: 500, y: 250 }) })]));
+    const results = await Promise.all(Array.from({ length: 40 }, () => view.input("brun_1", { t: "text", text: "a" })));
+    expect(results.filter(Boolean)).toHaveLength(29);
+    view.close();
+  });
+
   it("closes every viewer on shutdown", () => {
     const view = createBrowserViewWiring({ ownerId: "owner", screencastFor: () => ({ start: () => () => {} }) });
     view.viewTicket(run("brun_1"));

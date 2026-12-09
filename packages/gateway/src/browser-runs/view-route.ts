@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
-import { BrowserViewClientFrameSchema } from "@matrix-os/contracts/browser-runs";
+import { BrowserViewClientFrameSchema, type BrowserViewClientFrame } from "@matrix-os/contracts/browser-runs";
 import type { BrowserViewRelay, ViewSink } from "./view-relay.js";
 
 /** Also in auth.ts `WS_QUERY_TOKEN_PATH_PATTERNS`: browsers can't set headers on a WebSocket upgrade. */
@@ -23,6 +23,8 @@ export function registerBrowserViewWebSocket(options: {
   ownerId: string;
   /** The interactive owner session (never an app, token or delegated principal). */
   isOwner(context: Context): boolean;
+  /** V2: a schema-valid owner input frame; the receiver decides whether it reaches the page. */
+  onInput?(runId: string, frame: BrowserViewClientFrame): void;
 }): void {
   const path = "/ws/browser/runs/:runId/view";
   options.app.get(path, async (c, next) => {
@@ -58,16 +60,16 @@ export function registerBrowserViewWebSocket(options: {
       },
       onMessage(event, ws) {
         const raw = typeof event.data === "string" ? event.data : null;
-        let valid = false;
+        let frame: BrowserViewClientFrame | null = null;
         if (raw !== null && raw.length <= MAX_CLIENT_FRAME_CHARS) {
           try {
-            valid = BrowserViewClientFrameSchema.safeParse(JSON.parse(raw)).success;
+            frame = BrowserViewClientFrameSchema.safeParse(JSON.parse(raw)).data ?? null;
           } catch (error: unknown) {
             if (!(error instanceof SyntaxError)) throw error;
           }
         }
-        // Owner input is wired in V2; until then a valid frame is ignored.
-        if (!valid) ws.close(1008, "Invalid frame");
+        if (!frame) { ws.close(1008, "Invalid frame"); return; }
+        options.onInput?.(runId, frame);
       },
       onClose() {
         handle?.detach();
