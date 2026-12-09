@@ -3,7 +3,7 @@ import type { StorePublisherListing } from "../../../packages/contracts/src/stor
 import { listingStateLine } from "../../../packages/ui/src/store/listing-state.js";
 
 const base = (latest: StorePublisherListing["latest"], extra: Partial<StorePublisherListing> = {}): StorePublisherListing => ({
-  listingId: "l", slug: "garden", name: "Garden", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 }, latest, ...extra,
+  listingId: "l", slug: "garden", name: "Garden", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 }, live: null, latest, ...extra,
 });
 const v = (state: NonNullable<StorePublisherListing["latest"]>["state"], extra: Partial<NonNullable<StorePublisherListing["latest"]>> = {}) => ({
   versionId: "v", version: "1.1.0", state, reviewRequired: true, submittedAt: "2026-12-08T03:00:00.000Z", decidedAt: null, checks: [], review: null, ...extra,

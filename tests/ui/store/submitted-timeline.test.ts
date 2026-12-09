@@ -4,7 +4,7 @@ import { timelineSteps } from "../../../packages/ui/src/store/submitted-timeline
 
 const draft = { visibility: "public" as const, submission: { listingId: "l", versionId: "v", version: "1.0.0", submittedAt: "2026-12-08T03:00:00.000Z" } };
 const listing = (latest: Partial<NonNullable<StorePublisherListing["latest"]>>): StorePublisherListing => ({
-  listingId: "l", slug: "garden", name: "Garden", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 },
+  listingId: "l", slug: "garden", name: "Garden", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 }, live: null,
   latest: { versionId: "v", version: "1.0.0", state: "checks", reviewRequired: true, submittedAt: "2026-12-08T03:00:00.000Z", decidedAt: null, checks: [], review: null, ...latest },
 });
 
