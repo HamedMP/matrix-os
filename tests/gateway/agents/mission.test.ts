@@ -243,13 +243,16 @@ describe("agent pages, mentions and backlinks (block model)", () => {
       lineageId: "author", text: "Read this note.\npassword=synthetic-value\nEnd of note.",
       refs: [], clientRequestId: randomUUID(),
     });
+    expect((await pages.page(OWNER, "author")).blocks).toContainEqual(
+      expect.objectContaining({ id: blockId, kind: "message", text: expect.stringContaining("Read this note.") }),
+    );
     await pages.send(OWNER, { lineageId: "reader", text: "Use the note.", clientRequestId: randomUUID(),
       refs: [{ lineageId: "author", blockId }] });
     const [ownerId, reader, delivered] = send.mock.calls[1]!;
     expect([ownerId, reader]).toEqual([OWNER, "reader"]);
     expect(delivered).toContain(`[ref author/${blockId}]`);
     expect(delivered).toContain("Read this note.\n[redacted]\nEnd of note.");
-    expect(delivered).not.toMatch(/synthetic-value|delivery:|Unsupported block/);
+    expect(delivered).not.toMatch(/synthetic-value|delivery:|refsKey:|claimedAt:|Unsupported block/);
   });
 
   it("rebuilds legacy mention excerpts from the complete source and hides archived source text", async () => {
