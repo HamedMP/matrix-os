@@ -143,6 +143,12 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
   fireEvent.click(screen.getByRole("tab", { name: "Board 17" }));
   expect(screen.getByTestId("agents-board")).toHaveTextContent("Goals board");
+  // Figma 85.1/85.13: Board keeps the page's grouping, computer filter and New agent; picking a grouping shows Running.
+  expect(screen.getByRole("group", { name: "Group agents by" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /All computers/ })).toBeVisible();
+  fireEvent.click(within(screen.getByRole("group", { name: "Group agents by" })).getByRole("button", { name: "Machine" }));
+  expect(screen.getByRole("tab", { name: /^Running/ })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
 
   const at = "2026-12-08T10:00:00.000Z";
   const item = ActivityInboxItemSchema.parse({
