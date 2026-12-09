@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import { writeUtf8FileAtomic } from "./atomic-write.js";
 import { SESSION_NAME_PATTERN, validateSessionName } from "./names.js";
 
-export const AgentKindSchema = z.enum(["claude", "codex", "opencode", "pi"]);
+export const AgentKindSchema = z.enum(["claude", "codex", "opencode", "pi", "antigravity"]);
 export type AgentKind = z.infer<typeof AgentKindSchema>;
 
 export const AgentEventTypeSchema = z.enum([
@@ -12,6 +12,7 @@ export const AgentEventTypeSchema = z.enum([
   "turn-started",
   "attention-requested",
   "turn-completed",
+  "turn-failed",
   "session-ended",
   "subtitle-updated",
   "action-updated",
@@ -339,7 +340,7 @@ function phaseForEvent(type: AgentEventType, current?: AgentSessionPhase): Agent
   if (type === "turn-started") return "running";
   if (type === "attention-requested") return "waiting";
   if (type === "turn-completed") return "completed";
-  if (type === "session-ended") return "ended";
+  if (type === "session-ended" || type === "turn-failed") return "ended";
   if (type === "metadata-updated") return current ?? "started";
   if (type === "action-updated" && current === "waiting") return "running";
   return current ?? "running";

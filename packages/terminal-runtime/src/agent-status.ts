@@ -125,6 +125,8 @@ export function agentStatusForHookEvent(event: string): TerminalAgentStatusWord 
       return "working";
     case "attention-requested":
       return "blocked";
+    case "turn-failed":
+      return "error";
     case "turn-completed":
       return "done";
     default:
