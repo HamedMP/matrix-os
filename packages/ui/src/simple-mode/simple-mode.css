@@ -1,0 +1,83 @@
+/* Simple mode (spec 2799, Figma 52: 31.1, 31.2, 31.4). Studio tokens only; Light and Dark follow the
+ * Studio theme on [data-studio-v2]. */
+
+/* Sidebar (31.1 left, Workspace nav 3136:80575) */
+.sm-sidebar { display: flex; flex-direction: column; gap: 2px; padding: 8px; height: 100%; background: var(--studio-surface-chrome); color: var(--studio-text-primary); }
+.sm-org { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 8px; }
+.sm-org-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: var(--studio-radius-sm); background: var(--studio-tint-info); color: var(--studio-tint-text-info); font: var(--studio-text-caption-medium); }
+.sm-org-text { display: flex; flex-direction: column; min-width: 0; }
+.sm-org-text strong { font: var(--studio-text-body-medium); }
+.sm-org-text span { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sm-nav { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.sm-nav-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: var(--studio-size-row, 30px); padding: 0 8px; border: 0;
+  border-radius: var(--studio-radius-md); background: transparent; color: var(--studio-text-primary); font: var(--studio-text-body); text-align: left; cursor: pointer;
+}
+.sm-nav-item svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-muted); }
+.sm-nav-item:hover { background: var(--studio-sidebar-hover); }
+.sm-nav-item[aria-current="page"] { background: var(--studio-sidebar-selected); }
+.sm-nav-item:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: -2px; }
+.sm-nav-label { flex: 1; min-width: 0; }
+.sm-nav-count { font: var(--studio-text-caption-medium); color: var(--studio-text-muted); }
+
+/* Page frame */
+.sm-page { display: flex; flex-direction: column; gap: 18px; padding: 32px 48px; min-height: 100%; background: var(--studio-surface-base); color: var(--studio-text-primary); overflow-y: auto; }
+.sm-page h2 { margin: 0; }
+.sm-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sm-page-head h2 { display: flex; align-items: center; gap: 8px; font: var(--studio-text-title); }
+.sm-head-actions { display: flex; gap: 8px; }
+.sm-empty { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+
+/* Home (31.1) */
+.sm-greeting { display: flex; flex-direction: column; gap: 4px; }
+.sm-greeting h2 { font: var(--studio-text-display); letter-spacing: var(--studio-text-display-tracking); }
+.sm-greeting p { margin: 0; font: var(--studio-text-body); color: var(--studio-text-muted); }
+.sm-suggestions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sm-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-full); background: transparent; color: var(--studio-text-primary); font: var(--studio-text-small); cursor: pointer;
+}
+.sm-chip svg { width: 12px; height: 12px; }
+.sm-chip:hover { background: var(--studio-surface-hover); }
+.sm-chip:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
+.sm-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.sm-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); background: var(--studio-surface-base); }
+.sm-card h3 { margin: 0; font: var(--studio-text-heading); }
+.sm-rows { list-style: none; margin: 0; padding: 0; }
+.sm-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--studio-border-default); }
+.sm-row > svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-muted); }
+.sm-row-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.sm-row-text strong { font: var(--studio-text-body-medium); }
+.sm-row-text span { font: var(--studio-text-small); color: var(--studio-text-muted); }
+/* Figma 31.1 rows stay on one line; long text ends in an ellipsis. */
+.sm-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-row-end { flex: none; }
+
+/* Automations (31.2) */
+.sm-describe { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); }
+.sm-describe svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-muted); }
+.sm-describe input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--studio-text-primary); font: var(--studio-text-body); outline: none; }
+.sm-describe:focus-within { border-color: var(--studio-ring); }
+.sm-auto-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); }
+.sm-auto-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border-top: 1px solid var(--studio-border-default); }
+.sm-auto-row:first-child { border-top: 0; }
+.sm-auto-row > svg { width: 18px; height: 18px; flex: none; color: var(--studio-text-muted); }
+.sm-auto-runs { width: 80px; text-align: right; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.sm-auto-conflict { display: flex; align-items: center; gap: 8px; flex-basis: 100%; padding-left: 32px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+
+/* Result (31.4) */
+.sm-summary { margin: 0; font: var(--studio-text-body); }
+.sm-chart { display: flex; align-items: flex-end; gap: 46px; height: 220px; padding: 16px 34px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); }
+.sm-bar-col { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; }
+.sm-bar-track { display: flex; align-items: flex-end; flex: 1; width: 34px; }
+.sm-bar { width: 100%; border-radius: 4px 4px 0 0; background: var(--studio-status-info); }
+.sm-bar[data-best] { background: var(--studio-status-done); }
+.sm-bar-label { font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.sm-bar-value { font: var(--studio-text-caption-medium); }
+.sm-sources { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); }
+.sm-sources strong { font: var(--studio-text-small-medium); }
+.sm-sources ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 16px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .sm-nav-item, .sm-chip { transition: background-color var(--studio-motion-hover, 120ms) ease; }
+}
