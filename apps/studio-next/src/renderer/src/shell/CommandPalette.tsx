@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useClient } from "@/platform/client";
 import type { CommandDefinition, Glyph, SessionRow, Tab } from "@/platform/feature";
 import { IS_MAC, formatKeys } from "@/platform/keys";
+import { fixtureActive } from "@/platform/launch";
 import { registry } from "@/platform/registry";
 import { useSessionRows } from "@/platform/session-rows";
 import { shellContext } from "@/platform/shell-context";
@@ -83,6 +84,8 @@ function Palette({ mode, onClose }: { mode: "all" | "computers"; onClose(): void
     return buildPalette({
       query,
       recent: recent.filter((tab) => registry.surfaces.has(tab.kind)),
+      // DESIGN FIXTURE: with ?fixture=figma and nothing opened yet, Recent shows the sample sessions (3b.9).
+      ...(fixtureActive("figma") ? { recentRows: rows.filter((row) => row.computer) } : {}),
       rows,
       commands,
       rail: registry.rail,

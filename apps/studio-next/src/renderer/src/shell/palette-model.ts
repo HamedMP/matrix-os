@@ -27,6 +27,8 @@ interface Described { icon?: Glyph | undefined; context?: string | null; keys?: 
 export interface PaletteInput {
   query: string;
   recent: readonly Tab[];
+  /** Shown as Recent when no tab was opened yet (the Figma design fixture). */
+  recentRows?: readonly SessionRow[];
   rows: readonly SessionRow[];
   commands: readonly CommandDefinition[];
   rail: readonly RailItem[];
@@ -71,10 +73,15 @@ export function buildPalette(input: PaletteInput): PaletteSection[] {
   };
 
   if (!query) {
-    const recent = input.recent.slice(0, RECENT_LIMIT).map((tab): PaletteEntry => {
-      const described = input.describeTab(tab);
-      return { id: `tab:${tab.id}`, label: tab.title, icon: described.icon, context: described.context ?? null, run: described.run };
-    });
+    const recent = input.recent.length
+      ? input.recent.slice(0, RECENT_LIMIT).map((tab): PaletteEntry => {
+        const described = input.describeTab(tab);
+        return { id: `tab:${tab.id}`, label: tab.title, icon: described.icon, context: described.context ?? null, run: described.run };
+      })
+      : (input.recentRows ?? []).slice(0, RECENT_LIMIT).map((row): PaletteEntry => {
+        const described = input.describeRow(row);
+        return { id: `row:${row.id}`, label: row.title, icon: row.icon, context: described.context ?? null, run: described.run };
+      });
     const byId = new Map(input.commands.map((command) => [command.id, command]));
     const featured = FEATURED_ACTIONS.flatMap((id) => (byId.has(id) ? [commandEntry(byId.get(id)!)] : []));
     const actions = featured.length ? featured : input.commands.slice(0, ACTION_LIMIT).map(commandEntry);
