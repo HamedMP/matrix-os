@@ -1,5 +1,10 @@
 import { TerminalGridSizeSchema, type TerminalRef, type TerminalWorkspace } from "@matrix-os/contracts";
 
+/** Spec 2772 tab-sizing: herdr terminals are sized by their own viewers. Off by default. */
+export function tabSizingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.MATRIX_TERMINAL_TAB_SIZING === "1";
+}
+
 export interface TerminalSizeListener {
   onDisconnect?: () => void | Promise<void>;
   onCanonicalSize?: (size: { cols: number; rows: number }, revision: number) => void | Promise<void>;
