@@ -7,6 +7,7 @@ import { BrowserRunsView } from "./BrowserRunsView.js";
 import { ChatBrowserRuns } from "./ChatBrowserRuns.js";
 import { studioHost } from "../studio/registry/studio-host.js";
 import { BROWSER_RUNS_TITLE, browserRunsClient, browserRunsTabRef } from "./default-client.js";
+import { focusBrowserRun } from "./run-focus.js";
 
 /** Right panel › Agent browser, bound to the shared client. */
 export function AgentBrowserTab({ context }: { context: RightPanelContext }) {
@@ -38,7 +39,10 @@ export function ChatBrowserRunsSlot({ chatId, onWatch, onOpenInBrowser, onOpenSe
   const host = studioHost.host;
   return (
     <ChatBrowserRuns client={browserRunsClient()} chatId={chatId} onOpenInBrowser={onOpenInBrowser}
-      onWatch={onWatch ?? ((run) => host.openTab(browserRunsTabRef(run.computerId), { title: BROWSER_RUNS_TITLE }))}
+      onWatch={onWatch ?? ((run) => {
+        focusBrowserRun(run.runId);
+        host.openTab(browserRunsTabRef(run.computerId), { title: BROWSER_RUNS_TITLE });
+      })}
       onOpenSettings={onOpenSettings ?? (() => host.openSettings("browser"))} />
   );
 }

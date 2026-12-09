@@ -4,7 +4,7 @@ import { browserDecisionsFor, type BrowserApproval, type BrowserDecision } from 
 import { Button } from "../Button.js";
 import { Kbd } from "../studio/primitives/Kbd.js";
 import { Pill } from "../studio/primitives/Pill.js";
-import { approvalDecisionLabel } from "./run-copy.js";
+import { approvalAmount, approvalDecisionLabel } from "./run-copy.js";
 
 /** Sign-in and credential steps are hand-offs: only the owner can do them, so the card offers Take control. */
 const HANDOFF_CLASSES: ReadonlySet<BrowserApproval["riskClass"]> = new Set(["sign_in", "credentials"]);
@@ -28,7 +28,12 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
   const handoff = HANDOFF_CLASSES.has(approval.riskClass);
   const offered = browserDecisionsFor(approval.riskClass).filter((decision) => decision !== "cancel");
   const offersChatGrant = offered.includes("allow_in_chat");
-  const fields = approval.fields ?? [];
+  // The server-set amount always shows, even when the page fields don't repeat it.
+  const price = approvalAmount(approval);
+  const pageFields = approval.fields ?? [];
+  const fields = price && !pageFields.some((field) => field.label === "Amount")
+    ? [{ label: "Amount", value: `${price} ${approval.currency}`, mono: true }, ...pageFields]
+    : pageFields;
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (handoff || busy || event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;

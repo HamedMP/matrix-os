@@ -159,6 +159,12 @@ describe("Approval card kinds (84.0 Browser/Approval)", () => {
     expect(onDecide).toHaveBeenCalledWith("not_now");
   });
 
+  // Fault: a purchase whose page fields omit the price asks the owner to approve blind.
+  it("always shows the server-set amount of a purchase", () => {
+    render(<ApprovalCard approval={{ ...base, title: "Pixel wants to buy 1 ticket", riskClass: "purchase", amountMinor: 41230, currency: "USD" }} computerName="Main computer" onDecide={vi.fn()} />);
+    expect(screen.getByText("$412.30 USD")).toBeTruthy();
+  });
+
   it("offers Approve once for a delete", () => {
     render(<ApprovalCard approval={{ ...base, title: "Cancel subscription", riskClass: "delete" }} computerName="Main computer" onDecide={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy();
@@ -189,6 +195,11 @@ describe("Needs you hand-off and the overlay (84.13, 84.14)", () => {
     cleanup();
     render(<OverlayBrowserRun run={await client.get({ runId: "run-pay" })} onAction={vi.fn()} onDecide={vi.fn()} />);
     // Fault: a purchase approved by voice.
+    expect(screen.queryByText("Say “yes” to approve.")).toBeNull();
+    cleanup();
+    const signIn = { ...booking, approval: { ...booking.approval!, riskClass: "sign_in" as const } };
+    render(<OverlayBrowserRun run={signIn} onAction={vi.fn()} onDecide={vi.fn()} />);
+    // Fault: the owner is told to say yes to a sign-in only they can do.
     expect(screen.queryByText("Say “yes” to approve.")).toBeNull();
   });
 

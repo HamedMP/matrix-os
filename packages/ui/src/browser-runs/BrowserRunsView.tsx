@@ -9,6 +9,7 @@ import { ApprovalCard } from "./ApprovalCard.js";
 import { LiveTile } from "./LiveTile.js";
 import { RunCard } from "./RunCard.js";
 import { groupRunsByComputer, hasActiveRun, type ComputerRunGroup } from "./run-copy.js";
+import { useFocusedBrowserRun } from "./run-focus.js";
 import { StepList } from "./StepList.js";
 import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh } from "./use-live-refresh.js";
 import { useRunActions, type RunActions } from "./use-run-actions.js";
@@ -58,7 +59,14 @@ function SelectedRun({ client, run, actions }: { client: BrowserRunsClient; run:
 export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }: { client: BrowserRunsClient; refreshMs?: number }) {
   const runs = useSectionResource((signal) => client.list({ limit: 100 }, { signal }), "runs:all");
   const access = useSectionResource((signal) => client.agentAccess.list({ signal }), "access:all");
-  const [selected, setSelected] = useState<string | null>(null);
+  // A Watch or Steps from Chat selects its run, here or in an already-open tab.
+  const focused = useFocusedBrowserRun();
+  const [selected, setSelected] = useState<string | null>(focused);
+  const [seenFocus, setSeenFocus] = useState(focused);
+  if (focused !== seenFocus) {
+    setSeenFocus(focused);
+    setSelected(focused);
+  }
   const actions = useRunActions(client, runs.reload, (_action, run) => setSelected(run.runId));
   const list = runs.data?.runs ?? [];
   useLiveRefresh(hasActiveRun(list), runs.reload, refreshMs);

@@ -150,6 +150,7 @@ export function controlBarCopy(run: BrowserRun, wide = false): ControlBarCopy {
     case "owner_control":
       return { mode: "you", actions: ["hand_back", "stop"], primary: "hand_back", text: `You have control · ${run.actorLabel} paused` };
     case "first_use":
+      return { mode: "waiting", actions: ["allow", "not_now"], primary: "allow", text: `Let agents use the browser on ${run.computerName}?` };
     case "queued":
       return { mode: "queued", actions: ["stop"], primary: null, text: `Waiting for a browser on ${run.computerName}` };
     default:

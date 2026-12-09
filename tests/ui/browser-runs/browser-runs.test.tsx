@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  AgentBrowserPanel, BrowserRunStepsAside, BrowserRunsView, ControlBar, controlBarCopy, createBrowserRunsFixtureClient, followedRun, formatRunDuration, groupRunsByComputer,
+  AgentBrowserPanel, BrowserRunStepsAside, BrowserRunsView, ControlBar, controlBarCopy, focusBrowserRun, createBrowserRunsFixtureClient, followedRun, formatRunDuration, groupRunsByComputer,
   runActionWeight, runCardCopy,
 } from "../../../packages/ui/src/browser-runs/index.js";
 
@@ -91,6 +91,18 @@ describe("Agent browser right panel (84.1, 84.2, 84.5)", () => {
     expect(screen.queryByRole("button", { name: "Observe" })).toBeNull();
   });
 
+  // Fault: the followed run asks first use but the panel only offers Stop.
+  it("offers Allow and Not now when the followed run asks first use", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const first = await client.get({ runId: "run-first" });
+    const only = { ...client, list: async () => ({ runs: [first], nextCursor: null }) };
+    render(<AgentBrowserPanel client={only} computerId="computer:primary" refreshMs={0} />);
+    const bar = await screen.findByTestId("browser-control-bar");
+    expect(within(bar).getByText("Let agents use the browser on Main computer?")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Allow" }));
+    await waitFor(async () => expect((await client.agentAccess.get({ computerId: "computer:primary" })).revision).toBe(1));
+  });
+
   it("shows the empty state when no agent is browsing, and Retry on failure", async () => {
     render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ scenario: "empty" })} computerId="computer:primary" refreshMs={0} />);
     expect(await screen.findByText("No agent is browsing")).toBeTruthy();
@@ -139,6 +151,14 @@ describe("Browser runs tiles (84.15)", () => {
     const approval = await screen.findByTestId("browser-approval");
     fireEvent.click(within(approval).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(screen.getByText("2 browsing · 1 queued")).toBeTruthy());
+  });
+
+  // Fault: Watch from Chat opens the tab with nothing selected.
+  it("selects the run a Chat Watch asked for", async () => {
+    focusBrowserRun("run-booking");
+    render(<BrowserRunsView client={createBrowserRunsFixtureClient({ now })} refreshMs={0} />);
+    expect(await screen.findByTestId("browser-approval")).toBeTruthy();
+    expect(screen.getByTestId("browser-run-card").getAttribute("data-state")).toBe("waiting_approval");
   });
 
   // Fault: a stale write (revision moved on) silently reverts the screen; the user must be told.

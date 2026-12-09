@@ -1,4 +1,4 @@
-import type { BrowserDecision, BrowserRun } from "@matrix-os/contracts/browser-runs";
+import type { BrowserDecision, BrowserRiskClass, BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
@@ -56,6 +56,9 @@ export function BrowserHandoffCard({ run, actorKind, busy, onTakeControl, onStop
   );
 }
 
+/** Purchases are always a tap; hand-offs are the owner's to do, so voice never approves them. */
+const NO_VOICE_APPROVAL: ReadonlySet<BrowserRiskClass> = new Set(["purchase", "sign_in", "credentials", "upload", "permission"]);
+
 export interface OverlayBrowserRunProps {
   run: BrowserRun;
   busy?: boolean;
@@ -76,7 +79,7 @@ export function OverlayBrowserRun({ run, busy, onAction, onDecide }: OverlayBrow
         <>
           <ApprovalCard approval={run.approval} computerName={run.computerName} busy={busy}
             onDecide={(decision) => onDecide(run, decision)} onTakeControl={() => onAction("take_control", run)} />
-          {run.approval.riskClass === "purchase" ? null : <span className="bu-caption">Say “yes” to approve.</span>}
+          {NO_VOICE_APPROVAL.has(run.approval.riskClass) ? null : <span className="bu-caption">Say “yes” to approve.</span>}
         </>
       ) : null}
     </div>
