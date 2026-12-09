@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BOARD_VISIBLE_ROWS, createMissionFixtureClient, hiddenGoalsLine, layerStateLine, moveSteps, pct, programCountPills, registerMissionControlStudio, sortGoals, untilReset,
 } from "../../../packages/ui/src/mission-control/index.js";
+import { mentionQuery } from "../../../packages/ui/src/mission-control/MentionComposer.js";
 import { settingsPages, visibleSettingsPages } from "../../../packages/ui/src/settings/registry.js";
 import { studioCommands, tabSurfaces, visibleEntries } from "../../../packages/ui/src/studio/registry/registries.js";
 
@@ -45,6 +46,13 @@ describe("board model", () => {
       { text: "Starting Codex · Main computer…", status: "current" },
       { text: "Stop Claude after start", status: "waiting" },
     ]);
+  });
+
+  it("finds the @query being typed", () => {
+    expect(mentionQuery("Compare @ws9")).toBe("ws9");
+    expect(mentionQuery("@")).toBe("");
+    expect(mentionQuery("mail me@example.com")).toBeNull();
+    expect(mentionQuery("done @ws9 ")).toBeNull();
   });
 });
 
