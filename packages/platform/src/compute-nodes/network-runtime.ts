@@ -31,6 +31,7 @@ export async function createComputeNetworkRuntime(deps: {
   }
   const routes = createManagedEnrollmentApp({
     db: deps.db, managed, publicOrigin: origin, canIssue: deps.canIssue,
+    allowHttpLoopback: deps.env.NODE_ENV !== "production",
     edgeSecret: deps.env.EDGE_ROUTER_SECRET, installerSha256: deps.env.MATRIX_NODE_INSTALLER_SHA256,
     humanOwner: computeEnrollmentOwner({ db: deps.db, clerkAuth: deps.clerkAuth,
       platformJwtSecret: deps.env.PLATFORM_JWT_SECRET ?? "", publicOrigin: appOrigin(deps.env) }),

@@ -52,15 +52,24 @@ export const COMPUTE_NODE_INSTALLER_URL = "https://get.matrix-os.com";
 /** matrix-node's default platform; a command for any other platform names it. */
 export const COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN = "https://app.matrix-os.com";
 
+/** Origins appear in pairing links and the install command. Keep them canonical and shell-safe. */
+export function isComputeEnrollmentOrigin(value: string, allowHttpLoopback = false): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.origin !== value || !/^(?:[a-z0-9._-]+|\[[a-f0-9:]+\])$/i.test(url.hostname)) return false;
+  if (url.protocol === "https:") return true;
+  return allowHttpLoopback && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+}
+
 /**
  * The one-line "Add a computer" command (spec 2798 §3.3). It carries only the single-use pair code:
  * no token, key or owner id. The installer verifies its own SHA-256 and signature (WS-2), then
- * `matrix-node` enrolls with the code at `platformOrigin`, which must be a bare https origin.
+ * `matrix-node` enrolls with the code at `platformOrigin`, a bare HTTPS origin or an explicitly enabled development loopback.
  */
-export function buildComputeNodeInstallCommand(userCode: string, request: InstallCommandRequest, platformOrigin: string = COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN): string {
+export function buildComputeNodeInstallCommand(userCode: string, request: InstallCommandRequest, platformOrigin: string = COMPUTE_NODE_DEFAULT_PLATFORM_ORIGIN,
+  options: { allowHttpLoopback?: boolean } = {}): string {
   const code = PairingCodeSchema.parse(userCode);
-  const origin = URL.canParse(platformOrigin) ? new URL(platformOrigin) : null;
-  if (!origin || origin.protocol !== "https:" || origin.origin !== platformOrigin) throw new Error("Invalid platform origin");
+  if (!isComputeEnrollmentOrigin(platformOrigin, options.allowHttpLoopback)) throw new Error("Invalid platform origin");
   const flags = [
     "--join", `--pair ${code}`,
     request.transport === "tailscale" ? "--tailscale" : null,
