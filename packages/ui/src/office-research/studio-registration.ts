@@ -30,7 +30,11 @@ export function registerResearchStudio(host: StudioHost, options: ResearchStudio
   if (!options.client.available()) return () => undefined;
   const { client, renameTab } = options;
   const surface: ComponentType<TabSurfaceProps> = ({ tabId }) => createElement(Suspense, { fallback: null },
-    createElement(LazyResearchView, { client, onTitleChange: renameTab ? (title: string) => renameTab(tabId, title) : undefined }));
+    createElement(LazyResearchView, {
+      client,
+      onTitleChange: renameTab ? (title: string) => renameTab(tabId, title) : undefined,
+      onOpenSettings: () => host.openSettings("agents-providers"),
+    }));
   const open = () => host.openTab(
     { kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: RESEARCH_BUILTIN_PATH, instance: newInstance() },
     { title: "Research", focus: true },

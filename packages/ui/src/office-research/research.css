@@ -53,6 +53,10 @@
 @keyframes mxr-pulse { 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) { .mxr-skeleton span, .mxr-source-skeleton span { animation: none; } }
 
+.mxr-status {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-space-2); margin: 0;
+  font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-text-muted);
+}
 .mxr-alert {
   display: flex; align-items: center; gap: var(--studio-space-2); margin: 0;
   font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); color: var(--studio-tint-text-failed);
@@ -89,7 +93,7 @@
 }
 .mxr-source[aria-current="true"] { border-color: var(--studio-tint-text-info); background: var(--studio-tint-info); }
 .mxr-source-icon { display: inline-flex; flex: none; width: 14px; height: 14px; color: var(--studio-text-muted); }
-.mxr-source-icon[data-origin="notion"] { color: var(--studio-text-primary); }
+.mxr-source-icon[data-icon="notion"] { color: var(--studio-text-primary); }
 .mxr-source-icon svg { display: block; }
 .mxr-source-title {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

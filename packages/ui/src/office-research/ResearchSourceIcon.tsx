@@ -1,5 +1,5 @@
-import { File, FileText, Globe } from "lucide-react";
-import type { ResearchOrigin } from "./research-model.js";
+import { CalendarDays, File, FileText, LayoutGrid } from "lucide-react";
+import type { ResearchIconKind } from "./research-model.js";
 
 /*
  * Third-party marks from Figma 38.7 (`logo/gmail`, `logo/jira`, `logo/notion`), 14×14, paths unchanged.
@@ -30,17 +30,21 @@ function NotionMark() {
   );
 }
 
-/** The 14 px source glyph for one origin (Figma: file icon for Org drive, brand marks for Mail, Jira, Notion). */
-export function ResearchSourceIcon({ origin }: { origin: ResearchOrigin }) {
-  switch (origin) {
-    case "mail": return <GmailMark />;
+/**
+ * The 14 px source glyph. Live sources: note, app, email (Gmail, as in Figma) and calendar. The Org drive,
+ * Jira and Notion glyphs appear only through the seeded Figma fixture.
+ */
+export function ResearchSourceIcon({ kind }: { kind: ResearchIconKind }) {
+  switch (kind) {
+    case "email": return <GmailMark />;
     case "jira": return <JiraMark />;
     case "notion": return <NotionMark />;
     case "org_drive": return <File size={14} strokeWidth={1.33} aria-hidden="true" />;
-    case "files": return <FileText size={14} strokeWidth={1.33} aria-hidden="true" />;
-    case "other": return <Globe size={14} strokeWidth={1.33} aria-hidden="true" />;
+    case "note": return <FileText size={14} strokeWidth={1.33} aria-hidden="true" />;
+    case "app": return <LayoutGrid size={14} strokeWidth={1.33} aria-hidden="true" />;
+    case "calendar": return <CalendarDays size={14} strokeWidth={1.33} aria-hidden="true" />;
     default: {
-      const unreachable: never = origin;
+      const unreachable: never = kind;
       return unreachable;
     }
   }

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseResearchAnswer, RESEARCH_DEADLINE_MS, RESEARCH_LIMITS, ResearchError, type ResearchAnswer, type ResearchClient } from "./research-model.js";
+import { parseResearchResult, RESEARCH_DEADLINE_MS, RESEARCH_LIMITS, ResearchError, type ResearchClient, type ResearchResult } from "./research-model.js";
 
+/** `done` carries every WS-7 status; `failed` and `timed_out` here are transport and deadline outcomes. */
 export type ResearchState =
   | { phase: "idle" }
-  | { phase: "loading"; query: string }
-  | { phase: "answered"; query: string; answer: ResearchAnswer }
-  | { phase: "failed"; query: string }
-  | { phase: "timed_out"; query: string };
+  | { phase: "loading"; question: string }
+  | { phase: "done"; question: string; result: ResearchResult }
+  | { phase: "failed"; question: string }
+  | { phase: "timed_out"; question: string };
 
 interface Run { id: number; controller: AbortController; timer: ReturnType<typeof setTimeout> }
 
@@ -27,40 +28,40 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
     run.current = null;
   }, []);
 
-  /** `onAnswer` runs once, when this request's answer is accepted (never for an aborted or late reply). */
-  const ask = useCallback((raw: string, onAnswer?: (answer: ResearchAnswer, query: string) => void) => {
-    const query = raw.trim().slice(0, RESEARCH_LIMITS.queryChars);
-    if (!query) return;
+  /** `onResult` runs once, when this request's result is accepted (never for an aborted or late reply). */
+  const ask = useCallback((raw: string, onResult?: (result: ResearchResult, question: string) => void) => {
+    const question = raw.trim().slice(0, RESEARCH_LIMITS.questionChars);
+    if (!question) return;
     stop();
     const id = ++nextId.current;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       if (run.current?.id !== id) return;
       stop();
-      setState({ phase: "timed_out", query });
+      setState({ phase: "timed_out", question });
     }, deadlineMs);
     run.current = { id, controller, timer };
-    setState({ phase: "loading", query });
-    client.ask({ query }, controller.signal).then(
+    setState({ phase: "loading", question });
+    client.ask({ question }, controller.signal).then(
       (reply) => {
         if (run.current?.id !== id) return;
         stop();
-        let answer: ResearchAnswer;
+        let result: ResearchResult;
         try {
-          answer = parseResearchAnswer(reply);
+          result = parseResearchResult(reply);
         } catch (error) {
-          console.warn("[research] answer rejected", error instanceof ResearchError ? error.code : "UnknownError");
-          setState({ phase: "failed", query });
+          console.warn("[research] result rejected", error instanceof ResearchError ? error.code : "UnknownError");
+          setState({ phase: "failed", question });
           return;
         }
-        setState({ phase: "answered", query, answer });
-        onAnswer?.(answer, query);
+        setState({ phase: "done", question, result });
+        onResult?.(result, question);
       },
       (error: unknown) => {
         if (run.current?.id !== id) return;
         stop();
         console.warn("[research] ask failed", error instanceof ResearchError ? error.code : error instanceof Error ? error.name : "UnknownError");
-        setState({ phase: "failed", query });
+        setState({ phase: "failed", question });
       },
     );
   }, [client, deadlineMs, stop]);
@@ -70,7 +71,7 @@ export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLI
     if (state.phase !== "loading") return null;
     stop();
     setState({ phase: "idle" });
-    return state.query;
+    return state.question;
   }, [state, stop]);
 
   useEffect(() => stop, [stop]);
