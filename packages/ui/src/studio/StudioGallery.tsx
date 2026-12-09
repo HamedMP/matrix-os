@@ -14,6 +14,7 @@ import { SidebarSearch } from "./primitives/SidebarSearch.js";
 import { Status } from "./primitives/Status.js";
 import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
+import { SecretFindingGallery } from "./gallery/SecretFindingGallery.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
 import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
@@ -32,6 +33,7 @@ function Board({ title, note, children }: { title: string; note: string; childre
 }
 
 export interface StudioGalleryProps {
+  showAgentFixtures?: boolean;
   /** Extra boards a host or a later layer appends (shell components, sidebar variants). */
   children?: ReactNode;
 }
@@ -40,7 +42,7 @@ export interface StudioGalleryProps {
  * Side-by-side comparison page for Figma 03 Components (`3030:3`). Every primitive variant renders
  * with fixture data, so a reviewer can screenshot it at 1440×900 against the named node.
  */
-export function StudioGallery({ children }: StudioGalleryProps) {
+export function StudioGallery({ children, showAgentFixtures = false }: StudioGalleryProps) {
   const [search, setSearch] = useState("");
   const [on, setOn] = useState(true);
   const [tab, setTab] = useState("schedules");
@@ -106,6 +108,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
         <StatusItem tone="accent">2 need you</StatusItem>
       </Board>
       <ShellGallery />
+      {showAgentFixtures && <SecretFindingGallery />}
       <ChatWorkGallery />
       <BudgetsGallery />
       <AccountPoolGallery />
