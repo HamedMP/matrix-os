@@ -4,11 +4,48 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityInboxItemSchema, AgentNodeSchema } from "@matrix-os/contracts/agents-orchestration";
+import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { applyNodeList, emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
 import type { AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 
 afterEach(cleanup);
+
+it("opens the full page on Running and explains why New agent is unavailable", () => {
+  const computers = [emptyComputerInbox("main", "Main computer")];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
+    clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  render(<AgentsPage store={store} device="web" onOpen={vi.fn()} onBack={vi.fn()} />);
+  expect(screen.getByRole("tab", { name: /Running/, selected: true })).toBeVisible();
+  const grouping = within(screen.getByRole("group", { name: "Group agents by" }));
+  expect(grouping.getByRole("button", { name: "Status", pressed: true })).toBeVisible();
+  expect(grouping.getByRole("button", { name: "Machine" })).toBeVisible();
+  expect(grouping.getByRole("button", { name: "Project" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "All computers" })).toBeVisible();
+  const launch = screen.getByRole("button", { name: "New agent" });
+  expect(launch).toBeDisabled();
+  expect(launch).toHaveAccessibleDescription("Connect a computer to start an agent.");
+  fireEvent.click(launch);
+  expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  expect(screen.getByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Group agents by" })).toBeNull();
+});
+
+it("offers New agent when a later computer has a launch client", () => {
+  const computers = [emptyComputerInbox("main", "Main computer"), emptyComputerInbox("build", "Build server")];
+  const client = createAgentsClient({ request: vi.fn(), socketUrl: vi.fn() });
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
+    clientFor: id => id === "build" ? client : null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  render(<AgentsPage store={store} device="electron" onOpen={vi.fn()} onBack={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "New agent" })).toBeEnabled();
+});
 
 it("keeps the connected Rabbits view selected as its inventory count changes", () => {
   const computers = [emptyComputerInbox("main", "Main computer")];
