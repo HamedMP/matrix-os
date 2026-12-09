@@ -249,6 +249,56 @@ function onDiscoverTab(route: Route): boolean {
   return route.kind !== "listing" || route.from.kind !== "my-apps";
 }
 
+/** The Store header: title, the section tabs (with the owner's org store when there is one) and Publish. */
+function StoreHeader({ route, setRoute, org }: { route: Route; setRoute(route: Route): void; org: { id: string; name: string } | null }) {
+  const tab = (label: string, current: boolean, next: Route) => (
+    <button type="button" className="mxst-tab" aria-current={current ? "page" : undefined} onClick={() => setRoute(next)}>{label}</button>
+  );
+  return (
+    <header className="mxst-header">
+      <h1 className="mxst-header__title">Matrix Store</h1>
+      <nav className="mxst-tabs" aria-label="Matrix Store">
+        {tab("Discover", onDiscoverTab(route), { kind: "discover" })}
+        {tab("My apps", route.kind === "my-apps", { kind: "my-apps" })}
+        {tab("Publishing", route.kind === "publishing", { kind: "publishing" })}
+        {org ? tab(`${org.name} store`, route.kind === "org", { kind: "org", orgId: org.id }) : null}
+      </nav>
+      {route.kind !== "publishing" ? (
+        <Button className="mxst-header__publish" variant="outline" size="sm" onClick={() => setRoute({ kind: "publishing" })}>
+          <ArrowUp size={12} aria-hidden="true" />
+          Publish an app
+        </Button>
+      ) : null}
+    </header>
+  );
+}
+
+/** The toolbar: Back off Discover, Store search ("/" focuses it), and on Discover the Category and Works with filters. */
+function StoreToolbar({ route, setRoute, query, onQuery, submitSearch, searchRef, services }: {
+  route: Route; setRoute(route: Route): void; query: string; onQuery(value: string): void; submitSearch(value: string): void;
+  searchRef: { current: HTMLInputElement | null }; services: Parameters<typeof StoreToolbarFilters>[0]["services"];
+}) {
+  return (
+    <div className="mxst-toolbar">
+      {route.kind !== "discover" ? (
+        <Button variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</Button>
+      ) : null}
+      <form className="mxst-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
+        <Search size={14} className="mxst-muted" aria-hidden="true" />
+        <input ref={searchRef} type="search" value={query} maxLength={100} placeholder="Search apps" aria-label="Search the Matrix Store"
+          onChange={event => { onQuery(event.target.value); if (route.kind === "search" || event.target.value.trim()) submitSearch(event.target.value); }} />
+        <kbd aria-hidden="true">/</kbd>
+      </form>
+      {route.kind === "discover" ? (
+        <StoreToolbarFilters services={services}
+          onCategory={category => setRoute({ kind: "category", category })}
+          onWorksWith={service => { onQuery(""); setRoute({ kind: "search", q: "", filters: { ...NO_FILTERS, worksWith: [service.id] } }); }} />
+      ) : null}
+      <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
+    </div>
+  );
+}
+
 export function StoreView({ port, initialView = "discover", initialListingId }: StoreViewProps) {
   const client = useMemo(() => createStoreClient(port), [port]);
   const [route, setRoute] = useState<Route>(() => initialRoute(initialView, initialListingId));
@@ -289,40 +339,8 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   return (
     // ph-no-capture: the Store shows member names, request reasons and who apps are shared with.
     <div className="matrix-store ph-no-capture" ref={rootRef}>
-      <header className="mxst-header">
-        <h1 className="mxst-header__title">Matrix Store</h1>
-        <nav className="mxst-tabs" aria-label="Matrix Store">
-          <button type="button" className="mxst-tab" aria-current={onDiscoverTab(route) ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
-          <button type="button" className="mxst-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
-          <button type="button" className="mxst-tab" aria-current={route.kind === "publishing" ? "page" : undefined} onClick={() => setRoute({ kind: "publishing" })}>Publishing</button>
-          {orgs.status === "ready" && orgs.value[0] ? (
-            <button type="button" className="mxst-tab" aria-current={route.kind === "org" ? "page" : undefined} onClick={() => setRoute({ kind: "org", orgId: orgs.value[0]!.id })}>{orgs.value[0].name} store</button>
-          ) : null}
-        </nav>
-        {route.kind !== "publishing" ? (
-          <Button className="mxst-header__publish" variant="outline" size="sm" onClick={() => setRoute({ kind: "publishing" })}>
-            <ArrowUp size={12} aria-hidden="true" />
-            Publish an app
-          </Button>
-        ) : null}
-      </header>
-      <div className="mxst-toolbar">
-        {route.kind !== "discover" ? (
-          <Button variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</Button>
-        ) : null}
-        <form className="mxst-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
-          <Search size={14} className="mxst-muted" aria-hidden="true" />
-          <input ref={searchRef} type="search" value={query} maxLength={100} placeholder="Search apps" aria-label="Search the Matrix Store"
-            onChange={event => { setQuery(event.target.value); if (route.kind === "search" || event.target.value.trim()) submitSearch(event.target.value); }} />
-          <kbd aria-hidden="true">/</kbd>
-        </form>
-        {route.kind === "discover" ? (
-          <StoreToolbarFilters services={connectedServices}
-            onCategory={category => setRoute({ kind: "category", category })}
-            onWorksWith={service => { setQuery(""); setRoute({ kind: "search", q: "", filters: { ...NO_FILTERS, worksWith: [service.id] } }); }} />
-        ) : null}
-        <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
-      </div>
+      <StoreHeader route={route} setRoute={setRoute} org={orgs.status === "ready" ? orgs.value[0] ?? null : null} />
+      <StoreToolbar route={route} setRoute={setRoute} query={query} onQuery={setQuery} submitSearch={submitSearch} searchRef={searchRef} services={connectedServices} />
       <main className="mxst-body">
         <RouteBody route={route} setRoute={setRoute} client={client} port={port} home={home} retryHome={retryHome} inventory={inventoryValue}
           iconUrl={iconUrl} actions={actions} listingRevision={listingRevision} />
@@ -340,10 +358,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
           onBackgroundJob={trackInstall}
         />
       ) : null}
-      {announced ? (
-        <StoreInstalledToast key={announced.id} announcement={announced} onDismiss={dismissAnnouncement}
-          onUndo={port.removeInstalledPlacement ? (path, placement) => port.removeInstalledPlacement!(path, placement) : undefined} />
-      ) : null}
+      {announced ? <StoreInstalledToast key={announced.id} announcement={announced} onDismiss={dismissAnnouncement} onUndo={port.removeInstalledPlacement?.bind(port)} /> : null}
     </div>
   );
 }
