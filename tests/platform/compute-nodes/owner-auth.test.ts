@@ -20,7 +20,7 @@ it('authorizes the same owner from Web and trusted Desktop and rejects ambient c
   } });
   let runtime: Awaited<ReturnType<typeof createComputeNetworkRuntime>> = null;
   try {
-    runtime = await createComputeNetworkRuntime({ db, clerkAuth, env: { MATRIX_COMPUTE_ENROLLMENT_ORIGIN: origin, PLATFORM_JWT_SECRET: secret },
+    runtime = await createComputeNetworkRuntime({ db, clerkAuth, env: { MATRIX_COMPUTE_ENROLLMENT_ORIGIN: "https://enroll.example", MATRIX_APP_ORIGIN: origin, PLATFORM_JWT_SECRET: secret },
       canIssue: async () => true, backgroundWorkersEnabled: false });
     const routes = runtime!.routes;
     const issue = (headers: Record<string, string>) => routes.request('/api/auth/compute-enrollments/pair-codes', {
@@ -37,7 +37,7 @@ it('authorizes the same owner from Web and trusted Desktop and rejects ambient c
     const cookie = `${APP_SESSION_COOKIE}=${browser.token}`;
     expect((await issue({ cookie, origin })).ok).toBe(true);
     expect((await routes.request('/api/auth/compute-nodes', { headers: { cookie } })).status).toBe(200);
-    const unauthorized: Record<string, string>[] = [{ cookie }, { cookie, origin: 'https://foreign.example' },
+    const unauthorized: Record<string, string>[] = [{ cookie }, { cookie, origin: 'https://foreign.example' }, { cookie, origin: 'https://enroll.example' },
       { cookie, origin, 'sec-fetch-site': 'cross-site' }, { cookie, origin, authorization: 'Bearer invalid' },
       { authorization: `Bearer ${routing.token}` }, { cookie: `${APP_SESSION_COOKIE}=${desktop.token}`, origin }];
     for (const headers of unauthorized) {
