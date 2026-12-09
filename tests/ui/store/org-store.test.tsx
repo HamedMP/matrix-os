@@ -13,7 +13,7 @@ afterEach(cleanup);
 function fixture(role: "admin" | "member", overrides: Partial<StoreOrgStore> = {}, serverPolicyRevision?: number) {
   let store: StoreOrgStore = {
     org: { id: "org_acme", name: "Acme Studio" }, role, memberCount: 12, policy: "low_risk_instant", policyRevision: 3,
-    queue: [{ id: "6a1b2c3d-1111-4222-8333-444455556666", listingId: "abc:mail-zero", listingName: "Mail Zero", requester: "maya", reason: "Invoices go out from here", scopes: ["gmail.send_email"], status: "pending", revision: 1, createdAt: "2026-12-08T03:00:00.000Z" }],
+    queue: [{ id: "6a1b2c3d-1111-4222-8333-444455556666", listingId: "abc:mail-zero", listingName: "Mail Zero", requester: "maya", reason: "Invoices go out from here", versionId: "abc:mail-zero@1", version: "1.0.0", scopes: ["gmail.send_email"], scopesDigest: "a".repeat(64), current: true, status: "pending", revision: 1, createdAt: "2026-12-08T03:00:00.000Z" }],
     approved: [], ...overrides,
   };
   const actions: StoreOrgAction[] = [];

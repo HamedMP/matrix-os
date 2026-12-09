@@ -45,7 +45,7 @@ function client() {
       if (new URL(String(url)).pathname.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (String(url).includes("/store/submissions")) { versionId = crypto.randomUUID(); return Response.json({ listingId: "abc:garden", versionId, version: "1.0.0", reviewRequired: true }, { status: 201 }); }
       if (String(url).includes("/store/publisher/listings")) {
-        return Response.json({ items: versionId ? [{ listingId: "abc:garden", slug: "garden", name: "Garden Planner", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 },
+        return Response.json({ items: versionId ? [{ listingId: "abc:garden", slug: "garden", name: "Garden Planner", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 }, live: null,
           latest: { versionId, version: "1.0.0", state: "in_review", reviewRequired: true, submittedAt: new Date().toISOString(), decidedAt: null,
             checks: ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "size"].map(checkId => ({ checkId, status: "passed", detail: "ok" })), review: null } }] : [] });
       }
