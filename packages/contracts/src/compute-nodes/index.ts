@@ -196,3 +196,5 @@ export function fromNodeHost(host: NodeHostReport): ComputeOs {
   if (host.os === "macos") return "macos";
   return host.arch === "armv7" ? "raspberry_pi" : "linux";
 }
+
+export * from "./node-wire.js";
