@@ -13,7 +13,8 @@ const KIND_HINT: Record<RabbitRelationshipKind, string> = {
 const LEGEND_ORDER: readonly RabbitRelationshipKind[] = ["reports_to", "hands_off_to", "reviews", "works_with"];
 const WIDTH = 720;
 const ROW = 150;
-const PER_ROW = 4;
+// Two per row keeps neighbours far enough apart for a readable edge label between them (live Figma R.8 uses three rows).
+const PER_ROW = 2;
 
 type GraphRef = RabbitRelationship["from"];
 const keyOf = (ref: GraphRef) => `${ref.kind}:${ref.ref}`;
@@ -30,7 +31,7 @@ function graphNodes(edges: readonly RabbitRelationship[], rabbits: readonly Rabb
   return [...seen].map(([key, ref]) => ({ key, ref }));
 }
 
-/** People on the top row (who rabbits answer to), rabbits in rows of four below, each row centred. */
+/** People on the top row (who rabbits answer to), rabbits in rows of two below, each row centred. */
 function layout(nodes: ReadonlyArray<{ key: string; ref: GraphRef }>) {
   const people = nodes.filter((node) => node.ref.kind === "person");
   const rabbitNodes = nodes.filter((node) => node.ref.kind === "rabbit");
@@ -43,6 +44,19 @@ function layout(nodes: ReadonlyArray<{ key: string; ref: GraphRef }>) {
   }));
   positions.height = Math.max(200, 60 + rows.length * ROW);
   return positions;
+}
+
+type Point = { x: number; y: number };
+/** A node covers its 40 px avatar and the name and caption under it. */
+const covers = (node: Point, at: Point) => Math.abs(at.x - node.x) <= 90 && at.y >= node.y - 30 && at.y <= node.y + 60;
+/** Where an edge's label goes: the midpoint, or the nearest point along the line that no node covers (visual-qa R.8 P1). */
+function labelPoint(from: Point, to: Point, nodes: readonly Point[]): Point {
+  const along = (t: number) => ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t });
+  for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+    const at = along(t);
+    if (!nodes.some((node) => covers(node, at))) return at;
+  }
+  return along(0.5);
 }
 
 /** R.8 Relationships: rabbits on a ring, edges by kind; hand-off and reports-to cycles are refused by the server. */
@@ -93,6 +107,7 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
   };
   const rabbitOptions = rabbits.map((rabbit) => ({ value: rabbit.rabbitId, label: rabbit.name }));
   const height = positions.height;
+  const nodePoints = nodes.map((node) => positions.get(node.key)!);
   return (
     <div className="matrix-rabbit-relationships">
       <header className="matrix-rabbits-header">
@@ -114,13 +129,6 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
                 markerEnd={edge.kind === "works_with" ? undefined : "url(#matrix-rabbit-arrow)"} />;
             })}
           </svg>
-          {all.map((edge) => {
-            const from = positions.get(keyOf(edge.from));
-            const to = positions.get(keyOf(edge.to));
-            if (!from || !to) return null;
-            return <span key={edge.relationshipId} className="matrix-rabbit-graph-edge-label" style={{ left: (from.x + to.x) / 2, top: (from.y + to.y) / 2 }}>
-              {KIND_LABEL[edge.kind].toLowerCase()}</span>;
-          })}
           {nodes.map((node) => {
             const point = positions.get(node.key)!;
             const rabbit = node.ref.kind === "rabbit" ? byId.get(node.ref.ref) : undefined;
@@ -129,6 +137,15 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
               <span className="matrix-rabbit-graph-name">{nameOf(node.ref)}</span>
               <span className="matrix-rabbit-caption">{rabbit ? rabbit.career : "Person"}</span>
             </span>;
+          })}
+          {/* Labels paint after the nodes so a line crossing near a rabbit never hides its label. */}
+          {all.map((edge) => {
+            const from = positions.get(keyOf(edge.from));
+            const to = positions.get(keyOf(edge.to));
+            if (!from || !to) return null;
+            const at = labelPoint(from, to, nodePoints);
+            return <span key={edge.relationshipId} className="matrix-rabbit-graph-edge-label" style={{ left: at.x, top: at.y }}>
+              {KIND_LABEL[edge.kind].toLowerCase()}</span>;
           })}
         </div>
         <aside className="matrix-rabbit-graph-legend" aria-labelledby="rabbit-graph-legend">

@@ -47,4 +47,30 @@ describe("RelationshipsGraph (R.8)", () => {
     // R.8 side legend explains each kind in words.
     expect(screen.getByText("Who it answers to")).toBeTruthy();
   });
+
+  it("keeps every edge label clear of every node with four linked rabbits and a person (visual-qa R.8 P1)", async () => {
+    const quill = rabbit("bot_cccccccccccccccc", "Quill");
+    const medic = rabbit("bot_dddddddddddddddd", "Medic");
+    const edge = (n: number, from: object, to: object, kind: string) => ({ relationshipId: `rel_000000000000000${n}`, from, to, kind, createdAt: at });
+    const r = (target: { rabbitId: string }) => ({ kind: "rabbit", ref: target.rabbitId });
+    const client = { relationships: { remove: vi.fn(), add: vi.fn(), list: vi.fn(async () => [
+      edge(1, r(pixel), r(scout), "works_with"), edge(2, r(scout), r(quill), "hands_off_to"),
+      edge(3, r(quill), r(medic), "reviews"), edge(4, r(medic), { kind: "person", ref: "Hamed" }, "reports_to"),
+    ]) } } as unknown as RabbitsClient;
+    render(<RelationshipsGraph client={client} rabbits={[pixel, scout, quill, medic]} onBack={() => undefined} />);
+    await screen.findByText(/Pixel works with Scout/);
+    const graph = screen.getByRole("img", { name: /Relationships graph/ });
+    const point = (element: Element) => ({ x: parseFloat((element as HTMLElement).style.left), y: parseFloat((element as HTMLElement).style.top) });
+    const nodes = [...graph.querySelectorAll(".matrix-rabbit-graph-node")].map(point);
+    const labels = [...graph.querySelectorAll(".matrix-rabbit-graph-edge-label")].map(point);
+    expect(labels).toHaveLength(4);
+    // A node draws a 40 px avatar plus a name and caption up to ~100 px wide below it.
+    for (const label of labels) for (const node of nodes) {
+      const clear = Math.abs(label.x - node.x) > 90 || label.y < node.y - 30 || label.y > node.y + 60;
+      expect(clear, `label at ${label.x},${label.y} overlaps node at ${node.x},${node.y}`).toBe(true);
+    }
+    // Labels paint above nodes, so a crossing line never hides one.
+    const children = [...graph.children];
+    expect(children.indexOf(graph.querySelector(".matrix-rabbit-graph-edge-label")!)).toBeGreaterThan(children.indexOf(graph.querySelector(".matrix-rabbit-graph-node")!));
+  });
 });
