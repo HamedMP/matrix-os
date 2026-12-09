@@ -9,6 +9,7 @@ import { openNewWebTerminal } from "../studio/use-web-studio-terminals";
 import { openWebAgentRow } from "./open-web-agent-row";
 import { webAgentsInbox, webAgentsSource } from "./shared";
 
+import { browserRunsEnabled } from "@matrix-os/ui/browser-runs";
 import { rabbitInventoryCount } from "@matrix-os/ui/rabbits";
 import { ShellRabbitsTab, useShellRabbitsSource } from "../rabbits/RabbitsTab";
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
@@ -54,6 +55,7 @@ export function AgentsWindow({ windowId, onBack }: { windowId?: string; tabId?: 
     else studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers", focus: true });
   };
   const props: PageProps = {
+    runningSources: browserRunsEnabled(flag),
     store: webAgentsInbox.store(), onOpen: openAgentsTarget, device: "web",
     onOpenComputers: canOpenComputers ? openComputers : undefined, windowTitled: windowId !== undefined, onBack,
   };

@@ -5,7 +5,7 @@
  */
 import { z } from "zod/v4";
 import { StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
-import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
+import { CanonicalChatNavigationResponseSchema, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
@@ -55,7 +55,13 @@ export class AgentsClientError extends Error {
   }
 }
 
+export interface RunningChats {
+  chats: { id: string; title: string }[];
+  truncated: boolean;
+}
+
 export interface AgentsClient {
+  chatRuns?(signal: AbortSignal): Promise<RunningChats>;
   inbox: {
     stall(itemId: string, signal?: AbortSignal): Promise<StallDetail>;
     list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<InboxListResponse>;
@@ -173,6 +179,12 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
   }
 
   return {
+    chatRuns(signal) {
+      return request("/api/chat-navigation?version=1&lifecycle=active&limit=1000", { method: "GET" }, (value) => {
+        const { items, truncated } = CanonicalChatNavigationResponseSchema.parse(value);
+        return { chats: items.filter(item => item.activeRun).map(({ chat }) => ({ id: chat.id, title: chat.title })), truncated };
+      }, signal);
+    },
     inbox: {
       stall(itemId, signal) {
         return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);

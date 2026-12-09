@@ -7,6 +7,7 @@ import { activateStudioTab, openNewStudioTerminal } from "../studio/studio-actio
 import { openAgentTerminal } from "./open-agent-terminal";
 import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
+import { browserRunsEnabled } from "@matrix-os/ui/browser-runs";
 import { rabbitInventoryCount } from "@matrix-os/ui/rabbits";
 import RabbitsTab, { useDesktopRabbitsSource } from "../rabbits/RabbitsTab";
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
@@ -52,6 +53,7 @@ export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {
   // Re-render on a computer switch so the page reads the rebuilt store.
   const scope = useSyncExternalStore(useConnection.subscribe, () => `${useConnection.getState().platformHost}|${useConnection.getState().runtimeSlot}`);
   const props: PageProps = {
+    runningSources: browserRunsEnabled(flag),
     store: desktopAgentsInbox.store(), onOpen: openAgentsTarget, device: "electron",
     onOpenComputers: canOpenComputers ? openComputers : undefined, onBack,
   };

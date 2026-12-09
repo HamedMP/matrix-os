@@ -293,3 +293,12 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-swarm-group-detail { font: var(--studio-text-small); color: var(--studio-text-muted); }
 .agents-swarm-group-head > svg { flex: none; color: var(--studio-text-muted); }
 .agents-swarm-kbd { margin-left: 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+
+/* Section 84.15. The existing Running cards and live browser tiles share the source filter. */
+.agents-running-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px var(--agents-gutter); }
+.agents-running-sources h2 { font-size: 15px; font-weight: 600; }
+.agents-running-sources [role="group"] { display: flex; flex-wrap: wrap; gap: 4px; }
+.agents-running-sources button { height: auto; padding: 0; }
+.agents-running-chat-list, .agents-running-browsers { padding-inline: var(--agents-gutter); }
+.agents-running-chat { display: flex; align-items: baseline; gap: 8px; padding-block: 5px; font-size: 13px; }
+.agents-running-chat span { color: var(--studio-text-secondary); }
