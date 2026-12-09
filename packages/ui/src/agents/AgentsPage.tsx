@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { ArrowLeft, CheckCheck, MoreHorizontal, Plus } from "lucide-react";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
+import { Tooltip } from "../Tooltip.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsClient } from "./agents-client.js";
@@ -41,7 +42,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   const [racing, setRacing] = useState(false);
   const [tasking, setTasking] = useState(false);
   const [history, setHistory] = useState(false);
-  const [selectedTab, setTab] = useState<AgentsTab>("activity");
+  const [selectedTab, setTab] = useState<AgentsTab>(onBack ? "running" : "activity");
   const review = useActivityReview(store);
   useEffect(() => {
     if (review) setTab("activity");
@@ -62,7 +63,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   const subtitle = tab === "running" && runningCount !== null ? `${runningCount} ${across}` : across;
   const allRead = computers.every((computer) => Object.values(computer.items).every((item) => item.readAt));
   const activeTab = tab === "races" ? "running" : tab;
-  const launchComputer = (activeTab === "running" ? scope : null) ?? computers[0];
+  const launchComputer = (activeTab === "running" ? scope : null) ?? computers.find(computer => store.clientFor(computer.computerId));
   const spawnComputer = launchComputer?.computerId ?? null;
   const spawnClient = spawnComputer ? store.clientFor(spawnComputer) : null;
   const tabs: ReadonlyArray<{ id: AgentsTab; label: string; count?: number | null; color?: string }> = [
@@ -134,12 +135,22 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
   onNewAgent(): void;
   onNewRace(): void;
 }) {
+  const reasonId = useId();
   if (tab === "rabbits") return null;
   if (tab === "activity") {
     return allRead ? null : <Button tone="studio" variant="ghost" size="sm"
       onClick={onMarkAllRead}><CheckCheck aria-hidden size={14} />Mark all read</Button>;
   }
-  if (!canLaunch) return null;
+  if (!canLaunch) {
+    if (tab !== "running") return null;
+    const reason = "Connect a computer to start an agent.";
+    return <Tooltip tone="studio" position="left" content={<span id={reasonId}>{reason}</span>} tabIndex={0} role="group"
+      aria-label="New agent" aria-describedby={reasonId}>
+      <Button tone="studio" data-testid="new-agent" disabled aria-describedby={reasonId}>
+        <Plus aria-hidden size={14} />New agent
+      </Button>
+    </Tooltip>;
+  }
   return tab === "running"
     ? <Button tone="studio" data-testid="new-agent" onClick={onNewAgent}><Plus aria-hidden size={14} />New agent</Button>
     : <Button tone="studio" data-testid="new-race" onClick={onNewRace}>Race</Button>;

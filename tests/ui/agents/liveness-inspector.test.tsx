@@ -70,6 +70,11 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   expect(notification.queryByTestId("deadlock-card")).toBeNull();
   expect(notification.getByText(selectedRow.item.preview!)).toBeVisible();
   fireEvent.click(screen.getByRole("tab", { name: /Running/ }));
+  fireEvent.click(notification.getByRole("button", { name: "2 need you" }));
+  expect(await screen.findByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
+  expect(openInbox).toHaveBeenCalledOnce();
+  openInbox.mockClear();
+  fireEvent.click(screen.getByRole("tab", { name: /Running/ }));
   fireEvent.click(notification.getByRole("button", { name: "Review" }));
   expect(openInbox).toHaveBeenCalledOnce();
   expect(openSource).not.toHaveBeenCalled();
