@@ -46,6 +46,10 @@ const TOOL_VERBS: Record<string, { verb: string; icon: WorkStepIcon }> = {
   "run command": { verb: "Ran", icon: "command" },
   "update file": { verb: "Edited", icon: "edit" },
   "search the web": { verb: "Searched", icon: "search" },
+  "read file": { verb: "Read", icon: "read" },
+  "list files": { verb: "Listed", icon: "read" },
+  "find files": { verb: "Searched", icon: "search" },
+  "search files": { verb: "Searched", icon: "search" },
 };
 
 /** Map a provider tool name or activity kind to the Figma verb and glyph; unknown names keep their label. */

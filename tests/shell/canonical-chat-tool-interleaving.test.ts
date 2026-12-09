@@ -86,4 +86,11 @@ describe("Web canonical transcript tool interleaving", () => {
     expect(row?.timestamp).toBe(Date.parse(at(0)));
     expect(row?.metadata?.runCompletedAt).toBe(Date.parse(at(48)));
   });
+
+  it("marks only the live tail of an active run as running work", () => {
+    const value = detail([assistant("msg_a", 2, "First")], [tool("t1", 1), delta("msg_a", 2), tool("t2", 3)]);
+    value.runs[0] = { ...value.runs[0]!, status: "running", startedAt: at(0), completedAt: undefined } as typeof value.runs[number];
+    const rows = projectCanonicalTranscript(value).filter((message) => message.tool);
+    expect(rows.map((row) => [row.tool, row.metadata?.runActive === true])).toEqual([["Tool t1", false], ["Tool t2", true]]);
+  });
 });
