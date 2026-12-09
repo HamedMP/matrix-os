@@ -692,7 +692,7 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
           >
             {collection?.kind === "trash" && !searchQuery ? (
               <FilesTrashView computer={computer} onRestored={() => setReloadKey((key) => key + 1)} />
-            ) : collection && !searchQuery ? (
+            ) : collection && collection.kind !== "trash" && !searchQuery ? (
               <FilesCollectionView
                 computer={computer}
                 collection={collection}
