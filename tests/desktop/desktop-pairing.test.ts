@@ -907,6 +907,67 @@ describe("desktop link Full Access (spec 2716, D2)", () => {
     expect(state.revision).toBe(1);
   });
 
+  it.each([
+    { ownerId: "user_other", origin },
+    { ownerId, origin: "https://other-matrix.test" },
+  ])("isolates a failed revocation from $ownerId at $origin", async (otherScope) => {
+    const first = await setup();
+    const other = await setup({ ...otherScope, userData: first.userData });
+    let selected = first;
+    const pairing = createPairing({
+      ...first.deps,
+      platform: "win32",
+      auth: {
+        getStatus: () => selected.deps.auth.getStatus(),
+        getToken: () => selected.deps.auth.getToken(),
+        getGatewayOrigin: () => selected.deps.auth.getGatewayOrigin(),
+      },
+      fetchFn: (input, init) => selected.fetchFn(input, init),
+    });
+    async function pairAndAllow() {
+      prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+      await pairing.open();
+      prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+      await pairing.open();
+      const identity = (await pairing.linkIdentity(AbortSignal.timeout(5_000)))!;
+      expect(await pairing.linkFullAccess(identity)).toBe(true);
+      return identity;
+    }
+    const firstIdentity = await pairAndAllow();
+    const directory = join(first.userData, "desktop-pairing");
+    const record = join(directory, (await readdir(directory)).find(file => file.startsWith("desktop-link-full-access-"))!);
+    selected = other;
+    const otherIdentity = await pairAndAllow();
+
+    selected = first;
+    const held = join(first.userData, "old-link-consent");
+    prompt.mockImplementationOnce(async () => {
+      await rename(record, held);
+      await mkdir(record);
+      return { response: 2 };
+    }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-1)?.[1].message).toBe("Desktop Link Full Access could not be revoked.");
+    await rm(record, { recursive: true });
+    await rename(held, record);
+
+    selected = other;
+    expect(await pairing.linkFullAccess(otherIdentity)).toBe(true);
+    prompt.mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-1)?.[1].buttons).toContain("Revoke Desktop Link Full Access");
+    expect(prompt.mock.calls.at(-1)?.[1].detail).toContain("Desktop Link Full Access is allowed");
+
+    selected = first;
+    expect(await pairing.linkFullAccess(firstIdentity)).toBe(false);
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-1)?.[1].message).toBe("Desktop Link Full Access is revoked.");
+    expect(await pairing.linkFullAccess(firstIdentity)).toBe(false);
+    selected = other;
+    expect(await pairing.linkFullAccess(otherIdentity)).toBe(true);
+  });
+
   it("closes permission immediately and offers retry when removing the saved grant fails", async () => {
     const { deps, userData } = await setup();
     const revoke = vi.fn();
