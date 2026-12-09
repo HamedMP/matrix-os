@@ -3,9 +3,16 @@ import { sql, type Transaction } from "kysely";
 import type { SlackThreadContextEnvelope } from "@matrix-os/contracts/slack-bridge";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import { findSlackRule, ruleMatches, type SlackRule, type SlackRuleExecutor } from "./rules.js";
+import { truncateSlackText } from "./text-boundary.js";
+
+type JobPolicy = SlackRule & {
+    // Job-only untrusted excerpts. The durable owner rule and signed source format stay unchanged.
+    groupedTriggerExcerpts?: Record<string, { text: string; clipped: boolean }>;
+};
+
 export const RULE_SUMMARY_INSTRUCTION = "Summarize the enrolled Slack discussion according to the exact standing rule supplied in this run. Return a private summary and textual suggested to-do list. Do not perform actions.";
-export function parseRulePolicy(value: unknown): SlackRule | undefined {
-    return value ? (typeof value === "string" ? JSON.parse(value) : value) as SlackRule : undefined;
+export function parseRulePolicy(value: unknown): JobPolicy | undefined {
+    return value ? (typeof value === "string" ? JSON.parse(value) : value) as JobPolicy : undefined;
 }
 export async function currentRulePolicy(db: SlackRuleExecutor, envelope: SlackThreadContextEnvelope, policy?: SlackRule) {
     const live = await findSlackRule(db, envelope, envelope.grantId);
@@ -35,15 +42,21 @@ export async function receiveRuleJob(tx: Transaction<OwnerBotDatabase>, envelope
     if (coalesce) {
         const existing = await sql<{
             id: string;
-            envelope: unknown;
             sources: unknown[];
-        }> `SELECT id,envelope,sources FROM slack_mention_summary_jobs
+        }> `SELECT id,sources FROM slack_mention_summary_jobs
    WHERE owner_id=${rule.ownerId} AND policy->>'ruleId'=${rule.ruleId} AND (policy->>'revision')::bigint=${rule.revision}
    AND envelope->'event'->>'threadTs'=${envelope.event.threadTs} AND state='pending' AND next_at>${now} ORDER BY created_at LIMIT 1 FOR UPDATE`.execute(tx);
         const row = existing.rows[0];
         if (row) {
-            if (row.sources.length < 32)
-                await sql `UPDATE slack_mention_summary_jobs SET sources=sources || ${JSON.stringify([sourceRef])}::jsonb WHERE id=${row.id}`.execute(tx);
+            if (row.sources.length < 32) {
+                const rawText = envelope.event.text;
+                const text = Buffer.from(truncateSlackText(rawText, 1024)).toString("utf8").replaceAll("\0", "\uFFFD");
+                const excerpt = { [envelope.event.ts]: { text, clipped: text.length < rawText.length } };
+                await sql `UPDATE slack_mention_summary_jobs SET sources=sources || ${JSON.stringify([sourceRef])}::jsonb,
+                    policy=jsonb_set(policy, '{groupedTriggerExcerpts}',
+                        COALESCE(policy->'groupedTriggerExcerpts', '{}'::jsonb) || ${JSON.stringify(excerpt)}::jsonb)
+                    WHERE id=${row.id}`.execute(tx);
+            }
             return true;
         }
     }

@@ -1,16 +1,23 @@
 import { afterEach, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import { createSlackRulesRepository } from "../../packages/gateway/src/slack/rules.js";
+import { createPrivateSlackThreadContext } from "../../packages/gateway/src/slack/private-thread-context.js";
+import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
 import { summaryRuntime } from "./slack-summary-runtime-support.js";
+const target = { ownerId: "user_rules", botId: "bot_0123456789abcdef", chatId: "chat_rules", runtimeId: "preview_runtime" };
 const clean: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of clean.splice(0).reverse())
     await close(); });
-it("persists one owner/bot/enrollment standing policy across repository recreation", async () => {
+async function setup() {
     const f = await createRealBotStateDatabase();
     clean.push(f.destroy);
-    const target = { ownerId: "user_rules", botId: "bot_0123456789abcdef", chatId: "chat_rules", runtimeId: "preview_runtime" };
     await insertChat(f.db, target.chatId, target.ownerId);
     await f.db.insertInto("bot_chat_bindings").values({ owner_id: target.ownerId, bot_id: target.botId, chat_id: target.chatId, kind: "direct", created_at: new Date(), removed_at: null }).execute();
+    return f;
+}
+it("persists one owner/bot/enrollment standing policy across repository recreation", async () => {
+    const f = await setup();
     const input = { ...target, grantId: "a".repeat(64), sourceId: "slack_enrolled_" + "b".repeat(32), channelId: "C123", label: "#tech", originMessageId: "msg_owner", now: "2026-11-20T08:00:00Z", definition: { trigger: "new_message" as const, cadence: { kind: "coalesce" as const, seconds: 60 }, focus: "release risks", language: "English" } };
     const rule = await createSlackRulesRepository(f.db).save(input);
     expect(rule).toMatchObject({ status: "active", revision: 1, definition: input.definition });
@@ -19,14 +26,7 @@ it("persists one owner/bot/enrollment standing policy across repository recreati
     expect(again.ruleId).toBe(rule.ruleId);
 });
 it("coalesces signed ordinary messages across restart and links each exact contributing Slack message", async () => {
-    const { createHash } = await import("node:crypto");
-    const { createPrivateSlackThreadContext } = await import("../../packages/gateway/src/slack/private-thread-context.js");
-    const { createSlackMentionSummaries } = await import("../../packages/gateway/src/slack/mention-summary.js");
-    const f = await createRealBotStateDatabase();
-    clean.push(f.destroy);
-    const target = { ownerId: "user_rules", botId: "bot_0123456789abcdef", chatId: "chat_rules", runtimeId: "preview_runtime" };
-    await insertChat(f.db, target.chatId, target.ownerId);
-    await f.db.insertInto("bot_chat_bindings").values({ owner_id: target.ownerId, bot_id: target.botId, chat_id: target.chatId, kind: "direct", created_at: new Date(), removed_at: null }).execute();
+    const f = await setup();
     let now = new Date();
     const second = Math.floor(now.getTime() / 1000);
     const threadTs = `${second + 1}.000001`;
@@ -67,13 +67,7 @@ it("coalesces signed ordinary messages across restart and links each exact contr
     expect(runtime.modelRequests).toHaveLength(1);
 });
 it("revokes a preexisting legacy pending job when an owner policy takes authority", async () => {
-    const { createSlackMentionSummaries } = await import("../../packages/gateway/src/slack/mention-summary.js");
-    const { createPrivateSlackThreadContext } = await import("../../packages/gateway/src/slack/private-thread-context.js");
-    const f = await createRealBotStateDatabase();
-    clean.push(f.destroy);
-    const target = { ownerId: "user_rules", botId: "bot_0123456789abcdef", chatId: "chat_rules", runtimeId: "preview_runtime" };
-    await insertChat(f.db, target.chatId, target.ownerId);
-    await f.db.insertInto("bot_chat_bindings").values({ owner_id: target.ownerId, bot_id: target.botId, chat_id: target.chatId, kind: "direct", created_at: new Date(), removed_at: null }).execute();
+    const f = await setup();
     const service = await createSlackMentionSummaries({ db: f.db, ...target, authorize: async () => true, readThread: async () => ({ recipientUserId: "U123", messages: [], partial: false }) });
     clean.push(service.close);
     const context = await createPrivateSlackThreadContext({ db: f.db, ...target, authorize: async () => true, onReceive: service.receive });

@@ -145,50 +145,29 @@ describe("Slack pilot review decision", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("rechecks authority before credential acquisition, again before the send, and after inference", async () => {
-    const before = fixture();
-    const denied = vi.fn(async () => false);
-
-    await expect(before.decide({ ...before.input, stillAuthorized: denied })).rejects.toThrow();
-    expect(before.getCredential).not.toHaveBeenCalled();
-
-    const pending = fixture();
-    let allowed = true;
-    pending.getCredential.mockImplementationOnce(async () => {
-      allowed = false;
-      return pending.lease;
-    });
-    await expect(pending.decide({ ...pending.input, stillAuthorized: async () => allowed })).rejects.toThrow();
-    expect(pending.fetchImpl).not.toHaveBeenCalled();
-
-    const after = fixture();
-    allowed = true;
-    after.fetchImpl.mockImplementationOnce(async () => {
-      allowed = false;
-      return modelResponse(decision);
-    });
-    await expect(after.decide({ ...after.input, stillAuthorized: async () => allowed })).rejects.toThrow();
-    expect(after.fetchImpl).toHaveBeenCalledOnce();
+  it.each([
+    ["before credentials", 0, 0], ["before send", 1, 0], ["after inference", 1, 1],
+  ] as const)("rechecks authority when revoked %s", async (phase, credentialCalls, fetchCalls) => {
+    const { input, decide, getCredential, fetchImpl, lease } = fixture();
+    let allowed = phase !== "before credentials";
+    if (phase === "before send") getCredential.mockImplementationOnce(async () => { allowed = false; return lease; });
+    if (phase === "after inference") fetchImpl.mockImplementationOnce(async () => { allowed = false; return modelResponse(decision); });
+    await expect(decide({ ...input, stillAuthorized: async () => allowed })).rejects.toThrow();
+    expect(getCredential).toHaveBeenCalledTimes(credentialCalls);
+    expect(fetchImpl).toHaveBeenCalledTimes(fetchCalls);
   });
 
-  it("refuses work cancelled before dispatch", async () => {
+  it.each(["cancelled", "missing thread", "cross-thread"] as const)("refuses %s work before fetching credentials", async reason => {
     const { input, decide, getCredential } = fixture();
-    const cancelled = new AbortController();
-    cancelled.abort();
-
-    await expect(decide({ ...input, signal: cancelled.signal })).rejects.toThrow();
-    expect(getCredential).not.toHaveBeenCalled();
-  });
-
-  it("refuses missing and cross-thread evidence before fetching credentials", async () => {
-    const { input, decide, getCredential } = fixture();
-    await expect(decide({ ...input, thread: { available: false, untrusted: true } })).rejects.toThrow();
     const thread = input.thread;
     if (!thread.available) throw new Error("Expected fixture thread");
-    await expect(decide({
-      ...input,
-      thread: { ...thread, messages: [...thread.messages, { ts: "1796116767.030000", thread_ts: "1796116760.000000", text: "Other thread" }] },
-    })).rejects.toThrow();
+    const otherThread = { ts: "1796116767.030000", thread_ts: "1796116760.000000", text: "Other thread" };
+    const changes: Record<typeof reason, Partial<SlackPilotReviewDecisionInput>> = {
+      cancelled: { signal: AbortSignal.abort() },
+      "missing thread": { thread: { available: false, untrusted: true } },
+      "cross-thread": { thread: { ...thread, messages: [...thread.messages, otherThread] } },
+    };
+    await expect(decide({ ...input, ...changes[reason] })).rejects.toThrow();
     expect(getCredential).not.toHaveBeenCalled();
   });
 });

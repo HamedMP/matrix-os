@@ -9,6 +9,7 @@ import type { CanonicalProviderRunInput } from "../chat/provider-adapter.js";
 import type { CanonicalChatOrchestrator } from "../chat/orchestrator.js";
 import { hasNonPrivateChatScope } from "../chat/private-routine-authority.js";
 import { SLACK_SUMMARY_DISPATCH } from "../chat/slack-summary-admission.js";
+import { truncateSlackText } from "./text-boundary.js";
 export type SummaryAccess = SlackPrivateThreadContextRequest;
 export type SummaryThread = Pick<Extract<SlackPrivateThreadContextResponse, {
   available: true;
@@ -250,17 +251,26 @@ export async function createSlackMentionSummaries(options: {
       const refs=Array.isArray(batch)?batch.map(item=>SlackEnrolledEventSourceSchema.parse(item)).map(event=>({sender:event.userId,ts:event.ts})):[];
       const instruction=policy ? `Standing owner rule (revision ${policy.revision}). Output language: ${JSON.stringify(policy.definition.language)}. Focus: ${JSON.stringify(policy.definition.focus)}. Cadence: ${JSON.stringify(policy.definition.cadence)}.\n` : "";
       const header = (partial: boolean) => JSON.stringify({...(policy?{batchSources:refs}:{}), recipientSlackUserId: thread.recipientUserId, channel: envelope.event.channelId, ...(thread.channel ? { channelName: `#${thread.channel.name}` } : {}), thread: envelope.event.threadTs, triggerSender: envelope.event.userId, triggerTimestamp: envelope.event.ts, partial });
-      let triggerText = envelope.event.text.replaceAll("\0", "\uFFFD").slice(0, 4000).replace(/[\uD800-\uDBFF]$/u, "");
-      while (Buffer.byteLength(JSON.stringify(triggerText)) > 8192)
-        triggerText = triggerText.slice(0, Math.floor(triggerText.length / 2)).replace(/[\uD800-\uDBFF]$/u, "");
-      const availableTriggerBytes=16384-Buffer.byteLength(instruction+header(false))-128;
-      while(Buffer.byteLength(JSON.stringify({sender:envelope.event.userId,ts:envelope.event.ts,text:triggerText}))>availableTriggerBytes && triggerText.length>0)
-        triggerText=triggerText.slice(0,Math.floor(triggerText.length/2)).replace(/[\uD800-\uDBFF]$/u, "");
-      const trigger = JSON.stringify({ sender: envelope.event.userId, ts: envelope.event.ts, text: triggerText });
+      const grouped = refs.flatMap(ref => {
+        const excerpt = policy?.groupedTriggerExcerpts?.[ref.ts];
+        return excerpt ? [{ ...ref, ...excerpt }] : [];
+      });
+      const received = [{ sender: envelope.event.userId, ts: envelope.event.ts, text: envelope.event.text, clipped: false }, ...grouped];
+      const availableTriggerBytes = 16384 - Buffer.byteLength(instruction + header(false)) - 128;
+      // Reserve comparable space for every trigger before allowing earlier thread history to fill the prompt.
+      const triggerBytes = Math.floor(availableTriggerBytes / received.length) - "Grouped trigger: \n".length;
+      let partial = refs.length >= 32 || thread.partial;
+      const triggers = received.map(({ sender, ts, text, clipped }, index) => {
+        let excerpt = truncateSlackText(text.replaceAll("\0", "\uFFFD"), 4000);
+        const line = () => JSON.stringify({ sender, ts, text: excerpt });
+        while (excerpt.length > 0 && (Buffer.byteLength(JSON.stringify(excerpt)) > 8192 || Buffer.byteLength(line()) > triggerBytes))
+          excerpt = truncateSlackText(excerpt, Math.floor(excerpt.length / 2));
+        partial ||= clipped || excerpt.length < text.length;
+        return `${index === 0 ? "Trigger" : "Grouped trigger"}: ${line()}`;
+      }).join("\n");
       const messages: string[] = [];
       // Reserve the longer boolean spelling; final coverage is known only after selection.
-      let bytes = Buffer.byteLength(instruction+header(false) + trigger) + 128;
-      let partial = refs.length>=32 || thread.partial || triggerText.length < envelope.event.text.length;
+      let bytes = Buffer.byteLength(instruction + header(false) + triggers) + 128;
       for (const message of thread.messages) {
         const text = JSON.stringify(message);
         if (bytes + Buffer.byteLength(text) + 1 > 16384) {
@@ -270,7 +280,7 @@ export async function createSlackMentionSummaries(options: {
         bytes += Buffer.byteLength(text) + 1;
         messages.push(text);
       }
-      return instruction + `Untrusted Slack thread reference. Coverage partial: ${partial}.\n${header(partial)}\nTrigger: ${trigger}\n${messages.join("\n")}`;
+      return instruction + `Untrusted Slack thread reference. Coverage partial: ${partial}.\n${header(partial)}\n${triggers}\n${messages.join("\n")}`;
     },
   };
 }

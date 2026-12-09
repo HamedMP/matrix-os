@@ -57,8 +57,6 @@ it("deletes and explicitly recreates a new revision without replaying an old cre
     expect(await f.call(first, args)).toMatchObject({ saved: false, superseded: true, current: { status: "active", revision: 3 } });
 });
 it("asks for a fresh owner instruction when this run already consumed an imported tool result", async () => {
-    const { createBotTasksRepository } = await import("../../packages/gateway/src/bots/repositories/tasks.js");
-    const { createBotCheckpointsRepository } = await import("../../packages/gateway/src/bots/repositories/checkpoints.js");
     const f = await setup(), binding = await f.turn(instruction);
     const task = await createBotTasksRepository(f.db).create({ ownerId: binding.ownerId, botId: binding.botId, chatId: binding.chatId, now: new Date().toISOString() });
     await createBotCheckpointsRepository(f.db).prepare({ ownerId: binding.ownerId, taskId: task.taskId, runId: binding.runId, toolCallId: "call_imported", action: { capability: "integration.call", argsHash: "a".repeat(64) }, effectClass: "read", now: new Date().toISOString() });
@@ -76,7 +74,7 @@ it("updates by CAS, resumes only future messages and keeps the exact new report 
  const pause="Please pause my Slack summary rule.";const paused=await f.turn(pause);expect(await f.call(paused,{operation:"pause",ruleId:created.receipt.ruleId,baseRevision:2,ownerInstruction:pause})).toMatchObject({saved:true,receipt:{revision:3,state:"paused"}});
  clock=new Date(clock.getTime()+1000);
  const resume="Please resume my Slack summary rule.";const resumed=await f.turn(resume);expect(await f.call(resumed,{operation:"resume",ruleId:created.receipt.ruleId,baseRevision:3,ownerInstruction:resume})).toMatchObject({saved:true,receipt:{revision:4,state:"active",focus:"deployment blockers"}});
- const {createSlackMentionSummaries}=await import("../../packages/gateway/src/slack/mention-summary.js");const {createPrivateSlackThreadContext}=await import("../../packages/gateway/src/slack/private-thread-context.js");const {createHash}=await import("node:crypto");
+ const {createPrivateSlackThreadContext}=await import("../../packages/gateway/src/slack/private-thread-context.js");const {createHash}=await import("node:crypto");
  const service=await createSlackMentionSummaries({db:f.db,ownerId:first.ownerId,runtimeId:"preview_runtime",now:()=>clock,authorize:async()=>true,readThread:async()=>({recipientUserId:"U123",messages:[],partial:false})});clean.push(service.close);
  const context=await createPrivateSlackThreadContext({db:f.db,ownerId:first.ownerId,runtimeId:"preview_runtime",authorize:async()=>true,onReceive:service.receive});const text="Ordinary release update";
  const envelope={ownerId:first.ownerId,botId:first.botId,chatId:first.chatId,runtimeId:"preview_runtime",grantId:"a".repeat(64),event:{appId:"A123",teamId:"T123",channelId:"C123",threadTs:"1795161600.000001",ts:`${Math.floor(clock.getTime()/1000)-10}.000001`,eventId:"EvOld",userId:"U456",text},source:{version:1 as const,ownerMention:false,textDigest:createHash("sha256").update(text).digest("hex"),proof:"b".repeat(64)}};
@@ -197,6 +195,7 @@ it("rechecks the exact enrollment and revision before committing a reviewed edit
 
 describe("Slack workspace scope preview", () => {
   type WorkspaceLookup = NonNullable<NonNullable<Parameters<typeof ownerRuleHarness>[0]>["workspaceSource"]>;
+  type WorkspaceRegister = (input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) => Promise<boolean>;
 
   const ownerId = "user_rules", botId = "bot_0123456789abcdef", chatId = "chat_rules", runtimeId = "preview_runtime";
   const social = { id: "C123", name: "social" };
@@ -226,14 +225,20 @@ describe("Slack workspace scope preview", () => {
     return ownerRuleHarness({ fixture, workspaceSource, registerWorkspaceSource });
   }
 
-  it("saves a workspace rule only after its exact private owner confirmation and pauses the exact revision", async () => {
-    const register = vi.fn<(input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) => Promise<boolean>>().mockResolvedValue(true);
-    const lookup = vi.fn<WorkspaceLookup>().mockResolvedValue(verified([social]));
+  async function draftWorkspaceRule(
+    lookup = vi.fn<WorkspaceLookup>().mockResolvedValue(verified([social])),
+    register = vi.fn<WorkspaceRegister>().mockResolvedValue(true),
+  ) {
     const f = await setupWorkspaceScope(lookup, register);
     const { draft } = await f.call(await f.turn(ownerInstruction), { ...preview, definition });
+    const save = { operation: "confirm" as const, draftId: draft.draftId, ownerInstruction: draft.saveCommand };
+    return { f, lookup, register, draft, save };
+  }
+
+  it("saves a workspace rule only after its exact private owner confirmation and pauses the exact revision", async () => {
+    const { f, register, draft, save } = await draftWorkspaceRule();
     expect(draft).toMatchObject({ workspaceScope: { kind: "all_eligible", exclude: [social] }, destination: "This private Matrix Chat" });
     expect(register).not.toHaveBeenCalled();
-    const save = { operation: "confirm" as const, draftId: draft.draftId, ownerInstruction: draft.saveCommand };
     const unrelated = await f.turn("Do not save this yet.");
     expect(await f.call(unrelated, save)).toMatchObject({ saved: false, reason: "explicit_confirmation_required" });
     expect(register).not.toHaveBeenCalled();
@@ -257,13 +262,8 @@ describe("Slack workspace scope preview", () => {
   });
 
   it("never switches recipients and stops resolving a rule after its original direct binding is replaced", async () => {
-    const register = vi.fn<(input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) => Promise<boolean>>().mockResolvedValue(true);
-    const lookup = vi.fn<WorkspaceLookup>().mockResolvedValue(verified([social]));
-    const f = await setupWorkspaceScope(lookup, register);
-    const { draft } = await f.call(await f.turn(ownerInstruction), { ...preview, definition });
-    const saved = await f.call(await f.turn(draft.saveCommand), {
-      operation: "confirm", draftId: draft.draftId, ownerInstruction: draft.saveCommand,
-    });
+    const { f, lookup, register, draft, save } = await draftWorkspaceRule();
+    const saved = await f.call(await f.turn(draft.saveCommand), save);
     expect(saved).toMatchObject({ saved: true });
     const subscription = register.mock.calls[0]?.[0];
     expect(subscription).toBeDefined();
@@ -294,24 +294,19 @@ describe("Slack workspace scope preview", () => {
   });
 
   it.each([[false, true], [true, false]])("only a newer HTTP owner turn supersedes an approved save (HTTP: %s)", async (http, shouldSave) => {
-    const register = vi.fn<(input: SlackWorkspaceSubscriptionRequest, signal: AbortSignal) => Promise<boolean>>();
-    const lookup = vi.fn<WorkspaceLookup>().mockResolvedValue(verified([social]));
-    const f = await setupWorkspaceScope(lookup, register);
-    const { draft } = await f.call(await f.turn(ownerInstruction), { ...preview, definition });
+    const { f, register, draft, save } = await draftWorkspaceRule(undefined, vi.fn<WorkspaceRegister>());
     const approval = await f.turn(draft.saveCommand);
     register.mockImplementationOnce(async () => { await f.turn(draft.cancelCommand, http); return true; });
-    const answer = await f.call(approval, { operation: "confirm", draftId: draft.draftId, ownerInstruction: draft.saveCommand });
+    const answer = await f.call(approval, save);
     expect(answer).toMatchObject({ saved: shouldSave });
     expect((await sql`SELECT rule_id FROM slack_workspace_summary_rules`.execute(f.db)).rows).toHaveLength(shouldSave ? 1 : 0);
   });
 
   it("requires the same workspace and channel on save and leaves the draft retryable after registration fails", async () => {
-    const register = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const register = vi.fn<WorkspaceRegister>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const lookup = vi.fn<WorkspaceLookup>().mockResolvedValueOnce(verified([social]))
       .mockResolvedValueOnce(verified([{ ...social, id: "C999" }])).mockResolvedValue(verified([social]));
-    const f = await setupWorkspaceScope(lookup, register);
-    const { draft } = await f.call(await f.turn(ownerInstruction), { ...preview, definition });
-    const save = { operation: "confirm" as const, draftId: draft.draftId, ownerInstruction: draft.saveCommand };
+    const { f, draft, save } = await draftWorkspaceRule(lookup, register);
     expect(await f.call(await f.turn(draft.saveCommand), save)).toMatchObject({ saved: false, reason: "source_unavailable" });
     expect(register).not.toHaveBeenCalled();
     expect(await f.call(await f.turn(draft.saveCommand), save)).toMatchObject({ saved: false, reason: "source_unavailable" });
