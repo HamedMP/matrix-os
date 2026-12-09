@@ -11,6 +11,8 @@ export interface ControlBarProps {
   text?: string;
   /** False where the host has no window for the owner to act in: Take control is hidden, hand-offs offer Skip. */
   canTakeControl?: boolean;
+  /** Actions this host can't perform: hidden rather than inert. */
+  omit?: readonly RunCardAction[];
   onAction?: (action: RunCardAction, run: BrowserRun) => void;
 }
 
@@ -18,12 +20,13 @@ export interface ControlBarProps {
  * Figma `Browser/Control bar` `3274:205179`: the tinted strip above a watched window. Watching never takes
  * control; "Observe" is the pressed default and Take control is explicit (M16.1 rule, same on desktop).
  */
-export function ControlBar({ run, wide, busy, text, canTakeControl = true, onAction }: ControlBarProps) {
+export function ControlBar({ run, wide, busy, text, canTakeControl = true, omit, onAction }: ControlBarProps) {
   const copy = controlBarCopy(run, wide, canTakeControl);
+  const actions = omit ? copy.actions.filter((action) => !omit.includes(action)) : copy.actions;
   return (
     <div className="bu-bar ph-no-capture" data-mode={copy.mode} data-testid="browser-control-bar" role="toolbar" aria-label="Browser control">
       <span className="bu-bar-text">{canTakeControl ? text ?? copy.text : copy.text}</span>
-      <RunActionButtons run={run} actions={copy.actions} busy={busy} onAction={onAction}
+      <RunActionButtons run={run} actions={actions} busy={busy} onAction={onAction}
         primary={copy.primary} pressed={copy.mode === "agent" ? "watch" : undefined} labels={{ watch: "Observe" }} />
     </div>
   );

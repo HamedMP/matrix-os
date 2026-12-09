@@ -69,7 +69,7 @@ function ThreadRun({ client, run, actions, onAction, onOpenSettings, omit, canTa
   onOpenSettings?: () => void; omit: readonly RunCardAction[]; canTakeControl: boolean;
 }) {
   const approvalRef = useRef<HTMLElement>(null);
-  const busy = actions.busyRunId === run.runId;
+  const busy = actions.isBusy(run.runId);
   const handle = (action: RunCardAction, target: BrowserRun) => {
     if (action === "review") approvalRef.current?.focus();
     else onAction(action, target);
@@ -126,7 +126,7 @@ export function ChatBrowserRuns({
       {health.failing ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
       {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
       {list.map((run) => variant === "overlay" ? (
-        <OverlayBrowserRun key={run.runId} run={run} busy={actions.busyRunId === run.runId} canTakeControl={canTakeControl}
+        <OverlayBrowserRun key={run.runId} run={run} busy={actions.isBusy(run.runId)} canTakeControl={canTakeControl}
           onAction={actions.run} onDecide={actions.decide} omit={omit} voiceApprovalAvailable={false} />
       ) : (
         <ThreadRun key={run.runId} client={client} run={run} actions={actions} onAction={actions.run} onOpenSettings={onOpenSettings} omit={omit}

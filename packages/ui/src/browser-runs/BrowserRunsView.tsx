@@ -32,7 +32,7 @@ function ComputerGroup({ group, access, onOpen }: { group: ComputerRunGroup; acc
 
 function SelectedRun({ client, run, actions, canTakeControl }: { client: BrowserRunsClient; run: BrowserRun; actions: RunActions; canTakeControl: boolean }) {
   const steps = useSectionResource((signal) => client.steps({ runId: run.runId }, { signal }), `steps:${run.runId}:${run.stepCount}`);
-  const busy = actions.busyRunId === run.runId;
+  const busy = actions.isBusy(run.runId);
   return (
     <div className="ph-no-capture">
       <RunCard run={run} busy={busy} onAction={actions.run} omit={["watch", "review", "open", "retry", "steps", "wake"]} canTakeControl={canTakeControl} />

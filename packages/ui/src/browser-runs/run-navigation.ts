@@ -6,6 +6,8 @@ import { focusBrowserRun } from "./run-focus.js";
 
 /** Where the Browser (WS-9) lives as a built-in: Studio tab or Web Desktop window. */
 export const BROWSER_BUILTIN_PATH = "__browser__";
+/** Studio built-in params accept a safe slug (`StudioBuiltinParamsSchema`). */
+const RUN_PARAM = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 
 /**
  * How a host takes the owner to a run. Each host binds what it can actually open; a missing route hides
@@ -30,7 +32,13 @@ export const studioBrowserRunNavigation: BrowserRunNavigation = {
     studioHost.host.openTab(browserRunsTabRef(run.computerId), { title: BROWSER_RUNS_TITLE });
   },
   openSettings: () => studioHost.host.openSettings("browser"),
-  openRunWindow: (run) => studioHost.host.openTab({ kind: "builtin", computerId: run.computerId, path: BROWSER_BUILTIN_PATH }, { title: "Browser" }),
+  openRunWindow: (run) => {
+    // The Browser (WS-9) shows the run that drives its window on this computer; the run is also published
+    // and named in the tab so it can pick this exact one.
+    focusBrowserRun(run.runId);
+    const params = RUN_PARAM.test(run.runId) ? { params: { runId: run.runId } } : {};
+    studioHost.host.openTab({ kind: "builtin", computerId: run.computerId, path: BROWSER_BUILTIN_PATH, ...params }, { title: "Browser" });
+  },
 };
 
 const MAX_BINDINGS = 16;

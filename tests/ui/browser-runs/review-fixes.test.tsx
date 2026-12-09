@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
   AgentAccessSettings, AgentBrowserPanel, ApprovalCard, BrowserHandoffCard, BrowserRunsView, ChatBrowserRuns, CHANGED_REQUEST_COPY,
-  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, createBrowserRunsFixtureClient,
+  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, createBrowserRunsFixtureClient, studioBrowserRunNavigation, useFocusedBrowserRun, useRunActions,
 } from "../../../packages/ui/src/browser-runs/index.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 import { useRefreshHealth } from "../../../packages/ui/src/browser-runs/use-live-refresh.js";
 
 /** UI review of 7387969f8f (reviews/ui-integrator-7387969f8f-browser.md). */
@@ -113,6 +114,50 @@ describe("P2 · approvals answer once, only the request on screen", () => {
     render(<ChatBrowserRuns client={stale} chatId="chat-booking" refreshMs={0} />);
     fireEvent.click(within(await screen.findByTestId("browser-approval")).getByRole("button", { name: "Approve" }));
     expect((await screen.findByRole("alert")).textContent).toBe(CHANGED_REQUEST_COPY);
+  });
+});
+
+describe("Greptile on b22e9f6f2a", () => {
+  // Fault: a write on one run silently drops a Stop or Approve on another run.
+  it("guards writes per run, so another run's action still goes through", async () => {
+    const client = createBrowserRunsFixtureClient({ now, latencyMs: 30 });
+    const stop = vi.spyOn(client, "stop");
+    const decide = vi.spyOn(client, "decide");
+    const { result } = renderHook(() => useRunActions(client, () => undefined, () => undefined));
+    const booking = await client.get({ runId: "run-booking" });
+    const flights = await client.get({ runId: "run-flights" });
+    act(() => {
+      result.current.decide(booking, "allow_once");
+      result.current.run("stop", flights);
+      result.current.decide(booking, "allow_once");
+    });
+    expect(result.current.isBusy("run-booking")).toBe(true);
+    expect(result.current.isBusy("run-flights")).toBe(true);
+    await waitFor(() => expect(result.current.isBusy("run-flights")).toBe(false));
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  // Fault: Take control opens a generic Browser that doesn't know which run to show.
+  it("publishes the run before opening the Browser, and names it in the Studio tab", () => {
+    const openTab = vi.spyOn(studioHost.host, "openTab");
+    const run = { runId: "run_3f2a9c1e-0000-4000-8000-000000000001", computerId: "computer:primary" } as BrowserRun;
+    const { result } = renderHook(() => useFocusedBrowserRun());
+    act(() => studioBrowserRunNavigation.openRunWindow!(run));
+    expect(result.current).toBe(run.runId);
+    expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__browser__", params: { runId: run.runId } }, { title: "Browser" });
+    openTab.mockRestore();
+  });
+
+  // Fault: the Needs you fallback shows Skip this site with nothing behind it.
+  it("shows Skip on the Needs you card only when the host can skip", async () => {
+    render(<BrowserHandoffCard run={await seeded("run-2fa")} onStop={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Skip this site" })).toBeNull();
+    cleanup();
+    const onSkip = vi.fn();
+    render(<BrowserHandoffCard run={await seeded("run-2fa")} onStop={vi.fn()} onSkip={onSkip} />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip this site" }));
+    expect(onSkip).toHaveBeenCalled();
   });
 });
 

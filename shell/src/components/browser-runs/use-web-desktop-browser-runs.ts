@@ -14,6 +14,10 @@ export function useWebDesktopBrowserRunNavigation(open: (path: string, name: str
       focusBrowserRun(run.runId);
       open(BROWSER_RUNS_BUILTIN_PATH, BROWSER_RUNS_TITLE);
     },
-    openRunWindow: () => open(BROWSER_BUILTIN_PATH, "Browser"),
+    // The Web Browser shows the run that drives its window on this computer; publish which one first.
+    openRunWindow: (run) => {
+      focusBrowserRun(run.runId);
+      open(BROWSER_BUILTIN_PATH, "Browser");
+    },
   }), [open]);
 }

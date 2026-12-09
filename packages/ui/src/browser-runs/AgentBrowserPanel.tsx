@@ -29,7 +29,7 @@ function FollowedRun({ client, run, actions, refreshMs, canTakeControl }: {
 }) {
   const steps = useSectionResource((signal) => client.steps({ runId: run.runId }, { signal }), `steps:${run.runId}:${run.stepCount}:${run.revision}`);
   const [reviewing, setReviewing] = useState(false);
-  const busy = actions.busyRunId === run.runId;
+  const busy = actions.isBusy(run.runId);
   const list = steps.data?.steps ?? [];
   useLiveRefresh(run.state === "browsing", steps.reload, refreshMs);
   const onAction: typeof actions.run = (action, target) => {

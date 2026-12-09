@@ -50,7 +50,8 @@ export function BrowserHandoffCard({ run, actorKind, busy, onTakeControl, onSkip
         {holds ? <Pill tone="needs-you">Holds until {holds}</Pill> : null}
         <InfoTip label="Only you can enter codes and passwords. The agent can't read this page." />
       </div>
-      <ControlBar run={run} busy={busy} text={`${noun} needed · ${run.computerName} paused`} canTakeControl={Boolean(onTakeControl)} onAction={onAction} />
+      <ControlBar run={run} busy={busy} text={`${noun} needed · ${run.computerName} paused`} canTakeControl={Boolean(onTakeControl)}
+        omit={onSkip ? undefined : ["skip"]} onAction={onAction} />
       <LivePage run={run} />
       <div className="bu-actions">
         {onTakeControl
