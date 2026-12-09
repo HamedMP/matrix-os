@@ -72,6 +72,34 @@ describe("My apps (79.11)", () => {
     expect(screen.getByRole("button", { name: "Open Folio" })).toBeTruthy();
   });
 
+  // UI review ui-ws8-7784d4c61b P2: a failed restore must not stay on screen forever.
+  async function failRestore() {
+    const { port, release } = setup();
+    const failing = { ...port, restore: async () => { throw new StoreRequestError("conflict"); } } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(failing)} port={failing} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await release();
+    fireEvent.click(within((await screen.findByText("Folio moved to Trash.")).parentElement!).getByRole("button", { name: "Undo" }));
+    return screen.findByText("Couldn't restore Folio. It's in Trash.");
+  }
+
+  it("a failed restore stays past the 5 s Undo window and can be dismissed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const failed = await failRestore();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(screen.getByText("Couldn't restore Folio. It's in Trash.")).toBeTruthy();
+    fireEvent.click(within(failed.parentElement!).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Couldn't restore Folio. It's in Trash.")).toBeNull();
+  });
+
+  it("an undismissed failed restore clears itself after 10 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await failRestore();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_100); });
+    expect(screen.queryByText("Couldn't restore Folio. It's in Trash.")).toBeNull();
+  });
+
   it("the Undo offer disappears after 5 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { client, port, release } = setup();
