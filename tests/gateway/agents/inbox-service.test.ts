@@ -42,13 +42,18 @@ describe("agents inbox service", () => {
     expect(await restarted.resolveBySource(OWNER, report.source, report.sourceRef)).toBeNull();
     expect((await restarted.list(OWNER, { filter: "all", limit: 50 })).items).toEqual([]);
     expect((await restarted.upsert("another_owner", report))?.state).toBe("open");
-    expect((await restarted.upsert(OWNER, guess("worker-b", "Continue?")))?.state).toBe("open");
+    const sibling = (await restarted.upsert(OWNER, guess("worker-b", "Continue?")))!;
+    expect(sibling.state).toBe("open");
     clock += 1;
     expect((await restarted.get(OWNER, first.id)).state).toBe("dismissed");
     expect(await restarted.upsert(OWNER, report)).toMatchObject({ id: first.id, state: "open", snoozedUntil: null });
     const question = (await restarted.upsert(OWNER, terminalItem("w1:blocked")))!;
     await expect(restarted.act(OWNER, question.id, { type: "not_blocked", baseRevision: question.revision })).rejects.toMatchObject({ code: "invalid_request" });
     expect((await restarted.get(OWNER, question.id)).state).toBe("open");
+    // An expired snooze is visible in list() even before another source sample arrives.
+    const snoozed = await restarted.act(OWNER, sibling.id, { type: "snooze", baseRevision: sibling.revision, hours: 1 });
+    clock += 3_600_000;
+    expect(await restarted.act(OWNER, sibling.id, { type: "not_blocked", baseRevision: snoozed.revision })).toMatchObject({ state: "dismissed" });
   });
 
   it("upserts by (source, sourceRef) without duplicating, and a repeat writes nothing", async () => {

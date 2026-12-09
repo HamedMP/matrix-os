@@ -390,7 +390,9 @@ export function createInboxService(options: {
           case "not_blocked":
             row = await base.set({ state: "dismissed", resolved_at: at, updated_at: at,
               snoozed_until: new Date(at.getTime() + MAYBE_INPUT_SUPPRESSION_MS), revision: sql<number>`revision + 1` })
-              .where("source", "=", "watchdog").where("kind", "=", MAYBE_INPUT_KIND).where("state", "=", "open").returningAll().executeTakeFirst();
+              .where("source", "=", "watchdog").where("kind", "=", MAYBE_INPUT_KIND)
+              .where(eb => eb.or([eb("state", "=", "open"), eb.and([eb("state", "=", "snoozed"), eb("snoozed_until", "<=", at)])]))
+              .returningAll().executeTakeFirst();
             break;
           case "dismiss":
             row = await base.set({ state: "dismissed", snoozed_until: null, resolved_at: at, updated_at: at, revision: sql<number>`revision + 1` })
