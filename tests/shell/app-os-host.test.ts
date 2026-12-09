@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_OS_ERROR_MESSAGES, APP_OS_HOST_TIMEOUT_MS, APP_OS_STREAMS_PER_DOCUMENT, AppOsError, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES,
-  MAX_APP_OS_SEND_BYTES, appOsFailure, type AppOsChunk, type AppOsDescription,
+  MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure, type AppOsChunk, type AppOsDescription,
 } from "@matrix-os/contracts/app-os";
 import { createApprovalQueue, type AppPermissionAsk } from "../../packages/ui/src/app-os/approval-queue";
 import { createAppGrantsClient } from "../../packages/ui/src/app-os/client";
 import { isAllowedBridgeFetchUrl } from "../../shell/src/components/app-viewer-bridge-policy";
 import { prepareBridgeFetchRequest } from "../../shell/src/components/app-viewer-bridge-request";
-import { createAppOsHost, readAppOsBinding } from "../../shell/src/lib/app-os-host";
+import { createAppOsHost, readAppOsBinding } from "../../packages/ui/src/app-os/host";
+import { createAppOsSocket, createUnreadOutput, type AppOsWebSocket } from "../../packages/ui/src/app-os/socket";
+import { shellAppOsTransport } from "../../shell/src/lib/app-os-approvals";
+import { APP_OS_HOST_ONLY_PATHS, pathSpellings } from "../helpers/app-os-host-only-paths";
 import { createFakeAppOsGateway } from "../helpers/fake-app-os-gateway";
 
 const GATEWAY = "https://app.matrix-os.test/vm/dev";
@@ -48,7 +51,7 @@ function host(documentId = "doc", getWsToken = async (): Promise<string | null> 
     }).grant,
     timeoutMs: 300_000,
   });
-  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, gatewayUrl: GATEWAY, binding, approvals, getWsToken });
+  return createAppOsHost({ app: "term", viewerId: `viewer-${documentId}`, documentId, binding, approvals, ...shellAppOsTransport("term", GATEWAY, getWsToken) });
 }
 function recorder() {
   const events: unknown[] = [];
@@ -193,12 +196,14 @@ describe("installation", () => {
   it.each<[string, () => AppOsDescription | null, string]>([
     ["describe failed", () => null, "unavailable"],
     ["describe named none", () => ({ version: 1, name: "Term", operations: [{ name: "terminal.events", state: "denied" }] }), "denied"],
+    // The app is eligible, and the gateway could not read what its installation ID is made from.
+    ["its installation could not be read", () => ({ version: 1, operations: [{ name: "terminal.events", state: "unavailable" }, { name: "kernel.submit", state: "undeclared" }] }), "unavailable"],
   ])("answers without asking the gateway when %s before the load", async (_name, binding, expected) => {
     gateway.held.add("terminal.control");
     const app = host("doc", undefined, binding());
     expect(await app.call("terminal.tabs.list", {})).toEqual(appOsFailure(expected as "denied"));
     expect(await code(app.open("terminal.events", {}, recorder()))).toBe(expected);
-    if (expected === "denied") expect(await app.describe()).toEqual({ version: 1, operations: binding()!.operations });
+    if (binding()) expect(await app.describe()).toEqual({ version: 1, operations: binding()!.operations });
     else expect(await code(app.describe())).toBe("unavailable");
     expect(gateway.requests).toEqual([]);
     expect(gateway.sockets).toEqual([]);
@@ -223,12 +228,12 @@ describe("installation", () => {
   });
 
   it("is read without naming one, and is nothing when the gateway cannot say", async () => {
-    expect((await readAppOsBinding({ app: "term", gatewayUrl: GATEWAY }))?.installation).toBe(gateway.installation);
+    expect((await readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post }))?.installation).toBe(gateway.installation);
     expect(gateway.requests.map(({ body }) => body)).toEqual([{ app: "term", operation: "os.describe", input: {} }]);
     for (const reply of [() => new Response(null, { status: 404 }), () => Response.json({ ok: true }), () => Response.json({ ok: true, result: { installation: "a".repeat(64) } }),
       () => Promise.reject(new TypeError("offline"))]) {
       gateway.onDescribe = reply;
-      expect(await readAppOsBinding({ app: "term", gatewayUrl: GATEWAY })).toBeNull();
+      expect(await readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post })).toBeNull();
     }
   });
 
@@ -236,7 +241,7 @@ describe("installation", () => {
     vi.useFakeTimers();
     gateway.onDescribe = () => new Promise((resolve) => { setTimeout(() => resolve(Response.json({ ok: true, result: loaded() })), 6_000); });
     let binding: unknown = "waiting";
-    void readAppOsBinding({ app: "term", gatewayUrl: GATEWAY }).then((value) => { binding = value; });
+    void readAppOsBinding({ app: "term", post: shellAppOsTransport("term", GATEWAY).post }).then((value) => { binding = value; });
     await vi.advanceTimersByTimeAsync(4_999);
     expect(binding).toBe("waiting");
     await vi.advanceTimersByTimeAsync(1);
@@ -325,6 +330,30 @@ describe("streams", () => {
     expect(list.events).toEqual([facts]);
   });
 
+  it("forwards a stream the gateway advertises and this host does not know", async () => {
+    const advertised = (name: string) => ({ ...loaded(), operations: [{ name, state: "available" as const }] });
+    gateway.unknownStreams.add("notes.changes").add("notes.later");
+    const app = host("doc", undefined, advertised("notes.changes"));
+    const notes = recorder();
+    const stream = await app.open("notes.changes", { folder: "x" }, notes);
+    const [socket] = gateway.sockets;
+    const id = socket!.open[0]!;
+    expect(socket!.frames).toEqual([{ type: "open", id, operation: "notes.changes", input: { folder: "x" } }]);
+    stream.send({ any: 1 });
+    socket!.push({ type: "event", id, event: { changed: ["a"] } });
+    await flush();
+    expect(notes.events).toEqual([{ changed: ["a"] }]);
+    // The envelope still holds: an event frame without an event closes the stream.
+    socket!.raw(JSON.stringify({ type: "event", id }));
+    await flush();
+    expect(notes).toMatchObject({ events: [{ changed: ["a"] }], closed: ["unavailable"] });
+    // Only what the gateway named, at the load or in a later answer.
+    expect(await code(app.open("notes.later", {}, recorder()))).toBe("not_found");
+    gateway.onDescribe = () => Response.json({ ok: true, result: advertised("notes.later") });
+    await app.describe();
+    expect(await code(app.open("notes.later", {}, recorder()))).toBe("resolved");
+  });
+
   it("gives each stream its own send budget on a slow connection", async () => {
     gateway.held.add("terminal.control");
     const app = host();
@@ -337,18 +366,45 @@ describe("streams", () => {
     for (let sent = 0; sent < 17; sent++) flooding.send(frame);
     typing.send({ type: "input", data: "a" });
     expect(flood.closed).toEqual([]);
-    flooding.send(frame);
+    // It would fit by what waits already, and not with its own bytes.
     flooding.send(frame);
     expect(flood.closed).toEqual(["overflow"]);
     typing.send({ type: "input", data: "b" });
     expect(quiet.closed).toEqual([]);
-    expect(socket!.frames.filter(({ type }) => type === "data")).toHaveLength(20);
+    expect(socket!.frames.filter(({ type }) => type === "data")).toHaveLength(19);
     // What the connection took no longer counts.
     for (let round = 0; round < 3; round++) {
       socket!.drain();
       for (let sent = 0; sent < 17; sent++) typing.send(frame);
     }
     expect(quiet.closed).toEqual([]);
+  });
+
+  it("goes on counting what closed streams left on the connection, for the whole document", async () => {
+    gateway.held.add("terminal.control");
+    const app = host();
+    const typing = recorder();
+    const typed = await app.open("terminal.tab.attach", attach, typing);
+    const [socket] = gateway.sockets;
+    socket!.stalled = true;
+    const flood = async () => {
+      const tab = recorder();
+      const stream = await app.open("terminal.tab.attach", attach, tab);
+      for (let sent = 0; sent < 17 && tab.closed.length === 0; sent++) stream.send({ type: "input", data: "x".repeat(60_000) });
+      stream.close();
+      return tab.closed[0]!;
+    };
+    const limit = APP_OS_STREAMS_PER_DOCUMENT * MAX_APP_OS_STREAM_BUFFER_BYTES;
+    const closed: string[] = [];
+    while (closed.length < 20 && closed.at(-1) !== "overflow") closed.push(await flood());
+    expect(closed).toEqual([...Array<string>(8).fill("closed"), "overflow"]);
+    expect(socket!.bufferedAmount).toBeLessThanOrEqual(limit + 1024);
+    // Nothing large starts until the connection took some, and a stream that still fits goes on.
+    expect(await code(app.open("terminal.tab.attach", { ...attach, padding: "x".repeat(60_000) }, recorder()))).toBe("busy");
+    typed.send({ type: "input", data: "a" });
+    expect(typing.closed).toEqual([]);
+    socket!.drain();
+    expect(await flood()).toBe("closed");
   });
 
   it.each<[string, (id: string) => unknown]>([
@@ -412,6 +468,42 @@ describe("streams", () => {
     expect(gateway.sockets[1]!.url.searchParams.has("token")).toBe(false);
   });
 
+  it("bounds the connection setup, and gives the open its own time from when it is sent", async () => {
+    vi.useFakeTimers();
+    const tokens: ((token: string) => void)[] = [];
+    const app = host("doc", () => new Promise((resolve) => { tokens.push(resolve); }));
+    let outcome = "waiting";
+    const wait = (work: Promise<unknown>) => { outcome = "waiting"; void code(work).then((value) => { outcome = value; }); };
+    wait(app.open("terminal.events", {}, recorder()));
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS);
+    expect(outcome).toBe("unavailable");
+    // The connection that took too long is given up, not joined.
+    gateway.answerOpen = false;
+    wait(app.open("terminal.events", {}, recorder()));
+    expect(tokens).toHaveLength(2);
+    tokens[0]!("late");
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS - 1_000);
+    expect(gateway.sockets).toHaveLength(0);
+    tokens[1]!("in time");
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS - 1);
+    expect(outcome).toBe("waiting");
+    expect(gateway.sockets[0]!.frames[0]).toMatchObject({ type: "open" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toBe("unavailable");
+    expect(gateway.sockets[0]!.frames.at(-1)).toMatchObject({ type: "close" });
+    expect(gateway.sockets).toHaveLength(1);
+    // A host that cannot stop connecting hands over its socket late.
+    let connected!: (socket: AppOsWebSocket) => void;
+    const stuck = createAppOsSocket({ advertises: () => false, openSocket: () => new Promise((resolve) => { connected = resolve; }) });
+    wait(stuck.open("terminal.events", {}, recorder()));
+    await vi.advanceTimersByTimeAsync(APP_OS_HOST_TIMEOUT_MS);
+    expect(outcome).toBe("unavailable");
+    const late = new gateway.WebSocket(gateway.sockets[0]!.url);
+    connected(late as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.readyState).toBe(3);
+  });
+
   it("pings well inside the gateway's 90 s idle limit", async () => {
     vi.useFakeTimers();
     await host().open("terminal.events", {}, recorder());
@@ -466,19 +558,25 @@ describe("streams", () => {
   });
 });
 
+it("gives back what the page confirmed, oldest first, with one snapshot besides", () => {
+  const limit = MAX_APP_OS_STREAM_BUFFER_BYTES;
+  const unread = createUnreadOutput();
+  expect([limit - 10, limit + 1, 10].map(unread.add)).toEqual([true, true, true]);
+  expect([1, limit + 1].map(unread.add)).toEqual([false, false]);
+  unread.confirm();
+  expect([limit + 1, limit - 9, limit - 10].map(unread.add)).toEqual([false, false, true]);
+  unread.confirm();
+  expect([1, limit + 1, limit + 1].map(unread.add)).toEqual([false, true, false]);
+  for (let count = 0; count < 5; count++) unread.confirm();
+  expect([limit + 1, limit, 1].map(unread.add)).toEqual([true, true, false]);
+});
+
 // App code reaches the gateway only through MatrixOS.os, where the host names the app and asks the owner.
 describe("gatewayFetch", () => {
-  const targets = ["/api/app-os/call", "/api/app-os", "/ws/app-os", "/api/app-grants", "/api/app-grants/term/terminal.control"];
-  const variants = (path: string) => [
-    path, `${path}/`, `${path}?x=1`, `${path}#x`, path.toUpperCase(), path.replace("app-", "App-"), path.replace("app-", "app%2D"),
-    path.replace("/app-", "%2Fapp-"), path.replace("/app-", "//app-"), path.replace("/app-", "/./app-"), path.replace("/app-", "\\app-"),
-    `/${path}`, `/api/bridge/..${path}`, `/api/bridge/../..${path}`, `/api/bridge/%2e%2e/%2e%2e${path}`, `/api/bridge/.%2e/..${path}`,
-    `/api/bridge/proxy/../../..${path}`, `/api/bridge\\..\\..${path}`, `/api/bridge/..\t/..${path}`, `https://app.matrix-os.test${path}`, `//bridge.invalid${path}`, `https://bridge.invalid${path}`, ` ${path}`,
-  ];
   const apps = ["term", "apps/term", "resource-manager", "app-gallery", "app-store"];
 
-  it.each(targets)("refuses %s and its spellings", (target) => {
-    for (const app of apps) for (const url of variants(target)) for (const method of ["GET", "POST", "DELETE"]) {
+  it.each(APP_OS_HOST_ONLY_PATHS)("refuses %s and its spellings", (target) => {
+    for (const app of apps) for (const url of pathSpellings(target)) for (const method of ["GET", "POST", "DELETE"]) {
       expect(isAllowedBridgeFetchUrl(app, url, method), `${app} ${method} ${url}`).toBe(false);
       expect(() => prepareBridgeFetchRequest(app, { url, init: { method, body: "{}" } }), url).toThrow();
     }

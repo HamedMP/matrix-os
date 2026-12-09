@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsView from "../../desktop/src/renderer/src/features/settings/SettingsView";
+import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
 import { useUi } from "../../desktop/src/renderer/src/stores/ui";
 import { useProjectLifecycle } from "../../desktop/src/renderer/src/stores/project-lifecycle";
@@ -53,7 +54,7 @@ describe("SettingsView", () => {
     expect(screen.getByRole("heading", { name: "Agents & providers" })).not.toBeNull();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Agents & providers", "AI usage", "Messaging", "Connect Apps", "MCPs", "Skills", "Import chats", "CLI",
+      "Agents & providers", "AI usage", "Messaging", "Connect Apps", "App permissions", "MCPs", "Skills", "Import chats", "CLI",
       "Notifications", "Appearance", "Shortcuts", "Account", "Billing", "Organization", "Identity & personality",
       "Computers", "Schedules", "System",
     ]);
@@ -98,6 +99,48 @@ describe("SettingsView", () => {
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "Identity & personality" })).not.toBeNull());
     expect(useUi.getState().requestedSettingsSection).toBeNull();
+  });
+
+  it("lists and revokes app permissions of the selected computer, and loads again after a switch", async () => {
+    const computer = (name: string) => ({
+      forSession() { return this; },
+      get: vi.fn(async () => ({ ok: true, result: { apps: [{ app: "tools/term", name, scopes: ["terminal.control"] }] } })),
+      delete: vi.fn(async () => ({ ok: true, result: null })),
+    });
+    const [first, second] = [computer("My Terminal"), computer("Work Terminal")];
+    useConnection.setState({ api: first as never });
+    render(<SettingsView section="app-permissions" />);
+    expect(await screen.findByRole("button", { name: "Revoke Control your terminals for My Terminal" })).not.toBeNull();
+    second.get.mockReturnValueOnce(new Promise(() => undefined));
+    act(() => useConnection.setState({ api: second as never, runtimeSlot: "work" }));
+    expect(screen.queryByText("My Terminal")).toBeNull();
+    second.get.mockClear();
+    act(() => useConnection.setState({ authGeneration: 99 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Control your terminals for Work Terminal" }));
+    expect(await screen.findByText("No apps have permissions yet")).not.toBeNull();
+    expect(second.get).toHaveBeenCalledWith("/api/app-grants");
+    expect(second.delete).toHaveBeenCalledWith("/api/app-grants/tools%2Fterm/terminal.control");
+    expect(first.delete).not.toHaveBeenCalled();
+    // The main process saves what the owner allows, and tells this window.
+    const granted = vi.mocked(window.operator.on).mock.calls.filter(([channel]) => channel === "app:permission-granted").at(-1);
+    act(() => granted![1]({}));
+    expect(await screen.findByRole("button", { name: "Revoke Control your terminals for Work Terminal" })).not.toBeNull();
+  });
+
+  it("sends each permission request for the computer its list came from", async () => {
+    const sent: { method: string; url: string; session: string | null }[] = [];
+    const api = createApiClient({ baseUrl: "https://x.test", getRuntimeSlot: () => useConnection.getState().runtimeSlot, fetchFn: async (url, init) => {
+      const session = new Headers(init?.headers).get("X-Matrix-Session");
+      sent.push({ method: init!.method!, url: String(url), session });
+      return Response.json({ ok: true, result: { apps: [{ app: "term", name: "My Terminal", scopes: ["terminal.control"] }] } });
+    } });
+    useConnection.setState({ api, authGeneration: 4, runtimeSlot: "work" });
+    render(<SettingsView section="app-permissions" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke Control your terminals for My Terminal" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    // The main process cancels a request whose session is no longer the current one.
+    expect(sent.map(({ method, session }) => [method, session])).toEqual([["GET", '[4,"work"]'], ["DELETE", '[4,"work"]']]);
+    expect(sent.every(({ url }) => url.includes("work"))).toBe(true);
   });
 
   it("keeps the selected navigation highlight in sync with the visible section", () => {

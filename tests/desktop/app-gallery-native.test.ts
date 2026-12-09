@@ -14,7 +14,7 @@ function fixture(fetchFn = vi.fn<typeof fetch>(async () => new Response("{}"))) 
   let generation = 1;
   const options = { getGatewayOrigin: () => origin, getToken: () => "owner-token", fetchFn };
   const generate = vi.fn();
-  const bridge = new NativeAppBridge({ authGeneration: () => generation, gatewayOrigin: () => origin,
+  const bridge = new NativeAppBridge({ appOs: { connect: vi.fn(), submitTask: async () => true }, authGeneration: () => generation, gatewayOrigin: () => origin,
     generate: generate, aiRequest: vi.fn(), request: createNativeAppQueryRequester(options),
     gatewayRequest: createNativeAppGatewayRequester(options) });
   bridge.register(sender.id, "app-gallery");
@@ -93,7 +93,7 @@ describe("Electron Desktop gallery", () => {
 
   it("checks the actual main-frame sender at gallery and CAS IPC boundaries", async () => {
     const { bridge, fetchFn } = fixture();
-    const handle = vi.fn(); bridge.registerIpc({ handle });
+    const handle = vi.fn(); bridge.registerIpc({ handle, on: vi.fn() });
     const frame = {};
     const event = { senderFrame: {}, sender: { id: sender.id, mainFrame: frame, getURL: () => sender.url } };
     const gateway = handle.mock.calls.find(([channel]) => channel === "native-app:gateway-fetch")![1];
@@ -106,7 +106,7 @@ describe("Electron Desktop gallery", () => {
     } finally { warn.mockRestore(); }
   });
 
-  it("sends the exact selected-account read-only import through the existing kernel dispatcher", () => {
+  it("sends the exact selected-account read-only import through the existing kernel dispatcher", async () => {
     const { bridge, generate } = fixture();
     bridge.register(72, "folio");
     const prompt = importPrompt(catalog.apps[0] as Definition, { accounts: [{ service: "gmail", label: "personal", connectionId: "connection-personal", expectedEmail: "personal@example.com" }], start: "2026-01-01", end: "2026-10-06", context: "" }, [{ id: "connection-personal", service: "gmail", account_label: "personal", account_email: "personal@example.com", status: "active" }]);
@@ -114,7 +114,7 @@ describe("Electron Desktop gallery", () => {
     expect(prompt).toContain("read-only");
     expect(prompt).toContain('"connectionId":"connection-personal"');
     expect(prompt).toContain('"expectedEmail":"personal@example.com"');
-    bridge.generate({ id: 72, url: `${origin}/apps/folio/` }, prompt);
+    await bridge.generate({ id: 72, url: `${origin}/apps/folio/` }, prompt);
     expect(generate).toHaveBeenCalledWith("folio", prompt, expect.any(Function));
   });
 });

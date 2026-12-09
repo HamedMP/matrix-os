@@ -17,7 +17,7 @@ import {
   resolveRuntimeBrowserNavigation,
 } from "../../shared/runtime-browser-url";
 import { EmbedManager, type Bounds } from "./embed-manager";
-import { LaunchTokenCache, type LaunchToken } from "./launch-token-cache";
+import type { LaunchToken } from "./launch-token-cache";
 import { fetchAppLaunchToken, resolveAppLaunchUrl } from "./app-launch";
 import {
   HOSTED_SHELL_SESSION_REFRESH_RETRY_MS,
@@ -31,6 +31,7 @@ import { createWebContentsView } from "./web-contents-view";
 import type { NativeAppBridge } from "./native-app-bridge";
 import { createBrowserLabViewerAdmission, type BrowserLabViewerAuth } from "./browser-lab-viewer-admission";
 import { nativeBrowserProduct } from "../../shared/browser-products";
+import type { AppOsBinding } from "@matrix-os/ui/app-os-host";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 
 export type EmbedState = "loading" | "ready" | "auth-required" | "host-offline" | "access-ended" | "needs-recheck" | "failed";
@@ -79,10 +80,11 @@ interface PendingAppEmbed {
 
 export class EmbedService {
   private readonly manager: EmbedManager;
-  private readonly tokenCache = new LaunchTokenCache();
   private readonly deps: EmbedServiceDeps;
   private readonly viewerAdmission?: ReturnType<typeof createBrowserLabViewerAdmission>;
   private readonly pendingHostedShells = new Map<string, Bounds>();
+  /** The installation whose launch URL is on its way, by embed. */
+  private readonly appReplacements = new Map<string, string>();
   private readonly pendingApps = new Map<string, PendingAppEmbed>();
   private readonly pendingCodeEditors = new Map<string, Bounds>();
   private readonly pendingActive = new Map<string, boolean>();
@@ -117,6 +119,7 @@ export class EmbedService {
         allowPublicNavigation,
         sharedAppTarget,
         ownerAppParticipant,
+        appOs,
         onState,
       }) => {
         const window = this.deps.getWindow();
@@ -128,7 +131,7 @@ export class EmbedService {
               preloadPath: this.deps.appPreloadPath,
               participant: ownerAppParticipant ?? null,
               register: (senderId: number, appIdentity: string, appRouteSlug: string) => {
-                this.deps.appBridge!.register(senderId, appIdentity, appRouteSlug);
+                this.deps.appBridge!.register(senderId, appIdentity, appRouteSlug, appOs);
                 this.rememberBridgeSender(senderId);
               },
               unregister: (senderId: number) => {
@@ -238,6 +241,7 @@ export class EmbedService {
   }
 
   async reload(embedId: string): Promise<boolean> {
+    const moved = this.manager.watchActivation(embedId);
     if (this.hostedShellIds.has(embedId)) {
       const generation = this.hostedShellGeneration;
       const refreshed = await this.refreshHostedShellSession(this.deps.getGatewayOrigin());
@@ -252,7 +256,54 @@ export class EmbedService {
       if (!handoff.ok) return false;
       if (generation !== this.codeEditorGeneration || !this.codeEditorIds.has(embedId)) return false;
     }
-    return this.manager.reload(embedId);
+    // An app's document may use only the installation read before it loads.
+    const app = this.manager.appOf(embedId);
+    if (!app || !this.deps.appBridge) return this.reloadView(embedId, moved);
+    const settle = this.manager.beginRead(embedId);
+    const next = await this.deps.appBridge.readAppOsBinding(app.routeSlug);
+    // A later reload answered first and goes on in place of this one.
+    if (!settle(next)) return this.manager.has(embedId);
+    if (next?.installation && next.installation !== app.binding?.installation) {
+      return await this.replaceApp(embedId, next) && (moved() || this.manager.focus(embedId));
+    }
+    // A browser product renews its own session.
+    if (nativeBrowserProduct(app.identity, app.routeSlug)) return this.reloadView(embedId, moved);
+    const url = await this.freshLaunchUrl(app);
+    if (!this.manager.isInstalled(embedId, next?.installation)) return this.manager.has(embedId);
+    return url !== null && this.manager.appOf(embedId) === app && this.reloadView(embedId, moved, url);
+  }
+
+  /** The owner may have switched away while the reload got ready. It then loads without showing the view. */
+  private reloadView(embedId: string, moved: () => boolean, url?: string): boolean {
+    if (moved()) return this.manager.reload(embedId, url, false);
+    return url === undefined ? this.manager.reload(embedId) : this.manager.reload(embedId, url);
+  }
+
+  /** A launch URL works once, so every load of an app needs its own. */
+  private async freshLaunchUrl({ identity, routeSlug }: { identity: string; routeSlug: string }): Promise<string | null> {
+    const gatewayOrigin = this.deps.getGatewayOrigin();
+    const launch = await resolveAppLaunchUrl({
+      gatewayOrigin, slug: routeSlug, appIdentity: identity,
+      fetchToken: () => this.fetchLaunchToken(gatewayOrigin, routeSlug),
+    });
+    return launch.ok ? launch.url : null;
+  }
+
+  /** Makes the view of a replaced app again. False: there is no launch URL, and the old view stays. */
+  private async replaceApp(embedId: string, next: NonNullable<AppOsBinding>): Promise<boolean> {
+    const { installation } = next;
+    const app = this.manager.appOf(embedId);
+    if (!app || !installation) return false;
+    // A page can reload itself again at any time. That must not start its replacement over.
+    if (this.appReplacements.get(embedId) === installation || this.manager.isReplacing(embedId, installation)) return true;
+    this.appReplacements.set(embedId, installation);
+    try {
+      const url = await this.freshLaunchUrl(app);
+      return url !== null && this.appReplacements.get(embedId) === installation && this.manager.appOf(embedId) === app
+        && this.manager.isInstalled(embedId, installation) && this.manager.replaceView(embedId, next, url);
+    } finally {
+      if (this.appReplacements.get(embedId) === installation) this.appReplacements.delete(embedId);
+    }
   }
 
   close(embedId: string): boolean {
@@ -292,7 +343,6 @@ export class EmbedService {
     this.hostedShellIds.clear();
     this.codeEditorIds.clear();
     this.clearHostedShellRefreshTimer();
-    this.tokenCache.clear();
     this.manager.closeAll();
     for (const [embedId, forward] of this.browserForwards) {
       this.disposeBrowserForward(embedId, forward);
@@ -617,6 +667,7 @@ export class EmbedService {
     }
     if (!this.manager.has(embedId)) return false;
     if (this.hostedShellIds.has(embedId)) {
+      const moved = this.manager.watchActivation(embedId);
       const handoff = await this.runHostedShellHandoff(this.deps.getGatewayOrigin());
       if (!this.manager.has(embedId) || !this.hostedShellIds.has(embedId)) return false;
       if (!handoff.ok) {
@@ -624,9 +675,10 @@ export class EmbedService {
         return false;
       }
       this.scheduleHostedShellSessionRefresh(this.deps.getGatewayOrigin());
-      return this.manager.reload(embedId);
+      return this.reloadView(embedId, moved);
     }
     if (this.codeEditorIds.has(embedId)) {
+      const moved = this.manager.watchActivation(embedId);
       const generation = this.codeEditorGeneration;
       const handoff = await this.runCodeEditorHandoff(this.deps.getGatewayOrigin());
       if (
@@ -637,7 +689,7 @@ export class EmbedService {
         this.deps.emitState(embedId, "auth-required");
         return false;
       }
-      return this.manager.reload(embedId);
+      return this.reloadView(embedId, moved);
     }
     return this.manager.focus(embedId);
   }
@@ -927,8 +979,10 @@ export class EmbedService {
     active = true,
     shouldAttach: () => boolean = () => true,
   ): Promise<"loading" | "auth-required" | "failed"> {
+    const readBinding = this.deps.appBridge?.readAppOsBinding(slug);
+    // A launch URL works once, so each view gets its own.
     const launch = await resolveAppLaunchUrl({
-      gatewayOrigin, slug, appIdentity, cache: this.tokenCache,
+      gatewayOrigin, slug, appIdentity,
       fetchToken: () => this.fetchLaunchToken(gatewayOrigin, slug),
     });
     if (!launch.ok) return launch.state;
@@ -938,12 +992,19 @@ export class EmbedService {
       console.warn("[embed-service] owner collaboration state unavailable", error instanceof Error ? error.name : "UnknownError");
       return null;
     }) ?? null;
+    const appOsBinding = await readBinding ?? null;
     if (!shouldAttach()) return "failed";
     this.manager.open("app", appIdentity, bounds, resolved, {
       id: embedId,
       active,
       routeSlug: slug,
       ownerAppParticipant,
+      appOsBinding,
+      onAppReplaced: (next) => {
+        if (!next) return;
+        void this.replaceApp(embedId, next)
+          .catch((error: unknown) => console.warn("[embed-service] app view not replaced:", error instanceof Error ? error.name : "UnknownError"));
+      },
       onState: (state) => this.deps.emitState(embedId, state),
     });
     return "loading";

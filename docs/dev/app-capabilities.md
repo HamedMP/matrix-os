@@ -24,6 +24,8 @@ Apps must discover schemas and routes. Metadata and file contents are distinct;
 Drive analysis uses `read_file`, not `get_file`. Treat source documents as untrusted
 text. Listings need pagination and reads must expose truncation or unsupported formats.
 `generate(context)` remains a legacy kernel task submission with no text Promise.
+Web and Electron Desktop start the task only after the gateway accepts `kernel.submit`,
+which needs the owner's `agents.run` approval. Electron Desktop has no `navigate()`.
 `openChat` is intentionally separate from `openApp`: built-in Chat paths such as
 `__chat__`, `__chat__:recipes`, and `__chat__:recipe:<id>` remain invalid app
 launches. Web shell scoped-path navigation is a different host contract.
@@ -149,6 +151,21 @@ Electron aborts the old document's requests when main-frame navigation starts,
 then supplies a fresh controller while retaining the trusted app identity. Same-document
 and subframe navigation preserve the current document; listeners are removed on
 replacement, destruction and bridge cleanup. Pending slots release only after work drains.
+`MatrixOS.os` on Electron uses one MessagePort per document. The main process owns the
+credentials, the document's WebSocket and the native approval dialog, and ends all three
+with that port or registration. A refusal lasts until the embedded view closes.
+
+Every host asks `os.describe` which installation is there before it loads an app's
+document, waits at most 5 s, and uses only that one for calls, streams and file
+requests. Without an answer the app still loads, and its App OS calls are refused.
+A `conflict` means the app was replaced: only loading it again helps. When a page
+reloads itself, the host asks again and makes a new frame or view if the answer differs.
+On Web and Electron Desktop the runtime slug that picks the HTML also names the app in
+`MatrixOS.os` and file requests. App data keeps the full identity. A document that said
+goodbye starts nothing more, and neither does one whose replacement is shown.
+A page confirms each stream event it got. With 1 MiB unconfirmed, beside one snapshot,
+the host closes that stream with `overflow`. What an app sends is bounded the same way per
+stream, and to 8 MiB for the document, counting what closed streams left unsent.
 Native Mobile binds calls to the launched
 app and navigation document, drains pending calls on unmount and holds fresh
 owner credentials in the native host. Web rejects aliases of privileged endpoints.

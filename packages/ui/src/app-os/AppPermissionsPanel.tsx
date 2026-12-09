@@ -1,44 +1,56 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { SecurityCheckIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { APP_OS_SCOPES, type AppOsGrantList, type AppOsScope } from "@matrix-os/contracts/app-os";
 import { Button } from "../Button.js";
 import { Card, CardContent, CardHeader, CardTitle } from "../Card.js";
 import type { AppGrantsClient } from "./client.js";
+import { broaderPermissionCopy } from "./copy.js";
 
 const muted: CSSProperties = { margin: 0, fontSize: "0.8125rem", lineHeight: 1.5, color: "var(--matrix-muted-fg)" };
 const stack: CSSProperties = { display: "flex", flexDirection: "column", gap: "12px" };
 const row: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" };
 
 /** The powers each app holds, with a way to take each one back. */
-export function AppPermissionsPanel({ client }: { client: Pick<AppGrantsClient, "list" | "revoke"> }) {
+export function AppPermissionsPanel({ client }: { client: Pick<AppGrantsClient, "list" | "revoke" | "onGranted"> }) {
   const [apps, setApps] = useState<AppOsGrantList["apps"] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [revoking, setRevoking] = useState(false);
   const [revokeFailed, setRevokeFailed] = useState(false);
+  const [stillAllowed, setStillAllowed] = useState<string | null>(null);
+  const listing = useRef(false);
 
   useEffect(() => {
     let current = true;
+    listing.current = true;
     client.list().then(
       (list) => { if (current) { setApps(list.apps); setFailed(false); } },
       (error: unknown) => {
         console.warn("[app-os] permissions unavailable", error instanceof Error ? error.name : "UnknownError");
         if (current) setFailed(true);
       },
-    );
+    ).finally(() => { if (current) listing.current = false; });
     return () => { current = false; };
   }, [client, attempt]);
+  // The owner can answer an app's prompt while this is open.
+  useEffect(() => client.onGranted(() => setAttempt((value) => value + 1)), [client]);
 
-  const revoke = useCallback((app: string, scope: AppOsScope) => {
+  const revoke = useCallback(({ app, name, scopes: held }: AppOsGrantList["apps"][number], scope: AppOsScope) => {
     setRevoking(true);
     setRevokeFailed(false);
+    setStillAllowed(null);
     client.revoke({ app, scope }).then(
-      () => setApps((current) => current?.flatMap((entry) => {
-        if (entry.app !== app) return [entry];
-        const scopes = entry.scopes.filter((held) => held !== scope);
-        return scopes.length > 0 ? [{ ...entry, scopes }] : [];
-      }) ?? null),
+      () => {
+        setApps((current) => current?.flatMap((entry) => {
+          if (entry.app !== app) return [entry];
+          const scopes = entry.scopes.filter((other) => other !== scope);
+          return scopes.length > 0 ? [{ ...entry, scopes }] : [];
+        }) ?? null);
+        setStillAllowed(broaderPermissionCopy({ name, scope, held }));
+        // A list that was on its way may still have the revoked row.
+        if (listing.current) setAttempt((value) => value + 1);
+      },
       (error: unknown) => {
         console.warn("[app-os] revoke failed", error instanceof Error ? error.name : "UnknownError");
         setRevokeFailed(true);
@@ -76,7 +88,7 @@ export function AppPermissionsPanel({ client }: { client: Pick<AppGrantsClient, 
                       <p style={muted}>{APP_OS_SCOPES[scope].warning}</p>
                     </div>
                     <Button variant="secondary" size="sm" disabled={revoking}
-                      aria-label={`Revoke ${APP_OS_SCOPES[scope].title} for ${name}`} onClick={() => revoke(entry.app, scope)}>Revoke</Button>
+                      aria-label={`Revoke ${APP_OS_SCOPES[scope].title} for ${name}`} onClick={() => revoke(entry, scope)}>Revoke</Button>
                   </li>
                 ))}
               </ul>
@@ -84,6 +96,7 @@ export function AppPermissionsPanel({ client }: { client: Pick<AppGrantsClient, 
           </Card>
         );
       })}
+      <p aria-live="polite" style={muted}>{stillAllowed}</p>
       <p role="alert" style={{ ...muted, minHeight: "1.25rem", color: "var(--matrix-destructive)" }}>
         {revokeFailed ? "The permission could not be revoked. Try again." : ""}
       </p>

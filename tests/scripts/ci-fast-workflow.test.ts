@@ -121,6 +121,17 @@ describe('fast CI preserves validation while removing serialized work', () => {
     expect(steps[installed]?.run).toBe('xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/desktop/installed-app-window.e2e.test.ts');
   });
 
+  it('runs the embedded app isolation journey in Electron CI, where it cannot be skipped', () => {
+    const steps = workflow.jobs.e2e.steps;
+    const isolation = steps.filter(step => step.run?.includes('tests/e2e/app-ai-electron.e2e.test.ts'));
+    expect(isolation).toHaveLength(1);
+    expect(isolation[0]?.if).toContain("matrix.lane == 'electron'");
+    expect(isolation[0]).not.toHaveProperty('continue-on-error');
+    // The flag the test skips without. With it, a missing Electron or display fails the step.
+    expect(isolation[0]?.env?.MATRIX_APP_AI_ELECTRON).toBe('1');
+    expect(isolation[0]?.run).toBe('xvfb-run --auto-servernum bun run test:e2e:run -- tests/e2e/app-ai-electron.e2e.test.ts --maxWorkers=1');
+  });
+
   it('allows browser setup and general E2E execution to finish within the job budget', () => {
     // The current lane exhausted its old 15-minute budget after over 11 minutes
     // of browser setup, cancelling tests about 2.5 minutes into their execution.

@@ -46,14 +46,17 @@ const REPLY_SCHEMAS: Record<AppFileKind, z.ZodType> = {
 const KvReadReplySchema = z.object({ value: z.unknown() });
 
 export interface NativeAppFilesRequester {
-  /** Resolves with the reply body or an `appFileErrorBody`; never rejects. */
-  files(app: string, input: AppFileInput, signal?: AbortSignal): Promise<unknown>;
+  /**
+   * Resolves with the reply body or an `appFileErrorBody`; never rejects. Older
+   * gateways refuse `installation`, so it is sent only when `os.describe` named one.
+   */
+  files(app: string, input: AppFileInput, signal?: AbortSignal, installation?: string): Promise<unknown>;
   /** Reads the open request of `app`, or reads or writes its acknowledgement. Rejects with a generic error. */
   openRequest(app: string, action: NativeAppOpenRequestAction, signal?: AbortSignal): Promise<unknown>;
 }
 
 /** What the bridge knows about a registered app view. */
-export interface NativeAppFilesIdentity { appIdentity: string; controller: AbortController }
+export interface NativeAppFilesIdentity { appIdentity: string; routeSlug: string; controller: AbortController; binding: { installation?: string } | null }
 
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
@@ -93,12 +96,12 @@ async function readErrorCode(response: Response, signal: AbortSignal) {
 /** Gateway transport. Owner credentials stay in the main process. */
 export function createNativeAppFilesRequester(options: NativeAppRequesterOptions): NativeAppFilesRequester {
   return {
-    async files(app, rawInput, senderSignal) {
+    async files(app, rawInput, senderSignal, installation) {
       const identity = AppIdentitySchema.safeParse(app);
       const input = AppFileInputSchema.safeParse(rawInput);
       if (!identity.success || !input.success) return appFileErrorBody("invalid_request");
       const { kind } = input.data;
-      const body = JSON.stringify({ app: identity.data, input: input.data });
+      const body = JSON.stringify({ app: identity.data, input: input.data, ...(installation ? { installation } : {}) });
       if (Buffer.byteLength(body) > appFileRequestBytes(kind)) return appFileErrorBody("too_large");
       try {
         return await withDeadline(APP_FILE_TIMEOUT_MS, senderSignal, async (signal) => {
@@ -185,7 +188,8 @@ export function registerNativeAppFilesIpc(
     if (pendingFiles >= MAX_PENDING_FILE_REQUESTS) return appFileErrorBody("unavailable");
     pendingFiles++;
     try {
-      const reply = await requester.files(identity.appIdentity, input.data, identity.controller.signal);
+      // The slug picked the page, so its app's file access and approvals count.
+      const reply = await requester.files(identity.routeSlug, input.data, identity.controller.signal, identity.binding?.installation);
       return isCurrent(sender, identity) ? reply : appFileErrorBody("unavailable");
     } catch (error: unknown) {
       console.warn("[native-app-files] request failed", errorName(error));

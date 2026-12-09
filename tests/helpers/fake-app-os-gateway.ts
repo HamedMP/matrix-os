@@ -45,6 +45,8 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     onGrant: null as null | (() => Promise<void>),
     /** False: a grant is accepted, then revoked at once. */
     keepGrants: true,
+    /** Streams of a newer gateway. They take any input and need no scope. */
+    unknownStreams: new Set<string>(),
     answerReady: true,
     answerOpen: true,
     paths: (path: string) => requests.filter((request) => request.path.startsWith(path)),
@@ -125,7 +127,7 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
     readonly url: URL;
     readonly frames: AppOsClientFrame[] = [];
     private readonly refused = new Set<string>();
-    constructor(url: string | URL) {
+    constructor(url: string | URL, readonly options?: { headers?: Record<string, string> } | string[]) {
       this.url = new URL(url);
       if (!this.url.pathname.endsWith(APP_OS_SOCKET_PATH) || !this.url.searchParams.get("app")
         || !AppOsInstallationSchema.safeParse(this.url.searchParams.get("installation")).success) violations.push("invalid socket url");
@@ -155,6 +157,7 @@ export function createFakeAppOsGateway(initial: AppOsScope[] = []) {
       if (frame.data.type === "ping") this.push({ type: "pong" });
       if (frame.data.type !== "open" || !state.answerOpen) return;
       const { id, operation, input } = frame.data;
+      if (state.unknownStreams.has(operation)) { this.push({ type: "opened", id }); return; }
       if (!isAppOsOperationName(operation) || !APP_OS_OPERATIONS[operation].input.safeParse(input).success) violations.push("invalid open");
       if (this.url.searchParams.get("installation") !== state.installation) {
         this.refused.add(id);

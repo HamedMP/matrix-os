@@ -56,7 +56,8 @@ it("loads Resource Manager through the actual native app preload", async () => {
     } }, request);
   });
   await import("../../desktop/src/preload/index.js");
-  expect(electron.contextBridge.executeInMainWorld).toHaveBeenCalledOnce();
+  // One call defines the App OS page client, the other builds window.MatrixOS.
+  expect(electron.contextBridge.executeInMainWorld).toHaveBeenCalledTimes(2);
   expect(window.MatrixOS?.collaboration).toBeDefined();
   render(React.createElement(App));
   await waitFor(() => expect(screen.getByText("4 cores")).toBeTruthy());
