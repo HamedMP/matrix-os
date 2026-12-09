@@ -1,3 +1,4 @@
+import { isInteractiveOwnerPrincipal } from "../request-principal.js";
 import type { Context, Hono } from "hono";
 import type { StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { createUsageSummaryRoutes, type UsageSummaryRouteOptions } from "../ai-usage/summary-route.js";
@@ -33,6 +34,7 @@ export const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, prope
  * for the gateway shutdown path.
  */
 export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRouteOptions & {
+  isInteractiveOwner?: (c: Context) => boolean;
   /** The home mirror's readiness, as a sign-out readiness source. */
   homeMirrorStatus?: () => { state: string };
   /** The owner's Postgres (account pool tables); absent means the pool answers 503. */
@@ -67,6 +69,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     : Promise.resolve(null);
   app.route("/", createAccountPoolRoutes({
     repository: () => poolReady,
+    isInteractiveOwner: options.isInteractiveOwner,
     onMemberRemoved: (memberId) => removeHarnessProfile(options.homePath, memberId),
     runtimeOwnerId: options.runtimeOwnerId,
     getOwnerId: options.getOwnerId,
@@ -175,6 +178,7 @@ export async function startLifecycleStudio(ctx: StudioV2ModuleContext): Promise<
   };
   const registered = registerStudioLifecycleRoutes(ctx.app, {
     flagOn,
+    isInteractiveOwner: (c) => isInteractiveOwnerPrincipal(c, ctx.optionalPrincipal(c)),
     homePath: ctx.homePath,
     runtimeOwnerId: ctx.ownerId,
     getOwnerId,
