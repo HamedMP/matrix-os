@@ -199,6 +199,79 @@ describe("Desktop link service", () => {
     await service.disable(runtimeSlot);
     await until(() => !registry.online(pairing.key.deviceId));
   });
+
+  it.each(["pairing", "credential"])("stopping Main does not interrupt an owned link waiting for its %s", async (step) => {
+    const slot = "owned-0a1b2c3d";
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    async function pause(runtimeSlot: string | undefined, at: string) {
+      if (runtimeSlot !== slot || step !== at) return;
+      started.resolve();
+      await resume.promise;
+    }
+    const key = desktopKeys();
+    const primarySocket = Promise.withResolvers<DesktopLinkSocket>();
+    const createSocket = vi.fn((url: string): DesktopLinkSocket => {
+      const socket = { binaryType: "arraybuffer", bufferedAmount: 0, onopen: null, onmessage: null,
+        onclose: null, onerror: null, send: vi.fn(), close: vi.fn() };
+      if (!new URL(url).searchParams.has("runtime")) primarySocket.resolve(socket);
+      return socket;
+    });
+    const service = createDesktopLinkService({
+      pairing: { async linkIdentity(_signal, runtimeSlot) {
+        await pause(runtimeSlot, "pairing");
+        return runtimeSlot ? { ...key, runtimeSlot, ownerId: OWNER, origin: "https://test.example", machineId: MACHINE, revision: 1 } : null;
+      } },
+      async credential(runtimeSlot) { await pause(runtimeSlot, "credential"); return "fixture-token"; },
+      createSocket, consent: ALLOW_ALL,
+      openCore: async () => { throw new Error("No streams in this test"); },
+      preferences: { load: async () => ({ computers: {} }), save: async () => {} },
+      home: tmpdir(), deviceName: "Mac", app: { version: "0.9.0", os: "macOS" },
+    });
+    cleanup.push(() => service.dispose());
+    await service.start();
+    await service.enable("primary", "Main computer");
+    const main = await primarySocket.promise;
+
+    const enabling = service.enable(slot, "Owned computer");
+    await started.promise;
+    await service.disable("primary");
+    resume.resolve();
+    await enabling;
+
+    await until(() => createSocket.mock.calls.length === 2, 1_000);
+    expect(new URL(createSocket.mock.calls[1]![0]).searchParams.get("runtime")).toBe(slot);
+    expect(service.statuses()).toContainEqual({ slot: "primary", computerName: "Main computer", state: "off" });
+    expect(main.close).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a new slot at the link cap and still lets an existing slot be switched", async () => {
+    const { origin, registry } = await computer();
+    const excess = "owned-000000ff";
+    const saved = { enabled: false, computerName: "Paired computer", machineId: MACHINE, revision: 1 };
+    const computers = {
+      ...Object.fromEntries(Array.from({ length: 19 }, (_, index) => [`owned-${index.toString(16).padStart(8, "0")}`, saved])),
+      primary: saved,
+    };
+    const { service, pairing, userData } = mac(origin, { loadPreferences: async () => ({ computers }) });
+    const read = pairing.linkIdentity.getMockImplementation()!;
+    pairing.linkIdentity.mockImplementation((signal, slot) => slot === excess
+      ? Promise.resolve({ ...pairing.key, runtimeSlot: excess, ownerId: OWNER, origin, machineId: MACHINE, revision: 1 })
+      : read(signal, slot));
+    await pairing.pair();
+    await service.start();
+
+    await expect(service.enable(excess, "One too many")).rejects.toMatchObject({ reason: "unavailable" });
+    await service.showPaired("One too many", excess);
+    expect(service.statuses()).toHaveLength(20);
+    expect(pairing.linkIdentity).not.toHaveBeenCalledWith(expect.anything(), excess);
+
+    await service.enable("primary", "Main computer");
+    await until(() => registry.online(pairing.key.deviceId));
+    await service.disable("primary");
+    expect((await createDesktopLinkPreferenceStore(userData).load()).computers.primary).toMatchObject({ enabled: false });
+  });
+
   it("keeps the paired Mac reachable when a window cancels quitting", async () => {
     const { origin, registry } = await computer();
     const { service, keys, pairing, core } = mac(origin);
