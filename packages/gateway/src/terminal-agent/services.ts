@@ -125,8 +125,11 @@ export function createTerminalAgentServices(options: {
     runtime: pipelineRuntime,
     inputActivity,
     agentStatus: async (ref) => (await status.get(ref))?.status,
-    onSent: (ref) => status.noteSent?.(ref),
-    beforeSend: async (ref) => { await status.prepareSend?.(ref); },
+    onSent: (ref, turn) => status.noteSent?.(ref, turn),
+    // The turn read costs a status scan per send, so it runs only with untimed statuses on (D58).
+    ...(process.env.MATRIX_TERMINAL_UNTIMED_STATUS === "1" && status.observeSendTurn
+      ? { observeSendTurn: (ref: TerminalRef) => status.observeSendTurn!(ref) }
+      : {}),
   });
   const waiter = createTerminalWaiter({ runtime: pipelineRuntime, status });
   // When each tab was last opened, shared by every window and device (spec 2706).

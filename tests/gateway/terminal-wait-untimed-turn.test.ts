@@ -16,7 +16,11 @@ const T0 = Date.parse("2026-12-09T18:00:00.000Z");
 
 type Entry = { status: "done" | "working" | "idle" | "blocked" | "error"; reportedAt?: string; turn?: number };
 
-function mounted(script: (now: number) => Entry) {
+function mounted(script: (now: number) => Entry, hooks: {
+  writeInput?: (data: string) => Promise<void>;
+  statusRead?: () => Promise<void>;
+  sendTurnTimeoutMs?: number;
+} = {}) {
   let now = T0;
   const writes: string[] = [];
   const runtime = {
@@ -29,16 +33,23 @@ function mounted(script: (now: number) => Entry) {
       }],
     }] as never,
     getSnapshot: async () => ({ terminalRef: ref, viewport: [""], scrollback: [], updatedAt: "2026-12-09T17:00:00.000Z" }),
-    writeInput: async (_ref: unknown, data: string) => { writes.push(data); },
-    listAgentStatuses: async () => [{ ref, source: "osc" as const, ...script(now) }],
+    writeInput: async (_ref: unknown, data: string) => {
+      await hooks.writeInput?.(data);
+      writes.push(data);
+    },
+    listAgentStatuses: async () => {
+      await hooks.statusRead?.();
+      return [{ ref, source: "osc" as const, ...script(now) }];
+    },
   };
   const status = createTerminalAgentStatusSource({ runtime, now: () => now, ttlMs: 0 });
   const verbs = createTerminalAgentVerbs({
     runtime: runtime as never,
     inputActivity: createTerminalInputActivity({ now: () => now }),
     agentStatus: async (target) => (await status.get(target))?.status,
-    onSent: (target) => status.noteSent?.(target),
-    beforeSend: async (target) => { await status.prepareSend?.(target); },
+    onSent: (target, turn) => status.noteSent?.(target, turn),
+    observeSendTurn: (target) => status.observeSendTurn!(target),
+    ...(hooks.sendTurnTimeoutMs !== undefined ? { sendTurnTimeoutMs: hooks.sendTurnTimeoutMs } : {}),
     now: () => now,
   });
   const waiter = createTerminalWaiter({
@@ -84,6 +95,66 @@ describe("wait after a send, untimed herdr status (D58)", () => {
     await expect(m.waiter.wait(ref, { timeoutMs: 60_000 })).resolves.toEqual({ reason: "stopped", status: "done" });
     expect(m.elapsed()).toBeGreaterThanOrEqual(15_000);
     expect(m.elapsed()).toBeLessThan(16_000);
+  });
+
+  it("a failed second send keeps the first send's time and turn", async () => {
+    let turn = 5;
+    let failWrites = false;
+    const m = mounted(() => ({ status: "done", turn }), {
+      writeInput: async () => { if (failWrites) throw new Error("runtime gone"); },
+    });
+    await m.verbs.send(ref, { text: "first" });
+    const firstAt = m.status.sentAt?.(ref);
+    expect(m.status.sentTurn?.(ref)).toBe(5);
+    turn = 6;
+    m.advance(5_000);
+    failWrites = true;
+    await expect(m.verbs.send(ref, { text: "second" })).rejects.toThrow();
+    expect(m.status.sentAt?.(ref)).toBe(firstAt);
+    expect(m.status.sentTurn?.(ref)).toBe(5);
+  });
+
+  it("a send cancelled while the turn read is slow never writes", async () => {
+    const read = Promise.withResolvers<void>();
+    let slow = false;
+    const m = mounted(() => ({ status: "working", turn: 5 }), { statusRead: () => (slow ? read.promise : Promise.resolve()) });
+    const controller = new AbortController();
+    slow = true;
+    const sending = m.verbs.send(ref, { text: "go", signal: controller.signal });
+    await new Promise((resolve) => setImmediate(resolve));
+    controller.abort();
+    read.resolve();
+    await expect(sending).rejects.toMatchObject({ code: "cancelled" });
+    expect(m.writes).toEqual([]);
+    expect(m.status.sentAt?.(ref)).toBeUndefined();
+  });
+
+  it("an agent that blocks while the turn read is slow is not written to", async () => {
+    const read = Promise.withResolvers<void>();
+    let slow = false;
+    let state: Entry["status"] = "working";
+    const m = mounted(() => ({ status: state, turn: 5 }), { statusRead: () => (slow ? read.promise : Promise.resolve()) });
+    slow = true;
+    const sending = m.verbs.send(ref, { text: "go" });
+    await new Promise((resolve) => setImmediate(resolve));
+    state = "blocked";
+    slow = false;
+    read.resolve();
+    await expect(sending).rejects.toMatchObject({ code: "blocked" });
+    expect(m.writes).toEqual([]);
+  });
+
+  it("a turn read that never answers is bounded: the send goes through with the turn unknown", async () => {
+    let hang = false;
+    const m = mounted(() => ({ status: "done", turn: 5 }), {
+      statusRead: () => (hang ? new Promise<void>(() => undefined) : Promise.resolve()),
+      sendTurnTimeoutMs: 20,
+    });
+    hang = true;
+    const sending = m.verbs.send(ref, { text: "go", force: true });
+    await expect(sending).resolves.toMatchObject({ sent: true });
+    expect(m.writes).toEqual(["go\r"]);
+    expect(m.status.sentTurn?.(ref)).toBeUndefined();
   });
 
   it("without a known turn, an untimed stop never ends the wait", async () => {

@@ -10,14 +10,17 @@ export interface TerminalAgentStatusSource {
   get(ref: TerminalRef): Promise<TerminalAgentStatusEntry | undefined>;
   /** When text was last sent into this tab by a terminal verb, if recently. */
   sentAt?(ref: TerminalRef): number | undefined;
-  /** Record a send: the next read refreshes, and older reports describe the previous turn. */
-  noteSent?(ref: TerminalRef): void;
   /**
-   * Right before a send is written: a fresh read records the tab's herdr-core
-   * turn, so an untimed report can later be shown to belong to a newer turn (D58).
+   * Record a successful send: the next read refreshes, and older reports describe
+   * the previous turn. `turn` is the herdr-core turn observed before the write.
    */
-  prepareSend?(ref: TerminalRef): Promise<void>;
-  /** The turn recorded by the last `prepareSend` for this tab, if it was known. */
+  noteSent?(ref: TerminalRef, turn?: number): void;
+  /**
+   * A fresh read of the tab's herdr-core turn, before a send's final checks. It is
+   * not recorded until `noteSent`, so a send that fails changes nothing (D58).
+   */
+  observeSendTurn?(ref: TerminalRef): Promise<number | undefined>;
+  /** The turn recorded with the last successful send to this tab, if it was known. */
   sentTurn?(ref: TerminalRef): number | undefined;
   /**
    * Herdr-style agent facts per tab key (spec 2772 agent-status S1), refreshed
@@ -110,30 +113,28 @@ export function createTerminalAgentStatusSource(options: {
     sentAt(ref) {
       return sent.get(terminalRefKey(ref));
     },
-    noteSent(ref) {
+    noteSent(ref, turn) {
+      // The send's time and the turn observed before it are one baseline, set together
+      // only after the write succeeded; a failed send leaves the last good one.
       const key = terminalRefKey(ref);
       sent.delete(key);
       sent.set(key, now());
-      while (sent.size > MAX_SENT_TABS) {
-        const oldest = sent.keys().next().value;
-        if (oldest === undefined) break;
-        sent.delete(oldest);
+      sentTurns.delete(key);
+      if (turn !== undefined) sentTurns.set(key, turn);
+      for (const map of [sent, sentTurns] as const) {
+        while (map.size > MAX_SENT_TABS) {
+          const oldest = map.keys().next().value;
+          if (oldest === undefined) break;
+          map.delete(oldest);
+        }
       }
       cached = null;
     },
-    async prepareSend(ref) {
-      const key = terminalRefKey(ref);
+    async observeSendTurn(ref) {
       // A read already in flight may predate the send; only one started now counts.
       await inFlight?.catch(() => undefined);
       cached = null;
-      const turn = (await list()).get(key)?.turn;
-      sentTurns.delete(key);
-      if (turn !== undefined) sentTurns.set(key, turn);
-      while (sentTurns.size > MAX_SENT_TABS) {
-        const oldest = sentTurns.keys().next().value;
-        if (oldest === undefined) break;
-        sentTurns.delete(oldest);
-      }
+      return (await list()).get(terminalRefKey(ref))?.turn;
     },
     sentTurn(ref) {
       return sentTurns.get(terminalRefKey(ref));
