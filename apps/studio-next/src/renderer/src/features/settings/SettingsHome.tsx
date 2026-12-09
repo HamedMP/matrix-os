@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { cx, EmptyState, IconButton } from "@matrix-os/studio-ui";
 import { pageById, type NavPage, type PageId } from "./nav";
 import { AiUsagePage } from "./pages/AiUsage";
+import { ComputerDetail } from "./pages/ComputerDetail";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
@@ -74,7 +75,7 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
     case "appearance":
       return <AppearancePage />;
     case "computers":
-      return <ComputersPage />;
+      return harness ? <ComputerDetail cardId={harness} /> : <ComputersPage />;
     default:
       return <NotBuilt page={page} />;
   }

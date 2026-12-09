@@ -5,6 +5,7 @@ import { AddComputerSurface } from "./AddComputer";
 import { ComputerTabSurface } from "./ComputerTab";
 import { ComputersHome } from "./Home";
 import { ComputersSettingsSurface } from "./ComputersSettings";
+import "./labels";
 import { openAddComputer, openComputerSettings, openSshDialog, SURFACE } from "./open";
 
 /**

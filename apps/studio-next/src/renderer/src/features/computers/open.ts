@@ -2,6 +2,7 @@ import { useEffect, useId } from "react";
 import { create } from "zustand";
 import { useWorkspace } from "@/platform/workspace";
 import { useComputerFilter } from "@/shell/computer-filter";
+import { leaveSettings, openSettings } from "@/features/settings/store";
 import type { ComputerCard } from "./model";
 
 /** Tab kinds this feature renders. */
@@ -11,6 +12,7 @@ export type AddStep = "add" | "pair" | "fix";
 
 /** 87.1 Add a computer (and its 87.2 pairing / 87.4 fix steps) in one reusable tab. */
 export function openAddComputer(step: AddStep = "add", userCode?: string): void {
+  if (useWorkspace.getState().rail === "settings") leaveSettings();
   useWorkspace.getState().openTab({ id: "computer-add", kind: SURFACE.add, title: "Add a computer", computer: null, params: { step, userCode: userCode ?? null } });
   if (useWorkspace.getState().tabs.some((tab) => tab.id === "computer-add")) {
     useWorkspace.getState().updateTab("computer-add", { params: { step, userCode: userCode ?? null } });
@@ -28,11 +30,18 @@ export function openComputerTab(card: Pick<ComputerCard, "id" | "name" | "slot" 
     computer: card.slot,
     params: { card: card.id, slot: card.slot, nodeId: card.node?.id ?? null },
   });
+  // Settings takes over the main card; a tab opened from there should be seen.
+  if (useWorkspace.getState().rail === "settings") leaveSettings();
 }
 
-/** 3g.8 / 87.3 Settings · Computers, as a tab until Settings mounts it. */
-export function openComputerSettings(): void {
-  useWorkspace.getState().openTab({ id: "computers-settings", kind: SURFACE.settings, title: "Computers", computer: null, params: {} });
+/** 3g.8 Settings · Computers (the Settings takeover); `nodes` opens 87.3 capacity as a tab beside your work. */
+export function openComputerSettings(view: "overview" | "nodes" = "overview"): void {
+  if (view === "overview") {
+    openSettings("computers");
+    return;
+  }
+  useWorkspace.getState().openTab({ id: "computers-settings", kind: SURFACE.settings, title: "Computers", computer: null, params: { view } });
+  if (useWorkspace.getState().rail === "settings") leaveSettings();
 }
 
 /** The SSH flow (3a.2-3a.5) is one dialog for the whole app, hosted by whichever computers view claimed it first. */
