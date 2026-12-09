@@ -14,7 +14,7 @@ import type { HcSocket } from "@matrix-os/herdr-core-client/client";
 import { TERMINAL_WINDOW_MAX_COMPUTERS } from "../../shared/terminal-window";
 import type { DesktopLinkGrantScope, PairedLinkIdentity } from "../desktop-pairing";
 import { isDesktopPairingRuntimeSlot } from "../desktop-pairing/transport";
-import { createDesktopLinkConsent, type DesktopLinkConsent, type DesktopLinkConsentRequest } from "./consent";
+import { createDesktopLinkApprovalQueue, createDesktopLinkConsent, type DesktopLinkConsent, type DesktopLinkConsentRequest } from "./consent";
 import { createDesktopLinkGuard, DesktopLinkGuardError, type DesktopLinkGuard } from "./guard";
 import type { DesktopLinkPreferences, DesktopLinkPreferenceStore } from "./preferences";
 
@@ -142,6 +142,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
   const random = options.random ?? Math.random;
   const log = options.log ?? ((message: string) => console.warn(`[desktop-link] ${message}`));
   const events = new EventEmitter();
+  const approvalQueue = createDesktopLinkApprovalQueue();
   // One entry per computer the person switched on, capped by the preference store.
   const links = new Map<string, Link>();
   // A per-computer Stop also fences enables that have not populated links yet.
@@ -484,6 +485,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
         identity: null,
         consent: createDesktopLinkConsent({
           ask: (request, signal) => options.consent.ask(created.computerName, request, signal),
+          approvalQueue,
           // Full Access counts only for the pairing this link proves right now.
           fullAccess: async () => (created.identity ? options.consent.fullAccess(created.identity) : false),
           log,
@@ -610,7 +612,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       if (link) {
         link.stopGeneration += 1;
         if (link.retry) { clearTimeout(link.retry); link.retry = null; }
-        // Stop: every approval on screen ends, and nothing approved is remembered.
+        // Stop cancels this computer's approvals and forgets its grants.
         link.consent.reset();
         sendText(link, { t: "bye", reason: "disabled" });
         hangUp(link);
