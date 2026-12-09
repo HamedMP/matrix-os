@@ -8,31 +8,47 @@ import { z } from "zod/v4";
 
 const Id = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const Timestamp = z.string().datetime();
+const Count = z.number().int().nonnegative();
+/** Short display text: no control characters. */
+const Label = (max: number) => z.string().max(max).regex(/^[^\p{Cc}]*$/u);
 
 export const IMPORT_SOURCES = ["herdr", "t3code", "claude-code", "codex", "orca", "conductor", "cursor", "opencode", "pi", "openclaw", "antigravity", "generic"] as const;
 export const ImportSourceSchema = z.enum(IMPORT_SOURCES);
 export type ImportSource = z.infer<typeof ImportSourceSchema>;
 
+export const ComputerIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
 export const DetectedToolSchema = z.strictObject({
   source: ImportSourceSchema,
   label: z.string().max(40),
   found: z.boolean(),
-  /** "1,240 sessions · 14 skills · 4 MCPs": counts only. */
-  counts: z.strictObject({ sessions: z.number().int().nonnegative(), skills: z.number().int().nonnegative(), mcps: z.number().int().nonnegative(), livePanes: z.number().int().nonnegative() }),
+  /** Counts only; no file bytes leave the machine during a scan. */
+  counts: z.strictObject({ sessions: Count, skills: Count, mcps: Count, livePanes: Count }),
+  /** The tool's own words: "1,240 sessions", "6 live panes", "keybindings". */
+  highlights: z.array(Label(40)).max(4),
   paths: z.array(z.string().max(256)).max(4),
 });
 export type DetectedTool = z.infer<typeof DetectedToolSchema>;
 
-export const ScanRequestSchema = z.strictObject({ computerId: z.string().min(1).max(128) });
+export const ScanRequestSchema = z.strictObject({ computerId: ComputerIdSchema });
 export const ScanResultSchema = z.strictObject({
-  computerId: z.string().min(1).max(128),
+  computerId: ComputerIdSchema,
   computerName: z.string().max(64),
   tools: z.array(DetectedToolSchema).max(IMPORT_SOURCES.length),
   scannedAt: Timestamp,
 });
 export type ScanResult = z.infer<typeof ScanResultSchema>;
 
+/** A computer the owner can scan, with what its last scan found (87.5 "This Mac · 6 tools found"). */
+export const ScanTargetSchema = z.strictObject({
+  computerId: ComputerIdSchema,
+  computerName: z.string().max(64),
+  toolsFound: Count.nullable(),
+});
+export type ScanTarget = z.infer<typeof ScanTargetSchema>;
+
 export const ImportItemKindSchema = z.enum(["project", "worktree", "live_pane", "skill", "agent", "mcp", "config", "rabbit", "transcript_batch"]);
+export type ImportItemKind = z.infer<typeof ImportItemKindSchema>;
 export const ConflictChoiceSchema = z.enum(["keep_both", "replace", "skip"]);
 export type ConflictChoice = z.infer<typeof ConflictChoiceSchema>;
 
@@ -41,35 +57,64 @@ export const PreviewItemSchema = z.strictObject({
   source: ImportSourceSchema,
   kind: ImportItemKindSchema,
   label: z.string().max(120),
+  /** How many things the item stands for (6 panes, 1,970 transcripts). */
+  count: Count,
+  /** One plain line: "4 Herdr + 2 tmux", "12 projects · 7 worktrees". */
+  summary: Label(120),
   /** Set when an item with the same name already exists in Matrix. */
   conflict: z.boolean(),
   /** Inline secrets removed from this item's config. */
-  secretsStripped: z.number().int().nonnegative(),
+  secretsStripped: Count,
   /** Rejected as unsafe (e.g. a rule that grants root); listed, never imported. */
   rejected: z.string().max(160).nullable(),
 });
 export type PreviewItem = z.infer<typeof PreviewItemSchema>;
 
-export const ImportRunStatusSchema = z.enum(["preview", "running", "completed", "partial", "cancelled", "failed"]);
+export const ImportRunStatusSchema = z.enum(["preview", "running", "paused", "completed", "partial", "cancelled", "failed"]);
 export type ImportRunStatus = z.infer<typeof ImportRunStatusSchema>;
-export const ImportItemStatusSchema = z.enum(["pending", "imported", "skipped", "failed", "undone"]);
+export const ImportItemStatusSchema = z.enum(["pending", "running", "imported", "skipped", "failed", "undone"]);
+export type ImportItemStatus = z.infer<typeof ImportItemStatusSchema>;
+export const InsightsStatusSchema = z.enum(["queued", "running", "done", "skipped", "failed"]);
+
+export const ImportProgressSchema = z.strictObject({ done: Count, total: Count, unit: z.enum(["items", "bytes"]), ratePerSec: z.number().nonnegative().nullable() });
+export type ImportProgress = z.infer<typeof ImportProgressSchema>;
+
+export const ImportRunItemSchema = PreviewItemSchema.extend({
+  status: ImportItemStatusSchema,
+  error: z.string().max(160).nullable(),
+  /** Imported MCP keys that still need a value in the Matrix Vault. */
+  needsVault: Count,
+  progress: ImportProgressSchema.nullable(),
+});
+export type ImportRunItem = z.infer<typeof ImportRunItemSchema>;
 
 export const ImportRunSchema = z.strictObject({
   id: Id,
-  computerId: z.string().min(1).max(128),
+  computerId: ComputerIdSchema,
   status: ImportRunStatusSchema,
   sources: z.array(ImportSourceSchema).max(IMPORT_SOURCES.length),
-  items: z.array(PreviewItemSchema.extend({ status: ImportItemStatusSchema, error: z.string().max(160).nullable() })).max(500),
-  counts: z.strictObject({ imported: z.number().int().nonnegative(), skipped: z.number().int().nonnegative(), failed: z.number().int().nonnegative(), total: z.number().int().nonnegative() }),
+  items: z.array(ImportRunItemSchema).max(500),
+  counts: z.strictObject({ imported: Count, skipped: Count, failed: Count, total: Count }),
+  /** Sessions streamed so far, for "84% · 1,842 / 2,192". */
+  progress: z.strictObject({ done: Count, total: Count }),
+  /** Last resumable SHA-256 checkpoint. */
+  checkpointAt: Timestamp.nullable(),
+  /** Bytes of history that stream to `~/history/` on the Main computer (never R2). */
+  historyBytes: Count,
+  /** Recent days materialized as Studio chats. */
+  recentDays: z.number().int().min(1).max(365),
+  /** Lines skipped as corrupt, reported, never fatal. */
+  corruptLines: Count,
   /** Paused at a checkpoint (disk full, connection drop). */
   pausedReason: z.string().max(160).nullable(),
-  keychainKeys: z.number().int().nonnegative(),
+  insights: InsightsStatusSchema,
+  keychainKeys: Count,
   revision: z.number().int().nonnegative(),
   createdAt: Timestamp,
 });
 export type ImportRun = z.infer<typeof ImportRunSchema>;
 
-export const CreateImportRunRequestSchema = z.strictObject({ computerId: z.string().min(1).max(128), sources: z.array(ImportSourceSchema).min(1).max(IMPORT_SOURCES.length) });
+export const CreateImportRunRequestSchema = z.strictObject({ computerId: ComputerIdSchema, sources: z.array(ImportSourceSchema).min(1).max(IMPORT_SOURCES.length) });
 
 export const ApplyImportRequestSchema = z.strictObject({
   runId: Id,
@@ -82,19 +127,37 @@ export type ApplyImportRequest = z.infer<typeof ApplyImportRequestSchema>;
 
 export const UndoImportItemRequestSchema = z.strictObject({ runId: Id, itemId: Id });
 
+export const IMPORT_RUN_ACTIONS = ["pause", "resume", "cancel", "skip_insights"] as const;
+export const ImportRunControlRequestSchema = z.strictObject({ runId: Id, action: z.enum(IMPORT_RUN_ACTIONS), baseRevision: z.number().int().nonnegative() });
+export type ImportRunControlRequest = z.infer<typeof ImportRunControlRequestSchema>;
+
+export const InsightFindingSchema = z.strictObject({
+  tag: z.enum(["strong", "quick_win", "opportunity"]),
+  title: Label(80),
+  detail: Label(120),
+});
+export type InsightFinding = z.infer<typeof InsightFindingSchema>;
+
 export const WelcomeReportSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("pending") }),
   /** Insights timed out or fewer than 10 sessions ("Retry insights"). */
   z.strictObject({ status: z.literal("unavailable"), reason: z.enum(["timed_out", "not_enough_sessions"]) }),
   z.strictObject({
     status: z.literal("ready"),
-    sessions: z.number().int().nonnegative(),
-    activeHours: z.number().nonnegative(),
-    /** Null for tools that do not measure it (Cursor). */
+    sessions: Count,
+    /** Null until the insights runner has measured it. */
+    activeHours: z.number().nonnegative().nullable(),
+    /** "Tue–Thu". */
+    peakDays: Label(16).nullable(),
+    /** Average sessions running at once. */
+    parallelism: z.number().nonnegative().nullable(),
+    /** Null for tools that do not measure it (Cursor). Labeled as API list prices. */
     estimatedApiValueMinor: z.number().int().nonnegative().nullable(),
     cacheHitPct: z.number().min(0).max(100).nullable(),
-    harnesses: z.array(z.strictObject({ source: ImportSourceSchema, sessions: z.number().int().nonnegative() })).max(IMPORT_SOURCES.length),
-    findings: z.array(z.string().max(160)).max(3),
+    harnesses: z.array(z.strictObject({ source: ImportSourceSchema, sessions: Count })).max(IMPORT_SOURCES.length),
+    topSkills: z.array(z.strictObject({ name: Label(40), uses: Count })).max(3),
+    imported: z.strictObject({ skills: Count, projects: Count, livePanes: Count, keysNeeded: Count }),
+    findings: z.array(InsightFindingSchema).max(3),
     academySeeded: z.boolean(),
   }),
 ]);
