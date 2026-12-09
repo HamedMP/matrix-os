@@ -1,4 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
+import {
+  BROWSER_CHANNELS, BrowserDevtoolsRequestSchema, BrowserNetworkLogResponseSchema, BrowserPartitionRequestSchema, BrowserPartitionResponseSchema,
+  BrowserRouteStateSchema,
+} from "../shared/browser";
 import { parseDeepLink } from "../shared/deep-links";
 import type { LocalTerminalChannel, LocalTerminalRequest, LocalTerminalResponse, StudioDeepLink, StudioHostBridge, StudioSshProgress } from "../shared/host";
 import { createStreamHandle } from "../shared/local-terminal-handle";
@@ -120,6 +124,30 @@ const bridge: StudioHostBridge = {
   onCommand(listener) {
     commandListeners.add(listener);
     return () => { commandListeners.delete(listener); };
+  },
+
+  browser: {
+    async partitionFor(computer) {
+      const request = BrowserPartitionRequestSchema.parse({ computer: computer ?? null });
+      const response = BrowserPartitionResponseSchema.parse(await ipcRenderer.invoke(BROWSER_CHANNELS.partition, request));
+      if (!response.ok) throw new Error(response.message);
+      return response.partition;
+    },
+    async networkLog(computer) {
+      return BrowserNetworkLogResponseSchema.parse(await ipcRenderer.invoke(BROWSER_CHANNELS.networkLog, { computer }));
+    },
+    async openDevTools(webContentsId, mode) {
+      const request = BrowserDevtoolsRequestSchema.parse({ webContentsId, ...(mode ? { mode } : {}) });
+      return (await ipcRenderer.invoke(BROWSER_CHANNELS.devtools, request)) === true;
+    },
+    onOpenTab: (listener) => listen("studio:browser-open-tab", (payload) => {
+      const url = (payload as { url?: unknown } | null)?.url;
+      return typeof url === "string" && /^https?:\/\//i.test(url) && url.length <= 4096 ? url : null;
+    }, listener),
+    onRouteState: (listener) => listen(BROWSER_CHANNELS.routeState, (payload) => {
+      const parsed = BrowserRouteStateSchema.safeParse(payload);
+      return parsed.success ? parsed.data : null;
+    }, (change) => listener(change.computer, change.state)),
   },
 
   onDeepLink(listener) {

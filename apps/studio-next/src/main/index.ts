@@ -5,11 +5,14 @@ import { readFile } from "node:fs/promises";
 import { connect as connectSocket } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
+import { BROWSER_CHANNELS } from "../shared/browser";
 import { deepLinkFromArgv, DEEP_LINK_SCHEMES } from "../shared/deep-links";
 import { LOCAL_TERMINAL_VERSION, type LocalTerminalFact } from "../shared/local-terminals";
 import { STUDIO_COMMAND_CHANNEL, STUDIO_DEEP_LINK_CHANNEL, STUDIO_DEEP_LINK_READY } from "../shared/window-channels";
 import { DOOR_URL, obtainBearer } from "./auth";
+import { registerBrowser } from "./browser";
 import { studioCsp } from "./csp";
+import { allowFraming } from "./framing";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
@@ -51,8 +54,14 @@ const MIME: Record<string, string> = {
 const CSP = studioCsp({ dev: Boolean(DEV_URL), gatewayOrigin: DOOR_URL, ...(DEV_URL ? { devOrigin: DEV_URL } : {}) });
 
 let bearer: Promise<string> | null = null;
-const currentBearer = () => (bearer ??= obtainBearer().catch((error: unknown) => {
+/** The resolved bearer, for main-process clients that need it synchronously (the routed browser). */
+let bearerValue: string | null = null;
+const currentBearer = () => (bearer ??= obtainBearer().then((token) => {
+  bearerValue = token;
+  return token;
+}, (error: unknown) => {
   bearer = null;
+  bearerValue = null;
   throw error;
 }));
 
@@ -148,12 +157,24 @@ function registerStudioProtocol(): void {
   });
 }
 
-/** The dev server sends no CSP: main adds the same policy to the renderer's documents. */
-function injectDevCsp(): void {
-  if (!DEV_URL) return;
-  session.defaultSession.webRequest.onHeadersReceived({ urls: [`${RENDERER_ORIGIN}/*`] }, (details, callback) => {
-    if (details.resourceType !== "mainFrame") { callback({}); return; }
-    callback({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [CSP] } });
+/**
+ * One header hook for the windows' session (a session takes one): the dev server's documents
+ * get the CSP (studio:// sets its own), and Browser-tab iframes inside our windows may show
+ * sites that refuse framing.
+ */
+function installHeaderPolicy(): void {
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const headers = details.responseHeaders ?? {};
+    if (details.resourceType === "mainFrame" && DEV_URL && details.url.startsWith(`${RENDERER_ORIGIN}/`)) {
+      callback({ responseHeaders: { ...headers, "Content-Security-Policy": [CSP] } });
+      return;
+    }
+    const owner = details.webContents && !details.webContents.isDestroyed() ? BrowserWindow.fromWebContents(details.webContents) : null;
+    if (details.resourceType === "subFrame" && owner && windows.has(owner) && /^https?:/i.test(details.url)) {
+      callback({ responseHeaders: allowFraming(headers) });
+      return;
+    }
+    callback({});
   });
 }
 
@@ -182,6 +203,25 @@ function startLocalTerminals(): void {
   localTerminals = host;
   releaseWindowTerminals = registerLocalTerminalIpc(ipcMain, host, authorizeSender, streams);
   registerSshIpc(ipcMain, createSshService({ installMachine: (input) => host.installMachine(input) }), authorizeSender);
+}
+
+// ---- Native browser (Browser tabs as <webview>, routed per computer) -------------
+
+let browser: ReturnType<typeof registerBrowser> | null = null;
+
+function startBrowser(): void {
+  browser = registerBrowser({
+    ipcMain,
+    authorizeSender,
+    getGatewayOrigin: () => DOOR_URL,
+    getToken: () => bearerValue,
+    // The dev door signs in one owner; routed cookies are kept per door.
+    getAccount: () => (bearerValue ? `door:${DOOR_URL}` : null),
+    // The door has no /api/auth/ws-token; its gateways take the bearer on WebSockets, as the renderer's do.
+    wsToken: () => bearerValue,
+    onRouteState: (computer, state) => broadcast(BROWSER_CHANNELS.routeState, { computer, state }),
+  });
+  void currentBearer().catch((error: unknown) => console.warn("[studio] bearer unavailable:", error instanceof Error ? error.name : "unknown"));
 }
 
 // ---- Menu -----------------------------------------------------------------------
@@ -238,9 +278,12 @@ function createWindow(): BrowserWindow {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: true,
+      // Browser tabs and gateway apps; every webview is checked in will-attach-webview.
+      webviewTag: true,
     },
   });
   windows.add(win);
+  browser?.guard(win.webContents);
   if (restored?.maximized) win.maximize();
   if (restored?.fullScreen) win.setFullScreen(true);
   win.once("ready-to-show", () => win.show());
@@ -316,8 +359,9 @@ if (primary) {
   void app.whenReady().then(async () => {
     savedState = await loadWindowState(app.getPath("userData"));
     registerStudioProtocol();
-    injectDevCsp();
+    installHeaderPolicy();
     startLocalTerminals();
+    startBrowser();
     installMenu();
     createWindow();
     app.on("activate", () => {
@@ -332,6 +376,7 @@ app.on("window-all-closed", () => {
 
 // The core and its terminals keep running after the app quits; only this app's connection goes.
 app.on("will-quit", () => {
+  void browser?.close().catch((error: unknown) => console.warn("[studio] browser routes close failed:", error instanceof Error ? error.name : "unknown"));
   streams.releaseAll();
   localTerminals?.dispose();
   localTerminals = null;

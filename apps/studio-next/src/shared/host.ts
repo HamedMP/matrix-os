@@ -22,6 +22,34 @@ export interface StudioHostBridge {
   onCommand(listener: (commandId: string) => void): () => void;
   /** `matrixos://` links. Links that arrived before the first listener (cold start) are delivered to it. */
   onDeepLink(listener: (link: StudioDeepLink) => void): () => void;
+  /** The native browser for Browser tabs rendered as `<webview>`. */
+  browser: StudioBrowserBridge;
+}
+
+// ---- Browser -----------------------------------------------------------------
+
+export interface StudioBrowserNetworkEntry {
+  at: number; method: string; url: string; status: number | null; error?: string; resourceType?: string;
+  /** The computer whose route carried the request. */
+  via: string;
+}
+
+export interface StudioBrowserBridge {
+  /**
+   * The `<webview partition>` for a Browser tab: `persist:browser` for This Mac (null or
+   * "this-mac"), or a routed partition for a Matrix computer slot ("primary", "owned-…"): every
+   * request and DNS lookup of that tab then goes through that computer. Rejects with a short
+   * message when the computer can't route. Webviews with any other partition are refused.
+   */
+  partitionFor(computer: string | null): Promise<string>;
+  /** The last 500 requests a computer's routed tabs made (devtools Network panel). */
+  networkLog(computer: string): Promise<StudioBrowserNetworkEntry[]>;
+  /** Opens Chromium DevTools for a webview this window hosts (`webview.getWebContentsId()`). */
+  openDevTools(webContentsId: number, mode?: "bottom" | "right" | "detach"): Promise<boolean>;
+  /** A page asked for a new window (target=_blank, window.open): open it as a Browser tab. */
+  onOpenTab(listener: (url: string) => void): () => void;
+  /** A computer's route changed: "routed" = pages go through it; "route_lost" = its tabs fail closed. */
+  onRouteState(listener: (computer: string, state: "idle" | "connecting" | "routed" | "route_lost") => void): () => void;
 }
 
 // ---- This Mac terminals ------------------------------------------------------
