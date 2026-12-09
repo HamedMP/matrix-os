@@ -4,4 +4,5 @@ export { StoreAppTile, StoreAppRow, StoreIntegrationChip, StoreCreatorAvatar, St
 export { createStoreClient, StoreRequestError, storeRequestErrorFromBody, type StoreClient, type StorePort } from "./store-port.js";
 export { useStoreEnabled } from "./use-store-enabled.js";
 export { registerStoreStudioSurfaces, openMatrixStore, MATRIX_STORE_BUILTIN_PATH } from "./studio-registrations.js";
+export { AppsSidebarPane, registerStoreAppsPane, type AppsPaneApp, type AppsPaneList, type AppsPaneSource } from "./AppsSidebarPane.js";
 export { STORE_COMMANDS, storeViewFromParams, storeViewFromPath, type StoreInitialView } from "./store-launch.js";

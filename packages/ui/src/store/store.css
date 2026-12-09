@@ -303,3 +303,8 @@
 .mxst-stepper__back { display: inline-flex; align-items: center; gap: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .mxst-show-more { display: flex; align-items: center; gap: 8px; justify-content: center; margin-top: 12px; }
 .mxst-publishing__head-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 79.1 left column: the Studio Apps sidebar pane (outside .matrix-store, so Studio tokens). */
+.mxst-apps-pane__body { overflow: auto; padding-bottom: 8px; }
+.mxst-apps-pane__icon { width: 16px; height: 16px; flex: none; border-radius: 4px; object-fit: cover; display: inline-grid; place-items: center; font-size: 10px; font-weight: 600; background: var(--studio-surface-sunken, transparent); color: var(--studio-text-muted); }
+.mxst-apps-pane__note { margin: 2px 8px 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
