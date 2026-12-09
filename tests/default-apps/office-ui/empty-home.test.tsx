@@ -30,6 +30,17 @@ describe("EmptyHome primary action", () => {
     expect(screen.getByRole("alert").textContent).toContain("Settings › Connect Apps");
   });
 
+  // Fault (Codex r10 P2): the card had no "or ask a rabbit to start one" (Figma H.5); a composer sat above it.
+  it("opens and focuses the rabbit composer from the card's pill", () => {
+    vi.stubGlobal("React", React);
+    render(<EmptyHome icon={null} headline="No documents yet" description="Start blank." primary={{ label: "New document", onClick: () => undefined }}
+      rabbit={<section aria-label="Ask a rabbit"><input aria-label="Ask a rabbit to start one" /></section>} />);
+    expect(screen.queryByRole("region", { name: "Ask a rabbit" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "or ask a rabbit to start one" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Ask a rabbit to start one" }));
+    expect(screen.queryByRole("button", { name: "or ask a rabbit to start one" })).toBeNull();
+  });
+
   it("stays quiet when Settings opened", () => {
     const openApp = vi.fn();
     renderEmpty(() => openIntegrationsSettings({ openApp }, "google_calendar"));

@@ -413,6 +413,18 @@ describe("Calendar H.5 empty state", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
     expect(within(card).getByText(/Settings › Connect Apps/)).toBeTruthy();
   });
+
+  // Fault (Codex r10 P2): the card had no "or ask a rabbit to start one" (Figma H.5); a composer sat above it.
+  it("opens the rabbit composer from the card, with no composer above it", async () => {
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async () => ({ text: "{}" }) } };
+    await setup({ accounts: false, officeBridge: on });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(screen.queryByRole("region", { name: "Ask a rabbit" })).toBeNull();
+    fireEvent.click(await within(card).findByRole("button", { name: "or ask a rabbit to start one" }));
+    const input = within(screen.getByRole("region", { name: "Ask a rabbit" })).getByRole("textbox");
+    expect(document.activeElement).toBe(input);
+    delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
+  });
 });
 
 describe("Calendar keyboard shortcut sheet (X-4)", () => {
