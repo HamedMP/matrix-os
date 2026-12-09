@@ -30,8 +30,10 @@ interface PaneGridProps {
 }
 
 export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds = [], onRecoverSession, onSessionEnded }: PaneGridProps) {
+  const studioChrome = useContext(StudioPaneChromeContext);
   return (
-    <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+    // In Studio the 8 px between pane cards is the Studio surface, never the Terminal app's dark body (Figma 3b.1/4.1).
+    <div className={studioChrome ? "flex-1 min-h-0 min-w-0 overflow-hidden st-pane-grid" : "flex-1 min-h-0 min-w-0 overflow-hidden"}>
       <PaneNodeRenderer
         node={paneTree}
         theme={theme}
