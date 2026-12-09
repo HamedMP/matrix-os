@@ -2,7 +2,7 @@ import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons
 import { useMemo, useEffect } from "react";
 import { createOwnedComputersTransport } from "../owned-computers-transport";
 import { OwnedComputersPanel } from "@matrix-os/ui/owned-computers";
-import { COMPUTE_NODES_FLAG, ComputeNodesSettingsPanel } from "@matrix-os/ui/compute-onboarding";
+import { COMPUTE_NODES_FLAG, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
 import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
   matrixComputerAvailabilityLabel,
@@ -79,6 +79,8 @@ function ComputerCard({
 
 export default function RuntimeSection() {
   const isFlagOn = useDesktopFlagLookup();
+  // Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card.
+  const nodeRows = useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
   const connectionStatus = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const platformHost = useConnection((state) => state.platformHost);
@@ -109,8 +111,6 @@ export default function RuntimeSection() {
 
   return (
     <>
-      {/* Figma 87.3: paired matrix-node machines lead the page; the Matrix computer choice follows. */}
-      <ComputeNodesSettingsPanel enabled={isFlagOn(COMPUTE_NODES_FLAG)} />
       <SettingsSectionHeader
         title="Computers"
         description="Choose the Matrix computer this desktop app connects to."
@@ -168,7 +168,7 @@ export default function RuntimeSection() {
       </Card>
       <Card>
         {ownedTransport ? (
-          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} />
+          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodeRows} />
         ) : (
           <Empty text="Sign in to manage your own computers." />
         )}

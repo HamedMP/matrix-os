@@ -400,3 +400,39 @@ describe("owned computers settings availability", () => {
     expect(ownedComputersAvailability({ selfHosted: true, substrate: null })).toBe("hosted-account");
   });
 });
+
+// Figma 3g.8 `3049:12637`: paired matrix-node machines are rows of the same "Your computers" card.
+// Faults caught: nodes render as a separate block; a user with only nodes sees the "use your own computer"
+// pitch as if they had none; a failed owned-computers read hides the nodes and the Main computer too.
+describe("OwnedComputersPanel trailing rows", () => {
+  const nodeRow = <li key="n1">old-thinkpad node row</li>;
+
+  it("lists trailing rows after the owned computers in the same card", async () => {
+    render(<OwnedComputersPanel scope="t1" transport={transport([computer()])} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
+    const list = await screen.findByRole("list", { name: "Connected computers" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent?.includes("Lab server") ? "Lab server" : row.textContent))
+      .toEqual(["Main computer row", "Lab server", "old-thinkpad node row"]);
+  });
+
+  it("with only nodes, shows one card and the outline Add instead of the empty pitch", async () => {
+    render(<OwnedComputersPanel scope="t2" transport={transport([])} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
+    const list = await screen.findByRole("list", { name: "Connected computers" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    expect(screen.queryByText("Use your own computer, free")).toBeNull();
+    expect(screen.getByRole("button", { name: /Add a computer/ })).toBeTruthy();
+  });
+
+  it("keeps the empty pitch when there are no nodes either", async () => {
+    render(<OwnedComputersPanel scope="t3" transport={transport([])} trailingRows={[]} />);
+    expect(await screen.findByText("Use your own computer, free")).toBeTruthy();
+  });
+
+  it("keeps the Main computer and node rows when the owned computers can't be read", async () => {
+    const failing = { ...transport([]), get: vi.fn<OwnedComputersTransport["get"]>(async () => { throw new Error("401"); }) };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<OwnedComputersPanel scope="t4" transport={failing} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Connected computers" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+  });
+});

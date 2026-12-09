@@ -13,7 +13,7 @@ import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
 import { createOwnedComputersFetchTransport } from "@/lib/owned-computers-transport";
-import { COMPUTE_NODES_FLAG, ComputeNodesSettingsPanel } from "@matrix-os/ui/compute-onboarding";
+import { COMPUTE_NODES_FLAG, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 const subscribeRuntime = () => () => {};
@@ -39,17 +39,7 @@ const StudioFrame = createContext(false);
 
 /** `studio`: rendered as a Studio Settings page (Figma 3g.8) instead of the Settings window. */
 export function ComputersSection({ studio = false }: { studio?: boolean } = {}) {
-  const isFlagOn = useShellFlagLookup();
-  // Studio (Figma 3g.8): "Your computers" (Main computer + owned) leads; paired matrix-node machines follow until
-  // they join that list. The Settings window keeps Figma 87.3's order.
-  const nodes = <ComputeNodesSettingsPanel enabled={isFlagOn(COMPUTE_NODES_FLAG)} />;
-  return (
-    <StudioFrame.Provider value={studio}>
-      {studio ? null : nodes}
-      <ComputersContent />
-      {studio ? nodes : null}
-    </StudioFrame.Provider>
-  );
+  return <StudioFrame.Provider value={studio}><ComputersContent /></StudioFrame.Provider>;
 }
 
 function ComputersContent() {
@@ -61,13 +51,21 @@ function ComputersContent() {
   return runtime.endsWith(":self") ? <EnrolledComputers /> : <ManagedComputers />;
 }
 
+/** Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card. */
+function useNodeRows() {
+  const isFlagOn = useShellFlagLookup();
+  return useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
+}
+
 function EnrolledComputers() {
   const transport = useMemo(() => createOwnedComputersFetchTransport(null), []);
-  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} /></SectionFrame>;
+  const nodeRows = useNodeRows();
+  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} trailingRows={nodeRows} /></SectionFrame>;
 }
 
 function ManagedComputers() {
   const { userId, sessionId, getToken } = useAuth();
+  const nodeRows = useNodeRows();
   const transport = useMemo(
     () => createOwnedComputersFetchTransport(async () => (userId ? getToken() : null)),
     [userId, getToken],
@@ -75,7 +73,7 @@ function ManagedComputers() {
   return (
     <SectionFrame>
       <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged}
-        leadingRow={<MainComputerRow />} />
+        leadingRow={<MainComputerRow />} trailingRows={nodeRows} />
     </SectionFrame>
   );
 }

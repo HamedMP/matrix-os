@@ -43,17 +43,25 @@ export interface OwnedComputersPanelProps {
   onChanged?: () => void;
   /** Figma 3g.8: a host-supplied first row (the hosted Main computer), shown in the same list. */
   leadingRow?: ReactNode;
+  /** Figma 3g.8: host-supplied rows after the owned computers (paired matrix-node machines), in the same list. */
+  trailingRows?: readonly ReactNode[];
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
-  return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow} />;
+  return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow} trailingRows={props.trailingRows} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged, leadingRow }: { transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode }) {
+function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [] }: {
+  transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[];
+}) {
+  // The host's own rows (Main computer, paired nodes) stay listed whatever the owned-computers read does.
+  const hostRows = leadingRow || trailingRows.length > 0
+    ? <ul className="mx-settings-card mx-computers__list" aria-label="Connected computers">{leadingRow}{trailingRows}</ul>
+    : null;
   const client = useMemo(() => createOwnedComputersClient(transport), [transport]);
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [now, setNow] = useState(() => new Date());
@@ -203,6 +211,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow }: { transport
   if (state.status === "error") {
     return (
       <section aria-label="Your own computers" className="flex flex-col items-start gap-3 py-4">
+        {hostRows}
         <p role="alert" className="text-sm">{OWNED_COMPUTERS_FAILURE_COPY.load}</p>
         <Button variant="secondary" size="sm" onClick={() => { setState({ status: "loading" }); load("initial"); }}>Try again</Button>
       </section>
@@ -223,7 +232,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow }: { transport
         <div className="mx-computers__actions">
           <Button tone="studio" variant="ghost" size="sm" onClick={() => setShowHost(true)}>Host computer</Button>
           <Button tone="studio" variant="ghost" size="sm" onClick={() => load("background")}>Refresh</Button>
-          {list.computers.length > 0 ? (
+          {list.computers.length > 0 || trailingRows.length > 0 ? (
             <Button
               tone="studio"
               variant="outline"
@@ -246,8 +255,9 @@ function OwnedComputersContent({ transport, onChanged, leadingRow }: { transport
       {failure && failure.machineId === null ? <p role="alert" className="text-xs">{OWNED_COMPUTERS_FAILURE_COPY[failure.kind]}</p> : null}
       {list.computers.length === 0 ? (
         <>
-          {leadingRow ? <ul className="mx-settings-card mx-computers__list" aria-label="Connected computers">{leadingRow}</ul> : null}
-          <EmptyState />
+          {hostRows}
+          {/* Paired nodes count as computers: no "use your own computer" pitch then. */}
+          {trailingRows.length > 0 ? null : <EmptyState />}
         </>
       ) : (
         <>
@@ -264,6 +274,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow }: { transport
               onRemove={() => setRemoveTarget(computer)}
             />
           ))}
+          {trailingRows}
         </ul>
         <p className="mx-computers__note">To update this computer, run the install command on it again.</p>
         </>

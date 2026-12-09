@@ -1,0 +1,62 @@
+import { useMemo, type ReactNode } from "react";
+import { ChevronRight, Server } from "lucide-react";
+import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
+import { IconButton } from "../studio/primitives/IconButton";
+import { Pill } from "../studio/primitives/Pill";
+import { relativeAge } from "../studio/model/current-computer.js";
+import { useComputeNodes } from "./compute-node-tree.js";
+
+type Connection = "connected" | "connecting" | "offline";
+// The same tones as the hosted Main computer row (Figma 3g.8).
+const PILL = {
+  connected: { tone: "done", label: "Connected" },
+  connecting: { tone: "working", label: "Connecting" },
+  offline: { tone: "neutral", label: "Offline" },
+} as const satisfies Record<Connection, { tone: string; label: string }>;
+
+/** The platform marks a node online while its signed heartbeats are fresh; one that never sent one is still connecting. */
+function connectionOf(node: ComputeNode): Connection {
+  if (node.online) return "connected";
+  return node.lastSeenAt === null ? "connecting" : "offline";
+}
+
+function subtitle(node: ComputeNode, connection: Connection, now: number): string {
+  const transport = node.transport === "tailscale" ? "Tailscale" : "SSH";
+  if (connection === "connected") return `${transport} · matrix-node v${node.agentVersion}`;
+  if (connection === "connecting") return `${transport} · waiting for its first heartbeat`;
+  const age = relativeAge(node.lastSeenAt ?? undefined, now);
+  return age ? `${transport} · last seen ${age} ago` : `${transport} · offline`;
+}
+
+/** One paired matrix-node machine as a compact row of "Your computers" (Figma 3g.8 `3049:12637`). */
+export function ComputeNodeRow({ node, now, onOpen }: { node: ComputeNode; now: number; onOpen?: (node: ComputeNode) => void }) {
+  const connection = connectionOf(node);
+  const pill = PILL[connection];
+  return (
+    <li className="mx-computers__row">
+      <div className="mx-computers__main">
+        <span className="mx-computers__mark" aria-hidden="true"><Server size={16} strokeWidth={1.75} /></span>
+        <div className="min-w-0 flex-1">
+          <span className="truncate text-sm font-medium">{node.displayName}</span>
+          <p className="mt-1 truncate text-xs opacity-70">{subtitle(node, connection, now)}</p>
+        </div>
+        <div className="mx-computers__row-actions">
+          <Pill tone={pill.tone}>{pill.label}</Pill>
+          {onOpen ? <IconButton icon={ChevronRight} label={`Open ${node.displayName}`} onClick={() => onOpen(node)} /> : null}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Paired matrix-node machines as rows for the "Your computers" card (OwnedComputersPanel `trailingRows`). No hero
+ * and no skeletons: nothing renders while loading, after a failed first read, or while the flag is off.
+ */
+export function useComputeNodeRows({ onOpen, ...options }: Parameters<typeof useComputeNodes>[0] & { onOpen?: (node: ComputeNode) => void }): ReactNode[] {
+  const snapshot = useComputeNodes(options);
+  return useMemo(
+    () => snapshot.nodes.map((node) => <ComputeNodeRow key={node.id} node={node} now={snapshot.at} onOpen={onOpen} />),
+    [snapshot, onOpen],
+  );
+}
