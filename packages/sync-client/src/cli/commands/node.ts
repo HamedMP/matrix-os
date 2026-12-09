@@ -4,12 +4,14 @@ import { formatCliError } from "../output.js";
 
 type Inspection = "status" | "health" | "capacity" | "device-policy";
 
-function inspection(name: Inspection, description: string) {
+function inspection(name: Inspection, description: string, prefix: readonly string[] = []) {
   return defineCommand({
     meta: { name, description },
     args: { json: { type: "boolean", description: "Print the node's JSON report" } },
     run({ args }) {
-      const result = spawnSync("matrix-node", args.json ? [name, "--json"] : [name], {
+      const nativeArgs = [...prefix, name];
+      if (args.json) nativeArgs.push("--json");
+      const result = spawnSync("matrix-node", nativeArgs, {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 30_000,
@@ -40,6 +42,12 @@ export const nodeCommand = defineCommand({
     status: inspection("status", "Show whether this computer is paired"),
     health: inspection("health", "Check readiness and show how to fix failed checks"),
     capacity: inspection("capacity", "Show this computer's CPU, memory, disk and power headroom"),
+    tailscale: defineCommand({
+      meta: { name: "tailscale", description: "Inspect this node's Tailscale connection" },
+      subCommands: {
+        status: inspection("status", "Show system and node-managed Tailscale status", ["tailscale"]),
+      },
+    }),
     "device-policy": inspection("device-policy", "Show the administrator's device policy"),
   },
 });
