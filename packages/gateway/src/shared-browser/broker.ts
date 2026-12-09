@@ -490,6 +490,15 @@ export function createSharedBrowserBroker(options: {
     await driver.input(calls,AbortSignal.any([row.signal,AbortSignal.timeout(5_000)]));
     return true;
   }
-  return{openRun,execute,closeRun,resolveCapability,status,observeState,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction,screencastFor,ownerInput};
+  /**
+   * V2b: Take control / Hand back from a run card (section 84) on the run that is active here. False when the
+   * run isn't this broker's active one, so the caller leaves the broker alone.
+   */
+  async function controlLedgerRun(ledgerRunId:string,action:"takeover"|"resume"):Promise<boolean>{
+    if(closed || !active || active.ledgerRunId!==ledgerRunId)return false;
+    await control(options.ownerId,{action});
+    return true;
+  }
+  return{openRun,execute,closeRun,resolveCapability,status,observeState,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction,screencastFor,ownerInput,controlLedgerRun};
 }
 export type SharedBrowserBroker=ReturnType<typeof createSharedBrowserBroker>;

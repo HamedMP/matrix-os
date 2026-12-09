@@ -65,6 +65,8 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   terminalEvents?: TerminalEventHub;
   /** The live view's ticket issuer (`browser.stream.open`); absent until the view is wired. */
   browserViewTicket?: Parameters<typeof registerBrowserRunOperations>[0]["viewTicket"];
+  /** The shared Chrome broker's Take control / Hand back for a ledger run (V2b). */
+  browserBrokerControl?: Parameters<typeof registerBrowserRunOperations>[0]["brokerControl"];
 }): PublicApiRegistration {
   const gate = deps.gate ?? createGatewayHostFeatureGate(deps.env, deps.fetch);
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
@@ -111,7 +113,8 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   });
   const closeTerminalEvents = deps.terminalEvents ? registerTerminalEventsSource(deps.terminalEvents, deps.terminalOwnerIds) : undefined;
   const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
-  const browserRuns = registerBrowserRunOperations({ kysely: ownerDb, ...(deps.browserViewTicket ? { viewTicket: deps.browserViewTicket } : {}) });
+  const browserRuns = registerBrowserRunOperations({ kysely: ownerDb, ...(deps.browserViewTicket ? { viewTicket: deps.browserViewTicket } : {}),
+    ...(deps.browserBrokerControl ? { brokerControl: deps.browserBrokerControl } : {}) });
   // 90 days or 100k rows, and crash-left `pending` rows become `unknown` (spec 2773 K5).
   const sweep = setInterval(() => {
     void auditLog().then((log) => log?.sweep()).catch((error: unknown) => {
