@@ -4,7 +4,7 @@ import { PREVENTED_WAIT_SOURCE_REF, type InboxActionType } from "@matrix-os/cont
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { Button } from "../Button.js";
 import { border, muted } from "./agent-styles.js";
-import { formatAge, type InboxRowModel } from "./inbox-model.js";
+import { agoText, formatAge, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_STYLE } from "./inbox-presentation.js";
 
 export function isPreventedWait({ item }: InboxRowModel): boolean {
@@ -40,7 +40,7 @@ export function ActivityWatchdogRow({ row, selected, now, progressAt, onSelect, 
   const minutes = last ? Math.max(0, Math.floor((now - last.getTime()) / 60_000)) : null;
   const title = minutes === null ? item.preview || item.title : `No progress for ${minutes} min`;
   const age = formatAge(item.createdAt, now);
-  const detected = age === "now" ? "just now" : `${age} ago`;
+  const detected = agoText(age);
   const label = deadlock ? "Deadlock" : "Stalled";
   const Icon = deadlock ? TriangleAlert : Clock;
   const [busy, setBusy] = useState(false);

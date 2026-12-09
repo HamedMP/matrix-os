@@ -7,7 +7,7 @@ import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { PILL_STYLE } from "./inbox-presentation.js";
 import { Button } from "../Button.js";
 import { border, muted } from "./agent-styles.js";
-import { formatAge } from "./inbox-model.js";
+import { agoText, formatAge } from "./inbox-model.js";
 import { useNow } from "./use-agents-inbox.js";
 import { isStaleProgress } from "./nodes-model.js";
 
@@ -48,7 +48,7 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
   const last = new Date(detail.lastProgressAt);
   const time = last.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   const signals = [
-    ["Last progress", `${time} (${age === "now" ? "just now" : age + " ago"})`],
+    ["Last progress", `${time} (${agoText(age)})`],
     ["Screen hash", { unknown: "Unavailable", unchanged: "Unchanged", changed: "Changed" }[detail.screenState]],
     ["Wait graph", detail.waits ? `${detail.waits} active ${detail.waits === 1 ? "wait" : "waits"}` : "None · not blocked"],
   ];
