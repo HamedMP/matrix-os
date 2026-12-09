@@ -25,4 +25,16 @@ describe("browser runs client swap", () => {
     unbind();
     expect(browserRunsClient()).toBe(fixture);
   });
+
+  // Fault: a Chat that closes drops the Studio root's binding and the screens fall back to demo data.
+  it("keeps the host's binding when another mount releases its own", () => {
+    const gateway = createBrowserRunsFixtureClient();
+    const releaseRoot = bindBrowserRunsClient(gateway);
+    const releaseChat = bindBrowserRunsClient(gateway);
+    releaseChat();
+    releaseChat();
+    expect(browserRunsClient()).toBe(gateway);
+    releaseRoot();
+    expect(browserRunsClient()).not.toBe(gateway);
+  });
 });

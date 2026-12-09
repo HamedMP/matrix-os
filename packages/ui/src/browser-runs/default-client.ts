@@ -9,6 +9,9 @@ export const BROWSER_RUNS_BUILTIN_PATH = "__browser-runs__";
 export const BROWSER_RUNS_TITLE = "Browser runs";
 
 const MAX_LISTENERS = 64;
+const MAX_BINDINGS = 64;
+/** Active bindings, newest last: a Chat that unmounts drops only its own, so the host's stays bound. */
+const bindings: BrowserRunsClient[] = [];
 let bound: BrowserRunsClient | null = null;
 let fixture: BrowserRunsClient | null = null;
 /** Moves on every bind and unbind, so mounted surfaces remount and reload from the new client. */
@@ -25,13 +28,24 @@ function changed(): void {
  * Matrix client. Returns an unbind for sign-out or a computer switch.
  */
 export function bindBrowserRunsClient(client: BrowserRunsClient): () => void {
-  bound = client;
-  changed();
+  if (bindings.length >= MAX_BINDINGS) bindings.shift();
+  bindings.push(client);
+  settle();
+  let active = true;
   return () => {
-    if (bound !== client) return;
-    bound = null;
-    changed();
+    if (!active) return;
+    active = false;
+    const at = bindings.lastIndexOf(client);
+    if (at !== -1) bindings.splice(at, 1);
+    settle();
   };
+}
+
+function settle(): void {
+  const next = bindings.at(-1) ?? null;
+  if (next === bound) return;
+  bound = next;
+  changed();
 }
 
 /**
