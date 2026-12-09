@@ -108,11 +108,12 @@ export function canonicalProviderChoiceCanBeDefault(choice: { instanceId: string
   return choice.instanceId !== MATRIX_PI_OPENAI_API_INSTANCE_ID && choice.instanceId !== MATRIX_OPENAI_API_INSTANCE_ID && choice.instanceId !== MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID && choice.instanceId !== MATRIX_PI_ANTHROPIC_API_INSTANCE_ID && choice.instanceId !== MATRIX_ANTHROPIC_API_INSTANCE_ID;
 }
 
-export function canonicalProviderAvailabilityLabel(instance: CanonicalProviderInstanceDescriptor): string {
+/** `now` is the caller's display clock (useLocalObservationExpiry), so a memoizing render recomputes on expiry. */
+export function canonicalProviderAvailabilityLabel(instance: CanonicalProviderInstanceDescriptor, now: number = Date.now()): string {
   if (isLegacyMatrixSdkProvider(instance)) return "Unavailable";
   const label = canonicalProviderAvailabilityReasonLabel(instance);
   return label === "Available" && (instance.driverKind === "codex" || instance.localObservation !== undefined)
-    ? codexLocalObservationLabel(instance.localObservation) : label;
+    ? codexLocalObservationLabel(instance.localObservation, now) : label;
 }
 
 /** Preserve a bound route while reporting why it cannot execute. */
@@ -125,12 +126,11 @@ export function canonicalProviderUnavailableSelectionLabel(instance?: CanonicalP
   return "Unavailable";
 }
 
-export function codexLocalObservationLabel(observation?: AiProviderLocalObservation): string {
+export function codexLocalObservationLabel(observation?: AiProviderLocalObservation, now: number = Date.now()): string {
   // OpenCode's free models need no sign-in: nothing to verify, and no funding claim.
   if (observation?.state === "not_required") return "Free · no sign-in needed";
   const checkedAt = observation?.checkedAt ? Date.parse(observation.checkedAt) : NaN;
   const staleAfter = observation?.staleAfter ? Date.parse(observation.staleAfter) : NaN;
-  const now = Date.now();
   if (!Number.isFinite(checkedAt) || !Number.isFinite(staleAfter)
     || checkedAt > now || staleAfter <= checkedAt) return "Access not verified";
   if (staleAfter <= now) return observation?.state === "present_unverified"
