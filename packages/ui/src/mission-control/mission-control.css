@@ -241,3 +241,4 @@ button.mc-choice:disabled { opacity: 0.5; cursor: not-allowed; }
 .mc-root section[aria-label="Moving"] { gap: var(--studio-space-3); }
 .mc-root section[aria-label="Moving"] .mc-grid-2 { align-items: start; }
 h2.mc-group-label { margin: 0; }
+.mc-board-panel { display: flex; flex-direction: column; gap: var(--studio-space-4); min-height: 0; }

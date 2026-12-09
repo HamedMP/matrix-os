@@ -95,6 +95,8 @@ export interface MissionControlAppProps {
   onOpenRules?: () => void;
   /** Fixed clock for tests and stories; live surfaces tick. */
   now?: Date;
+  /** "board": the Board alone (fleet strip, goals, its sheets and dialogs) for a host tab that supplies its own header and tabs (Agents › Board, Figma 90.1). */
+  chrome?: "page" | "board";
 }
 
 /**
@@ -107,9 +109,11 @@ function goalCreator(client: AgentsMissionClient): ((input: NewGoalInput) => Pro
   return typeof client.goals.create === "function" ? (input) => client.goals.create(input) : null;
 }
 
-export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now }: MissionControlAppProps) {
+export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now, chrome = "page" }: MissionControlAppProps) {
+  const boardOnly = chrome === "board";
   const [agent, setAgent] = useState<string | null>(initialAgent);
-  const [tab, setTab] = useState<MissionTab>(initialTab);
+  const [pageTab, setTab] = useState<MissionTab>(boardOnly ? "board" : initialTab);
+  const tab: MissionTab = boardOnly ? "board" : pageTab;
   const [programId, setProgramId] = useState<string | undefined>(undefined);
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [moving, setMoving] = useState<string[] | null>(null);
@@ -132,7 +136,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
 
   const moveDialog = (
     <MoveDialog key={moving?.join(",") ?? "closed"} client={client} nodeIds={moving} onClose={() => setMoving(null)}
-      onMoved={() => { setMoving(null); moves.reload(); board.reload(); setTab("running"); }} />
+      onMoved={() => { setMoving(null); moves.reload(); board.reload(); if (!boardOnly) setTab("running"); }} />
   );
   if (agent) {
     return (
@@ -157,15 +161,19 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   );
   const program = board.data?.program;
   const showStrip = tab !== "activity" && fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0);
+  const strip = showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null;
+  const boardTab = <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest}
+    onNewGoal={createGoal && board.data?.program ? () => setNewGoal(true) : undefined} />;
   return (
-    <div className="mc-root">
-      <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined} testId="mission-board" tabs={tabs}>
-        {showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null}
-        {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest}
-          onNewGoal={createGoal && board.data?.program ? () => setNewGoal(true) : undefined} /> : null}
-        {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
-        {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} onOpenAgent={setAgent} /> : null}
-      </SectionPage>
+    <div className="mc-root" data-chrome={chrome}>
+      {boardOnly ? <div className="mc-board-panel" data-testid="mission-board">{strip}{boardTab}</div> : (
+        <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined} testId="mission-board" tabs={tabs}>
+          {strip}
+          {tab === "board" ? boardTab : null}
+          {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
+          {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} onOpenAgent={setAgent} /> : null}
+        </SectionPage>
+      )}
       {drawer?.kind === "goal" ? (
         <MissionSheet key={drawer.goalId} label={drawer.title} onClose={closeDrawer}>
           <GoalDrawer computers={fleet.data?.computers ?? []} key={drawer.goalId} client={client} goalId={drawer.goalId} now={clock}
