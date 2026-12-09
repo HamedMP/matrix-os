@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import type { SetupImportClient } from "@matrix-os/client";
-import type { ConflictChoice, DetectedTool, ImportRun, ImportSource, ScanResult } from "@matrix-os/contracts/setup-import";
+import type { ConflictChoice, DetectedTool, ImportRun, ImportSource, ScanResult, ScanTarget } from "@matrix-os/contracts/setup-import";
 import { AgentLogo } from "../agent-logo.js";
 import { Button } from "../Button.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
@@ -91,23 +91,12 @@ export interface BringYourSetupViewProps extends Omit<WelcomeReportActions, "onU
 
 /** Section 87.5-87.8: detect → review → import with undo → Welcome Report. Nothing imports before Import. */
 export function BringYourSetupView({ client, computerId: initialComputer, showCrumbs = true, onPickFolder, onBackground, embedded = false, ...actions }: BringYourSetupViewProps) {
-  const [computerId, setComputerId] = useState(initialComputer);
-  const targets = useSectionResource((signal) => client.targets({ signal }), "scan-targets");
-  const scan = useSectionResource((signal) => client.scan({ computerId }, { signal }), `scan:${computerId}`);
-  const [unpicked, setUnpicked] = useState<ReadonlySet<string>>(new Set());
   const [run, setRun] = useState<ImportRun | null>(null);
   const [showReport, setShowReport] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useRunPolling(client, run, setRun);
-  const report = useSectionResource((signal) => (showReport && run ? client.runs.welcomeReport({ runId: run.id }, { signal }) : Promise.resolve(null)), `welcome:${showReport ? run?.id ?? "" : ""}`);
-
-  const picked = new Set(scan.data ? defaultSelection(scan.data).filter((source) => !unpicked.has(source)) : []);
-  const toggle = (source: ImportSource) => setUnpicked((prev) => {
-    const next = new Set(prev);
-    if (next.has(source)) next.delete(source); else next.add(source);
-    return next;
-  });
+  const crumbs = (trail: string[]) => (showCrumbs ? trail : undefined);
 
   const step = (write: () => Promise<ImportRun>) => {
     setBusy(true);
@@ -117,57 +106,90 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
       setError("That didn't go through. Nothing changed.");
     }).finally(() => setBusy(false));
   };
-  const preview = () => step(() => client.runs.create({ computerId, sources: [...picked] }));
   const apply = (choices: Record<string, ConflictChoice>, vaultHandoff: boolean) => run && step(() => client.runs.apply({ runId: run.id, choices, vaultHandoff, baseRevision: run.revision }));
   const control = (action: "pause" | "resume" | "cancel" | "skip_insights") => run && step(() => client.runs.control({ runId: run.id, action, baseRevision: run.revision }));
-  const undo = (itemIds: string[]) => {
-    if (!run) return;
-    step(async () => {
-      let latest = run;
-      for (const itemId of itemIds) latest = await client.runs.undoItem({ runId: run.id, itemId });
-      return latest;
-    });
-  };
-  const backToProgress = () => setShowReport(false);
+  // One undo at a time: each changes the run's revision.
+  const undo = (itemIds: string[]) => run && step(() => itemIds.reduce<Promise<ImportRun>>(
+    (previous, itemId) => previous.then(() => client.runs.undoItem({ runId: run.id, itemId })), Promise.resolve(run),
+  ));
 
-  let hero: { crumbs: string[]; title: string; subtitle: string; info?: string };
-  let body;
+  let page;
   if (!run) {
-    hero = { crumbs: ["Settings", "Bring your setup"], title: "Bring your setup", subtitle: "Detect tools on your computers. Originals stay untouched.", info: "Scans run on that computer and read counts only. No file leaves it until you press Import." };
-    if (!scan.data) body = scan.status === "error" ? <SectionError title="Scan unavailable" onRetry={scan.reload} /> : <SectionLoading slow={scan.slow} label="Scanning" />;
-    else body = <DetectStep scan={scan.data} picked={picked} onToggle={toggle} busy={busy} onPreview={preview} onRescan={scan.reload} />;
+    page = <DetectPage client={client} initialComputer={initialComputer} crumbs={crumbs(["Settings", "Bring your setup"])} busy={busy} onPickFolder={onPickFolder}
+      onPreview={(computerId, sources) => step(() => client.runs.create({ computerId, sources }))} />;
   } else if (run.status === "preview") {
-    hero = { crumbs: ["Bring your setup", "Preview"], title: "Review import", subtitle: "Undoable per item. Originals stay untouched." };
-    body = <ReviewImport run={run} busy={busy} onBack={() => setRun(null)} onApply={apply} />;
+    page = <><PageHero crumbs={crumbs(["Bring your setup", "Preview"])} title="Review import" subtitle="Undoable per item. Originals stay untouched." />
+      <ReviewImport run={run} busy={busy} onBack={() => setRun(null)} onApply={apply} /></>;
   } else if (showReport) {
-    const ready = report.data?.status === "ready" ? report.data : null;
-    hero = { crumbs: ["Bring your setup", "Welcome report"], title: "Your coding history", subtitle: ready ? `${ready.sessions.toLocaleString("en-US")} sessions analyzed locally on Main computer.` : "Analyzed locally on Main computer." };
-    body = ready ? <WelcomeReportBody report={ready} actions={{ ...actions, onUndo: backToProgress }} />
-      : <WelcomeReportFallback report={report.data} slow={report.slow} onRetry={report.reload} onUndo={backToProgress} />;
+    page = <ReportPage client={client} runId={run.id} crumbs={crumbs(["Bring your setup", "Welcome report"])} actions={{ ...actions, onUndo: () => setShowReport(false) }} />;
   } else {
     const active = run.status === "running" || run.status === "paused";
-    hero = { crumbs: ["Bring your setup", "Importing"], title: active ? "Importing setup…" : "Setup imported", subtitle: "Streaming to ~/history/ on Main." };
-    body = <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)} />;
+    page = <><PageHero crumbs={crumbs(["Bring your setup", "Importing"])} title={active ? "Importing setup…" : "Setup imported"} subtitle="Streaming to ~/history/ on Main." />
+      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)} /></>;
   }
 
   return (
     <div className="cx-page" data-embedded={embedded ? "true" : undefined} data-testid="bring-your-setup">
-      <PageHero crumbs={showCrumbs ? hero.crumbs : undefined} title={hero.title} subtitle={hero.subtitle} info={hero.info} />
-      {!run ? (
-        <div className="cx-actions" role="group" aria-label="Scan computer">
-          <span className="cx-meta">Scan computer:</span>
-          {(targets.data ?? []).map((target) => (
-            <button key={target.computerId} type="button" className="cx-chip" aria-pressed={target.computerId === computerId}
-              onClick={() => { setUnpicked(new Set()); setComputerId(target.computerId); }}>
-              {target.computerName}{target.toolsFound === null ? "" : ` · ${target.toolsFound} ${target.toolsFound === 1 ? "tool" : "tools"}${target.computerId === computerId ? " found" : ""}`}
-            </button>
-          ))}
-          <button type="button" className="cx-chip" disabled={!onPickFolder} onClick={onPickFolder}>Pick folder…</button>
-          <InfoTip label="Any agent with transcripts on disk: drop a .jsonl file or a folder." />
-        </div>
-      ) : null}
       {error ? <p role="alert" className="cx-meta">{error}</p> : null}
-      {body}
+      {page}
     </div>
+  );
+}
+
+function TargetChips({ targets, computerId, onSelect, onPickFolder }: { targets: readonly ScanTarget[]; computerId: string; onSelect: (computerId: string) => void; onPickFolder?: () => void }) {
+  return (
+    <div className="cx-actions" role="group" aria-label="Scan computer">
+      <span className="cx-meta">Scan computer:</span>
+      {targets.map((target) => {
+        const selected = target.computerId === computerId;
+        const count = target.toolsFound === null ? "" : ` · ${target.toolsFound} ${target.toolsFound === 1 ? "tool" : "tools"}${selected ? " found" : ""}`;
+        return <button key={target.computerId} type="button" className="cx-chip" aria-pressed={selected} onClick={() => onSelect(target.computerId)}>{target.computerName}{count}</button>;
+      })}
+      <button type="button" className="cx-chip" disabled={!onPickFolder} onClick={onPickFolder}>Pick folder…</button>
+      <InfoTip label="Any agent with transcripts on disk: drop a .jsonl file or a folder." />
+    </div>
+  );
+}
+
+/** 87.5: pick a computer, see what it has, choose what to bring. */
+function DetectPage({ client, initialComputer, crumbs, busy, onPickFolder, onPreview }: {
+  client: SetupImportClient;
+  initialComputer: string;
+  crumbs?: string[];
+  busy: boolean;
+  onPickFolder?: () => void;
+  onPreview: (computerId: string, sources: ImportSource[]) => void;
+}) {
+  const [computerId, setComputerId] = useState(initialComputer);
+  const [unpicked, setUnpicked] = useState<ReadonlySet<string>>(new Set());
+  const targets = useSectionResource((signal) => client.targets({ signal }), "scan-targets");
+  const scan = useSectionResource((signal) => client.scan({ computerId }, { signal }), `scan:${computerId}`);
+  const picked = new Set(scan.data ? defaultSelection(scan.data).filter((source) => !unpicked.has(source)) : []);
+  const toggle = (source: ImportSource) => setUnpicked((prev) => {
+    const next = new Set(prev);
+    if (next.has(source)) next.delete(source); else next.add(source);
+    return next;
+  });
+  const select = (next: string) => { setUnpicked(new Set()); setComputerId(next); };
+  return (
+    <>
+      <PageHero crumbs={crumbs} title="Bring your setup" subtitle="Detect tools on your computers. Originals stay untouched." info="Scans run on that computer and read counts only. No file leaves it until you press Import." />
+      <TargetChips targets={targets.data ?? []} computerId={computerId} onSelect={select} onPickFolder={onPickFolder} />
+      {scan.data ? <DetectStep scan={scan.data} picked={picked} onToggle={toggle} busy={busy} onPreview={() => onPreview(computerId, [...picked])} onRescan={scan.reload} /> : null}
+      {!scan.data && scan.status === "error" ? <SectionError title="Scan unavailable" onRetry={scan.reload} /> : null}
+      {!scan.data && scan.status !== "error" ? <SectionLoading slow={scan.slow} label="Scanning" /> : null}
+    </>
+  );
+}
+
+/** 87.8: the Welcome Report, or why it is not ready yet. */
+function ReportPage({ client, runId, crumbs, actions }: { client: SetupImportClient; runId: string; crumbs?: string[]; actions: WelcomeReportActions }) {
+  const report = useSectionResource((signal) => client.runs.welcomeReport({ runId }, { signal }), `welcome:${runId}`);
+  const ready = report.data?.status === "ready" ? report.data : null;
+  return (
+    <>
+      <PageHero crumbs={crumbs} title="Your coding history" subtitle={ready ? `${ready.sessions.toLocaleString("en-US")} sessions analyzed locally on Main computer.` : "Analyzed locally on Main computer."} />
+      {ready ? <WelcomeReportBody report={ready} actions={actions} /> : <WelcomeReportFallback report={report.data} slow={report.slow} onRetry={report.reload} onUndo={actions.onUndo} />}
+    </>
   );
 }

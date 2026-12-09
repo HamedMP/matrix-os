@@ -1,19 +1,8 @@
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
+import { importSummaryText, type ImportSummary } from "./setup-import-model.js";
 import "../compute-onboarding/compute-onboarding.css";
-
-export interface ImportSummary {
-  tools: number;
-  livePanes: number;
-  skills: number;
-  sessions: number;
-}
-
-/** "Imported 5 tools · 6 live panes · 28 skills · 1,970 sessions." */
-export function importSummaryText(summary: ImportSummary): string {
-  return `Imported ${summary.tools} tools · ${summary.livePanes} live panes · ${summary.skills} skills · ${summary.sessions.toLocaleString("en-US")} sessions.`;
-}
 
 /**
  * Figma 87.9: the dismissible banner on top of Studio after an import, linking back to the report and Undo.

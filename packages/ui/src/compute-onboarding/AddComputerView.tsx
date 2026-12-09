@@ -25,22 +25,22 @@ function useClaimWatch(client: ComputeNodesClient, userCode: string | null, onCl
   useEffect(() => {
     if (!userCode) return undefined;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const poll = () => {
-      client.enrollments.lookup({ userCode }, { signal: controller.signal }).then(
-        (pending) => { if (!controller.signal.aborted && pending.status === "pending") claimed(pending); else if (!controller.signal.aborted) timer = setTimeout(poll, CLAIM_POLL_MS); },
-        (cause: unknown) => {
-          if (controller.signal.aborted) return;
-          // Expected until the machine runs the command; anything else retries on the same cadence.
-          console.debug("[compute] code not claimed yet", cause instanceof Error ? cause.name : "UnknownError");
-          timer = setTimeout(poll, CLAIM_POLL_MS);
-        },
-      );
-    };
-    timer = setTimeout(poll, CLAIM_POLL_MS);
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      client.enrollments.lookup({ userCode }, { signal: controller.signal }).then((pending) => {
+        if (controller.signal.aborted || pending.status !== "pending") return;
+        clearInterval(timer);
+        claimed(pending);
+      }, (cause: unknown) => {
+        // Expected until the machine runs the command; anything else retries on the same cadence.
+        if (!controller.signal.aborted) console.debug("[compute] code not claimed yet", cause instanceof Error ? cause.name : "UnknownError");
+      }).finally(() => { inFlight = false; });
+    }, CLAIM_POLL_MS);
     return () => {
       controller.abort();
-      if (timer) clearTimeout(timer);
+      clearInterval(timer);
     };
   }, [client, userCode]);
 }

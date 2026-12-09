@@ -16,42 +16,62 @@ function downloadPlan(run: ImportRun, choices: Record<string, ConflictChoice>) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function GroupCard({ group, run, choices, onChoose, vault, onVault }: {
+interface GroupProps {
   group: PreviewGroup;
   run: ImportRun;
   choices: Record<string, ConflictChoice>;
   onChoose: (itemId: string) => void;
   vault: boolean;
   onVault: (value: boolean) => void;
-}) {
-  const stripped = group.items.reduce((sum, item) => sum + item.secretsStripped, 0);
-  const conflicts = group.items.filter((item) => item.conflict);
+}
+
+const strippedIn = (group: PreviewGroup) => group.items.reduce((sum, item) => sum + item.secretsStripped, 0);
+
+/** The pill and info tip next to each group title. */
+function GroupBadge({ group }: { group: PreviewGroup }) {
+  const stripped = strippedIn(group);
+  const conflicts = group.items.filter((item) => item.conflict).length;
+  if (group.id === "live") return <><Pill tone="done">Attach in place</Pill><InfoTip label="Running panes keep running. Matrix attaches to them as your user; nothing is restarted or killed." /></>;
+  if (group.id === "mcp") return stripped > 0 ? <><Pill tone="needs-you">{stripped} secrets stripped</Pill><InfoTip label="Never leaves in clear." /></> : null;
+  if (group.id === "skills") return conflicts > 0 ? <Pill tone="info">{conflicts} {conflicts === 1 ? "conflict" : "conflicts"}</Pill> : null;
+  return <><Pill tone="done">Main computer · never R2</Pill><InfoTip label="History streams to ~/history/ on your Main computer. It never goes to cloud storage." /></>;
+}
+
+function SkillsLine({ group, choices, onChoose }: Pick<GroupProps, "group" | "choices" | "onChoose">) {
+  const choiceOf = (itemId: string) => CHOICE_LABEL[choices[itemId] ?? "keep_both"];
   return (
-    <section className="cx-card" data-tone={group.id === "mcp" && stripped > 0 ? "warn" : undefined} aria-label={group.title} data-testid={`review-${group.id}`}>
+    <p className="cx-meta">
+      {group.items.filter((item) => !item.conflict).map((item) => item.summary).join(" · ")}
+      {group.items.filter((item) => item.conflict).map((item) => (
+        <span key={item.id}> · {item.label} (<button type="button" className="cx-details" aria-label={`Conflict for ${item.label}: ${choiceOf(item.id)}`} onClick={() => onChoose(item.id)}>{choiceOf(item.id)}</button>)</span>
+      ))}
+      .
+    </p>
+  );
+}
+
+/** One short line per group (87.6). */
+function GroupBody({ group, run, choices, onChoose, vault, onVault }: GroupProps) {
+  if (group.id === "live") return <p className="cx-meta">{group.items.map((item) => item.summary).join(" + ")} attach live.</p>;
+  if (group.id === "skills") return <SkillsLine group={group} choices={choices} onChoose={onChoose} />;
+  if (group.id === "history") return <p className="cx-meta">{formatSize(run.historyBytes)} → ~/history/ on Main. {run.recentDays} d as chats.</p>;
+  return (
+    <>
+      <p className="cx-meta">Secrets stay local.</p>
+      {run.keychainKeys > 0 ? <label className="cx-check cx-meta"><input type="checkbox" checked={vault} onChange={(event) => onVault(event.target.checked)} />Move {run.keychainKeys} keys via Keychain → Vault.</label> : null}
+    </>
+  );
+}
+
+function GroupCard(props: GroupProps) {
+  const { group } = props;
+  return (
+    <section className="cx-card" data-tone={group.id === "mcp" && strippedIn(group) > 0 ? "warn" : undefined} aria-label={group.title} data-testid={`review-${group.id}`}>
       <div className="cx-card-head">
         <h2 className="cx-card-title">{group.title} ({group.count.toLocaleString("en-US")})</h2>
-        {group.id === "live" ? <><Pill tone="done">Attach in place</Pill><InfoTip label="Running panes keep running. Matrix attaches to them as your user; nothing is restarted or killed." /></> : null}
-        {group.id === "mcp" && stripped > 0 ? <><Pill tone="needs-you">{stripped} secrets stripped</Pill><InfoTip label="Never leaves in clear." /></> : null}
-        {group.id === "skills" && conflicts.length > 0 ? <Pill tone="info">{conflicts.length} {conflicts.length === 1 ? "conflict" : "conflicts"}</Pill> : null}
-        {group.id === "history" ? <><Pill tone="done">Main computer · never R2</Pill><InfoTip label="History streams to ~/history/ on your Main computer. It never goes to cloud storage." /></> : null}
+        <GroupBadge group={group} />
       </div>
-      {group.id === "live" ? <p className="cx-meta">{group.items.map((item) => item.summary).join(" + ")} attach live.</p> : null}
-      {group.id === "mcp" ? (
-        <>
-          <p className="cx-meta">Secrets stay local.</p>
-          {run.keychainKeys > 0 ? <label className="cx-check cx-meta"><input type="checkbox" checked={vault} onChange={(event) => onVault(event.target.checked)} />Move {run.keychainKeys} keys via Keychain → Vault.</label> : null}
-        </>
-      ) : null}
-      {group.id === "skills" ? (
-        <p className="cx-meta">
-          {group.items.filter((item) => !item.conflict).map((item) => item.summary).join(" · ")}
-          {conflicts.map((item) => (
-            <span key={item.id}> · {item.label} (<button type="button" className="cx-details" aria-label={`Conflict for ${item.label}: ${CHOICE_LABEL[choices[item.id] ?? "keep_both"]}`} onClick={() => onChoose(item.id)}>{CHOICE_LABEL[choices[item.id] ?? "keep_both"]}</button>)</span>
-          ))}
-          .
-        </p>
-      ) : null}
-      {group.id === "history" ? <p className="cx-meta">{formatSize(run.historyBytes)} → ~/history/ on Main. {run.recentDays} d as chats.</p> : null}
+      <GroupBody {...props} />
     </section>
   );
 }

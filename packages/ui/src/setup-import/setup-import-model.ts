@@ -141,6 +141,18 @@ export const FINDING_TAG: Record<"strong" | "quick_win" | "opportunity", { label
   strong: { label: "Strong", tone: "done" }, quick_win: { label: "Quick win", tone: "needs-you" }, opportunity: { label: "Opportunity", tone: "info" },
 };
 
+export interface ImportSummary {
+  tools: number;
+  livePanes: number;
+  skills: number;
+  sessions: number;
+}
+
+/** "Imported 5 tools · 6 live panes · 28 skills · 1,970 sessions." (87.9 banner) */
+export function importSummaryText(summary: ImportSummary): string {
+  return `Imported ${summary.tools} tools · ${summary.livePanes} live panes · ${summary.skills} skills · ${summary.sessions.toLocaleString("en-US")} sessions.`;
+}
+
 /** "$1,840" from minor units. */
 export function formatMoney(minor: number): string {
   return `$${number(Math.round(minor / 100))}`;

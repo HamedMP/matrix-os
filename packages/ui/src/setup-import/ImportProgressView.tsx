@@ -39,6 +39,49 @@ function rowPill(items: readonly ImportRunItem[]): { tone: PillTone; label: stri
   return itemPill(pick);
 }
 
+type ControlAction = "pause" | "resume" | "cancel" | "skip_insights";
+
+function ImportRow({ row, run, busy, onUndo, onControl }: {
+  row: (typeof ROWS)[number];
+  run: ImportRun;
+  busy: boolean;
+  onUndo: (itemIds: string[]) => void;
+  onControl: (action: ControlAction) => void;
+}) {
+  const items = run.items.filter((item) => row.kinds.includes(item.kind) && !item.rejected);
+  if (items.length === 0) return null;
+  const pill = rowPill(items);
+  const undoable = items.filter((item) => item.status === "imported").map((item) => item.id);
+  const paused = run.status === "paused";
+  const streams = row.id === "history" && (paused || items.some((item) => item.status === "running"));
+  return (
+    <li className="cx-row-card" data-testid={`import-row-${row.id}`}>
+      <div><span className="cx-card-title">{row.title}{row.id === "live" ? ` (${sum(items)})` : ""}</span><span className="cx-meta">{rowDetail(row.id, items)}</span></div>
+      <Pill tone={pill.tone}>{pill.label}</Pill>
+      {streams
+        ? <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => onControl(paused ? "resume" : "pause")}>{paused ? "Resume" : "Pause"}</Button>
+        : <Button tone="studio" variant="secondary" size="sm" disabled={busy || undoable.length === 0} onClick={() => onUndo(undoable)}>{row.id === "live" ? "Detach" : "Undo"}</Button>}
+    </li>
+  );
+}
+
+const INSIGHTS_PILL: Record<ImportRun["insights"], { tone: PillTone; label: string }> = {
+  done: { tone: "done", label: "Done" }, running: { tone: "info", label: "Running…" }, skipped: { tone: "neutral", label: "Skipped" },
+  failed: { tone: "failed", label: "Failed" }, queued: { tone: "neutral", label: "Up next" },
+};
+
+function InsightsRow({ insights, busy, onReport, onSkip }: { insights: ImportRun["insights"]; busy: boolean; onReport: () => void; onSkip: () => void }) {
+  const pill = INSIGHTS_PILL[insights];
+  return (
+    <li className="cx-row-card" data-testid="import-row-insights">
+      <div><span className="cx-card-title">AI Insights & Academy</span><span className="cx-meta">{insights === "done" ? "Welcome report ready" : "Queued · runs locally on Main"}</span></div>
+      <Pill tone={pill.tone}>{pill.label}</Pill>
+      {insights === "done" ? <Button tone="studio" size="sm" onClick={onReport}>Open</Button>
+        : <Button tone="studio" variant="secondary" size="sm" disabled={busy || insights !== "queued"} onClick={onSkip}>Skip</Button>}
+    </li>
+  );
+}
+
 /** Figma 87.7: overall progress with checkpoints, one row per kind, per-row Undo / Detach. */
 export function ImportProgressView({ run, busy, onUndo, onControl, onBackground, onReport }: {
   run: ImportRun;
@@ -50,9 +93,6 @@ export function ImportProgressView({ run, busy, onUndo, onControl, onBackground,
 }) {
   const [details, setDetails] = useState(false);
   const active = run.status === "running" || run.status === "paused";
-  const insights = run.insights;
-  const insightsPill: { tone: PillTone; label: string } = insights === "done" ? { tone: "done", label: "Done" } : insights === "running" ? { tone: "info", label: "Running…" }
-    : insights === "skipped" ? { tone: "neutral", label: "Skipped" } : insights === "failed" ? { tone: "failed", label: "Failed" } : { tone: "neutral", label: "Up next" };
   return (
     <>
       <section className="cx-card" aria-label="Import progress" data-testid="import-progress">
@@ -65,30 +105,8 @@ export function ImportProgressView({ run, busy, onUndo, onControl, onBackground,
         {run.pausedReason ? <p className="cx-meta" role="status">{run.pausedReason}</p> : null}
       </section>
       <ol className="cx-checklist">
-        {ROWS.map((row) => {
-          const items = run.items.filter((item) => row.kinds.includes(item.kind) && !item.rejected);
-          if (items.length === 0) return null;
-          const pill = rowPill(items);
-          const undoable = items.filter((item) => item.status === "imported").map((item) => item.id);
-          const streaming = row.id === "history" && items.some((item) => item.status === "running");
-          return (
-            <li key={row.id} className="cx-row-card" data-testid={`import-row-${row.id}`}>
-              <div><span className="cx-card-title">{row.title}{row.id === "live" ? ` (${sum(items)})` : ""}</span><span className="cx-meta">{rowDetail(row.id, items)}</span></div>
-              <Pill tone={pill.tone}>{pill.label}</Pill>
-              {streaming || (row.id === "history" && run.status === "paused") ? (
-                <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => onControl(run.status === "paused" ? "resume" : "pause")}>{run.status === "paused" ? "Resume" : "Pause"}</Button>
-              ) : (
-                <Button tone="studio" variant="secondary" size="sm" disabled={busy || undoable.length === 0} onClick={() => onUndo(undoable)}>{row.id === "live" ? "Detach" : "Undo"}</Button>
-              )}
-            </li>
-          );
-        })}
-        <li className="cx-row-card" data-testid="import-row-insights">
-          <div><span className="cx-card-title">AI Insights & Academy</span><span className="cx-meta">{insights === "done" ? "Welcome report ready" : "Queued · runs locally on Main"}</span></div>
-          <Pill tone={insightsPill.tone}>{insightsPill.label}</Pill>
-          {insights === "done" ? <Button tone="studio" size="sm" onClick={onReport}>Open</Button>
-            : <Button tone="studio" variant="secondary" size="sm" disabled={busy || insights !== "queued"} onClick={() => onControl("skip_insights")}>Skip</Button>}
-        </li>
+        {ROWS.map((row) => <ImportRow key={row.id} row={row} run={run} busy={busy} onUndo={onUndo} onControl={onControl} />)}
+        <InsightsRow insights={run.insights} busy={busy} onReport={onReport} onSkip={() => onControl("skip_insights")} />
       </ol>
       {details ? (
         <ul className="cx-checklist" aria-label="Import details">
