@@ -269,6 +269,8 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-race-pane-state[data-tone="done"] { color: var(--studio-tint-text-done); }
 .agents-race-pane-state[data-tone="failed"] { color: var(--studio-tint-text-failed); }
 .agents-board-body { padding: 12px var(--agents-gutter) 24px; }
+.st-status-item[data-agent-status="working"] svg { color: var(--studio-status-working); }
+.st-status-item[data-agent-status="needs-you"] svg { color: var(--studio-status-needs-you); }
 
 /* 85.11 blocked kinds (`3324:218308`): sign-in, out of usage, and guessed "maybe" cards. */
 .agents-blocked { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--studio-border-default); border-radius: 10px; background: var(--studio-surface-base); color: var(--studio-text-primary); }

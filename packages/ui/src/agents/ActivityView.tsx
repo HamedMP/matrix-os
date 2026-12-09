@@ -12,7 +12,7 @@ import { IconButton } from "../studio/primitives/IconButton.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 import "./agents-page.css";
-import { inboxRowKey, inboxRows, MAYBE_INPUT_KIND, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
+import { countsAsNeedsYou, inboxRowKey, inboxRows, MAYBE_INPUT_KIND, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
@@ -45,14 +45,17 @@ function groups(rows: readonly InboxRowModel[]) {
  * 3c.3 Activity: needs-you first, then finished work and rabbit tasks; the selected
  * item previews on the right with the waiting prompt tinted. ⌘⇧A selects the next needs-you item.
  */
-export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree, blockedActions }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void; blockedActions?: BlockedActions }) {
+export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree, blockedActions, needsYouOnly = false }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void; blockedActions?: BlockedActions; needsYouOnly?: boolean }) {
   const computers = useAgentsInbox(store);
   const now = useNow();
-  const rows = useMemo(() => inboxRows(computers), [computers]);
+  const rows = useMemo(() => {
+    const all = inboxRows(computers);
+    return needsYouOnly ? all.filter(row => countsAsNeedsYou(row.item.kind)) : all;
+  }, [computers, needsYouOnly]);
   const summary = summarizeInbox(computers);
   const expanded = rows.some(row => isWatchdogRow(row) || isPreventedWait(row) || isBlockedRow(row)) || summary.kind === "partial";
   const [filter, setFilter] = useState<ActivityFilter>("all");
-  const activeFilter = expanded ? filter : "all";
+  const activeFilter = expanded && !needsYouOnly ? filter : "all";
   const visible = useMemo(() => activeFilter === "all" ? rows : rows.filter(row =>
     row.item.kind === activeFilter || (activeFilter === "deadlock" && isPreventedWait(row))), [activeFilter, rows]);
   const grouped = useMemo(() => groups(visible), [visible]);
@@ -138,7 +141,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   }
 
   return <div className="relative flex min-h-0 flex-1 flex-col">
-    {expanded && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
+    {expanded && !needsYouOnly && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
     {ordered.length > 0 ? <div className={expanded
       ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
       : "agents-activity"} data-preview={selected || pinned ? "open" : "closed"}>
@@ -157,7 +160,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     </div> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto"
       style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
       {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
-      {summary.kind === "items" ? <p role="status" className="p-5 text-sm" style={muted}>{emptyFilterLabel(activeFilter)}</p>
+      {summary.kind === "items" ? <p role="status" className="p-5 text-sm" style={muted}>{needsYouOnly && activeFilter === "all" ? "Nothing needs you" : emptyFilterLabel(activeFilter)}</p>
         : <InboxEmpty summary={summary} computers={computers} onRetry={store.retry} onOpenComputers={onOpenComputers} />}
     </div>}
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
