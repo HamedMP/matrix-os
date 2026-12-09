@@ -163,7 +163,8 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
     page = <ReportPage client={client} runId={run.id} crumbs={crumbs(["Bring your setup", "Welcome report"])} actions={{ ...actions, onUndo: () => setShowReport(false) }} />;
   } else {
     page = <><PageHero crumbs={crumbs(["Bring your setup", "Importing"])} title={RUN_TITLE[run.status]} subtitle="Streaming to ~/history/ on Main." />
-      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)} /></>;
+      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)}
+        onStartAgain={() => setRun(null)} onRetry={() => step(() => client.runs.create({ computerId: run.computerId, sources: run.sources }))} /></>;
   }
 
   return (
