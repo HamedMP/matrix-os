@@ -5,6 +5,8 @@ import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/da
 import { bootstrapMissionDatabase, type MissionDatabase } from "../../../packages/gateway/src/agents/mission/database.js";
 import { missionServicesFactory } from "../../../packages/gateway/src/agents/mission/operations.js";
 import type { AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
+import { BotRuntimeRegistry, type ManagedPiRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
+import { resolveOrchestratorTurn } from "../../../packages/gateway/src/funded-ai/orchestrator-turn.js";
 
 let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
 let db: Kysely<MissionDatabase>;
@@ -21,6 +23,39 @@ beforeEach(async () => {
     VALUES ('g1',${OWNER},'p','Program','Run tests','primary','{"stopAt":{"budgetMinor":20,"maxHours":1}}')`.execute(db);
 });
 afterEach(() => fixture.close());
+
+it("resolves the registered Pi run through the elected Mission driver until its lease, approved revision or pause state changes", async () => {
+  const conductor = (await services())!.conductor!;
+  const registry = new BotRuntimeRegistry();
+  const driver: ManagedPiRuntimeBinding = {
+    kind: "managed_chat", workspace: { kind: "chat_workspace" },
+    ownerId: OWNER, chatId: "chat_goal", runId: "run_driver",
+    runtimeHandle: "runtime_00000000000000000000000000000001", executionGeneration: "4", rootFingerprint: "a".repeat(64),
+    route: { api: "anthropic-messages", modelId: "claude-sonnet-5", input: ["text"], contextWindow: 200000, maxOutputTokens: 4096 },
+    accessSourceId: "matrix_included", requestClass: "interactive", capabilities: [],
+  };
+  registry.bind(driver);
+  const resolve = (target = identity) => resolveOrchestratorTurn(registry, target, driver, "turn_1", conductor.readDriver);
+  expect(await resolve()).toBeNull();
+  await conductor.approve(OWNER, goal, 0, 1000, 20);
+  expect(await resolve()).toBeNull();
+  const first = await conductor.elect(goal, identity, driver);
+  expect(await resolve()).toEqual({ ...identity, goalId: goal, driverEpoch: first.epoch, chatId: driver.chatId,
+    runId: driver.runId, runtimeHandle: driver.runtimeHandle, executionGeneration: driver.executionGeneration, turnId: "turn_1" });
+  expect(await resolve({ ...identity, runtimeSlot: "preview" })).toBeNull();
+  await db.updateTable("mission_conductor").set({ lease_until: new Date(0) }).where("owner_id", "=", OWNER).where("goal_id", "=", goal).execute();
+  expect(await resolve()).toBeNull();
+  const renewed = await conductor.elect(goal, identity, driver);
+  expect(renewed.epoch).toBeGreaterThan(first.epoch);
+  expect(await resolve()).toMatchObject({ driverEpoch: renewed.epoch });
+  await db.updateTable("mission_goals").set({ revision: 1 }).where("owner_id", "=", OWNER).where("id", "=", goal).execute();
+  expect(await resolve()).toBeNull();
+  await conductor.approve(OWNER, goal, 1, 1000, 20);
+  await conductor.elect(goal, identity, driver);
+  expect(await resolve()).not.toBeNull();
+  await conductor.pauseAll(OWNER);
+  expect(await resolve()).toBeNull();
+});
 
 it("elects one live generation after approval, fences a takeover and invalidates funding liveness on Pause all", async () => {
   const conductor = (await services())!.conductor!;
