@@ -40,8 +40,9 @@ describe("decideSwitch", () => {
   it("takes the next member after the current one, then wraps", () => {
     const pool = fc.sample(poolArb, 1)[0]!;
     const members = ["api_key", "team_seat", "api_key"].map((kind, index) => ({ ...pool.members[0] ?? {}, id: `00000000-0000-4000-8000-00000000000${index}`, accountRef: `k${index}`, label: `k${index}`, provider: "anthropic", harness: "claude" as const, kind: kind as "api_key", position: index, enabled: true, autoSwitchTarget: true }));
-    const switching: AccountPool = { ...pool, onLimit: "switch", members };
+    const switching: AccountPool = { ...pool, onLimit: "switch", askBeforePayAsYouGo: false, members };
     expect(decideSwitch({ pool: switching, signal: { memberId: members[1]!.id }, autoSwitchEnabled: true })).toMatchObject({ to: { accountRef: "k2" } });
     expect(decideSwitch({ pool: switching, signal: { memberId: members[2]!.id }, autoSwitchEnabled: true })).toMatchObject({ to: { accountRef: "k0" } });
+    expect(decideSwitch({ pool: { ...switching, askBeforePayAsYouGo: true }, signal: { memberId: members[1]!.id }, autoSwitchEnabled: true })).toEqual({ outcome: "asked", to: null });
   });
 });

@@ -102,11 +102,6 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
       return null;
     })
     : Promise.resolve(null);
-  app.route("/", createSwitchRoutes({
-    events: () => switchesReady, runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
-    ...(options.env ? { env: options.env } : {}),
-    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
-  }));
   const exhaustedPrompts = options.ownerDb ? new ExhaustedPromptRepository(options.ownerDb) : null;
   const promptsReady = exhaustedPrompts
     ? exhaustedPrompts.bootstrap().then(() => exhaustedPrompts, (error: unknown) => {
@@ -126,6 +121,16 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     ...(options.flagOn ? { flagOn: options.flagOn } : {}),
     ...(options.capture ? { capture: options.capture } : {}),
   });
+  app.route("/", createSwitchRoutes({
+    events: () => switchesReady, runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
+    getResumeOffer: switcher.getResumeOffer,
+    resumeExecutor: () => {
+      const control = options.sessionControl?.();
+      return control?.resumeOnAccount?.bind(control);
+    },
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.flagOn ? { flagOn: options.flagOn } : {}),
+  }));
   const sweep = setInterval(() => {
     void Promise.all([switchesReady, promptsReady]).then(([events, prompts]) => Promise.all([events?.sweep(new Date()), prompts?.sweep(new Date())])).catch((error: unknown) => {
       console.warn("[ai-accounts] switch event sweep failed", error instanceof Error ? error.name : typeof error);
