@@ -96,7 +96,7 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
           <button type="button" aria-label="Dismiss" className="text-xs" style={{ color: "var(--text-secondary)" }} onClick={() => { if (item.state === "suggested") void act(item, "dismiss"); else dismiss(item.id); }}>✕</button>
         </div>
       ))}
-      {error ? <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>{error}</p> : null}
+      {error ? <p role="alert" className="text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{error}</p> : null}
     </div>
   );
 }

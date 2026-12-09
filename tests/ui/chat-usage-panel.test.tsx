@@ -76,7 +76,7 @@ it("requires explicit normal in-app consent with exact scope and recipient befor
   expect(screen.getByText(/Cloudflare Workers AI/)).toBeVisible();
   expect(screen.getByText(/Matrix AI credits/)).toBeVisible();
   expect(screen.getByText(/Gmail, shared, imported and unknown/)).toBeVisible();
-  expect(screen.getByText(/Matrix Pi Chat and Bots/)).toBeVisible();
+  expect(screen.getByText(/Matrix Pi chats and rabbits on this computer/)).toBeVisible();
   expect(screen.getByText(/30 days/)).toBeVisible();
   await choose("Sampling", "25%");
   fireEvent.click(screen.getByRole("checkbox", { name: /I agree/ })); fireEvent.click(enable);

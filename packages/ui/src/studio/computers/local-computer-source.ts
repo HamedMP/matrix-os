@@ -17,9 +17,17 @@ export function localMachineConnection(state: LocalMachineState): MachineConnect
   }
 }
 
-/** "This Mac" on macOS, "This Computer" elsewhere (R32, existing `localMachine()`). */
+/** "This Mac" on macOS, "This computer" elsewhere (R32; sentence case like every computer name, Figma). */
 export function localComputerLabel(platform: string): string {
-  return /mac|darwin/i.test(platform) ? "This Mac" : "This Computer";
+  return /mac|darwin/i.test(platform) ? "This Mac" : "This computer";
+}
+
+/**
+ * Studio shows the platform's fixed computer labels ("Main Computer", "Preview Computer", …) in sentence case,
+ * as Figma does; a name the owner chose is shown as typed.
+ */
+export function displayComputerName(label: string): string {
+  return /^(Main|Preview|Additional|Own|This) Computer$/.test(label) ? label.replace(/ Computer$/, " computer") : label;
 }
 
 export function localMachineMeta(state: LocalMachineState): string {

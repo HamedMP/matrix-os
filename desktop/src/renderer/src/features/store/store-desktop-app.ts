@@ -21,6 +21,11 @@ export function withMatrixStoreApp(apps: readonly DesktopAppConfig[], enabled: b
   return enabled ? [...apps, MATRIX_STORE_DESKTOP_APP] : apps;
 }
 
+/** While the Store is on, the legacy App Gallery app is hidden from launchers: one place to get apps. */
+export function withoutLegacyGallery<T extends { slug: string }>(apps: readonly T[], storeEnabled: boolean): readonly T[] {
+  return storeEnabled ? apps.filter(app => app.slug !== "app-gallery") : apps;
+}
+
 export function openMatrixStoreFromLauncher(): void {
   openMatrixStore(studioHost.host);
 }

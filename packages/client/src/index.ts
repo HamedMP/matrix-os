@@ -7,6 +7,7 @@ export {
 } from "./errors.js";
 export { createConnectionMonitor, OFFLINE_AFTER_MS, RECONNECTING_AFTER_MS, type ConnectionMonitor, type ConnectionState } from "./connection.js";
 export type { ClientFlags } from "./flags.js";
+export { computerAgentsSocketFor } from "./agents-socket.js";
 export type { Computer, ComputersNamespace, ComputersPage } from "./computers.js";
 export { MAX_COMPUTER_CLIENTS, type ComputerClient, type SubscribeFn, type SubscribeHandlers } from "./computer-client.js";
 export { MAX_STREAM_MS, STREAM_SILENCE_MS, sseConnector } from "./stream-sse.js";
@@ -21,8 +22,10 @@ export type { TerminalAttach, TerminalAttachHandlers, TerminalConnection } from 
 export type { TokensNamespace } from "./tokens.js";
 // Domain modules (spec 2773 S7): one export line each, owned by the domain workstream.
 export type { BrowserRunsClient } from "./browser/runs-client.js"; // WS-9 agent browser use
+export { createAgentsMissionClient, type AgentsMissionClient } from "./agents/mission-client.js"; // WS-4 mission control
+export type { AcademyClient, AcademyOrgClient, AcademyWorkshopClient } from "./academy/academy-client.js"; // WS-18 Academy
+export { academyClientFrom, academyOrgClientFrom, type AcademyGateway, type AcademyOrgGateway } from "./academy/academy-gateway.js";
 export { browserRunsClientFor, type BrowserRunsCaller } from "./browser/runs-transport.js";
-export type { AgentsMissionClient } from "./agents/mission-client.js"; // WS-4 mission control
-export type { AcademyClient, AcademyOrgClient } from "./academy/academy-client.js"; // WS-18 Academy
 export type { ComputeNodesClient } from "./compute/compute-nodes-client.js"; // spec 2798 compute nodes
 export type { SetupImportClient } from "./imports/setup-import-client.js"; // spec 2798 setup import
+export { listChatDefaultProjects, type ChatDefaultProject } from "./account/chat-default-projects.js";

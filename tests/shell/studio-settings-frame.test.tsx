@@ -46,7 +46,7 @@ vi.mock("../../shell/src/components/settings/sections/AppearanceSection.js", () 
   AppearanceSection: () => <div>Appearance settings</div>,
 }));
 vi.mock("../../shell/src/components/settings/sections/AgentSection.js", () => ({
-  AgentSection: ({ automaticCreditRefreshEnabled }: { automaticCreditRefreshEnabled: boolean }) => <div data-testid="credit-refresh-scope" data-enabled={String(automaticCreditRefreshEnabled)}>Agents and providers settings</div>,
+  AgentSection: ({ automaticCreditRefreshEnabled, studioRoutes }: { automaticCreditRefreshEnabled: boolean; studioRoutes?: boolean }) => <div data-testid="credit-refresh-scope" data-routes={String(studioRoutes)} data-enabled={String(automaticCreditRefreshEnabled)}>Agents and providers settings</div>,
 }));
 vi.mock("../../shell/src/components/settings/sections/IdentityPersonalitySection.js", () => ({
   IdentityPersonalitySection: () => <div>Identity and personality settings</div>,
@@ -99,7 +99,7 @@ describe("Settings panel with the Studio v2 frame", () => {
   it("lists registered pages in 18.9 groups and never the hidden sections", { timeout: 60_000 }, async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
     render(<Settings open onOpenChange={() => {}} />);
-    expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
+    expect((await screen.findByText("Agents and providers settings")).dataset.routes).toBe("true");
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getByRole("button", { name: "Agents & providers" })).toBeTruthy();
     for (const hidden of ["Channels", "Skills", "Security", "Cron", "Plugins"]) {

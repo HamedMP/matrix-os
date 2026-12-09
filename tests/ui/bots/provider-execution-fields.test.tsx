@@ -14,15 +14,15 @@ it("keeps provider-access-gated ChatGPT unavailable without an ineffective login
  const api = client(); api.connections.mockResolvedValue({connections:[{...connection,id:"matrix_chatgpt_plan",providerId:"openai",executionKind:"direct_pi",availability:"unavailable",unavailableReason:"provider_access_required",models:[]}]} as never);
  render(<BotUseAuthorizationPanel client={api as never} harness="codex" disabled={false}/>);
  await screen.findByText(/requires provider approval/);
- expect(screen.queryByRole("button",{name:"Enable for Bots"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Enable for rabbits"})).not.toBeInTheDocument();
  expect(api.authorizeConnection).not.toHaveBeenCalled();
 });
 it("revokes Bot use separately from native sign-out and does not grant background implicitly", async () => {
  const api = client();
  render(<BotUseAuthorizationPanel client={api as never} harness="claude" disabled={false}/>);
- await screen.findByText("Available in Bots");
+ await screen.findByText("Available for rabbits");
  expect(screen.getByRole("checkbox")).not.toBeChecked();
- fireEvent.click(screen.getByRole("button",{name:"Disconnect from Bots"}));
+ fireEvent.click(screen.getByRole("button",{name:"Disconnect from rabbits"}));
  await waitFor(()=>expect(api.authorizeConnection).toHaveBeenCalledWith("claude_code_tasks",{baseRevision:2,enabled:false,background:false},expect.any(AbortSignal)));
 });
 it("separates Claude task executor from coordinator funding and never picks a model implicitly", () => {
@@ -38,7 +38,7 @@ it("separates Claude task executor from coordinator funding and never picks a mo
 it("offers the missing Bot authorization step after native login without another sign-in", async () => {
  const api=client(); api.connections.mockResolvedValue({connections:[{...connection,availability:"setup_required",unavailableReason:"authorization_required",authorization:{revision:0,enabled:false,background:false}}]} as never);
  render(<BotUseAuthorizationPanel client={api as never} harness="claude" disabled={false}/>);
- fireEvent.click(await screen.findByRole("button",{name:"Enable for Bot tasks"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Enable for rabbit tasks"}));
  await waitFor(()=>expect(api.authorizeConnection).toHaveBeenCalledWith("claude_code_tasks",{baseRevision:0,enabled:true,background:false},expect.any(AbortSignal)));
 });
 
@@ -106,17 +106,17 @@ it("clears an uncertain executor binding when explicitly finishing without a tas
 it("keeps a failed Bot authorization visible after safely refreshing its status", async () => {
  const api=client(); api.authorizeConnection.mockRejectedValue(new Error("private failure"));
  render(<BotUseAuthorizationPanel client={api as never} harness="claude" disabled={false}/>);
- fireEvent.click(await screen.findByRole("button",{name:"Disconnect from Bots"}));
- await screen.findByText("Bot authorization could not be updated. Check again.");
+ fireEvent.click(await screen.findByRole("button",{name:"Disconnect from rabbits"}));
+ await screen.findByText("Couldn’t update rabbit permissions.");
  expect(document.body.textContent).not.toContain("private failure");
 });
 
 it("shows connect-first guidance for a logged-out qualified native account without offering consent", async () => {
  const api=client(); api.connections.mockResolvedValue({connections:[{...connection,availability:"unavailable",unavailableReason:"authentication_required",authorization:{revision:0,enabled:false,background:false},models:[]}]} as never);
  render(<BotUseAuthorizationPanel client={api as never} harness="claude" disabled={false}/>);
- await screen.findByText("Connect the native account on this computer before enabling Bot use.");
- expect(screen.queryByText("Bot execution is unavailable on this computer.")).not.toBeInTheDocument();
- expect(screen.queryByRole("button",{name:"Enable for Bot tasks"})).not.toBeInTheDocument();
+ await screen.findByText("Connect the native account on this computer before enabling rabbit tasks.");
+ expect(screen.queryByText("Rabbit tasks are unavailable on this computer.")).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Enable for rabbit tasks"})).not.toBeInTheDocument();
  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
  expect(api.authorizeConnection).not.toHaveBeenCalled();
 });
@@ -124,7 +124,7 @@ it("shows connect-first guidance for a logged-out qualified native account witho
 it("keeps unsupported native runtime guidance distinct from missing login", async () => {
  const api=client(); api.connections.mockResolvedValue({connections:[{...connection,availability:"unavailable",unavailableReason:"unsupported_runtime",authorization:{revision:0,enabled:false,background:false},models:[]}]} as never);
  render(<BotUseAuthorizationPanel client={api as never} harness="claude" disabled={false}/>);
- await screen.findByText("Bot execution is unavailable on this computer.");
- expect(screen.queryByText("Connect the native account on this computer before enabling Bot use.")).not.toBeInTheDocument();
+ await screen.findByText("Rabbit tasks are unavailable on this computer.");
+ expect(screen.queryByText("Connect the native account on this computer before enabling rabbit tasks.")).not.toBeInTheDocument();
  expect(api.authorizeConnection).not.toHaveBeenCalled();
 });

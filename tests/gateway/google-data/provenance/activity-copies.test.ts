@@ -253,6 +253,22 @@ describe('registered activity copies', () => {
     expect((await repository.kysely.selectFrom('chat_messages').select('parts').where('id', '=', 'msg_user_one').executeTakeFirst())?.parts).toEqual([{ type: 'text', text: 'preserve owner words' }]);
     expect(await activityAdapter.delete({ ownerId: owner.ownerId, entityRef: googleActivityEntityRef('activity_one'), expectedHash: before!.contentHash, signal: new AbortController().signal })).toEqual({ status: 'deleted' });
   });
+  // Fault: the state a rewind keeps for an activity rewritten after a reply still holds Google content after redaction.
+  it('removes the kept pre-rewrite states of an activity it redacts', async () => {
+    await mark(); await repository.appendRunActivities(owner, key.chatId, key.runId, [activity()]);
+    await sql`INSERT INTO chat_messages (id, chat_id, seq, role, state, purpose, turn_id, run_id, parts, byte_count, search_text,
+        created_at, run_activity_seq)
+      VALUES ('msg_reply_one', ${key.chatId}, 2, 'assistant', 'committed', 'assistant', 'cturn_one', ${key.runId},
+        '[{"type":"text","text":"reply"}]'::jsonb, 5, 'reply', now(), 1)`.execute(repository.kysely);
+    await repository.appendRunActivities(owner, key.chatId, key.runId, [{ ...activity(), status: 'completed', summary: 'finished synthetic mail' }]);
+    const kept = () => sql<{ event: unknown }>`SELECT event FROM chat_run_event_versions WHERE event_id = 'activity_one'`.execute(repository.kysely);
+    expect(JSON.stringify((await kept()).rows)).toContain('synthetic mail summary');
+    await repository.kysely.updateTable('chat_runs').set({ status: 'completed' }).where('id', '=', key.runId).execute();
+    const expectedHash = (await activityCopy())!.contentHash;
+    expect(await activityAdapter.delete({ ownerId: owner.ownerId, entityRef: googleActivityEntityRef('activity_one'), expectedHash,
+      signal: new AbortController().signal })).toEqual({ status: 'deleted' });
+    expect((await kept()).rows).toEqual([]);
+  });
   it('does not delete a foreign, active, or changed row and honors cancellation', async () => {
     await mark(); await repository.appendRunActivities(owner, key.chatId, key.runId, [activity()]); const before = (await activityCopy())!;
     const args = { ownerId: owner.ownerId, entityRef: before.entityRef, expectedHash: before.contentHash, signal: new AbortController().signal };

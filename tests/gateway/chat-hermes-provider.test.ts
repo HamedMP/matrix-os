@@ -1,6 +1,9 @@
 import { ChatSteerNotDeliveredError } from "../../packages/gateway/src/chat/steer-delivery-error.js";
 import { resolveHermesIntegrationCapability } from "../../packages/gateway/src/chat/hermes-integration-capability.js";
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createHermesChatProviderAdapter } from "../../packages/gateway/src/chat/hermes-provider-adapter.js";
 import { resolveHermesPython } from "../../packages/gateway/src/chat/hermes-python-environment.js";
 import { ChatRunContextSchema } from "@matrix-os/contracts";
@@ -9,6 +12,11 @@ import { openAssistantCredential } from "../../packages/gateway/src/chat/assista
 import { fakeGateway, baseInput as privateBaseInput } from "./hermes-test-gateway.js";
 
 const baseInput = { ...privateBaseInput, sharedScopeId: "scope_hermes_fixture" };
+
+// A disposable test-owned Matrix home with no Hermes install, as on CI. The adapter resolves `<home>/.hermes` before
+// the fake spawn, so a host whose real /home/matrix/home belongs to another account must not decide this suite.
+const HOME = realpathSync(mkdtempSync(join(tmpdir(), "matrix-hermes-home-")));
+afterAll(() => { rmSync(HOME, { recursive: true, force: true }); });
 
 async function collect(iterable: AsyncIterable<unknown>): Promise<unknown[]> {
   const events = [];
@@ -46,7 +54,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("seals a private credential deferred across live Hermes deltas", async () => {
     const gateway = fakeGateway();
     const key = Buffer.alloc(32, 13);
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", toolOutputKey: key, spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, toolOutputKey: key, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(privateBaseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
     gateway.event("message.delta", { text: "API_" });
@@ -66,14 +74,14 @@ describe("Hermes canonical Chat Provider adapter", () => {
   });
   it("shows complete paths in a private Chat but keeps shared paths projected", async () => {
     for (const [input, expected] of [
-      [privateBaseInput, "Open /home/matrix/home/apps/chart/index.html."],
+      [privateBaseInput, `Open ${HOME}/apps/chart/index.html.`],
       [baseInput, "Open ~/apps/chart/index.html."],
     ] as const) {
       const gateway = fakeGateway();
-      const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+      const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
       const eventsPromise = collect(adapter.start(input));
       await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
-      gateway.event("message.complete", { text: "Open /home/matrix/home/apps/chart/index.html.", status: "complete" });
+      gateway.event("message.complete", { text: `Open ${HOME}/apps/chart/index.html.`, status: "complete" });
       const events = await eventsPromise;
       expect(events.filter((event) => typeof event === "object" && event !== null && "type" in event && event.type === "assistant.delta")
         .map((event) => (event as { delta: string }).delta).join("")).toBe(expected);
@@ -81,7 +89,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   });
   it("does not reveal a query credential split across Hermes path deltas", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(privateBaseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
     gateway.event("message.delta", { text: "Open /api/apps?to" });
@@ -99,7 +107,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
       ["Use Bea", "rer qa-fake-2058 now.", "Use Bearer qa-fake-2058 now.", "Use Bearer [redacted] now."],
     ] as const) {
       const gateway = fakeGateway();
-      const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+      const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
       const eventsPromise = collect(adapter.start(privateBaseInput));
       await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
       gateway.event("message.delta", { text: first });
@@ -114,7 +122,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   });
   it("resumes live Hermes prose after a credential-like prefix becomes ordinary text", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const seen: unknown[] = [];
     const completed = (async () => { for await (const event of adapter.start(privateBaseInput)) seen.push(event); })();
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
@@ -135,7 +143,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   });
   it("forwards an explicit Codex subscription model to native session creation without a configured Anthropic override", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const events = collect(adapter.start({ ...baseInput,
       selection: { instanceId: "hermes_default", model: "openai-codex:gpt-5.6-sol" },
     }));
@@ -152,8 +160,8 @@ describe("Hermes canonical Chat Provider adapter", () => {
     for (const key of gatewaySecrets) vi.stubEnv(key, `fixture_secret_${key}`);
     try {
       const gateway = fakeGateway();
-      const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn, jev: {
-        verifyRuntime: async () => "/home/matrix/home/.hermes/hermes-agent/venv/bin/python", resolveCredentials: async () => ({ provider: "anthropic", model: "claude-sonnet-4-6",
+      const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn, jev: {
+        verifyRuntime: async () => `${HOME}/.hermes/hermes-agent/venv/bin/python`, resolveCredentials: async () => ({ provider: "anthropic", model: "claude-sonnet-4-6",
           apiMode: "anthropic_messages", baseUrl: "https://api.anthropic.com", env: { ANTHROPIC_API_KEY: "synthetic-key" } }),
         preflight: async () => undefined, clearRun: () => undefined, summary: () => null,
       } });
@@ -186,7 +194,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
     vi.stubEnv("MATRIX_AUTH_TOKEN", "test-only-runtime-token");
     try {
       const gateway = fakeGateway();
-      const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+      const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
       const events = collect(adapter.start(baseInput));
       await vi.waitFor(() => expect(gateway.spawnFn).toHaveBeenCalled());
       const token = gateway.spawnFn.mock.calls[0]?.[2]?.env?.MATRIX_AGENT_INTEGRATIONS_TOKEN;
@@ -203,7 +211,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("projects upstream server-to-client clarify requests as answerable input", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -220,7 +228,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("steers only the exact active Hermes session without starting another prompt", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -254,7 +262,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("projects a large official Hermes vision result before the final assistant message", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -262,7 +270,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
     gateway.event("tool.start", {
       tool_id: "tool_browser_vision",
       name: "browser_vision",
-      args: { path: "/home/matrix/home/private/screenshot.png" },
+      args: { path: `${HOME}/private/screenshot.png` },
     });
     gateway.event("tool.complete", {
       tool_id: "tool_browser_vision",
@@ -288,12 +296,12 @@ describe("Hermes canonical Chat Provider adapter", () => {
     ]));
     expect(gateway.process.kill).not.toHaveBeenCalled();
     expect(JSON.stringify(events)).not.toContain("vision-private-sentinel");
-    expect(JSON.stringify(events)).not.toContain("/home/matrix/home/private/screenshot.png");
+    expect(JSON.stringify(events)).not.toContain(`${HOME}/private/screenshot.png`);
   });
 
   it("reports an oversized Hermes response as a Run failure instead of a connection failure", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -318,7 +326,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("projects official Hermes tool frames without leaking provider payloads", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -378,7 +386,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("uses a bounded provider-neutral label for an otherwise unknown Hermes tool", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -415,7 +423,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("distinguishes successful and failed official Hermes terminal results", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -466,7 +474,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("keeps failed Hermes tool output out of the assistant transcript", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -506,7 +514,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("normalizes official Hermes status, reasoning, delegation, search, and request frames", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -572,7 +580,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("submits one idempotent approval response to the owning live Hermes session", async () => {
     const gateway = fakeGateway({ ignoreMethods: ["approval.respond"] });
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const iterator = adapter.start(baseInput)[Symbol.asyncIterator]();
     const stateEvent = iterator.next();
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
@@ -645,7 +653,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("keeps official Hermes process status advisory when its raw notification is unsafe", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -673,7 +681,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("preserves a safe Hermes process status that identifies the active model", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -709,7 +717,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("normalizes provider-native Hermes tool identifiers without ending the Run", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -740,7 +748,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("keeps provider-native Hermes tool notices advisory when their metadata is not display-safe", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -770,7 +778,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("falls back to a minimal activity when a Hermes tool projection is not canonical-safe", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -800,7 +808,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("projects safe Hermes command, file, and published reasoning details without raw payloads", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -811,7 +819,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
       name: "terminal",
       args: {
         command: "pnpm build",
-        cwd: "/home/matrix/home/apps/flappy-bird",
+        cwd: `${HOME}/apps/flappy-bird`,
         env: { API_TOKEN: "secret-value" },
       },
     });
@@ -821,7 +829,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
       result: { success: true, output: "private file content" },
     });
     gateway.event("message.complete", {
-      text: "Created the game at /home/matrix/home/apps/flappy-bird.",
+      text: `Created the game at ${HOME}/apps/flappy-bird.`,
       status: "complete",
     });
 
@@ -869,7 +877,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("forwards namespaced model ids to Hermes without rewriting them", async () => {
     const gateway = fakeGateway();
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
     });
     const eventsPromise = collect(adapter.start({
@@ -893,7 +901,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("yields assistant text before the Hermes process completes", async () => {
     const gateway = fakeGateway();
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
     });
     const iterator = adapter.start(baseInput)[Symbol.asyncIterator]();
@@ -932,7 +940,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("removes the official Hermes leading stream separator before final reconciliation", async () => {
     const gateway = fakeGateway();
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
     });
     const eventsPromise = collect(adapter.start(baseInput));
@@ -952,7 +960,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("coalesces fine-grained Hermes deltas below the canonical activity limit", async () => {
     const gateway = fakeGateway();
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
     });
     const eventsPromise = collect(adapter.start(baseInput));
@@ -976,7 +984,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("ignores global Hermes advisory events with an empty session id", async () => {
     const gateway = fakeGateway();
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
     });
     const eventsPromise = collect(adapter.start(baseInput));
@@ -997,7 +1005,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("starts the official Hermes stdio gateway with the selected provider, model, and root", async () => {
     const gateway = fakeGateway();
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
     });
     const eventsPromise = collect(adapter.start({
@@ -1019,17 +1027,17 @@ describe("Hermes canonical Chat Provider adapter", () => {
       { type: "run.completed", outcome: "completed" },
     ]);
     const [command, args, options] = gateway.spawnFn.mock.calls[0]!;
-    expect(command).toBe(await resolveHermesPython("/home/matrix/home/.hermes/hermes-agent"));
+    expect(command).toBe(await resolveHermesPython(`${HOME}/.hermes/hermes-agent`));
     expect(args).toEqual(["-u", "-m", "tui_gateway.entry"]);
     expect(options).toMatchObject({
       cwd: "/safe/project",
       stdio: ["pipe", "pipe", "pipe"],
       env: {
-        HOME: "/home/matrix/home",
-        MATRIX_HOME: "/home/matrix/home",
+        HOME: HOME,
+        MATRIX_HOME: HOME,
         MATRIX_CLERK_USER_ID: baseInput.owner.ownerId,
-        HERMES_PYTHON_SRC_ROOT: "/home/matrix/home/.hermes/hermes-agent",
-        PYTHONPATH: "/home/matrix/home/.hermes/hermes-agent",
+        HERMES_PYTHON_SRC_ROOT: `${HOME}/.hermes/hermes-agent`,
+        PYTHONPATH: `${HOME}/.hermes/hermes-agent`,
         PYTHONUNBUFFERED: "1",
         HERMES_SINGLE_QUERY_SESSION: "1",
       },
@@ -1062,7 +1070,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("resumes only the persisted Hermes session in a fresh gateway process", async () => {
     const gateway = fakeGateway();
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
     });
     const eventsPromise = collect(adapter.resume!({
@@ -1101,7 +1109,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("reconciles an authoritative completion tail without duplicating streamed text", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
     gateway.event("message.delta", { text: "streamed" });
@@ -1117,7 +1125,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("preserves an interim Hermes segment before streaming the final segment", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
     gateway.event("message.delta", { text: "interim answer" });
@@ -1135,7 +1143,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("keeps a recovered Hermes Run alive when an already-streamed interim normalizes whitespace", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1190,7 +1198,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("seals an already-streamed prefix with the remaining Hermes interim text", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1226,7 +1234,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("does not duplicate boundary whitespace when sealing an already-streamed Hermes prefix", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1252,7 +1260,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("seals a whitespace-only streamed Hermes segment", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1277,7 +1285,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("preserves authoritative whitespace beyond an already-streamed Hermes boundary", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1303,7 +1311,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("fails closed when an interim rewrites already-published internal Hermes whitespace", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1327,7 +1335,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("does not publish excess Hermes stream whitespace before the authoritative seal", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1353,7 +1361,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("keeps an unsealed Hermes stream boundary deferred across tool activity", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1392,7 +1400,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("preserves an unsealed Hermes boundary when the following tool fails", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1426,7 +1434,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("reconciles a failed-tool boundary once when the Hermes interim was not streamed", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1465,7 +1473,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("keeps the first Hermes recovery checkpoint across repeated tool failures", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1513,7 +1521,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("does not republish an interim after a later recoverable Hermes tool failure", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1563,7 +1571,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("publishes authoritative trailing Hermes whitespace when sealing a streamed segment", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1590,7 +1598,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("interrupts the live Hermes session before closing an aborted Run", async () => {
     const gateway = fakeGateway();
     const abortController = new AbortController();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collectRaw(adapter.start({ ...baseInput, signal: abortController.signal }));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1609,7 +1617,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("fails safely when Hermes returns malformed protocol data", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1631,7 +1639,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("records a bounded protocol category when an official Hermes event is rejected", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1648,7 +1656,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("reports a Hermes Run failure without mislabeling it as a transport failure", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1671,7 +1679,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("does not attribute an independent terminal failure to an earlier recovered tool failure", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1720,7 +1728,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("keeps an active Hermes turn alive after an advisory error event", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
 
@@ -1761,7 +1769,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it.each([false, true])("keeps a raw Provider HTTP failure out of assistant output (streamed=%s)", async (streamed) => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
     const rawFailure = 'HTTP 400: {"detail":"model is not supported for this account"}';
@@ -1782,7 +1790,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("fails closed when the final response diverges from already streamed text", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
     gateway.event("message.delta", { text: "visible partial" });
@@ -1796,7 +1804,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("caps streamed Hermes preview without ending the active task", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
     const eventsPromise = collect(adapter.start(baseInput));
     await vi.waitFor(() => expect(gateway.requests.some(({ method }) => method === "prompt.submit")).toBe(true));
     const text = "x".repeat(96 * 1024 + 1);
@@ -1813,7 +1821,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
   it("bounds JSON-RPC requests instead of waiting forever for a response", async () => {
     const gateway = fakeGateway({ ignoreMethods: ["session.create"] });
     const adapter = createHermesChatProviderAdapter({
-      homePath: "/home/matrix/home",
+      homePath: HOME,
       spawnFn: gateway.spawnFn,
       requestTimeoutMs: 5,
     });
@@ -1827,7 +1835,7 @@ describe("Hermes canonical Chat Provider adapter", () => {
 
   it("rejects unsupported permission and malformed provider selections before spawn", async () => {
     const gateway = fakeGateway();
-    const adapter = createHermesChatProviderAdapter({ homePath: "/home/matrix/home", spawnFn: gateway.spawnFn });
+    const adapter = createHermesChatProviderAdapter({ homePath: HOME, spawnFn: gateway.spawnFn });
 
     await expect(async () => {
       for await (const _event of adapter.start({ ...baseInput, permissionMode: "supervised" })) {}

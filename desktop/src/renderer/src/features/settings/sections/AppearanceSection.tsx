@@ -10,8 +10,11 @@ export default function AppearanceSection() {
   const { zoom, setZoom } = appearance;
   return <>
     <SettingsSectionHeader title="Appearance" description="Make Matrix feel like home." />
-    <StudioThemesBlock />
-    <Card>{!appearance.hydrated ? <p role={appearance.error ? "alert" : "status"}>{appearance.error ?? "Loading appearance…"}</p> : <AppearanceControls value={appearance} resolvedMode={appearance.resolvedMode} pending={appearance.pending || !appearance.hydrated} error={appearance.error} onChange={appearance.update} />}</Card>
+    <StudioThemesBlock>{(galleryReady) => (
+      <Card>{!appearance.hydrated
+        ? <p role={appearance.error ? "alert" : "status"}>{appearance.error ?? "Loading appearance…"}</p>
+        : <AppearanceControls showThemePickers={!galleryReady} value={appearance} resolvedMode={appearance.resolvedMode} pending={appearance.pending} error={appearance.error} onChange={appearance.update} />}</Card>
+    )}</StudioThemesBlock>
       <Card>
         <span className="text-sm" style={{ color: "var(--text-secondary)" }}>Zoom</span>
         <div className="flex items-center gap-2">

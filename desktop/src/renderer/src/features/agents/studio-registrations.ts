@@ -1,11 +1,11 @@
 import {
-  STUDIO_RAIL_ICONS, railItems, registerRailItem, registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
+  STUDIO_RAIL_ICONS, railItems, useAgentsSourceGeneration, registerRailItem, registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type StudioHost,
 } from "@matrix-os/ui/studio";
 import { TestsCiIcon, useAgentsNeedsYou } from "@matrix-os/ui/agents";
 import TestsCiPanel from "./TestsCiPanel";
 import AgentsTab from "./AgentsTab";
-import { desktopAgentsInbox } from "./shared";
+import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
 const FLAG = "studio_v2_agents";
 const THIS_COMPUTER = "computer:primary";
@@ -14,7 +14,7 @@ const THIS_COMPUTER = "computer:primary";
 export function registerAgentsStudio(host: StudioHost): void {
   const openAgents = () => host.openTab({ kind: "builtin", computerId: THIS_COMPUTER, path: "__agents__" }, { title: "Agents", focus: true });
   if (!railItems.get("agents")) {
-    registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => useAgentsNeedsYou(desktopAgentsInbox) });
+    registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => { useAgentsSourceGeneration(desktopAgentsSource); return useAgentsNeedsYou(desktopAgentsInbox); } });
   }
   if (!tabSurfaces.get("builtin:__agents__")) {
     registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", title: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, component: AgentsTab });

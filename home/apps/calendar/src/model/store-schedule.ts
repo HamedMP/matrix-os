@@ -170,6 +170,9 @@ export interface ScheduleActions {
   receiveProposals(raw: unknown, source?: ProposalSource): Proposal[];
   /** Reads the agent's proposals from the proposals table. */
   loadAgentProposals(): Promise<void>;
+  /** Reserves room for the proposal until the owner undoes or the storage write settles. */
+  reserveDecline(proposal: Proposal): boolean;
+  undoDecline(proposalId: string): void;
   /** Dismisses the proposal, using the copy captured before any deferred decline. */
   dismissProposal(proposal: string | Proposal): Promise<void>;
   clearProposals(source?: ProposalSource): void;
@@ -304,11 +307,21 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
       || ctx.get().proposalDeclines.some(({ proposal, status }) => proposal.id === id && status === "saving");
   }
 
+  function undoable(state: CalendarState, id: string): boolean {
+    return state.proposalDeclines.some(({ proposal, status }) => proposal.id === id && status === "undoable");
+  }
+
+  function atDeclineLimit(state: CalendarState): boolean {
+    return state.proposalDeclines.filter(({ status }) => status !== "failed").length >= MAX_PROPOSALS;
+  }
+
   async function dismissProposal(ref: string | Proposal): Promise<void> {
-    const proposal = typeof ref === "string" ? ctx.get().proposals.find(({ id }) => id === ref) : ref;
+    const state = ctx.get();
+    const proposal = typeof ref === "string" ? state.proposals.find(({ id }) => id === ref) : ref;
     if (!proposal || removingProposal(proposal.id)) return;
     const rowId = proposal.source === "agent" ? proposal.rowId : undefined;
     if (!rowId) { removeProposal(proposal.id); return; }
+    if (!undoable(state, proposal.id) && atDeclineLimit(state)) return;
     const otherDeclines = (state: CalendarState) => state.proposalDeclines.filter((entry) => entry.proposal.id !== proposal.id);
     ctx.set((state) => ({
       ...state,
@@ -327,7 +340,7 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
           ...state,
           proposals: state.proposals.some(({ id }) => id === proposal.id)
             ? state.proposals : sortProposals([proposal, ...state.proposals.slice(0, MAX_PROPOSALS - 1)]),
-          proposalDeclines: [...others.filter(({ status }) => status === "saving"), ...failed.slice(-MAX_PROPOSALS)],
+          proposalDeclines: [...others.filter(({ status }) => status !== "failed"), ...failed.slice(-MAX_PROPOSALS)],
         };
       });
       return;
@@ -374,7 +387,7 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
         return false;
       }
       // A dismissed (declined) proposal stays closed, even from an Assistant answer holding the object.
-      if (removingProposal(proposal.id)) return false;
+      if (removingProposal(proposal.id) || undoable(ctx.get(), proposal.id)) return false;
       const draftBase = base(proposal.calendarId);
       if (!draftBase) return false;
       return open(draftFromProposal(proposal, draftBase), { proposalId: proposal.id, proposalSource: proposal.source });
@@ -495,6 +508,25 @@ export function createScheduleActions(ctx: StoreContext, persistence: CalendarPe
       }
     },
 
+    reserveDecline(proposal) {
+      const state = ctx.get();
+      if (removingProposal(proposal.id) || undoable(state, proposal.id) || atDeclineLimit(state)) return false;
+      ctx.set((current) => ({ ...current, proposalDeclines: [
+        ...current.proposalDeclines.filter(({ proposal: entry }) => entry.id !== proposal.id),
+        { proposal, status: "undoable" },
+      ] }));
+      return true;
+    },
+    undoDecline(proposalId) {
+      ctx.set((state) => {
+        const reserved = state.proposalDeclines.find(({ proposal, status }) => proposal.id === proposalId && status === "undoable");
+        if (!reserved) return state;
+        // A newer batch may have replaced the list meanwhile: put the captured copy back, within the cap.
+        const proposals = state.proposals.some(({ id }) => id === proposalId)
+          ? state.proposals : sortProposals([reserved.proposal, ...state.proposals.slice(0, MAX_PROPOSALS - 1)]);
+        return { ...state, proposals, proposalDeclines: state.proposalDeclines.filter((entry) => entry !== reserved) };
+      });
+    },
     dismissProposal,
     proposalUsed(proposalId) {
       remember(usedProposals, proposalId);

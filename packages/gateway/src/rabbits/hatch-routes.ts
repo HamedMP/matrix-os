@@ -1,6 +1,6 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import {
-  HatchCommitRequestSchema, HatchDraftCreateRequestSchema, HatchDraftIdSchema, HatchDraftPatchRequestSchema,
+  HatchCommitRequestSchema, HatchDraftCreateRequestSchema, HatchDraftDiscardRequestSchema, HatchDraftIdSchema, HatchDraftListQuerySchema, HatchDraftPatchRequestSchema,
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
@@ -43,15 +43,22 @@ export function registerRabbitHatchRoutes(routes: Hono, options: {
     const request = await body(context, HatchDraftCreateRequestSchema);
     const fromTemplate = request.templateId ? templatePayload(request.templateId) : null;
     if (request.templateId && !fromTemplate) throw new RabbitError("not_found");
-    const result = await options.drafts.create(userId, { clientRequestId: request.clientRequestId, source: request.source, payload: fromTemplate ?? request.payload ?? {} });
+    const result = await options.drafts.create(userId, { clientRequestId: request.clientRequestId, source: request.source, payload: fromTemplate ?? request.payload ?? {},
+      templateId: request.templateId ?? null });
     return json(context, { draft: publicDraft(result.draft) }, result.created ? 201 : 200);
   });
   routes.get("/api/rabbits/templates", (context) => {
     principal(context, "rabbits.read");
     return json(context, { templates: templateSummaries() });
   });
-  routes.get("/api/rabbits/drafts", async (context) =>
-    json(context, { drafts: (await options.drafts.listLive(principal(context, "rabbits.read").userId)).map(publicDraft) }));
+  routes.get("/api/rabbits/drafts", async (context) => {
+    const { userId } = principal(context, "rabbits.read");
+    // `?templateId=` narrows to the unfinished drafts of one template, so a client resumes that draft instead of starting another.
+    const query = HatchDraftListQuerySchema.safeParse(context.req.query());
+    if (!query.success) throw new RabbitError("invalid_request");
+    const filter = query.data.templateId === undefined ? {} : { templateId: query.data.templateId };
+    return json(context, { drafts: (await options.drafts.listLive(userId, filter)).map(publicDraft) });
+  });
   routes.get("/api/rabbits/drafts/:draftId", async (context) => {
     const draft = await options.drafts.get(principal(context, "rabbits.read").userId, draftId(context));
     if (!draft) throw new RabbitError("not_found");
@@ -63,13 +70,15 @@ export function registerRabbitHatchRoutes(routes: Hono, options: {
     return json(context, { draft: publicDraft(await options.drafts.patch(userId, draftId(context), request)) });
   });
   routes.delete("/api/rabbits/drafts/:draftId", options.limit, async (context) => {
-    await options.drafts.discard(principal(context, "rabbits.write").userId, draftId(context));
+    const { userId } = principal(context, "rabbits.write");
+    const request = await body(context, HatchDraftDiscardRequestSchema);
+    await options.drafts.discard(userId, draftId(context), request.baseRevision);
     return json(context, { discarded: true });
   });
   routes.post("/api/rabbits/drafts/:draftId/hatch", options.limit, async (context) => {
     const value = principal(context, "rabbits.write");
     const request = await body(context, HatchCommitRequestSchema);
-    // Like /autonomy, only an owner session may choose the new rabbit's autonomy and daily budget.
+    // Work identity, autonomy and daily budget require an owner session.
     const ownerSession = !value.scopes && isInteractiveOwnerPrincipal(context, value);
     const result = await options.hatch.hatch(value.userId, draftId(context), request, { ownerSession });
     return json(context, result, result.operation === "created" ? 201 : 200);

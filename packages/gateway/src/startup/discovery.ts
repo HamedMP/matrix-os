@@ -214,6 +214,15 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
 }
 
 /**
+ * The computer's name as people see it ("Runs on …", privacy data location). Never the internal
+ * handle: an owner-set MATRIX_COMPUTER_NAME, else the default computer name "Main computer".
+ */
+export function discoveryHostLabel(env: Record<string, string | undefined>): string {
+  const name = env.MATRIX_COMPUTER_NAME?.trim();
+  return name && name.length <= 120 ? name : "Main computer";
+}
+
+/**
  * Discover's entry in the Studio v2 composer (program D18): mounts `/api/discovery`
  * and the signed relay path, and closes the worker and sweeper on shutdown, before
  * the owner pool closes (modules close in reverse start order).
@@ -223,7 +232,7 @@ export async function startDiscoveryStudio(ctx: StudioV2ModuleContext): Promise<
     kysely: ctx.kysely,
     ownerId: ctx.ownerId ?? "default",
     ownerIds: ctx.ownerIds,
-    hostLabel: ctx.handle ?? "this computer",
+    hostLabel: discoveryHostLabel(ctx.env),
     homePath: ctx.homePath,
     gate: createPortedDiscoveryFeatureGate(() => ctx.ports.get(FEATURE_GATE_PORT), createEnvDiscoveryFeatureGate(ctx.env)),
     getPrincipal: (c) => ctx.optionalPrincipal(c),

@@ -4,7 +4,6 @@ import { RabbitHandleSchema, RabbitIdSchema, RabbitListQuerySchema } from "@matr
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { RabbitError, rabbitErrorResponse } from "./errors.js";
 import type { RabbitFeatureGate } from "./feature-gate.js";
-import { RABBIT_OPERATIONS, type RabbitScope } from "./operations.js";
 import type { RabbitService } from "./service.js";
 import { registerRabbitProfileRoutes } from "./profile-routes.js";
 import { registerRabbitHatchRoutes } from "./hatch-routes.js";
@@ -20,7 +19,14 @@ export const RABBIT_BODY_LIMIT = 64 * 1024;
 /** A WS-2 scoped-token principal carries scopes; session principals do not. */
 type ScopedPrincipal = RequestPrincipal & { scopes?: readonly string[] };
 
-function requireScope(principal: ScopedPrincipal, scope: RabbitScope): void {
+const OPERATION_PRINCIPAL = Symbol("rabbit operation principal");
+
+/** Reuse the native validation, authorization and service calls in-process with the dispatcher's verified principal. */
+export function invokeRabbitRoute(routes: Hono, principal: RequestPrincipal, path: string, init: RequestInit): Promise<Response> {
+  return Promise.resolve(routes.request(path, init, { [OPERATION_PRINCIPAL]: principal }));
+}
+
+function requireScope(principal: ScopedPrincipal, scope: "rabbits.read" | "rabbits.write"): void {
   if (principal.scopes && !principal.scopes.includes(scope)) throw new RabbitError("forbidden");
 }
 
@@ -36,6 +42,8 @@ export function createRabbitRoutes(options: {
   getPrincipal(context: Context): ScopedPrincipal;
 }): Hono {
   const routes = new Hono();
+  const getPrincipal = (context: Context): ScopedPrincipal =>
+    (context.env as { [OPERATION_PRINCIPAL]?: RequestPrincipal } | undefined)?.[OPERATION_PRINCIPAL] ?? options.getPrincipal(context);
   const limit = bodyLimit({ maxSize: RABBIT_BODY_LIMIT, onError: (context) => rabbitErrorResponse(context, "invalid_request") });
 
   routes.onError((error: unknown, context) => {
@@ -57,16 +65,15 @@ export function createRabbitRoutes(options: {
   };
   routes.use("/api/rabbits", gated);
   routes.use("/api/rabbits/*", gated);
-  routes.use("/api/v1/rabbits.*", gated);
 
   const list = async (principal: ScopedPrincipal, raw: unknown) => {
-    requireScope(principal, RABBIT_OPERATIONS["rabbits.list"].scope);
+    requireScope(principal, "rabbits.read");
     const query = RabbitListQuerySchema.safeParse(raw);
     if (!query.success) throw new RabbitError("invalid_request");
     return options.service.list(principal.userId, query.data);
   };
   const get = async (principal: ScopedPrincipal, raw: unknown) => {
-    requireScope(principal, RABBIT_OPERATIONS["rabbits.get"].scope);
+    requireScope(principal, "rabbits.read");
     const rabbitId = RabbitIdSchema.safeParse(raw);
     if (!rabbitId.success) throw new RabbitError("invalid_request");
     return { rabbit: await options.service.get(principal.userId, rabbitId.data) };
@@ -76,30 +83,18 @@ export function createRabbitRoutes(options: {
     return context.json(body);
   };
 
-  routes.get("/api/rabbits", async (context) => json(context, await list(options.getPrincipal(context), context.req.query())));
-  if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal: options.getPrincipal });
-  if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, ...(options.relationships ? { relationships: options.relationships } : {}), rabbits: options.service, getPrincipal: options.getPrincipal, limit });
-  if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal: options.getPrincipal, limit });
+  routes.get("/api/rabbits", async (context) => json(context, await list(getPrincipal(context), context.req.query())));
+  if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal });
+  if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, ...(options.relationships ? { relationships: options.relationships } : {}), rabbits: options.service, getPrincipal, limit });
+  if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal, limit });
   routes.get("/api/rabbits/resolve-handle", async (context) => {
-    const principal = options.getPrincipal(context);
+    const principal = getPrincipal(context);
     requireScope(principal, "rabbits.read");
     const handle = RabbitHandleSchema.safeParse((context.req.query("handle") ?? "").replace(/^@/, "").toLowerCase());
     if (!handle.success) throw new RabbitError("invalid_request");
     return json(context, await options.service.resolveHandle(principal.userId, handle.data));
   });
-  routes.get("/api/rabbits/:rabbitId", async (context) => json(context, await get(options.getPrincipal(context), context.req.param("rabbitId"))));
-
-  // swarm-stub: the generic WS-2 dispatcher `POST /api/v1/<operation>`; replaced when it lands.
-  routes.post("/api/v1/rabbits.list", limit, async (context) => {
-    const principal = options.getPrincipal(context);
-    const body = await context.req.json() as Record<string, unknown>;
-    return json(context, await list(principal, body && typeof body === "object" ? body : {}));
-  });
-  routes.post("/api/v1/rabbits.get", limit, async (context) => {
-    const principal = options.getPrincipal(context);
-    const body = await context.req.json() as { rabbitId?: unknown };
-    return json(context, await get(principal, body?.rabbitId));
-  });
-  if (options.profiles) registerRabbitProfileRoutes(routes, { profiles: options.profiles, getPrincipal: options.getPrincipal, limit });
+  routes.get("/api/rabbits/:rabbitId", async (context) => json(context, await get(getPrincipal(context), context.req.param("rabbitId"))));
+  if (options.profiles) registerRabbitProfileRoutes(routes, { profiles: options.profiles, getPrincipal, limit });
   return routes;
 }

@@ -1,6 +1,6 @@
 import {
   MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitCursorSchema, lookFromSeed, RabbitLookSchema, deriveRabbitHandle, deriveRabbitStatus,
-  anyNeedBlocking, deriveRabbitNeeds,
+  anyNeedBlocking, deriveRabbitNeeds, isRabbitEmployee,
   type RabbitListQuery, type RabbitListResponse, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
 import type { ChatAgent } from "@matrix-os/contracts";
@@ -8,7 +8,7 @@ import { BotBlockedReasonSchema } from "@matrix-os/contracts/bots";
 import type { Transaction } from "kysely";
 import { botAvatarSeed } from "../bots/instantiation.js";
 import { RabbitError } from "./errors.js";
-import type { GalleryCursor, RabbitProfileRow, RabbitRepository, RabbitTaskSignals } from "./repository.js";
+import type { GalleryCursor, NewRabbitProfile, RabbitProfileRow, RabbitRepository, RabbitTaskSignals } from "./repository.js";
 
 export interface RabbitAgentSource {
   list(owner: { type: "personal"; ownerId: string }, includeArchived?: boolean): Promise<ChatAgent[]>;
@@ -21,6 +21,11 @@ export interface RabbitServiceOptions {
   lockOwner(trx: Transaction<unknown>, ownerId: string): Promise<void>;
   /** Label of this Matrix computer, the default home and record computer. */
   computerLabel: string;
+  /**
+   * Called after each real reconcile pass (not a throttled one), outside its transaction. Starts follow-up work for
+   * the owner, such as retrying pending instruction syncs; it must return at once and never throw.
+   */
+  afterReconcile?: (ownerId: string) => void;
   now?: () => Date;
 }
 
@@ -68,18 +73,34 @@ export class RabbitService {
     return new Map(agents.filter((agent) => !agent.archived).map((agent) => [agent.id, agent]));
   }
 
+  /** Initializes the gallery row under the owner lock held by Hatch activation. */
+  async prepareHatchProfile(trx: Transaction<unknown>, ownerId: string, name: string,
+    profile: Pick<NewRabbitProfile, "rabbitId" | "career" | "look" | "at">): Promise<void> {
+    const rows = await this.options.repository.allProfiles(trx, ownerId);
+    if (rows.some((row) => row.rabbit_id === profile.rabbitId)) return;
+    const handles = new Set(rows.filter((row) => row.archived_at === null).map((row) => row.handle));
+    const handle = deriveRabbitHandle(name, handles);
+    await this.options.repository.insertProfile(trx, ownerId, { ...profile, handle, isMatrixRabbit: false });
+  }
+
   /** Idempotent backfill: one profile per live agent, "The rabbit" for every owner. */
   async reconcile(ownerId: string, force = false): Promise<Map<string, ChatAgent>> {
-    const liveOf = (agents: ChatAgent[]) => new Map(agents.filter((agent) => !agent.archived).map((agent) => [agent.id, agent]));
+    const visibleAgents = async (trx?: Transaction<unknown>) => {
+      const live = await this.liveAgents(ownerId);
+      const hatching = await this.options.repository.unfinishedHatchIds(ownerId, [...live.keys()], trx);
+      for (const id of hatching) live.delete(id);
+      return { live, hatching };
+    };
     const last = this.reconciledAt.get(ownerId);
     if (!force && last !== undefined && this.now().getTime() - last < RECONCILE_INTERVAL_MS) {
-      return liveOf(await this.options.agents.list({ type: "personal", ownerId }));
+      return (await visibleAgents()).live;
     }
     let live = new Map<string, ChatAgent>();
     await this.options.repository.transaction(async (trx) => {
       await this.options.lockOwner(trx, ownerId);
       // Read the agents under the same owner lock agent writes take, so a hatch that just finished is never archived.
-      live = liveOf(await this.options.agents.list({ type: "personal", ownerId }));
+      const projection = await visibleAgents(trx);
+      live = projection.live;
       const rows = await this.options.repository.allProfiles(trx, ownerId);
       const byId = new Map(rows.map((row) => [row.rabbit_id, row]));
       const liveHandles = new Set(rows.filter((row) => row.archived_at === null).map((row) => row.handle));
@@ -104,7 +125,8 @@ export class RabbitService {
         }
       }
       for (const row of rows) {
-        if (!row.is_matrix_rabbit && row.archived_at === null && !live.has(row.rabbit_id)) {
+        // A rolled-back bundle may have backfilled a pending Hatch. Hide it until activation.
+        if (!row.is_matrix_rabbit && row.archived_at === null && !live.has(row.rabbit_id) && !projection.hatching.includes(row.rabbit_id)) {
           await this.options.repository.setArchived(trx, ownerId, row.rabbit_id, at);
         }
       }
@@ -112,13 +134,16 @@ export class RabbitService {
     this.reconciledAt.delete(ownerId);
     this.reconciledAt.set(ownerId, this.now().getTime());
     while (this.reconciledAt.size > MAX_RECONCILED_OWNERS) this.reconciledAt.delete(this.reconciledAt.keys().next().value!);
+    this.options.afterReconcile?.(ownerId);
     return live;
   }
 
   async list(ownerId: string, query: RabbitListQuery): Promise<RabbitListResponse> {
     const after = query.cursor ? decodeCursor(query.cursor) : undefined;
     const live = await this.reconcile(ownerId);
-    const rows = await this.options.repository.page(ownerId, { limit: query.limit + 1, after, matrixOnly: query.default });
+    const rows = await this.options.repository.page(ownerId, {
+      limit: query.limit + 1, after, matrixOnly: query.default, employee: query.employee,
+    });
     const page = rows.slice(0, query.limit);
     const now = this.now();
     const signals = await this.options.repository.taskSignals(ownerId, page.map((row) => row.rabbit_id));
@@ -169,11 +194,14 @@ export class RabbitService {
       // The record computer answers this request, so its own queue is reachable.
       homeOfflineWithQueuedWork: false,
     });
+    const work = { role: row.role, workIdentity: row.work_identity };
     return [{
       rabbitId: row.rabbit_id,
       handle: row.handle,
       name: row.is_matrix_rabbit ? MATRIX_RABBIT_NAME : agent!.name,
       career: row.career,
+      ...work,
+      employee: isRabbitEmployee(work),
       isMatrixRabbit: row.is_matrix_rabbit,
       scope: row.scope,
       look: row.look,
@@ -187,9 +215,12 @@ export class RabbitService {
         lastTaskFailed: signals?.lastTaskFailed ?? false,
         working: signals?.working ?? false,
       }),
-      home: row.is_matrix_rabbit
-        ? { computerId: null, label: "Everywhere", kind: "matrix" }
-        : { computerId: row.home_computer_id, label: this.options.computerLabel, kind: "matrix" },
+      home: {
+        computerId: row.is_matrix_rabbit ? null : row.home_computer_id,
+        label: row.is_matrix_rabbit ? "Everywhere" : this.options.computerLabel,
+        kind: "matrix",
+        dedicated: row.home_dedicated,
+      },
       today: { kind: "unknown" },
       needs,
       revision: Number(row.revision),

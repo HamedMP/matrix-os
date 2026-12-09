@@ -8,7 +8,7 @@ const messageOf = (cause: unknown) => (cause instanceof DiscoveryClientError ? c
 
 function ReportBody({ report, diff }: { report: ReportSnapshot; diff: ReportCompare | null }) {
   return (
-    <article className="mdisc-card mdisc-idea" aria-label={`Report v${report.version}`}>
+    <article className="mdisc-card mdisc-idea mdisc-report-body" aria-label={`Report v${report.version}`}>
       <h3 id="mdisc-report-summary">Summary</h3>
       <ul>{report.summary.stats.map((s) => <li key={s.label}>{s.label}: {s.value}</li>)}</ul>
       <h4>Key findings</h4>
@@ -105,14 +105,14 @@ export function ReportView({ client, programmeId, isAdmin }: { client: Discovery
 
   if (!versions) return message ? <p className="mdisc-error" role="alert">{message}</p> : null;
   return (
-    <div className="mdisc-results">
+    <div className="mdisc-results mdisc-report-view">
       <header className="mdisc-card-head">
         <h3>Report</h3>
         {isAdmin ? <button type="button" className="mdisc-button mdisc-primary mdisc-push" disabled={busy} onClick={() => void create()}>Create report v{(versions[0]?.version ?? 0) + 1}</button> : null}
       </header>
       {message ? <p className="mdisc-muted" role="status">{message}</p> : null}
       {!versions.length ? (
-        <div className="mdisc-empty-state"><strong>No report yet</strong><p className="mdisc-muted">A report is a snapshot of this programme you can share and compare later.</p></div>
+        <div className="mdisc-empty-state"><strong>No report yet</strong><p className="mdisc-muted">A report is a snapshot of this program you can share and compare later.</p></div>
       ) : (
         <div className="mdisc-row">
           <nav className="mdisc-interview-list" aria-label="Report versions and sections">

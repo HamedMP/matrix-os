@@ -50,8 +50,16 @@ describe("office home contract", () => {
 
   // Fault: an unknown count rendered as 0 (vacuous success).
   it("keeps unknown counts as null", () => {
-    const reply = OfficeHomeListResponseSchema.parse({ items: [], nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: "2026-12-08T01:00:00.000Z" });
+    const reply = OfficeHomeListResponseSchema.parse({ items: [], nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, pinsVersion: "0:0", asOf: "2026-12-08T01:00:00.000Z" });
     expect(reply.counts.shared).toBeNull();
+  });
+
+  // Fault (Codex r9 P1 5): a list page carries nothing that says the pinned list changed between pages.
+  it("requires a bounded pinsVersion on every list reply", () => {
+    const page = { items: [], nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: "2026-12-08T01:00:00.000Z" };
+    expect(OfficeHomeListResponseSchema.safeParse(page).success).toBe(false);
+    for (const bad of ["", "x".repeat(65), 3, null]) expect(OfficeHomeListResponseSchema.safeParse({ ...page, pinsVersion: bad }).success).toBe(false);
+    expect(OfficeHomeListResponseSchema.parse({ ...page, pinsVersion: "2:-7412903318826112345" }).pinsVersion).toBe("2:-7412903318826112345");
   });
 });
 

@@ -6,3 +6,9 @@ import { createContext } from "react";
  * pane in Desktop or Canvas keeps its look.
  */
 export const InStudioPaneContext = createContext(false);
+
+/**
+ * The Studio pane header's controls slot (Figma 3b.1): a Studio terminal renders its own pane controls (split
+ * right, split below, maximize) there through TerminalView's `controlsHost`. Null until the header mounts.
+ */
+export const StudioPaneControlsHostContext = createContext<HTMLElement | null>(null);

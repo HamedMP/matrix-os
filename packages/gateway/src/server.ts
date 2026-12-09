@@ -36,7 +36,6 @@ import {
   type Watchdog,
 } from "@matrix-os/kernel";
 import { installPostHogHonoErrorTracking, resolveOwnerTelemetryDistinctId } from "@matrix-os/observability";
-import { TerminalRuntimeSocketClient } from "@matrix-os/terminal-runtime";
 import { terminalTasksUnderPressure } from "@matrix-os/terminal-runtime/user-systemd-capacity";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -283,6 +282,8 @@ import { createExecutionAdmissionFence } from "./execution-admission-fence.js";
 import { createManagedFeatureRestartCoordinator } from "./managed-feature-restart.js";
 import { registerTerminalSockets } from "./server/terminal-sockets.js";
 import { createLocalTerminalAgentToken, type LocalTerminalAgentToken } from "./terminal-agent/local-token.js";
+import { createTerminalTabCredentials } from "./terminal-agent/tab-credential.js";
+import { CredentialedTerminalRuntimeClient } from "./terminal-agent/credentialed-runtime.js";
 import { createTerminalAgentServices, type TerminalAgentServices } from "./terminal-agent/services.js";
 import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
@@ -331,8 +332,10 @@ export async function createGateway(config: GatewayConfig) {
   const nodeWebSocket = createNodeWebSocket({ app });
   const { injectWebSocket, upgradeWebSocket } = nodeWebSocket;
 
-  const terminalWorkspaceRuntime = new TerminalRuntimeSocketClient({
+  const terminalTabCredentials = createTerminalTabCredentials();
+  const terminalWorkspaceRuntime = new CredentialedTerminalRuntimeClient({
     socketPath: process.env.MATRIX_TERMINAL_RUNTIME_SOCKET ?? "/run/matrix/terminal-runtime.sock",
+    credentials: terminalTabCredentials,
   });
   const terminalLiveOwnership = createTerminalLiveOwnership();
   // Assigned once collaboration is known (project fences); a startup failure before
@@ -1200,6 +1203,7 @@ export async function createGateway(config: GatewayConfig) {
       resolveMatrixMcpRunContext: matrixMcpCapabilities.resolveRunContext,
       localTerminalAgentToken: () => localTerminalAgentToken?.token,
       readApiPublicKey: publicApiGate.apiPublicKey,
+      verifyTerminalTabToken: terminalTabCredentials.verify,
     },
   });
   notificationPresence.registerRoutes(app, upgradeWebSocket);
@@ -1667,7 +1671,7 @@ export async function createGateway(config: GatewayConfig) {
       });
     }
   }
-  const terminalLaunchRuntime = await createTerminalLaunchRuntime({ homePath, runtime: terminalWorkspaceRuntime,
+  const terminalLaunchRuntime = await createTerminalLaunchRuntime({ homePath, runtime: terminalWorkspaceRuntime, credentials: terminalTabCredentials,
     ownerIds: terminalRuntimeOwnerIds, computerId: internalHandle ?? "",
     ...(botServices?.routineCli && chatRepository ? { routines: { runtime: botServices.routineCli, ownerDb: chatRepository.kysely,
       binPath: fileURLToPath(new URL("../bin/matrix.mjs", import.meta.resolve("@finnaai/matrix"))),
@@ -1791,7 +1795,11 @@ export async function createGateway(config: GatewayConfig) {
     } : null,
   });
   // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
-  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, browserAgentTabs: browserLab.agentTabs, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
+  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, browserAgentTabs: browserLab.agentTabs, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices,
+    admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
+      ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
+      : undefined,
+    pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 
@@ -1849,6 +1857,7 @@ export async function createGateway(config: GatewayConfig) {
     pluginRegistry,
     hookRunner,
     async close() {
+      terminalTabCredentials.close();
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
       await managedFeatureRestart.close();

@@ -4,7 +4,9 @@ import { canonicalSafeLabel } from "#canonical-chat-primitives";
 import { RabbitIdSchema } from "#rabbits/ids";
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitAspirationSchema, RabbitPurposeSchema } from "#rabbits/patch";
+import { RabbitTemplateIdSchema } from "#rabbits/templates";
 import { RabbitSlidersSchema, RabbitTraitChipsSchema } from "#rabbits/traits";
+import { RabbitRoleSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
 
 /** FR-6: Purpose → Personality → Skills → Environment → Hatch. */
 export const HATCH_STEPS = ["purpose", "personality", "skills", "environment", "hatch"] as const;
@@ -28,12 +30,15 @@ export const HatchDraftPayloadSchema = z.object({
   purpose: RabbitPurposeSchema.optional(),
   aspirations: z.array(RabbitAspirationSchema).max(8).optional(),
   career: canonicalSafeLabel(40, 160).optional(),
+  role: RabbitRoleSchema.nullable().optional(),
+  workIdentity: RabbitWorkIdentitySchema.nullable().optional(),
   traitChips: RabbitTraitChipsSchema.optional(),
   sliders: RabbitSlidersSchema.optional(),
   look: RabbitLookSchema.optional(),
   voiceId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).nullable().optional(),
   skillAreas: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
   homeComputerId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/).nullable().optional(),
+  homeDedicated: z.boolean().optional(),
   autonomy: RabbitAutonomySchema.optional(),
   dailyBudgetMicroUsd: RabbitDailyBudgetSchema.nullable().optional(),
 }).strict().refine((value) => new TextEncoder().encode(JSON.stringify(value)).length <= 32 * 1024, { message: "Draft is too large" });
@@ -54,6 +59,8 @@ export const HatchDraftSchema = z.object({
   hatchedRabbitId: RabbitIdSchema.nullable(),
   /** The owner's own hatch request holding this draft; a reloaded client reuses it to finish the same rabbit. */
   hatchRequestId: CanonicalChatRequestIdSchema.nullable().optional(),
+  /** The server-owned template the draft started from; null for any other draft. Set at creation only. */
+  templateId: RabbitTemplateIdSchema.nullable().optional(),
 }).strict();
 export type HatchDraft = z.infer<typeof HatchDraftSchema>;
 
@@ -62,7 +69,7 @@ export const HatchDraftCreateRequestSchema = z.object({
   source: HatchDraftSourceSchema.default("blank"),
   payload: HatchDraftPayloadSchema.optional(),
   /** Start from a server-owned template (FR-24); the server fills the payload, never the client. */
-  templateId: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/).optional(),
+  templateId: RabbitTemplateIdSchema.optional(),
 }).strict().refine((value) => value.templateId === undefined || (value.source === "template" && value.payload === undefined), {
   message: "A template draft takes its content from the server",
 });
@@ -72,9 +79,19 @@ export const HatchDraftPatchRequestSchema = z.object({
   /** Top-level keys replace the draft's; omitted keys keep their value. */
   payload: HatchDraftPayloadSchema.optional(),
 }).strict().refine((value) => value.step !== undefined || value.payload !== undefined, { message: "An update is required" });
-export const HatchCommitRequestSchema = z.object({ baseRevision: Revision, clientRequestId: CanonicalChatRequestIdSchema }).strict();
+/** Start over is revision-checked like a save, so a stale window never erases a newer draft. */
+export const HatchDraftDiscardRequestSchema = z.object({ baseRevision: Revision }).strict();
+export const HatchCommitRequestSchema = z.object({
+  baseRevision: Revision,
+  clientRequestId: CanonicalChatRequestIdSchema,
+  /** An interactive owner reviewed the settings at this exact draft revision. Omit on retry. */
+  confirmSettings: z.literal(true).optional(),
+}).strict();
+export type HatchCommitRequest = z.infer<typeof HatchCommitRequestSchema>;
 export const HatchDraftResponseSchema = z.object({ draft: HatchDraftSchema }).strict();
 export const HatchDraftListResponseSchema = z.object({ drafts: z.array(HatchDraftSchema).max(10) }).strict();
+/** `GET /api/rabbits/drafts?templateId=…`: only the unfinished drafts started from that template. */
+export const HatchDraftListQuerySchema = z.object({ templateId: RabbitTemplateIdSchema.optional() });
 export const HatchCommitResponseSchema = z.object({
   rabbitId: RabbitIdSchema,
   draftId: HatchDraftIdSchema,

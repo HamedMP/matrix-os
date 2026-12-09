@@ -7,6 +7,7 @@ import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import {
   createLocalTerminalAgentToken,
   isLocalTerminalAgentRoute,
+  LOCAL_TERMINAL_AGENT_ROUTES,
 } from "../../packages/gateway/src/terminal-agent/local-token.js";
 
 const homes: string[] = [];
@@ -83,5 +84,55 @@ describe("local terminal-agent token", () => {
     expect(isLocalTerminalAgentRoute("DELETE", `/api/terminal/workspaces/${WS}/tabs/${TAB}`)).toBe(false);
     expect(isLocalTerminalAgentRoute("POST", `/api/terminal/workspaces/${WS}/tabs/${TAB}/../../files`)).toBe(false);
     expect(isLocalTerminalAgentRoute("GET", "/api/terminal/preferences")).toBe(false);
+  });
+
+  // WS-1 Codex P1-7 (requests/ws1-to-ws4-spawn-agent-token): an agent in a pane reaches the
+  // terminal spawn verbs with the local token; nothing else widens.
+  it("opens POST /api/terminal/spawn, /wait and /send for the local token, and only those", () => {
+    for (const verb of ["spawn", "wait", "send"]) {
+      expect(isLocalTerminalAgentRoute("POST", `/api/terminal/${verb}`), verb).toBe(true);
+      for (const method of ["GET", "PUT", "PATCH", "DELETE"]) expect(isLocalTerminalAgentRoute(method, `/api/terminal/${verb}`), `${method} ${verb}`).toBe(false);
+      expect(isLocalTerminalAgentRoute("POST", `/api/terminal/${verb}/x`)).toBe(false);
+      expect(isLocalTerminalAgentRoute("POST", `/api/terminal/${verb}/../files`)).toBe(false);
+      expect(isLocalTerminalAgentRoute("POST", `/api/terminal/${verb}?x=1`)).toBe(false);
+    }
+    expect(isLocalTerminalAgentRoute("POST", "/api/terminal/spawned")).toBe(false);
+    expect(isLocalTerminalAgentRoute("POST", "/api/terminal/appearance")).toBe(false);
+  });
+
+  // Any widening of the token's reach is a reviewed change: the allowlist is pinned here exactly.
+  it("refuses the token on every route outside this exact list", () => {
+    // A flag such as `i` or `m` widens a pattern without changing its source, so no route may carry one.
+    expect(LOCAL_TERMINAL_AGENT_ROUTES.filter((route) => route.path.flags !== "")).toEqual([]);
+    expect(LOCAL_TERMINAL_AGENT_ROUTES.map((route) => `${route.methods.join(",")} ${route.path.source}`)).toEqual([
+      "GET ^\\/api\\/terminal\\/workspaces$",
+      "GET ^\\/api\\/coding-agents\\/summary$",
+      "POST ^\\/api\\/terminal\\/workspaces\\/ensure$",
+      "GET ^\\/api\\/terminal\\/workspaces\\/[A-Za-z0-9_]{1,64}\\/tabs\\/[A-Za-z0-9_]{1,64}$",
+      "GET ^\\/api\\/terminal\\/workspaces\\/[A-Za-z0-9_]{1,64}\\/tabs\\/[A-Za-z0-9_]{1,64}\\/(?:read|agent)$",
+      "POST ^\\/api\\/terminal\\/workspaces\\/[A-Za-z0-9_]{1,64}\\/tabs\\/[A-Za-z0-9_]{1,64}\\/(?:send|keys|interrupt|wait)$",
+      "PATCH ^\\/api\\/terminal\\/workspaces\\/[A-Za-z0-9_]{1,64}\\/tabs\\/[A-Za-z0-9_]{1,64}\\/labels$",
+      "POST ^\\/api\\/terminal\\/agents\\/(?:run|report|resolve|wait-children)$",
+      "GET ^\\/api\\/terminal\\/templates$",
+      "POST ^\\/api\\/terminal\\/(?:spawn|wait|send)$",
+      "POST ^\\/api\\/agents\\/approvals(?:\\/pane-resolved)?$",
+      "GET ^\\/api\\/agents\\/approvals\\/[0-9a-f-]{36}\\/await$",
+      "POST ^\\/api\\/agents\\/approvals\\/[0-9a-f-]{36}\\/applied$",
+      "POST ^\\/api\\/agents\\/spawn$",
+      "GET ^\\/api\\/agents\\/nodes\\/[A-Za-z0-9_.:-]{1,400}\\/(?:children|notes)$",
+      "POST ^\\/api\\/agents\\/nodes\\/[A-Za-z0-9_.:-]{1,400}\\/(?:send|notes)$",
+      "POST ^\\/api\\/agents\\/children\\/send$",
+      "POST ^\\/api\\/agents\\/decisions$",
+      "GET ^\\/api\\/agents\\/decisions\\/[0-9a-f-]{36}(?:\\/await)?$",
+      "POST ^\\/api\\/agents\\/review-comments\\/[0-9a-f-]{36}\\/addressed$",
+      "POST ^\\/api\\/agents\\/handoffs$",
+    ]);
+  });
+
+  it("the new verbs open only from a direct loopback caller with the current token", async () => {
+    expect((await call("/api/terminal/spawn", { method: "POST" })).status).toBe(200);
+    expect((await call("/api/terminal/spawn", { method: "POST", peer: "10.0.0.5" })).status).toBe(401);
+    expect((await call("/api/terminal/spawn", { method: "POST", headers: { "x-forwarded-for": "203.0.113.9" } })).status).toBe(401);
+    expect((await call("/api/terminal/send", { method: "POST", token: "d".repeat(64) })).status).toBe(401);
   });
 });

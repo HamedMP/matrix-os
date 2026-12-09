@@ -4,11 +4,12 @@ import { z } from "zod/v4";
 import { NodeIdSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
+import { terminalAgentsError } from "../terminal-errors.js";
 
-const RenameSchema = z.object({ name: z.string().min(1).max(64).regex(/^[^\u0000-\u001f\u007f]+$/), baseRevision: z.number().int().min(1) }).strict();
+const RenameSchema = z.object({ name: z.string().trim().min(1).max(64).regex(/^[^\u0000-\u001f\u007f]+$/), baseRevision: z.number().int().min(1) }).strict();
 const PinSchema = z.object({ pinned: z.boolean(), baseRevision: z.number().int().min(1) }).strict();
 const ArchiveSchema = z.object({ confirmStop: z.boolean().default(false) }).strict();
-const ArchivedQuerySchema = z.object({ before: z.string().max(40).optional() }).strict();
+const ArchivedQuerySchema = z.object({ before: z.string().max(480).optional() }).strict();
 
 /** `agents.sessions.*` (SES-1, SES-2): the agent-session menu. Owner only; never a local-token or agent caller. */
 export function createAgentsSessionRoutes(context: AgentsRouteContext): Hono {
@@ -51,7 +52,7 @@ export function createAgentsSessionRoutes(context: AgentsRouteContext): Hono {
       const services = await human(c);
       const input = RenameSchema.safeParse(await body(c));
       if (!input.success) throw new AgentsError("invalid_request");
-      return c.json({ node: await services.sessions.rename(services.ownerId, nodeId(c), input.data.name.trim(), input.data.baseRevision) });
+      return c.json({ node: await services.sessions.rename(services.ownerId, nodeId(c), input.data.name, input.data.baseRevision) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "session rename");
     }
@@ -90,7 +91,7 @@ export function createAgentsSessionRoutes(context: AgentsRouteContext): Hono {
       await services.nodes.stop(services.ownerId, nodeId(c));
       return c.json({ stopped: true });
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "session stop");
+      return agentsErrorResponse(c, terminalAgentsError(error), "session stop");
     }
   });
   app.delete("/sessions/:nodeId", small, async (c) => {

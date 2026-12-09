@@ -13,10 +13,11 @@ import { MAX_REQUEST_CHARS } from "../../agent/prompt";
 import { eventReadKey, type CalendarEventRead, type CalendarState, type CalendarStore } from "../../model";
 import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
+import { CalendarVisibilityList } from "../CalendarRail";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, uncheckedAccounts, upcoming, type TimelineEntry } from "./home-model";
 import { DeclineFeedback } from "./DeclineFeedback";
-import { usePendingDeclines, type PendingDeclines } from "./pending-declines";
+import type { PendingDeclines } from "./pending-declines";
 import "./calendar-home.css";
 
 const RABBIT_SUGGESTIONS = ["Protect two focus blocks a day", "Move all 1:1s off Friday", "What's my week like?"] as const;
@@ -25,7 +26,7 @@ export { DECLINE_UNDO_MS } from "./pending-declines";
 
 export interface CalendarHomeProps {
   /** The app's pending declines, so Decline and its Undo survive switching views. */
-  declines?: PendingDeclines;
+  declines: PendingDeclines;
   state: CalendarState;
   now: number;
   canCreate: boolean;
@@ -35,7 +36,7 @@ export interface CalendarHomeProps {
   onProposal: (proposalId: string) => void;
   onDecline: CalendarStore["dismissProposal"];
   /** H.5: opens Settings → Integrations to connect a calendar. */
-  onConnect?: () => void;
+  onConnect?: () => boolean;
   /** Reads the connected accounts again (after the owner connected one in Settings). */
   onRecheckAccounts?: () => void;
   /**
@@ -43,6 +44,8 @@ export interface CalendarHomeProps {
    * Upcoming covers the next days whatever view the grid was left in.
    */
   readEvents?: CalendarStore["readEventRange"];
+  /** Shows or hides a calendar from Today's Calendars list; without it, Calendars opens the Week view. */
+  onToggleCalendar?: CalendarStore["setCalendarVisible"];
   /** Ask a rabbit: opens the Agent with the request. Proposals come back drawn dashed for approval. */
   onAskRabbit?: (text: string) => void;
   /** Why the rabbit cannot help (AI not allowed for Calendar), shown instead of the request box; null when it can. */
@@ -72,9 +75,10 @@ const HOME_STALE_MS = 2 * HOME_REFRESH_MS;
 /**
  * The home's own window, today's midnight through {@link UPCOMING_DAYS} more days, read
  * apart from the grid (whose range can miss today, e.g. a Mon–Fri week on a Saturday):
- * null while loading, "failed" when a calendar could not be read.
+ * null while loading, "failed" when the read could not be made at all. Accounts the read could
+ * not include come back in `uncovered`; the others still count.
  */
-function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarState, now: number): CalendarEvent[] | null | "failed" {
+function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarState, now: number, retryKey: number): { events: CalendarEvent[]; uncovered: readonly string[] } | null | "failed" {
   const today = dayKeyAt(now, state.timeZone);
   const [loaded, setLoaded] = useState<CalendarEventRead | { key: string; events: "failed" } | null>(null);
   const { accountsStatus, timeZone } = state;
@@ -106,30 +110,35 @@ function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarSta
       },
     );
     return () => { live = false; };
-  }, [read, key, start, end, accountsStatus, changed, refresh]);
+  }, [read, key, start, end, accountsStatus, changed, refresh, retryKey]);
   if (accountsStatus === "error") return "failed";
   if (!read || loaded === null || loaded.key !== key || accountsStatus !== "ready") return null;
   // A cache hit keeps the original provider fetch time even when focus triggered another read.
+  if (loaded.events === "failed") return "failed";
   if ("fetchedAt" in loaded && loaded.fetchedAt !== null && now - loaded.fetchedAt >= HOME_STALE_MS) return null;
-  return loaded.events;
+  return { events: loaded.events, uncovered: "uncovered" in loaded ? loaded.uncovered ?? [] : [] };
 }
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, declines, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
-  // Pending declines live in the Calendar app (they survive switching to Week); standalone, the home keeps its own.
-  const own = usePendingDeclines(onDecline);
-  const pending = declines ?? own;
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, onToggleCalendar, declines: pending, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
   const { declining, start: startDecline } = pending;
+  const [calendarsOpen, setCalendarsOpen] = useState(false);
 
   // Grid events can still display while the home's read catches up, without vouching for free time.
-  const homeRead = useHomeEvents(readEvents, state, now);
-  const readOk = Array.isArray(homeRead);
-  const events = Array.isArray(homeRead) ? homeRead : state.events;
+  const [retryKey, setRetryKey] = useState(0);
+  const homeRead = useHomeEvents(readEvents, state, now, retryKey);
+  // Retry reads the accounts again when they failed, otherwise the home's own window.
+  const retry = () => (state.accountsStatus === "error" && onRecheckAccounts ? onRecheckAccounts() : setRetryKey((value) => value + 1));
+  const readOk = homeRead !== null && homeRead !== "failed";
+  const events = readOk ? homeRead.events : state.events;
+  const uncovered = readOk ? homeRead.uncovered : null;
   // A declined proposal waiting out its Undo is gone from every surface (Codex P1).
   const proposals = useMemo(() => state.proposals.filter((proposal) => !declining.includes(proposal.id)), [state.proposals, declining]);
   // An account counts as checked only when every one of its calendars is shown and its events loaded.
   const homeStatus = readOk ? "ready" : homeRead === "failed" ? "error" : "loading";
-  const unchecked = useMemo(() => uncheckedAccounts({ accounts: state.accounts, calendars: state.calendars, unreadAccounts: state.unreadAccounts, eventsStatus: homeStatus }),
-    [state.accounts, state.calendars, state.unreadAccounts, homeStatus]);
+  // One account failing never blanks the home (CAL-3): only the accounts the read left out are unchecked.
+  const unchecked = useMemo(() => uncheckedAccounts({
+    accounts: state.accounts, calendars: state.calendars, unreadAccounts: [...state.unreadAccounts, ...(uncovered ?? [])], eventsStatus: homeStatus,
+  }), [state.accounts, state.calendars, state.unreadAccounts, uncovered, homeStatus]);
   // Accounts past the connection cap were never read at all (`accountsOmitted`): nothing is vouched for.
   const allCovered = unchecked.length === 0 && !state.accountsOmitted;
   const answered = readOk && state.accountsStatus === "ready" && allCovered;
@@ -138,8 +147,8 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
   // Clashes are vouched for only inside the window read, with every account covered.
   const checkedUntil = answered ? dayStartMs(addDays(dayKeyAt(now, state.timeZone), 1 + UPCOMING_DAYS), state.timeZone) : now;
   const approvals = useMemo(() => toApprove(proposals, events, now, state.timeZone, checkedUntil), [proposals, events, now, state.timeZone, checkedUntil]);
-  const upcomingEvents = homeRead;
-  const next = useMemo(() => upcoming(Array.isArray(upcomingEvents) ? upcomingEvents : [], proposals, state.timeZone, now), [upcomingEvents, proposals, state.timeZone, now]);
+  const upcomingEvents = readOk ? homeRead.events : null;
+  const next = useMemo(() => upcoming(upcomingEvents ?? [], proposals, state.timeZone, now), [upcomingEvents, proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
   const freeBusy = useMemo(() => freeBusyRows({
     accounts: state.accounts, calendars: state.calendars, events, unreadAccounts: unchecked, timeZone: state.timeZone, now,
@@ -158,12 +167,19 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           </li>
         ))}
         <li>
-          <button type="button" className="oui-home__nav-item" onClick={() => onView("week")}>
+          <button type="button" className="oui-home__nav-item"
+            {...(onToggleCalendar ? { "aria-expanded": calendarsOpen, "aria-controls": "cal-home-calendars" } : {})}
+            onClick={() => (onToggleCalendar ? setCalendarsOpen((open) => !open) : onView("week"))}>
             <span aria-hidden="true"><Users size={16} /></span><span className="oui-home__nav-label">Calendars</span>
             {state.accountsStatus === "ready" && <span className="oui-home__nav-count">{visibleCalendars}</span>}
           </button>
         </li>
       </ul>
+      {onToggleCalendar && calendarsOpen && (
+        <div id="cal-home-calendars" className="cal-home__calendars">
+          <CalendarVisibilityList state={state} onToggle={onToggleCalendar} />
+        </div>
+      )}
     </div>
   );
 
@@ -176,7 +192,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
 
   const rabbit = onAskRabbit && (
     <div className="cal-home__rabbit">
-      <AskRabbitBox example="Find an hour with Ana and Theo next week" suggestions={RABBIT_SUGGESTIONS}
+      <AskRabbitBox example="Find 1h with Ana & Theo" suggestions={RABBIT_SUGGESTIONS}
         onSubmit={onAskRabbit} unavailable={aiUnavailable} busy={aiChecking} maxLength={MAX_REQUEST_CHARS} />
     </div>
   );
@@ -204,7 +220,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
             icon={<CalendarClock size={24} />}
             headline="Connect a calendar"
             description="See today, free-busy and proposals across your accounts."
-            primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => onConnect?.() }}
+            primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => (onConnect ? onConnect() : false) }}
             hint={connectAppsHint("Google Calendar")}
             {...(onRecheckAccounts ? { secondary: { label: "Check again", onClick: onRecheckAccounts } } : {})}
           />
@@ -215,7 +231,9 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
         <section className="cal-home__card cal-home__today" aria-labelledby="cal-home-today">
           <h2 id="cal-home-today" className="oui-home__heading">Today <span className="oui-home__muted">{todayLabel}</span></h2>
           {homeStatus === "error" ? (
-            <p className="oui-home__muted" role="alert">Your events couldn't be loaded. Nothing was changed.</p>
+            <p className="oui-home__muted cal-home__error" role="alert">
+              Couldn&apos;t load events. <button type="button" className="oui-button oui-button--ghost" onClick={retry}>Retry</button>
+            </p>
           ) : (
             <ol className="cal-home__timeline" aria-busy={homeStatus === "loading"}>{timeline.map(row)}</ol>
           )}
@@ -230,7 +248,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           <section className="cal-home__card" aria-labelledby="cal-home-approve">
             <h2 id="cal-home-approve" className="oui-home__heading">To approve {approvals.length > 0 && <span className="cal-home__count">{approvals.length}</span>}</h2>
             {approvals.length === 0 ? (
-              <p className="oui-home__muted">Nothing to approve. When a rabbit proposes a time, it shows here.</p>
+              <p className="oui-home__muted" title="Rabbit time proposals show here.">Nothing to approve.</p>
             ) : (
               <ul className="cal-home__approvals">
                 {approvals.map(({ proposal, clash, checked }) => (
@@ -272,9 +290,11 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           )}
           <section className="cal-home__card" aria-labelledby="cal-home-upcoming">
             <h2 id="cal-home-upcoming" className="oui-home__heading">Upcoming</h2>
-            {upcomingEvents === "failed" && <p className="oui-home__muted" role="status">Couldn't check the next days.</p>}
+            {/* Same coverage as free time: a hidden calendar, an unread or omitted account leaves meetings out (Codex r9). */}
+            {readOk && !allCovered && <p className="oui-home__muted" role="status">Couldn&apos;t check every calendar for the next days.</p>}
+            {homeRead === "failed" &&<p className="oui-home__muted" role="status">Couldn't check the next days.</p>}
             {next.length === 0 ? (
-              <p className="oui-home__muted">{Array.isArray(upcomingEvents) ? "Nothing else this week." : " "}</p>
+              <p className="oui-home__muted">{readOk && allCovered ? "Nothing else this week." : " "}</p>
             ) : (
               <ul className="cal-home__upcoming">
                 {next.map((item) => (

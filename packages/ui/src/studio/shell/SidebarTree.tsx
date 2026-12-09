@@ -112,7 +112,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} />;
         break;
       case "project":
-        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} />;
+        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} />;
         break;
       case "workspace":
         element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={26} />;

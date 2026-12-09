@@ -206,13 +206,13 @@ describe("OpenClaw canonical Chat Provider adapter", () => {
     await vi.waitFor(() => expect(rpc.calls).toHaveLength(1));
 
     expect(rpc.calls[0]?.params).toMatchObject({
-      sessionKey: "agent:main:matrix-chat-1269997620b503168ffc3da2",
+      sessionKey: "agent:main:matrix-chat-8a14cf8efc3b9b0a9a94c2e4",
     });
     rpc.emit(agentEvent("assistant", { delta: "Finished" }, 1, {
-      sessionKey: "agent:main:matrix-chat-1269997620b503168ffc3da2",
+      sessionKey: "agent:main:matrix-chat-8a14cf8efc3b9b0a9a94c2e4",
     }));
     rpc.emit(agentEvent("lifecycle", { phase: "end" }, 2, {
-      sessionKey: "agent:main:matrix-chat-1269997620b503168ffc3da2",
+      sessionKey: "agent:main:matrix-chat-8a14cf8efc3b9b0a9a94c2e4",
     }));
     rpc.agentRun.resolve({
       runId: "openclaw-run-1",
@@ -224,11 +224,30 @@ describe("OpenClaw canonical Chat Provider adapter", () => {
     expect(events).toContainEqual({
       type: "state.updated",
       state: {
-        sessionKey: "agent:main:matrix-chat-1269997620b503168ffc3da2",
+        sessionKey: "agent:main:matrix-chat-8a14cf8efc3b9b0a9a94c2e4",
         agentId: "main",
       },
     });
     expect(events.at(-1)).toEqual({ type: "run.completed", outcome: "completed" });
+  });
+
+  // Fault: a run with no checkpoint (rewind or sharing invalidated it) falls back to a key derived from the chat id
+  // alone, and reattaches to the OpenClaw transcript that holds rewound turns or the owner's private memory.
+  it("opens a new session for every run that has no checkpoint to resume", async () => {
+    const adapter = (rpc: FakeRpc) => createOpenClawChatProviderAdapter({ rpc, homePath: "/home/matrix/home" });
+    const keyFor = async (runId: string) => {
+      const rpc = new FakeRpc();
+      const result = collect(adapter(rpc).start({ ...baseInput, runId }));
+      await vi.waitFor(() => expect(rpc.calls).toHaveLength(1));
+      rpc.agentRun.resolve({ runId: "openclaw-run-1", status: "ok" });
+      await result;
+      return (rpc.calls[0]?.params as { sessionKey: string }).sessionKey;
+    };
+    const first = await keyFor("canonical-run-1");
+    const afterInvalidation = await keyFor("canonical-run-3");
+    expect(afterInvalidation).toMatch(/^agent:main:matrix-chat-[0-9a-f]{24}$/);
+    expect(afterInvalidation).not.toBe(first);
+    expect(await keyFor("canonical-run-1")).toBe(first);
   });
 
   it("resumes with the adapter-private OpenClaw session key", async () => {
@@ -335,7 +354,7 @@ describe("OpenClaw canonical Chat Provider adapter", () => {
     expect(rpc.calls[1]).toMatchObject({
       method: "chat.abort",
       params: {
-        sessionKey: "agent:main:matrix-chat-1269997620b503168ffc3da2",
+        sessionKey: "agent:main:matrix-chat-8a14cf8efc3b9b0a9a94c2e4",
         runId: "canonical-run-1",
       },
     });

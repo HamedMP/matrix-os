@@ -6,8 +6,9 @@ import { invoke, onEvent } from '../lib/operator';
 import { desktopPlatform } from '../lib/desktop-platform';
 import { syncsNativeTitlebarOverlay } from '../lib/titlebar-chrome';
 import type { ThemeActive } from '@matrix-os/contracts/theme-file';
-import { useConnection } from './connection';
-import { ThemeRevisionConflict, applyActiveTheme, paintActiveTheme, readActiveTheme, serverThemesEnabled, takeThemeNotice } from './appearance-server-theme';
+import { accountThemeWriter, watchAccountAppearance } from './appearance-account-sync';
+import { isMatrixClientError } from '@matrix-os/client';
+import { paintActiveTheme, takeThemeNotice } from './appearance-server-theme';
 import { hostedAppTheme, type AppliedAppearanceTheme } from './appearance-app-theme';
 import { toast } from 'sonner';
 
@@ -39,6 +40,19 @@ function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = n
       .catch(error => console.warn('[appearance] titlebar overlay failed:', error));
   }
   const root = document.documentElement;
+  // Shared Settings components use the same semantic colors as the Web shell.
+  const { chrome } = painted;
+  const settingsColors = {
+    '--card': chrome.card,
+    '--card-foreground': chrome.cardForeground,
+    '--border': chrome.border,
+    '--muted-foreground': chrome.mutedForeground,
+    '--popover': chrome.popover,
+    '--popover-foreground': chrome.popoverForeground,
+    '--primary': chrome.primary,
+    '--primary-foreground': chrome.primaryForeground,
+  };
+  for (const [name, color] of Object.entries(settingsColors)) root.style.setProperty(name, color);
   const font = (FONT_OPTIONS.find(f => f.id === value.fontId) ?? FONT_OPTIONS[0]).family;
   const monoFont = (MONO_FONT_OPTIONS.find(f => f.id === value.monoFontId) ?? MONO_FONT_OPTIONS[0]).family;
   root.style.colorScheme = painted.mode;
@@ -56,6 +70,17 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
   let unsubscribeZoom: (() => void) | null = null;
   let media: MediaQueryList | null = null;
   let unsubscribeMode: (() => void) | null = null;
+  let accountSync: ReturnType<typeof watchAccountAppearance> | undefined;
+  let localMode = DEFAULT_APPEARANCE.mode;
+  let serverWritePending = false;
+  function paintAccountTheme(active: ThemeActive) {
+    const previous = get().serverTheme;
+    if (previous && active.revision < previous.revision) return;
+    if (!previous) localMode = get().mode;
+    set({ serverTheme: active, mode: active.mode, ...apply(get(), active) });
+    const notice = takeThemeNotice(active);
+    if (notice) toast(notice);
+  }
   let revision = 0;
   // Bounded, coalesced zoom writes; appearance edits wait for this writer.
   let zoomWriter: Promise<void> = Promise.resolve();
@@ -68,51 +93,49 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     zoomWriter = (async () => {
       while (zoomDirty) {
         zoomDirty = false;
-        try { await invoke('state:set', { key: 'appearance', value: payload(get(), get().zoom) }); }
+        try { await invoke('state:set', { key: 'appearance', value: payload({ ...get(), mode: get().serverTheme ? localMode : get().mode }, get().zoom) }); }
         catch (error) { console.warn('[appearance] persist failed:', error); set({ error: 'Could not save appearance. Please try again.' }); }
       }
       zoomWriting = false;
     })();
   }
   function wireEvents(): void {
-    unsubscribeZoom?.();
+    unsubscribeMode?.();
     unsubscribeZoom = onEvent('app:zoom-changed', ({ factor }) => {
       set({ zoom: clampZoom(factor) });
       if (!get().hydrated) return;
       zoomDirty = true;
       if (!get().pending) persistZoom();
     });
-    unsubscribeMode?.();
     media = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
     const listener = () => {
       const current = get();
       if (current.mode === 'system') set(apply(current, current.serverTheme));
     };
     media?.addEventListener?.('change', listener);
-    // Theme changes from Web or another device (system/theme.json) show when the window comes back.
+    accountSync = watchAccountAppearance(paintAccountTheme, () => {
+      const local = { ...get(), mode: localMode };
+      set({ serverTheme: null, mode: localMode, ...apply(local), ...(serverWritePending ? { pending: false } : {}) });
+      serverWritePending = false;
+    });
     const onFocus = () => { void get().refreshServerTheme(); };
     window.addEventListener('focus', onFocus);
-    unsubscribeMode = () => {
+    const cleanup = () => {
+      unsubscribeZoom?.();
+      unsubscribeZoom = null;
+      accountSync?.close();
+      accountSync = undefined;
+      window.removeEventListener('pagehide', cleanup);
       media?.removeEventListener?.('change', listener);
       window.removeEventListener('focus', onFocus);
     };
+    window.addEventListener('pagehide', cleanup);
+    unsubscribeMode = cleanup;
   }
   return {
     ...DEFAULT_APPEARANCE, resolvedMode: "light", appliedTheme: null, zoom: DEFAULT_ZOOM, hydrated: false, pending: false, error: null,
     serverTheme: null,
-    refreshServerTheme: async () => {
-      const api = useConnection.getState().api;
-      if (!serverThemesEnabled() || !api) return;
-      try {
-        const active = await readActiveTheme(api);
-        set({ serverTheme: active, mode: active.mode, ...apply(get(), active) });
-        const notice = takeThemeNotice();
-        if (notice) toast(notice);
-      } catch (error) {
-        // Keep painting the local cache; the next focus or change tries again.
-        console.warn('[appearance] theme read failed:', error instanceof Error ? error.name : typeof error);
-      }
-    },
+    refreshServerTheme: async () => { await accountSync?.refresh(); },
     load: async () => {
       const loadRevision = revision;
       try {
@@ -121,9 +144,11 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         const value = result.value && typeof result.value === 'object' ? result.value as Record<string, unknown> : {};
         const preferences = normalizeAppearance({ ...value, mode: value.theme });
         const zoom = typeof value.zoom === 'number' ? clampZoom(value.zoom) : 1;
+        unsubscribeMode?.();
+        unsubscribeMode = null;
+        localMode = preferences.mode;
         set({ ...preferences, ...apply(preferences), zoom, hydrated: true });
         applyZoomFactor(zoom);
-        void get().refreshServerTheme();
       } catch (error) {
         console.warn('[appearance] load failed:', error);
         set({ hydrated: false, error: 'Could not load appearance. Reload before making changes.', ...apply(get()) });
@@ -134,31 +159,40 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     update: async patch => {
       if (get().pending || !get().hydrated) return;
       const server = get().serverTheme;
-      const api = useConnection.getState().api;
-      if (server && api && (patch.themeId !== undefined || patch.mode !== undefined)) {
+      const session = accountSync?.current();
+      if (server && session && (patch.themeId !== undefined || patch.mode !== undefined)) {
         // system/theme.json has one writer (WS-2 themes.apply); never optimistic past a conflict.
+        serverWritePending = true;
         set({ pending: true, error: null });
         try {
-          const next = await applyActiveTheme(api, {
+          const next = await accountThemeWriter(session.api).apply({
             baseRevision: server.revision,
             ...(patch.themeId !== undefined ? { themeId: patch.themeId } : {}),
             ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
           });
-          set({ serverTheme: next, mode: next.mode, ...apply(get(), next), pending: false });
+          if (accountSync?.current() !== session) return;
+          paintAccountTheme(next);
+          serverWritePending = false;
+          set({ pending: false });
         } catch (error) {
-          set({ pending: false, error: error instanceof ThemeRevisionConflict ? 'Theme changed on another device. Showing the latest.' : 'Could not save appearance. Please try again.' });
-          if (error instanceof ThemeRevisionConflict) await get().refreshServerTheme();
+          if (accountSync?.current() !== session) return;
+          serverWritePending = false;
+          const conflict = isMatrixClientError(error) && error.code === 'conflict';
+          set({ pending: false, error: conflict ? 'Theme changed on another device. Showing the latest.' : 'Could not save appearance. Please try again.' });
+          if (conflict) await get().refreshServerTheme();
         }
         return;
       }
-      const next = normalizeAppearance({ ...get(), ...patch });
+      const next = normalizeAppearance({ ...get(), mode: server ? localMode : get().mode, ...patch });
       revision++;
       set({ pending: true, error: null });
       try {
         await zoomWriter;
         const savedZoom = get().zoom;
         await invoke('state:set', { key: 'appearance', value: payload(next, savedZoom) });
-        set({ ...next, ...apply(next, get().serverTheme), pending: false });
+        localMode = next.mode;
+        const active = get().serverTheme;
+        set({ ...next, mode: active?.mode ?? localMode, ...apply(next, active), pending: false });
         if (get().zoom !== savedZoom) zoomDirty = true;
       } catch (error) {
         console.warn('[appearance] persist failed:', error);

@@ -1,6 +1,23 @@
-import type { TreeChat, TreeComputer, TreeSession, TabView } from "@matrix-os/ui/studio";
-import type { StudioTabKind } from "@matrix-os/contracts/studio";
+import { tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
+
+/** Web windows keep only a path; the last ref opened per built-in path keeps its instance (D68 scope chip). */
+const MAX_REMEMBERED_REFS = 64;
+const builtinRefs = new Map<string, Extract<StudioTabRef, { kind: "builtin" }>>();
+
+export function rememberWebBuiltinRef(ref: StudioTabRef): void {
+  if (ref.kind !== "builtin") return;
+  builtinRefs.delete(ref.path);
+  builtinRefs.set(ref.path, ref);
+  if (builtinRefs.size > MAX_REMEMBERED_REFS) builtinRefs.delete(builtinRefs.keys().next().value!);
+}
+
+/** The Studio ref for a Web window, so its registered surface's D68 rail and scope apply. */
+export function webWindowRef(path: string, computerId: string): StudioTabRef | null {
+  if (!isStudioBuiltinPath(path)) return null;
+  return builtinRefs.get(path) ?? { kind: "builtin", computerId, path };
+}
 
 export function windowTabKind(path: string): StudioTabKind {
   if (path.startsWith("__terminal__")) return "terminal";
@@ -15,8 +32,11 @@ function sessionKind(path: string): TreeSession["kind"] {
 }
 
 /** Web windows are Studio tabs (R26): open ↔ tab, minimized ↔ background tab, same order. */
-export function webTabViews(windows: readonly AppWindow[], computer: TabView["computer"]): TabView[] {
-  return windows.map((win) => ({ id: win.id, title: win.title, kind: windowTabKind(win.path), badge: "none", computer }));
+export function webTabViews(windows: readonly AppWindow[], computer: TabView["computer"], computerId = "computer:primary"): TabView[] {
+  return windows.map((win) => ({
+    id: win.id, title: win.title, kind: windowTabKind(win.path), badge: "none", computer,
+    scope: tabSurfaceMeta(webWindowRef(win.path, computerId)).scope,
+  }));
 }
 
 export interface WebComputerInput { id: string; label: string; connected: boolean; windows: readonly AppWindow[] }

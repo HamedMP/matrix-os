@@ -10,8 +10,9 @@ import { isSettingsSectionId } from "../settings/SettingsView";
  * tab rendered from the registered surface; `openSettings` opens Settings at that section when it
  * exists there, else Settings' default page.
  */
-export function bindDesktopStudioHost(): () => void {
+export function bindDesktopStudioHost(options: { openRightPanel?: (tabId: string) => void } = {}): () => void {
   return studioHost.bind({
+    ...(options.openRightPanel ? { openRightPanel: options.openRightPanel } : {}),
     openTab(ref, options) {
       const surface = resolveTabSurface(ref, tabSurfaces.list());
       const previous = useTabs.getState().activeTabId;

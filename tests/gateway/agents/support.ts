@@ -1,6 +1,14 @@
 import { Kysely } from "kysely";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import type { AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import type { MiddlewareHandler } from "hono";
+import { isLocalTerminalAgentRoute, markVerifiedLocalTerminal } from "../../../packages/gateway/src/terminal-agent/local-token.js";
+
+/** Route fixtures below the auth middleware model only the hook requests as verified local traffic. */
+export const withVerifiedApprovalHooks: MiddlewareHandler = async (c, next) => {
+  if (isLocalTerminalAgentRoute(c.req.method, c.req.path)) markVerifiedLocalTerminal(c);
+  await next();
+};
 
 /** A fresh, real (PGlite) owner database for one test. */
 export async function createAgentsTestDb(): Promise<{ db: Kysely<AgentsDatabase>; close(): Promise<void> }> {

@@ -80,6 +80,7 @@ import type { CollaborationActorProofVerifier } from "./actor-proof.js";
 import type { SharedRunOwnerSource, SharedRunOwnerSourceDecision } from "./shared-run-owner-source.js";
 import { resolveSharedProviderReadiness, sharedNativeSelectionReady } from "./shared-provider-readiness.js";
 import type { CollaborationExecutionPolicyRepository } from "./execution-policy.js";
+import type { SharedRetryPartsSanitizer } from "../chat/shared-retry-parts.js";
 import { prepareSharedMatrixBotAdapter, resolveSharedMatrixBotReadiness, type SharedMatrixBotExtension } from "./shared-matrix-bot.js";
 export { prepareSharedMatrixBotAdapter, resolveSharedMatrixBotReadiness, type SharedMatrixBotExtension } from "./shared-matrix-bot.js";
 const SUPERVISOR_SOCKET = "/run/matrix-scope-runtime/supervisor.sock";
@@ -187,6 +188,8 @@ export async function deriveSharedAiEligibility(input: {
 }
 
 export async function createSharedAiRuntime(options: {
+  /** ENG-769: WS-13's Slack provenance producer for shared Chat retries (see chat/shared-retry-parts.ts). */
+  sanitizeRetryParts?: SharedRetryPartsSanitizer;
   db: Kysely<OwnerCollaborationDatabase>;
   repository: ChatRepository;
   chatScope: CollaborationChatScopeService;
@@ -276,6 +279,7 @@ export async function createSharedAiRuntime(options: {
   options.repository.setSharedAuthorizer(authorizeSharedChat);
   const commands = new CollaborationChatCommands({
     db: options.db,
+    ...(options.sanitizeRetryParts ? { sanitizeRetryParts: options.sanitizeRetryParts } : {}),
     authorize: authorizeSharedChat,
     runControls: options.runLoss,
     submitApproval: async () => {

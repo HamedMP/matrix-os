@@ -55,7 +55,8 @@ test("normal installer uses a disposable projection and ignores inherited binary
 
 test("archive validation rejects external links and preserves an exclusively owned destination", async () => {
   const f = await fixture(); const source = join(f.root, "source"); await mkdir(source);
-  await writeFile(join(source, "file"), "source"); await symlink("../outside", join(source, "link"));
+  // Keep the member safe under umask 0002 so validation reaches the external link.
+  await writeFile(join(source, "file"), "source", { mode: 0o600 }); await symlink("../outside", join(source, "link"));
   await writeFile(join(f.root, "outside"), "owner");
   const destination = join(f.root, "source.tar");
   await expect(sealMacVerificationArchive(source, destination, { allowSymlinks: true })).rejects.toThrow("archive link");

@@ -63,7 +63,7 @@ export interface AssistantState {
 
 export interface ProposalDecline {
   proposal: Proposal;
-  status: "saving" | "failed";
+  status: "undoable" | "saving" | "failed";
 }
 
 export interface CalendarState {
@@ -231,6 +231,7 @@ export interface StoreContext {
   set(update: (state: CalendarState) => CalendarState): void;
   connections(): readonly CalendarConnection[];
   connectionFor(accountId: string): CalendarConnection | null;
+  assignmentFor(calendarId: string): CalendarReadScope | undefined;
   now(): number;
   /** A process-unique id with a prefix, for temporary event ids and write ids. */
   nextId(prefix: string): string;

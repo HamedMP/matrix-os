@@ -33,7 +33,7 @@ const styles = {
   removed: { textDecoration: "line-through", opacity: 0.45 },
   remove: { marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "inherit", opacity: 0.6, font: "inherit" },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 14, fontSize: "0.8125rem" },
-  link: { fontFamily: "var(--matrix-font-mono, monospace)", fontSize: "0.8125rem", wordBreak: "break-all" },
+  link: { fontFamily: "var(--matrix-font-mono, monospace)", fontSize: "0.8125rem", wordBreak: "break-all", userSelect: "all" },
   error: { margin: "8px 0 0", fontSize: "0.8125rem", color: "var(--matrix-destructive)" },
 } satisfies Record<string, CSSProperties>;
 
@@ -53,12 +53,62 @@ function errorMessage(error: unknown): string {
   return "Couldn't prepare the share. Try again.";
 }
 
+function PublishedRunShare({ url, revoking, onRevoke }: { url: string; revoking: boolean; onRevoke: () => void }) {
+  const [sharing, setSharing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [shareNotice, setShareNotice] = useState("");
+  const canShare = typeof navigator.share === "function" && (navigator.canShare?.({ url }) ?? true);
+
+  async function shareLink() {
+    setSharing(true);
+    setShareNotice("");
+    try {
+      await navigator.share({ url });
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        setShareNotice("Couldn’t open sharing. You can copy the link above.");
+      }
+    } finally {
+      setSharing(false);
+    }
+  }
+
+  async function copyLink() {
+    const manualCopy = "Select and copy the link above.";
+    setCopied(false);
+    if (!navigator.clipboard?.writeText) {
+      setShareNotice(manualCopy);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareNotice("");
+      setCopied(true);
+    } catch (error) {
+      console.warn("Run share clipboard unavailable", error instanceof Error ? error.name : "UnknownError");
+      setShareNotice(manualCopy);
+    }
+  }
+
+  return (
+    <>
+      <p style={styles.summary}>Anyone with the link can see it. It is not indexed by search engines.</p>
+      <p style={styles.link}>{url}</p>
+      <div style={{ ...styles.row, flexWrap: "wrap" }}>
+        <Button variant="secondary" disabled={revoking || sharing} onClick={onRevoke}>Remove page</Button>
+        {canShare && <Button variant="secondary" disabled={revoking || sharing} onClick={() => { void shareLink(); }}>Share link</Button>}
+        <Button onClick={() => { void copyLink(); }}>{copied ? "Copied" : "Copy link"}</Button>
+      </div>
+      {shareNotice && <p role="status" style={styles.summary}>{shareNotice}</p>}
+    </>
+  );
+}
+
 export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [removed, setRemoved] = useState<ReadonlySet<number>>(() => new Set());
   const [showName, setShowName] = useState(false);
   const [pending, setPending] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,21 +191,9 @@ export function RunShareDialog({ client, runRef, onClose }: RunShareDialogProps)
             </div>
           </>
         ) : null}
-        {phase.kind === "published" ? (
-          <>
-            <p style={styles.summary}>Anyone with the link can see it. It is not indexed by search engines.</p>
-            <p style={styles.link}>{phase.published.url}</p>
-            <div style={styles.row}>
-              <Button variant="secondary" disabled={pending} onClick={() => { void revoke(phase.published.id); }}>Remove page</Button>
-              <Button onClick={() => {
-                void navigator.clipboard?.writeText(phase.published.url).then(() => setCopied(true)).catch((error: unknown) => {
-                  void error;
-                  setCopied(false);
-                });
-              }}>{copied ? "Copied" : "Copy link"}</Button>
-            </div>
-          </>
-        ) : null}
+        {phase.kind === "published" && (
+          <PublishedRunShare url={phase.published.url} revoking={pending} onRevoke={() => { void revoke(phase.published.id); }} />
+        )}
         {phase.kind === "revoked" ? <p style={styles.summary}>The page is gone. Its link now shows "not available".</p> : null}
       </div>
     </Dialog>

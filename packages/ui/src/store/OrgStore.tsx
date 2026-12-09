@@ -23,48 +23,48 @@ export function OrgStore({ client, orgId }: { client: StoreClient; orgId: string
     catch (error) { const code = codeOf(error); setNotice(code === "conflict" ? "Changed elsewhere · Review" : storeErrorCopy(code)); }
     finally { setBusy(false); reload(); }
   };
-  if (state.status === "loading") return <div className="mxs-pending" aria-busy="true" />;
-  if (state.status === "error") return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={reload}>Try again</Button></div>;
+  if (state.status === "loading") return <div className="mxst-pending" aria-busy="true" />;
+  if (state.status === "error") return <div className="mxst-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={reload}>Try again</Button></div>;
   return <OrgStoreBody store={state.value} busy={busy} notice={notice} act={act} />;
 }
 
 function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy: boolean; notice: string | null; act(action: Parameters<StoreClient["orgAction"]>[1]): void }) {
   const admin = store.role === "admin";
   return (
-    <section className="mxs-org" aria-labelledby="mxs-org-title">
-      <h2 id="mxs-org-title" className="mxs-page-title">{store.org.name} store <span className="mxs-muted">· {store.memberCount} member{store.memberCount === 1 ? "" : "s"}{admin ? " · you are an admin" : ""}</span></h2>
-      {notice ? <p className="mxs-banner" role="alert">{notice}</p> : null}
-      <section aria-labelledby="mxs-org-queue">
-        <h3 id="mxs-org-queue" className="mxs-section-title">{admin ? "Waiting for approval" : "Your requests"}</h3>
-        {store.queue.length === 0 ? <p className="mxs-muted">{admin ? "No requests are waiting." : "You have no requests waiting."}</p> : (
-          <ul className="mxs-rows">
+    <section className="mxst-org" aria-labelledby="mxst-org-title">
+      <h2 id="mxst-org-title" className="mxst-page-title">{store.org.name} store <span className="mxst-muted">· {store.memberCount} member{store.memberCount === 1 ? "" : "s"}{admin ? " · you are an admin" : ""}</span></h2>
+      {notice ? <p className="mxst-banner" role="alert">{notice}</p> : null}
+      <section aria-labelledby="mxst-org-queue">
+        <h3 id="mxst-org-queue" className="mxst-section-title">{admin ? "Waiting for approval" : "Your requests"}</h3>
+        {store.queue.length === 0 ? <p className="mxst-muted">{admin ? "No requests are waiting." : "You have no requests waiting."}</p> : (
+          <ul className="mxst-rows">
             {store.queue.map(request => (
-              <li key={request.id} className="mxs-row mxs-org-request">
-                <span className="mxs-row__text">
+              <li key={request.id} className="mxst-row mxst-org-request">
+                <span className="mxst-row__text">
                   <strong>{request.listingName}</strong>
-                  <span className="mxs-meta">{request.requester} · {new Date(request.createdAt).toLocaleDateString()}</span>
-                  {request.reason ? <q className="mxs-muted">{request.reason}</q> : null}
-                  {request.scopes.length ? <span className="mxs-muted">Can: {request.scopes.map(s => s.replace(".", ": ").replace(/_/g, " ")).join(" · ")}</span> : null}
+                  <span className="mxst-meta">{request.requester} · {new Date(request.createdAt).toLocaleDateString()}</span>
+                  {request.reason ? <q className="mxst-muted">{request.reason}</q> : null}
+                  {request.scopes.length ? <span className="mxst-muted">Can: {request.scopes.map(s => s.replace(".", ": ").replace(/_/g, " ")).join(" · ")}</span> : null}
                 </span>
                 {admin ? (
-                  <span className="mxs-installed__actions">
+                  <span className="mxst-installed__actions">
                     <Button variant="primary" size="sm" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "approved" })}>Approve</Button>
                     <Button variant="ghost" size="sm" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "declined" })}>Decline</Button>
                   </span>
-                ) : <span className="mxs-state-pill">Waiting</span>}
+                ) : <span className="mxst-state-pill">Waiting</span>}
               </li>
             ))}
           </ul>
         )}
       </section>
       {admin ? (
-        <section aria-labelledby="mxs-org-policy" className="mxs-form">
-          <h3 id="mxs-org-policy" className="mxs-section-title">Public apps for members</h3>
-          <div role="radiogroup" aria-labelledby="mxs-org-policy" className="mxs-radio-list">
+        <section aria-labelledby="mxst-org-policy" className="mxst-form">
+          <h3 id="mxst-org-policy" className="mxst-section-title">Public apps for members</h3>
+          <div role="radiogroup" aria-labelledby="mxst-org-policy" className="mxst-radio-list">
             {POLICIES.map(policy => (
-              <label key={policy.id} className="mxs-radio">
+              <label key={policy.id} className="mxst-radio">
                 <input type="radio" name="org-policy" checked={store.policy === policy.id} disabled={busy} onChange={() => act({ type: "set_policy", baseRevision: store.policyRevision, policy: policy.id })} />
-                <strong>{policy.label}</strong> <span className="mxs-muted">{policy.detail}</span>
+                <strong>{policy.label}</strong> <span className="mxst-muted">{policy.detail}</span>
               </label>
             ))}
           </div>
@@ -72,13 +72,13 @@ function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy
       ) : null}
       {/* R-OR-4: never "Approved by you · 0" as a list. */}
       {admin && store.approved.length > 0 ? (
-        <section aria-labelledby="mxs-org-approved">
-          <h3 id="mxs-org-approved" className="mxs-section-title">Approved by you · {store.approved.length} broad-access app{store.approved.length === 1 ? "" : "s"}</h3>
-          <ul className="mxs-rows">
+        <section aria-labelledby="mxst-org-approved">
+          <h3 id="mxst-org-approved" className="mxst-section-title">Approved by you · {store.approved.length} broad-access app{store.approved.length === 1 ? "" : "s"}</h3>
+          <ul className="mxst-rows">
             {store.approved.map(item => (
-              <li key={item.listingId} className="mxs-row">
-                <span className="mxs-row__text"><strong>{item.name}</strong></span>
-                <label className="mxs-inline-check"><input type="checkbox" checked={item.enabled} disabled={busy} onChange={e => act({ type: "set_approval", listingId: item.listingId, enabled: e.target.checked })} /> Allowed</label>
+              <li key={item.listingId} className="mxst-row">
+                <span className="mxst-row__text"><strong>{item.name}</strong></span>
+                <label className="mxst-inline-check"><input type="checkbox" checked={item.enabled} disabled={busy} onChange={e => act({ type: "set_approval", listingId: item.listingId, enabled: e.target.checked })} /> Allowed</label>
               </li>
             ))}
           </ul>

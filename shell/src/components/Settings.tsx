@@ -1,6 +1,7 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
+import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import Image from "next/image";
 import {
@@ -35,6 +36,7 @@ import { SystemSection } from "./settings/sections/SystemSection";
 import { AiUsageSection } from "./settings/sections/AiUsageSection";
 import { ChatImportSection } from "./settings/sections/ChatImportSection";
 import { BillingSection } from "./settings/sections/BillingSection";
+import { ComputersSection } from "./settings/sections/ComputersSection";
 import type { ComputerSetupSelection } from "./settings/sections/BillingPanel";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
 import { UserButton as AccountButton } from "./UserButton";
@@ -85,6 +87,7 @@ const sections = [
   { id: "identity-personality", label: "Identity & personality", icon: UserIcon },
   { id: "security", label: "Security", icon: ShieldIcon },
   { id: "billing", label: "Billing", icon: CreditCardIcon },
+  { id: "computers", label: "Computers", icon: MonitorIcon },
   { id: "cron", label: "Cron", icon: ClockIcon },
   { id: "system", label: "System", icon: MonitorIcon },
 ] as const;
@@ -185,7 +188,7 @@ interface SettingsProps {
     freePlan?: boolean;
   };
   onOpenAgentTerminal?: (action: TerminalLaunchAction) => void;
-  onOpenProviderTerminalSession?: (sessionId: string) => void;
+  onOpenProviderTerminalSession?: OpenSettingsTerminal;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   onOpenImportedChat?: (chatId: string) => void;
 }
@@ -484,6 +487,7 @@ function SettingsFrame({
                 <DefaultInstallsStep {...onboardingDefaultInstalls} />
               ) : null}
               {activeSection === "plugins" && <PluginsSection />}
+              {activeSection === "computers" && <ComputersSection />}
               {activeSection === "system" && <SystemSection billingActive={billingActive !== false} />}
             </main>
             {showMobileAccountFooter && <SettingsAccountFooter />}

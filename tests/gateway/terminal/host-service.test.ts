@@ -19,7 +19,9 @@ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await c
 async function fixture(holdLaunch = false) {
   const root = await mkdtemp("/tmp/t7svc-"); cleanup.push(() => rm(root, { recursive: true, force: true }));
   const closure = await terminalClosureFixture(); cleanup.push(() => rm(closure.dir, { recursive: true, force: true }));
-  const runtimeRoot = join(root, "runtime"), dir = join(runtimeRoot, "generations", closure.generation); await mkdir(join(dir, ".."), { recursive: true }); await rename(closure.dir, dir);
+  const runtimeRoot = join(root, "runtime"), generations = join(runtimeRoot, "generations");
+  await mkdir(generations, { recursive: true, mode: 0o755 });
+  await rename(closure.dir, join(generations, closure.generation));
   const home = join(root, "home"), namespaceRoot = join(root, "run"); await mkdir(home, { mode: 0o700 }); await mkdir(namespaceRoot, { mode: 0o700 });
   const uid = process.getuid!(), gid = process.getgid!(), supervisor = { pid: 10, ppid: 1, uid, gid, start: "10" }, host = { ...supervisor, pid: 20, ppid: 10, start: "20" }, nativeRoot = { ...host, pid: 30, ppid: 20, start: "30" };
   const units = new Map<string, boolean>(); let stopUncertain = true;

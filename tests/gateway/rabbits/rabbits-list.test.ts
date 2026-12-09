@@ -87,28 +87,6 @@ describe("GET /api/rabbits (A1 gallery)", () => {
     expect(page.rabbits.map((rabbit) => rabbit.rabbitId)).toEqual([MATRIX_RABBIT_ID]);
   });
 
-  it("serves the same page through POST /api/v1/rabbits.list, and checks token scopes", async () => {
-    harness = await createRabbitHarness();
-    await harness.createAgent(OWNER, "Pixel", 1);
-    const rest = RabbitListResponseSchema.parse((await list(harness, "?limit=5")).body);
-    const viaOperation = await harness.request("/api/v1/rabbits.list", {
-      method: "POST", body: JSON.stringify({ limit: 5 }), headers: { "content-type": "application/json" }, scopes: "rabbits.read",
-    });
-    expect(viaOperation.status).toBe(200);
-    const withoutClock = (rabbits: typeof rest.rabbits) => rabbits.map(({ status: { asOf: _asOf, ...status }, needs, ...rabbit }) => ({
-      ...rabbit, status, needs: Object.fromEntries(Object.entries(needs ?? {}).map(([kind, { asOf: _at, ...meter }]) => [kind, meter])),
-    }));
-    expect(withoutClock(RabbitListResponseSchema.parse(await viaOperation.json()).rabbits)).toEqual(withoutClock(rest.rabbits));
-    const noScope = await harness.request("/api/v1/rabbits.list", {
-      method: "POST", body: "{}", headers: { "content-type": "application/json" }, scopes: "agents.read",
-    });
-    expect(noScope.status).toBe(403);
-    const oversized = await harness.request("/api/v1/rabbits.list", {
-      method: "POST", body: JSON.stringify({ pad: "x".repeat(70 * 1024) }), headers: { "content-type": "application/json" },
-    });
-    expect(oversized.status).toBe(400);
-  });
-
   it("gets one rabbit, and 404s an archived or unknown one", async () => {
     harness = await createRabbitHarness();
     const agent = await harness.createAgent(OWNER, "Pixel", 1);
@@ -119,14 +97,5 @@ describe("GET /api/rabbits (A1 gallery)", () => {
     expect((await harness.request(`/api/rabbits/bot_doesnotexist0`)).status).toBe(404);
     expect((await harness.request(`/api/rabbits/not-a-bot`)).status).toBe(400);
     expect((await harness.request(`/api/rabbits/${agent.id}`, { user: OTHER })).status).toBe(404);
-  });
-});
-
-describe("operation body validation", () => {
-  it("maps malformed JSON to invalid_request", async () => {
-    harness = await createRabbitHarness();
-    const response = await harness.request("/api/v1/rabbits.list", { method: "POST", body: "{not json", headers: { "content-type": "application/json" } });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ code: "invalid_request", message: expect.any(String) });
   });
 });

@@ -18,16 +18,17 @@ function bar(tabs: TabView[]) {
 }
 
 describe("tab computer chip", () => {
-  it("shows only the computer icon when every tab is on one computer", () => {
+  // Figma section 89 (Tab · computer, Show mark off): with one computer the tab carries no computer chip at all;
+  // the computer is named in the tab's tooltip.
+  it("shows no computer chip when every tab is on one computer", () => {
     bar([
       { id: "a", title: "Terminal", kind: "terminal", computer: main },
       { id: "b", title: "Agents", kind: "app", computer: main },
     ]);
     const tab = screen.getByRole("tab", { name: /Terminal/ });
     expect(tab).not.toHaveTextContent("Main Computer");
-    expect(tab.querySelector("[data-icon-only='true']")).not.toBeNull();
-    // A tab's children are presentational; the chip's label still names the tab's computer.
-    expect(screen.getByRole("tab", { name: /Agents.*Main Computer, connected/i })).toBeInTheDocument();
+    expect(tab.querySelector(".st-machine-chip")).toBeNull();
+    expect(tab.closest(".st-tab")).toHaveAttribute("title", "Terminal · Main Computer");
   });
 
   it("names the computer on every tab when tabs come from different computers", () => {
@@ -35,7 +36,20 @@ describe("tab computer chip", () => {
       { id: "a", title: "Terminal", kind: "terminal", computer: main },
       { id: "b", title: "zsh", kind: "terminal", computer: mac },
     ]);
-    expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveTextContent("Main Computer");
+    expect(screen.getByRole("tab", { name: /Terminal/ })).toHaveTextContent("Main");
     expect(screen.getByRole("tab", { name: /zsh/ })).toHaveTextContent("This Mac");
+  });
+
+  // Visual QA (bugs/visual-rabbits-studio-view.md, Figma 3154:115928): "Rabbits" read "Rab…" beside a long
+  // "Main Computer" chip. Figma's tab chip is short ("Main", "This Mac"); the full name stays in the tooltip.
+  it("keeps the tab chip short: 'Main Computer' shows as 'Main', the full name stays accessible", () => {
+    bar([
+      { id: "a", title: "Rabbits", kind: "builtin", computer: main },
+      { id: "b", title: "zsh", kind: "terminal", computer: mac },
+    ]);
+    const chip = screen.getByRole("tab", { name: /Rabbits/ }).querySelector(".st-machine-chip");
+    expect(chip).toHaveTextContent(/^Main$/);
+    expect(chip).toHaveAttribute("title", expect.stringContaining("Main Computer"));
+    expect(screen.getByRole("tab", { name: /Rabbits/ })).toHaveTextContent("Rabbits");
   });
 });

@@ -5,7 +5,7 @@ import { muted, border } from "./agent-styles.js";
 
 const HARNESS_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi", agy: "Antigravity", hermes: "Hermes" };
 const ENTRY_STATE: Record<RaceEntry["state"], string> = { pending: "creating worktree…", running: "working", done: "done", failed: "failed" };
-const FAILURE: Record<NonNullable<RaceEntry["failure"]>, string> = { worktree: "worktree could not be created", spawn: "agent could not start", crash: "interrupted by a restart" };
+const FAILURE: Record<NonNullable<RaceEntry["failure"]>, string> = { worktree: "worktree could not be created", spawn: "agent could not start", crash: "interrupted by a restart", exit: "agent exited with an error" };
 
 /** Cells highlighted green: only where at least two racers have a value (RAC-5, vacuous-truth rule). */
 function bestCells(entries: readonly RaceEntry[]): Map<string, Set<string>> {

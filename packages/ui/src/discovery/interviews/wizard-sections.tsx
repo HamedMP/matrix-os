@@ -120,7 +120,7 @@ export function InterviewerCard({ interviewer, personas, update }: { interviewer
   const set = (change: Partial<InterviewDraft["interviewer"]>) => update((d) => ({ ...d, interviewer: { ...d.interviewer, ...change } }));
   return (
     <section className="mdisc-card">
-      <h3>Interviewer for this programme</h3>
+      <h3>Interviewer for this program</h3>
       <div className="mdisc-rabbit">
         <span className="mdisc-avatar" aria-hidden="true">{interviewer.name.slice(0, 1) || "T"}</span>
         <span className="mdisc-rabbit-text"><strong>{interviewer.name || "Tully"}</strong><span className="mdisc-muted">Curious, patient, plain words.</span></span>
@@ -160,7 +160,7 @@ export function PrivacyCard({ keepAudioOnHost, update }: { keepAudioOnHost: bool
       </label>
       <small id="mdisc-locked" className="mdisc-muted">Always on.</small>
       <label className="mdisc-switch-row">
-        <span><strong>Keep audio on the company computer</strong><small className="mdisc-muted">Only the reviewed transcript reaches the programme.</small></span>
+        <span><strong>Keep audio on the company computer</strong><small className="mdisc-muted">Only the reviewed transcript reaches the program.</small></span>
         <input type="checkbox" role="switch" checked={keepAudioOnHost} onChange={(e) => { const keep = e.target.checked; update((d) => ({ ...d, privacy: { ...d.privacy, keepAudioOnHost: keep } })); }} />
       </label>
     </section>

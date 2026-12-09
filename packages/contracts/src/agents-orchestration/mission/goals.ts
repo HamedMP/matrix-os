@@ -53,6 +53,8 @@ export const GoalSummarySchema = z.strictObject({
   subtitle: z.string().max(120),
   state: GoalRowStateSchema,
   specPath: z.string().max(512).nullable(),
+  /** "spec ✓", "spec · change" (changed since the layers were planned), or "—". */
+  specState: z.enum(["ok", "changed", "missing"]),
   specChangedAt: MissionTimestamp.nullable(),
   layersDone: z.number().int().min(0).max(20),
   layersPlanned: z.number().int().min(0).max(20),
@@ -103,15 +105,61 @@ export const GoalChildSchema = z.strictObject({
   harness: z.string().max(32),
   state: z.enum(["working", "blocked", "finished_unread", "failed", "done"]),
   computerName: z.string().max(64),
+  /** "own worktree", "tab". */
+  placement: z.string().max(60).nullable(),
+  /** The last output line or "no output for 42m"; never raw terminal bytes. */
+  lastLine: z.string().max(160).nullable(),
 });
+
+/** Where each drawer block came from ("from GitHub · 2m ago", "visual-qa pane · 1h ago"). */
+export const GoalSourcesSchema = z.strictObject({
+  layers: SourceStampSchema,
+  findings: z.string().max(60),
+  qa: z.strictObject({ label: z.string().max(60), at: MissionTimestamp }).nullable(),
+  agentsAt: MissionTimestamp.nullable(),
+});
+
+/** What a destroyed job computer left behind (85.22, capacity-and-job-computers.md JC-4). */
+export const GoalArchiveSchema = z.strictObject({
+  jobComputerId: MissionId,
+  jobLabel: z.string().max(64),
+  destroyedAt: MissionTimestamp,
+  costMinor: z.number().int().nonnegative(),
+  budgetMinor: z.number().int().nonnegative(),
+  /** "Merged #4230 · verified archive saved." */
+  outcome: z.string().max(160),
+  verified: z.boolean(),
+  keptUntil: MissionTimestamp.nullable(),
+  items: z.array(z.strictObject({
+    kind: z.enum(["bundle", "logs", "tests", "screenshots", "lessons", "pages"]),
+    label: z.string().max(120),
+    /** "12 MB", "kept", "in Postgres". */
+    size: z.string().max(40),
+  })).max(12),
+  /** The owner computer with headroom to resume on; null when none has room. */
+  resumeComputer: z.strictObject({ computerId: z.string().min(1).max(128), name: z.string().max(64) }).nullable(),
+});
+export type GoalArchive = z.infer<typeof GoalArchiveSchema>;
 
 export const GoalDetailSchema = z.strictObject({
   goal: GoalSummarySchema,
-  stall: z.strictObject({ since: MissionTimestamp, reason: z.string().max(160) }).nullable(),
+  /** "Studio v2 launch · 4 agents · build-server, Main computer". */
+  context: z.string().max(160),
+  stall: z.strictObject({
+    since: MissionTimestamp,
+    /** The agent that stopped ("ws9-d2-runs"). */
+    reason: z.string().max(160),
+    /** "Idle since 13:58 · Claude Max 96%." */
+    detail: z.string().max(160),
+    /** The recommended Move target, for "Move to Codex…"; null when none is ready. */
+    moveToLabel: z.string().max(40).nullable(),
+  }).nullable(),
   layers: z.array(GoalLayerSchema).max(20),
   findings: z.array(GoalFindingSchema).max(20),
   qa: z.array(z.strictObject({ surface: QaSurfaceSchema, result: QaResultSchema })).max(4),
   children: z.array(GoalChildSchema).max(50),
+  sources: GoalSourcesSchema,
+  archive: GoalArchiveSchema.nullable(),
 });
 export type GoalDetail = z.infer<typeof GoalDetailSchema>;
 

@@ -6,8 +6,8 @@
  * opens it in the composer.
  */
 import { useState } from "react";
-import { AlertCircle, Archive, Flag, FlagOff, Forward, Mail, MailOpen, Reply, ReplyAll, Sparkles, Trash2, X } from "lucide-react";
-import { EmptyState, Skeleton, Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator, askContextLabel } from "../../../_shared/office-ui";
+import { AlertCircle, ArrowLeft, ArrowRight, Flag, FlagOff, Forward, Mail, Package, Reply, ReplyAll, Sparkles, Trash2, X } from "lucide-react";
+import { EmptyState, Skeleton, Toolbar, ToolbarButton, ToolbarGroup, askContextLabel } from "../../../_shared/office-ui";
 import type { MailMessage, MailThread } from "../../../_shared/office-accounts/types/mail";
 import { sanitizeForQuote } from "../html";
 import type { DraftKind, MailState, ThreadKey } from "../model";
@@ -40,30 +40,28 @@ function Conversation({ thread, threadKey, flagged }: { thread: MailThread; thre
   const subject = thread.subject.trim() || "(no subject)";
   const expandedSet = new Set(expanded);
 
+  // M.1 thread toolbar: seven 16px icons 14px apart, Close at the far end.
   return (
     <div className="mail-reading">
       <Toolbar label="Conversation actions" className="mail-reading__toolbar">
         <ToolbarGroup label="Respond">
-          <ToolbarButton label="Reply" icon={<Reply size={15} />} shortcut="R" disabled={!canRespond} onClick={() => respond("reply")} />
-          <ToolbarButton label="Reply all" icon={<ReplyAll size={15} />} shortcut="A" disabled={!canRespond} onClick={() => respond("replyAll")} />
-          <ToolbarButton label="Forward" icon={<Forward size={15} />} shortcut="F" disabled={!canRespond} onClick={() => respond("forward")} />
-          {ui.askAbout && <ToolbarButton label="Ask about this" icon={<Sparkles size={15} />} showLabel onClick={() => ui.askAbout?.(askContextLabel({ kind: "message", text: subject, anchor: { label: "", ref: "" } }))} />}
+          <ToolbarButton label="Reply" icon={<Reply size={16} />} shortcut="R" disabled={!canRespond} onClick={() => respond("reply")} />
+          <ToolbarButton label="Reply all" icon={<ReplyAll size={16} />} shortcut="A" disabled={!canRespond} onClick={() => respond("replyAll")} />
+          <ToolbarButton label="Forward" icon={<Forward size={16} />} shortcut="F" disabled={!canRespond} onClick={() => respond("forward")} />
         </ToolbarGroup>
-        <ToolbarSeparator />
         <ToolbarGroup label="Triage">
-          <ToolbarButton label="Archive" icon={<Archive size={15} />} shortcut="E" onClick={() => void store.archive(keys)} />
-          <ToolbarButton label="Move to trash" icon={<Trash2 size={15} />} shortcut="#" onClick={() => void store.trash(keys)} />
+          <ToolbarButton label="Archive" icon={<Package size={16} />} shortcut="E" onClick={() => void store.archive(keys)} />
+          <ToolbarButton label="Move to trash" icon={<Trash2 size={16} />} shortcut="#" onClick={() => void store.trash(keys)} />
           <ToolbarButton
             label={flagged ? "Unflag" : "Flag"}
-            icon={flagged ? <FlagOff size={15} /> : <Flag size={15} />}
+            icon={flagged ? <FlagOff size={16} /> : <Flag size={16} />}
             pressed={flagged}
             shortcut="S"
             onClick={() => void store.setFlag(!flagged, keys)}
           />
-          <ToolbarButton label="Mark as unread" icon={<MailOpen size={15} />} shortcut="Shift+U" onClick={() => void store.markRead(false, keys)} />
+          <ToolbarButton label="Mark as unread" icon={<Mail size={16} />} shortcut="Shift+U" onClick={() => void store.markRead(false, keys)} />
         </ToolbarGroup>
-        <ToolbarSeparator />
-        <ToolbarButton label="Close conversation" icon={<X size={15} />} shortcut="Esc" onClick={() => store.closeThread()} />
+        <ToolbarButton className="mail-reading__toolbar-end" label="Close conversation" icon={<X size={16} />} shortcut="Esc" onClick={() => store.closeThread()} />
       </Toolbar>
       <div className="mail-reading__scroll">
         <h2 className="mail-reading__subject">{subject}</h2>
@@ -81,10 +79,22 @@ function Conversation({ thread, threadKey, flagged }: { thread: MailThread; thre
         </div>
         {canRespond && (
           <div className="mail-reading__respond">
-            <button type="button" className="oui-button" onClick={() => respond("reply")}><Reply size={14} aria-hidden="true" /> Reply</button>
-            <button type="button" className="oui-button" onClick={() => respond("replyAll")}><ReplyAll size={14} aria-hidden="true" /> Reply all</button>
-            <button type="button" className="oui-button" onClick={() => respond("forward")}><Forward size={14} aria-hidden="true" /> Forward</button>
+            <button type="button" className="oui-button" onClick={() => respond("reply")}><ArrowLeft size={12} aria-hidden="true" /> Reply</button>
+            <button type="button" className="oui-button" onClick={() => respond("replyAll")}><ArrowLeft size={12} aria-hidden="true" /> Reply all</button>
+            <button type="button" className="oui-button" onClick={() => respond("forward")}><ArrowRight size={12} aria-hidden="true" /> Forward</button>
           </div>
+        )}
+        {ui.askAbout && ui.agentOpen && (
+          <button
+            type="button"
+            className="mail-ask-chip"
+            aria-keyshortcuts="Meta+J Control+J"
+            onClick={() => ui.askAbout?.(askContextLabel({ kind: "message", text: subject, anchor: { label: "", ref: "" } }))}
+          >
+            <Sparkles size={14} className="mail-ask-chip__icon" aria-hidden="true" />
+            <span className="mail-ask-chip__label">Ask about “{subject}”</span>
+            <kbd className="mail-kbd" aria-hidden="true">⌘J</kbd>
+          </button>
         )}
       </div>
     </div>

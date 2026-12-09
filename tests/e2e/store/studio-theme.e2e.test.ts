@@ -17,7 +17,7 @@ it("updates the Store surface, action and open dialog when Studio Appearance cha
   ]);
   const markup = renderToStaticMarkup(createElement("section", { className: "matrix-store" },
     createElement(Button, { size: "sm" }, "Get"),
-    createElement(Dialog, { open: true, onClose: () => undefined, className: "mxs-dialog", "aria-label": "Install app" }, "Install app"),
+    createElement(Dialog, { open: true, onClose: () => undefined, className: "mxst-dialog", "aria-label": "Install app" }, "Install app"),
   ));
   const browser = await chromium.launch();
   try {
@@ -42,8 +42,8 @@ it("updates the Store surface, action and open dialog when Studio Appearance cha
         background: style(".matrix-store").backgroundColor,
         text: style(".matrix-store").color,
         action: style(".matrix-store button").backgroundColor,
-        dialog: style(".mxs-dialog").backgroundColor,
-        dialogText: style(".mxs-dialog").color,
+        dialog: style(".mxst-dialog").backgroundColor,
+        dialogText: style(".mxst-dialog").color,
       };
     });
     const light = await colors();

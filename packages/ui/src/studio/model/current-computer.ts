@@ -92,6 +92,6 @@ export function buildCurrentComputer(input: CurrentComputerInput): TreeComputer 
   const projects: TreeProject[] = input.projects
     .filter((project) => !project.archivedAt)
     .map((project) => ({ id: project.slug, name: project.name, meta: project.defaultBranch, sessions: byProject.get(project.slug) ?? [] }));
-  if (loose.length > 0) projects.push({ id: "__loose__", name: input.looseLabel ?? "Terminals", sessions: loose });
+  if (loose.length > 0) projects.push({ id: "__loose__", name: input.looseLabel ?? "Terminals", loose: true, sessions: loose });
   return { id: input.id, label: input.label, kind: input.kind, connection: input.connection, projects };
 }

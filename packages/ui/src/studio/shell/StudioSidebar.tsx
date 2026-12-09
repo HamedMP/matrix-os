@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Laptop, ListFilter, Plus, Server } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
@@ -8,6 +8,7 @@ import type { SidebarRow, TreeComputer } from "../model/session-tree.js";
 import { computerMeta, countRunning } from "../model/session-tree.js";
 import { clampPaneSplit } from "../model/layout.js";
 import { ComputerRow } from "./SidebarRows.js";
+import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
 import { SectionHeader } from "./SectionHeader.js";
 import { SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
@@ -55,7 +56,7 @@ function NoComputers({ search, onSearch, onAddComputer, onUseThisMac }: Pick<Stu
   );
 }
 
-function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarProps, "computers" | "selection" | "onSelect">) {
+function ComputersList({ computers, selection, onSelect, identities }: Pick<StudioSidebarProps, "computers" | "selection" | "onSelect"> & { identities: ReadonlyMap<string, ComputerIdentity> | null }) {
   const showAll = computers.length > 1;
   const running = computers.reduce((sum, c) => sum + countRunning(c), 0);
   const scrolls = computers.length + (showAll ? 1 : 0) > TOP_PANE_MAX_ROWS;
@@ -96,6 +97,7 @@ function ComputersList({ computers, selection, onSelect }: Pick<StudioSidebarPro
           label={computer.label}
           kind={computer.kind}
           connection={computer.connection}
+          identity={identities?.get(computer.id)}
           meta={computerMeta(computer)}
           stale={computer.stale}
           selected={selection === computer.id || !showAll}
@@ -148,15 +150,24 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
 export function StudioSidebar(props: StudioSidebarProps) {
   const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  // Computer identity (Figma section 89): the same deterministic marks the tabs use, only with several computers.
+  const computerIds = computers.map((computer) => computer.id).join("\n");
+  const identities = useMemo(() => (computers.length > 1 ? assignComputerIdentities(computerIds.split("\n")) : null), [computerIds, computers.length]);
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
   const selected = computers.find((c) => c.id === selection);
+  // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
+  const focusSearch = () => searchRef.current?.focus();
   return (
     <div className="st-sidebar" ref={container}>
-      <SidebarSearch value={search} onChange={onSearch} />
+      <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
-        <SectionHeader label="Computers" count={computers.length} actions={onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null} />
-        <ComputersList computers={computers} selection={selection} onSelect={onSelect} />
+        <SectionHeader label="Computers" count={computers.length} actions={<>
+          <IconButton icon={ListFilter} label="Filter computers" onClick={focusSearch} />
+          {onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null}
+        </>} />
+        <ComputersList computers={computers} selection={selection} onSelect={onSelect} identities={identities} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
         )}
@@ -166,13 +177,11 @@ export function StudioSidebar(props: StudioSidebarProps) {
         <SectionHeader
           label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
           note={selection === "all" ? "grouped by computer" : undefined}
-          actions={<>
-            <IconButton icon={ListFilter} label="Filter" />
-            {onNew ? <IconButton icon={Plus} label="New…" onClick={onNew} /> : null}
-          </>}
+          actions={<IconButton icon={ListFilter} label="Filter sessions" onClick={focusSearch} />}
         />
         {notice}
-        <SidebarTree rows={rows} {...tree} />
+        {/* Figma 3b.13: "+" sits on each computer row; a host without per-computer targeting gets its New there. */}
+        <SidebarTree rows={rows} {...tree} onNewInComputer={tree.onNewInComputer ?? (onNew ? () => onNew() : undefined)} />
       </div>
     </div>
   );

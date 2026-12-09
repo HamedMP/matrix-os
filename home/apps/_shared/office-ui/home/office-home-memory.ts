@@ -11,6 +11,8 @@ type HomeSnapshot = {
   cursors: Record<HomeListView, string | null>;
   pages: Record<HomeListView, number>;
   generation: number;
+  /** The gateway's pinned-set version the loaded pages share; a page with another one calls for a fresh read. */
+  pinsVersion?: string | undefined;
 };
 type Mutation = { kind: "pin" | "remove" | "restore"; item: OfficeHomeItem };
 type HomeMemory = { snapshot?: HomeSnapshot; removed: Map<string, number>; generation: number };
@@ -74,6 +76,8 @@ export function cacheHomeLists(key: string, recent: OfficeHomeListReply, pinned:
   const currentPages = entry.snapshot?.pages;
   if (currentPages && (currentPages.recent > pages.recent || currentPages.pinned > pages.pinned)) return "superseded";
   const keep = (item: OfficeHomeItem) => !stillRemoved(entry.removed, item);
+  // The two views straddled a pin change: read the pair again.
+  if (recent.pinsVersion !== pinned.pinsVersion) return "inconsistent";
   // The Pinned reply supplies both membership and count. If a separate read saw a newer
   // unpin, retry the pair before publishing a count for rows that no longer belong there.
   const recentById = new Map(recent.items.map((row) => [row.id, row]));
@@ -92,23 +96,42 @@ export function cacheHomeLists(key: string, recent: OfficeHomeListReply, pinned:
     return pin && pin.revision > item.revision ? pin : item;
   });
   publish(key, entry, { items, pinned: pinned.items, counts: pinned.counts, asOf: recent.asOf,
-    cursors: { recent: recent.nextCursor, pinned: pinned.nextCursor }, pages, generation });
+    cursors: { recent: recent.nextCursor, pinned: pinned.nextCursor }, pages, generation, pinsVersion: pinned.pinsVersion });
   return "applied";
 }
 
-/** Expanding reads a single page. A changed pin count calls for a fresh read of all the loaded pages. */
+/**
+ * Expanding reads a single page. The page is checked against the other view with the same rules as a
+ * full refresh: a newer revision of a row wins in both lists at once, and any disagreement (or a changed
+ * pin count) calls for a fresh read of all the loaded pages.
+ */
 export function cacheHomePage(key: string, view: HomeListView, cursor: string, reply: OfficeHomeListReply, generation: number): boolean {
   const entry = memory.get(key);
   const snapshot = entry?.snapshot;
   if (!entry || !snapshot || entry.generation !== generation || snapshot.cursors[view] !== cursor) return true;
-  const field = view === "recent" ? "items" : "pinned";
   const rows = reply.items.filter((item) => !stillRemoved(entry.removed, item));
   const pages = { ...snapshot.pages, [view]: Math.min(HOME_PAGE_CAP, snapshot.pages[view] + 1) };
-  const combined = mergeById(rows, snapshot[field]);
   const nextCursor = pages[view] < HOME_PAGE_CAP ? reply.nextCursor : null;
-  const changed = reply.counts.pinned !== snapshot.counts.pinned
-    || (view === "pinned" && reply.counts.pinned !== null && nextCursor === null && combined.length !== reply.counts.pinned);
-  publish(key, entry, { ...snapshot, [field]: combined, pages, cursors: { ...snapshot.cursors, [view]: nextCursor },
+  let items = view === "recent" ? mergeById(rows, snapshot.items) : snapshot.items;
+  let pinned = view === "pinned" ? mergeById(rows, snapshot.pinned) : snapshot.pinned;
+  let disagrees = false;
+  const pinnedComplete = (view === "pinned" ? nextCursor : snapshot.cursors.pinned) === null;
+  for (const row of rows) {
+    const other = (view === "recent" ? snapshot.pinned : snapshot.items).find((item) => item.id === row.id);
+    if (!other) {
+      if (view === "recent" && row.pinnedAt !== null && pinnedComplete) disagrees = true;
+      continue;
+    }
+    if (other.revision === row.revision) continue;
+    if (other.pinnedAt !== row.pinnedAt) disagrees = true;
+    const newer = other.revision > row.revision ? other : row;
+    items = replaceHomeRow(items, newer, false);
+    pinned = replacePinnedRow(pinned, newer);
+  }
+  // The pin set moved since the loaded pages were read (a swap keeps the count): read them again.
+  const changed = disagrees || reply.pinsVersion !== snapshot.pinsVersion || reply.counts.pinned !== snapshot.counts.pinned
+    || (view === "pinned" && reply.counts.pinned !== null && nextCursor === null && pinned.length !== reply.counts.pinned);
+  publish(key, entry, { ...snapshot, items, pinned, pages, cursors: { ...snapshot.cursors, [view]: nextCursor },
     counts: changed ? { ...snapshot.counts, pinned: null } : snapshot.counts });
   return !changed;
 }

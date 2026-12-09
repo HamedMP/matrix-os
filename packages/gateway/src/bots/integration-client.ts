@@ -16,6 +16,7 @@ import { REFRESH_LIMITS } from "../integrations/refresh/contracts.js";
 import { INTEGRATION_READ_SCOPE_HEADER } from "../integrations/scope-provenance.js";
 import { appIntegrationReplyBytes } from "@matrix-os/contracts";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../request-principal.js";
+import { BotBrokerActionError } from "./broker-actions.js";
 import { createPlatformIntegrationPacer } from "./platform-integration-pacing.js";
 
 const LIST_TIMEOUT_MS = 10_000;
@@ -55,6 +56,8 @@ export type BotIntegrationTransport = (ownerId: string, request: {
   /** Trusted server value; never serialized into the body or accepted from tool JSON. */
   processingClaim?: GoogleProcessingClaim;
   ownerConsentProof?: string;
+  /** Trusted authorization at the actual transport boundary, after any queue wait. */
+  beforeSend?: (signal: AbortSignal) => Promise<void>;
   signal: AbortSignal;
 }) => Promise<Response>;
 
@@ -152,6 +155,8 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
     try {
       response = await transport(ownerId, { ...request, signal: bounded });
     } catch (error: unknown) {
+      // The late guard refused before the transport sent anything. Keep the broker's definite refusal.
+      if (error instanceof BotBrokerActionError) throw error;
       console.warn("[bots] integration request failed:", error instanceof Error ? error.name : "UnknownError");
       // Once transport is entered, a lost response cannot prove a write/send failed.
       throw new BotIntegrationError("unavailable", mayHaveEffect);
@@ -167,7 +172,8 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
     }
   }
 
-  type CallInput = { service: string; action: string; label: string; connectionId?: string; params: Record<string, unknown>; read: boolean; processingClaim?: GoogleProcessingClaim };
+  type CallInput = { service: string; action: string; label: string; connectionId?: string; params: Record<string, unknown>; read: boolean; processingClaim?: GoogleProcessingClaim;
+    beforeSend?: (signal: AbortSignal) => Promise<void> };
   async function call(ownerId: string, input: CallInput, maxBytes: number, signal?: AbortSignal) {
     return send(ownerId, {
       method: "POST",
@@ -175,6 +181,7 @@ export function createBotIntegrationClient(transport: BotIntegrationTransport) {
       body: { service: input.service, action: input.action, label: input.label, params: input.params, ...(input.connectionId ? { connectionId: input.connectionId } : {}) },
       readScope: input.read,
       ...(input.processingClaim ? { processingClaim: input.processingClaim } : {}),
+      ...(input.beforeSend ? { beforeSend: input.beforeSend } : {}),
     }, CALL_TIMEOUT_MS, async (response, bounded) => {
       const result = CallResultSchema.safeParse(await readJson(response, maxBytes, bounded));
       if (!result.success) throw new BotIntegrationError("unavailable");
@@ -276,13 +283,13 @@ export function createPlatformIntegrationTransport(options: { baseUrl: string; m
         redirect: "error",
         signal: request.signal,
       });
-    });
+    }, request.beforeSend);
   };
 }
 
 /** The gateway's own integration routes, called in process for the owner. */
 export function createLocalIntegrationTransport(routes: Hono): BotIntegrationTransport {
-  return (ownerId, request) => {
+  return async (ownerId, request) => {
     // Local owner projection does not establish a machine-bound collection authority.
     if (request.processingClaim) throw new BotIntegrationError("unavailable");
     // This adapter is called by trusted server code, never by an app page.
@@ -297,11 +304,13 @@ export function createLocalIntegrationTransport(routes: Hono): BotIntegrationTra
     const headers = new Headers();
     if (request.body) headers.set("content-type", "application/json");
     if (request.readScope) headers.set(INTEGRATION_READ_SCOPE_HEADER, "read");
-    return Promise.resolve(local.request(request.path, {
+    await request.beforeSend?.(request.signal);
+    if (request.signal.aborted) throw new BotIntegrationError("unavailable");
+    return local.request(request.path, {
       method: request.method,
       headers,
       ...(request.body ? { body: JSON.stringify(request.body) } : {}),
       signal: request.signal,
-    }));
+    });
   };
 }

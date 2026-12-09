@@ -132,11 +132,11 @@ function Skeleton() {
 
 
 const GIT_MARKERS: Readonly<Record<string, { letter: string; label: string; color: string }>> = {
-  modified: { letter: "M", label: "Modified", color: "var(--warning, #d97706)" },
-  added: { letter: "A", label: "Added", color: "var(--success, #16a34a)" },
-  untracked: { letter: "U", label: "Untracked", color: "var(--success, #16a34a)" },
+  modified: { letter: "M", label: "Modified", color: "var(--warning-text, #775622)" },
+  added: { letter: "A", label: "Added", color: "var(--success-text, #13492f)" },
+  untracked: { letter: "U", label: "Untracked", color: "var(--success-text, #13492f)" },
   renamed: { letter: "R", label: "Renamed", color: "var(--accent, #2563eb)" },
-  deleted: { letter: "D", label: "Deleted", color: "var(--danger, #dc2626)" },
+  deleted: { letter: "D", label: "Deleted", color: "var(--danger-text, #8f432d)" },
 };
 
 /** F-15: git M/A markers for changed files of the active project. */

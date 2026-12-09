@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { StudioSubheader } from "@matrix-os/ui/studio";
 import { SurfaceChromeContext, type SurfaceChromeHost, type SurfaceChromeSpec } from "../desktop-shell/SurfaceChrome";
 
 export interface StudioSurfaceChromeProps {
@@ -12,22 +13,22 @@ export interface StudioSurfaceChromeProps {
 /**
  * The Studio Chat tab's chrome host (D38, Figma 3b.2 `3036:826`). Giving WorkTab a SurfaceChromeContext
  * makes it drop its standalone Chat navigation and inspector gutters; its title and actions render in
- * this subheader, overlaid like the OSWindow top bar so WorkTab's own top reservation still applies.
- * The Studio sidebar stays the only navigator.
+ * the shared subheader, overlaid like the OSWindow top bar so WorkTab's own top reservation still applies.
+ * The Studio sidebar stays the only navigator. Web's host renders the same `StudioSubheader`.
  */
 export function StudioSurfaceChrome({ fallbackTitle, context, children }: StudioSurfaceChromeProps) {
   const [chrome, setChrome] = useState<SurfaceChromeSpec | null>(null);
   const host = useMemo<SurfaceChromeHost>(() => ({ setChrome }), []);
-  const contextLabel = context.filter((part): part is string => typeof part === "string" && part.length > 0).join(" · ");
   const right = chrome?.actionsBeforeRightPane && chrome.rightPaneWidth ? chrome.rightPaneWidth : 0;
   return (
     <SurfaceChromeContext.Provider value={host}>
       <div className="st-surface-chrome">
-        <header className="st-surface-subheader" role="group" aria-label="Chat" style={{ right: `${right}px` }}>
-          {chrome?.hideTitle ? null : <span className="st-surface-subheader-title">{chrome?.title ?? fallbackTitle}</span>}
-          {contextLabel ? <span className="st-surface-subheader-context">{contextLabel}</span> : null}
-          <span className="st-surface-subheader-actions">{chrome?.rightActions}</span>
-        </header>
+        <StudioSubheader
+          title={chrome?.hideTitle ? undefined : chrome?.title ?? fallbackTitle}
+          context={context}
+          actions={chrome?.rightActions}
+          rightInset={right}
+        />
         {children}
       </div>
     </SurfaceChromeContext.Provider>

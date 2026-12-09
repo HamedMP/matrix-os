@@ -1,8 +1,8 @@
-// @vitest-environment jsdom
+// @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 import { ApprovalCard } from "../../../packages/ui/src/agents/ApprovalCard";
@@ -25,6 +25,7 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
   });
   afterEach(async () => {
     cleanup();
+    vi.restoreAllMocks();
     store?.stop();
     store = null;
     await services.close();
@@ -35,14 +36,19 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     caller: CALLER, harness: "claude", requestId: `req-${Math.random().toString(16).slice(2)}`, sessionGeneration: "sess-123456789", actionSummary: "Bash: git push origin main", actionDigest: DIGEST,
   });
 
-  it("shows the bound prompt and decides once; ⌘↵ approves once", async () => {
+  it.each([
+    { platform: "Linux x86_64", device: "linux", shortcut: "Ctrl+Enter", modifier: "ctrlKey" },
+    { platform: "MacIntel", device: "mac", shortcut: "⌘↵", modifier: "metaKey" },
+  ])("shows and handles the approval shortcut on $device", async ({ platform, device, shortcut, modifier }) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
     const approval = await raise();
     const client = createAgentsClient(gatewayTransport(services));
-    render(<ApprovalCard client={client} approvalId={approval.id} device="mac" autoFocus />);
+    render(<ApprovalCard client={client} approvalId={approval.id} device={device} autoFocus />);
     expect(await screen.findByText("Bash: git push origin main")).toBeInTheDocument();
     expect(screen.getByText(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/)).toHaveTextContent(`digest ${DIGEST.slice(0, 8)}`);
-    fireEvent.keyDown(window, { key: "Enter", metaKey: true });
-    expect(await screen.findByTestId("approval-done")).toHaveTextContent("Approved on mac");
+    expect(screen.getByRole("button", { name: "Approve" })).toHaveTextContent(shortcut);
+    fireEvent.keyDown(window, { key: "Enter", [modifier]: true });
+    expect(await screen.findByTestId("approval-done")).toHaveTextContent(`Approved on ${device}`);
     expect((await services.approvals.get(OWNER, approval.id)).decision).toBe("allow_once");
   });
 
@@ -51,6 +57,7 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     const client = createAgentsClient(gatewayTransport(services));
     render(<ApprovalCard client={client} approvalId={approval.id} device="mac" />);
     await screen.findByTestId("approval-card");
+    expect(screen.getByRole("button", { name: "Approve" })).toHaveTextContent(/^Approve$/);
     await services.approvalDecisions.decide({ approvalId: approval.id, revision: 1, decision: "deny", actionDigest: DIGEST, sessionGeneration: approval.sessionGeneration, clientRequestId: "phone-req-1", actor: { kind: "human", via: "mobile_action", device: "iPhone" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     const conflict = await screen.findByTestId("approval-conflict");

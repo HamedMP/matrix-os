@@ -12,7 +12,7 @@ export function ConnectionMethodCard({ title, description, recommended = false, 
   tooltip?: string;
   loading?: boolean;
 }) {
-  return <button type="button" className="matrix-ap-connection-choice matrix-ap-method-card" aria-pressed={selected} aria-busy={loading || undefined} disabled={disabled} onClick={onClick} title={tooltip}>
+  return <button data-studio-connection-action type="button" className="matrix-ap-connection-choice matrix-ap-method-card" aria-pressed={selected} aria-busy={loading || undefined} disabled={disabled} onClick={onClick} title={tooltip}>
     <span className="matrix-ap-method-icon" aria-hidden="true"><img src={codingAgentArtworkSrc(`/agents/settings/${method === "account" ? "user-round" : "key-round"}.svg`)} width="20" height="20" alt="" /></span>
     <span className="matrix-ap-method-copy">
       <strong>{title}{recommended ? <> <span className="matrix-ap-selected-tag">Recommended</span></> : null}</strong>

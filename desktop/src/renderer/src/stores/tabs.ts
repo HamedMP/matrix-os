@@ -6,6 +6,7 @@
 import { create } from "zustand";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 import { studioTabKey, type StudioTabRef } from "@matrix-os/contracts/studio";
+import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../shared/local-terminals";
 
 export type TabKind =
   | "home"
@@ -355,10 +356,12 @@ export const useTabs = create<TabsState>()((set, get) => ({
 
   reconcileTerminalSessions: (liveSessionNames) => set((state) => {
     const liveNames = new Set(liveSessionNames);
+    // The device core owns both local and SSH sessions. The gateway lists neither.
+    const missingFromGateway = (name?: string) =>
+      !name || (!name.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) && !liveNames.has(name));
     const removedIds: Record<string, true> = {};
     for (const tab of state.tabs) {
-      if (tab.kind === "terminal" && !tab.sharedScopeId
-        && (!tab.sessionName || !liveNames.has(tab.sessionName))) {
+      if (tab.kind === "terminal" && !tab.sharedScopeId && missingFromGateway(tab.sessionName)) {
         removedIds[tab.id] = true;
       }
     }
@@ -382,7 +385,7 @@ export const useTabs = create<TabsState>()((set, get) => ({
 
     const terminalSessionRequest = state.terminalSessionRequest
       && state.terminalSessionRequest.sessionName !== null
-      && !liveNames.has(state.terminalSessionRequest.sessionName)
+      && missingFromGateway(state.terminalSessionRequest.sessionName)
       ? null
       : state.terminalSessionRequest;
     if (!hasRemovedTabs && terminalSessionRequest === state.terminalSessionRequest) {

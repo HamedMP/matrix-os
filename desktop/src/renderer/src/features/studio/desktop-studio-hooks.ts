@@ -30,46 +30,7 @@ export function useShowReopenedHiddenTab(activeTabId: string | null): void {
   }, [activeTabId]);
 }
 
-// Text entry first (xterm's helper textarea, the Chat composer, an input), then an explicit tab stop. Never a
-// header button, which would show a focus ring nobody asked for.
-const PANE_FOCUS_TARGETS = ["textarea", "input:not([type='hidden'])", "[contenteditable='true']", "[tabindex='0']:not(button)"];
-const PANE_FOCUS_FRAMES = 60;
-
-function activePanel(activeTabId: string): HTMLElement | null {
-  for (const panel of document.querySelectorAll<HTMLElement>(".st-tab-panels [role='tabpanel']")) {
-    if (panel.getAttribute("aria-labelledby") === `st-tab-${activeTabId}`) return panel;
-  }
-  return null;
-}
-
-/**
- * After ⌘T, ⌘W, ⌘1–9 or any tab change, focus moves into the active pane when nothing else holds it (focus on
- * <body> or inside a pane that just hid), so typing reaches the new terminal or chat. Retries for a few frames
- * because a terminal attaches after the tab mounts. Focus held elsewhere (a dialog, the palette) is left alone.
- */
-export function useFocusActivePane(activeTabId: string | null): void {
-  useEffect(() => {
-    if (!activeTabId || typeof document === "undefined") return;
-    let frames = 0;
-    let handle = 0;
-    const attempt = () => {
-      const current = document.activeElement;
-      const idle = !current || current === document.body || current.closest("[role='tabpanel'][hidden]") !== null;
-      if (!idle) return;
-      const panel = activePanel(activeTabId);
-      for (const selector of PANE_FOCUS_TARGETS) {
-        const target = panel?.querySelector<HTMLElement>(selector);
-        if (target) {
-          target.focus({ preventScroll: true });
-          return;
-        }
-      }
-      if (++frames < PANE_FOCUS_FRAMES) handle = requestAnimationFrame(attempt);
-    };
-    attempt();
-    return () => cancelAnimationFrame(handle);
-  }, [activeTabId]);
-}
+export { useFocusActivePane } from "@matrix-os/ui/studio";
 
 /** Checklist facts come only from what really happened (R38); the store loads before anything is recorded. */
 export function useChecklistObservation({ status, connected, tabs, sessions, hydrated }: {

@@ -145,8 +145,12 @@ describe("channel-scoped native integration", () => {
     const fetchFn = vi.fn(async () => new Response(JSON.stringify({
       deviceCode: "d", userCode: "U", verificationUri: "https://app.matrix-os.com/auth/device", expiresIn: 600, interval: 5,
     }), { status: 200 }));
-    await requestDeviceCode({ fetchFn, baseUrl: "https://app.matrix-os.com", redirectUri: canary.authRedirectUri });
+    await requestDeviceCode({ fetchFn, baseUrl: "https://app.matrix-os.com", redirectUri: canary.authRedirectUri, hostName: "canary-laptop" });
     const body = JSON.parse(String((fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].body));
-    expect(body).toEqual({ clientId: "matrix-os-desktop", redirectUri: "matrixos-canary://auth?status=approved" });
+    expect(body).toEqual({
+      clientId: "matrix-os-desktop",
+      redirectUri: "matrixos-canary://auth?status=approved",
+      client: { kind: "electron_desktop", label: "Matrix OS", hostLabel: "canary-laptop" },
+    });
   });
 });

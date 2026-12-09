@@ -76,10 +76,11 @@ async function fetchJson(
   fetcher: Fetcher,
   path: string,
   init: RequestInit,
+  gatewayUrl = getGatewayUrl(),
 ): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetcher(`${getGatewayUrl()}${path}`, init);
+    response = await fetcher(`${gatewayUrl}${path}`, init);
   } catch (error) {
     console.warn("[provider-settings] Provider settings request failed:", error instanceof Error ? error.name : typeof error);
     throw new ProviderSettingsTransportError("unavailable");
@@ -117,12 +118,12 @@ async function fetchJson(
 }
 
 export function createProviderSettingsTransport(
-  options: { fetcher?: Fetcher } = {},
+  options: { fetcher?: Fetcher; gatewayUrl?: string } = {},
 ): ProviderSettingsTransport {
-  const fetcher = options.fetcher ?? fetch;
+  const read = (path: string, init: RequestInit) => fetchJson(options.fetcher ?? fetch, path, init, options.gatewayUrl);
   return {
     async getManagedCredit(signal) {
-      const value = await fetchJson(fetcher, providerSettingsManagedCreditPath, {
+      const value = await read(providerSettingsManagedCreditPath, {
         cache: "no-store", headers: { Accept: "application/json" }, signal: requestSignal(signal),
       });
       const parsed = ProviderManagedCreditObservationSchema.safeParse(value);
@@ -130,7 +131,7 @@ export function createProviderSettingsTransport(
       return parsed.data;
     },
     async getSnapshot(signal, options = {}) {
-      const value = await fetchJson(fetcher, providerSettingsSnapshotPath(options.refresh), {
+      const value = await read(providerSettingsSnapshotPath(options.refresh), {
         cache: "no-store",
         headers: { Accept: "application/json" },
         signal: requestSignal(signal, FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs),
@@ -146,7 +147,7 @@ export function createProviderSettingsTransport(
       if (new TextEncoder().encode(body).byteLength > MAX_MUTATION_BYTES) {
         throw new ProviderSettingsTransportError("invalid_request");
       }
-      const value = await fetchJson(fetcher, providerSettingsActionsPath, {
+      const value = await read(providerSettingsActionsPath, {
         method: "POST",
         cache: "no-store",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -169,13 +170,14 @@ export async function openWebProviderTerminalCommand(
   onOpenTerminal: (sessionId: string) => void,
   isIdentityCurrent: () => boolean,
   signal?: AbortSignal,
+  gatewayUrl = getGatewayUrl(),
 ): Promise<boolean> {
   const isCurrent = () => !signal?.aborted && isIdentityCurrent();
   if (!isCurrent()) return false;
   const ensured = await fetchJson(fetch, "/api/terminal/workspaces/ensure", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}), signal: requestSignal(signal),
-  });
+  }, gatewayUrl);
   const workspaceId = TerminalWorkspaceIdSchema.safeParse(
     ensured && typeof ensured === "object"
       ? (ensured as { workspace?: { id?: unknown } }).workspace?.id
@@ -190,6 +192,7 @@ export async function openWebProviderTerminalCommand(
       body: JSON.stringify({ name, cwd: "projects", command }),
       signal: requestSignal(signal),
     },
+    gatewayUrl,
   );
   const tabId = TerminalTabIdSchema.safeParse(
     created && typeof created === "object"
@@ -204,14 +207,16 @@ export async function openWebProviderTerminalCommand(
 export async function openWebProviderAgentSetup(
   harness: ProviderHarnessKind,
   onOpenTerminal: (sessionId: string) => void,
+  runtimeUrl = getGatewayUrl(),
+  isCurrent = () => getGatewayUrl() === runtimeUrl,
 ): Promise<boolean> {
-  const runtimeUrl = getGatewayUrl();
+  if (!isCurrent()) return false;
   return openProviderAgentSetup({
     harness,
     getCatalog: () => fetchJson(fetch, canonicalChatProviderCatalogPath(true, true), {
       signal: requestSignal(undefined, FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs), cache: "no-store",
-    }),
+    }, runtimeUrl),
     openCommand: (cmd) => openWebProviderTerminalCommand(["sh", "-lc", cmd], `setup-${harness}-${randomUUID().slice(0, 8)}`,
-      onOpenTerminal, () => getGatewayUrl() === runtimeUrl),
+      onOpenTerminal, isCurrent, undefined, runtimeUrl),
   });
 }

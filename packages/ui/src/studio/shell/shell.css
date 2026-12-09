@@ -37,11 +37,23 @@
 .st-pane-divider { height: 6px; margin: 2px 8px; cursor: row-resize; display: flex; align-items: center; justify-content: center; }
 .st-pane-divider::after { content: ""; width: 24px; height: 2px; border-radius: var(--studio-radius-full); background: var(--studio-border-strong); }
 
+/* Electron Studio dialog content inside the Desktop Radix dialog (DesktopStudioDialog, Figma Dialog `3032:415`) */
+.st-desktop-dialog { display: flex; flex-direction: column; gap: 8px; padding: 20px; min-height: 0; overflow: auto; }
+
+/* Settings in Studio's sidebar (Figma 3g.1 `3048:9886`): Back to app, then the nav filling the column (no card) */
+.st-settings-sidebar { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; padding: 8px 4px 0; }
+.st-settings-back { display: flex; align-items: center; gap: 8px; height: var(--studio-size-row); padding: 0 8px; border: 0; border-radius: var(--studio-radius-md); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-body); cursor: pointer; flex: none; }
+.st-settings-back:hover { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
+.st-settings-back:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: -2px; }
+.st-settings-back svg { width: 14px; height: 14px; }
+.st-settings-sidebar .mx-settings-nav { width: 100%; flex: 1; border: 0; background: transparent; padding: 4px 0; }
+
 /* Titlebar `3031:69` */
-/* While Studio shows, the dev-build / preview label sits inside Studio's titlebar instead of a separate
-   strip above it (Hamed P0 item 11). It overrides the banner's inline Matrix-theme colors. */
+/* While Studio shows, the dev-build / preview label sits in the middle of Studio's status bar instead of a
+   separate strip above the window (Hamed P0 item 11), clear of the tab strip. It overrides the banner's inline
+   Matrix-theme colors. */
 [data-studio-active] [data-status-banner] {
-  position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 41; height: var(--studio-size-titlebar); max-width: 36vw;
+  position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); z-index: 41; height: var(--studio-size-status-bar); max-width: 30vw;
   display: flex; align-items: center; padding: 0 8px !important; border: 0; background: transparent !important;
   color: var(--studio-text-faint) !important; font: var(--studio-text-small); pointer-events: none;
 }
@@ -89,17 +101,49 @@
   background: var(--studio-status-needs-you); box-shadow: 0 0 0 1.5px var(--studio-surface-chrome);
 }
 
+/* Customize the rail · popover `3453:239544` (section 91) */
+.st-rail-picker { width: 272px; min-width: 272px; max-height: min(560px, calc(100vh - 16px)); overflow-y: auto; }
+.st-rail-picker-header { padding: 8px 8px 4px; font: var(--studio-text-body-strong); color: var(--studio-text-primary); }
+.st-rail-picker-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.st-rail-picker-row {
+  display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 6px; border-radius: var(--studio-radius-sm);
+  font: var(--studio-text-body); color: var(--studio-text-primary); outline: none; user-select: none;
+}
+.st-rail-picker-row:hover, .st-rail-picker-row:focus-visible { background: var(--studio-surface-hover); }
+.st-rail-picker-row:focus-visible { box-shadow: inset 0 0 0 2px var(--studio-ring); }
+.st-rail-picker-row[draggable="true"] { cursor: grab; }
+.st-rail-picker-row[data-dragging="true"] { opacity: 0.5; }
+.st-rail-picker-row > svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-muted); }
+.st-rail-picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-rail-picker-row > .st-rail-picker-lock { color: var(--studio-text-faint); }
+.st-rail-picker-grip {
+  width: 6px; height: 10px; flex: none;
+  background-image: radial-gradient(circle, var(--studio-text-faint) 1px, transparent 1.2px); background-size: 3px 3.34px; background-position: 0 0;
+}
+.st-rail-picker-grip[data-empty="true"] { background-image: none; }
+.st-rail-picker-footer { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-rail-picker-footer > span { flex: 1; }
+.st-rail-picker-link {
+  border: 0; padding: 0; background: none; cursor: pointer; font: var(--studio-text-small-medium); color: var(--studio-text-primary);
+}
+.st-rail-picker-link:disabled { color: var(--studio-text-faint); cursor: default; }
+.st-rail-picker-link:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 2px; }
+.st-rail-picker-error { display: flex; align-items: center; gap: 8px; margin: 2px 8px; font: var(--studio-text-caption); color: var(--studio-status-failed); }
+.st-rail-picker-error > .st-rail-picker-link { margin-left: auto; font: var(--studio-text-caption-medium); }
+
 /* Sidebar */
 .st-sidebar { display: flex; flex-direction: column; min-height: 0; height: 100%; padding: 0 8px 0 8px; gap: 4px; background: var(--studio-surface-chrome); }
 .st-sidebar-top { flex: none; overflow: auto; }
 .st-sidebar-bottom { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Section header `3031:101` */
-.st-section-header { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding: 0 4px 0 8px; }
-.st-section-header-label { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-muted); }
-.st-section-header-count { font: var(--studio-text-caption); color: var(--studio-text-faint); }
-.st-section-header-note { font: var(--studio-text-caption); color: var(--studio-text-faint); }
-.st-section-header-spacer { flex: 1; }
+/* One line always (integration row 16): the label keeps its width, the note truncates first, actions never wrap. */
+.st-section-header { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding: 0 4px 0 8px; min-width: 0; white-space: nowrap; }
+.st-section-header-label { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-section-header-count { font: var(--studio-text-caption); color: var(--studio-text-faint); flex: none; }
+.st-section-header-note { font: var(--studio-text-caption); color: var(--studio-text-faint); flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-section-header-spacer { flex: 1; min-width: 4px; }
+.st-section-header > button, .st-section-header > .st-icon-btn { flex: none; }
 
 /* Rows: project `3031:122`, session `3031:150`, sidebar item `3179:121530` */
 .st-row {
@@ -125,6 +169,7 @@
   width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--studio-border-default); background: var(--studio-surface-base); flex: none;
   display: inline-flex; align-items: center; justify-content: center; font: var(--studio-text-caption-medium); color: var(--studio-text-primary);
 }
+.st-row-tile svg { width: 11px; height: 11px; }
 .st-row-hover-action { display: none; }
 .st-row:hover .st-row-hover-action, .st-row:focus-within .st-row-hover-action, .st-row[aria-selected="true"] .st-row-hover-action { display: inline-flex; }
 .st-row:hover .st-row-meta-hideable { display: none; }
@@ -151,6 +196,11 @@
 .st-tab[data-selected="true"] { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
 .st-tab svg { width: 14px; height: 14px; flex: none; }
 .st-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* D68 scope chip ("Company") */
+.st-tab-scope {
+  flex: none; padding: 0 5px; border-radius: var(--studio-radius-full); border: 1px solid var(--studio-border-default);
+  font: var(--studio-text-caption-medium); color: var(--studio-text-muted); line-height: 14px; white-space: nowrap;
+}
 .st-tab-close { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 4px; border: 0; background: transparent; color: var(--studio-text-muted); padding: 0; cursor: pointer; }
 .st-tab-close svg { width: 12px; height: 12px; }
 .st-tab-close:hover { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
@@ -258,11 +308,34 @@
 
 /* A rail's registered sidebar pane in the shared slot (D37) */
 .st-rail-pane { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
+/* Figma 31.1 sidebar footer: "Simple mode · Switch to Studio" */
+.st-simple-footer {
+  margin: auto 8px 8px; flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised);
+}
+.st-simple-footer > svg { width: 14px; height: 14px; color: var(--studio-text-muted); flex: none; }
+.st-simple-footer-label { flex: 1; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+.st-simple-footer-switch { border: 0; padding: 0; background: none; cursor: pointer; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-simple-footer-switch:hover { color: var(--studio-text-primary); }
+.st-simple-footer-switch:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 2px; }
+
+/* Studio terminal pane (D42, Figma 3b.1 `3035:1000`): header with title, directory, computer, controls, close */
+.st-terminal-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.st-pane-header { display: flex; align-items: center; gap: 8px; height: 36px; flex: none; padding: 0 6px 0 12px; min-width: 0; white-space: nowrap; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-base); }
+.st-pane-header-glyph { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
+.st-pane-header-title { font: 600 13px/18px var(--studio-font-mono); color: var(--studio-text-primary); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-pane-header-context { font: 400 12px/16px var(--studio-font-mono); color: var(--studio-text-faint); flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-pane-header-spacer { flex: 1; min-width: 8px; }
+.st-pane-header-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.st-pane-header > .st-machine-chip, .st-pane-header > button { flex: none; }
+.st-terminal-pane-body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 
 /* Studio Chat tab subheader (D38, Figma 3b.2 `3036:826`): overlaid like the OSWindow top bar */
 .st-surface-chrome { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .st-surface-subheader { position: absolute; top: 0; left: 0; z-index: 20; height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; min-width: 0; pointer-events: none; }
 .st-surface-subheader > * { pointer-events: auto; }
+.st-surface-subheader[data-layout="flow"] { position: static; flex: none; pointer-events: auto; }
+.st-surface-chrome > .st-surface-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .st-surface-subheader-title { font: var(--studio-text-body); font-weight: 500; color: var(--studio-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .st-surface-subheader-context { font: var(--studio-text-small); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 2 auto; }
 .st-surface-subheader-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
@@ -305,6 +378,27 @@
 .st-welcome-choice-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-welcome-choice-note { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-welcome-foot { margin: 0; display: inline-flex; align-items: center; gap: 4px; font: var(--studio-text-small); color: var(--studio-text-faint); }
+/* Live Figma 3a.1 `3040:5965` / 4.6 `3064:24559`: mark, heading, three 300 px cards side by side, Sign in, footer */
+.st-welcome > .st-welcome-body { gap: 28px; padding: 24px 24px 40px; overflow: auto; }
+.st-welcome-mark {
+  width: 44px; height: 44px; flex: none; background-color: var(--st-welcome-mark-light, var(--studio-text-primary));
+  mask-size: contain; mask-repeat: no-repeat; mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center;
+}
+[data-studio-theme="dark"] .st-welcome-mark, .st-root[data-studio-theme="dark"] .st-welcome-mark { background-color: var(--studio-text-primary); }
+.st-welcome-heading { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.st-welcome .st-welcome-lede { margin: 0; font: var(--studio-text-body); }
+.st-welcome .st-welcome-choices { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: 16px; width: auto; max-width: 932px; }
+.st-welcome .st-welcome-choice { flex-direction: column; align-items: stretch; gap: 10px; width: 300px; padding: 18px; }
+.st-welcome .st-welcome-choice[data-recommended="true"] { border: 1.5px solid var(--studio-action-primary); padding: 17.5px; }
+.st-welcome-choice-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.st-welcome-choice-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+.st-welcome-choice-icon svg { width: 18px; height: 18px; }
+.st-welcome .st-welcome-choice-title { font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); }
+.st-welcome-signin { margin: 0; display: inline-flex; align-items: center; gap: 6px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-welcome-signin-btn { height: 24px; padding: 0 8px; border: 0; border-radius: var(--studio-radius-md); background: none; cursor: pointer; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+.st-welcome-signin-btn:hover { background: var(--studio-surface-hover); }
+.st-welcome-signin-btn:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-welcome-footer { flex: none; height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 
 /* Offline card `3046:9966` and reconnect banner `3046:9545`: overlays, never shift the tab content */
 .st-offline-overlay { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--studio-surface-base) 55%, transparent); }
@@ -335,17 +429,25 @@
 .st-page-overlay > .st-full-page { border: 0; border-radius: 0; }
 
 /* Setup checklist `3096:51410` */
-.st-checklist { width: min(440px, 100%); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); background: var(--studio-surface-raised); padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--studio-shadow-card); }
-.st-checklist-head { display: flex; align-items: center; justify-content: space-between; }
-.st-checklist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.st-checklist-item { display: flex; gap: 10px; align-items: flex-start; }
-.st-checklist-item svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-faint); margin-top: 1px; }
-.st-checklist-item[data-checked="true"] svg { color: var(--studio-status-done); }
-.st-checklist-text { display: flex; flex-direction: column; gap: 2px; }
+/* Live Figma 3a.9 `3096:51410`: a card of divided rows, each with its action on the right */
+.st-checklist { width: min(620px, 100%); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); background: var(--studio-surface-raised); display: flex; flex-direction: column; overflow: hidden; box-shadow: var(--studio-shadow-card); }
+.st-checklist-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; }
+.st-checklist-heading { margin: 0; font: var(--studio-text-body-strong); color: var(--studio-text-primary); }
+.st-checklist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.st-checklist-item { display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--studio-border-default); }
+.st-checklist-item > svg { width: 20px; height: 20px; flex: none; color: var(--studio-text-faint); }
+.st-checklist-item[data-checked="true"] > svg { color: var(--studio-status-done); }
+/* Copy audit row 7, as live Figma 3a.9: a done row greys its title and keeps its short result line. */
+.st-checklist-item[data-checked="true"] .st-checklist-title { color: var(--studio-text-muted); }
+.st-checklist-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .st-checklist-title { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
 .st-checklist-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
-.st-checklist-keys { margin: 0; display: flex; align-items: center; gap: 6px; font: var(--studio-text-small); color: var(--studio-text-faint); }
-.st-empty-with-checklist { display: flex; flex-direction: column; align-items: center; gap: 20px; margin: auto; padding: 24px; }
+.st-checklist-action { flex: none; }
+/* Live Figma 3b.13 `3038:3943`: the card above, the empty state under it, the key hints last */
+.st-empty-with-checklist { display: flex; flex-direction: column; align-items: center; gap: 32px; margin: auto; padding: 24px; width: 100%; }
+.st-home-empty .st-empty-actions { justify-content: center; }
+.st-home-keys { margin: 20px 0 0; display: flex; align-items: center; gap: 20px; font: var(--studio-text-small); color: var(--studio-text-faint); }
+.st-home-keys > span { display: inline-flex; align-items: center; gap: 4px; }
 .st-page-covered { display: contents; }
 
 /* Computers page `3046:9018` and add chooser `3086:35717` */

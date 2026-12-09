@@ -25,6 +25,7 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
+        <textarea aria-label={`Input for ${win.title}`} />
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
       </div>
     );
@@ -69,6 +70,33 @@ async function pickView(title: string) {
 }
 
 describe("Web Studio", () => {
+  // Keep the real WebStudio/window-manager/tab boundary; only pane content is a fixture.
+  // Fault: Web tab activation/closing changes the selected panel without handing focus to its input.
+  it("focuses the active Web pane on mount, a numbered shortcut and closing the active tab", () => {
+    useWindowManager.setState({ windows: [
+      { id: "t1", title: "First", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+      { id: "t2", title: "Second", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
+    ], focusedWindowId: "t2" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for Second" }));
+    const first = screen.getByRole("tab", { name: /First/ });
+    first.focus();
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for First" }));
+    fireEvent.input(document.activeElement!, { target: { value: "unsent web draft" } });
+    expect(screen.getByRole("textbox", { name: "Input for First" })).toHaveValue("unsent web draft");
+    fireEvent.keyDown(document.activeElement!, { key: "2", code: "Digit2", ctrlKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for Second" }));
+    const previousInput = document.activeElement!;
+    fireEvent.keyDown(previousInput, { key: "1", code: "Digit1", ctrlKey: true });
+    expect(useWindowManager.getState().focusedWindowId).toBe("t1");
+    expect(previousInput.closest("[role=tabpanel]")).toHaveAttribute("hidden");
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for First" }));
+    act(() => { useWindowManager.getState().closeWindow("t1"); });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for Second" }));
+  });
+
   it("renders Desktop until Studio is chosen, then only Studio", () => {
     render(<WebViewHost />);
     expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
@@ -154,7 +182,7 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getByRole("button", { name: "apps page" }));
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
   });
 
   it("Settings opens the real Settings overlay, and the Apps page keeps tabs mounted", () => {
@@ -265,6 +293,8 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
+    // Visual QA (studio-palette-no-files): typing "Files" must find Files.
+    expect(useCommandStore.getState().commands.get("app:__file-browser__")?.label).toBe("Files");
     act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
     expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
     act(() => { useCommandStore.getState().commands.get("app:__settings__")!.execute(); });
@@ -358,7 +388,7 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    fireEvent.click(screen.getByRole("button", { name: "New…" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
   });
 

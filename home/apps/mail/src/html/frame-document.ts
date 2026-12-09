@@ -103,7 +103,7 @@ export function contentCss(input: FrameTheme): string {
   const root = `.${ROOT_CLASS}`;
   const base = `:where(${root})`;
   return [
-    `${root}{display:flow-root;box-sizing:border-box;margin:0;padding:${theme.padding}px;color:${theme.foreground};background:${theme.background};font-family:${theme.fontFamily};font-size:14px;line-height:1.5;overflow-wrap:anywhere;overflow-x:auto;color-scheme:${theme.scheme}}`,
+    `${root}{display:flow-root;box-sizing:border-box;margin:0;padding:${theme.padding}px;color:${theme.foreground};background:${theme.background};font-family:${theme.fontFamily};font-size:13px;line-height:18px;overflow-wrap:anywhere;overflow-x:auto;color-scheme:${theme.scheme}}`,
     `${base} a{color:${theme.link}}`,
     `${base} img{max-width:100%}`,
     `${base} blockquote{margin:0 0 0 .8em;padding:0 0 0 .8em;border-left:2px solid ${theme.border}}`,

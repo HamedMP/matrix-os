@@ -55,6 +55,26 @@ describe("Settings-only setup catalog negotiation", () => {
       expect(projected).toEqual(ordinary);
     }
   });
+  // Fault (WS-15 R5): Settings advertises Open setup in Terminal for an installed, stopped OpenClaw whose saved route no
+  // longer resolves, but the negotiated catalog returned runtime_not_runnable with no command, so setup dead-ended.
+  it("gives an installed OpenClaw with an unresolved saved route its setup command only on Settings negotiation", () => {
+    const start = { id: "openclaw_start", kind: "foreground_terminal" as const, label: "Start OpenClaw", command: "server-issued-openclaw-start" };
+    const openclaw = { ...instance, id: "openclaw_default", driverKind: "openclaw", availability: "runtime_unavailable",
+      setupActions: [start] } as unknown as Omit<CanonicalProviderInstanceDescriptor, "catalogRevision">;
+    const saved = { ...settings, accessSources: [], harnesses: [{ ...settings.harnesses[0]!, id: "harness_openclaw", harness: "openclaw",
+      enabled: true, configuredEnabled: true, enablementOrigin: "owner_configuration", accessSourceId: "src_gone",
+      authState: "authenticated", connectivity: "online" }] } as unknown as ProviderSettingsSnapshot;
+    const base = { instances: [openclaw], settings: saved, settingsRequired: true, settingsAvailable: true,
+      executableDriverKinds: ["openclaw"], systemRepairAction: () => action, now: new Date() };
+    const ordinary = applyHarnessSettings(base)[0]!;
+    expect(ordinary).toMatchObject({ availability: "unavailable", unavailabilityReason: "runtime_not_runnable", models: [], setupActions: [] });
+    const negotiated = applyHarnessSettings({ ...base, includeSettingsSetupActions: true })[0]!;
+    expect(negotiated).toMatchObject({ availability: "unavailable", unavailabilityReason: "runtime_not_runnable", models: [], setupActions: [start] });
+    // Without an executable runtime there is nothing to start: no command is offered.
+    expect(applyHarnessSettings({ ...base, executableDriverKinds: [], includeSettingsSetupActions: true })[0]!.setupActions)
+      .not.toContainEqual(start);
+  });
+
   it("opens the real server-issued Hermes setup through the authenticated route while keeping saved Off", async () => {
     const runtimeSource = async () => ({ runtime: { selected: "hermes" as const, transition: null,
       options: [{ id: "hermes" as const, displayName: "Hermes", installState: "installed" as const,

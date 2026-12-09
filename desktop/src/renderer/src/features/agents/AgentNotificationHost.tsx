@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { AgentToastCard, approvalFor, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
-import { studioHost } from "@matrix-os/ui/studio";
+import { AgentToastCard, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts, type InboxRowModel } from "@matrix-os/ui/agents";
+import { studioHost, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
-import { openTerminalSession } from "../mission-control/navigation-roots";
-import { desktopAgentsInbox } from "./shared";
+import { openAgentTerminal } from "./open-agent-terminal";
+import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
 /**
  * Electron's adapter for agent toasts: the shared card through the window's one toast
@@ -14,24 +14,26 @@ function Toasts() {
   const store = desktopAgentsInbox.store();
   const { toasts, needsYou, dismiss } = useAgentToasts(store);
   const shown = useRef(new Set<string>());
-  const close = useEffectEvent((id: string) => dismiss(id));
-  const open = useEffectEvent((id: string) => {
-    const row = toasts.find((candidate) => candidate.item.id === id);
+  const close = useEffectEvent((row: InboxRowModel) => dismiss(row));
+  const open = useEffectEvent((key: string) => {
+    const row = toasts.find((candidate) => inboxRowKey(candidate) === key);
     const target = row ? resolveOpenTarget(store, row.computerId, row.item.target) : undefined;
-    if (target && (target.kind === "terminal" || target.kind === "approval")) openTerminalSession(`${target.workspaceId}:${target.tabId}`);
-    dismiss(id);
+    // D63: a toast from another computer opens on that computer.
+    if (row && target && (target.kind === "terminal" || target.kind === "approval")) void openAgentTerminal(target, row.computerId);
+    if (row) dismiss(row);
   });
 
   useEffect(() => {
-    const ids = new Set(toasts.map((row) => row.item.id));
+    const ids = new Set(toasts.map(inboxRowKey));
     for (const id of shown.current) if (!ids.has(id)) toast.dismiss(`agents:${id}`);
     for (const row of toasts) {
+      const key = inboxRowKey(row);
       toast.custom(() => (
-        <AgentToastCard row={row} needsYou={needsYou} approval={approvalFor(store, row, "electron")}
-          onOpen={() => open(row.item.id)}
+        <AgentToastCard store={store} row={row} needsYou={needsYou} approval={approvalFor(store, row, "electron")}
+          onOpen={() => open(key)}
           onOpenInbox={() => studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__agents__" }, { title: "Agents", focus: true })}
-          onDismiss={() => close(row.item.id)} />
-      ), { id: `agents:${row.item.id}`, duration: Number.POSITIVE_INFINITY, onDismiss: () => close(row.item.id) });
+          onDismiss={() => close(row)} />
+      ), { id: `agents:${key}`, duration: Number.POSITIVE_INFINITY, onDismiss: () => close(row) });
     }
     shown.current = ids;
   }, [toasts, needsYou, store]);
@@ -48,5 +50,6 @@ export default function AgentNotificationHost() {
   // The server snapshot is the same read: the store is synchronous and has no server variant.
   const scope = useSyncExternalStore(useConnection.subscribe, readScope, readScope);
   const signedIn = useConnection((state) => state.status === "signed-in");
-  return signedIn ? <Toasts key={scope} /> : null;
+  const generation = useAgentsSourceGeneration(desktopAgentsSource);
+  return signedIn ? <Toasts key={`${scope}|${generation}`} /> : null;
 }

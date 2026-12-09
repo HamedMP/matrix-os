@@ -18,7 +18,7 @@ import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { StudioLauncherIcon } from "../studio/StudioLauncherIcon";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import { FIXED_DESKTOP_APPS, type DesktopAppConfig } from "../desktop-shell/desktop-apps";
-import { MATRIX_STORE_DESKTOP_APP, openMatrixStoreFromLauncher, withMatrixStoreApp } from "../store/store-desktop-app";
+import { MATRIX_STORE_DESKTOP_APP, openMatrixStoreFromLauncher, withMatrixStoreApp, withoutLegacyGallery } from "../store/store-desktop-app";
 import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
 import { useInstallAppFlow } from "../installed-apps/use-install-app-flow";
 import { countGridColumns, isLauncherGridKey, launcherGridKeyNavigates, nextLauncherGridIndex } from "./launcher-grid-navigation";
@@ -181,8 +181,9 @@ export default function AppLauncher({
   }, [contextMenu, launcherActive, onCloseLauncher, presentation]);
 
   const entries = useMemo<LauncherEntry[]>(() => {
+    const shownApps = withoutLegacyGallery(apps, storeEnabled);
     if (presentation !== "launchpad") {
-      const installed = apps.map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app }));
+      const installed = shownApps.map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app }));
       return storeEnabled ? [{ type: "fixed", key: MATRIX_STORE_DESKTOP_APP.path, name: MATRIX_STORE_DESKTOP_APP.name, app: MATRIX_STORE_DESKTOP_APP }, ...installed] : installed;
     }
     const fixedNames = new Set(FIXED_DESKTOP_APPS.map((app) => app.name.toLowerCase()));
@@ -208,7 +209,7 @@ export default function AppLauncher({
             : app,
         };
       }),
-      ...apps
+      ...shownApps
         .filter((app) => !fixedNames.has(app.name.toLowerCase()))
         .map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app })),
     ];
@@ -443,7 +444,8 @@ export default function AppLauncher({
                     <AppIcon url={appIconUrl(platformHost, entry.app, runtimeSlot)} name={entry.name} large={presentation === "launchpad"} />
                   )}
                   <span
-                    className="w-full truncate text-center text-sm font-medium"
+                    title={entry.name}
+                    className="w-full line-clamp-2 break-words text-center text-sm font-medium leading-tight"
                     style={{ color: "var(--text-primary)", textShadow: presentation === "launchpad" ? "0 1px 2px var(--bg-app)" : undefined }}
                   >
                     {entry.type === "shared" && seen.isNew(entry.target.scopeId) ? <NewAppDot /> : null}{entry.name}

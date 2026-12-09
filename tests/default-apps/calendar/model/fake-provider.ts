@@ -7,6 +7,7 @@ import {
   type CalendarEvent,
   type CalendarInfo,
   type CalendarProvider,
+  type CreateEventOptions,
   type EventChanges,
   type EventDraft,
   type EventResponse,
@@ -37,6 +38,9 @@ export class FakeCalendarProvider implements CalendarProvider {
   private held: Deferred[] = [];
   private heldReads: Deferred[] = [];
   private counter = 0;
+  /** Creates that asked for invitations and were not resolved to an earlier event. */
+  invitationsSent = 0;
+  private readonly fromProposal = new Map<string, CalendarEvent>();
 
   constructor(calendars: CalendarInfo[]) {
     this.calendars = calendars;
@@ -81,8 +85,19 @@ export class FakeCalendarProvider implements CalendarProvider {
     return events;
   }
 
-  async createEvent(draft: EventDraft, options: InviteOptions): Promise<CalendarEvent> {
+  async createEvent(draft: EventDraft, options: CreateEventOptions): Promise<CalendarEvent> {
     await this.write("createEvent", [draft, options]);
+    // Like a real adapter: one proposal on one calendar is one event, and only its first create invites.
+    const key = options.proposalId ? JSON.stringify([options.proposalId, draft.calendarId]) : undefined;
+    const earlier = key === undefined ? undefined : this.fromProposal.get(key);
+    if (earlier) return earlier;
+    if (options.sendInvites) this.invitationsSent += 1;
+    const event = this.newEvent(draft);
+    if (key !== undefined) this.fromProposal.set(key, event);
+    return event;
+  }
+
+  private newEvent(draft: EventDraft): CalendarEvent {
     this.counter += 1;
     const event: CalendarEvent = {
       id: composeEventId(draft.calendarId, `created${this.counter}`),

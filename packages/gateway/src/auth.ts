@@ -1,6 +1,7 @@
 import { ROUTINE_CLI_EXECUTION_PATH } from "@matrix-os/contracts/routine-cli";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { isDirectLoopbackCaller, isLocalTerminalAgentRoute } from "./terminal-agent/local-token.js";
+import { isDirectLoopbackCaller, isLocalTerminalAgentRoute, isTerminalTabTokenRoute, markVerifiedLocalTerminal } from "./terminal-agent/local-token.js";
+import { markVerifiedAgentTerminal, TERMINAL_TAB_TOKEN_PREFIX, type TerminalTabCredentials } from "./terminal-agent/tab-credential.js";
 import type { Context, MiddlewareHandler } from "hono";
 import {
   PREVIEW_TERMINAL_ACCESS_HEADER,
@@ -24,6 +25,7 @@ import {
   SAFE_PRINCIPAL_USER_ID,
   markAuthContextReady,
   markDelegatedRunPrincipal,
+  markVerifiedHumanDevice,
   markVerifiedRuntimeBearer,
   requireRequestPrincipal,
   setPlatformVerifiedPrincipal,
@@ -168,6 +170,20 @@ function readPlatformVerifiedUserId(c: Context, token: string): string | undefin
   return timingSafeCompare(proof, expected) ? userId : undefined;
 }
 
+const HUMAN_DEVICE_PROOF_PATTERN = /^(matrix-os-desktop|matrix-os-macos)\.([0-9]+)\.([a-f0-9]{64})$/;
+
+function verifyPlatformHumanDeviceProof(c: Context, token: string, userId: string): boolean {
+  const match = HUMAN_DEVICE_PROOF_PATTERN.exec(c.req.header("x-matrix-verified-human-device") ?? "");
+  if (!match) return false;
+  const [, client, expiresAt, proof] = match;
+  const expiry = Number(expiresAt);
+  if (!Number.isSafeInteger(expiry) || expiry <= Math.floor(Date.now() / 1000)) return false;
+  const expected = createHmac("sha256", token)
+    .update(`matrix-human-device:v1\0${userId}\0${client}\0${expiresAt}`)
+    .digest("hex");
+  return timingSafeCompare(proof, expected);
+}
+
 function isPreviewOwnerApiPath(path: string, webSocket: boolean): boolean {
   try {
     const decoded = decodeURIComponent(path);
@@ -257,11 +273,29 @@ export function authMiddleware(
     /** The local terminal-agent token for calls from inside this machine's terminals. */
     localTerminalAgentToken?: () => string | undefined;
     readApiPublicKey?: () => Promise<string | null | undefined>;
+    verifyTerminalTabToken?: TerminalTabCredentials["verify"];
   },
 ): MiddlewareHandler {
   const webhookProviders = options?.webhookProviders ?? new Set<string>();
 
   return async (c, next) => {
+    const authHeader = c.req.header("Authorization");
+    // Reserve terminal bearers before public and dev bypasses or any other identity verifier.
+    if (authHeader?.startsWith(`Bearer ${TERMINAL_TAB_TOKEN_PREFIX}`)) {
+      const remoteAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
+      const ref = token && isTerminalTabTokenRoute(c.req.method, new URL(c.req.raw.url).pathname)
+        && isDirectLoopbackCaller(remoteAddress, (name) => c.req.header(name))
+        ? await options?.verifyTerminalTabToken?.(authHeader.slice(7))
+        : undefined;
+      if (!ref) {
+        if (!rateLimiter.check(getClientIp(c))) return tooManyRequests(c);
+        return unauthorized(c);
+      }
+      markVerifiedRuntimeBearer(c);
+      markVerifiedAgentTerminal(c, ref);
+      return nextWithReady(c, next);
+    }
+
     const setTerminalAccess = (actorId: string, accessKey = token) => {
       if (!accessKey || !isPreviewTerminalPath(c.req.path)) return;
       const ownerId = verifyPreviewTerminalAccess({
@@ -398,7 +432,6 @@ export function authMiddleware(
       return nextWithReady(c, next);
     }
 
-    const authHeader = c.req.header("Authorization");
     const isWsUpgrade =
       WS_QUERY_TOKEN_PATHS.some((p) => normalizedPath === p) ||
       WS_QUERY_TOKEN_PATH_PATTERNS.some((pattern) => pattern.test(normalizedPath));
@@ -451,6 +484,7 @@ export function authMiddleware(
         return unauthorized(c);
       }
       markVerifiedRuntimeBearer(c);
+      markVerifiedLocalTerminal(c);
       return nextWithReady(c, next);
     }
 
@@ -546,6 +580,7 @@ export function authMiddleware(
       const platformUserId = readPlatformVerifiedUserId(c, token);
       if (platformUserId) {
         setPlatformVerifiedPrincipal(c, platformUserId);
+        if (verifyPlatformHumanDeviceProof(c, token, platformUserId)) markVerifiedHumanDevice(c);
         setTerminalAccess(platformUserId);
       }
       return nextWithReady(c, next);

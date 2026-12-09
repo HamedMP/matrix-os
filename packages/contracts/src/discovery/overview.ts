@@ -18,7 +18,7 @@ export const DiscoveryViewSchema = z.enum(DISCOVERY_VIEWS);
 export type DiscoveryView = z.infer<typeof DiscoveryViewSchema>;
 
 export const DISCOVERY_VIEW_LABELS: Record<DiscoveryView, string> = {
-  programmes: "Programmes",
+  programmes: "Programs",
   interviews: "Interviews",
   questionnaires: "Questionnaires",
   captures: "Capture sessions",
@@ -26,7 +26,7 @@ export const DISCOVERY_VIEW_LABELS: Record<DiscoveryView, string> = {
   sops: "SOPs",
   opportunities: "Opportunities",
   adoption: "Adoption",
-  settings: "Discovery settings",
+  settings: "Settings",
 };
 
 /**
