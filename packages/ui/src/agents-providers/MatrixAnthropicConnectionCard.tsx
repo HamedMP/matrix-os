@@ -6,6 +6,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MatrixAnthropicConnectSchema, type MatrixAnthropicConnection, type MatrixAnthropicDisconnect } from "@matrix-os/contracts";
 import type { MatrixAnthropicConnectionClient } from "./matrix-anthropic-connection-client.js";
 
+import { InfoTip } from "../studio/primitives/InfoTip.js";
+
+const OWNER_PERMISSION = "Only this computer’s owner can manage connections.";
+
 type ApiConnection = MatrixAnthropicConnection | MatrixOpenAiConnection;
 type ApiClient = MatrixAnthropicConnectionClient | MatrixOpenAiConnectionClient;
 const ACTION_ERROR = "Claude connection could not be updated. Check again.";
@@ -33,10 +37,10 @@ function sameAuthority(left: ApiConnection | null | undefined, right: ApiConnect
 }
 
 /** Matrix-only API connection; native Claude Code login and credential removal remain independent. */
-export function MatrixAnthropicConnectionCard({ actionRef, client, initialStatus, disabled, readOnly, refreshRevision = 0, provider = "anthropic", onChanged }: {
+export function MatrixAnthropicConnectionCard({ actionRef, client, initialStatus, disabled, readOnly, pageShowsReadOnlyNotice = false, refreshRevision = 0, provider = "anthropic", onChanged }: {
   actionRef?: ReportAccountTarget;
   client?: ApiClient; initialStatus?: ApiConnection | null;
-  disabled: boolean; readOnly: boolean; refreshRevision?: number; provider?: "anthropic" | "openai"; onChanged(): void;
+  disabled: boolean; readOnly: boolean; pageShowsReadOnlyNotice?: boolean; refreshRevision?: number; provider?: "anthropic" | "openai"; onChanged(): void;
 }) {
   const labelName = provider === "openai" ? "OpenAI" : "Claude";
   const vendorName = provider === "openai" ? "OpenAI" : "Anthropic";
@@ -56,7 +60,8 @@ export function MatrixAnthropicConnectionCard({ actionRef, client, initialStatus
   const status = receipt?.client === client && receipt?.observationSequence === observation.sequence ? receipt?.status : initialStatus ?? null;
   const busy = Boolean(client && active === client);
   const keyForm = client && form?.client === client ? form : null;
-  const blocked = disabled || readOnly || busy || status?.state === "read_only";
+  const connectionReadOnly = readOnly || status?.state === "read_only";
+  const blocked = disabled || busy || connectionReadOnly;
 
   useLayoutEffect(() => {
     if (!client) return;
@@ -158,8 +163,11 @@ export function MatrixAnthropicConnectionCard({ actionRef, client, initialStatus
   const label = busy ? "Updating connection…" : status ? STATE_LABEL[status.state]
     : client && initialStatus === undefined && error !== client ? "Checking connection…" : "Unavailable";
   return <article className="matrix-ap-subscription" aria-label={`${labelName} API connection`}
-    aria-description={readOnly || status?.state === "read_only" ? "Only this computer’s owner can manage connections." : undefined} aria-busy={busy ? "true" : undefined}>
+    aria-description={connectionReadOnly ? OWNER_PERMISSION : undefined} aria-busy={busy ? "true" : undefined}>
     <div className="matrix-ap-subscription-head"><strong>{provider === "openai" ? "OpenAI API" : "Claude · Anthropic API"}</strong>
+      {connectionReadOnly && !pageShowsReadOnlyNotice && (
+        <InfoTip label={`About ${labelName} connection permissions`}>{OWNER_PERMISSION}</InfoTip>
+      )}
       <span className="matrix-ap-status-chip" data-state={status?.state === "ready" ? "ready" : "attention"}><i aria-hidden="true"/>{label}</span>
     </div>
     <p className="matrix-ap-help">Billed by {vendorName}, separate from subscriptions and Matrix credit.</p>

@@ -153,8 +153,21 @@ it("ignores old-Computer completion and clears the transient key immediately", a
 it("does not advertise unavailable or nonowner connection actions", async () => {
   const native = client({ ...disconnected, state: "read_only", actions: [], supports: { rootChat: false, recipeBots: false } });
   setup(native); await screen.findByText("Read only");
+  const reason = screen.getByRole("button", { name: "About Claude connection permissions" });
+  fireEvent.focus(reason);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Only this computer’s owner can manage connections.");
   expect(screen.queryByRole("button", { name: "Connect Claude" })).toBeNull();
   expect(native.connect).not.toHaveBeenCalled();
+});
+
+it("uses the page notice when the whole Settings snapshot is read only", () => {
+  const native = client();
+  render(<YourSubscriptions snapshot={{ access: { mode: "read_only", reason: "remote_policy" }, harnesses: [], matrixAnthropicConnection: disconnected } as never}
+    capabilities={[]} matrixAnthropicClient={native} operationIds={{}} workflowStatus={{}} forbidden={false}
+    disabled={false} onOpen={vi.fn()} onRefresh={vi.fn()} />);
+  const card = screen.getByRole("article", { name: "Claude API connection" });
+  expect(card).toHaveAccessibleDescription("Only this computer’s owner can manage connections.");
+  expect(within(card).queryByRole("button", { name: /permissions/ })).toBeNull();
 });
 
 it("refresh cannot overwrite a later accepted connect", async () => {
