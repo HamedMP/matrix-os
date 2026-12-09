@@ -93,7 +93,7 @@ function FixtureBoard() {
           <h2 className="type-small-medium m-0 text-text-muted">Who is on what</h2>
           {FIGMA_BOARD.who.map((row) => (
             <div key={row.id} className="flex items-center gap-2.5 rounded-lg border border-border-default p-2.5">
-              {row.lead.kind === "person" ? <Avatar name={row.lead.initials} size={20} /> : <AgentMark agent={row.lead.agent} size={20} />}
+              {row.lead.kind === "person" ? <Avatar name={row.name} size={20} /> : <AgentMark agent={row.lead.agent} size={20} />}
               <div className="flex min-w-0 flex-1 flex-col">
                 <span className="type-body-medium truncate text-text-primary">{row.name}</span>
                 <span className="type-small text-text-muted">{row.line}</span>
@@ -108,7 +108,7 @@ function FixtureBoard() {
         <Menu label={`Assign ${picker.cardId}`} title={`Assign ${picker.cardId} to…`} anchor={anchor} open onClose={() => setPicker(null)} width={256}>
           <MenuLabel>People</MenuLabel>
           {FIGMA_ASSIGNEES.people.map((person) => (
-            <MenuItem key={person.id} lead={<Avatar name={person.initials} size={16} />} trail={<span className="type-caption text-text-faint">{person.meta}</span>}
+            <MenuItem key={person.id} lead={<Avatar name={person.name} size={16} />} trail={<span className="type-caption text-text-faint">{person.meta}</span>}
               onSelect={() => assign(picker.cardId, { kind: "person", initials: person.initials, name: person.name })}>{person.name}</MenuItem>
           ))}
           <MenuLabel>Agents</MenuLabel>
@@ -133,7 +133,7 @@ function Assignee({ who, onAssign }: { who: BoardCard["who"]; onAssign(element: 
   }
   return (
     <button type="button" aria-haspopup="menu" title="Reassign" onClick={(event) => onAssign(event.currentTarget)} className="-mx-1 flex min-w-0 items-center gap-1.5 rounded-sm px-1 hover:bg-surface-hover">
-      {who.kind === "person" ? <Avatar name={who.initials} size={16} /> : <AgentMark agent={who.agent} />}
+      {who.kind === "person" ? <Avatar name={who.name} size={16} /> : <AgentMark agent={who.agent} />}
       <span className={who.kind === "agent" && who.mono ? "type-mono truncate text-text-muted" : "type-small truncate text-text-primary"}>{who.name}</span>
     </button>
   );

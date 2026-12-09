@@ -75,6 +75,13 @@ describe("team model", () => {
     expect(row.buttons.map((button) => [button.label, button.primary])).toEqual([["Approve push", true], ["Show diff", false]]);
   });
 
+  it("names a decision by its source, never by its raw id", () => {
+    const row = inboxRow(item({ source: "decision", sourceRef: "ca91ab38-0d84-4789-9df8-b9eef95fb341", kind: "decision", harness: null, computerId: "studio-dev",
+      target: { kind: "decision", decisionId: "ca91ab38-0d84-4789-9df8-b9eef95fb341" } }), () => "Main computer");
+    expect(row.context).toBe("Question · Main computer");
+    expect(row.pill?.label).toBe("Needs you");
+  });
+
   it("gives info items no pill and leads computer items with a computer", () => {
     const row = inboxRow(item({ kind: "info", source: "computer", target: { kind: "computer", computerId: "kiki" }, harness: null, computerId: null }));
     expect(row.pill).toBeNull();

@@ -1,5 +1,6 @@
-import { CheckCheck, CircleCheck, Mail, Server } from "lucide-react";
+import { CircleCheck, Mail, Server } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import type { ActivityInboxItem, InboxCounts } from "@matrix-os/contracts/agents-orchestration";
 import type { ShellContext, SurfaceProps } from "@/platform/feature";
 import { useClient } from "@/platform/client";
@@ -25,10 +26,10 @@ function Frame({ tab, onTab, counts, onMarkAll, children }: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader title="Activity inbox" subtitle="Agents, rabbits and computers in one place" />
-      <div className="flex shrink-0 items-center border-b border-border-default pr-3 pl-5">
+      <div className="flex shrink-0 items-center border-b border-border-default py-2.5 pr-3 pl-5">
         <PageTabs<InboxTab> label="Show" value={tab} onChange={onTab} tabs={inboxTabs(counts)} />
         <span className="flex-1" />
-        <Button variant="ghost" icon={CheckCheck} onClick={onMarkAll}>Mark all read</Button>
+        <Button variant="ghost" onClick={onMarkAll}>Mark all read</Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
     </div>
@@ -55,7 +56,7 @@ function Row({ row, busy, onAction }: { row: InboxRowView; busy: string | null; 
       {row.buttons.length ? (
         <div className="flex gap-1.5 pt-1.5">
           {row.buttons.map((button) => (
-            <Button key={button.label} size="sm" variant={button.primary ? "primary" : "outline"} loading={busy === `${row.id}:${button.type}`} onClick={() => onAction(button)}>
+            <Button key={button.label} size="sm" variant={button.primary ? "primary" : "outline"} loading={busy === `${row.id}:${button.label}`} onClick={() => onAction(button)}>
               {button.label}
             </Button>
           ))}
@@ -118,18 +119,19 @@ function LiveInbox() {
     return () => clearInterval(timer);
   }, [load]);
 
-  const label = (id: string) => computers.find((computer) => computer.slot === id)?.label;
+  // Inbox items name the gateway's own computer id; with one computer that is the one we know.
+  const label = (id: string) => computers.find((computer) => computer.slot === id)?.label ?? (computers.length === 1 ? computers[0]!.label : undefined);
   const ctx = () => shellContext(client);
 
   const act = async (item: ActivityInboxItem, button: InboxButton) => {
-    const key = `${item.id}:${button.type}`;
+    const key = `${item.id}:${button.label}`;
     setBusy(key);
     try {
       await runInboxAction(ctx(), item, button);
       await load();
     } catch (error: unknown) {
       console.warn("[team] inbox action failed", button.type, error instanceof Error ? error.name : "UnknownError");
-      ctx().notify({ tone: "error", title: `Couldn't ${button.label.toLowerCase()}`, body: "It may have changed. Refreshed the list." });
+      ctx().notify({ tone: "error", title: `Couldn't ${button.label.toLowerCase()}`, body: actionErrorCopy(error) });
       await load();
     } finally {
       setBusy(null);
@@ -152,10 +154,60 @@ function LiveInbox() {
     <Frame tab={tab} onTab={setTab} counts={counts} onMarkAll={() => void markAll()}>
       {problem ? <ErrorBanner className="m-4" message={problem} action={<Button size="sm" variant="ghost" onClick={() => void load()}>Retry</Button>} /> : null}
       {(items ?? []).map((item) => (
-        <Row key={item.id} row={inboxRow(item, label)} busy={busy} onAction={(button) => void act(item, button)} />
+        item.target.kind === "decision"
+          ? <DecisionRow key={item.id} item={item} decisionId={item.target.decisionId} row={inboxRow(item, label)} onDone={() => void load()} />
+          : <Row key={item.id} row={inboxRow(item, label)} busy={busy} onAction={(button) => void act(item, button)} />
       ))}
       {items && items.length === 0 && !problem ? <CaughtUp /> : null}
     </Frame>
+  );
+}
+
+/** Safe copy for a failed inbox action: the SDK's fixed message, with the two cases people can act on. */
+function actionErrorCopy(error: unknown): string {
+  if (!isMatrixClientError(error)) return clientErrorMessage("unavailable");
+  if (error.code === "denied" || error.code === "unauthorized") return "Answer this from the agent's pane for now.";
+  if (error.code === "conflict" || error.code === "not_found") return "It changed or expired. The list is fresh now.";
+  return clientErrorMessage(error.code);
+}
+
+/** A decision gate (ORC-3): the options are the buttons; picking one answers the asker. */
+function DecisionRow({ item, decisionId, row, onDone }: { item: ActivityInboxItem; decisionId: string; row: InboxRowView; onDone(): void }) {
+  const client = useClient();
+  const [decision, setDecision] = useState<{ options: string[]; revision: number } | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    client.agents.decisions.get({ decisionId })
+      .then((result) => { if (!cancelled && result.decision.state === "open") setDecision({ options: result.decision.options, revision: result.decision.revision }); })
+      .catch((error: unknown) => console.warn("[team] decision unavailable", error instanceof Error ? error.name : "UnknownError"));
+    return () => { cancelled = true; };
+  }, [client, decisionId, item.revision]);
+  const choose = async (optionIndex: number) => {
+    if (!decision) return;
+    setBusy(optionIndex);
+    const ctx = shellContext(client);
+    try {
+      await client.agents.decisions.choose({ decisionId, choice: { optionIndex, revision: decision.revision, clientRequestId: `team-${crypto.randomUUID()}` } });
+      ctx.notify({ tone: "success", title: `Answered “${decision.options[optionIndex]}”` });
+      onDone();
+    } catch (error: unknown) {
+      console.warn("[team] decision choose failed", error instanceof Error ? error.name : "UnknownError");
+      ctx.notify({ tone: "error", title: "Couldn't send your answer", body: actionErrorCopy(error) });
+      onDone();
+    } finally {
+      setBusy(null);
+    }
+  };
+  const buttons: readonly InboxButton[] = decision
+    ? decision.options.map((option, index) => ({ type: "approve", label: option, primary: index === 0 }))
+    : row.buttons;
+  return (
+    <Row
+      row={{ ...row, preview: decision ? "" : row.preview, buttons }}
+      busy={busy === null ? null : `${row.id}:${decision?.options[busy] ?? ""}`}
+      onAction={(button) => void choose(buttons.findIndex((candidate) => candidate.label === button.label))}
+    />
   );
 }
 

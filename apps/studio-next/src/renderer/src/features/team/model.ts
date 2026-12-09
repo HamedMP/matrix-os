@@ -185,9 +185,23 @@ export function inboxLead(item: Pick<ActivityInboxItem, "source" | "target">): I
   return "agent";
 }
 
+const SOURCE_LABEL: Record<string, string> = {
+  terminal: "Terminal", coding_agent: "Agent", approval: "Approval", watchdog: "Watchdog", race: "Race",
+  chat: "Chat", rabbit: "Rabbit", computer: "Computer", decision: "Question",
+};
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Who raised the item: the pane name when it has one, else a readable source label (never a raw id). */
+function inboxName(item: ActivityInboxItem): string {
+  if (item.target.kind === "terminal" || item.target.kind === "approval") return item.target.tabId;
+  const ref = item.sourceRef.split(":").at(-1) ?? "";
+  if (ref && !UUID.test(ref) && /^[\w .-]{1,40}$/.test(ref)) return ref;
+  return SOURCE_LABEL[item.source] ?? "Activity";
+}
+
 export function inboxRow(item: ActivityInboxItem, computerLabel: (id: string) => string | undefined = () => undefined): InboxRowView {
   const computer = item.computerId ? computerLabel(item.computerId) ?? item.computerId : null;
-  const name = item.target.kind === "terminal" ? item.target.tabId : item.sourceRef.split(":").at(-1) ?? item.source;
+  const name = inboxName(item);
   const context = [name, item.harness, computer].filter((part): part is string => Boolean(part)).join(" · ");
   const pillKey = inboxPillKey(item.kind);
   return {

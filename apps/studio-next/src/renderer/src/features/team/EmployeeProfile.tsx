@@ -181,7 +181,7 @@ function ActivityCard({ figma, runs }: { figma: boolean; runs: RabbitRun[] | nul
       {lines.length ? lines.map((line, index) => (
         <p key={`${line.when}-${index}`} className="type-small m-0 flex gap-1.5">
           <span className="text-text-muted">{line.when}</span>
-          <span className="text-text-primary">{line.text}</span>
+          <span className="text-text-muted">{line.text}</span>
         </p>
       )) : <span className="type-small text-text-faint">{runs === null && !figma ? "Loading…" : "No runs yet."}</span>}
     </Card>

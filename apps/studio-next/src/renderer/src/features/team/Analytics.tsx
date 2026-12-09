@@ -32,7 +32,7 @@ function Tiles({ tiles }: { tiles: readonly AnalyticsTile[] }) {
       {tiles.map((tile) => (
         <div key={tile.label} className="flex flex-col gap-1 rounded-lg border border-border-default px-4 py-3.5">
           <span className="type-small text-text-muted">{tile.label}</span>
-          <span className="type-metric text-text-primary">{tile.value}</span>
+          <span className="type-title text-text-primary">{tile.value}</span>
           <span className={cx("type-small", tile.subTone === "done" ? "text-tint-text-done" : "text-text-muted")}>{tile.sub}</span>
         </div>
       ))}
