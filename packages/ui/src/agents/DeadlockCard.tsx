@@ -73,6 +73,9 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
   if (cycle === undefined) return <p className="text-xs" style={muted}>Reading the wait graph…</p>;
   if (cycle === null) return <p role="status" className="text-xs" data-testid="deadlock-cleared">This wait cycle has cleared.</p>;
   const primary = cycle.at(-1)!;
+  const project = computer?.nodes[primary.waiter.id]?.labels.project;
+  const context = project && cycle.every(edge => computer?.nodes[edge.waiter.id]?.labels.project === project)
+    ? project : computer?.name;
   const raised = { ...border, background: "var(--studio-surface-base, var(--card))" };
   function party(edge: WaitEdge, index: number) {
     const node = edge.waiter.kind === "node" ? computer?.nodes[edge.waiter.id] : undefined;
@@ -101,7 +104,7 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
     <div className="flex items-center gap-2"><h3 className="text-base font-semibold">Deadlock cycle</h3>
       <span className="rounded px-2 py-0.5 font-medium" style={PILL_STYLE.failed}>Deadlock</span>
       <AgentsInfoTip text="Each agent is waiting on the next agent in the cycle." />
-      <span className="ml-auto text-xs" style={muted}>{[computer?.name, detectedAt && formatAge(detectedAt, now)].filter(Boolean).join(" · ")}</span></div>
+      <span className="ml-auto text-xs" style={muted}>{[context, detectedAt && formatAge(detectedAt, now)].filter(Boolean).join(" · ")}</span></div>
     <div role="group" aria-label="Wait cycle" className="flex flex-wrap items-center justify-center gap-4 rounded-[10px] border p-5"
       style={{ background: PILL_STYLE.failed.background, borderColor: DOT.failed }}>
       {cycle.length === 2 ? <>
@@ -135,7 +138,7 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
       description="Stopping ends the terminal session. Its worktree and history stay."
       footer={<div className="flex justify-end gap-2">
         <Button tone="studio" variant="ghost" size="sm" onClick={() => setStopId(null)}>Cancel</Button>
-        <Button tone="studio" size="sm" onClick={() => {
+        <Button tone="studio" size="sm" variant="destructive" onClick={() => {
           setStopId(null);
           void act(() => client.sessions.stop(confirming.id));
         }}>Stop agent</Button>

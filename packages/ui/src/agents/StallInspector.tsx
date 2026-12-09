@@ -1,6 +1,6 @@
 import { Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { StallDetail } from "@matrix-os/contracts/agents-orchestration";
+import { WATCHDOG_STALL_MINUTES, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { PILL_STYLE } from "./inbox-presentation.js";
@@ -31,7 +31,7 @@ export function StallInspector({ client, itemId, title, subtitle }: { client: Ag
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-base font-semibold">{title}</h2>
         <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE.stalled}>Stalled{age && age !== "now" ? ` ${age}` : ""}</span>
-        <AgentsInfoTip text="The watchdog checks for progress after 10 minutes without output." />
+        <AgentsInfoTip text={`The watchdog checks for progress after ${WATCHDOG_STALL_MINUTES} minutes without output.`} />
       </div>
       <p className="mt-1 truncate text-xs" style={muted}>{subtitle}</p>
     </div>
@@ -61,7 +61,7 @@ export function StallInspector({ client, itemId, title, subtitle }: { client: Ag
       {detail.snapshot ? <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{detail.snapshot}</pre>
         : <p className="text-xs" style={muted}>{detail.snapshot === "" ? "The terminal screen was empty." : detail.screenState === "changed" ? "Output changed since the alert." : "No terminal snapshot available."}</p>}
       {detail.screenState === "unchanged" && age && age !== "now" && <p className="mt-2 font-mono text-xs" style={muted}>
-        No progress for {age} · watchdog threshold 10m
+        No progress for {age} · watchdog threshold {WATCHDOG_STALL_MINUTES}m
       </p>}
     </div>
   </>;

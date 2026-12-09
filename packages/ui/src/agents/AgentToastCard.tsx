@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { inboxPill } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsInboxStore } from "./inbox-store.js";
-import { inboxRowKey, type InboxRowModel } from "./inbox-model.js";
+import { Button } from "../Button.js";
+import { X } from "lucide-react";
+import type { InboxRowModel } from "./inbox-model.js";
 import { PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
-import { border, muted } from "./agent-styles.js";
+import { muted } from "./agent-styles.js";
 
 /**
  * One needs-you card for every surface's notification host (34.5, 3c.2). The host
@@ -23,7 +25,7 @@ export function AgentToastCard({ row, store, approval, needsYou, onOpen, onOpenI
   const cycle = row.item.source === "watchdog" && row.item.kind === "deadlock";
   function review() {
     if (!cycle) { onOpen(); return; }
-    store?.activityReview?.select(inboxRowKey(row));
+    store?.activityReview?.select({ computerId: row.computerId, itemId: row.item.id });
     onOpenInbox();
     onDismiss();
   }
@@ -33,12 +35,12 @@ export function AgentToastCard({ row, store, approval, needsYou, onOpen, onOpenI
     <div className="flex items-center gap-2 text-xs" style={muted}>
       <span className="min-w-0 flex-1 truncate">{rowSubtitle(row.item, row.computerName)}</span>
       <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE[pill]}>{PILL_LABEL[pill]}</span>
-      <button type="button" aria-label="Dismiss" className="px-1" onClick={onDismiss}>×</button>
+      <Button tone="studio" size="sm" variant="ghost" aria-label="Dismiss" onClick={onDismiss}><X size={14} aria-hidden /></Button>
     </div>
     {(!cycle && approval) || (row.item.preview ? <p className="line-clamp-2 text-xs">{row.item.preview}</p> : null)}
     <div className="flex items-center gap-2">
-      <button type="button" className="rounded-md border px-2.5 py-1 text-xs font-medium" style={border} onClick={review}>Review</button>
-      <button type="button" className="ml-auto text-[11px] underline" style={muted} onClick={onOpenInbox}>Open the inbox · {needsYou}</button>
+      <Button tone="studio" size="sm" variant="outline" onClick={review}>Review</Button>
+      <Button tone="studio" size="sm" variant="ghost" className="ml-auto" onClick={onOpenInbox}>Open the inbox · {needsYou}</Button>
     </div>
   </section>;
 }
