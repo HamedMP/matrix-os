@@ -646,7 +646,8 @@ without an entitlement, and a second client resolving the same route.
 
 - Host bundle apply and rollback must drain active in-process turns before
   stopping their owner. Keep independent terminal keepers running.
-- A planned gateway restart closes admission while existing turns finish.
+- A planned gateway restart waits for admitted turns and queued work to finish,
+  then closes admission atomically when idle.
   Preserve the caller connection and terminal holder through the drain.
 - A matrix-node update or rollback can restart the node manager while its
   separately supervised gateway, database and terminal programs continue.
