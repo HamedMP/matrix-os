@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { sql } from "kysely";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNativePlatformFixtureManager } from "../native-platform-db-test-helper.js";
 import { createTestPlatformDb as createPGliteDb } from "../platform-db-test-helper.js";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
@@ -10,6 +12,7 @@ describe("approved compute enrollment network grants", () => {
   // PGlite owns one SQL session. Give each transaction exclusive use of it.
   // Native PostgreSQL retains independent pooled connections for the races.
   const fixtures = createNativePlatformFixtureManager({
+    createPool: config => new pg.Pool({ ...config, max: 3 }),
     createFallback: () => createPGliteDb({ serializeTransactions: true }),
   });
   let db: PlatformDB;
@@ -32,7 +35,26 @@ describe("approved compute enrollment network grants", () => {
     for (const change of [{ owner: "other_owner" }, { revision: 2 }, { enrollmentId: randomUUID() }]) {
       expect(await claimNetworkKey(db, { ...binding, ...change }, at)).toMatchObject({ status: "denied" });
     }
-    const results = await Promise.all([claimNetworkKey(db, binding, at), claimNetworkKey(db, binding, at)]);
+    const race = () => Promise.all([claimNetworkKey(db, binding, at), claimNetworkKey(db, binding, at)]);
+    let claims: ReturnType<typeof race> | undefined;
+    if (process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL) {
+      try {
+        await db.transaction(async trx => {
+          await sql`SELECT 1 FROM compute_network_owners WHERE owner_id = ${binding.owner} FOR UPDATE`.execute(trx.executor);
+          claims = race();
+          // Both requests must be inside PostgreSQL while the third session holds the owner lock.
+          await vi.waitFor(async () => {
+            await sql`SELECT pg_stat_clear_snapshot()`.execute(trx.executor);
+            const waits = await sql`SELECT pid FROM pg_stat_activity
+              WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`.execute(trx.executor);
+            expect(waits.rows).toHaveLength(2);
+          }, { timeout: 1_500, interval: 25 });
+        });
+      } finally {
+        await claims;
+      }
+    }
+    const results = await (claims ?? race());
     expect(results.map(x => x.status).sort()).toEqual(["claimed", "limited"]);
   });
   it("counts reservations across different nodes of one owner and keeps other owners independent", async () => {
