@@ -460,3 +460,4 @@ export { NotificationSettingsPanel } from "./notifications/NotificationSettingsP
 export * from "./chat/ws5-index.js";
 export * from "./memory/index.js";
 export * from "./source-control/index.js";
+export * from "./studio-ports/index.js";
