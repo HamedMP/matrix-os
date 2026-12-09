@@ -67,3 +67,20 @@ it("shows the changed-file count after Changes, before and after the tab is open
   fireEvent.click(screen.getByRole("button", { name: "Commit 3 files" }));
   await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("Changes"));
 });
+
+// Fault (live QA, 3h.4): ⌘K "Source control" always opened on This Mac ("local"), which Web can't reach, so the
+// Agents inbox had no client there and diff-line comments never appeared. It must open on the focused computer.
+it("opens Source control from ⌘K on the focused computer, This Mac only when none is focused", async () => {
+  const { registerSourceControlStudio } = await import("../../../packages/ui/src/source-control/register-source-control-studio.js");
+  const { createFixtureSourceControlPort } = await import("../../../packages/ui/src/source-control/source-control-port.js");
+  const { setActiveContext } = await import("../../../packages/ui/src/studio/registry/top-bar-slots.js");
+  const host = { openTab: vi.fn(), openSettings: vi.fn() };
+  registerSourceControlStudio(host, () => createFixtureSourceControlPort());
+  const command = studioCommands.list().find((entry) => entry.id === "source-control.open")!;
+  setActiveContext({ computerId: "computer:primary", projectId: null, tabId: null });
+  command.run();
+  expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__source-control__" }, { title: "Source control" });
+  setActiveContext({ computerId: null, projectId: null, tabId: null });
+  command.run();
+  expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "local", path: "__source-control__" }, { title: "Source control" });
+});
