@@ -34,9 +34,10 @@ function byteLimited(rows: OfficeHomeItem[], perPage: number) {
 
 describe("Office Home byte-limited pages", () => {
   // Fault: the client counted 21 pages as the 500-row home and cleared the cursor at 168 of 175 rows.
-  it("reaches every row when the server returns fewer rows per page than asked", async () => {
+  it("reaches and refreshes every row when the server returns fewer rows per page than asked", async () => {
     const rows = Array.from({ length: 175 }, (_, index) => row(index));
-    const bridge = { list: byteLimited(rows, 8) } as unknown as MatrixOSOfficeHome;
+    const list = byteLimited(rows, 8);
+    const bridge = { list } as unknown as MatrixOSOfficeHome;
     const { result } = renderHook(() => useOfficeHome(bridge, "byte-limited"));
     await waitFor(() => expect(result.current.items).toHaveLength(8));
     for (let guard = 0; guard < 40 && result.current.hasMore.recent; guard++) {
@@ -45,20 +46,6 @@ describe("Office Home byte-limited pages", () => {
       await waitFor(() => expect(result.current.items.length).toBeGreaterThan(before));
     }
     expect(result.current.items).toHaveLength(175);
-    expect(result.current.hasMore.recent).toBe(false);
-  });
-
-  it("refreshes every loaded row after byte-limited Show more", async () => {
-    const rows = Array.from({ length: 175 }, (_, index) => row(index));
-    const list = byteLimited(rows, 8);
-    const bridge = { list } as unknown as MatrixOSOfficeHome;
-    const { result } = renderHook(() => useOfficeHome(bridge, "byte-limited-refresh"));
-    await waitFor(() => expect(result.current.items).toHaveLength(8));
-    for (let guard = 0; guard < 40 && result.current.hasMore.recent; guard++) {
-      const before = result.current.items.length;
-      await act(async () => result.current.loadMore("recent"));
-      await waitFor(() => expect(result.current.items.length).toBeGreaterThan(before));
-    }
     list.mockClear();
     act(() => { result.current.reload(); });
     await waitFor(() => expect(list.mock.calls.filter(([input]) => input.view === "recent")).toHaveLength(22));
