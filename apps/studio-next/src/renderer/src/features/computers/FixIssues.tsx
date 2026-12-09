@@ -22,7 +22,7 @@ const TAG: Record<string, { tag: string; tone: PillTone }> = {
 export function FixIssues() {
   const { nodes, refresh } = useComputeNodes();
   const [details, setDetails] = useState(false);
-  const cards: IssueCard[] = fixtureActive("figma")
+  const cards: IssueCard[] = fixtureActive("figma") || fixtureActive("figma-nodes")
     ? FIXTURE_ISSUES.map((item, index) => ({ key: `fx${index}`, tag: item.tag, tagTone: item.tagTone, title: item.title, issue: item.issue, actions: item.actions }))
     : nodes.flatMap((node) => node.issues.map((issue, index) => ({
       key: `${node.id}:${index}`, tag: TAG[issue.kind]?.tag ?? "Issue", tagTone: TAG[issue.kind]?.tone ?? "neutral",

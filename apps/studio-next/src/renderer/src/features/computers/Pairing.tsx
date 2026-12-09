@@ -64,7 +64,7 @@ export function PairingView({ pairing, onBack }: { pairing: PairingController; o
           <div className="mt-3.5 flex items-center gap-2">
             {state.phase === "approved" ? (
               <>
-                <Button variant="primary" disabled={!ready} onClick={() => openComputerTab({ id: `node:${state.nodeId ?? ""}`, name, slot: null, node: null })}>Open {name}</Button>
+                <Button variant="primary" disabled={!state.nodeId} onClick={() => openComputerTab({ id: `node:${state.nodeId ?? ""}`, name, slot: null, node: null })}>Open {name}</Button>
                 <Button variant="outline" onClick={onBack}>Add another</Button>
               </>
             ) : state.phase === "denied" || state.phase === "expired" ? (
