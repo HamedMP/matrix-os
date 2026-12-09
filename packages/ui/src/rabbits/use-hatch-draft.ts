@@ -147,6 +147,18 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
   /** After a failed start: tries the same start again (no draft is discarded). */
   const retryStart = useCallback(() => { setError(null); setStartTry((value) => value + 1); }, []);
 
+  /** At the draft cap: discard one unfinished draft (revision-checked), then start again in the freed slot. */
+  const discardChoice = useCallback(async (choice: HatchDraft) => {
+    try {
+      await client.drafts.discard(choice.draftId, choice.revision);
+      setResumeChoices((current) => current.filter((entry) => entry.draftId !== choice.draftId));
+      retryStart();
+    } catch (failure: unknown) {
+      console.warn("[rabbits] draft discard failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+      setError("That draft changed or is still hatching. Resume it instead, or try again.");
+    }
+  }, [client, retryStart]);
+
   const update = useCallback((fields: HatchDraftPayload) => {
     // Nothing changes while the hatch commit reads the draft, or while an interrupted hatch holds it (claimed).
     if (hatchingRef.current || latest.current?.hatchRequestId || conflict.current) return;
@@ -342,5 +354,5 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
   // An interrupted hatch holds this draft: fields lock and the only action is to finish (or Start over later).
   const claimed = Boolean(draft?.hatchRequestId);
   return { ready: draft !== null, payload, work, step, error, hatching, resumed, claimed, hasConflict, update, go, hatch, startOver,
-    retryStart, resolveConflict, resumeChoices, resumeDraft: (choice: HatchDraft) => adopt(choice, true) };
+    retryStart, resolveConflict, resumeChoices, resumeDraft: (choice: HatchDraft) => adopt(choice, true), discardChoice };
 }

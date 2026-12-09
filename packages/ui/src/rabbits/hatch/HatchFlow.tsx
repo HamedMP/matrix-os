@@ -28,6 +28,14 @@ function HatchReview({ payload, rabbits }: { payload: HatchDraftPayload; rabbits
   </section>;
 }
 
+/** A draft named by its name, else a bounded purpose, else "Untitled rabbit" (UI review P2-3). */
+function draftLabel(choice: { payload: HatchDraftPayload }): string {
+  if (choice.payload.name) return choice.payload.name;
+  const purpose = choice.payload.purpose?.trim();
+  if (purpose) return purpose.length > 40 ? `${purpose.slice(0, 39)}…` : purpose;
+  return "Untitled rabbit";
+}
+
 function StepBody({ hatch, rabbits }: { hatch: ReturnType<typeof useHatchDraft>; rabbits: readonly ReportsToRabbit[] }) {
   const { step, payload, update, work } = hatch;
   switch (step) {
@@ -137,9 +145,10 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
             <div className="matrix-rabbits-stale" role="alert">
               {hatch.error}
               {hatch.resumeChoices.map((choice) => (
-                <button key={choice.draftId} type="button" className="matrix-rabbit-back" onClick={() => hatch.resumeDraft(choice)}>
-                  Resume {choice.payload.name || choice.payload.purpose || `untitled ${choice.source} rabbit`}
-                </button>
+                <span key={choice.draftId} className="matrix-hatch-draft-choice">
+                  <button type="button" className="matrix-rabbit-back" onClick={() => hatch.resumeDraft(choice)}>Resume {draftLabel(choice)}</button>
+                  <button type="button" className="matrix-rabbit-back" onClick={() => void hatch.discardChoice(choice)}>Discard {draftLabel(choice)}</button>
+                </span>
               ))}
               {!hatch.ready && !hatch.resumeChoices.length ? <button type="button" className="matrix-rabbit-back" onClick={hatch.retryStart}>Try again</button> : null}
             </div>

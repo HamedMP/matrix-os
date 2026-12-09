@@ -90,4 +90,16 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
     expect(screen.getByLabelText("What is your rabbit for?")).toHaveProperty("value", "Find new projects");
     expect(client.drafts.discard).not.toHaveBeenCalled();
   });
+
+  it("lets the owner discard a draft at capacity to start fresh, with a bounded label (spec: Resume or Discard)", async () => {
+    const client = fakeClient();
+    vi.mocked(client.drafts.list).mockResolvedValue([discoveryDraft]);
+    client.drafts.create.mockRejectedValueOnce(new RabbitsClientError("capacity"));
+    openTemplates(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Discard Scout/ }));
+    await vi.waitFor(() => expect(client.drafts.discard).toHaveBeenCalledWith(discoveryDraft.draftId, discoveryDraft.revision));
+    // The start is retried once the slot is free.
+    await vi.waitFor(() => expect(client.drafts.create).toHaveBeenCalledTimes(2));
+  });
 });
