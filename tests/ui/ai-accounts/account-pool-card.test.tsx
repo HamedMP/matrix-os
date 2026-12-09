@@ -68,8 +68,21 @@ describe("AccountPoolCard", () => {
     render(<AccountPoolCard client={api} />);
     fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
     expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
+    expect(screen.getByRole("status").textContent).toBe("key-b, position 1 of 2.");
     await act(async () => undefined);
     expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "key-b" }, { accountRef: "personal-max" }, { accountRef: "key-a" }] });
+  });
+
+  it("can remove a manual-only account from its menu and undo the removal", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    expect(await screen.findByRole("button", { name: "About team keys" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("button", { name: "personal-max options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from pool" }));
+    expect(screen.queryByRole("button", { name: "personal-max options" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByRole("button", { name: "personal-max options" })).toBeTruthy();
+    expect(api.updates).toHaveLength(0);
   });
 
   it("keeps the owner's order on a conflict and offers Keep mine / Use theirs", async () => {

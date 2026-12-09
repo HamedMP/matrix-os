@@ -13,6 +13,7 @@ import { PoolConflictError, type AccountPoolClient } from "./pool-client.js";
 import { PoolFallbackOrder } from "./PoolFallbackOrder.js";
 import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
+import { InfoTip } from "../studio/primitives/InfoTip.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { Ellipsis } from "lucide-react";
 
@@ -22,8 +23,8 @@ const POLICY_LABELS: Record<PoolLimitPolicy, string> = {
 };
 
 const POLICY_HELP: Record<PoolLimitPolicy, string> = {
-  ask: "Pause the agent and show the switch dialog",
-  switch: "Keeps the full context; next account in the order below",
+  ask: "Pause the agent and show the switch dialog.",
+  switch: "Keep the full context and use the next account in the order below.",
   handoff: "Another harness continues from summary and diff.",
 };
 
@@ -198,8 +199,10 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
         </p>
       ) : null}
       {pool ? (
-        <div className="mx-pool__team-rule" title="Personal subscriptions are reserved for your own sessions.">
-          <span>Shared team workers use team keys only.</span>
+        <div className="mx-pool__team-rule">
+          <span className="inline-flex items-center gap-1">Shared team workers use team keys only.
+            <InfoTip label="About team keys">Personal subscriptions are reserved for your own sessions.</InfoTip>
+          </span>
           <Switch label="Shared team workers use team keys only." checked disabled onCheckedChange={() => {}} />
         </div>
       ) : null}
