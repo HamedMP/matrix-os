@@ -54,6 +54,8 @@ export function createTerminalAgentStatusSource(options: {
   // Bounded: least recently sent tabs drop out past MAX_SENT_TABS.
   const sent = new Map<string, number>();
   const sentTurns = new Map<string, number>();
+  /** The turn each tab's last successful send sampled, ambiguous or not. */
+  const sampledTurns = new Map<string, number>();
 
   async function load(): Promise<ReadonlyMap<string, TerminalAgentStatusEntry>> {
     if (!options.runtime.listAgentStatuses) return new Map();
@@ -120,8 +122,13 @@ export function createTerminalAgentStatusSource(options: {
       sent.delete(key);
       sent.set(key, now());
       sentTurns.delete(key);
-      if (turn !== undefined) sentTurns.set(key, turn);
-      for (const map of [sent, sentTurns] as const) {
+      // Two successful sends that sampled the same turn cannot be told apart by the turn
+      // that follows: untimed completion stays suppressed until a send samples a newer turn.
+      const ambiguous = turn !== undefined && sampledTurns.get(key) === turn;
+      sampledTurns.delete(key);
+      if (turn !== undefined) sampledTurns.set(key, turn);
+      if (turn !== undefined && !ambiguous) sentTurns.set(key, turn);
+      for (const map of [sent, sentTurns, sampledTurns] as const) {
         while (map.size > MAX_SENT_TABS) {
           const oldest = map.keys().next().value;
           if (oldest === undefined) break;

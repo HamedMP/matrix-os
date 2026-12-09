@@ -157,6 +157,29 @@ describe("wait after a send, untimed herdr status (D58)", () => {
     expect(m.status.sentTurn?.(ref)).toBeUndefined();
   });
 
+  it("back-to-back sends that sample the same turn: a later untimed done cannot say which send it finished", async () => {
+    let turn = 5;
+    const m = mounted(() => ({ status: turn === 5 ? "working" : "done", turn }));
+    await m.verbs.send(ref, { text: "first", force: true });
+    await m.verbs.send(ref, { text: "second", force: true });
+    expect(m.status.sentTurn?.(ref)).toBeUndefined();
+    turn = 6;
+    await expect(m.waiter.wait(ref, { timeoutMs: 30_000 })).resolves.toMatchObject({ reason: "timeout" });
+  });
+
+  it("a send after herdr advanced its turn is unambiguous again", async () => {
+    let turn = 5;
+    const m = mounted(() => ({ status: "done", turn }));
+    await m.verbs.send(ref, { text: "first", force: true });
+    await m.verbs.send(ref, { text: "second", force: true });
+    expect(m.status.sentTurn?.(ref)).toBeUndefined();
+    turn = 6;
+    await m.verbs.send(ref, { text: "third", force: true });
+    expect(m.status.sentTurn?.(ref)).toBe(6);
+    turn = 7;
+    await expect(m.waiter.wait(ref, { timeoutMs: 30_000 })).resolves.toEqual({ reason: "stopped", status: "done" });
+  });
+
   it("without a known turn, an untimed stop never ends the wait", async () => {
     const m = mounted(() => ({ status: "done" }));
     await m.verbs.send(ref, { text: "go" });
