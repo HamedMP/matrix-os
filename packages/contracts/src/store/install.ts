@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema } from "./listing.js";
+import { StoreInstallSourceSchema } from "./analytics.js";
 
 /** Install job states (spec 2786 linearizability): one writer, the job runner, moves them forward. */
 export const STORE_INSTALL_STATES = ["planned", "downloading", "verifying", "staging", "tables", "grants", "publishing", "installed", "failed"] as const;
@@ -49,14 +50,7 @@ export const StoreInstallPlanSchema = z.strictObject({
 });
 export type StoreInstallPlan = z.infer<typeof StoreInstallPlanSchema>;
 
-/**
- * Where in the Store the owner found the app they install (R-PS-3 "where installs come from"):
- * a coarse entry point, never a query or a page. The same ids the platform records for an install
- * (StoreInstallRecordSchema.source); `other` is also what an install that names none counts as.
- */
-export const STORE_INSTALL_SOURCES = ["search", "category", "made_for_you", "link", "org", "other"] as const;
-export const StoreInstallSourceSchema = z.enum(STORE_INSTALL_SOURCES);
-export type StoreInstallSource = z.infer<typeof StoreInstallSourceSchema>;
+// Where in the Store the owner found the app (R-PS-3): StoreInstallSourceSchema, defined with the analytics it feeds.
 
 export const StoreInstallStartSchema = z.discriminatedUnion("type", [
   z.strictObject({
