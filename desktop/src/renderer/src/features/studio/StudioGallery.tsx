@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useId, useSyncExternalStore, type ReactNode } from "react";
+import { toast } from "sonner";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { desktopStudioMaterial, useDesktopStudioGate } from "./use-desktop-studio-flags";
@@ -15,7 +16,16 @@ function DesktopStudioGalleryOverlay() {
   const enabled = flags.shell === true;
   useStudioRootAttributes(enabled, undefined, desktopStudioMaterial());
   if (!enabled) return null;
-  return <div style={{ position: "fixed", inset: 0, zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery /></div>;
+  return <div style={{ position: "fixed", inset: 0, zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery NotificationHost={GalleryNotification} /></div>;
+}
+
+function GalleryNotification({ children }: { children: ReactNode }) {
+  const id = useId();
+  useEffect(() => {
+    toast.custom(() => <>{children}</>, { id, duration: Infinity, dismissible: false });
+    return () => { toast.dismiss(id); };
+  }, [children, id]);
+  return null;
 }
 
 /** Electron host for the Figma comparison gallery: open with `#studio-gallery` while both flags are on. */

@@ -10,7 +10,7 @@
 .mx-free-moon { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 50%; background: var(--studio-surface-sunken); color: var(--studio-text-muted); }
 .mx-free-plan-upgrade { border-color: var(--studio-ring); }
 .mx-free-plan-heading, .mx-starter-banner { display: flex; align-items: center; gap: 10px; }
-.mx-free-plan-heading span { margin-inline-start: auto; border-radius: 5px; padding: 2px 6px; background: var(--studio-tint-info); color: var(--studio-tint-text-info); font-size: 11px; }
+.mx-free-plan-heading .st-pill { margin-inline-start: auto; }
 .mx-free-plan-card ul { display: grid; gap: 4px; padding: 0; list-style: none; }
 .mx-free-plan-card li { display: flex; gap: 6px; align-items: center; font-size: 12px; }
 .mx-free-plan-card li svg { color: var(--studio-tint-text-done); }
@@ -18,4 +18,3 @@
 .mx-plan-terminal-fixture { margin: 0; padding: 18px; font-size: 13px; line-height: 1.6; }
 .mx-starter-banner { padding: 10px 16px; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-tint-info); color: var(--studio-tint-text-info); font-size: 12px; }
 .mx-starter-banner span { flex: 1; }
-.mx-starter-receipt { position: absolute; inset-inline-end: 16px; bottom: 20px; max-width: calc(100% - 32px); }

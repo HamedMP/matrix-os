@@ -2,7 +2,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
-import { FreeComputerAsleep, StarterConfirmation } from "../../packages/ui/src/billing/FreeComputerPlanFrames";
+import { FreeComputerAsleep, StarterActiveBanner, StarterReceipt } from "../../packages/ui/src/billing/FreeComputerPlanFrames";
 
 it("keeps waking free and routes the paid action to Starter", () => {
   const wake = vi.fn();
@@ -16,7 +16,11 @@ it("keeps waking free and routes the paid action to Starter", () => {
   expect(checkout).toHaveBeenCalledWith("matrix_starter");
 });
 it("omits unconfirmed receipt delivery and renewal dates from Starter confirmation", () => {
-  render(<StarterConfirmation onManageBilling={vi.fn()} onOpenComputer={vi.fn()}>Computer workspace</StarterConfirmation>);
+  const dismiss = vi.fn();
+  render(<><StarterActiveBanner onManageBilling={vi.fn()} onDismiss={dismiss} />
+    <StarterReceipt onOpenComputer={vi.fn()} onDismiss={dismiss} /></>);
   expect(screen.getByText("Starter active · always on")).toBeTruthy();
   expect(screen.queryByText(/receipt sent|renews/i)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss plan banner" }));
+  expect(dismiss).toHaveBeenCalledOnce();
 });

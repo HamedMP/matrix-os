@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { Plus, Settings } from "lucide-react";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
@@ -28,6 +28,7 @@ function Board({ title, note, children }: { title: string; note: string; childre
 }
 
 export interface StudioGalleryProps {
+  NotificationHost?: ComponentType<{ children: ReactNode }>;
   /** Extra boards a host or a later layer appends (shell components, sidebar variants). */
   children?: ReactNode;
 }
@@ -36,7 +37,7 @@ export interface StudioGalleryProps {
  * Side-by-side comparison page for Figma 03 Components (`3030:3`). Every primitive variant renders
  * with fixture data, so a reviewer can screenshot it at 1440×900 against the named node.
  */
-export function StudioGallery({ children }: StudioGalleryProps) {
+export function StudioGallery({ children, NotificationHost }: StudioGalleryProps) {
   const [search, setSearch] = useState("");
   const [on, setOn] = useState(true);
   const [tab, setTab] = useState("schedules");
@@ -103,7 +104,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
       </Board>
       <ShellGallery />
       {children}
-      <FreeComputerPlanGallery />
+      <FreeComputerPlanGallery NotificationHost={NotificationHost} />
     </div>
   );
 }

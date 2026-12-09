@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
 import { Check, Moon, Power, X, Zap } from "lucide-react";
 import { Button } from "../Button.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
+import { Pill } from "../studio/primitives/Pill.js";
 import { ToastCard } from "../studio/shell/ToastCard.js";
 import "./free-computer-plan-frames.css";
 
@@ -25,7 +25,7 @@ export function FreeComputerAsleep({ idleMinutes, starter, onWake, onCheckout, p
       </Button>
     </article>
     {starter && <article className="mx-free-plan-card mx-free-plan-upgrade">
-      <div className="mx-free-plan-heading"><h3>Keep it always on</h3><span>Starter</span></div>
+      <div className="mx-free-plan-heading"><h3>Keep it always on</h3><Pill tone="info">Starter</Pill></div>
       <p>${starter.monthlyUsd}/mo · always on · {starter.memoryGb} GB</p>
       <ul>{["Rabbits run on schedules all night", "Long agent runs finish while you’re away", "Your terminals stay warm"].map(text =>
         <li key={text}><Check size={14} aria-hidden />{text}</li>)}</ul>
@@ -37,27 +37,25 @@ export function FreeComputerAsleep({ idleMinutes, starter, onWake, onCheckout, p
   </section>;
 }
 
-/** Mount only when Starter is confirmed. Real workspace content stays mounted beneath the banner. */
-export function StarterConfirmation({ renewalLabel, receiptEmail, onManageBilling, onOpenComputer, children }: {
+/** Render above the existing workspace while this confirmation is open. */
+export function StarterActiveBanner({ renewalLabel, onManageBilling, onDismiss }: {
   renewalLabel?: string;
-  receiptEmail?: string;
   onManageBilling(): void;
-  onOpenComputer(): void;
-  children: ReactNode;
+  onDismiss(): void;
 }) {
-  const [bannerOpen, setBannerOpen] = useState(true);
-  const [toastOpen, setToastOpen] = useState(true);
-  return <section className="mx-starter-confirmation" aria-label="Starter computer">
-    {bannerOpen && <div className="mx-starter-banner">
+  return <div className="mx-starter-banner">
       <Zap size={14} aria-hidden /><span>Starter active · always on{renewalLabel && ` · renews ${renewalLabel}`}</span>
       <Button tone="studio" variant="ghost" size="sm" onClick={onManageBilling}>Manage billing</Button>
-      <IconButton icon={X} label="Dismiss plan banner" onClick={() => setBannerOpen(false)} />
-    </div>}
-    {children}
-    {toastOpen && <div className="mx-starter-receipt">
-      <ToastCard kind="done" title="You’re on Starter" body={receiptEmail ? `Always on · receipt sent to ${receiptEmail}.` : "Always on."}
-        onDismiss={() => setToastOpen(false)}
-        actions={[{ label: "Open", onClick: onOpenComputer }, { label: "Dismiss", onClick: () => setToastOpen(false) }]} />
-    </div>}
-  </section>;
+      <IconButton icon={X} label="Dismiss plan banner" onClick={onDismiss} />
+    </div>;
+}
+
+/** Present through the host notification stack. The owner of the receipt records dismissal. */
+export function StarterReceipt({ receiptEmail, onOpenComputer, onDismiss }: {
+  receiptEmail?: string;
+  onOpenComputer(): void;
+  onDismiss(): void;
+}) {
+  return <ToastCard kind="done" title="You’re on Starter" body={receiptEmail ? `Always on · receipt sent to ${receiptEmail}.` : "Always on."}
+    onDismiss={onDismiss} actions={[{ label: "Open", onClick: onOpenComputer }, { label: "Dismiss", onClick: onDismiss }]} />;
 }
