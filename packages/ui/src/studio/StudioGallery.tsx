@@ -91,7 +91,7 @@ export function StudioGallery({ children, showAgentFixtures = false }: StudioGal
       <Board title="Page tab" note="3030:217 · active, inactive.">
         <PageTabs label="Gallery tabs" value={tab} onChange={setTab} items={[{ id: "schedules", label: "Schedules" }, { id: "runs", label: "Runs" }, { id: "settings", label: "Settings" }]} />
       </Board>
-      <Board title="Agent mark" note="3030:227 · letter tiles, no vendor logos in chrome.">
+      <Board title="Agent mark" note="3030:251 · 16 px tile: logo for Claude, Codex, OpenCode, Pi, Shell; letter for Hermes, Matrix.">
         {AGENT_MARKS.map((agent) => <AgentMark key={agent} agent={agent} />)}
       </Board>
       <Board title="Machine chip" note="3031:674 · connected, reconnecting, offline.">

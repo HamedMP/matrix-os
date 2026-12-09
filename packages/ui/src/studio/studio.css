@@ -204,18 +204,25 @@
 .st-page-tab[aria-selected="true"] { color: var(--studio-text-primary); border-bottom-color: var(--studio-action-primary); }
 .st-page-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--studio-border-default); }
 
-/* Agent mark `3030:227`: letter tiles, no vendor logos in chrome */
+/* Agent mark `3030:251`: 16 px r4 tile; vendor tile colours are fixed brand colours (same in Dark, Figma 4.3). */
 .st-agent-mark {
-  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; flex: none; box-sizing: border-box; overflow: hidden;
   background: var(--studio-action-secondary); color: var(--studio-text-primary); font: var(--studio-text-caption-medium); line-height: 1;
 }
+.st-agent-mark-logo { display: block; width: 11px; height: 11px; background: center / contain no-repeat; }
+.st-agent-mark-art { display: block; width: 12px; height: 12px; }
+.st-agent-mark[data-agent="claude"] { background: #d97757; }
+.st-agent-mark[data-agent="claude"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/claude.svg"); }
+.st-agent-mark[data-agent="codex"] { background: #111; }
+.st-agent-mark[data-agent="codex"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/openai.svg"); }
+.st-agent-mark[data-agent="opencode"] { background: #1f1f1f; }
+.st-agent-mark[data-agent="opencode"] .st-agent-mark-logo { width: 9px; background-image: url("./primitives/agent-marks/opencode.svg"); }
+.st-agent-mark[data-agent="pi"] { background: #fff; border: 1px solid #e5e5e5; }
+.st-agent-mark[data-agent="pi"] .st-agent-mark-logo { width: 12px; height: 12px; background-image: url("./primitives/agent-marks/pi.svg"); }
+.st-agent-mark[data-agent="shell"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/shell.svg"); }
+.st-agent-mark[data-agent="hermes"] { background: #0e7490; color: var(--studio-brand-on-accent); }
 .st-agent-mark[data-agent="matrix"] { background: var(--studio-brand-accent); color: var(--studio-brand-on-accent); }
-.st-agent-mark[data-agent="claude"] { background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); }
-.st-agent-mark[data-agent="codex"] { background: var(--studio-action-primary); color: var(--studio-action-primary-fg); }
-.st-agent-mark[data-agent="opencode"] { background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
-.st-agent-mark[data-agent="pi"] { background: var(--studio-tint-done); color: var(--studio-tint-text-done); }
-.st-agent-mark[data-agent="hermes"] { background: var(--studio-tint-working); color: var(--studio-tint-text-working); }
-.st-agent-mark[data-agent="antigravity"] { background: var(--studio-tint-failed); color: var(--studio-tint-text-failed); }
+.st-agent-mark[data-agent="antigravity"] { background: #fff; }
 
 /* Machine chip `3031:674` */
 .st-machine-chip {

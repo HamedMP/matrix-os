@@ -95,7 +95,7 @@ describe("Studio primitives", () => {
     expect(document.activeElement).toHaveAccessibleName("Board");
   });
 
-  it("AgentMark: every harness is a named letter tile", () => {
+  it("AgentMark: every harness is a named Figma tile (logo, letter or artwork)", () => {
     for (const agent of AGENT_MARKS) render(<AgentMark agent={agent} />);
     for (const name of ["Claude", "Codex", "OpenCode", "Pi", "Hermes", "Matrix", "Shell", "Antigravity"]) {
       expect(screen.getByRole("img", { name })).toBeInTheDocument();
