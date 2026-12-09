@@ -34,7 +34,9 @@ describe('owned computer connect page', () => {
       doc.querySelector<HTMLButtonElement>('#confirm-host')!.click();
       if (hasCloudWorkspace) {
         await vi.waitFor(() => expect(doc.querySelector('#status')?.textContent).toContain('Your workspace lives on your Matrix cloud computer'));
-        expect(doc.activeElement?.id).toBe('status');
+        expect(doc.querySelector('#workspace')?.getAttribute('href')).toBe('/');
+        expect(doc.querySelector('#workspace')?.textContent).toBe('Open Matrix');
+        expect(doc.activeElement?.id).toBe('workspace');
         return;
       }
       await vi.waitFor(() => expect(doc.querySelector('#workspace')?.getAttribute('href')).toBe(path));
