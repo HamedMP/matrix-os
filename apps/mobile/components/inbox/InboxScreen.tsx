@@ -47,6 +47,8 @@ export interface InboxScreenProps {
   fleet?: { snapshot: MobileFleetSnapshot; onOpen: () => void } | null;
   /** M17.1 mission-control rows the inbox does not carry, and their actions. */
   mission?: { items: MobileNeedsYouItem[]; onMove: (item: MobileNeedsYouItem) => void; onSignIn: () => void; onOpenPage: (lineageId: string) => void } | null;
+  /** M17.9 cards (reclaim, job computer) shown on top of Needs you. */
+  capacity?: ReactNode;
 }
 
 type InboxRow = { type: "inbox"; item: MergedInboxItem } | { type: "mission"; item: MobileNeedsYouItem };
@@ -58,7 +60,7 @@ function inboxSubtitle(count: number, computers: number): string {
   return `${count} need${count === 1 ? "s" : ""} you · across ${computers} ${computers === 1 ? "computer" : "computers"}`;
 }
 
-function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNotificationSettings, unsupported, fleet, filters }: {
+function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNotificationSettings, unsupported, fleet, filters, capacity }: {
   subtitle: string | undefined;
   count: number;
   segment: Segment;
@@ -68,11 +70,13 @@ function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNo
   unsupported: readonly string[];
   fleet: InboxScreenProps["fleet"];
   filters: ReactNode;
+  capacity: ReactNode;
 }) {
   return (
     <View>
       <MNavBar title="Inbox" subtitle={subtitle} />
       {fleet && segment === "needs_you" ? <View style={styles.segments}><MFleetStrip snapshot={fleet.snapshot} onOpen={fleet.onOpen} /></View> : null}
+      {capacity && segment === "needs_you" ? <View style={styles.segments}>{capacity}</View> : null}
       <View style={styles.segments}>
         <MSegmentedControl
           accessibilityLabel="Inbox view"
@@ -115,7 +119,7 @@ function InboxListEmpty({ empty, segment, onRetry }: { empty: { title: string; d
 }
 
 /** M4.1 Inbox (`3219:4018`): what needs you on every computer, oldest first; honest empty state (M4.3). */
-export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings, fleet, mission }: InboxScreenProps) {
+export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings, fleet, mission, capacity }: InboxScreenProps) {
   const router = useRouter();
   const now = useNow(30_000);
   const [segment, setSegment] = useState<Segment>("needs_you");
@@ -159,6 +163,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
       onOpenNotificationSettings={onOpenNotificationSettings}
       unsupported={merged.unsupported}
       fleet={fleet}
+      capacity={capacity}
     />
   );
 

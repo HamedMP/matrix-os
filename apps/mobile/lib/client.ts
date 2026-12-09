@@ -34,6 +34,9 @@ import {
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
   MobileAgentPageSchema,
+  MobileCapacitySchema,
+  MobileJobComputerQuoteSchema,
+  reclaimRequestFor,
   MobileMentionSearchSchema,
   pageSendRequest,
   alwaysAllowRequest,
@@ -42,6 +45,8 @@ import {
   type MobileMoveOption,
   type MobileMoveOptions,
   type MobileAgentPage,
+  type MobileCapacity,
+  type MobileReclaimProposal,
   type MobileMentionTarget,
   type MobileMissionActivity,
   type MobilePendingPermission,
@@ -171,6 +176,10 @@ export interface ComputerClient {
     page(lineageId: string): Promise<MobileAgentPage>;
     sendOnPage(lineageId: string, text: string, refs: readonly MobileMentionTarget[]): Promise<void>;
     searchMentions(query: string, lineageId: string): Promise<MobileMentionTarget[]>;
+    // swarm-stub: WS-4 `agents.capacity.{get,reclaim,quoteJobComputer,createJobComputer}` (draft #4264).
+    capacity(): Promise<MobileCapacity>;
+    reclaim(proposal: MobileReclaimProposal, itemIds: readonly string[] | null): Promise<void>;
+    approveJobComputer(goalId: string, jobLabel: string): Promise<void>;
     // swarm-stub: WS-4 `agents.moves.{options,start}` (draft #4264).
     moveOptions(nodeId: string): Promise<MobileMoveOptions>;
     startMove(nodeId: string, option: MobileMoveOption): Promise<void>;
@@ -402,6 +411,19 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           const entry = await entryOf();
           const body = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.refs.search", { method: "POST", body: { q: query.slice(0, 80), lineageId } }, (value) => MobileMentionSearchSchema.parse(value));
           return body.targets.filter((target) => !target.archived);
+        },
+        capacity: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.get", { method: "POST", body: {} }, (value) => MobileCapacitySchema.parse(value));
+        },
+        reclaim: async (proposal, itemIds) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.reclaim", { method: "POST", body: reclaimRequestFor(proposal, itemIds) }, () => undefined);
+        },
+        approveJobComputer: async (goalId, jobLabel) => {
+          const entry = await entryOf();
+          const quote = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.quoteJobComputer", { method: "POST", body: { goalId, jobLabel } }, (value) => MobileJobComputerQuoteSchema.parse(value));
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.capacity.createJobComputer", { method: "POST", body: { quoteId: quote.quoteId, clientRequestId: randomUUID() } }, () => undefined);
         },
         moveOptions: async (nodeId) => {
           const entry = await entryOf();
