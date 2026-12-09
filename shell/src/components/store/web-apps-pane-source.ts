@@ -14,13 +14,13 @@ const LEGACY_GALLERY = /(^|\/)apps\/app-gallery(\/|$)/;
 
 /** The Apps pane's list on Web: the computer's installed apps (no built-ins), without App Gallery. */
 function useWebApps(): AppsPaneList {
-  const query = useQuery(appsQueryOptions());
-  const items = useMemo<AppsPaneApp[] | null>(() => query.data ? query.data.flatMap(app => {
+  const { data, isError, refetch: reload } = useQuery(appsQueryOptions());
+  const items = useMemo<AppsPaneApp[] | null>(() => data ? data.flatMap(app => {
     const path = normalizeBuiltInAppPath(app.path.replace(/^\/files\//, ""));
     if (path.startsWith("__") || LEGACY_GALLERY.test(path) || app.slug === "app-gallery") return [];
     return [{ id: app.slug ?? path, name: app.name, path, iconUrl: webShellIconUrlForApp({ ...app, path }) ?? "" }];
-  }) : null, [query.data]);
-  if (query.isError) return { status: "error", retry: () => { void query.refetch(); } };
+  }) : null, [data]);
+  if (isError) return { status: "error", retry: () => { void reload(); } };
   return items ? { status: "ready", items } : { status: "loading" };
 }
 
