@@ -140,10 +140,22 @@ export class SessionService {
         counted += await this.options.db.transaction().execute(async (trx) => {
           await lockDiscoveryProgramme(trx, programmeId);
           // Read again under the lock: the group is whoever is uncounted now.
-          const group = await uncounted(trx).select(["i.id", "s.organiser"])
+          const group = await uncounted(trx).innerJoin("discovery_participants as p", "p.id", "i.participant_id")
+            .select(["i.id", "s.id as session_id", "s.organiser", "p.actor_id"])
             .where("i.programme_id", "=", programmeId).where("i.interview_id", "=", interviewId)
             .limit(INTERVIEW_LIMITS.invitesPerProgrammeMax).execute();
-          if (group.filter((member) => !member.organiser).length < ATTRIBUTION_K) return 0;
+          // Who organises is asked again, as for a cohort. Someone found to organise is marked,
+          // so the selection above stops offering a group that cannot form.
+          const organises = await currentOrganisers(trx, programmeId, interviewId, this.eligibility());
+          const promoted: string[] = [];
+          let authors = 0;
+          for (const member of group) {
+            if (member.organiser) continue;
+            if (await organises(member.actor_id)) promoted.push(member.session_id);
+            else authors += 1;
+          }
+          if (promoted.length) await trx.updateTable("discovery_interview_sessions").set({ organiser: true }).where("id", "in", promoted).execute();
+          if (authors < ATTRIBUTION_K) return 0;
           // Only the day is stored, and `updated_at` stays: nothing by name records this step.
           await trx.updateTable("discovery_invitations").set({ completion_counted_at: dayStart })
             .where("id", "in", group.map((member) => member.id)).execute();

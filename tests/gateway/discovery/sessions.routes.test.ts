@@ -227,6 +227,19 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(await coverage()).toEqual({ done: 7, Finance: 4, Sales: 3 });
   });
 
+  it("does not count a group of completions that a respondent who organises today would complete", async () => {
+    const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
+    for (const who of ["a", "b", "c"] as const) await finish(`member:${who}`);
+    // b becomes an organiser after sharing. They know their own Share day, which leaves two.
+    await handle.db.updateTable("discovery_programmes").set({ created_by: "b" }).where("id", "=", pid).execute();
+    clock = new Date("2026-12-09T00:00:00.000Z");
+    expect(await sessions.discloseCompletions()).toBe(0);
+    expect((await transcriptList()).aggregate.completed).toBe(0);
+    await finish("member:d");
+    clock = new Date("2026-12-10T00:00:00.000Z");
+    expect(await sessions.discloseCompletions()).toBe(4);
+  });
+
   it("previews the fallback label until this person's own cohort is released, whoever else shares", async () => {
     await inviteTo("Finance", "viewer", "mate1", "mate2");
     const view = async () => RespondentSessionSchema.parse(await (await app.request(req(`/api/discovery/sessions/${session.id}`, { actor: "member:viewer" }))).json());
