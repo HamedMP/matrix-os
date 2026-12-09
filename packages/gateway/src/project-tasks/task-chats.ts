@@ -14,6 +14,7 @@ import {
   ActorRefSchema, IsoDateTimeSchema, TaskDescriptionSchema, TaskIdSchema, TaskLabelSchema, TaskPrioritySchema, TaskStatusSchema,
   TASK_LIMITS, type ActorRef,
 } from "@matrix-os/contracts/project-tasks";
+import type { CanonicalOwnerScope } from "@matrix-os/contracts";
 import type { ProjectChatExecutor, ProjectChatHook, ProjectChatSnapshot } from "../chat/project-chat-hook.js";
 import type { ProjectConfig } from "../project-manager.js";
 import type { OwnerScope } from "../state-ops.js";
@@ -81,8 +82,9 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
   const { repository } = options;
 
   /** The chat's project, or null when it no longer exists for this owner. */
-  async function project(ownerId: string, projectId: string): Promise<ProjectConfig | null> {
-    const result = await options.projects.getProjectById({ type: "user", id: ownerId }, projectId);
+  async function project(owner: CanonicalOwnerScope, projectId: string): Promise<ProjectConfig | null> {
+    const ownerScope: OwnerScope = { type: owner.type === "organization" ? "org" : "user", id: owner.ownerId };
+    const result = await options.projects.getProjectById(ownerScope, projectId);
     if (result.ok) return result.project;
     if (result.status === 404 || result.status === 400) return null;
     console.warn("[project-tasks] project lookup for a chat failed", result.error.code);
@@ -154,10 +156,14 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
   }
 
   return {
+    async canAccessProject(owner, projectId) {
+      return (await project(owner, projectId)) !== null;
+    },
+
     async created(trx, owner, chat, ticket) {
       if (owner.type !== "personal" || chat.projectId === null) return;
       const seed = TicketSeedSchema.parse(ticket ?? {});
-      const config = await project(owner.ownerId, chat.projectId);
+      const config = await project(owner, chat.projectId);
       if (!config) return;
       await insert(board(trx), owner.ownerId, chat, config, seed);
     },
@@ -177,7 +183,7 @@ export function createProjectChatHook(options: ProjectChatHookOptions): ProjectC
         }
         return;
       }
-      const config = await project(owner.ownerId, after.projectId);
+      const config = await project(owner, after.projectId);
       // The project is gone for this owner: leave its task as it is (nothing to mirror onto).
       if (!config) return;
       const row = await lockedTask(db, owner.ownerId, after.id, config);

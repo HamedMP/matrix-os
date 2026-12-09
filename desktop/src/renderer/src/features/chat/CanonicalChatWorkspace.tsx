@@ -1,3 +1,4 @@
+import { DesktopForkProvenance, useDesktopChatBranching } from "./use-desktop-chat-branching";
 import { useDesktopNotificationView } from "../../lib/notification-view";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
@@ -554,6 +555,7 @@ function CanonicalChatWorkspaceContent({
     ? `${actorId}\u0000${authGeneration}\u0000${runtimeSlot}\u0000${controller.detail.record.chat.id}` : null;
   const credentialDisclosure = useChatCredentialDisclosure({ client, detail: controller.detail, scopeKey: credentialScopeKey });
   const artifactActions = useChatArtifactActions(api, controller.detail, projects);
+  const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null);
   const importedAssets = useImportedChatAssets(api, controller.detail?.record.chat.id);
 
   useEffect(() => {
@@ -1318,6 +1320,7 @@ function CanonicalChatWorkspaceContent({
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
+            <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
             <SourceChatRoutines client={client.agents} chat={controller.detail.record.chat}
               projectSetup={projectSetup.draft ? { note: projectSetup.note, controls: projectSetup.renderControls, messageId: setupMessageId, compactReply: projectSetup.active && Boolean(projectSetup.draft.interview) } : undefined}
               ordinary={!directBotId && !botIdentityUnknown && !explicitSharedRoute && controller.detail.record.chat.id === routedComposerChatId}
@@ -1326,7 +1329,7 @@ function CanonicalChatWorkspaceContent({
               browserChatId: controller.detail.record.chat.id,
               browserPermissions: client.browserPermissions,
               openPermissionMode: () => setPermissionModeRequest(value => value + 1),
-              ...artifactActions,
+              ...artifactActions, ...branchingActions(selectChat),
               renderCredentialMarker: (message, offset, marker, number) => {
                 if (message.role !== "assistant" || credentialScopeKey === null) return marker;
                 const occurrence = credentialDisclosure.occurrences.find((item) =>

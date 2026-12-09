@@ -475,6 +475,10 @@ export class ChatRepository {
     this.projectChatHook = hook;
   }
 
+  async canAccessProject(owner: ChatOwner, projectId: string): Promise<boolean> {
+    return this.projectChatHook?.canAccessProject?.(owner, projectId) ?? false;
+  }
+
   /**
    * Chat writes made outside this repository (the collaboration lifecycle) report them here, in
    * their transaction, so the project board sees them as it sees this repository's own writes.

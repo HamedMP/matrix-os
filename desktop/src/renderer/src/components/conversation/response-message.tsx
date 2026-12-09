@@ -98,6 +98,7 @@ export function ResponseMessage({
               timestamp={message.timestamp}
               role="Assistant"
               copyText={callbacks.copyText}
+              actions={callbacks.renderMessageActions?.(message)}
             />
           ) : null}
         </MessageContent>

@@ -94,6 +94,8 @@
     "#chat-agent-context": "./src/chat-agent-context.ts",
     "#chat-agent-recipe": "./src/chat-agent-recipe.ts",
     "#canonical-chat-api": "./src/canonical-chat-api.ts",
+    "#chat-master": "./src/chat-master.ts",
+    "#chat-branching": "./src/chat-branching.ts",
     "#canonical-chat-inputs": "./src/canonical-chat-inputs.ts",
     "#canonical-chat-content": "./src/canonical-chat-content.ts",
     "#supervised-tool-approval": "./src/supervised-tool-approval.ts",
