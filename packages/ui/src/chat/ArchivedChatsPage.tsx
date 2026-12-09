@@ -7,6 +7,7 @@ import { Dialog } from "../Dialog.js";
 import { ChatLifecycleToast } from "./ChatArchiveFeedback.js";
 import { Tooltip } from "../Tooltip.js";
 import { PageTabs } from "../studio/primitives/PageTab.js";
+import { Checkbox } from "../Checkbox.js";
 import { resolveCanonicalChatLifecycleGroup } from "./attention-state.js";
 import "./desktop-chat.css";
 import { ARCHIVE_DELETE_HOLD_MS, ARCHIVE_RESTORE_UNDO_MS, archivedPlaceLabel, archivedRestoredSentence, type ArchivedStudioOptions } from "./archive-studio.js";
@@ -238,7 +239,7 @@ function ArchivedChatRow({ row, projectName, selected, selecting, busy, onToggle
 }) {
   // Studio (Figma L11.1): two-line row, "Chat · <place>" under the title, Restore and Delete forever always visible.
   if (place !== undefined) return <div className="chat-archive-row" data-selected={selected || undefined} data-selecting={selecting || undefined}>
-    <label className="chat-archive-check"><MessageSquare size={16} aria-hidden/><input type="checkbox" aria-label={`Select ${row.chat.title}`} checked={selected} disabled={busy} onChange={onToggle}/><Check className="chat-archive-tick" size={12} aria-hidden/></label>
+    <span className="chat-archive-check"><MessageSquare size={16} aria-hidden/><Checkbox tone="studio" aria-label={`Select ${row.chat.title}`} checked={selected} disabled={busy} onCheckedChange={onToggle}/></span>
     <span className="chat-archive-title"><span className="chat-archive-name">{row.chat.title}</span><span className="chat-archive-place">{place}</span></span>
     <time dateTime={archiveDate(row).toISOString()}>{dateLabel(archiveDate(row))}</time>
     <div className="chat-archive-row-actions">

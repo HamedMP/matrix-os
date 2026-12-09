@@ -199,6 +199,10 @@
 .chat-archive-page[data-studio] .chat-archive-row + .chat-archive-row::before { display: none; }
 .chat-archive-page[data-studio] .chat-archive-row:hover, .chat-archive-page[data-studio] .chat-archive-row[data-selected] { background: var(--studio-surface-hover); }
 .chat-archive-page[data-studio] .chat-archive-check { color: var(--studio-text-muted); }
+/* The Studio checkbox sits over the chat glyph and shows on hover, focus or while selecting. */
+.chat-archive-page[data-studio] .chat-archive-check [data-slot="checkbox"] { position: absolute; inset: 2px; opacity: 0; }
+.chat-archive-page[data-studio] .chat-archive-row:is(:hover, :focus-within, [data-selecting], [data-selected]) .chat-archive-check [data-slot="checkbox"] { opacity: 1; }
+.chat-archive-page[data-studio] .chat-archive-row:is(:hover, :focus-within, [data-selecting], [data-selected]) .chat-archive-check > svg { opacity: 0; }
 .chat-archive-page[data-studio] .chat-archive-title { display: flex; flex-direction: column; gap: 0; }
 .chat-archive-page[data-studio] .chat-archive-name { overflow: hidden; text-overflow: ellipsis; font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); color: var(--studio-text-primary); }
 .chat-archive-page[data-studio] .chat-archive-place { overflow: hidden; text-overflow: ellipsis; font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-muted); }
