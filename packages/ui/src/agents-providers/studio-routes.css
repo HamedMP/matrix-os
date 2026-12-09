@@ -56,7 +56,8 @@
 .matrix-ap-route:has([aria-expanded="true"]) td:last-child::after { transform: rotate(135deg); }
 .matrix-ap-route .matrix-ap-agent-logo, .matrix-ap-route .matrix-ap-agent-logo img { width: 16px; height: 16px; }
 .matrix-ap-route .matrix-ap-agent-logo { flex: 0 0 16px; }
-.matrix-ap-route .matrix-ap-status-chip { font-size: 11px; white-space: normal; }
+/* 3g.1: status pills stay on one line so rows keep 44 px. */
+.matrix-ap-route .matrix-ap-status-chip { font-size: 11px; white-space: nowrap; }
 .matrix-ap-route .matrix-ap-status-chip i { display: none; }
 .matrix-ap-route-accounts > summary { cursor: pointer; font-size: 14px; font-weight: 500; }
 .matrix-ap-route-accounts .matrix-ap-refresh { margin-block: 12px; flex-wrap: wrap; }
