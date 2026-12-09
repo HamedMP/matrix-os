@@ -31,7 +31,7 @@ export function FleetStrip({ fleet, onOpen, onMoveAgents, now = new Date() }: Fl
               <span className="mc-chip-name"><span className="st-dot" data-state={HEALTH_DOT[computer.state]} aria-hidden />{computer.name}</span>
               <span className="mc-chip-load" data-tone={alert ? "alert" : undefined}>{computerLoadLine(computer, now)}</span>
             </div>
-            {computer.queuedCount > 0 ? <Pill tone="needs-you">{computer.queuedCount} queued</Pill> : null}
+            {computer.queuedCount > 0 ? <Pill tone="needs-you">{computer.queuedCount} queued</Pill> : alert ? <Pill tone="needs-you">At capacity</Pill> : null}
           </div>
         );
       })}
