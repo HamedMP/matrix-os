@@ -24,8 +24,8 @@ export function registerSetupImportOperations(deps: {
     try {
       if (!(await ctx.isEnabled("studio_v2_setup_import"))) return appOsFailure("unavailable");
       if (owners.length !== 1) return appOsFailure("unavailable");
-      if (owners[0] !== principal.userId || ctx.caller.kind !== "owner") return appOsFailure("not_found");
-      if (human && !isInteractive(principal, env)) return appOsFailure("denied");
+      if (owners[0] !== principal.userId) return appOsFailure("not_found");
+      if (human && (ctx.caller.kind !== "owner" || !isInteractive(principal, env))) return appOsFailure("denied");
       const service = await deps.service();
       if (!service) return appOsFailure("unavailable");
       return { ok: true, result: await operation(service, principal.userId) };
