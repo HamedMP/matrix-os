@@ -63,8 +63,20 @@ function StepState({ state }: { state: WorkStepState }) {
   return <Check className="st-work-state" data-state="completed" aria-label="Done" strokeWidth={2.5} />;
 }
 
+export interface WorkStepRowProps {
+  step: WorkStep;
+  /** Accessible name for the row button ("Ran command: git status"). Defaults to verb + detail. */
+  label?: string;
+  /** Hover actions beside the row (Copy), outside the row button. */
+  actions?: ReactNode;
+  /** Render the row as a button even without output (hosts that announce every step). */
+  interactive?: boolean;
+  /** Extra class on the verb, e.g. a shimmer while reasoning. */
+  verbClassName?: string;
+}
+
 /** Figma `Studio/Tool call` (3b.3 `3036:1815`): 26 px row, icon, verb, mono detail, meta, state. */
-export function WorkStepRow({ step }: { step: WorkStep }) {
+export function WorkStepRow({ step, label, actions, interactive, verbClassName }: WorkStepRowProps) {
   const [open, setOpen] = useState(false);
   const outputId = useId();
   const Icon = STEP_ICONS[step.icon];
@@ -72,20 +84,51 @@ export function WorkStepRow({ step }: { step: WorkStep }) {
   const body = (
     <>
       <Icon className="st-work-icon" aria-hidden strokeWidth={1.75} />
-      <span className="st-work-verb">{step.verb}</span>
+      <span className={verbClassName ? `st-work-verb ${verbClassName}` : "st-work-verb"}>{step.verb}</span>
       <span className="st-work-detail" title={step.detail}>{step.detail ?? ""}</span>
       {meta ? <span className="st-work-meta" data-state={step.state}>{meta}</span> : null}
       <StepState state={step.state} />
     </>
   );
-  if (!step.output) return <div className="st-work-row" data-state={step.state}>{body}</div>;
+  const row = step.output || interactive ? (
+    <button type="button" className="st-work-row" data-state={step.state} aria-label={label} aria-expanded={open}
+      aria-controls={step.output ? outputId : undefined} onClick={() => step.output && setOpen((value) => !value)}>
+      {body}
+    </button>
+  ) : <div className="st-work-row" data-state={step.state} aria-label={label}>{body}</div>;
   return (
     <div className="st-work-step">
-      <button type="button" className="st-work-row" data-state={step.state} aria-expanded={open} aria-controls={outputId} onClick={() => setOpen((value) => !value)}>
-        {body}
-      </button>
-      {open ? <pre id={outputId} className="st-work-output">{step.output}</pre> : null}
+      {actions ? <div className="st-work-line">{row}{actions}</div> : row}
+      {open && step.output ? <pre id={outputId} className="st-work-output">{step.output}</pre> : null}
     </div>
+  );
+}
+
+export interface WorkHeaderProps {
+  /** "Working for 48s" / "Worked for 1m 12s"; also the accessible name. */
+  label: string;
+  /** Number of steps, shown as "· 4 steps"; omit to hide. */
+  count?: number;
+  expanded: boolean;
+  /** Without a handler the header is static text (work still streaming in). */
+  onToggle?: () => void;
+  controls?: string;
+}
+
+/** Figma `Studio/Work header` (`3034:660`): 24 px, chevron, label, faint step count. */
+export function WorkHeader({ label, count, expanded, onToggle, controls }: WorkHeaderProps) {
+  const content = (
+    <>
+      <ChevronDown className="st-work-chevron" aria-hidden strokeWidth={2} />
+      <span className="st-work-label">{label}</span>
+      {count ? <span className="st-work-count" aria-hidden>{`· ${count} ${count === 1 ? "step" : "steps"}`}</span> : null}
+    </>
+  );
+  if (!onToggle) return <div className="st-work-header" data-expanded={expanded ? "true" : "false"}>{content}</div>;
+  return (
+    <button type="button" className="st-work-header" data-expanded={expanded ? "true" : "false"} aria-label={label} aria-expanded={expanded} aria-controls={controls} onClick={onToggle}>
+      {content}
+    </button>
   );
 }
 
@@ -118,14 +161,9 @@ export function WorkSteps({ steps, startedAt, endedAt, running, defaultOpen, chi
   const end = running ? now : endedAt;
   const verb = running ? "Working" : "Worked";
   const label = startedAt !== undefined && end !== undefined && end >= startedAt ? `${verb} for ${formatWorkDuration(end - startedAt)}` : verb;
-  const count = `· ${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
   return (
     <div className="st-work" data-running={running ? "true" : undefined}>
-      <button type="button" className="st-work-header" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((value) => !value)}>
-        <ChevronDown className="st-work-chevron" aria-hidden strokeWidth={2} />
-        <span className="st-work-label">{label}</span>
-        <span className="st-work-count">{count}</span>
-      </button>
+      <WorkHeader label={label} count={steps.length} expanded={open} onToggle={() => setOpen((value) => !value)} controls={listId} />
       {open ? (
         <div id={listId} className="st-work-list">
           {steps.map((step) => <WorkStepRow key={step.id} step={step} />)}
