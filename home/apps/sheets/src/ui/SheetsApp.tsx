@@ -14,6 +14,8 @@ import { logFailure, type SheetsBridge } from "./bridge";
 import { LOCAL_ACCEPT, useDocumentFlow } from "./document-flow";
 import type { Download } from "./file-actions";
 import { FilePicker } from "./FilePicker";
+import type { ResumeRequest } from "./home-anchor";
+import { useLeaveRecorder } from "./use-continue-cell";
 import { useHostState } from "./hooks";
 import { ImportCsvDialog } from "./ImportCsvDialog";
 import { OpenError } from "./OpenError";
@@ -75,6 +77,8 @@ function sessionKey(session: object): number {
 
 export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = downloadBytes }: SheetsAppProps) {
   const officeHome = bridge.officeHome;
+  // Bumped when an open or save report settles, so a Home already showing reads the new attribution (Codex r9).
+  const [reportedKey, setReportedKey] = useState(0);
   const host = useMemo(() => givenHost ?? new SessionHost({
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
     ...(officeHome ? {
@@ -84,7 +88,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           intent: kind === "saved" ? "save" : "open",
           ...(kind === "saved-as" ? { edited: true } : {}),
           ...(editedAt === undefined ? {} : { editedAt }),
-        }),
+        }).then((reply) => { setReportedKey((value) => value + 1); return reply; }),
     } : {}),
     ...sessionDeps,
   }), [givenHost, bridge, sessionDeps, officeHome]);
@@ -105,6 +109,9 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
   // Ask a rabbit (HOME-7): the request waits for the new workbook, then belongs to it.
   const [rabbit, setRabbit] = useState<{ prompt: string; session: object | null } | null>(null);
+  // Resume from the home's Continue card (HOME-3) belongs to the workbook it opened, never to one a racing open put in its place.
+  const [resume, setResume] = useState<{ request: ResumeRequest; session: object } | null>(null);
+  const { onLeave, refreshKey: homeRefresh } = useLeaveRecorder(officeHomeOn ? officeHome : undefined);
 
   useEffect(() => {
     let live = true;
@@ -174,7 +181,9 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
     return (
       <>
         <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn}
-          assistantStart={rabbit !== null && rabbit.session === session ? rabbit : null} />
+          assistantStart={rabbit !== null && rabbit.session === session ? rabbit : null}
+          resume={resume !== null && resume.session === session ? resume.request : null}
+          onLeave={onLeave} />
         {dialogs}
       </>
     );
@@ -195,6 +204,8 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           onImport={() => setImportOpen(true)}
           aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
           onOpenLocal={openFromComputer}
+          onResume={(path, request) => void run({ kind: "open", path, onOpened: (opened) => setResume({ request, session: opened }) })}
+          refreshKey={homeRefresh + reportedKey}
           onAskRabbit={(prompt) => {
             // The request belongs to the workbook this create opened, never to one a racing open put in its place.
             void run({ kind: "new", onOpened: (session) => setRabbit({ prompt, session }) });
