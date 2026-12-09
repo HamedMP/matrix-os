@@ -16,7 +16,10 @@ export const DesktopLinkStatusSchema = z.strictObject({
 });
 export type DesktopLinkStatusEntry = z.infer<typeof DesktopLinkStatusSchema>;
 
-const StatusList = z.strictObject({ computers: z.array(DesktopLinkStatusSchema).max(20) });
+const StatusList = z.strictObject({
+  available: z.boolean(),
+  computers: z.array(DesktopLinkStatusSchema).max(20),
+});
 
 export const DESKTOP_LINK_INVOKE = {
   "desktop-link:status": { request: z.strictObject({}), response: StatusList },
