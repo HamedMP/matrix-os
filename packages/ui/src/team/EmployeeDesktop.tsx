@@ -25,6 +25,7 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
   const [desktop, setDesktop] = useState<Desktop | null>(null);
   const [stale, setStale] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [movement, setMovement] = useState("");
   const [message, setMessage] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -104,9 +105,10 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
   });
   const move = (path: string, x: number, y: number) => action(async () => {
     if (!held.current || !desktop || stale) return;
-    await records.desktop.move({ ...ref, leaseId: held.current.leaseId, revision: desktop.revision, icon: path,
-      x: Math.max(0, Math.min(16384, x)), y: Math.max(0, Math.min(16384, y)) });
-    if (mounted.current) { setMessage(`${label(path)} moved to ${x}, ${y}.`); setAttempt(n => n + 1); }
+    const left = Math.max(0, Math.min(16384, x));
+    const top = Math.max(0, Math.min(16384, y));
+    await records.desktop.move({ ...ref, leaseId: held.current.leaseId, revision: desktop.revision, icon: path, x: left, y: top });
+    if (mounted.current) { setMovement(`${label(path)} moved to ${left}, ${top}.`); setAttempt(n => n + 1); }
   });
   const label = (path: string) => desktop?.apps.find(app => app.path === path)?.title
     ?? OS_VIEW_PLACEABLE_BUILTIN_APPS.find(app => app.path === path)?.name ?? path;
@@ -120,6 +122,7 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
       {desktop?.canControl && !stale && !lease && <Button tone="studio" size="sm" disabled={busy} onClick={control}>Take control</Button>}
       <Button tone="studio" size="sm" variant="outline" disabled={busy} onClick={leave}>Leave</Button>
     </header>
+    <span className="employee-desktop-announcement" role="status">{movement}</span>
     {message && <p role="status">{message}</p>}
     {stale && desktop && <SectionStaleBanner text="Connection interrupted. Showing the last desktop update." onRetry={() => setAttempt(n => n + 1)} />}
     {failed && !desktop ? <SectionError title="Desktop unavailable" onRetry={() => setAttempt(n => n + 1)} /> : !desktop ?

@@ -81,7 +81,7 @@ export function EmployeeComputer({ source, profile, onChanged }: {
         <SelectContent><SelectItem value="owner">My account</SelectItem><SelectItem value="organization">Organization</SelectItem></SelectContent>
       </Select></label>
       {quote && <dl className="employee-cost-preview"><dt>Computer</dt><dd>{quote.size} · {quote.region}</dd>
-        <dt>Monthly estimate</dt><dd>{amount(quote.estimateMinor)}</dd><dt>Monthly limit</dt><dd>{amount(quote.capMinor)}</dd>
+        <dt>Monthly estimate{quote.provider === "development" && " if paid"}</dt><dd>{amount(quote.estimateMinor)}</dd><dt>Monthly limit{quote.provider === "development" && " if paid"}</dt><dd>{amount(quote.capMinor)}</dd>
         <dt>Quote expires</dt><dd>{new Date(quote.expiresAt).toLocaleTimeString()}</dd></dl>}
       {quote?.provider === "development" && <p>Development VM. No charge.</p>}
       {error ? <SectionError title={error} onRetry={() => setAttempt(n => n + 1)} /> : !quote && <SectionLoading slow label="Loading cost preview" />}
