@@ -49,6 +49,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
   useTabs.setState({ tabs: [], activeTabId: null });
+  useStudioTabsView.setState({ paletteOpen: false });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -90,6 +91,28 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
+  });
+
+  // Integration lead (3b.9–3b.11 on e500): ⌘K in Studio opened the legacy Desktop palette ("Type a command or
+  // search…", All/Apps/Actions tabs). Studio shows its own palette: open tabs under Recent, Studio commands under Actions.
+  it("⌘K in Studio opens the Studio palette with open tabs and registered commands, and a second ⌘K closes it", async () => {
+    const { registerStudioCommand } = await import("@matrix-os/ui/studio");
+    const run = vi.fn();
+    const undo = registerStudioCommand({ id: "test.palette.cmd", title: "Open Team", group: "Go to", run });
+    try {
+      useTabs.getState().openTab({ kind: "terminal", title: "fix-ci · claude", sessionName: "tws_0123:t1" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      act(() => { runStudioShortcut("nav.palette"); });
+      const input = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+      expect(screen.queryByPlaceholderText("Type a command or search…")).toBeNull();
+      expect(screen.getByRole("option", { name: /fix-ci · claude/ })).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "team" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(run).toHaveBeenCalledTimes(1);
+      act(() => { runStudioShortcut("nav.palette"); });
+      act(() => { runStudioShortcut("nav.palette"); });
+      expect(screen.queryByRole("combobox", { name: "Search terminals, chats, files and actions" })).toBeNull();
+    } finally { undo(); }
   });
 
   // Fault (D38): the Chat tab rendered WorkTab with no chrome host, so it showed the legacy Chat
@@ -291,7 +314,9 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("a");
     act(() => { runStudioShortcut("tabs.close"); });
     expect(useTabs.getState().tabs.map((t) => t.title)).toEqual(["b"]);
-    expect(runStudioShortcut("nav.palette")).toBe(false);
+    // ⌘K is Studio's own palette now (3b.9); the legacy Desktop palette no longer takes it while Studio is shown.
+    act(() => { expect(runStudioShortcut("nav.palette")).toBe(true); });
+    expect(useStudioTabsView.getState().paletteOpen).toBe(true);
   });
 
   it("does not take Desktop shortcuts once Studio unmounts", () => {
@@ -535,12 +560,19 @@ describe("Electron Studio root", () => {
         let pending: Promise<void> = Promise.resolve();
         act(() => { pending = openNewStudioTerminal(); });
         act(() => { activateStudioTab(first); });
+        // UI review (86f09e597b nit): the late terminal must never be the active tab, not even for one store update,
+        // or a subscriber (the shared pane-focus hook) could act on it.
+        const activeSeen: Array<string | null> = [];
+        const stop = useTabs.subscribe((state) => { activeSeen.push(state.activeTabId); });
         await act(async () => {
           finish({ name: "tws_0123:t7", subtitle: "shell 7", workspaceId: "tws_0123", tabId: "t7", revision: 1, workspaceRevision: 1, cwd: "~" });
           await pending;
         });
+        stop();
+        const terminal = useTabs.getState().tabs.find((t) => t.sessionName === "tws_0123:t7");
+        expect(terminal).toBeDefined();
+        expect(activeSeen).not.toContain(terminal!.id);
         expect(useTabs.getState().activeTabId).toBe(first);
-        expect(useTabs.getState().tabs.some((t) => t.sessionName === "tws_0123:t7")).toBe(true);
       } finally { restore(); }
     });
 

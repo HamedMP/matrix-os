@@ -19,7 +19,7 @@ export interface SessionSummaryLike {
   branch?: string;
 }
 
-export interface ProjectLike { id?: string; slug: string; name: string; defaultBranch?: string; archivedAt?: string }
+export interface ProjectLike { id?: string; slug: string; name: string; defaultBranch?: string; archivedAt?: string; /** The project's folder on its computer (right panel context). */ localPath?: string }
 
 const VISUAL: Record<NonNullable<SessionSummaryLike["visualStatus"]>, StudioStatusKind> = {
   running: "working",

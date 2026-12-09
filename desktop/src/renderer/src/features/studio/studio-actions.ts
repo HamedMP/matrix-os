@@ -17,7 +17,10 @@ interface StudioTabsView {
   mounted: boolean;
   paneFocusRequest: number;
   requestPaneFocus(): void;
+  /** Studio's own ⌘K palette (3b.9) is open; Desktop and Canvas keep the legacy palette. */
+  paletteOpen: boolean;
   setMounted(mounted: boolean): void;
+  setPaletteOpen(open: boolean): void;
   hide(id: string): void;
   show(id: string): void;
 }
@@ -27,7 +30,9 @@ export const useStudioTabsView = create<StudioTabsView>()((set) => ({
   mounted: false,
   paneFocusRequest: 0,
   requestPaneFocus: () => set((state) => ({ paneFocusRequest: state.paneFocusRequest + 1 })),
+  paletteOpen: false,
   setMounted: (mounted) => set({ mounted }),
+  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   hide: (id) => set((state) => (state.hidden.includes(id) ? state : { hidden: [...state.hidden, id].slice(-MAX_HIDDEN) })),
   show: (id) => set((state) => (state.hidden.includes(id) ? { hidden: state.hidden.filter((h) => h !== id) } : state)),
 }));
@@ -141,6 +146,11 @@ export function activateStudioTabByNumber(n: number): void {
  */
 export function runStudioShortcut(id: ShortcutActionId): boolean {
   if (!useStudioTabsView.getState().mounted) return false;
+  if (id === "nav.palette") {
+    const view = useStudioTabsView.getState();
+    view.setPaletteOpen(!view.paletteOpen);
+    return true;
+  }
   const switchMatch = /^app\.switch-([1-9])$/.exec(id);
   if (switchMatch) {
     activateStudioTabByNumber(Number(switchMatch[1]));

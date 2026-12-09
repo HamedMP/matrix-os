@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  StudioPageBackContext, type RailSdkClient, type SidebarRow,
+  StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
@@ -32,9 +32,9 @@ import { useHostedSettingsSection } from "../settings/use-hosted-settings-sectio
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
-import { desktopTabViews } from "./desktop-tab-views";
+import { desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
@@ -159,7 +159,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useStudioRootAttributes(true, undefined, desktopStudioMaterial());
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(isFlagOn);
-  const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient);
+  // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
+  const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient, { sessionFallback: import.meta.env.DEV });
   // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
   // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its tab is active.
@@ -219,19 +220,33 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     }),
     [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf],
   );
+  // Studio palette (3b.9): open terminals and chats under Recent, registered Studio commands under Actions.
+  const paletteOpen = useStudioTabsView((s) => s.paletteOpen);
+  const setPaletteOpen = useStudioTabsView((s) => s.setPaletteOpen);
+  const paletteActions = useStudioCommandItems(isFlagOn);
+  const paletteRecent = useMemo<StudioPaletteItem[]>(() => visibleTabs
+    .filter((tab) => tab.kind === "terminal" || tab.kind === "work" || tab.kind === "chat")
+    .slice(-8).reverse()
+    .map((tab) => ({
+      id: `tab:${tab.id}`,
+      label: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
+      icon: tab.kind === "terminal" ? STUDIO_KIND_ICONS.terminal : STUDIO_KIND_ICONS.chat,
+      context: [data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label].filter(Boolean).join(" · "),
+      run: () => activateStudioTab(tab.id),
+    })), [visibleTabs, data.projects, data.label]);
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
   const activeRail = tabSurfaceMeta(activeTabEntry?.kind === "studio" ? activeTabEntry.studioRef ?? null : null).railId;
   useFollowTabRail(activeTabId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
-  const activeProject = activeTabEntry?.projectSlug ?? null;
-  const projectPath = data.projects.find((p) => p.slug === activeProject)?.localPath ?? null;
-  const panelContext = useMemo<RightPanelContext>(() => ({
-    computerId,
-    projectPath,
-    activeTab: activeTabEntry?.studioRef ?? null,
-    openFile: (path, at) => studioHost.host.openFile?.(computerId, path, at),
-  }), [computerId, projectPath, activeTabEntry?.studioRef]);
-  useEffect(() => { setActiveContext({ computerId, projectId: activeProject, tabId: activeTabId }); }, [computerId, activeProject, activeTabId]);
+  // The right panel follows the active tab's own computer and project (D22, Tests & CI 3h.3); project folders
+  // are known for the connected computer only, so another computer's tab resolves no folder rather than A's.
+  const scope = desktopTabScope(activeTabEntry, computerId);
+  const projectPathOf = useMemo(() => projectPathsByComputer([{ computerId, projects: data.projects }]), [computerId, data.projects]);
+  const panelContext = useMemo<RightPanelContext>(
+    () => rightPanelContextFor({ computerId: scope.computerId, projectId: scope.projectId, activeTab: scope.activeTab }, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)),
+    [scope.computerId, scope.projectId, scope.activeTab, projectPathOf],
+  );
+  useEffect(() => { setActiveContext({ computerId: scope.computerId, projectId: scope.projectId, tabId: activeTabId }); }, [scope.computerId, scope.projectId, activeTabId]);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), status === "signed-in");
 
   const openRow = (row: SidebarRow) => {
@@ -411,7 +426,20 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onReconnect={(id) => desktopComputersStore.reconnect(id)}
             onAddComputer={openComputersPage}
           />
-        )} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
+        )} />} onOpenPalette={() => setPaletteOpen(true)} />}
+      />
+      <StudioPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        recent={paletteRecent}
+        actions={paletteActions}
+        computerLabel={data.label}
+        fallback={{
+          terminalContext: data.label,
+          runInTerminal: () => { void openNewStudioTerminal(); },
+          searchOutput: () => runStudioShortcut("terminal.focus"),
+          askMatrix: () => runStudioShortcut("tabs.new-context"),
+        }}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>

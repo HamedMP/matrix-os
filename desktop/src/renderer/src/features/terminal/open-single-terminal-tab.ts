@@ -19,10 +19,10 @@ export interface OpenTerminalOptions {
   background?: () => boolean;
 }
 
+/** One store update either way: a background open never makes the late terminal active, even briefly. */
 function openTerminalTab(spec: Parameters<ReturnType<typeof useTabs.getState>["openTab"]>[0], options: OpenTerminalOptions): void {
-  const keep = options.background?.() ? useTabs.getState().activeTabId : null;
-  useTabs.getState().openTab(spec);
-  if (keep) useTabs.getState().focusTab(keep);
+  if (options.background?.()) useTabs.getState().openTabInBackground(spec);
+  else useTabs.getState().openTab(spec);
 }
 
 export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): Promise<void> {
