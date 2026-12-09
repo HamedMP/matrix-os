@@ -482,6 +482,26 @@ The same prompt on Claude, Codex, OpenCode and Pi must stream a reply with tool 
   - At most 16 pending approvals and 128 remembered decisions per run. Past the cap, a new ask is rejected natively at once.
   - Every timer is cleared on decision, Stop and exit.
 
+### Pi supervised approvals
+
+Pi has no sandbox, so Pi Chat used to run with `--tools read,ask_user` only. The spike (Pi 1.6.0, `studio-v2-swarm/handoff/ws5-pi-approvals-spike.md`) proved that an extension `tool_call` handler sees every tool call, nested calls included, and that its `ctx.ui.confirm` reaches Matrix as an RPC `extension_ui_request`.
+
+- **Mode mapping.** Chat `supervised` on Pi maps to `approvalPolicy: on_request`, `sandboxMode: workspace_write`. Plan (`review`) mode and setup drafts stay `read_only`, as do routines and every other non-Chat caller. Every other Pi mode stays unsupported and is refused before spawn.
+- **Confinement moves to the extension hook.** Supervised runs add `bash`, `edit` and `write` to `--tools` and load a Matrix-owned permission-gate extension, last, while `--no-extensions` stays on. The gate is default-deny:
+  - `read`, `ask_user` and `matrix_routines` (when routines are attached) run without asking;
+  - `bash`, `edit` and `write` ask, through a confirm titled `matrix.tool_approval`;
+  - every other tool is blocked without asking.
+
+  Confinement therefore depends on the gate, not on the tool allowlist. That holds because every tool call passes the hook, a handler error blocks the call, `--no-extensions` keeps MCP and codemode off, and a gate that fails to load makes Pi exit before the prompt. Read-only runs keep today's tools and do not load the gate.
+- **Event → approval.** The gateway routes `matrix.tool_approval` confirms to an approval controller, never to `user_input`. Each becomes one `approval.requested`, with ids hashed from Pi's dialog id. The title is the shared supervised-tool copy plus a bounded subject: `bash` → "Run a command · “cmd”", `edit` and `write` → "Update a file · “path”". `allowedDecisions` is `approve`, `decline` and `cancel`.
+- **Decision → reply.** Allow once replies `confirmed: true`. Decline, Cancel, Stop, run exit and the 10-minute approval timeout reply `confirmed: false`, which blocks the call. The gate also passes Pi a slightly longer timeout, so Pi blocks the call itself if the gateway never answers.
+- **Security, failure modes, limits.** These match OpenCode:
+  - Pi dialog ids must be UUIDs.
+  - Subjects are home-path-redacted, credential-dropped and capped.
+  - At most 16 pending approvals and 128 remembered ids per run. Past the cap, a confirm is answered `false` at once.
+  - Late, duplicate, unknown or mis-correlated decisions are refused without a reply.
+  - In a read-only run, an approval confirm is answered `false` without a card.
+
 ## Dead code removed
 
 - **Kernel SQLite memory store, removed in the contract layer.**
