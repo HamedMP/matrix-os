@@ -36,8 +36,17 @@ describe('native standalone typecheck', () => {
     const { runTypechecks } = await load();
     const argsByProject: string[][] = [];
     runTypechecks({ root, nativeEntry: '/compiler/bin/tsc', run: (_binary: string, args: string[]) => { argsByProject.push(args); return { status: 0 }; } });
-    expect(argsByProject.slice(0, 7).map(args => args.slice(args.indexOf('--types'), args.indexOf('--types') + 2))).toEqual(Array(7).fill(['--types', '*']));
-    expect(argsByProject.slice(7).every(args => !args.includes('--types'))).toBe(true);
+    const ambientProjects = new Set([
+      'packages/observability/tsconfig.json', 'packages/integrations-mcp/tsconfig.json',
+      'packages/gateway/tsconfig.json', 'packages/platform/tsconfig.typecheck.json',
+      'packages/proxy/tsconfig.json', 'packages/hostd/tsconfig.json',
+      'packages/guardian/tsconfig.json',
+    ]);
+    for (const [index, args] of argsByProject.entries()) {
+      const start = args.indexOf('--types');
+      expect(start === -1 ? [] : args.slice(start, start + 2), configs[index])
+        .toEqual(ambientProjects.has(configs[index]!) ? ['--types', '*'] : []);
+    }
     expect(argsByProject.every(args => args.includes('--noUncheckedSideEffectImports') && args[args.indexOf('--noUncheckedSideEffectImports') + 1] === 'false')).toBe(true);
     expect(JSON.parse(readFileSync(join(root, 'desktop/tsconfig.json'), 'utf8')).compilerOptions.types).toEqual([]);
     expect(JSON.parse(readFileSync(join(root, 'packages/edge-router/tsconfig.json'), 'utf8')).compilerOptions.types).toEqual(['@cloudflare/workers-types']);
