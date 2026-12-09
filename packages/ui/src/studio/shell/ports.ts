@@ -1,14 +1,12 @@
-/** A dev server on a computer, as the status bar's Ports segment (17.3) and the Browser preview (B-14) show it. */
-export interface StudioPort {
-  port: number;
-  label: string;
-  url: string;
-}
+import type { StudioPort } from "@matrix-os/contracts/studio";
+import { listStudioPorts } from "../../studio-ports/ports-client.js";
+
+export type { StudioPort };
 
 /**
- * The dev servers running on a Studio computer (17.3 Ports). Empty until the platform's `studio.ports.list`
- * exists, so the Browser preview shows its no-ports state instead of guessing a localhost port.
+ * The dev servers running on a Studio computer (17.3 Ports), for the right panel's Browser preview (B-14).
+ * Rejects when the computer can't be asked, so the preview shows its "Couldn't check" state.
  */
-export async function studioPortsFor(_computerId: string): Promise<readonly StudioPort[]> {
-  return [];
+export function studioPortsFor(computerId: string): Promise<readonly StudioPort[]> {
+  return listStudioPorts(computerId);
 }
