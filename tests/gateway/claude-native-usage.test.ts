@@ -53,11 +53,14 @@ it("reads a fresh inference credential only with the native inference scope", as
  expect(f.fetcher).not.toHaveBeenCalled();
 });
 it("reads quota server-side, coalesces reads, and retains only normalized data", async () => {
- const f=await fixture(); const [a,b]=await Promise.all([f.read(),f.read()]);
+ const f=await fixture();
+ f.fetcher.mockResolvedValueOnce(Response.json({...raw, account_note:"private-fixture-marker"}));
+ const [a,b]=await Promise.all([f.read(),f.read()]);
  expect(a?.usage?.usedBasisPoints).toBe(300); expect(b).toEqual(a);
  expect(f.fetcher).toHaveBeenCalledOnce();
  expect(f.fetcher).toHaveBeenCalledWith("https://api.anthropic.com/api/oauth/usage",expect.objectContaining({redirect:"error",signal:expect.any(AbortSignal),headers:expect.objectContaining({Authorization:"Bearer fixture-secret"})}));
- expect(JSON.stringify(a)).not.toMatch(/fixture-secret|accessToken|seven_day/);
+ expect(a?.usage.windows?.find(window => window.id === "seven_day")?.usedBasisPoints).toBe(1400);
+ expect(JSON.stringify(a)).not.toMatch(/fixture-secret|accessToken|private-fixture-marker|utilization|resets_at/);
  expect(await a?.isCurrent()).toBe(true);
  await writeFile(f.path,JSON.stringify({...f.credentials,claudeAiOauth:{...f.credentials.claudeAiOauth,accessToken:"replacement"}}));
  expect(await a?.isCurrent()).toBe(false);
