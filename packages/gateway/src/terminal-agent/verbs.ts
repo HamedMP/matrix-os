@@ -137,6 +137,8 @@ export function createTerminalAgentVerbs(options: {
   agentStatus?: (ref: TerminalRef, tab: TerminalTab) => TerminalAgentStatus | undefined | Promise<TerminalAgentStatus | undefined>;
   /** Told after every successful send, so a following wait waits for the new turn. */
   onSent?: (ref: TerminalRef) => void;
+  /** Awaited right before a send is written: records the turn it starts after (D58). Never blocks a send. */
+  beforeSend?: (ref: TerminalRef) => Promise<void>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   quietMs?: number;
@@ -240,6 +242,10 @@ export function createTerminalAgentVerbs(options: {
       // Text and Enter in one write, so concurrent sends to a tab cannot interleave.
       // Newlines would submit line by line and tabs would trigger completion, so both paste.
       const paste = text.includes("\n") || text.includes("\t");
+      await options.beforeSend?.(ref).catch((error: unknown) => {
+        // Without the turn, an untimed report simply cannot end a wait after this send.
+        console.warn("[gateway] send turn unavailable", error instanceof Error ? error.name : "unknown_error");
+      });
       await write(ref, current, `${paste ? `${PASTE_OPEN}${text}${PASTE_CLOSE}` : text}\r`);
       options.onSent?.(ref);
       return { sent: true, heldMs };

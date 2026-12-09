@@ -126,6 +126,7 @@ export function createTerminalAgentServices(options: {
     inputActivity,
     agentStatus: async (ref) => (await status.get(ref))?.status,
     onSent: (ref) => status.noteSent?.(ref),
+    beforeSend: async (ref) => { await status.prepareSend?.(ref); },
   });
   const waiter = createTerminalWaiter({ runtime: pipelineRuntime, status });
   // When each tab was last opened, shared by every window and device (spec 2706).

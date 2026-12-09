@@ -60,6 +60,7 @@ const TerminalSchema = z.object({
     msg: z.string().max(4_096).nullable().optional().catch(undefined),
   }).nullable().optional().catch(null),
   status_ms: z.number().int().min(0).nullable().optional().catch(null),
+  turn: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().catch(undefined),
 });
 type HerdrTerminal = z.infer<typeof TerminalSchema>;
 // No count bound: tabs are uncapped (spec 2772 E4), and a workspace that cannot be
@@ -531,6 +532,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         facts.set(paneId, {
           status: terminal.status.state,
           ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
+          ...(terminal.turn !== undefined ? { turn: terminal.turn } : {}),
           // D58: an untimed fact keeps an unknown time. Until its consumers are qualified this
           // is behind MATRIX_TERMINAL_UNTIMED_STATUS=1; off keeps the previous read-time fallback.
           reportedAt: terminal.status_ms != null
