@@ -7,6 +7,7 @@ import { Checkbox, Input, PageTabs, SearchField, SegmentedControl, Select, Switc
 import { AgentMark, Avatar, ComputerMark, MachineChip } from "../components/identity";
 import { BRAND_LOGOS, BrandLogo, type BrandName } from "../components/brand-logo";
 import { AVATAR_COLORS, MemberTile } from "../components/member-tile";
+import { FilterChip, InboxRow } from "../components/activity";
 import { Menu, MenuItem, MenuSeparator } from "../components/popover";
 import { StatusGlyph } from "../components/status";
 import { Board, Row } from "./Board";
@@ -146,6 +147,16 @@ export function Primitives({ notify }: { notify(message: string): void }) {
           <MemberTile name="Nova" kind="ai" />
           <MemberTile name="Rex" kind="ai" size={24} />
         </Row>
+      </Board>
+      <Board title="Inbox row · Filter chip" node="3314:223965" note="One Activity row everywhere (34.4, 3c.3, 90.x): context + pill, 14 medium title, muted line, fixed actions. The selected row is outlined in its kind's colour." className="col-span-2">
+        <Row>
+          <FilterChip label="All" />
+          <FilterChip label="Stalled · 1" selected />
+          <FilterChip label="Deadlock" />
+        </Row>
+        <InboxRow context="ws11-team · opencode · kiki-staging" pill={{ label: "Stalled", tone: "needs-you" }} title="No progress for 14 min" line="Idle since 13:58 · re-ping in 16m."
+          selected onSelect={() => notify("row")} actions={<><Button size="sm" variant="primary">Nudge</Button><Button size="sm">Interrupt</Button><Button size="sm" variant="ghost">Open</Button></>} />
+        <InboxRow context="ws6-rabbits → ws4-agents" pill={{ label: "Prevented", tone: "neutral" }} title="Wait blocked · 409 wait_cycle" tone="info" onSelect={() => notify("row")} />
       </Board>
       <Board title="Menu" node="3032:316" note="Floating layer: raised surface, hairline, float shadow, 4px inset. 28px rows, radius 6, icon + label + shortcut. Destructive uses failed text.">
         <Row>
