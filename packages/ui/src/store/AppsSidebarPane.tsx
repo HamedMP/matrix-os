@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { LayoutGrid, Plus } from "lucide-react";
 import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
 import { SidebarItem } from "../studio/shell/SidebarRows.js";
@@ -32,15 +32,35 @@ export interface AppsPaneSource {
 
 const MAX_ROWS = 200;
 
-function activate(handler: () => void) {
-  return {
-    onClick: handler,
+const MOVES: Readonly<Record<string, (index: number, last: number) => number>> = {
+  ArrowDown: (index, last) => Math.min(last, index + 1),
+  ArrowUp: index => Math.max(0, index - 1),
+  Home: () => 0,
+  End: (_, last) => last,
+};
+
+/**
+ * One tab stop for the tree (roving tabindex, like SidebarTree): arrows, Home and End move focus,
+ * Enter and Space activate.
+ */
+function useRovingRows(count: number) {
+  const tree = useRef<HTMLDivElement>(null);
+  const [picked, setPicked] = useState(0);
+  const focus = Math.min(picked, Math.max(0, count - 1));
+  const row = (index: number, handler: () => void) => ({
+    focused: index === focus,
+    onClick: () => { setPicked(index); handler(); },
     onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); handler(); return; }
+      const move = MOVES[event.key];
+      if (!move) return;
       event.preventDefault();
-      handler();
+      const next = move(index, count - 1);
+      setPicked(next);
+      tree.current?.querySelectorAll<HTMLElement>('[role="treeitem"]')[next]?.focus();
     },
-  };
+  });
+  return { tree, row };
 }
 
 /**
@@ -54,16 +74,18 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const needle = search.trim().toLowerCase();
   const items = list.status === "ready" ? list.items : null;
   const mine = useMemo(() => (items ?? []).filter(app => !needle || app.name.toLowerCase().includes(needle)).slice(0, MAX_ROWS), [items, needle]);
+  const lead = source.newApp ? 2 : 1;
+  const { tree, row } = useRovingRows(lead + (list.status === "ready" ? mine.length : 0));
   return (
     <div className="st-sidebar mxst-apps-pane">
       <div className="st-sidebar-top">
         <SidebarSearch value={search} onChange={setSearch} placeholder="Search apps" />
       </div>
-      <div className="st-sidebar-bottom mxst-apps-pane__body" role="tree" aria-label="Apps">
+      <div className="st-sidebar-bottom mxst-apps-pane__body" role="tree" aria-label="Apps" ref={tree}>
         {source.newApp ? (
-          <SidebarItem label="New app" meta="opens the agent" focused lead={<Plus aria-hidden strokeWidth={1.75} />} {...activate(() => source.newApp?.())} />
+          <SidebarItem label="New app" meta="opens the agent" lead={<Plus aria-hidden strokeWidth={1.75} />} {...row(0, () => source.newApp?.())} />
         ) : null}
-        <SidebarItem label="Matrix Store" meta="browse and install" focused selected={storeOpen} lead={<LayoutGrid aria-hidden strokeWidth={1.75} />} {...activate(onOpenStore)} />
+        <SidebarItem label="Matrix Store" meta="browse and install" selected={storeOpen} lead={<LayoutGrid aria-hidden strokeWidth={1.75} />} {...row(lead - 1, onOpenStore)} />
         <div role="group" aria-label="Mine" className="mxst-apps-pane__group">
           <SectionHeader label="Mine" />
           {list.status === "error" ? (
@@ -75,10 +97,10 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
             <p className="mxst-apps-pane__note" aria-busy="true">Loading apps…</p>
           ) : mine.length === 0 ? (
             <p className="mxst-apps-pane__note">{needle ? `No apps match “${search.trim()}”` : "No apps on this computer yet."}</p>
-          ) : mine.map(app => (
-            <SidebarItem key={app.id} focused label={app.name} meta={app.detail}
+          ) : mine.map((app, index) => (
+            <SidebarItem key={app.id} label={app.name} meta={app.detail}
               lead={app.iconUrl ? <img className="mxst-apps-pane__icon" src={app.iconUrl} alt="" /> : <span className="mxst-apps-pane__icon" aria-hidden="true">{app.name.slice(0, 1)}</span>}
-              {...activate(() => source.openApp(app))} />
+              {...row(lead + index, () => source.openApp(app))} />
           ))}
         </div>
       </div>
