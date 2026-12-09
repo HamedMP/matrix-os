@@ -99,6 +99,13 @@ describe("chatTabStatus", () => {
     expect(chatTabStatus(detail({ runs: [] }))).toBe("idle");
   });
 
+  // After Stop, the stopped turn can be run again from the transcript.
+  it("offers Retry on the latest stopped turn", () => {
+    const items = transcriptItems(detail({ runs: [run({ status: "aborted", outcome: "aborted" } as never)] }));
+    const notice = items.find((item) => item.kind === "notice");
+    expect(notice).toMatchObject({ tone: "stopped", actions: [{ kind: "retry", label: "Retry" }] });
+  });
+
   // Fault: every finished chat kept a green "Done" dot forever, so nothing stood out.
   it("goes quiet once the completion has been seen", () => {
     const seen = detail();

@@ -188,7 +188,9 @@ export function transcriptItems(detail: ChatDetail, options: TranscriptOptions =
       const presentation = canonicalChatFailurePresentation(error?.type === "run.error" ? error.error : undefined);
       items.push({ kind: "notice", id: `${run.id}:notice`, turnId, tone: "failed", message: presentation.message, actions: presentation.actions });
     } else if (run.status === "aborted") {
-      items.push({ kind: "notice", id: `${run.id}:notice`, turnId, tone: "stopped", message: "Stopped.", actions: [] });
+      // Only the latest turn can be run again; an older stop stays a quiet line.
+      const latestTurn = detail.turns.length ? [...detail.turns].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]!.id : undefined;
+      items.push({ kind: "notice", id: `${run.id}:notice`, turnId, tone: "stopped", message: "Stopped.", actions: turnId === latestTurn ? [{ kind: "retry", label: "Retry" }] : [] });
     }
   };
 

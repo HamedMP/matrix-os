@@ -139,6 +139,9 @@ export function Thread({ items, onAction, onCopy, onOpenFile, header, footer, us
                 <span key={item.id} className="type-small flex h-6 items-center gap-1.5 text-text-muted">
                   <Icon icon={Square} size={12} />
                   {item.message}
+                  {item.actions.map((action) => (
+                    <Button key={action.kind} size="sm" variant="ghost" className="ml-1" onClick={() => onAction(action.kind, item.turnId)}>{action.label}</Button>
+                  ))}
                 </span>
               );
             }
