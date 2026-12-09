@@ -29,6 +29,8 @@ import {
   NodeSendRequestSchema,
   SpawnRequestSchema,
   SpawnResultSchema,
+  MobileFleetSnapshotSchema,
+  type MobileFleetSnapshot,
   Ws4NodesListSchema,
   Ws6RabbitListSchema,
   Ws8JobSchema,
@@ -145,6 +147,8 @@ export interface ComputerClient {
     inbox: { list(): Promise<InboxListResponse> };
     // swarm-stub: WS-4 agents.spawn and agents.nodes.{children,send} (spec 2782 SPN-1, SPN-6, BRD-1 send verb)
     spawn(request: SpawnRequest): Promise<SpawnResult>;
+    // swarm-stub: WS-4 mission control `agents.fleet.get` (draft #4264), `POST /api/v1/agents.fleet.get`.
+    fleet(): Promise<MobileFleetSnapshot>;
     nodes: {
       /** This session's agent node and its children (WS-4 `GET /api/agents/nodes`). */
       forSession(sessionId: string, labelOf: (computerId: string | null) => string): Promise<{ nodeId: string | null; children: AgentNode[] }>;
@@ -348,6 +352,10 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         spawn: async (request) => {
           const entry = await entryOf();
           return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/agents/spawn", { method: "POST", body: SpawnRequestSchema.parse(request) }, (value) => SpawnResultSchema.parse(value));
+        },
+        fleet: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.fleet.get", { method: "POST", body: {} }, (value) => MobileFleetSnapshotSchema.parse(value));
         },
         nodes: {
           forSession: async (sessionId, labelOf) => {

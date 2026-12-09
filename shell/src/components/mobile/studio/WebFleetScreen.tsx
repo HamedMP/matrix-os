@@ -58,7 +58,7 @@ function AccountCard({ account, now }: { account: MobileFleetAccount; now: numbe
  * M17.2 Fleet `3326:219827` on Web Mobile: computer health and usage left, with
  * Move for the agents on accounts running low (M17.3 opens from `onMove`).
  */
-export function WebFleetScreen({ home, onBack, onMove }: { home: StudioComputer; onBack: () => void; onMove: () => void }) {
+export function WebFleetScreen({ home, onBack, onMove }: { home: StudioComputer; onBack: () => void; /** M17.3 Move; the button is hidden until it exists. */ onMove?: () => void }) {
   const fleet = useQuery({
     queryKey: fleetQueryKey(home.id),
     queryFn: () => readFleet(home),
@@ -109,7 +109,7 @@ export function WebFleetScreen({ home, onBack, onMove }: { home: StudioComputer;
           <div className="mx-4 flex flex-col gap-2">
             {snapshot.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} />)}
           </div>
-          {moveCount > 0 ? (
+          {moveCount > 0 && onMove ? (
             <Button className="mx-4 mt-4 min-h-12 text-base font-semibold" onClick={onMove}>{`Move ${moveCount} ${moveCount === 1 ? "agent" : "agents"}`}</Button>
           ) : null}
         </>
