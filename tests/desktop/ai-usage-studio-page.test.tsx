@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHistoryReports } from "@matrix-os/contracts/ai-usage";
+
+const { invoke, get } = vi.hoisted(() => ({
+  invoke: vi.fn<(channel: string, payload: unknown) => Promise<{ status: "synced"; syncedAt: string }>>(),
+  get: vi.fn<(path: string) => Promise<unknown>>(),
+}));
+vi.mock("../../desktop/src/renderer/src/lib/operator", () => ({ invoke }));
+vi.mock("../../desktop/src/renderer/src/stores/connection", () => {
+  const api = { forRuntime: () => api, get };
+  const state = { api, userId: "user_a", runtimeSlot: "studio", authGeneration: 3 };
+  return { useConnection: (select: (value: typeof state) => unknown) => select(state) };
+});
+vi.mock("../../desktop/src/renderer/src/stores/runtime-computers", () => {
+  const state = { computers: [{ runtimeSlot: "studio", label: "Studio" }], refresh: async () => undefined };
+  return { useRuntimeComputers: (select: (value: typeof state) => unknown) => select(state) };
+});
+
+const now = new Date();
+const synced = { status: "synced", syncedAt: now.toISOString() } as const;
+
+function indexedUsage(hasMacRun: boolean) {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const reports = createHistoryReports(now.toISOString(), timeZone, now);
+  if (hasMacRun) reports.push({
+    id: "mac-run", session: "mac", agent: "codex", model: "gpt-5.5", timestamp: now.toISOString(),
+    input: 24_000, cachedInput: 0, cacheWrite: 0, output: 1_000,
+  });
+  return { version: 1, events: [], issues: 0, history: {
+    timeZone, reports: reports.finish(),
+    coverage: { machines: [], files: 1, bytes: 1, indexedBytes: 1, oldest: null, newest: null, issues: 0, failedRoots: 0, indexedAt: now.toISOString() },
+  } };
+}
+
+beforeEach(() => {
+  invoke.mockReset().mockResolvedValue(synced);
+  const live = indexedUsage(false);
+  const backup = { version: 1, ownerId: "user_a", report: indexedUsage(true) };
+  get.mockReset().mockImplementation(async (path) => path.startsWith("/api/ai-usage") ? live : backup);
+});
+afterEach(cleanup);
+
+describe("Electron Studio AI usage", () => {
+  it("shows computer usage during a pending Mac sync and rereads the synced export", async () => {
+    const transfer = Promise.withResolvers<typeof synced>();
+    invoke.mockReturnValueOnce(transfer.promise);
+    const { default: AiUsageStudioPage } = await import("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage");
+    render(<AiUsageStudioPage />);
+
+    expect(invoke).toHaveBeenCalledWith("runtime:ai-usage-sync", { runtimeSlot: "studio", authGeneration: 3, force: false });
+    expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+    expect(screen.getByText("Syncing usage from this Mac…")).toBeTruthy();
+
+    transfer.resolve(synced);
+    expect(await screen.findByText("Codex")).toBeTruthy();
+    expect(screen.getByText("Usage synced from this Mac.")).toBeTruthy();
+  });
+
+  it("keeps computer usage on a failed sync and forces a retry on Refresh", async () => {
+    invoke.mockRejectedValueOnce(new Error("Transfer failed"));
+    const { default: AiUsageStudioPage } = await import("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage");
+    render(<AiUsageStudioPage />);
+
+    expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+    expect(await screen.findByText("Mac usage sync failed. It will retry automatically.")).toBeTruthy();
+    const refresh = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh usage" });
+    await waitFor(() => expect(refresh.disabled).toBe(false));
+    fireEvent.click(refresh);
+    expect(invoke).toHaveBeenLastCalledWith("runtime:ai-usage-sync", { runtimeSlot: "studio", authGeneration: 3, force: true });
+    expect(await screen.findByText("Codex")).toBeTruthy();
+  });
+});

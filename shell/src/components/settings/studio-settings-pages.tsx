@@ -55,7 +55,7 @@ const PAGES: SettingsPage[] = [
   },
   {
     id: "usage", group: "ai", order: 1, label: "AI usage", icon: SparklesIcon, keywords: ["cost", "tokens", "spend"],
-    load: async () => (await import("./sections/AiUsageSection")).AiUsageSection,
+    load: async () => (await import("./sections/AiUsageStudioPage")).AiUsageStudioPage,
   },
   {
     // Same page and id as Electron, so old `mcps` links land on MCP on both surfaces (D4 makes it the only mount).
