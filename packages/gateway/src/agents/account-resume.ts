@@ -74,7 +74,7 @@ export function createAccountResume({ db, ownerId, runtime, getResumeOffer, read
       };
       if (row) {
         const applied = await runtime.findStarted(ownerId, offer.eventId);
-        if (applied) return save(applied, OriginSchema.parse(row.origin));
+        if (applied) return await save(applied, OriginSchema.parse(row.origin));
       }
       if (!isDeepStrictEqual(await getResumeOffer(offer.eventId), offer)) return false;
       const paused = OriginSchema.safeParse(await runtime.resolvePaused(ownerId, offer));
@@ -100,7 +100,7 @@ export function createAccountResume({ db, ownerId, runtime, getResumeOffer, read
           if (!winner || !isDeepStrictEqual(winner.offer, offer) || !isDeepStrictEqual(winner.origin, origin)) return false;
           if (winner.receipt) return true;
           const applied = await runtime.findStarted(ownerId, offer.eventId);
-          if (applied) return save(applied, origin);
+          if (applied) return await save(applied, origin);
           const remaining = deadline - Date.now();
           if (remaining <= 0) return false;
           await delay(Math.min(pause, remaining));

@@ -112,6 +112,9 @@ describe("agents.sessionControl.continueSession", () => {
     expect(startFresh).toHaveBeenCalledOnce();
     expect(startFresh).toHaveBeenCalledWith(origin, { eventId: decisionId, sessionRef: "session/older", harness: "claude", memberId: target!.id, model: "fixture-model" });
     expect(sent).toEqual([]);
+    await services.nodes.track(OWNER, { ref: { workspaceId: node.workspaceId, tabId: node.tabId }, state: "finished", exitCode: 0 });
+    expect(await openPauses().recordAtBoundary(signal, observed)).toBe(decisionId);
+    expect(await events.recent()).toHaveLength(1);
   });
 
   it("binds concurrent and restarted account resumes to one fresh run and the exact paused pane", async () => {

@@ -20,15 +20,19 @@ export function createAccountLimitPauses(db: Kysely<AgentsDatabase>, ownerId: st
       if (!onLimitSignal || !parsedSignal.success || !parsedOrigin.success) return null;
       const signal = parsedSignal.data;
       const origin = parsedOrigin.data;
-      if (!await isLiveAccountOrigin(db, ownerId, origin, signal)) return null;
+      const read = () => db.selectFrom("agent_account_limit_pauses").selectAll().where("owner_id", "=", ownerId)
+        .where("limit_event_id", "=", signal.limitEventId).executeTakeFirst();
+      let row = await read();
       // Reserve the complete physical observation before asking the independently idempotent
       // lifecycle service for a decision. A restart can replay both halves with the same source ID.
-      await db.insertInto("agent_account_limit_pauses").values({ owner_id: ownerId, limit_event_id: signal.limitEventId,
-        signal: JSON.stringify(signal), origin: JSON.stringify(origin), decision_id: null })
-        .onConflict(conflict => conflict.columns(["owner_id", "limit_event_id"]).doNothing()).execute();
-      const row = await db.selectFrom("agent_account_limit_pauses").selectAll().where("owner_id", "=", ownerId)
-        .where("limit_event_id", "=", signal.limitEventId).executeTakeFirstOrThrow();
-      if (!isDeepStrictEqual(row.signal, signal) || !isDeepStrictEqual(row.origin, origin)) return null;
+      if (!row) {
+        if (!await isLiveAccountOrigin(db, ownerId, origin, signal)) return null;
+        const inserted = await db.insertInto("agent_account_limit_pauses").values({ owner_id: ownerId, limit_event_id: signal.limitEventId,
+          signal: JSON.stringify(signal), origin: JSON.stringify(origin), decision_id: null })
+          .onConflict(conflict => conflict.columns(["owner_id", "limit_event_id"]).doNothing()).returningAll().executeTakeFirst();
+        row = inserted ?? await read();
+      }
+      if (!row || !isDeepStrictEqual(row.signal, signal) || !isDeepStrictEqual(row.origin, origin)) return null;
       if (row.decision_id) return row.decision_id;
       const returned = AccountSwitchEventSchema.safeParse(await onLimitSignal(signal));
       if (!returned.success) return null;
