@@ -616,6 +616,10 @@ it("dispatches a signed ordinary public-channel thread reply through the read-on
 });
 
 describe("Slack Dev read-only callbacks", () => {
+  beforeEach(() => {
+    repo = new SlackRepository(db, { now: () => clock, linkTransaction: (_actor, work) => db.transaction().execute(work) });
+  });
+
   const dev = { handle: "owner-dev", machineId: "a1234567-1234-4123-8123-123456789abc",
     ownerId: "user_employee", organizationId: org, teamId: "T123", channelId: "C123", ownerSlackId: "U123" };
   const installation = { appId: "A123", teamId: "T123", botUserId: "UBOT",

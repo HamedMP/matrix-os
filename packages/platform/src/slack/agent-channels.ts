@@ -49,7 +49,7 @@ export function createSlackAgentChannels(options: SlackAppRouteOptions) {
   routes.post("/internal/slack/agent-channels", bodyLimit({ maxSize: 1024, onError: c => c.json({error:"Request too large"},413) }), async c => {
     c.header("Cache-Control", "no-store");
     const runtime = await options.authenticateRuntime?.(c);
-    if (runtime?.ownerId !== ownerId || runtime.runtimeId !== runtimeId) return c.json({error:"Unauthorized"},401);
+    if (!runtime || runtime.ownerId !== ownerId || runtime.runtimeId !== runtimeId) return c.json({error:"Unauthorized"},401);
     let raw: unknown;
     try { raw = await c.req.json(); } catch (error) { if (!(error instanceof SyntaxError)) throw error; return c.json({error:"Invalid request"},400); }
     const request = z.strictObject({channelId: Channel.shape.channelId.optional()}).safeParse(raw);
