@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FleetComputer } from "../../../packages/contracts/src/agents-orchestration/mission/fleet.js";
 import { NewGoalDialog } from "../../../packages/ui/src/mission-control/NewGoalDialog.js";
@@ -86,5 +86,10 @@ describe("93.8 a fresh owner's first goal (no program yet)", () => {
     expect(row.textContent).toContain("Not planned yet");
     expect(row.textContent).not.toContain("0 of 0 layers");
     expect(await screen.findByText("1 goal across 1 computer")).toBeTruthy();
+    // Its drawer says "No layers yet" once, without a "Layers · 0 of 0 merged" heading above it.
+    fireEvent.click(screen.getByRole("button", { name: /Verify launch/ }));
+    const drawer = await screen.findByRole("dialog", { name: /Verify launch/ });
+    expect(within(drawer).getByText("No layers yet")).toBeTruthy();
+    expect(drawer.textContent).not.toContain("0 of 0 merged");
   });
 });

@@ -155,7 +155,7 @@ function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reloa
       <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${ago(goal.specChangedAt, now)}` : "—"}</span></div>
       <div className="mc-row"><FileText aria-hidden /><span className="mc-truncate sx-mono">{goal.specPath ?? "No spec linked"}</span></div>
       <div className="mc-block-head">
-        <span>Layers · {goal.layersDone} of {goal.layersPlanned} merged</span>
+        <span>{goal.layersPlanned > 0 ? `Layers · ${goal.layersDone} of ${goal.layersPlanned} merged` : "Layers"}</span>
         <span>{sinceText(sources.layers.source === "github" ? "from GitHub" : "reported by agents", sources.layers.observedAt, now)}</span>
       </div>
       {layers.length === 0 ? <span className="sx-meta">No layers yet</span> : <ul className="sx-list">{layers.map((layer) => <LayerRow key={layer.ordinal} layer={layer} findings={findingsByPr(layer.prNumber)} />)}</ul>}
