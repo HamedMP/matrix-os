@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   matchStoreListing,
+  storeFilterMatchFields,
   storeSearchTerms,
   type StoreSearchPage,
   type StoreSearchQuery,
@@ -189,9 +190,13 @@ export function createStoreCatalogService(options: {
      * platform's pages, remembering how many items of the current platform page were already shown.
      */
     async search(query) {
-      const mode = query.match ?? "all";
       const terms = storeSearchTerms(query.q);
-      if (terms.length === 0) throw new StoreError("invalid_request");
+      // No terms: a filter-only search (the Works with and Category chips). Everything inside the
+      // filters matches, most installed first; with no filter either there is nothing to search.
+      const filterMatched = storeFilterMatchFields(query);
+      const filterOnly = terms.length === 0;
+      if (filterOnly && filterMatched.length === 0) throw new StoreError("invalid_request");
+      const mode = filterOnly ? "all" : query.match ?? "all";
       const remoteQuery = { ...query, q: terms.join(" "), match: mode, worksWith: query.worksWith?.toSorted() };
       const scope = JSON.stringify([remoteQuery.q, mode, query.category, remoteQuery.worksWith ?? [], query.orgOnly ?? "0"]);
       const cursor = decodeSearchCursor(query.cursor, scope);
@@ -200,7 +205,7 @@ export function createStoreCatalogService(options: {
       const passesFilters = (l: StoreListingView) => (!query.category || l.category === query.category)
         && (!query.worksWith?.length || query.worksWith.every(id => l.worksWith.some(s => s.id === id)));
       const localHits = local.filter(passesFilters)
-        .map(listing => ({ listing, match: matchStoreListing(listing, terms, mode) }))
+        .map(listing => ({ listing, match: filterOnly ? { matched: filterMatched, score: 0 } : matchStoreListing(listing, terms, mode) }))
         .filter((h): h is { listing: StoreListingView; match: NonNullable<typeof h.match> } => h.match !== null)
         .sort((a, b) => b.match.score - a.match.score || b.listing.installCount - a.listing.installCount)
         .map(h => ({ listing: h.listing, matched: h.match.matched }));

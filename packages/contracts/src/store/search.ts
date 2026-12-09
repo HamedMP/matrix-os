@@ -8,20 +8,32 @@ export const STORE_SEARCH_MAX_WORKS_WITH = 8;
 const WorksWithParamSchema = z.string().max(400).transform(value => value.split(",").map(v => v.trim()).filter(Boolean))
   .pipe(z.array(StoreServiceIdSchema).max(STORE_SEARCH_MAX_WORKS_WITH));
 
-/** R-BR-6/R-BR-7 route boundary: q ≤ 100 chars, ≤ 8 works-with ids, opaque cursor ≤ 256. */
+/**
+ * R-BR-6/R-BR-7 route boundary: q ≤ 100 chars, ≤ 8 works-with ids, opaque cursor ≤ 256.
+ *
+ * `q` may be empty (or absent, read as empty) when `category` or `worksWith` is given: a
+ * filter-only search, which matches every listing inside the filters (Discover's Works with and
+ * Category chips send the id, never the label as text). With no text and no filter there is
+ * nothing to search for, and the query is invalid.
+ */
 export const StoreSearchQuerySchema = z.strictObject({
-  q: z.string().trim().min(1).max(STORE_SEARCH_MAX_CHARS),
+  q: z.string().trim().max(STORE_SEARCH_MAX_CHARS).default(""),
   category: StoreCategoryIdSchema.optional(),
   worksWith: WorksWithParamSchema.optional(),
   orgOnly: z.enum(["1", "0"]).optional(),
-  /** "any": any-term prefix match, used for Close matches (R-BR-9). */
+  /** "any": any-term prefix match, used for Close matches (R-BR-9). A filter-only search is always "all". */
   match: z.enum(["all", "any"]).optional(),
   cursor: StoreCursorSchema.optional(),
-});
+}).refine(query => query.q.length > 0 || query.category !== undefined || (query.worksWith?.length ?? 0) > 0);
 export type StoreSearchQuery = z.infer<typeof StoreSearchQuerySchema>;
 
 export const STORE_MATCH_FIELDS = ["name", "tagline", "description", "category", "integrations"] as const;
 export type StoreMatchField = (typeof STORE_MATCH_FIELDS)[number];
+
+/** A filter-only search has no terms to match: a listing inside the filters matched on the filtered fields. */
+export function storeFilterMatchFields(query: Pick<StoreSearchQuery, "category" | "worksWith">): StoreMatchField[] {
+  return [...(query.category ? ["category" as const] : []), ...(query.worksWith?.length ? ["integrations" as const] : [])];
+}
 
 export const StoreSearchPageSchema = StoreCatalogPageSchema.extend({
   items: z.array(z.strictObject({ listing: StoreListingViewSchema, matched: z.array(z.enum(STORE_MATCH_FIELDS)).max(5) })).max(24),
