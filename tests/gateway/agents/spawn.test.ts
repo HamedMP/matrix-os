@@ -81,6 +81,17 @@ describe("spawn (SPN-1)", () => {
     expect(fake.runs[0]).toMatchObject({ argv: ["claude"], task: "fix the flaky test", cwd: "/home/matrix", noParent: true, outliveParent: true });
   });
 
+  it("delivers the model as one argument to the selected coding harness", async () => {
+    const response = await spawn({ harness: "codex", model: "openai/review-model", task: "Review checkout" });
+    expect(response.status).toBe(200);
+    expect(fake.runs[0]).toMatchObject({ argv: ["codex", "--model", "openai/review-model"], task: "Review checkout" });
+    for (const model of ["--config", "name; echo broken", "../other"]) {
+      expect((await spawn({ model })).status).toBe(400);
+    }
+    expect((await spawn({ harness: "shell", model: "review" })).status).toBe(400);
+    expect(fake.runs).toHaveLength(1);
+  });
+
   it("returns 429 before reserving another spawn while the database is stalled", async () => {
     const release = Promise.withResolvers<void>();
     pauseDatabase = release.promise;

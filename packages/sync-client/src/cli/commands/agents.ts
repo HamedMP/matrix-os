@@ -57,6 +57,7 @@ function commandFor(name: GatewayCallName, binding: PublicApiBinding): CommandDe
   for (const [field, info] of Object.entries(fields)) {
     options[dash(field)] = { type: info.type === "boolean" ? "boolean" : "string" };
   }
+  if (name === "agents.spawn") options.brief = { type: "string" };
   if (name === "agents.events") options.follow = { type: "boolean" };
   if (fields.labels) options.label = { type: "string", multiple: true };
   if (fields.options) options.option = { type: "string", multiple: true };
@@ -76,6 +77,10 @@ function commandFor(name: GatewayCallName, binding: PublicApiBinding): CommandDe
         for (const [key, field] of Object.entries(fields)) {
           const value = values[dash(key)];
           if (value !== undefined) payload[key] = convert(value, field);
+        }
+        if (name === "agents.spawn" && values.brief !== undefined) {
+          if (payload.task !== undefined) throw invalid();
+          payload.task = values.brief;
         }
         if (name === "agents.report" && typeof values.result === "string") payload.result = await readReport(values.result);
         if (Array.isArray(values.option)) payload.options = values.option;

@@ -233,7 +233,7 @@ export function createSpawnService(options: {
         const running = options.runner.run({
           ...(input.projectId ? { projectId: input.projectId } : {}),
           name: input.name, cwd,
-          ...(input.harness && input.harness !== "shell" ? { argv: HARNESS_ARGV[input.harness] } : {}),
+          ...(input.harness && input.harness !== "shell" ? { argv: [...HARNESS_ARGV[input.harness], ...(input.model ? ["--model", input.model] : [])] } : {}),
           ...(input.template ? { template: input.template } : {}),
           ...(input.task ? { task: input.task } : {}),
           ...(parent ? { parent: { workspaceId: parent.workspace_id, tabId: parent.tab_id } } : { noParent: true }),

@@ -18,6 +18,7 @@ export const SpawnRequestSchema = z.object({
   target: SpawnTargetSchema.default("tab"),
   computerId: z.string().min(1).max(64).optional(),
   harness: SpawnHarnessSchema.optional(),
+  model: z.string().max(160).regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*$/).optional(),
   template: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).optional(),
   task: z.string().min(1).max(8_000).optional(),
   name: z.string().min(1).max(64).regex(/^[^\u0000-\u001f\u007f]+$/),
@@ -34,7 +35,8 @@ export const SpawnRequestSchema = z.object({
   caller: TerminalCallerInputSchema.optional(),
   spaceId: z.string().uuid().optional(),
   clientRequestId: ClientRequestIdSchema,
-}).strict().refine((input) => !(input.harness && input.template), { message: "Use harness or template, not both" });
+}).strict().refine((input) => !(input.harness && input.template), { message: "Use harness or template, not both" })
+  .refine(input => !input.model || (input.harness !== undefined && input.harness !== "shell"), "A model needs a coding harness");
 export type SpawnRequest = z.infer<typeof SpawnRequestSchema>;
 
 export const AgentNodeStateSchema = z.enum(["starting", "live", "finished", "removed", "failed"]);
