@@ -16,6 +16,11 @@
   --text-tertiary: var(--studio-text-muted);
   --accent: var(--studio-text-muted);
   --bg-sidebar: var(--studio-surface-chrome);
+  --files-tab-selected-bg: var(--studio-surface-base);
+  --files-tab-color: var(--studio-text-muted);
+  --files-tile-selected-bg: transparent;
+  --files-icon-columns: repeat(auto-fill, 120px);
+  --files-transfer-bar: var(--studio-status-info);
   color: var(--studio-text-primary);
   font: var(--studio-text-small);
   letter-spacing: var(--studio-text-small-tracking);
@@ -34,9 +39,8 @@
 }
 [data-studio-v2] [data-files-tab] svg { width: 12px; height: 12px; }
 [data-studio-v2] [data-files-tab]:hover { color: var(--studio-text-primary); }
-[data-studio-v2] [data-files-tab][aria-selected="true"] {
-  background: var(--studio-surface-base); border-color: var(--studio-border-default); color: var(--studio-text-primary);
-}
+[data-studio-v2] [data-files-tab][aria-selected="true"] { --files-tab-color: var(--studio-text-primary); border-color: var(--studio-border-default); }
+[data-studio-v2] [data-files-tab]:hover { --files-tab-color: var(--studio-text-primary); }
 [data-studio-v2] [data-files-search] .st-sidebar-search { width: 236px; }
 
 /* Path bar: back, forward, computer › folder, view switcher, panels, more. */
@@ -115,7 +119,7 @@
 
 /* Icon view 36.3: 120 × 90 sunken tiles with a 32 px muted glyph, name below, 40 px column gap. */
 [data-studio-v2] [data-files-view="icons"] { padding: 24px 30px; }
-[data-studio-v2] [data-files-icon-grid] { grid-template-columns: repeat(auto-fill, 120px); column-gap: 40px; row-gap: 24px; }
+[data-studio-v2] [data-files-icon-grid] { column-gap: 40px; row-gap: 24px; }
 [data-studio-v2] [data-files-icon-grid] [data-file-tile] {
   gap: 8px; padding: 0; border-radius: var(--studio-radius-md); background: transparent;
   font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-primary);
@@ -125,7 +129,6 @@
 }
 [data-studio-v2] [data-file-thumb] svg { width: 32px; height: 32px; color: var(--studio-text-muted); opacity: 1; stroke-width: 1.5; }
 [data-studio-v2] [data-files-icon-grid] [data-file-tile]:hover [data-file-thumb] { background: var(--studio-surface-hover); }
-[data-studio-v2] [data-files-icon-grid] [data-file-tile][aria-selected="true"] { background: transparent; }
 [data-studio-v2] [data-files-icon-grid] [data-file-tile][aria-selected="true"] [data-file-thumb] { background: var(--studio-sidebar-selected); }
 [data-studio-v2] [data-files-icon-grid] [data-file-tile][aria-selected="true"] [data-file-tile-name] {
   padding: 0 6px; border-radius: var(--studio-radius-sm); background: var(--studio-sidebar-selected);
@@ -176,7 +179,6 @@
 }
 [data-studio-v2] [data-transfer-title] { font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
 [data-studio-v2] [data-transfer-track] { height: 6px; background: var(--studio-surface-sunken); }
-[data-studio-v2] [data-transfer-bar] { background: var(--studio-status-info); }
 [data-studio-v2] [data-transfer-meta] { font: var(--studio-text-caption); color: var(--studio-text-muted); opacity: 1; }
 
 /* Search 36.4: flat result rows with hairline dividers, 12 px medium name, "computer › folder" path, snippet. */

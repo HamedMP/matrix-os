@@ -33,8 +33,8 @@ export function TransferPanel({ from, to, move, progress, result, onCancel, onDi
     : progress && progress.totalEntries > 0 ? Math.round((progress.doneEntries / progress.totalEntries) * 100) : 0;
   const eta = progress ? transferEta(progress, Date.now()) : null;
   return (
-    <div role="status" aria-label="Transfer" data-files-transfer className="absolute bottom-3 right-3 z-10 w-[380px] rounded-xl border p-3 text-[12px] shadow-lg"
-      style={{ background: "var(--bg-surface, #fff)", borderColor: "var(--border-subtle, rgba(0,0,0,.1))" }}>
+    <div role="status" aria-label="Transfer" data-files-transfer className="absolute bottom-3 right-3 z-10 rounded-xl border p-3 text-[12px] shadow-lg"
+      style={{ width: 380, maxWidth: "calc(100% - 24px)", background: "var(--bg-surface, #fff)", borderColor: "var(--border-subtle, rgba(0,0,0,.1))" }}>
       <div data-transfer-title="" className="flex min-w-0 items-center gap-1 font-medium">
         <span className="shrink-0">{move ? "Moving" : "Copying"}{progress && progress.totalEntries > 0 ? ` ${count(progress.totalEntries, "item", "items")}` : ""} ·</span>
         <span className="truncate">{from}</span><ArrowRight size={12} aria-hidden="true" className="shrink-0" /><span className="truncate">{to}</span>
@@ -49,7 +49,7 @@ export function TransferPanel({ from, to, move, progress, result, onCancel, onDi
       ) : (
         <>
           <div data-transfer-track="" className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: "var(--bg-hover, rgba(0,0,0,.08))" }}>
-            <div data-transfer-bar="" className="h-full rounded-full bg-[var(--accent,#2563eb)]" style={{ width: `${percent}%` }} />
+            <div data-transfer-bar="" className="h-full rounded-full" style={{ width: `${percent}%`, background: "var(--files-transfer-bar, var(--accent, #2563eb))" }} />
           </div>
           <div className="mt-1.5 flex items-center gap-2">
             <span data-transfer-meta="" className="opacity-70">{percent}% · {progress ? `${formatFileSize(progress.doneBytes, "file")} of ${formatFileSize(progress.totalBytes, "file")}` : "Preparing…"}{eta !== null ? ` · ${eta} s left` : ""}</span>

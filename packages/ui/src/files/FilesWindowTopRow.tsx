@@ -94,7 +94,8 @@ export function FilesWindowTopRow({ tabs, search }: { tabs: ReturnType<typeof us
                 role="tab"
                 aria-selected={selected}
                 data-files-tab=""
-                className={`${TAB} text-[var(--text-primary,inherit)] aria-selected:bg-[var(--bg-selected,rgba(0,0,0,.06))]`}
+                className={TAB}
+                style={{ background: selected ? "var(--files-tab-selected-bg, var(--bg-selected, rgba(0,0,0,.06)))" : undefined, color: "var(--files-tab-color, var(--text-primary, inherit))" }}
                 onClick={() => tabs.select(tab.id)}
               >
                 {tab.home ? <Home size={13} aria-hidden="true" /> : <Folder size={13} aria-hidden="true" />}
