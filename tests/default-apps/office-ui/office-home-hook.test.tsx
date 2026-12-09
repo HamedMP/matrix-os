@@ -217,6 +217,33 @@ describe("useOfficeHome reconciliation", () => {
     await waitFor(() => expect(restore).toHaveBeenCalledWith({ id: a.id, baseRevision: 5 }));
   });
 
+  // Fault (Codex r10 P1 1): the one refresh after `unavailable` ran before the late COMMIT, still saw the card and dropped the Undo.
+  it("asks an unconfirmed removal again under the same operation id and starts Undo once it is confirmed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const a = row("Documents/a.docx", { revision: 4 });
+    let committed = false;
+    const remove = vi.fn<(input: { opId?: string }) => Promise<{ removed: true; revision: number }>>()
+      .mockRejectedValueOnce(bridgeError("unavailable"))
+      .mockImplementationOnce(async () => { committed = true; return { removed: true, revision: 5 }; });
+    const restore = vi.fn(async () => ({ item: { ...a, revision: 6 } }));
+    const officeHome = { list: vi.fn(async ({ view }: { view: string }) => page(view === "pinned" || committed ? [] : [a])), remove, restore } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(officeHome, "late-commit"));
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    act(() => { result.current.remove(a); });
+    await waitFor(() => expect(result.current.removed?.id).toBe(a.id));
+    const [first, second] = remove.mock.calls.map(([input]) => input);
+    expect(first!.opId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toEqual(first);
+    expect(result.current.removeFailed).toBeNull();
+    act(() => { result.current.undoRemove(); });
+    await waitFor(() => expect(restore).toHaveBeenCalledWith({ id: a.id, baseRevision: 5 }));
+    // Any other refusal is an answer, not a doubt: it is not asked again.
+    remove.mockRejectedValueOnce(bridgeError("conflict"));
+    act(() => { result.current.remove({ ...a, id: "id-b" }); });
+    await waitFor(() => expect(result.current.removeFailed).toBeTruthy());
+    expect(remove).toHaveBeenCalledTimes(3);
+  });
+
   it("offers no Undo when an unconfirmed removal did not take effect", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const a = row("Documents/a.docx", { revision: 4 });
