@@ -6,7 +6,6 @@ import { createPreviewWindowReopener } from "./preview-pair-window";
 import { initializeDesktopPreview } from "./preview-pair-startup";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, powerMonitor, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
 import { join, dirname } from "node:path";
-import { createHash } from "node:crypto";
 import { createDesktopNotificationRuntime } from "./notification-runtime";
 import { createDesktopNotificationLinks, registerDesktopNotificationIpc } from "./notification-links";
 import { createFileDownloadService } from "./files/file-download-service";
@@ -77,7 +76,7 @@ import { registerChatElectronPreview } from "./chat-electron-preview/register";
 import { createChatElectronPreviewTransport } from "./chat-electron-preview/transport";
 import { registerChatMacTerminal } from "./chat-mac-terminal/register";
 import { createDesktopPairing } from "./desktop-pairing";
-import { createMacActivity } from "./mac-activity/activity";
+import { createMacActivity, macActivityAccountScope } from "./mac-activity/activity";
 import { showMacActivityDialog } from "./mac-activity/dialog";
 import { createMacActivityQuit } from "./mac-activity/quit";
 import { fetchDesktopSupportIdentity } from "./support/support-identity-client";
@@ -772,12 +771,7 @@ if (!gotLock) {
       const macTerminalChecksAllowed = macDeveloperBuild && process.env.MATRIX_MAC_TERMINAL_CHECK === "1";
       let macBackgroundChecksActive = false;
       let showMacActivityMenu: ((backgroundActive: boolean, historyAvailable: boolean) => void) | undefined;
-      const getMacActivityScope = () => {
-        const status = auth.getStatus();
-        return status.signedIn && status.runtimeSlot === "primary"
-          ? createHash("sha256").update(JSON.stringify([status.platformHost, status.userId, status.runtimeSlot])).digest("hex")
-          : null;
-      };
+      const getMacActivityScope = () => macActivityAccountScope(auth.getStatus());
       const macActivity = macVerificationAllowed ? createMacActivity({
         userData,
         window: () => mainWindow ?? terminalWindowController.current(),

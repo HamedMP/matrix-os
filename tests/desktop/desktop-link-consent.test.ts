@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopLinkConsent, describeRun, renderVisible, type DesktopLinkConsentRequest } from "../../desktop/src/main/desktop-link/consent";
 import { desktopLinkApproval, startDesktopLink } from "../../desktop/src/main/desktop-link/register";
+import type { DesktopLinkStatus } from "../../desktop/src/main/desktop-link/service";
 
 const terminal = (instance: string) => ({ instance, action: "open" as const, terminal: instance.split("@")[0]!, title: "Claude", program: "claude", cwd: "/home/me/app" });
 
@@ -317,14 +318,48 @@ describe("desktop link in Mac Activity", () => {
     expect(quitting).not.toHaveBeenCalled();
   });
 
+  it("keeps Stop visible while an owned computer is on, even after Main stops", async () => {
+    const { bridgeDesktopLinkActivity } = await import("../../desktop/src/main/desktop-link/register");
+    const statuses = new Map<string, DesktopLinkStatus>();
+    let listener: (status: DesktopLinkStatus) => void = () => undefined;
+    const service = {
+      statuses: () => [...statuses.values()],
+      onStatus: (next: typeof listener) => { listener = next; return () => undefined; },
+    };
+    const activity = { update: vi.fn(), finish: vi.fn() };
+    const begin = vi.fn(() => activity);
+    bridgeDesktopLinkActivity(service, begin);
+    const emit = (slot: string, state: DesktopLinkStatus["state"]) => {
+      const status = { slot, computerName: slot, state };
+      statuses.set(slot, status);
+      listener(status);
+    };
+    emit("owned-0a1b2c3d", "on");
+    expect(begin).toHaveBeenCalledOnce();
+    emit("primary", "on");
+    emit("primary", "off");
+    expect(activity.finish).not.toHaveBeenCalled();
+    emit("owned-0a1b2c3d", "offline");
+    expect(activity.finish).not.toHaveBeenCalled();
+    emit("owned-0a1b2c3d", "removed");
+    expect(activity.finish).toHaveBeenCalledExactlyOnceWith("revoked");
+  });
+
   it("shows one entry while the link is on, through reconnects, and records how it ended", async () => {
     const { bridgeDesktopLinkActivity } = await import("../../desktop/src/main/desktop-link/register");
-    let emit: (status: { slot: string; computerName: string; state: string }) => void = () => {};
-    const service = { onStatus: (listener: typeof emit) => { emit = listener; return () => {}; } };
+    let current: DesktopLinkStatus | undefined;
+    let emit: (status: DesktopLinkStatus) => void = () => undefined;
+    const service = {
+      statuses: () => current ? [current] : [],
+      onStatus: (listener: typeof emit) => { emit = listener; return () => undefined; },
+    };
     const handles: Array<{ update: ReturnType<typeof vi.fn>; finish: ReturnType<typeof vi.fn> }> = [];
     const begin = vi.fn(() => { const handle = { update: vi.fn(), finish: vi.fn() }; handles.push(handle); return handle; });
-    bridgeDesktopLinkActivity(service as never, begin);
-    const status = (state: string) => emit({ slot: "primary", computerName: "matrix-demo", state });
+    bridgeDesktopLinkActivity(service, begin);
+    const status = (state: DesktopLinkStatus["state"]) => {
+      current = { slot: "primary", computerName: "matrix-demo", state };
+      emit(current);
+    };
     status("connecting");
     status("on");
     status("offline");

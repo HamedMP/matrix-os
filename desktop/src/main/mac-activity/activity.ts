@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { WorktreeIdSchema } from "@matrix-os/contracts";
 import { Menu, nativeImage, Tray, type BaseWindow, type MenuItemConstructorOptions } from "electron";
 import { showMacActivityDialog } from "./dialog";
@@ -55,6 +56,12 @@ const PHASE_PRIORITY: Record<MacActivityPhase, number> = {
 const FINAL_PHASES: readonly MacActivityPhase[] = ["returned", "declined", "stopped", "expired", "failed", "revoked"];
 // A 16-point template glyph for the native menu bar. macOS supplies its tint.
 const TRAY_GLYPH = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAaklEQVR4nGNgGLYgHorJAvxA/B6KyQL1UM3/yXEFzHaQIfeBeD0xmkC27Ifi81ADQAblQ10hj0UdDMdjk4A5Wx5qQD6Sy87jUIsTrId6BRYu/MR4Cd17/xkQ4UIWgEUpybYju4LsRDUEAADQDSLnub5aqAAAAABJRU5ErkJggg==";
+
+export function macActivityAccountScope(session: { signedIn: false } | { signedIn: true; platformHost: string; userId: string }): string | null {
+  if (!session.signedIn) return null;
+  // Preserve the existing history key when the local owner switches computers.
+  return createHash("sha256").update(JSON.stringify([session.platformHost, session.userId, "primary"])).digest("hex");
+}
 
 export function createMacActivity(options: Options) {
   const history = createMacActivityHistory(options.userData);
@@ -124,7 +131,7 @@ export function createMacActivity(options: Options) {
         type: "info",
         title: "Matrix",
         message: "Recent Mac Activity",
-        detail: detail || (events ? "No recent activity for this account and computer." : "Activity history is unavailable."),
+        detail: detail || (events ? "No recent activity for this account on this Mac." : "Activity history is unavailable."),
         buttons: ["Done"],
         signal: request.signal,
       });

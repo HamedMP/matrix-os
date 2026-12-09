@@ -23,7 +23,7 @@ vi.mock("electron", () => ({
   BaseWindow: class { constructor() { return native.owner; } },
 }));
 
-import { createMacActivity } from "@desktop/main/mac-activity/activity";
+import { createMacActivity, macActivityAccountScope } from "@desktop/main/mac-activity/activity";
 import { createMacActivityHistory } from "@desktop/main/mac-activity/history";
 
 const scope = "a".repeat(64);
@@ -44,6 +44,16 @@ afterEach(async () => {
 });
 
 describe("Mac activity", () => {
+  it("keeps the owner's native activity scope while switching computers", () => {
+    const primary = { signedIn: true as const, platformHost: "https://app.matrix-os.com", userId: "user_1", runtimeSlot: "primary" };
+    const owned = { ...primary, runtimeSlot: "owned-0a1b2c3d" };
+    expect(macActivityAccountScope(primary)).toMatch(/^[a-f0-9]{64}$/);
+    expect(macActivityAccountScope(owned)).toBe(macActivityAccountScope(primary));
+    expect(macActivityAccountScope({ signedIn: true, platformHost: owned.platformHost, userId: "user_2" })).not.toBe(macActivityAccountScope(primary));
+    expect(macActivityAccountScope({ signedIn: true, platformHost: "https://another.example", userId: owned.userId })).not.toBe(macActivityAccountScope(primary));
+    expect(macActivityAccountScope({ signedIn: false })).toBeNull();
+  });
+
   it("shows the current phase and offers a native stop even without a renderer", async () => {
     const userData = await directory();
     const stop = vi.fn();
