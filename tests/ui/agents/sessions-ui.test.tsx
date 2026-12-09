@@ -40,8 +40,27 @@ describe("agent-session menu (L10.2) and space tree (80.7)", () => {
     expect(details).toHaveTextContent("team=ux");
     expect(details).toHaveTextContent("Ends with the parent");
     expect(details).toHaveTextContent("by an agent");
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    // Figma 80.7: the details pane's primary action is Focus (opens the pane).
+    fireEvent.click(screen.getByRole("button", { name: "Focus" }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "child" }));
+  });
+
+  // Fault: each row must say where it runs and its live state in words (Figma 80.7), not only a coloured dot.
+  it("shows each row's placement, computer and state, and folds finished children into a Show row", () => {
+    const nodes = [
+      node("root"),
+      node("blocked", { parentNodeId: "root", depth: 1, placement: "split_right", agentStatus: "blocked" }),
+      node("lint", { parentNodeId: "root", depth: 1, state: "finished", exitCode: 0, agentStatus: "done" }),
+    ];
+    render(<SpaceTree nodes={nodes} computerName="Main computer" now={NOW} onOpen={vi.fn()} />);
+    const blocked = screen.getByRole("treeitem", { name: /blocked/ });
+    expect(blocked).toHaveTextContent("split right · Main computer");
+    expect(blocked).toHaveTextContent("Needs you");
+    expect(screen.getByRole("treeitem", { name: /root/ })).toHaveTextContent("Working");
+    expect(screen.queryByRole("treeitem", { name: /lint/ })).toBeNull();
+    expect(screen.getByText("1 finished")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(screen.getByRole("treeitem", { name: /lint/ })).toHaveTextContent("Exited 0");
   });
 
   it("says when nothing was spawned", () => {
