@@ -1,9 +1,10 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { StoreDraftIdSchema, StoreDraftPatchSchema, StoreError, StoreSlugSchema } from "@matrix-os/contracts/store";
+import { StoreAnalyticsDaysSchema, StoreDraftIdSchema, StoreDraftPatchSchema, StoreError, StoreListingIdSchema, StoreSlugSchema } from "@matrix-os/contracts/store";
 import { createStoreDrafts, type StoreDrafts } from "./drafts.js";
 import type { StoreSwitches } from "./feature-gate.js";
+import type { ListingAnalyticsReader } from "./listing-analytics.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
 /**
@@ -13,6 +14,8 @@ import type { StorePlatformClient } from "./platform-client.js";
  */
 export function registerStorePublishRoutes(app: Hono, deps: {
   homePath: string; switches: StoreSwitches; platform: StorePlatformClient | null;
+  /** Reads a listing's analytics from the platform; null or absent on a computer without one. */
+  listingAnalytics?: ListingAnalyticsReader | null;
   readBody(c: Context): Promise<unknown>; smallBody: MiddlewareHandler; mapStoreError(c: Context, error: unknown): Response;
 }): StoreDrafts {
   const { switches, platform, readBody, smallBody, mapStoreError } = deps;
@@ -89,6 +92,19 @@ export function registerStorePublishRoutes(app: Hono, deps: {
     try {
       if (!platform?.publisherListings) return c.json({ items: [] , available: false });
       return c.json({ items: await platform.publisherListings(), available: true });
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  // R-PS-3: one of the owner's listings over the last days (30 unless asked), from the platform.
+  // A computer with no platform credential answers `unavailable`, never an empty report.
+  app.get("/api/store/publisher/listings/:id/analytics", async c => {
+    try {
+      const id = StoreListingIdSchema.safeParse(c.req.param("id"));
+      const asked = c.req.queries("days") ?? [];
+      const days = StoreAnalyticsDaysSchema.optional().safeParse(asked[0]);
+      if (!id.success || asked.length > 1 || !days.success) throw new StoreError("invalid_request");
+      if (!deps.listingAnalytics) throw new StoreError("unavailable");
+      return c.json(await deps.listingAnalytics(id.data, days.data, c.req.raw.signal));
     } catch (error) { return mapStoreError(c, error); }
   });
 

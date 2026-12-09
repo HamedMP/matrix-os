@@ -69,6 +69,7 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
       ? getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "discard" }) })
       : getJson(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: action === "scrub" ? "start" : action.replace("-", "_") }) }),
     publisherListings: signal => getJson("/api/store/publisher/listings", signal),
+    listingAnalytics: (listingId, signal) => getJson(`/api/store/publisher/listings/${encodeURIComponent(listingId)}/analytics`, signal),
     updates: signal => getJson("/api/store/updates", signal),
     orgs: signal => getJson("/api/store/orgs", signal),
     orgStore: (orgId, signal) => getJson(`/api/store/orgs/${encodeURIComponent(orgId)}`, signal),
