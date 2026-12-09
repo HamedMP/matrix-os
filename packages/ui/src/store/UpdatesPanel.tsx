@@ -30,9 +30,32 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
     } finally { setBusy(null); }
   };
   const refreshing = confirming !== null && confirming.staleList === updates;
+  // 79.11 "Update all": only updates that need nothing from the owner (no new access, not edited
+  // here). The rest keep their own button, which asks first.
+  const unattended = updates.filter(update => !update.edited && update.newAccess.length === 0);
+  const updateAll = async () => {
+    setBusy("__all__"); setError(null);
+    const failed: string[] = [];
+    let updated = 0;
+    for (const update of unattended) {
+      try { await client.updateApp(update.slug, false, update.toVersion); updated += 1; }
+      catch (failure) {
+        console.warn("[store] update failed", failure instanceof StoreRequestError ? failure.code : "unknown");
+        failed.push(update.name);
+      }
+    }
+    setBusy(null);
+    if (failed.length > 0) setError(`Couldn't update ${failed.join(", ")}. Try each one again.`);
+    if (updated > 0) onUpdated(); else onRefresh();
+  };
   return (
     <section aria-labelledby="mxst-updates" className="mxst-updates">
-      <h3 id="mxst-updates" className="mxst-section-title">Updates available</h3>
+      <div className="mxst-section-head">
+        <h3 id="mxst-updates" className="mxst-section-title">Updates available</h3>
+        {unattended.length > 0 ? (
+          <Button variant="secondary" size="sm" disabled={busy !== null} aria-busy={busy === "__all__"} onClick={() => void updateAll()}>Update all ({unattended.length})</Button>
+        ) : null}
+      </div>
       <ul className="mxst-rows">
         {updates.map(update => (
           <li key={update.slug} className="mxst-row">
