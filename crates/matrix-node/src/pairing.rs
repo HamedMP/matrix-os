@@ -37,6 +37,8 @@ pub fn pair(
             node.display_name
         )));
     }
+    // Before a key is made or the platform hears of this machine.
+    crate::policy::load(ctx.env).check(crate::policy::Action::Pair)?;
     let identity = Identity::load_or_create(&ctx.paths)?;
     let host = HostReport::collect(&ctx.paths.config_dir);
     let client = PlatformClient::new(&ctx.config.platform_url);

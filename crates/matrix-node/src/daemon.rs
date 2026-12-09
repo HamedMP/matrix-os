@@ -428,6 +428,16 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
             "This machine is not paired yet. Run `matrix-node pair` first.".to_string(),
         ));
     };
+    // An administrator has switched remote access off for this machine.
+    // Like an unpaired machine, the node must stop and stay stopped: a
+    // service manager restarting it every few seconds would change nothing.
+    if let Err(blocked) = crate::policy::load(env).check(crate::policy::Action::RemoteAccess) {
+        ctx.logger.error("device_policy_blocks_run", &[("reason", serde_json::json!(blocked.to_string()))]);
+        if env(crate::service::SERVICE_ENV).as_deref() == Some("launchd") {
+            return Ok(());
+        }
+        return Err(Error::Revoked(blocked.to_string()));
+    }
     let identity = Identity::load(&ctx.paths)?.ok_or_else(|| {
         Error::local(
             "This machine's key is missing. Run `matrix-node disconnect --yes --local`, then `matrix-node pair`.",

@@ -25,6 +25,7 @@ pub mod log;
 pub mod node;
 pub mod pairing;
 pub mod paths;
+pub mod policy;
 pub mod privilege;
 pub mod reach;
 pub mod service;
