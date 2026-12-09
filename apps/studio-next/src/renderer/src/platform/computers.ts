@@ -2,11 +2,10 @@
  * Computers as the shell sees them: the platform inventory (`client.computers.list`)
  * plus identity (emoji + color, section 89) and a coarse kind for the row glyph.
  */
-export const COMPUTER_COLORS = ["violet", "brown", "pink", "yellow", "cyan", "lime", "fuchsia", "slate"] as const;
-export type ComputerColor = (typeof COMPUTER_COLORS)[number];
-export const COMPUTER_EMOJI = ["🐇", "🐙", "🦊", "🦉", "🐝", "🐢", "🦋", "🐳"] as const;
+import { COMPUTER_COLORS, COMPUTER_EMOJI, type ComputerIdentity } from "@matrix-os/studio-ui";
 
-export interface ComputerIdentity { emoji: string; color: ComputerColor }
+// Section 89 identity lives in the design system; re-exported so platform callers keep one import.
+export { COMPUTER_COLORS, COMPUTER_EMOJI, type ComputerColor, type ComputerIdentity } from "@matrix-os/studio-ui";
 
 export type ComputerKind = "cloud" | "this-mac" | "ssh" | "offline-laptop";
 export type ComputerHealth = "online" | "reconnecting" | "offline";

@@ -1,0 +1,195 @@
+import { ClipboardCopy, Columns2, ExternalLink, MessageSquare, Pencil, Plus, Terminal, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { Button, IconButton } from "../components/button";
+import { Kbd, Pill } from "../components/badges";
+import { ConfirmDialog, EmptyState, ErrorBanner, InfoTip, Toast, Tooltip } from "../components/feedback";
+import { Checkbox, Input, PageTabs, SearchField, SegmentedControl, Select, Switch } from "../components/form";
+import { AgentMark, Avatar, ComputerMark, MachineChip } from "../components/identity";
+import { Menu, MenuItem, MenuSeparator } from "../components/popover";
+import { StatusGlyph } from "../components/status";
+import { Board, Row } from "./Board";
+
+const AGENTS = ["claude", "codex", "opencode", "pi", "hermes", "matrix", "shell", "antigravity"] as const;
+
+export function Primitives({ notify }: { notify(message: string): void }) {
+  const [on, setOn] = useState(true);
+  const [off, setOff] = useState(false);
+  const [checked, setChecked] = useState(true);
+  const [sort, setSort] = useState<"recent" | "name" | "status">("recent");
+  const [page, setPage] = useState<"schedules" | "runs">("schedules");
+  const [effort, setEffort] = useState<"low" | "medium" | "high">("high");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const menuAnchor = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="grid grid-cols-3 gap-6">
+      <Board title="Status" node="3030:31" note="One status lane for terminals, chats and agents. Working spins; Needs you is the only orange; Done fades to idle after you look.">
+        <Row>
+          {(["working", "needs-you", "done", "failed", "idle", "offline"] as const).map((status) => (
+            <StatusGlyph key={status} status={status} />
+          ))}
+        </Row>
+      </Board>
+      <Board title="Pill" node="3030:56" note="Compact state label (11/14 medium). Use for Needs you, Failed, Beta, plan names.">
+        <Row>
+          {(["neutral", "working", "needs-you", "done", "failed", "info", "brand"] as const).map((tone) => (
+            <Pill key={tone} tone={tone}>Needs you</Pill>
+          ))}
+        </Row>
+      </Board>
+      <Board title="Kbd" node="3030:62" note="Shortcut hint. 18px, hairline, muted.">
+        <Row>
+          <Kbd>⌘K</Kbd>
+          <Kbd>⌘↵</Kbd>
+          <Kbd>⇧⌘T</Kbd>
+        </Row>
+      </Board>
+      <Board title="Button" node="3030:126" note="Studio density. sm 24px / md 28px, radius 8, 12-13px medium. One primary per view." className="col-span-2">
+        <Row>
+          {(["primary", "secondary", "outline", "ghost", "destructive"] as const).map((variant) => (
+            <span key={variant} className="contents">
+              <Button size="sm" variant={variant} onClick={() => notify(`${variant} sm`)}>Continue</Button>
+              <Button size="md" variant={variant} onClick={() => notify(`${variant} md`)}>Continue</Button>
+            </span>
+          ))}
+        </Row>
+        <Row>
+          <Button variant="primary" icon={MessageSquare}>New chat</Button>
+          <Button variant="outline" icon={Terminal}>New terminal</Button>
+          <Button variant="secondary" loading>Saving</Button>
+          <Button variant="outline" disabled>Disabled</Button>
+        </Row>
+      </Board>
+      <Board title="Icon button" node="3030:160" note="Toolbar and rail actions. Hover = sidebar/hover, Active/pressed = sidebar/selected.">
+        <Row>
+          <IconButton icon={Plus} label="New" />
+          <IconButton icon={Plus} label="New (active)" active />
+          <IconButton icon={Plus} label="New" size="md" />
+          <IconButton icon={Plus} label="New (active)" size="md" active />
+          <Tooltip label="Split right ⌘D">
+            <IconButton icon={Columns2} label="Split right" tooltip={false} />
+          </Tooltip>
+        </Row>
+      </Board>
+      <Board title="Input" node="3030:176" note="28px field, radius 8, hairline. Focus swaps the border to ring; no inner glow inside palettes.">
+        <Row>
+          <Input placeholder="Type here" className="w-[240px]" aria-label="Default input" />
+          <Input defaultValue="Type here" invalid className="w-[240px]" aria-label="Invalid input" />
+          <Input placeholder="Type here" disabled className="w-[240px]" aria-label="Disabled input" />
+        </Row>
+      </Board>
+      <Board title="Sidebar search" node="3030:196" note="Filled field on chrome, ⌘K hint. Focus lifts it to the base surface." surface="chrome">
+        <SearchField className="w-[236px]" aria-label="Search" />
+      </Board>
+      <Board title="Switch · Checkbox" node="3030:206" note="28×16 track. On = primary.">
+        <Row>
+          <Switch checked={on} onChange={setOn} label="On" />
+          <Switch checked={off} onChange={setOff} label="Off" />
+          <Checkbox checked={checked} onChange={setChecked}>Remember model per project</Checkbox>
+        </Row>
+      </Board>
+      <Board title="Select" node="3030:214" note="Value + chevron, 28px.">
+        <Row>
+          <Select
+            label="Sort"
+            value={sort}
+            onChange={setSort}
+            options={[
+              { value: "recent", label: "Most recent" },
+              { value: "name", label: "Name" },
+              { value: "status", label: "Status", hint: "Needs you first" },
+            ]}
+          />
+        </Row>
+      </Board>
+      <Board title="Page tab · Segmented" node="3030:224" note="Underlined page tabs (Schedules / Runs). 2px primary underline when active. Segments pick one of a few values.">
+        <PageTabs label="Schedules" value={page} onChange={setPage} tabs={[{ value: "schedules", label: "Schedules" }, { value: "runs", label: "Runs", count: 12 }]} />
+        <Row>
+          <SegmentedControl label="Effort" value={effort} onChange={setEffort} options={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]} />
+        </Row>
+      </Board>
+      <Board title="Agent mark" node="3030:251" note="16px identity tile for harnesses. Letter tiles for anything without a mark.">
+        <Row>
+          {AGENTS.map((agent) => (
+            <AgentMark key={agent} agent={agent} label={agent} />
+          ))}
+          <AgentMark agent="gemini-cli" label="gemini-cli" />
+          <AgentMark agent="claude" size={24} label="claude large" />
+        </Row>
+      </Board>
+      <Board title="Machine chip · Computer mark" node="3031:700" note="Where something runs. Connected dot, reconnecting spinner, offline ring + faint text. Section 89 marks lead when a computer has an identity.">
+        <Row>
+          <MachineChip name="Main computer" state="connected" />
+          <MachineChip name="Main computer" state="reconnecting" />
+          <MachineChip name="Main computer" state="offline" />
+        </Row>
+        <Row>
+          <MachineChip name="This Mac" identity={{ emoji: "🐙", color: "cyan" }} onClick={() => notify("This Mac")} />
+          <ComputerMark identity={{ emoji: "🐇", color: "violet" }} />
+          <ComputerMark identity={{ emoji: "🦊", color: "pink" }} size="lg" />
+          <Avatar name="Maya Ruiz" />
+          <Avatar name="Maya Ruiz" size={28} />
+        </Row>
+      </Board>
+      <Board title="Menu" node="3032:316" note="Floating layer: raised surface, hairline, float shadow, 4px inset. 28px rows, radius 6, icon + label + shortcut. Destructive uses failed text.">
+        <Row>
+          <Button ref={menuAnchor} variant="outline" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((was) => !was)}>Open menu</Button>
+        </Row>
+        <Menu anchor={menuAnchor} open={menuOpen} onClose={() => setMenuOpen(false)} label="Terminal actions" title="fix-ci · claude">
+          <MenuItem icon={ExternalLink} shortcut="↵" onSelect={() => { setMenuOpen(false); notify("Open in a tab"); }}>Open in a tab</MenuItem>
+          <MenuItem icon={Columns2} shortcut="⌘D" onSelect={() => { setMenuOpen(false); notify("Split right"); }}>Split right</MenuItem>
+          <MenuItem icon={Pencil} onSelect={() => { setMenuOpen(false); notify("Rename"); }}>Rename</MenuItem>
+          <MenuItem icon={ClipboardCopy} onSelect={() => { setMenuOpen(false); notify("Copy address"); }}>Copy address</MenuItem>
+          <MenuSeparator />
+          <MenuItem icon={X} shortcut="⌘W" destructive onSelect={() => { setMenuOpen(false); setConfirmOpen(true); }}>Close terminal</MenuItem>
+        </Menu>
+        <ConfirmDialog
+          open={confirmOpen}
+          title="Close running terminal?"
+          description="claude is still working in fix-ci. Closing stops the agent and its command."
+          confirmLabel="Close terminal"
+          dontAskLabel="Don't ask again for running terminals"
+          onConfirm={() => { setConfirmOpen(false); notify("Closed"); }}
+          onCancel={() => setConfirmOpen(false)}
+        />
+      </Board>
+      <Board title="Toast" node="3032:412" note="Top-right, one stack (shared notification host). Needs you persists until handled; Done auto-dismisses after 6s." className="col-span-2">
+        <div className="grid grid-cols-2 gap-3">
+          {(["needs-you", "done", "failed", "update"] as const).map((kind) => (
+            <Toast
+              key={kind}
+              kind={kind}
+              title="fix-ci needs you"
+              body="claude wants to run bun run test -- terminal"
+              onDismiss={() => notify(`dismiss ${kind}`)}
+              actions={
+                <>
+                  <Button size="sm" variant="secondary">{kind === "update" ? "Restart" : kind === "needs-you" ? "Review" : "Open"}</Button>
+                  <Button size="sm" variant="ghost">Dismiss</Button>
+                </>
+              }
+            />
+          ))}
+        </div>
+      </Board>
+      <Board title="Empty state · Error banner · Info tip" node="3032:470" note="One line, two actions; icon in a 40px soft circle. Errors are inline, tinted, one sentence + one action. Details go behind an i.">
+        <EmptyState
+          icon={Terminal}
+          title="Nothing open in matrix-os"
+          description="Start a chat or a terminal. Both keep running on Main computer when you close Matrix."
+          actions={
+            <>
+              <Button variant="primary" icon={MessageSquare}>New chat</Button>
+              <Button variant="outline" icon={Terminal}>New terminal</Button>
+            </>
+          }
+        />
+        <ErrorBanner message="The model stopped before finishing. Your message is saved." action={<Button size="sm" variant="outline">Retry</Button>} />
+        <Row>
+          <span className="type-body text-text-primary">Ask before commands</span>
+          <InfoTip>Agents ask before running shell commands on this computer. Change it per project in Settings.</InfoTip>
+        </Row>
+      </Board>
+    </div>
+  );
+}

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Generates src/renderer/src/styles/tokens.css from design/figma-tokens.json (Figma variables).
-// usage: node scripts/gen-tokens.mjs        (run after editing design/figma-tokens.json)
+// Generates src/styles/tokens.css from design/figma-tokens.json (the Figma variables).
+// usage: node scripts/gen-tokens.mjs            write tokens.css
+//        node scripts/gen-tokens.mjs --check    exit 1 when tokens.css is stale
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const tokens = JSON.parse(readFileSync(resolve(root, "design/figma-tokens.json"), "utf8"));
-const out = resolve(root, "src/renderer/src/styles/tokens.css");
+const out = resolve(root, "src/styles/tokens.css");
 
 // Figma "surface/base" -> CSS "--surface-base" -> Tailwind color "surface-base" (bg-surface-base).
 const cssName = (figma) => figma.replace(/^Studio\//, "").replace(/[/ ]+/g, "-").toLowerCase();
@@ -25,10 +26,17 @@ for (const mode of ["light", "dark"]) {
   lines.push("}", "");
 }
 
+// Mode-independent scales: layout sizes and motion durations as plain custom properties.
+lines.push(":root {");
+for (const [name, px] of Object.entries(tokens.size)) lines.push(`  --size-${name}: ${px}px;`);
+for (const [name, ms] of Object.entries(tokens.motion)) lines.push(`  --motion-${name}: ${ms};`);
+lines.push("}", "");
+
 lines.push("@theme {");
 lines.push('  --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;');
 lines.push('  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;');
 for (const [name, px] of Object.entries(tokens.radius)) lines.push(`  --radius-${name}: ${px}px;`);
+for (const [name, value] of Object.entries(tokens.shadow)) lines.push(`  --shadow-${name}: ${value};`);
 lines.push("}", "");
 
 lines.push("@theme inline {");
@@ -37,11 +45,22 @@ lines.push("}", "");
 
 for (const [name, t] of Object.entries(tokens.type)) {
   const family = t.family === "mono" ? "var(--font-mono)" : "var(--font-sans)";
-  const tracking = t.family === "mono" ? "0" : "0.01em";
+  const tracking = t.tracking ?? (t.family === "mono" ? "0" : "0.01em");
   lines.push(`@utility type-${cssName(name)} {`);
   lines.push(`  font-family: ${family};`, `  font-weight: ${t.weight};`, `  font-size: ${t.size}px;`, `  line-height: ${t.line}px;`, `  letter-spacing: ${tracking};`);
+  if (t.uppercase) lines.push("  text-transform: uppercase;");
   lines.push("}", "");
 }
 
-writeFileSync(out, lines.join("\n"));
-console.log(`wrote ${out}`);
+const css = lines.join("\n");
+if (process.argv.includes("--check")) {
+  const current = readFileSync(out, "utf8");
+  if (current !== css) {
+    console.error(`${out} is stale: run node scripts/gen-tokens.mjs`);
+    process.exit(1);
+  }
+  console.log("tokens.css is current");
+} else {
+  writeFileSync(out, css);
+  console.log(`wrote ${out}`);
+}

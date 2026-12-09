@@ -6,8 +6,7 @@ import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
-import { Icon } from "@/ui/icons";
-import { Spinner } from "@/ui/status";
+import { Icon, Spinner } from "@matrix-os/studio-ui";
 
 /**
  * Studio/Status bar (3088:39504): computers health, branch, work in flight, ports,

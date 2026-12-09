@@ -1,19 +1,11 @@
 @import "tailwindcss";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
-@import "./tokens.css";
+/* Tokens (Light/Dark), type utilities, focus, scrollbars and motion come from the design system. */
+@import "@matrix-os/studio-ui/styles.css";
 
 /* Feature folders are scanned for classes too. */
 @source "../";
-
-/* Logo / Rabbit mark: Forest on light chrome, Sentinel on dark (Figma 1936:32). */
-:root,
-[data-theme="light"] {
-  --brand-mark: var(--logo-forest);
-}
-[data-theme="dark"] {
-  --brand-mark: var(--logo-sentinel);
-}
 
 @layer base {
   html,
@@ -36,45 +28,4 @@
     user-select: none;
     -webkit-user-select: none;
   }
-  /* Calm focus: no ring on mouse focus, a thin ring only for keyboard focus. */
-  :focus {
-    outline: none;
-  }
-  :focus-visible {
-    outline: 1px solid var(--ring);
-    outline-offset: -1px;
-  }
-  button {
-    cursor: default;
-    color: inherit;
-    font: inherit;
-    letter-spacing: inherit;
-  }
-  input,
-  textarea,
-  [contenteditable="true"] {
-    user-select: text;
-    -webkit-user-select: text;
-  }
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
-    border-radius: 4px;
-    border: 2px solid transparent;
-    background-clip: padding-box;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-}
-
-/* The draggable window areas in Electron (titlebar, empty tab bar). */
-.app-drag {
-  -webkit-app-region: drag;
-}
-.app-no-drag {
-  -webkit-app-region: no-drag;
 }

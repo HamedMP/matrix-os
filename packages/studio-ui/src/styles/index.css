@@ -1,0 +1,11 @@
+/*
+ * @matrix-os/studio-ui styles. Import after Tailwind in the host app:
+ *   @import "tailwindcss";
+ *   @import "@matrix-os/studio-ui/styles.css";
+ * Fonts (Geist, Geist Mono) are loaded by the host.
+ */
+@import "./tokens.css";
+@import "./base.css";
+
+/* Let Tailwind see the classes used by the library components. */
+@source "../";

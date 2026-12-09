@@ -1,0 +1,92 @@
+/* Studio base layer: calm defaults every Studio surface relies on. */
+
+/* Logo / Rabbit mark: Forest on light chrome, Sentinel on dark (Figma 1936:32). */
+:root,
+[data-theme="light"] {
+  --brand-mark: var(--logo-forest);
+}
+[data-theme="dark"] {
+  --brand-mark: var(--logo-sentinel);
+  /* Floating layers need more lift on dark surfaces. */
+  --shadow-float: 0 1px 2px 0 #00000040, 0 8px 24px 0 #00000066;
+  --shadow-dialog: 0 2px 4px 0 #00000040, 0 24px 64px 0 #00000080;
+}
+
+@layer base {
+  /* Calm focus (Figma Input note): no ring on pointer focus, a 1px ring only for keyboard focus. */
+  :focus {
+    outline: none;
+  }
+  :focus-visible {
+    outline: 1px solid var(--ring);
+    outline-offset: -1px;
+  }
+  button {
+    cursor: default;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+  }
+  input,
+  textarea,
+  [contenteditable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  ::selection {
+    background: var(--tint-info);
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 4px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* Motion (Foundations): dialogs fade + 4px rise in 150ms; toasts fade in 120ms; nothing slides. */
+@keyframes studio-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes studio-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@utility animate-rise-in {
+  animation: studio-rise-in var(--motion-dialog-in) ease-out both;
+}
+@utility animate-fade-in {
+  animation: studio-fade-in var(--motion-toast-in) ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise-in,
+  .animate-fade-in {
+    animation: none;
+  }
+}
+
+/* The draggable window areas in Electron (titlebar, empty tab bar). */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}

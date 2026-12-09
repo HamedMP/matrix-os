@@ -1,6 +1,6 @@
 import { fixtureActive } from "@/platform/launch";
 import { placeholderDestination } from "@/platform/placeholder-feature";
-import { SwarmIcon } from "@/ui/icons";
+import { SwarmIcon } from "@matrix-os/studio-ui";
 
 // SCAFFOLD PLACEHOLDER. Owner: Agents journey (J2/J3, 85 Mission control, 90 Agent states).
 export default placeholderDestination({

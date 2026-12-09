@@ -12,11 +12,27 @@ src/shared/        code both sides use (dev sign-in)
 src/renderer/src/
   shell/           the frame: titlebar, rail, tab bar, status bar, palette, notifications (shared, scaffold-owned)
   platform/        feature contract, registry, client, stores, theme, launch params (shared)
-  ui/              small primitives: IconButton, Button, Kbd, InfoTip, Popover/Menu, StatusGlyph, ComputerMark
-  styles/          tokens.css (generated) and index.css
+  ui/              scaffold placeholder only (FeaturePlaceholder)
+  styles/          index.css (Tailwind + fonts + the design system)
   features/<id>/   one folder per feature (yours)
-design/figma-tokens.json   Figma variables, Light and Dark
+  gallery-main.tsx the design-system gallery page (/gallery.html)
+
+packages/studio-ui/        THE DESIGN SYSTEM (@matrix-os/studio-ui): Figma tokens + every component
+  design/figma-tokens.json   Figma variables, Light and Dark (source of truth)
+  src/styles/tokens.css      generated; never hand-edit
+  src/components/            Button, Select, Menu, Dialog, Toast, SessionRow, Tab, Composer, ModelMenu ...
+  README.md                  the catalogue with Figma node ids
 ```
+
+## Use the design system, don't re-draw it
+
+Every Figma component on the Component library page (`3030:3`) exists in `@matrix-os/studio-ui`: buttons, inputs, select, switch, segmented, page tabs, menus, dialogs, toasts, empty state, error banner, info tip, agent and computer marks, machine chip, sidebar rows (section header, project, session, sidebar item, settings nav), tab, rail button, status bar item, pane header, terminal/template/settings cards, chat (messages, work log, tool call, diff, approval, composer, model trigger and menu) and store chips. See `packages/studio-ui/README.md` for the list with Figma nodes, and open `/gallery.html` to try each one in Light and Dark.
+
+```ts
+import { Button, SessionRow, SettingsCard, SettingsRow, Switch } from "@matrix-os/studio-ui";
+```
+
+Build your screens from these. Don't make a local copy of a component, and don't style a native control to look like one. If you need a variant the library lacks, add it in `packages/studio-ui` with its Figma node and a gallery example, then commit that change separately from your feature. Edit only the parts you need, and keep existing props working.
 
 ## The one rule: stay in your feature folder
 
@@ -38,7 +54,7 @@ export default defineFeature({
 });
 ```
 
-The shell finds every `features/*/index.ts` with `import.meta.glob`. Never edit `shell/`, `platform/`, `ui/` or another feature's folder. If you need a shared change, ask the scaffold owner. Duplicate ids, surface kinds or key bindings are skipped and logged (`[studio] feature registration: ...`).
+The shell finds every `features/*/index.ts` with `import.meta.glob`. Never edit `shell/`, `platform/` or another feature's folder. If you need a shared change, ask the scaffold owner. Duplicate ids, surface kinds or key bindings are skipped and logged (`[studio] feature registration: ...`).
 
 The folders `agents`, `team`, `rabbits`, `brain`, `schedules`, `apps`, `more`, `settings`, `terminals` and `chat` hold **scaffold placeholders** (marked in the UI). Replace your folder's `index.ts`. Keep the ids `terminal` / `terminal.new` and `chat` / `chat.new`: the empty state, sidebar and ⌘T / ⌘N call them.
 
@@ -46,10 +62,10 @@ Commands by id from anywhere: `useRunCommand()("chat.new")`. A missing id shows 
 
 ## Styling
 
-- Tokens only, no hex in components. Figma `surface/base` is the CSS variable `--surface-base` and the Tailwind color `surface-base` (`bg-surface-base`, `text-text-muted`, `border-border-default`, `bg-tint-needs-you`, `--computer-violet` ...).
-- Type styles: `type-body`, `type-body-medium`, `type-body-strong`, `type-small`, `type-small-medium`, `type-caption`, `type-caption-medium`, `type-mono`, `type-mono-medium`, `type-mono-13` (Figma `Studio/*`).
-- Radius: `rounded-sm` 6, `rounded-md` 8, `rounded-lg` 10. Icons: `<Icon icon={LucideIcon} size={14} />` (1.33px stroke like Figma).
-- New Figma variables: add them to `design/figma-tokens.json`, run `node scripts/gen-tokens.mjs`. Never hand-edit `styles/tokens.css`.
+- Tokens only, no hex in components. Figma `surface/base` is the CSS variable `--surface-base` and the Tailwind color `surface-base` (`bg-surface-base`, `text-text-muted`, `border-border-default`, `bg-tint-needs-you`, `bg-diff-add-bg`, `bg-chat-user-bubble`, `--computer-violet` ...).
+- Type styles (Figma `Studio/*`): `type-display`, `type-title`, `type-heading`, `type-chat`, `type-body`, `type-body-medium`, `type-body-strong`, `type-small`, `type-small-medium`, `type-caption`, `type-caption-medium`, `type-overline`, `type-metric`, `type-mono`, `type-mono-medium`, `type-mono-13`.
+- Radius: `rounded-sm` 6, `rounded-md` 8, `rounded-lg` 10, `rounded-xl` 14. Shadows: `shadow-[var(--shadow-card|float|dialog)]`. Motion: `animate-fade-in`, `animate-rise-in`. Icons: `<Icon icon={LucideIcon} size={14} />` (1.33px stroke like Figma).
+- New Figma variables: add them to `packages/studio-ui/design/figma-tokens.json`, run `node packages/studio-ui/scripts/gen-tokens.mjs`. Never hand-edit `tokens.css`.
 - Calm: thin ring on `:focus-visible` only, selected rows get `bg-sidebar-selected`, hover `bg-sidebar-hover`. Short copy; details behind `<InfoTip>`.
 
 ## Data
@@ -80,6 +96,7 @@ cd apps/studio-next
 node scripts/capture.mjs "/?fixture=figma" light /tmp/<you>/3b13-light.png
 node scripts/capture.mjs "/?fixture=figma" dark  /tmp/<you>/3b13-dark.png
 node scripts/capture.mjs "/?fixture=figma&rail=agents" light out.png --click "[aria-label='New tab']" --wait 300
+node scripts/capture.mjs "/gallery.html?section=composites" dark /tmp/<you>/ds-dark.png --full   # design-system gallery
 ```
 
-It starts a temporary Vite server on the first free port in 5300-5399 (or reuses `STUDIO_WEB_URL`), screenshots 1440x900 at 1x with reduced motion in headless Chromium, and stops both. Compare with the saved Figma renders in `/home/hamed/projects/studio-v2-swarm/visual-qa/figma-live/<node with - for :>.png`, or `get_screenshot` from the Figma MCP. One headless Chromium at a time per agent.
+Options: `--click <selector>` and `--press <keys>` run in order, `--wait <ms>`, `--full` (whole scrolling page), `--ready <selector>` (what "loaded" means; default the status bar, or the boards on `/gallery.html`). It starts a temporary Vite server on the first free port in 5300-5399 (or reuses `STUDIO_WEB_URL`), screenshots 1440x900 at 1x with reduced motion in headless Chromium, and stops both. Compare with the saved Figma renders in `/home/hamed/projects/studio-v2-swarm/visual-qa/figma-live/<node with - for :>.png`, or `get_screenshot` from the Figma MCP. One headless Chromium at a time per agent.

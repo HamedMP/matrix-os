@@ -5,7 +5,7 @@ import { IS_MAC, formatKeys } from "@/platform/keys";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
 import { useWorkspace } from "@/platform/workspace";
-import { Icon } from "@/ui/icons";
+import { Icon } from "@matrix-os/studio-ui";
 import { allCommands, runCommand } from "./commands";
 
 interface Entry { id: string; title: string; group: string; keys?: string | undefined; run(): void }

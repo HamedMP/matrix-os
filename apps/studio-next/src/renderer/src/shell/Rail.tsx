@@ -1,7 +1,7 @@
 import { registry } from "@/platform/registry";
 import type { RailItem } from "@/platform/build-registry";
 import { useWorkspace } from "@/platform/workspace";
-import { GlyphIcon } from "@/ui/icons";
+import { GlyphIcon } from "@matrix-os/studio-ui";
 
 /** Studio/Rail (3059:17191): 40px column of 32px destinations; Settings sits at the bottom. */
 export function Rail() {

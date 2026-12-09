@@ -19,6 +19,7 @@
     "@fontsource-variable/geist-mono": "5.3.0",
     "@matrix-os/client": "workspace:*",
     "@matrix-os/contracts": "workspace:*",
+    "@matrix-os/studio-ui": "workspace:*",
     "lucide-react": "^0.563.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",

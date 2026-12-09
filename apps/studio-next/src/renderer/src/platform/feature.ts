@@ -1,7 +1,6 @@
 import type { MatrixClient } from "@matrix-os/client";
-import type { LucideIcon } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import type { AgentStatus } from "@/ui/status";
+import type { AgentStatus, Glyph } from "@matrix-os/studio-ui";
 import type { StudioComputer } from "./computers";
 import type { Notify } from "./notifications";
 
@@ -11,9 +10,8 @@ import type { Notify } from "./notifications";
  * with import.meta.glob, so adding a feature never touches shared files.
  */
 
-/** A glyph: a lucide icon or a custom component that draws at `size` in currentColor (and ignores the stroke props). */
-export type GlyphProps = { size?: number; strokeWidth?: number; absoluteStrokeWidth?: boolean; className?: string };
-export type Glyph = LucideIcon | ComponentType<GlyphProps>;
+/** A glyph: a lucide icon or a custom component that draws at `size` in currentColor (from the design system). */
+export type { Glyph, GlyphProps } from "@matrix-os/studio-ui";
 
 /** An open tab. `kind` names a surface some feature registered. */
 export interface Tab {

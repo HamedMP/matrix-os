@@ -7,11 +7,7 @@ import { useAppearance } from "@/platform/theme";
 import { useClient } from "@/platform/client";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
-import { ComputerMark } from "@/ui/computer-mark";
-import { IconButton } from "@/ui/controls";
-import { GlyphIcon, Icon } from "@/ui/icons";
-import { MenuDivider, MenuItem, MenuLabel, Popover } from "@/ui/popover";
-import { StatusGlyph } from "@/ui/status";
+import { ComputerMark, GlyphIcon, Icon, IconButton, MenuItem, MenuLabel, MenuSeparator, Popover, StatusGlyph } from "@matrix-os/studio-ui";
 import { closeTabWithConfirm } from "./commands";
 import { NewTabPicker } from "./NewTabPicker";
 
@@ -93,7 +89,7 @@ function MoreMenu() {
         <MenuItem selected={preference === "light"} onSelect={() => choose("light")} lead={<Icon icon={Sun} size={14} className="text-text-muted" />}>Light</MenuItem>
         <MenuItem selected={preference === "dark"} onSelect={() => choose("dark")} lead={<Icon icon={Moon} size={14} className="text-text-muted" />}>Dark</MenuItem>
         <MenuItem selected={preference === "system"} onSelect={() => choose("system")} lead={<Icon icon={Monitor} size={14} className="text-text-muted" />}>System</MenuItem>
-        <MenuDivider />
+        <MenuSeparator />
         <MenuItem onSelect={() => { setOpen(false); shellContext(client).openPalette(); }} trail={<span className="type-caption text-text-faint">⌘K</span>}>
           All commands
         </MenuItem>

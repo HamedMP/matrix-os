@@ -4,9 +4,7 @@ import { useClient } from "@/platform/client";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
-import { ComputerMark } from "@/ui/computer-mark";
-import { GlyphIcon, Icon } from "@/ui/icons";
-import { MenuDivider, MenuItem, MenuLabel, Popover } from "@/ui/popover";
+import { ComputerMark, GlyphIcon, Icon, MenuItem, MenuLabel, MenuSeparator, Popover } from "@matrix-os/studio-ui";
 import { useComputerFilter } from "./computer-filter";
 
 /**
@@ -57,7 +55,7 @@ export function NewTabPicker({ anchor, open, onClose, computer: preset }: {
             <ComputerMark identity={target.identity} />
             <span className="type-small-medium truncate text-text-muted">{target.label}</span>
           </div>
-          <MenuDivider />
+          <MenuSeparator />
           {registry.newTab.length === 0 ? <div className="type-small px-2 py-1.5 text-text-muted">Nothing to open yet</div> : null}
           {registry.newTab.map((action) => (
             <MenuItem

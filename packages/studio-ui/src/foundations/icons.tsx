@@ -1,27 +1,31 @@
 import type { LucideIcon, LucideProps } from "lucide-react";
-import type React from "react";
-import type { SVGProps } from "react";
+import type { ComponentType, SVGProps } from "react";
 
 /**
- * Icons. Figma's Studio icons are lucide at a fixed 1.33px stroke, so we use
- * lucide-react with an absolute stroke width. Pass the Figma box size (12/14/16/18).
- * Custom glyphs that lucide lacks (swarm, rabbits) live below.
+ * Iconography (Foundations): Lucide outline only, 1.33px stroke at every size.
+ * Sizes: 16 nav/rail, 14 rows/tabs/buttons, 12 chips and the status bar.
+ * Colour: text-muted by default, text-primary when active, status colour only for status.
+ * Kinds: terminal = Terminal, chat = MessageSquare, file = File, bot = Bot, computer = Monitor/Laptop/Server.
  */
 export const STROKE = 1.33;
+
+export type GlyphProps = { size?: number; strokeWidth?: number; absoluteStrokeWidth?: boolean; className?: string };
+/** A lucide icon or a custom glyph drawn on the same grid. */
+export type Glyph = LucideIcon | ComponentType<GlyphProps>;
 
 export function Icon({ icon: Glyph, size = 14, ...rest }: { icon: LucideIcon; size?: number } & Omit<LucideProps, "ref">) {
   return <Glyph size={size} strokeWidth={STROKE} absoluteStrokeWidth aria-hidden {...rest} />;
 }
 
-type GlyphProps = { size?: number; strokeWidth?: number; absoluteStrokeWidth?: boolean } & Omit<SVGProps<SVGSVGElement>, "strokeWidth">;
-
-/** Renders any feature glyph (lucide or custom) at a Figma box size with the Studio stroke. */
-export function GlyphIcon({ glyph: G, size = 14, className }: { glyph: LucideIcon | React.ComponentType<GlyphProps>; size?: number; className?: string }) {
+/** Renders any glyph (lucide or custom) at a Figma box size with the Studio stroke. */
+export function GlyphIcon({ glyph: G, size = 14, className }: { glyph: Glyph; size?: number; className?: string }) {
   return <G size={size} strokeWidth={STROKE} absoluteStrokeWidth className={className} aria-hidden />;
 }
 
-/** icon/swarm: Agents. Three nodes joined by links (Figma 3179:175807). Drawn on a 16px grid. */
-export function SwarmIcon({ size = 16, strokeWidth: _s, absoluteStrokeWidth: _a, ...rest }: GlyphProps) {
+type CustomGlyphProps = GlyphProps & Omit<SVGProps<SVGSVGElement>, "strokeWidth">;
+
+/** icon/swarm (3179:175807): Agents. Three nodes joined by links, on the 16px grid. */
+export function SwarmIcon({ size = 16, strokeWidth: _s, absoluteStrokeWidth: _a, ...rest }: CustomGlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden {...rest}>
       <g stroke="currentColor" strokeWidth={STROKE} strokeLinecap="round">
@@ -36,8 +40,8 @@ export function SwarmIcon({ size = 16, strokeWidth: _s, absoluteStrokeWidth: _a,
   );
 }
 
-/** Rabbits rail glyph (Figma rail:Rabbits frame): two ears and a round face. */
-export function RabbitsIcon({ size = 16, strokeWidth: _s, absoluteStrokeWidth: _a, ...rest }: GlyphProps) {
+/** Rabbits rail glyph (Figma rail:Rabbits): two ears and a round face. */
+export function RabbitsIcon({ size = 16, strokeWidth: _s, absoluteStrokeWidth: _a, ...rest }: CustomGlyphProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden {...rest}>
       <g stroke="currentColor" strokeWidth={STROKE} strokeLinecap="round" strokeLinejoin="round">

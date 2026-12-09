@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { useNotifications, type NotificationTone } from "@/platform/notifications";
-import { Icon } from "@/ui/icons";
+import { Icon } from "@matrix-os/studio-ui";
 
 const TONE = {
   info: { icon: Info, color: "var(--text-muted)" },

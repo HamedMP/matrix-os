@@ -21,10 +21,15 @@ if (!route || !["light", "dark"].includes(mode ?? "") || !out) {
   process.exit(2);
 }
 let waitMs = 600;
+let fullPage = false;
+let ready = null;
 // Steps run in order: --click <selector> clicks, --press <keys> presses (Playwright names, e.g. "Meta+k", "Escape").
+// --full captures the whole scrollable page; --ready <selector> overrides what "loaded" means.
 const steps = [];
 for (let i = 0; i < rest.length; i += 2) {
   if (rest[i] === "--wait") waitMs = Number(rest[i + 1]);
+  else if (rest[i] === "--full") { fullPage = true; i -= 1; }
+  else if (rest[i] === "--ready") ready = rest[i + 1];
   else if (rest[i] === "--click" || rest[i] === "--press") steps.push([rest[i].slice(2), rest[i + 1]]);
   else { console.error(`unknown option ${rest[i]}`); process.exit(2); }
 }
@@ -60,7 +65,8 @@ try {
   for (let attempt = 1; ; attempt += 1) {
     try {
       await page.goto(url.href, { waitUntil: "load", timeout: 60_000 });
-      await page.waitForSelector("footer[aria-label=Status]", { timeout: 30_000 });
+      // The app shell is ready when its status bar renders; the design-system gallery when its boards do.
+      await page.waitForSelector(ready ?? (url.pathname.includes("gallery") ? "main section" : "footer[aria-label=Status]"), { timeout: 30_000 });
       break;
     } catch (error) {
       if (attempt >= 2) throw error;
@@ -75,7 +81,11 @@ try {
   }
   await page.waitForTimeout(waitMs);
   mkdirSync(dirname(resolve(out)), { recursive: true });
-  await page.screenshot({ path: resolve(out) });
+  if (fullPage) {
+    // The gallery scrolls inside its root; let the document grow so the whole page is captured.
+    await page.addStyleTag({ content: "html,body,#root{height:auto!important;overflow:visible!important} #root>div{height:auto!important;overflow:visible!important}" });
+  }
+  await page.screenshot({ path: resolve(out), fullPage });
   console.log(`captured ${url.pathname}${url.search} -> ${resolve(out)}`);
 } finally {
   await browser.close();

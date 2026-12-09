@@ -3,7 +3,7 @@ import { useClient } from "@/platform/client";
 import { registry } from "@/platform/registry";
 import { useThemeController } from "@/platform/theme";
 import { useWorkspace } from "@/platform/workspace";
-import { IconButton } from "@/ui/controls";
+import { IconButton } from "@matrix-os/studio-ui";
 import { CommandPalette } from "./CommandPalette";
 import { useCommandKeys } from "./commands";
 import { ConfirmHost } from "./confirm";

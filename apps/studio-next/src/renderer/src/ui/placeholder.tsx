@@ -1,6 +1,4 @@
-import type { Glyph } from "@/platform/feature";
-import { GlyphIcon } from "./icons";
-import { InfoTip } from "./controls";
+import { GlyphIcon, InfoTip, Pill, type Glyph } from "@matrix-os/studio-ui";
 
 /**
  * SCAFFOLD PLACEHOLDER: a destination or surface whose journey agent has not built it yet.
@@ -16,7 +14,7 @@ export function FeaturePlaceholder({ title, icon, frames }: { title: string; ico
         <span className="type-body-strong text-text-primary">{title}</span>
         <InfoTip>{`Not built yet. Figma: ${frames}.`}</InfoTip>
       </div>
-      <span className="type-caption rounded-[4px] bg-tint-needs-you px-1.5 py-0.5 text-tint-text-needs-you">Placeholder</span>
+      <Pill tone="needs-you">Placeholder</Pill>
     </div>
   );
 }

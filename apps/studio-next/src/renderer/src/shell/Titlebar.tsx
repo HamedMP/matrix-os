@@ -7,11 +7,7 @@ import { host } from "@/platform/client";
 import { registry } from "@/platform/registry";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
-import { ComputerMark } from "@/ui/computer-mark";
-import { IconButton } from "@/ui/controls";
-import { Icon } from "@/ui/icons";
-import { MenuDivider, MenuItem, MenuLabel, Popover } from "@/ui/popover";
-import { Dot } from "@/ui/status";
+import { ComputerMark, Dot, Icon, IconButton, MenuItem, MenuLabel, MenuSeparator, Popover } from "@matrix-os/studio-ui";
 import { useRunCommand } from "./commands";
 import { useComputerFilter } from "./computer-filter";
 
@@ -113,7 +109,7 @@ function BrandPicker() {
             {computer.label}
           </MenuItem>
         ))}
-        <MenuDivider />
+        <MenuSeparator />
         <MenuItem
           onSelect={() => { setOpen(false); runNamed("computers.add"); }}
           lead={<Icon icon={Plus} size={14} className="text-text-muted" />}

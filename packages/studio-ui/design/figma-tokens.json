@@ -1,0 +1,449 @@
+{
+  "$source": "Figma USFVlYYFZ3WKJBAzFZSceC. Variables from get_variable_defs on 02 Foundations 3055:16774 and 03 Component library 3030:3 (Light), Foundations Color · Dark panel (Dark), 3b.13 3038:3943, 4.1 3064:22782, 3b.1 3035:1000 and section 89 boards 3433:237141, 3435:237701/237970, 3435:237601/237961. Read 2026-12-09.",
+  "$notes": [
+    "status/working, tint/working and tint-text/working: the bound Figma variables are blue (#3b82f6 / #3b82f61a / #1d4ed8, rendered blue on every board); the Foundations swatch labels still say amber. The variables win. Dark working follows status/info Dark.",
+    "computer/* and computer-tint/*: section 89. Light tint alpha 0x24, Dark 0x38 where not read directly.",
+    "logo/sentinel: the Rabbit mark colour on dark chrome (Figma 1936:32).",
+    "mark/*: harness tile fills from Studio/Agent mark 3030:251 (brand colours, same in both modes)."
+  ],
+  "color": {
+    "surface/base": {
+      "light": "#ffffff",
+      "dark": "#0c0c0c"
+    },
+    "surface/chrome": {
+      "light": "#f5f5f5",
+      "dark": "#161616"
+    },
+    "surface/sunken": {
+      "light": "#fafafa",
+      "dark": "#121212"
+    },
+    "surface/hover": {
+      "light": "#f5f5f5",
+      "dark": "#1f1f1f"
+    },
+    "surface/raised": {
+      "light": "#ffffff",
+      "dark": "#1a1a1a"
+    },
+    "sidebar/hover": {
+      "light": "#ececec",
+      "dark": "#222222"
+    },
+    "sidebar/selected": {
+      "light": "#e5e5e5",
+      "dark": "#2c2c2c"
+    },
+    "text/primary": {
+      "light": "#0a0a0a",
+      "dark": "#f0f0f0"
+    },
+    "text/muted": {
+      "light": "#696969",
+      "dark": "#acacac"
+    },
+    "text/faint": {
+      "light": "#a1a1a1",
+      "dark": "#6b6b6b"
+    },
+    "border/default": {
+      "light": "#e5e5e5",
+      "dark": "#ffffff14"
+    },
+    "border/strong": {
+      "light": "#d4d4d4",
+      "dark": "#ffffff26"
+    },
+    "ring": {
+      "light": "#a1a1a1",
+      "dark": "#737373"
+    },
+    "action/primary": {
+      "light": "#171717",
+      "dark": "#e5e5e5"
+    },
+    "action/primary-fg": {
+      "light": "#fafafa",
+      "dark": "#171717"
+    },
+    "action/secondary": {
+      "light": "#f5f5f5",
+      "dark": "#262626"
+    },
+    "status/working": {
+      "light": "#3b82f6",
+      "dark": "#60a5fa"
+    },
+    "status/needs-you": {
+      "light": "#ea580c",
+      "dark": "#fb923c"
+    },
+    "status/done": {
+      "light": "#10b981",
+      "dark": "#34d399"
+    },
+    "status/failed": {
+      "light": "#dc2626",
+      "dark": "#f87171"
+    },
+    "status/idle": {
+      "light": "#a3a3a3",
+      "dark": "#737373"
+    },
+    "status/info": {
+      "light": "#3b82f6",
+      "dark": "#60a5fa"
+    },
+    "tint/working": {
+      "light": "#3b82f61a",
+      "dark": "#60a5fa2e"
+    },
+    "tint/needs-you": {
+      "light": "#f973161f",
+      "dark": "#f973162e"
+    },
+    "tint/done": {
+      "light": "#10b9811f",
+      "dark": "#10b9812e"
+    },
+    "tint/failed": {
+      "light": "#dc26261a",
+      "dark": "#f871712e"
+    },
+    "tint/info": {
+      "light": "#3b82f61a",
+      "dark": "#60a5fa2e"
+    },
+    "tint-text/working": {
+      "light": "#1d4ed8",
+      "dark": "#93c5fd"
+    },
+    "tint-text/needs-you": {
+      "light": "#c2410c",
+      "dark": "#fdba74"
+    },
+    "tint-text/done": {
+      "light": "#047857",
+      "dark": "#6ee7b7"
+    },
+    "tint-text/failed": {
+      "light": "#b91c1c",
+      "dark": "#fca5a5"
+    },
+    "tint-text/info": {
+      "light": "#1d4ed8",
+      "dark": "#93c5fd"
+    },
+    "brand/accent": {
+      "light": "#748e59",
+      "dark": "#748e59"
+    },
+    "brand/on-accent": {
+      "light": "#fafafa",
+      "dark": "#fafafa"
+    },
+    "diff/add-bg": {
+      "light": "#10b9811f",
+      "dark": "#10b98129"
+    },
+    "diff/del-bg": {
+      "light": "#ef44441a",
+      "dark": "#ef444429"
+    },
+    "diff/add-fg": {
+      "light": "#047857",
+      "dark": "#6ee7b7"
+    },
+    "diff/del-fg": {
+      "light": "#b91c1c",
+      "dark": "#fca5a5"
+    },
+    "chat/user-bubble": {
+      "light": "#f4f4f5",
+      "dark": "#1f1f1f"
+    },
+    "overlay/scrim": {
+      "light": "#00000066",
+      "dark": "#00000080"
+    },
+    "window/close": {
+      "light": "#ff5f57",
+      "dark": "#ff5f57"
+    },
+    "window/min": {
+      "light": "#febc2e",
+      "dark": "#febc2e"
+    },
+    "window/max": {
+      "light": "#28c840",
+      "dark": "#28c840"
+    },
+    "logo/forest": {
+      "light": "#0e3422",
+      "dark": "#0e3422"
+    },
+    "logo/sentinel": {
+      "light": "#fafafa",
+      "dark": "#fafafa"
+    },
+    "mark/claude": {
+      "light": "#d97757",
+      "dark": "#d97757"
+    },
+    "mark/codex": {
+      "light": "#111111",
+      "dark": "#111111"
+    },
+    "mark/opencode": {
+      "light": "#1f1f1f",
+      "dark": "#1f1f1f"
+    },
+    "mark/hermes": {
+      "light": "#0e7490",
+      "dark": "#0e7490"
+    },
+    "mark/pi": {
+      "light": "#ffffff",
+      "dark": "#ffffff"
+    },
+    "mark/antigravity": {
+      "light": "#ffffff",
+      "dark": "#ffffff"
+    },
+    "computer/violet": {
+      "light": "#7c3aed",
+      "dark": "#a78bfa"
+    },
+    "computer/brown": {
+      "light": "#78350f",
+      "dark": "#d6b48a"
+    },
+    "computer/pink": {
+      "light": "#db2777",
+      "dark": "#f472b6"
+    },
+    "computer/yellow": {
+      "light": "#a16207",
+      "dark": "#facc15"
+    },
+    "computer/cyan": {
+      "light": "#0e7490",
+      "dark": "#22d3ee"
+    },
+    "computer/lime": {
+      "light": "#4d7c0f",
+      "dark": "#a3e635"
+    },
+    "computer/fuchsia": {
+      "light": "#a21caf",
+      "dark": "#e879f9"
+    },
+    "computer/slate": {
+      "light": "#475569",
+      "dark": "#94a3b8"
+    },
+    "computer-tint/violet": {
+      "light": "#7c3aed24",
+      "dark": "#a78bfa38"
+    },
+    "computer-tint/brown": {
+      "light": "#78350f24",
+      "dark": "#d6b48a38"
+    },
+    "computer-tint/pink": {
+      "light": "#db277724",
+      "dark": "#f472b638"
+    },
+    "computer-tint/yellow": {
+      "light": "#a1620724",
+      "dark": "#facc1538"
+    },
+    "computer-tint/cyan": {
+      "light": "#0e749024",
+      "dark": "#22d3ee38"
+    },
+    "computer-tint/lime": {
+      "light": "#4d7c0f24",
+      "dark": "#a3e63538"
+    },
+    "computer-tint/fuchsia": {
+      "light": "#a21caf24",
+      "dark": "#e879f938"
+    },
+    "computer-tint/slate": {
+      "light": "#47556924",
+      "dark": "#94a3b838"
+    },
+    "term/bg": {
+      "light": "#ffffff",
+      "dark": "#0c0c0c"
+    },
+    "term/fg": {
+      "light": "#262626",
+      "dark": "#e5e5e5"
+    },
+    "term/dim": {
+      "light": "#8a8a8a",
+      "dark": "#6b6b6b"
+    },
+    "term/green": {
+      "light": "#15803d",
+      "dark": "#4ade80"
+    },
+    "term/blue": {
+      "light": "#1d4ed8",
+      "dark": "#60a5fa"
+    },
+    "term/cyan": {
+      "light": "#0e7490",
+      "dark": "#22d3ee"
+    },
+    "term/red": {
+      "light": "#b91c1c",
+      "dark": "#f87171"
+    },
+    "term/yellow": {
+      "light": "#a16207",
+      "dark": "#facc15"
+    },
+    "term/magenta": {
+      "light": "#a21caf",
+      "dark": "#e879f9"
+    }
+  },
+  "radius": {
+    "sm": 6,
+    "md": 8,
+    "lg": 10,
+    "xl": 14,
+    "full": 999
+  },
+  "size": {
+    "titlebar": 36,
+    "rail": 40,
+    "sidebar": 260,
+    "status-bar": 24,
+    "row": 28,
+    "tab": 28,
+    "control": 28,
+    "right-panel": 300
+  },
+  "shadow": {
+    "card": "0 1px 2px 0 #0000000a",
+    "float": "0 1px 2px 0 #0000000f, 0 8px 24px 0 #0000001f",
+    "dialog": "0 2px 4px 0 #0000000f, 0 24px 64px 0 #00000038"
+  },
+  "motion": {
+    "dialog-in": "150ms",
+    "dialog-out": "100ms",
+    "toast-in": "120ms",
+    "status": "120ms",
+    "spinner": "1s"
+  },
+  "type": {
+    "Studio/display": {
+      "family": "sans",
+      "weight": 500,
+      "size": 28,
+      "line": 34,
+      "tracking": "-0.015em"
+    },
+    "Studio/title": {
+      "family": "sans",
+      "weight": 600,
+      "size": 18,
+      "line": 24,
+      "tracking": "-0.005em"
+    },
+    "Studio/heading": {
+      "family": "sans",
+      "weight": 600,
+      "size": 15,
+      "line": 20,
+      "tracking": "0"
+    },
+    "Studio/chat": {
+      "family": "sans",
+      "weight": 400,
+      "size": 14,
+      "line": 22,
+      "tracking": "0"
+    },
+    "Studio/body": {
+      "family": "sans",
+      "weight": 400,
+      "size": 13,
+      "line": 18
+    },
+    "Studio/body-medium": {
+      "family": "sans",
+      "weight": 500,
+      "size": 13,
+      "line": 18
+    },
+    "Studio/body-strong": {
+      "family": "sans",
+      "weight": 600,
+      "size": 13,
+      "line": 18
+    },
+    "Studio/small": {
+      "family": "sans",
+      "weight": 400,
+      "size": 12,
+      "line": 16
+    },
+    "Studio/small-medium": {
+      "family": "sans",
+      "weight": 500,
+      "size": 12,
+      "line": 16
+    },
+    "Studio/caption": {
+      "family": "sans",
+      "weight": 400,
+      "size": 11,
+      "line": 14
+    },
+    "Studio/caption-medium": {
+      "family": "sans",
+      "weight": 500,
+      "size": 11,
+      "line": 14
+    },
+    "Studio/overline": {
+      "family": "sans",
+      "weight": 500,
+      "size": 11,
+      "line": 14,
+      "tracking": "0.06em",
+      "uppercase": true
+    },
+    "Studio/metric": {
+      "family": "sans",
+      "weight": 600,
+      "size": 24,
+      "line": 32,
+      "tracking": "0"
+    },
+    "Studio/mono": {
+      "family": "mono",
+      "weight": 400,
+      "size": 12,
+      "line": 18
+    },
+    "Studio/mono-medium": {
+      "family": "mono",
+      "weight": 500,
+      "size": 12,
+      "line": 18
+    },
+    "Studio/mono-13": {
+      "family": "mono",
+      "weight": 400,
+      "size": 13,
+      "line": 20
+    }
+  }
+}

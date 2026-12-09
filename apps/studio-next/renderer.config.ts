@@ -33,7 +33,7 @@ export function rendererConfig(options: { port?: number } = {}): UserConfig {
     root: resolve(__dirname, "src/renderer"),
     plugins: [react(), tailwindcss()],
     // One React and one zod, even for workspace packages (contracts, client) outside the app.
-    resolve: { alias: { "@": resolve(__dirname, "src/renderer/src") }, dedupe: ["react", "react-dom", "zod", "@matrix-os/contracts"] },
+    resolve: { alias: { "@": resolve(__dirname, "src/renderer/src") }, dedupe: ["react", "react-dom", "lucide-react", "zod", "@matrix-os/contracts"] },
     server: {
       host: "127.0.0.1",
       ...(options.port ? { port: options.port, strictPort: true } : {}),

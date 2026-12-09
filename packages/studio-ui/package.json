@@ -1,0 +1,35 @@
+{
+  "name": "@matrix-os/studio-ui",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Matrix Studio design system: Figma tokens (Light and Dark) and the Studio component library (Figma 02 Foundations 3055:16774, 03 Component library 3030:3).",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./gallery": "./src/gallery/Gallery.tsx",
+    "./styles.css": "./src/styles/index.css",
+    "./tokens.json": "./design/figma-tokens.json"
+  },
+  "scripts": {
+    "tokens": "node scripts/gen-tokens.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "peerDependencies": {
+    "lucide-react": ">=0.500.0",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "lucide-react": "^0.563.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "typescript": "^5.9.3",
+    "vitest": "4.1.12"
+  }
+}
