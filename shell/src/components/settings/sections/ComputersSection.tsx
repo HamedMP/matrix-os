@@ -4,7 +4,9 @@ import {
   HostedComputerRow,
   OwnedComputersPanel,
   ownedComputersAvailability,
+  useHostedRegion,
 } from "@matrix-os/ui/owned-computers";
+import { getShellMatrixClient } from "@/lib/matrix-client";
 import { openComputer, studioHost } from "@matrix-os/ui/studio";
 import { useConnectionHealth } from "@/hooks/useConnectionHealth";
 import { WEB_COMPUTER_ID } from "@/components/studio/WebComputersPage";
@@ -102,11 +104,17 @@ function ManagedComputers() {
   );
 }
 
+// Stable for useHostedRegion's effect: one inventory read per mount.
+const listComputersWithRegion = (input: { includeHostedRegion: true }, options: { signal: AbortSignal }) =>
+  getShellMatrixClient().computers.list(input, options);
+
 /** The hosted computer this shell runs on, from its live connection (WS-15: runtime inventory, not the owned list). */
 function MainComputerRow() {
   const studio = useContext(StudioFrame);
   const state = useConnectionHealth((s) => s.state);
+  const region = useHostedRegion(listComputersWithRegion);
   const connection = state === "connected" ? "connected" : state === "disconnected" ? "offline" : "reconnecting";
-  return <HostedComputerRow name="Main computer" detail="Matrix computer" connection={connection}
+  // Figma 3g.8 "Matrix computer · eu-central": the verified zone only, never inferred.
+  return <HostedComputerRow name="Main computer" detail={region ? `Matrix computer · ${region}` : "Matrix computer"} connection={connection}
     onOpen={studio ? () => openComputer(WEB_COMPUTER_ID, "Main computer") : undefined} />;
 }
