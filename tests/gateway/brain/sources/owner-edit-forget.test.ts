@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "kysely";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createGoogleProvenanceStore } from "../../../../packages/gateway/src/google-data/provenance/index.js";
 import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
@@ -9,7 +10,7 @@ let h: BrainHarness;
 beforeEach(async () => { h = await createBrainHarness({ installApps: false, watchVault: false }); });
 afterEach(async () => { await h.close(); });
 
-it.each(["mixed Google and owner text", "missing original receipt"] as const)(
+it.each(["mixed Google and owner text", "missing original receipt", "mixed text after a receipt write failure"] as const)(
   "keeps %s pending while erasing independently proven Google blocks", async reason => {
     const account = randomUUID(), consent = randomUUID();
     const origin = googleContextOriginId(OWNER, account, consent);
@@ -24,7 +25,7 @@ it.each(["mixed Google and owner text", "missing original receipt"] as const)(
     const saved = await runtime.vault.write({ path, baseEtag: null, content: outside + original });
     let entityRef: string | undefined;
     let expected = outside + original;
-    if (reason === "mixed Google and owner text") {
+    if (reason !== "missing original receipt") {
       entityRef = await recordLearnedNote(h.db, OWNER, source.id, origin, consent, path, original);
       expected = outside + original.replace("Original learned text", "Original learned text\nOwner in-block correction");
       await runtime.vault.write({ path, baseEtag: saved.etag, content: expected });
@@ -37,6 +38,16 @@ it.each(["mixed Google and owner text", "missing original receipt"] as const)(
     await runtime.vault.write({ path: clean, baseEtag: null, content: outside + original });
     const command = { ownerId: OWNER, googleAccountId: account, originId: origin, consentId: consent, revision: 1, commandId: randomUUID() };
     const purge = () => runtime.sources!.purgeDelivery(command, AbortSignal.timeout(10_000));
+    if (reason === "mixed text after a receipt write failure") {
+      // Only this disposable owner's DB is used. Fail the acknowledgement after the file rewrite.
+      await sql`CREATE FUNCTION refuse_deleted_receipt() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'fixture receipt write failed'; END; $$`.execute(h.db);
+      await sql`CREATE TRIGGER refuse_deleted_receipt BEFORE UPDATE ON google_copy_registry
+        FOR EACH ROW WHEN (NEW.state = 'deleted') EXECUTE FUNCTION refuse_deleted_receipt()`.execute(h.db);
+      await expect(purge()).rejects.toThrow();
+      expect((await runtime.vault.read(clean)).content).not.toContain("Original learned text");
+      await sql`DROP TRIGGER refuse_deleted_receipt ON google_copy_registry`.execute(h.db);
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       await expect(purge()).rejects.toMatchObject({ code: "unavailable" });
       expect((await runtime.vault.read(path)).content).toBe(expected);

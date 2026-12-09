@@ -276,11 +276,11 @@ export class BrainForgetWorker {
           .where(eb => eb.or(verified.map(note => eb.and([eb("id", "=", note.id), eb("ref", "=", note.ref)]))))
           .returning("id").execute();
         if (removed.length !== verified.length) throw new BrainError("conflict");
+        if (originId) {
+          // A failed receipt write must leave the artifact available for the next delivery.
+          await finishBrainCopyPurge(trx, source.scope_id, originId, signal, verified.map(note => "brain-note-" + note.id));
+        }
       });
-      if (verified.length && originId) {
-        // Settle these exact receipts even while another block still needs an owner decision.
-        await finishBrainCopyPurge(db, source.scope_id, originId, signal, verified.map(note => "brain-note-" + note.id));
-      }
       cursor = notes.at(-1)!.id;
     }
   }
