@@ -1,12 +1,20 @@
-// @vitest-environment jsdom
+// @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentsWindow } from "../../../shell/src/components/agents/AgentsWindow";
 import AgentsTab from "../../../desktop/src/renderer/src/features/agents/AgentsTab";
 import { createApiClient } from "../../../desktop/src/renderer/src/lib/api";
 import { useConnection } from "../../../desktop/src/renderer/src/stores/connection";
+import { createRabbitPublicApiHarness, OWNER } from "../../gateway/rabbits/support";
+
+const fetchGateway = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>();
+beforeEach(() => {
+  // The Web SDK binds fetch once for the signed-in document.
+  fetchGateway.mockReset();
+  vi.stubGlobal("fetch", fetchGateway);
+});
 
 const flags = vi.hoisted(() => ({ rabbits: true }));
 vi.mock("../../../shell/src/components/studio/use-shell-studio-flags", () => ({
@@ -45,42 +53,40 @@ function renderHost(host: typeof hosts[number]) {
 }
 
 it.each(hosts)("uses one %s inventory for the badge and embedded gallery", async (host) => {
-  const now = new Date().toISOString();
-  const reads: string[] = [];
-  vi.stubGlobal("fetch", async (input: string) => {
-    const path = new URL(input).pathname;
-    reads.push(path);
-    if (path === "/api/rabbits/warrens") return Response.json({ warrens: [] });
-    if (path !== "/api/rabbits") throw new Error("Unexpected inventory request");
-    return Response.json({ nextCursor: null, asOf: now, rabbits: [{
-      rabbitId: "bot_0123456789abcdef", handle: "pixel", name: "Pixel", career: "Assistant", isMatrixRabbit: false, scope: "personal",
-      look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "idle", asOf: now },
-      home: { computerId: null, label: "Main", kind: "matrix" }, today: { kind: "unknown" }, revision: 1, createdAt: now, updatedAt: now,
-    }] });
-  });
-  renderHost(host);
-  const tab = await screen.findByRole("tab", { name: "Rabbits 1" });
-  fireEvent.click(tab);
-  expect(tab).toHaveAttribute("aria-selected", "true");
-  const card = await screen.findByRole("button", { name: /^Pixel, Assistant, Idle/ });
-  expect(card).toBeVisible();
-  expect(card.closest("[data-rabbits-studio]")).not.toBeNull();
-  expect(screen.queryByRole("navigation", { name: "Rabbits" })).toBeNull();
-  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
-  fireEvent.click(tab);
-  expect(await screen.findByRole("button", { name: /^Pixel, Assistant, Idle/ })).toBeVisible();
-  expect(reads.filter((path) => path === "/api/rabbits")).toHaveLength(1);
+  const gateway = await createRabbitPublicApiHarness();
+  try {
+    await gateway.createAgent(OWNER, "Pixel", 1);
+    fetchGateway.mockImplementation(async (input, init) => gateway.request(new URL(input, window.location.origin).pathname, init));
+    renderHost(host);
+    const tab = await screen.findByRole("tab", { name: "Rabbits 2" });
+    fireEvent.click(tab);
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    const card = await screen.findByRole("button", { name: /^Pixel,/ });
+    expect(card).toBeVisible();
+    expect(card.closest("[data-rabbits-studio]")).not.toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Rabbits" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+    fireEvent.click(tab);
+    expect(await screen.findByRole("button", { name: /^Pixel,/ })).toBeVisible();
+    const reads = fetchGateway.mock.calls.filter(([input]) => new URL(input, window.location.origin).pathname === "/api/v1/rabbits.list");
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.[1]?.method).toBe("POST");
+  } finally {
+    cleanup();
+    await gateway.close();
+  }
 });
 
 it.each(hosts)("keeps %s Rabbits selected through failure, Retry and confirmed empty", async (host) => {
   let listReads = 0;
-  vi.stubGlobal("fetch", async (url: string) => {
-    const path = new URL(url).pathname;
-    if (path === "/api/rabbits/warrens") return Response.json({ warrens: [] });
-    if (path !== "/api/rabbits") throw new Error("Unexpected inventory request");
+  fetchGateway.mockImplementation(async url => {
+    const path = new URL(url, window.location.origin).pathname;
+    if (path === "/api/v1/rabbits.warrens.list") return Response.json({ ok: true, result: { warrens: [] } });
+    if (path === "/api/v1/rabbits.templates.list") return Response.json({ ok: true, result: { templates: [] } });
+    if (path !== "/api/v1/rabbits.list") throw new Error("Unexpected inventory request");
     listReads += 1;
-    if (listReads === 1) return Response.json({}, { status: 503 });
-    return Response.json({ rabbits: [], nextCursor: null, asOf: new Date().toISOString() });
+    if (listReads === 1) return Response.json({ ok: false, error: { code: "unavailable" } }, { status: 503 });
+    return Response.json({ ok: true, result: { rabbits: [], nextCursor: null, asOf: new Date().toISOString() } });
   });
   renderHost(host);
   fireEvent.click(screen.getByRole("tab", { name: "Rabbits" }));
@@ -96,9 +102,7 @@ it.each(hosts)("keeps %s Rabbits selected through failure, Retry and confirmed e
 
 it.each(hosts)("leaves the %s Rabbits inventory idle while the producer feature is off", (host) => {
   flags.rabbits = false;
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
   renderHost(host);
   expect(screen.queryByRole("tab", { name: /Rabbits/ })).toBeNull();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetchGateway).not.toHaveBeenCalled();
 });
