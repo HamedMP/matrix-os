@@ -12,8 +12,11 @@ fn node_paths(root: &Path) -> NodePaths {
 
 /// A core home under `root`, with something executable where the binary goes.
 fn installed(root: &Path) -> CorePaths {
+    // Whatever the umask of the test run made it.
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let core = CorePaths { binary: root.join("share/herdr-core"), home: root.join("s/herdr") };
     std::fs::create_dir_all(core.binary.parent().unwrap()).unwrap();
+    std::fs::set_permissions(core.binary.parent().unwrap(), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&core.binary, "#!/bin/sh\n").unwrap();
     core.prepare().unwrap();
     std::fs::create_dir_all(core.socket().parent().unwrap()).unwrap();
@@ -141,6 +144,31 @@ fn a_stopped_core_is_started() {
 }
 
 #[test]
+fn only_the_binary_install_recorded_is_ever_started() {
+    let root = tempfile::tempdir().unwrap();
+    let core = installed(root.path());
+    let recorded = sha(b"#!/bin/sh\n");
+    // Swapped after install.
+    std::fs::write(&core.binary, "#!/bin/sh\necho someone else's\n").unwrap();
+    let (keeper, started) = keeper(&core, Some(PINNED_VERSION));
+    let mut keeper = keeper.requiring(&recorded);
+    let err = keeper.ensure(0).unwrap_err().to_string();
+    assert!(err.contains("is not the herdr-core matrix-node installed"), "{err}");
+    assert_eq!(started.get(), 0);
+
+    // The recorded binary, but in a directory others can write to.
+    std::fs::write(&core.binary, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(core.binary.parent().unwrap(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(keeper.ensure(1).is_err());
+    assert_eq!(started.get(), 0);
+
+    // As installed: started.
+    std::fs::set_permissions(core.binary.parent().unwrap(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(keeper.ensure(2).unwrap(), CoreState::Running { version: PINNED_VERSION.to_string() });
+    assert_eq!(started.get(), 1);
+}
+
+#[test]
 fn a_core_that_is_not_installed_is_reported_and_nothing_is_started() {
     let root = tempfile::tempdir().unwrap();
     let core = CorePaths { binary: root.path().join("none"), home: root.path().join("s/herdr") };
@@ -250,6 +278,7 @@ fn pin_at(url: &str, path: &str, sha256: String) -> Pin {
 #[test]
 fn a_release_that_matches_its_checksum_is_installed_executable() {
     let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let archive = archive_with("herdr-core", b"#!/bin/sh\necho core\n");
     let (url, server) = release_server(archive.clone());
     let dest = root.path().join("share/matrix-node/herdr-core/herdr-core");
@@ -266,6 +295,7 @@ fn a_release_that_matches_its_checksum_is_installed_executable() {
 #[test]
 fn a_download_that_does_not_match_the_pin_installs_nothing() {
     let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let archive = archive_with("herdr-core", b"something else entirely");
     let (url, server) = release_server(archive);
     let dest = root.path().join("share/matrix-node/herdr-core/herdr-core");
@@ -277,6 +307,7 @@ fn a_download_that_does_not_match_the_pin_installs_nothing() {
         std::fs::Permissions::from_mode(0o700),
     )
     .unwrap();
+    std::fs::set_permissions(root.path().join("share"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&dest, "the good one").unwrap();
     let err = fetch(&pin_at(&url, "/core/x/herdr-core.tar.gz", "0".repeat(64)), &dest).unwrap_err();
     server.join().unwrap();
@@ -288,6 +319,7 @@ fn a_download_that_does_not_match_the_pin_installs_nothing() {
 #[test]
 fn a_missing_release_and_an_archive_without_the_binary_install_nothing() {
     let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let dest = root.path().join("share/matrix-node/herdr-core/herdr-core");
     let (url, server) = release_server(Vec::new());
     let err = fetch(&pin_at(&url, "/core/x/other.tar.gz", "0".repeat(64)), &dest).unwrap_err();

@@ -179,13 +179,30 @@ pub fn fetch(pin: &Pin, dest: &Path) -> Result<String> {
         fsutil::ensure_private_dir(parent)?;
     }
     fsutil::ensure_private_dir(dir)?;
-    let archive = dir.join(".herdr-core.download");
-    let unpacked = dir.join(".herdr-core.new");
+    // A program is verified here and run from here later: nobody else may
+    // be able to swap it, or this directory, in between.
+    if !fsutil::dir_is_unreplaceable(dir, crate::privilege::current_uid()) {
+        return Err(Error::local(format!(
+            "{} is under a directory other users can write to, so herdr-core was not installed there.",
+            dir.display()
+        )));
+    }
+    // Scratch files live in a directory of their own, so nothing that
+    // was already beside the binary is ever removed.
+    let staging = dir.join(".matrix-node-herdr.staging");
+    let archive = staging.join("download");
+    let unpacked = staging.join("herdr-core");
     let cleanup = || {
-        let _ = fsutil::remove_file_if_exists(&archive);
-        let _ = fsutil::remove_file_if_exists(&unpacked);
+        // Only inside a real directory of ours: a link at that path is
+        // never followed.
+        if fsutil::is_real_dir(&staging) {
+            let _ = fsutil::remove_file_if_exists(&archive);
+            let _ = fsutil::remove_file_if_exists(&unpacked);
+            let _ = std::fs::remove_dir(&staging);
+        }
     };
     cleanup();
+    fsutil::ensure_private_dir(&staging)?;
     let result = (|| -> Result<String> {
         let client = PlatformClient::new(&pin.base_url);
         let fetched = client.download(&pin.path, &archive, MAX_ARCHIVE_BYTES)?;
@@ -353,11 +370,16 @@ pub struct Upkeep<'a> {
     env: EnvLookup<'a>,
     keeper: Option<(CoreRecord, Keeper)>,
     last: Option<CoreState>,
+    /// Ticks until the next fetch attempt.
+    fetch_wait: u32,
 }
+
+/// About an hour of once-a-minute ticks.
+const FETCH_RETRY_TICKS: u32 = 60;
 
 impl<'a> Upkeep<'a> {
     pub fn new(paths: &NodePaths, env: EnvLookup<'a>) -> Upkeep<'a> {
-        Upkeep { paths: paths.clone(), env, keeper: None, last: None }
+        Upkeep { paths: paths.clone(), env, keeper: None, last: None, fetch_wait: 0 }
     }
 
     pub fn tick(&mut self, now_ms: u64) -> Option<CoreState> {
@@ -375,9 +397,17 @@ impl<'a> Upkeep<'a> {
             return Ok(CoreState::NotInstalled);
         };
         let mut core = record.herdr_core.clone();
-        let outdated =
-            pin(self.env).is_some_and(|pin| core.as_ref().is_some_and(|core| core.version != pin.version));
-        if outdated {
+        // Fetch when the pinned release is not what is installed: after a
+        // matrix-node update that pins a newer core, on a node installed
+        // before matrix-node carried one, or after an install that could
+        // not reach the release host. Failed attempts are an hour apart.
+        let missing =
+            core.as_ref().is_none_or(|core| !fsutil::regular_file_exists(&core.file).unwrap_or(true));
+        let outdated = pin(self.env)
+            .is_some_and(|pin| missing || core.as_ref().is_some_and(|core| core.version != pin.version));
+        self.fetch_wait = self.fetch_wait.saturating_sub(1);
+        if outdated && self.fetch_wait == 0 {
+            self.fetch_wait = FETCH_RETRY_TICKS;
             // The install record changes, so this takes the same lock the
             // setup commands take. If one of them is running, next time.
             if let Some(_lock) = fsutil::try_flock(&self.paths.lifecycle_lock_file())? {
@@ -396,7 +426,8 @@ impl<'a> Upkeep<'a> {
         };
         if self.keeper.as_ref().is_none_or(|(known, _)| *known != core) {
             let core_paths = CorePaths::resolve(&self.paths, self.env, Some(&core.file))?;
-            let keeper = Keeper::new(core_paths, &core.version, Box::new(SystemStarter));
+            let keeper =
+                Keeper::new(core_paths, &core.version, Box::new(SystemStarter)).requiring(&core.sha256);
             self.keeper = Some((core, keeper));
         }
         match &mut self.keeper {
@@ -466,6 +497,12 @@ impl Starter for SystemStarter {
             "MATRIX_NODE_STATE_DIR",
             "MATRIX_NODE_BIN_DIR",
             "MATRIX_NODE_SUPERVISED",
+            // Nor may an inherited herdr setting point the node's core at
+            // the owner's own herdr.
+            "HC_SOCKET",
+            "HC_SCOPE",
+            "HC_TERMINAL_ID",
+            "HC_TERMINAL_SOCKET",
         ] {
             command.env_remove(name);
         }
@@ -483,11 +520,39 @@ pub struct Keeper {
     pinned: String,
     starter: Box<dyn Starter>,
     starts: Vec<u64>,
+    /// SHA-256 the binary must have to be started: the one install recorded.
+    expected_sha256: Option<String>,
 }
 
 impl Keeper {
     pub fn new(core: CorePaths, pinned: &str, starter: Box<dyn Starter>) -> Keeper {
-        Keeper { core, pinned: pinned.to_string(), starter, starts: Vec::new() }
+        Keeper { core, pinned: pinned.to_string(), starter, starts: Vec::new(), expected_sha256: None }
+    }
+
+    /// Only ever start the binary with this SHA-256, from a directory
+    /// nobody else can write on the way to.
+    pub fn requiring(mut self, sha256: &str) -> Keeper {
+        self.expected_sha256 = Some(sha256.to_string());
+        self
+    }
+
+    /// Refuses a binary that is not the one install verified and recorded.
+    fn check_binary(&self) -> Result<()> {
+        let Some(expected) = &self.expected_sha256 else {
+            return Ok(());
+        };
+        let safe_place = self
+            .core
+            .binary
+            .parent()
+            .is_some_and(|dir| fsutil::dir_is_unreplaceable(dir, crate::privilege::current_uid()));
+        if safe_place && fsutil::sha256_file(&self.core.binary).is_ok_and(|found| found == *expected) {
+            return Ok(());
+        }
+        Err(Error::local(format!(
+            "{} is not the herdr-core matrix-node installed, so it was not started. Run `matrix-node install`.",
+            self.core.binary.display()
+        )))
     }
 
     /// Brings the pinned core up if it is not. `now_ms` is a monotonic clock.
@@ -526,6 +591,7 @@ impl Keeper {
         } else {
             self.starts.push(now_ms);
         }
+        self.check_binary()?;
         self.starter.start(&self.core)?;
         inspect(&self.core, &self.pinned)
     }

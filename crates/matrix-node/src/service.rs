@@ -146,6 +146,9 @@ pub fn systemd_unit(paths: &NodePaths, env: EnvLookup<'_>) -> Result<String> {
          Type=simple\n\
          ExecStart={binary} run\n\
          {environment}\
+         # Only the node itself is stopped. The terminal engine it started,\n\
+         # and the owner's programs running in it, are left alone.\n\
+         KillMode=process\n\
          Restart=always\n\
          RestartSec=5\n\
          # Exit 3 means the owner removed this machine: do not start it again.\n\
@@ -187,6 +190,7 @@ pub fn launchd_plist(paths: &NodePaths, env: EnvLookup<'_>) -> String {
          \x20 <dict><key>SuccessfulExit</key><false/></dict>\n\
          \x20 <key>ThrottleInterval</key><integer>10</integer>\n\
          \x20 <key>ProcessType</key><string>Background</string>\n\
+         \x20 <key>AbandonProcessGroup</key><true/>\n\
          \x20 <key>StandardErrorPath</key><string>{log}</string>\n\
          </dict>\n\
          </plist>\n",
@@ -526,6 +530,8 @@ mod tests {
         );
         assert!(unit.contains("Environment=MATRIX_NODE_BIN_DIR=/home/ada/.local/bin\n"), "{unit}");
         assert!(unit.contains("Restart=always\n"));
+        // Stopping the node must not take the owner's terminals with it.
+        assert!(unit.contains("\nKillMode=process\n"), "{unit}");
         assert!(unit.contains("RestartPreventExitStatus=3\n"));
         assert!(unit.contains("WantedBy=default.target\n"));
         assert!(!unit.contains("User=") && !unit.to_lowercase().contains("sudo"));
@@ -560,6 +566,7 @@ mod tests {
             "{plist}"
         );
         assert!(plist.contains("<key>SuccessfulExit</key><false/>"), "{plist}");
+        assert!(plist.contains("<key>AbandonProcessGroup</key><true/>"), "{plist}");
         assert!(plist.contains("<key>Label</key><string>com.matrixos.node</string>"), "{plist}");
         assert!(plist.starts_with("<?xml") && plist.trim_end().ends_with("</plist>"));
     }

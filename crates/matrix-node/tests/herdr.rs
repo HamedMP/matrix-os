@@ -103,6 +103,9 @@ fn record(home: &Path) -> serde_json::Value {
 #[test]
 fn install_fetches_the_pinned_core_the_node_starts_it_and_uninstall_removes_it() {
     let home = tempfile::tempdir().expect("home");
+    // A home directory nobody else can write to, whatever the umask here.
+    std::fs::set_permissions(home.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .expect("chmod");
     let _cleanup = Cleanup(home.path().to_path_buf());
     let platform = approving_platform();
     pair(home.path(), &platform);
@@ -154,6 +157,9 @@ fn install_fetches_the_pinned_core_the_node_starts_it_and_uninstall_removes_it()
 #[test]
 fn a_core_that_fails_its_checksum_is_not_installed_and_the_node_still_installs() {
     let home = tempfile::tempdir().expect("home");
+    // A home directory nobody else can write to, whatever the umask here.
+    std::fs::set_permissions(home.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .expect("chmod");
     let _cleanup = Cleanup(home.path().to_path_buf());
     let platform = approving_platform();
     pair(home.path(), &platform);
@@ -178,6 +184,9 @@ fn a_core_that_fails_its_checksum_is_not_installed_and_the_node_still_installs()
 #[test]
 fn a_file_of_the_owners_where_the_core_goes_is_left_alone() {
     let home = tempfile::tempdir().expect("home");
+    // A home directory nobody else can write to, whatever the umask here.
+    std::fs::set_permissions(home.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .expect("chmod");
     let _cleanup = Cleanup(home.path().to_path_buf());
     let platform = approving_platform();
     pair(home.path(), &platform);

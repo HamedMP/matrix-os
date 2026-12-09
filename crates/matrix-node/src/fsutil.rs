@@ -267,6 +267,40 @@ pub fn check_trusted_dir(dir: &Path) -> Result<()> {
     }
 }
 
+/// True when no other ordinary user can replace `dir` or anything on the
+/// way to it: `dir` is a directory of user `uid` that nobody else can
+/// write to; every directory above it belongs to root or to `uid` and is
+/// either closed to others or sticky (like `/tmp`, where only the owner of
+/// an entry can rename it); and any symlink on the way was put there by
+/// root (`/tmp` on macOS). Whoever passes a path through this may open it
+/// twice and get the same thing.
+pub fn dir_is_unreplaceable(dir: &Path, uid: u32) -> bool {
+    if !dir.is_absolute() {
+        return false;
+    }
+    let mut walked = std::path::PathBuf::new();
+    for component in dir.components() {
+        walked.push(component);
+        match fs::symlink_metadata(&walked) {
+            Ok(meta) if meta.file_type().is_symlink() && meta.uid() != 0 => return false,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    let Ok(real) = dir.canonicalize() else {
+        return false;
+    };
+    let owned_and_closed = fs::symlink_metadata(&real)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0);
+    owned_and_closed
+        && real.ancestors().skip(1).all(|ancestor| {
+            fs::symlink_metadata(ancestor).is_ok_and(|meta| {
+                (meta.uid() == 0 || meta.uid() == uid)
+                    && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)
+            })
+        })
+}
+
 /// True when another process holds the lock on `path`. Never creates it.
 pub fn is_flocked(path: &Path) -> Result<bool> {
     if !regular_file_exists(path)? {
@@ -277,6 +311,47 @@ pub fn is_flocked(path: &Path) -> Result<bool> {
 
 fn sync_dir(dir: &Path) -> Result<()> {
     File::open(dir).and_then(|handle| handle.sync_all()).map_err(|err| Error::io("flush", dir, err))
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn chmod(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_directory_is_unreplaceable_only_if_nobody_else_can_write_on_the_way_to_it() {
+        let me = crate::privilege::current_uid();
+        let root = tempfile::tempdir().unwrap();
+        // Whatever the umask of the test run made it.
+        chmod(root.path(), 0o700);
+        let dir = root.path().join("a/b");
+        fs::create_dir_all(&dir).unwrap();
+        chmod(&root.path().join("a"), 0o755);
+        chmod(&dir, 0o700);
+        assert!(dir_is_unreplaceable(&dir, me));
+        // Somebody else's, as far as the caller is concerned.
+        assert!(!dir_is_unreplaceable(&dir, me.wrapping_add(1)));
+        // Writable by others, itself or one level up.
+        chmod(&dir, 0o777);
+        assert!(!dir_is_unreplaceable(&dir, me));
+        chmod(&dir, 0o700);
+        chmod(&root.path().join("a"), 0o777);
+        assert!(!dir_is_unreplaceable(&dir, me), "a parent others can write lets them swap the child");
+        // The same parent with the sticky bit: only owners can rename entries.
+        chmod(&root.path().join("a"), 0o1777);
+        assert!(dir_is_unreplaceable(&dir, me));
+        chmod(&root.path().join("a"), 0o755);
+        // Reached through this user's own symlink: not accepted.
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(!dir_is_unreplaceable(&link, me));
+        assert!(!dir_is_unreplaceable(Path::new("relative"), me));
+        assert!(!dir_is_unreplaceable(&root.path().join("missing"), me));
+    }
 }
 
 #[cfg(test)]

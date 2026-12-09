@@ -72,6 +72,12 @@ pub fn dial(socket: &Path, timeout: Duration) -> Result<Dial> {
         }
         Err(err) => return Err(Error::io("connect to", socket, err)),
     };
+    Ok(shake(stream, timeout))
+}
+
+/// The handshake, on a connection the caller already has (and may already
+/// have checked the peer of).
+pub fn shake(stream: UnixStream, timeout: Duration) -> Dial {
     let deadline = Instant::now() + timeout;
     let mut stream = stream;
     if stream.set_write_timeout(Some(timeout)).is_err()
@@ -79,18 +85,18 @@ pub fn dial(socket: &Path, timeout: Duration) -> Result<Dial> {
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"framed\":true}}\n")
             .is_err()
     {
-        return Ok(Dial::NotACore);
+        return Dial::NotACore;
     }
     let Some(line) = read_line(&mut stream, deadline) else {
-        return Ok(Dial::NotACore);
+        return Dial::NotACore;
     };
     match serde_json::from_slice::<Reply<Hello>>(&line) {
         Ok(Reply { result: Some(hello), .. })
             if hello.generation == GENERATION && hello.version.len() <= 32 && hello.methods.len() <= 256 =>
         {
-            Ok(Dial::Core(Connection { stream, hello }))
+            Dial::Core(Connection { stream, hello })
         }
-        _ => Ok(Dial::NotACore),
+        _ => Dial::NotACore,
     }
 }
 
