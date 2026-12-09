@@ -30,6 +30,8 @@ pub const MIN_GAP: Duration = Duration::from_secs(10);
 #[serde(rename_all = "camelCase")]
 pub struct HeartbeatBody<'a> {
     pub agent_version: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<&'a str>,
     pub uptime_sec: u64,
     pub capacity: &'a CapacityReport,
     pub reach: &'a Reach,
@@ -90,9 +92,20 @@ pub fn encode_body_as_host(
     reach: &Reach,
     host: Option<&crate::host::HostReport>,
 ) -> Result<Vec<u8>> {
+    encode_observation(uptime_sec, capacity, reach, host, None)
+}
+
+pub(crate) fn encode_observation(
+    uptime_sec: u64,
+    capacity: &CapacityReport,
+    reach: &Reach,
+    host: Option<&crate::host::HostReport>,
+    engine_version: Option<&str>,
+) -> Result<Vec<u8>> {
     let encode = |capacity: &CapacityReport, truncated: bool| {
         serde_json::to_vec(&HeartbeatBody {
             agent_version: crate::VERSION,
+            engine_version,
             uptime_sec,
             capacity,
             reach,
@@ -284,8 +297,10 @@ mod tests {
                 dns_name: Some("old-thinkpad.tail1234.ts.net".into()),
             }),
         };
-        let body: serde_json::Value =
-            serde_json::from_slice(&encode_body(3600, &capacity, &reach).unwrap()).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(
+            &encode_observation(3600, &capacity, &reach, None, Some("0.1.23")).unwrap(),
+        )
+        .unwrap();
         crate::fixtures::check("heartbeat-request.json", &body);
     }
 

@@ -391,6 +391,13 @@ impl<'a> Upkeep<'a> {
         Upkeep { paths: paths.clone(), env, keeper: None, last: None, fetch_wait: 0 }
     }
 
+    pub fn running_version(&self) -> Option<&str> {
+        match &self.last {
+            Some(CoreState::Running { version }) => Some(version),
+            _ => None,
+        }
+    }
+
     pub fn tick(&mut self, now_ms: u64) -> Option<CoreState> {
         let state = self.run(now_ms).unwrap_or(CoreState::Failing);
         if self.last.as_ref() == Some(&state) {

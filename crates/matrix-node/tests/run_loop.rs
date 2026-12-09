@@ -183,13 +183,21 @@ fn chores_run_at_start_and_then_about_once_a_minute() {
             reach: Box::new(|| Reach { user: None, ssh: None, tailscale: None }),
             chores: Some(Box::new(|now_ms| {
                 ran.push(now_ms);
-                false
+                matrix_node::daemon::ChoreObservation {
+                    reach_changed: false,
+                    engine_version: (now_ms < 60_000).then(|| "0.1.23".to_owned()),
+                }
             })),
             logger: &logger,
         };
         daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: 130_000 }).expect("loop");
     }
     assert_eq!(ran, vec![0, 60_000, 120_000]);
+    for request in heartbeats(&platform) {
+        let body = request.json();
+        let before_stop = body["uptimeSec"].as_u64().unwrap() < 60;
+        assert_eq!(body.get("engineVersion").and_then(|v| v.as_str()), before_stop.then_some("0.1.23"));
+    }
 }
 
 #[test]
@@ -215,7 +223,10 @@ fn a_chore_that_changes_how_the_machine_is_reached_is_reported_at_once() {
                 Reach { user: None, ssh: None, tailscale: None }
             }),
             // Something about reachability changed at the one-minute chore.
-            chores: Some(Box::new(|now_ms| now_ms == 60_000)),
+            chores: Some(Box::new(|now_ms| matrix_node::daemon::ChoreObservation {
+                reach_changed: now_ms == 60_000,
+                engine_version: None,
+            })),
             logger: &logger,
         };
         daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: 100_000 }).expect("loop");

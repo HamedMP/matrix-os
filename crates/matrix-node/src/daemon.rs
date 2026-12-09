@@ -200,6 +200,12 @@ pub enum Exit {
     Revoked,
 }
 
+pub struct ChoreObservation {
+    pub reach_changed: bool,
+    /// From the running, supervised herdr-core socket. Absent when upkeep cannot verify it.
+    pub engine_version: Option<String>,
+}
+
 pub struct Daemon<'a, 'sink> {
     pub paths: &'a NodePaths,
     pub node: NodeRecord,
@@ -210,8 +216,7 @@ pub struct Daemon<'a, 'sink> {
     pub reach: Box<dyn FnMut() -> Reach + 'a>,
     /// Housekeeping beside reporting (keeping herdr-core up), called with
     /// the monotonic clock at start and then about once a minute.
-    /// Returns true when how this machine can be reached may have changed.
-    pub chores: Option<Box<dyn FnMut(u64) -> bool + 'a>>,
+    pub chores: Option<Box<dyn FnMut(u64) -> ChoreObservation + 'a>>,
     pub logger: &'a Logger<'sink>,
 }
 
@@ -244,6 +249,7 @@ impl Daemon<'_, '_> {
         let mut reach = (self.reach)();
         let mut reach_at = started_ms;
         let mut next_chores = started_ms;
+        let mut engine_version = None;
         let mut host_refused = false;
         self.logger.info(
             "node_started",
@@ -262,7 +268,9 @@ impl Daemon<'_, '_> {
             let now = pacer.now_ms();
             if now >= next_chores {
                 if let Some(chores) = &mut self.chores {
-                    if chores(now) {
+                    let observation = chores(now);
+                    engine_version = observation.engine_version;
+                    if observation.reach_changed {
                         // Do not report a transport that just came or went
                         // from a reading up to five minutes old.
                         reach = (self.reach)();
@@ -313,7 +321,13 @@ impl Daemon<'_, '_> {
                     // refused a report that carried it: capacity reports
                     // must keep arriving whatever happens to this field.
                     let host = crate::host::report(self.paths).filter(|_| !host_refused);
-                    let body = heartbeat::encode_body_as_host(uptime_sec, report, &reach, host.as_ref())?;
+                    let body = heartbeat::encode_observation(
+                        uptime_sec,
+                        report,
+                        &reach,
+                        host.as_ref(),
+                        engine_version.as_deref(),
+                    )?;
                     let wall_ms = unix_ms(pacer.wall());
                     let timestamp_ms = wall_ms.saturating_add_signed(clock_offset_ms);
                     // Pacing counts from the moment the request leaves, not
@@ -519,7 +533,10 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
             let up = tailscale.tick();
             let changed = tailscale_up != Some(up);
             tailscale_up = Some(up);
-            changed
+            ChoreObservation {
+                reach_changed: changed,
+                engine_version: herdr_core.running_version().map(str::to_owned),
+            }
         })),
         logger: ctx.logger,
     };
