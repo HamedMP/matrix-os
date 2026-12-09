@@ -165,4 +165,16 @@ describe("Web Mobile M19 Pair a computer (spec 2798)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This request changed on the computer. Check the code again.");
     expect(screen.getByText("Pair old-thinkpad?")).toBeInTheDocument();
   });
+
+  it("an optional Matrix network offer approves unticked as own Tailscale (WS-15 c147f79c6d)", async () => {
+    const fetchMock = routes({ "/compute-enrollments/lookup": () => json({ ...LOOKUP, networkMode: "matrix_headscale", networkModeRequired: false }) });
+    vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
+    fireEvent.change(await openPairing(), { target: { value: "k7m4p9q2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByText("Leave this off to keep it on your own Tailscale.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("old-thinkpad is approved")).toBeInTheDocument();
+    expect(bodyOf(fetchMock, "/compute-enrollments/approve")).toEqual({ userCode: "K7M4P9Q2" });
+  });
 });

@@ -9,7 +9,9 @@ import {
   formatPairingCode,
   MATRIX_NETWORK_CONSENT,
   needsNetworkConsent,
+  networkConsentRequired,
   normalizePairingCode,
+  OWN_TAILSCALE_HINT,
   pairingQrCode,
   pairingSummary,
   type EnrollmentLookup,
@@ -156,10 +158,13 @@ export default function PairComputerScreen() {
               style={styles.consent}
             >
               <View style={[styles.box, consented && styles.boxChecked]}>{consented ? <Text style={styles.tick}>✓</Text> : null}</View>
-              <Text style={styles.consentText}>{MATRIX_NETWORK_CONSENT}</Text>
+              <View style={styles.consentBody}>
+                <Text style={styles.consentText}>{MATRIX_NETWORK_CONSENT}</Text>
+                {networkConsentRequired(step.lookup) ? null : <Text style={styles.consentHint}>{OWN_TAILSCALE_HINT}</Text>}
+              </View>
             </PressableScale>
           ) : null}
-          <Button label="Approve" fullWidth disabled={busy || (needsNetworkConsent(step.lookup) && !consented)} onPress={() => void decide(step, "approve")} />
+          <Button label="Approve" fullWidth disabled={busy || (networkConsentRequired(step.lookup) && !consented)} onPress={() => void decide(step, "approve")} />
           <Button label="Deny" variant="outline" fullWidth disabled={busy} onPress={() => void decide(step, "deny")} />
         </View>
       ) : null}
@@ -182,7 +187,9 @@ const styles = StyleSheet.create((theme) => ({
   box: { width: 22, height: 22, borderRadius: theme.v2.radius.tag, borderWidth: 1.5, borderColor: theme.v2.colors.textSubtle, alignItems: "center", justifyContent: "center" },
   boxChecked: { backgroundColor: theme.v2.colors.action, borderColor: theme.v2.colors.action },
   tick: { ...theme.v2.text.footnoteMedium, color: theme.v2.colors.background },
-  consentText: { ...theme.v2.text.footnote, color: theme.v2.colors.textDefault, flex: 1 },
+  consentBody: { flex: 1, gap: theme.v2.space[4] },
+  consentText: { ...theme.v2.text.footnote, color: theme.v2.colors.textDefault },
+  consentHint: { ...theme.v2.text.footnote, color: theme.v2.colors.textSubtle },
   fill: { flex: 1 },
   camera: { height: 240, borderRadius: theme.v2.radius.card, overflow: "hidden", backgroundColor: theme.v2.colors.textDefault },
   label: { ...theme.v2.text.labelMedium, color: theme.v2.colors.textDefault },

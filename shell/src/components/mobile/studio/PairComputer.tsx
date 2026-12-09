@@ -6,7 +6,9 @@ import {
   formatPairingCode,
   MATRIX_NETWORK_CONSENT,
   needsNetworkConsent,
+  networkConsentRequired,
   normalizePairingCode,
+  OWN_TAILSCALE_HINT,
   pairingSummary,
   type EnrollmentLookup,
 } from "@matrix-os/contracts/mobile";
@@ -133,10 +135,13 @@ export function PairComputer({ onBack }: { onBack: () => void }) {
           {needsNetworkConsent(step.lookup) ? (
             <label className="mt-3 flex min-h-11 items-start gap-3 rounded-[10px] border border-border px-3 py-2 text-sm">
               <input type="checkbox" className="mt-1 size-4" checked={consented} onChange={(event) => setConsented(event.target.checked)} />
-              <span>{MATRIX_NETWORK_CONSENT}</span>
+              <span className="flex flex-col">
+                <span>{MATRIX_NETWORK_CONSENT}</span>
+                {networkConsentRequired(step.lookup) ? null : <span className="text-xs text-muted-foreground">{OWN_TAILSCALE_HINT}</span>}
+              </span>
             </label>
           ) : null}
-          <Button className="mt-4 min-h-11 w-full" disabled={busy || (needsNetworkConsent(step.lookup) && !consented)} onClick={() => void decide(step, "approve")}>Approve</Button>
+          <Button className="mt-4 min-h-11 w-full" disabled={busy || (networkConsentRequired(step.lookup) && !consented)} onClick={() => void decide(step, "approve")}>Approve</Button>
           <Button variant="outline" className="mt-2 min-h-11 w-full border-destructive text-destructive" disabled={busy} onClick={() => void decide(step, "deny")}>Deny</Button>
         </>
       ) : null}

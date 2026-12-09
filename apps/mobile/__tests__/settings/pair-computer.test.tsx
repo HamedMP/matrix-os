@@ -131,4 +131,13 @@ describe("Native M19 Pair a computer (spec 2798, Figma 3383:236649)", () => {
     expect(await screen.findByText("This request changed on the computer. Check the code again.")).toBeTruthy();
     expect(screen.getByText("Pair old-thinkpad?")).toBeTruthy();
   });
+
+  it("an optional Matrix network offer approves unticked as own Tailscale (WS-15 c147f79c6d)", async () => {
+    mockLookup.mockResolvedValue({ ...LOOKUP, networkMode: "matrix_headscale", networkModeRequired: false });
+    await enterCode("K7M4P9Q2");
+    expect(await screen.findByText("Leave this off to keep it on your own Tailscale.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve" }).props.accessibilityState).toMatchObject({ disabled: false });
+    await act(async () => { fireEvent.press(screen.getByRole("button", { name: "Approve" })); });
+    expect(mockDecide).toHaveBeenCalledWith("approve", { userCode: "K7M4P9Q2" }, expect.anything());
+  });
 });

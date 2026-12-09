@@ -5,6 +5,8 @@ import {
   enrollmentDecisionBody,
   MATRIX_NETWORK_CONSENT,
   needsNetworkConsent,
+  networkConsentRequired,
+  OWN_TAILSCALE_HINT,
   formatPairingCode,
   normalizePairingCode,
   pairingQrCode,
@@ -91,5 +93,18 @@ describe("M19.2 Matrix network consent (WS-15 agreement 2026-12-09)", () => {
     expect(enrollmentDecisionBody("ABCD2345", "approve", {}, true)).toEqual({ userCode: "ABCD2345" });
     expect(enrollmentDecisionBody("ABCD2345", "deny", managed, true)).toEqual({ userCode: "ABCD2345" });
     expect(MATRIX_NETWORK_CONSENT).toBe("Connect this computer to your Matrix network so it can reach your other computers.");
+  });
+});
+
+describe("M19.2 optional Matrix network offer (WS-15 c147f79c6d)", () => {
+  it("carries networkModeRequired and makes consent optional only when it is false", () => {
+    const offered = EnrollmentLookupSchema.parse({ ...lookup, networkMode: "matrix_headscale", networkModeRequired: false });
+    expect(needsNetworkConsent(offered)).toBe(true);
+    expect(networkConsentRequired(offered)).toBe(false);
+    expect(networkConsentRequired({ networkMode: "matrix_headscale" })).toBe(true);
+    expect(networkConsentRequired({ networkMode: "matrix_headscale", networkModeRequired: true })).toBe(true);
+    expect(networkConsentRequired({})).toBe(false);
+    expect(enrollmentDecisionBody("ABCD2345", "approve", offered, false)).toEqual({ userCode: "ABCD2345" });
+    expect(OWN_TAILSCALE_HINT).toBe("Leave this off to keep it on your own Tailscale.");
   });
 });
