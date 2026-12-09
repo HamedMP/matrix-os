@@ -42,10 +42,10 @@ beforeEach(async () => {
 });
 afterEach(async () => { await db.destroy(); await rm(root, { recursive: true, force: true }); });
 
-function release(version: "1.0.0" | "1.1.0", tables: StoreAppRegistry | null, jobId: string, update: boolean) {
+function release(version: "1.0.0" | "1.1.0", tables: StoreAppRegistry | null, jobId: string, update: boolean, extra: { commitLookupTimeoutMs?: number } = {}) {
   const v2 = version === "1.1.0";
   return installCommunityApp({
-    homePath, jobId, skipped: [], tables,
+    homePath, jobId, skipped: [], tables, ...extra,
     manifest: { storage: { tables: v2 ? V2_TABLES : V1_TABLES } },
     files: [{ path: "index.html", bytes: Buffer.from(v2 ? "<html>v2</html>" : "<html>v1</html>") }],
     signed: { listingId: "pub1:garden", versionId: v2 ? V2 : V1, version, slug: "garden", name: "Garden", capabilities: v2 ? [] : calendar } as never,
@@ -56,7 +56,11 @@ function release(version: "1.0.0" | "1.1.0", tables: StoreAppRegistry | null, jo
 const stopHere = (name: string) => { const copy = join(root, name); cpSync(homePath, copy, { recursive: true }); return copy; };
 /** The registry of a gateway that stops after the publication and before PostgreSQL commits: the transaction is rolled back. */
 function stopsBeforeCommit(onStop: () => void): StoreAppRegistry {
-  return { register: (app, beforeCommit) => registry.register(app, async () => { await beforeCommit?.(); onStop(); throw new Error("gateway stopped"); }) };
+  return {
+    register: (app, beforeCommit) => registry.register(app, async () => { await beforeCommit?.(); onStop(); throw new Error("gateway stopped"); }),
+    // The test's own home keeps running past the stop; there the database is asked, as a live gateway does.
+    hasCommit: (slug, token) => registry.hasCommit(slug, token),
+  };
 }
 /** One that stops right after the commit, before anything else runs. */
 function stopsAfterCommit(onStop: () => void): StoreAppRegistry {
@@ -153,6 +157,64 @@ describe.skipIf(process.platform !== "linux")("a stop between publishing an app 
     // The database answers at a later start: not committed, so the old app comes back.
     expect(await reconcileInterruptedInstalls(stopped, { committed })).toEqual({ restored: ["garden"], cleared: [], pending: [] });
     expect(await page(stopped)).toBe("<html>v1</html>");
+  });
+
+  /**
+   * Fault (Codex r6, r4 P1-3 still open): the running gateway read a rejected COMMIT as a rollback.
+   * When PostgreSQL committed and the connection dropped before the acknowledgement, the old app
+   * came back and the checkpoint was removed while the new schema stayed.
+   */
+  describe("a commit whose result did not reach the gateway", () => {
+    /** PostgreSQL commits; the acknowledgement is lost with the connection. */
+    const commitsThenDrops = (hasCommit?: StoreAppRegistry["hasCommit"]): StoreAppRegistry => ({
+      register: async (app, beforeCommit) => { await registry.register(app, beforeCommit); throw new Error("Connection terminated unexpectedly"); },
+      ...(hasCommit ? { hasCommit } : {}),
+    });
+
+    it("is read from the commit marker: a committed update stays, with its schema", async () => {
+      await release("1.0.0", registry, "job-1", false);
+      await release("1.1.0", commitsThenDrops((slug, token) => registry.hasCommit(slug, token)), "update-garden-1", true);
+      expect(await page(homePath)).toBe("<html>v2</html>");
+      expect(await installedVersion(homePath)).toBe("1.1.0");
+      expect(JSON.parse(await recordText(homePath))).toMatchObject({ versionId: V2, version: "1.1.0" });
+      expect(await schema()).toMatchObject({ version: "1.1.0", tables: ["beds", "plants"], columns: expect.arrayContaining(["sown_on"]) });
+      expect(await checkpoints(homePath)).toEqual([]);
+    });
+
+    it("is a rollback only when the marker is absent: the old app comes back on its own schema", async () => {
+      await release("1.0.0", registry, "job-1", false);
+      const before = { schema: await schema(), record: await recordText(homePath) };
+      const rolledBack: StoreAppRegistry = {
+        register: (app, beforeCommit) => registry.register(app, async () => { await beforeCommit?.(); throw new Error("Connection terminated unexpectedly"); }),
+        hasCommit: (slug, token) => registry.hasCommit(slug, token),
+      };
+      await expect(release("1.1.0", rolledBack, "update-garden-1", true)).rejects.toThrow();
+      expect(await page(homePath)).toBe("<html>v1</html>");
+      expect(await recordText(homePath)).toBe(before.record);
+      expect(await schema()).toEqual(before.schema);
+      expect(await checkpoints(homePath)).toEqual([]);
+    });
+
+    const down: StoreAppRegistry["hasCommit"] = async () => { throw new Error("connect ECONNREFUSED 10.0.0.5:5432"); };
+    const silent: StoreAppRegistry["hasCommit"] = () => new Promise<boolean>(() => undefined);
+    it.each([
+      ["the database is unreachable", down],
+      ["the answer never comes", silent],
+      ["the registry cannot be asked", undefined],
+    ])("stays undecided while %s: nothing is rolled back and the checkpoint is kept", async (_name, hasCommit) => {
+      await release("1.0.0", registry, "job-1", false);
+      await expect(release("1.1.0", commitsThenDrops(hasCommit), "update-garden-1", true, { commitLookupTimeoutMs: 50 })).rejects.toMatchObject({ code: "unavailable" });
+      // The app and its committed schema are still the same version, and recovery can still decide.
+      expect(await page(homePath)).toBe("<html>v2</html>");
+      expect(await schema()).toMatchObject({ version: "1.1.0", tables: ["beds", "plants"] });
+      expect(await checkpoints(homePath)).toEqual(["garden.json"]);
+      // Another update waits for that decision.
+      await expect(release("1.1.0", registry, "update-garden-2", true)).rejects.toMatchObject({ code: "unavailable" });
+      // The next start asks the database, finds the marker and keeps the new app.
+      expect(await reconcileInterruptedInstalls(homePath, { committed })).toEqual({ restored: [], cleared: ["garden"], pending: [] });
+      expect(await page(homePath)).toBe("<html>v2</html>");
+      expect(await checkpoints(homePath)).toEqual([]);
+    });
   });
 
   it("the commit marker exists only once the registration committed", async () => {
