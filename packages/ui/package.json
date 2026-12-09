@@ -41,6 +41,7 @@
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
     "./speech": "./src/speech/index.ts",
+    "./computers": "./src/computers/computer-binding.ts",
     "./matrix-agent": "./src/matrix-agent/index.ts",
     "./voice": "./src/voice/index.ts",
     "./voice-settings": "./src/voice-settings/index.ts",
