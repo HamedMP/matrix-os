@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   ageLabel,
@@ -23,6 +24,7 @@ import { WebSegmented } from "./WebSegmented";
 import { WebFleetScreen, WebFleetStrip } from "./WebFleetScreen";
 import { missionCategory, NeedsYouFilters, useMissionNeedsYou, WebMissionRow, type NeedsYouFilter } from "./WebNeedsYou";
 import { Settings } from "@/components/Settings";
+import { WebMoveSheet } from "./WebMoveSheet";
 import { homeComputer } from "./web-mobile-reach";
 
 function outcome(view: DecisionView | undefined): string | null {
@@ -86,6 +88,9 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   const empty = inboxEmptyMessage(inbox);
   const [filter, setFilter] = useState<NeedsYouFilter>("all");
   const [settingsSection, setSettingsSection] = useState<"agents-providers" | null>(null);
+  // M17.3: the agent being moved (its mission-control node).
+  const [moving, setMoving] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   // M17.1: mission control adds only the kinds the inbox does not carry, so nothing shows twice.
   const mission = useMissionNeedsYou(home);
   const total = count + mission.length;
@@ -136,7 +141,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
           </div>
           {shownInbox.map(inboxRow)}
           {shownMission.map((item) => (
-            <WebMissionRow key={item.id} item={item} onMove={() => setFleetOpen(true)} onSignIn={() => setSettingsSection("agents-providers")} />
+            <WebMissionRow key={item.id} item={item} onMove={() => setMoving(item.nodeId)} onSignIn={() => setSettingsSection("agents-providers")} />
           ))}
         </section>
       ) : null}
@@ -149,6 +154,19 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
           {section.items.map(inboxRow)}
         </section>
       ))}
+      {home && moving ? (
+        <WebMoveSheet
+          home={home}
+          nodeId={moving}
+          open
+          onOpenChange={(next) => { if (!next) setMoving(null); }}
+          onMoved={() => {
+            setMoving(null);
+            void queryClient.invalidateQueries({ queryKey: ["web-mobile-mission-needs-you"] });
+            void queryClient.invalidateQueries({ queryKey: ["web-mobile-fleet"] });
+          }}
+        />
+      ) : null}
       {/* Mounted only while open: the shared Settings loads its sections' data on mount. */}
       {settingsSection ? <Settings open onOpenChange={(next) => { if (!next) setSettingsSection(null); }} defaultSection={settingsSection} /> : null}
     </div>

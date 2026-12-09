@@ -1,6 +1,8 @@
 import {
   MobileFleetSnapshotSchema,
   MobileMissionActivitySchema,
+  MobileMoveOptionsSchema,
+  moveRequestFor,
   Ws6RabbitListSchema,
   Ws6RabbitSchema,
   Ws7AskResultSchema,
@@ -13,6 +15,8 @@ import {
   sortRabbits,
   storeHomeView,
   type MobileFleetSnapshot,
+  type MobileMoveOption,
+  type MobileMoveOptions,
   type MobileNeedsYouItem,
   type RabbitRow,
   type StoreCard,
@@ -61,6 +65,16 @@ export async function askBrain(computer: StudioComputer, question: string, fetch
 export async function captureToBrain(computer: StudioComputer, text: string, fetchImpl: typeof fetch = fetch): Promise<Ws7Capture> {
   const body = { clientCaptureId: globalThis.crypto.randomUUID(), text, channel: "app", ...localStamp(new Date()) };
   return Ws7CaptureSchema.parse(await call(endpoint(computer.baseUrl, "/api/brain/captures"), { method: "POST", body }, fetchImpl));
+}
+
+/** M17.3 where an agent can move (WS-4 `agents.moves.options`; swarm-stub, draft #4264). */
+export async function readMoveOptions(computer: StudioComputer, nodeId: string, fetchImpl: typeof fetch = fetch): Promise<MobileMoveOptions> {
+  return MobileMoveOptionsSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.moves.options"), { method: "POST", body: { nodeId } }, fetchImpl));
+}
+
+/** M17.3 Move (WS-4 `agents.moves.start`; swarm-stub, draft #4264). */
+export async function startMove(computer: StudioComputer, nodeId: string, option: MobileMoveOption, fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, "/api/v1/agents.moves.start"), { method: "POST", body: moveRequestFor(nodeId, option, globalThis.crypto.randomUUID()) }, fetchImpl);
 }
 
 /**
