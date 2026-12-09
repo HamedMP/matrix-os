@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { AtIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Button, ChatComposerSelect, ChatSpeechInputButton, ComposerContextRow, DictationUnavailableButton, chatPermissionModeLabel, chatSpeechControlVisible } from "@matrix-os/ui";
+import { ChatDictationMicButton, type ChatDictationController } from "@matrix-os/ui/chat/dictation";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import type { useChatProviderState } from "../chat-app-provider-setup";
 
@@ -25,8 +26,12 @@ export function WebStudioAddContextButton({ disabled, onClick }: { disabled: boo
   );
 }
 
-/** Studio keeps the mic before Send (R10); without speech input it says why it cannot listen. */
-export function WebStudioMicButton(props: ComponentProps<typeof ChatSpeechInputButton>) {
+/**
+ * Studio keeps the mic before Send (R10); without speech input it says why it cannot listen. With 18.2's dictation
+ * on (`studio_v2_voice`), the mic holds to dictate into the draft instead.
+ */
+export function WebStudioMicButton({ dictation, ...props }: ComponentProps<typeof ChatSpeechInputButton> & { dictation?: ChatDictationController | null }) {
+  if (dictation) return <ChatDictationMicButton dictation={dictation} disabled={props.disabled} />;
   return chatSpeechControlVisible(props.speech) ? <ChatSpeechInputButton {...props} /> : <DictationUnavailableButton />;
 }
 

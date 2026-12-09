@@ -23,6 +23,7 @@
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
     "./speech": "./src/speech/index.ts",
     "./speech/chat-dictation": "./src/speech/chat-dictation.tsx",
+    "./chat/dictation": "./src/chat/ChatDictationComposer.tsx",
     "./styles.css": "./src/styles.css",
     "./chat-composer.css": "./src/chat/composer/chat-composer.css",
     "./browser.css": "./src/browser/browser.css",

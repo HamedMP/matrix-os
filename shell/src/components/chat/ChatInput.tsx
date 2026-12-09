@@ -30,6 +30,8 @@ import { handleChatInputKey } from "./chat-input-keyboard";
 import { chatInputPlaceholder, canSendChatInput } from "./chat-input-placeholder";
 import { ChatMentionPicker } from "./ChatMentionPicker";
 import { STUDIO_CHAT_PLACEHOLDER, WebStudioAddContextButton, WebStudioMicButton, type WebStudioComposer } from "./WebStudioComposerParts";
+import { ChatDictationEditorSlot } from "@matrix-os/ui/chat/dictation";
+import { useWebChatDictation } from "./use-web-chat-dictation";
 import type { ChatComposerDraft, FailedChatSend, WebChatSubmitOptions } from "./useChatComposerDraft";
 import {
   BrowserSpeechClientError,
@@ -168,7 +170,9 @@ export function ChatInput({
       setInput(current.length > 0 ? `${current} ${text}` : text);
     },
   });
-  const speechBusy = speech.phase === "requesting_permission" || speech.phase === "recording" || speech.phase === "transcribing";
+  const dictation = useWebChatDictation({ studio: Boolean(studio) && !setupAnswer, disabled: !connected || sending, textareaRef,
+    write: (next, caret) => { inputRef.current = next; pendingCursor.current = caret; setCursor(caret); setInput(next); } });
+  const speechBusy = speech.phase === "requesting_permission" || speech.phase === "recording" || speech.phase === "transcribing" || Boolean(dictation?.active);
   const contextEnabled = driveContextEnabled && !botContext;
   const blockedDriveContext = !setupAnswer && resources.some(resource => resource.kind === "organization_drive") && !contextEnabled;
   const canSend = (setupAnswer || !failedSend) && (!botRequiresFullAccess || permission.confirmed) && !blockedDriveContext && !speechBusy && !matrixAttachment.pending && canSendChatInput({ connected, sending, busy, references: setupAnswer ? 0 : referenceCount, text: input, attachments: setupAnswer ? 0 : attachments.length });
@@ -473,7 +477,7 @@ export function ChatInput({
               <Attachments attachments={attachments} onRemove={removeAttachment} />
             </div>
           ) : null}
-          editor={(
+          editor={(<ChatDictationEditorSlot dictation={dictation}>
             <ChatFollowUpEditor suggestion={suggestion}>
               <div data-slot="prompt-input-content" className="px-4">
                 <textarea
@@ -500,8 +504,8 @@ export function ChatInput({
                 />
               </div>
             </ChatFollowUpEditor>
-          )}
-          controls={studio ? (
+          </ChatDictationEditorSlot>)}
+          controls={dictation?.active ? null : studio ? (
             <>
               {/* One paperclip, as in 3b.2: Matrix Files offers the device picker too. */}
               <ChatComposerAttachButton studio disabled={!attachmentsEnabled || !connected || sending || matrixAttachment.pending}
@@ -520,10 +524,10 @@ export function ChatInput({
             </>
           )}
           status={<ChatSpeechQuotaStatus speech={speech} />}
-          trailingControls={studio ? (
+          trailingControls={dictation?.active ? null : studio ? (
             <>
               {botControls ?? toolbarControls}
-              <WebStudioMicButton speech={speech} disabled={busy && !mayQueue} />
+              <WebStudioMicButton speech={speech} dictation={dictation} disabled={busy && !mayQueue} />
             </>
           ) : (
             <>
