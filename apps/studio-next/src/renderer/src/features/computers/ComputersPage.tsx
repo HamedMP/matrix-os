@@ -8,11 +8,13 @@ import { useComputers, useComputersStore } from "@/platform/use-computers";
 import { useAllSessionRows } from "@/features/studio/use-sessions";
 import { useRunCommand } from "@/shell/commands";
 import { useComputerFilter } from "@/shell/computer-filter";
-import { Button, ConfirmDialog, cx, Icon, IconButton, Menu, MenuItem, MenuSeparator, Pill } from "@matrix-os/studio-ui";
+import { Button, ComputerMark, ConfirmDialog, cx, Icon, IconButton, Menu, MenuItem, MenuSeparator, Pill } from "@matrix-os/studio-ui";
 import { errorCopy } from "./api";
 import { FIXTURE_SSH_HOSTS, withCardFixture } from "./fixtures";
 import { computerCards, type ComputerCard } from "./model";
 import { openAddComputer, openComputerSettings, openComputerTab, openSshDialog } from "./open";
+import { identityChosen } from "./identity";
+import { IdentityDialog } from "./IdentityDialog";
 import { ComputerTile, StateChip } from "./parts";
 import { computeApi, useComputeNodes, useNodesStore } from "./store";
 
@@ -72,6 +74,8 @@ function ComputerCardView({ card }: { card: ComputerCard }) {
   const [menu, setMenu] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const computer = useStore(useComputersStore, (state) => state.computers.find((candidate) => candidate.slot === card.slot));
   const dim = card.state === "offline";
   const ctx = () => shellContext(client);
 
@@ -122,6 +126,7 @@ function ComputerCardView({ card }: { card: ComputerCard }) {
             {card.name}
           </button>
           <Pill tone={card.badge === "Matrix" ? "brand" : "neutral"}>{card.badge}</Pill>
+          {computer && identityChosen(computer.slot) ? <ComputerMark identity={computer.identity} /> : null}
         </div>
         <StateChip state={card.state} />
       </div>
@@ -137,10 +142,12 @@ function ComputerCardView({ card }: { card: ComputerCard }) {
         <MenuItem onSelect={() => { setMenu(false); openComputerTab(card); }}>Open in tab</MenuItem>
         <MenuItem disabled={card.state === "offline" || !card.slot} onSelect={() => { setMenu(false); newTerminal(); }}>New terminal here</MenuItem>
         <MenuItem onSelect={() => { setMenu(false); void retry(); }}>Check again</MenuItem>
+        <MenuItem disabled={!computer} onSelect={() => { setMenu(false); setPicking(true); }}>Icon and color…</MenuItem>
         <MenuItem onSelect={() => { setMenu(false); openComputerSettings(); }}>Computer settings…</MenuItem>
         <MenuSeparator />
         <MenuItem destructive disabled={card.slot === "primary"} onSelect={() => { setMenu(false); setRemoving(true); }}>Remove…</MenuItem>
       </Menu>
+      {picking && computer ? <IdentityDialog computer={computer} onClose={() => setPicking(false)} /> : null}
       <ConfirmDialog
         open={removing}
         title={`Remove ${card.name}?`}
