@@ -267,6 +267,85 @@ pub fn check_trusted_dir(dir: &Path) -> Result<()> {
     }
 }
 
+/// True when no other ordinary user can replace `dir` or anything on the
+/// way to it: `dir` is a directory of user `uid` that nobody else can
+/// write to; every directory above it belongs to root or to `uid` and is
+/// either closed to others or sticky (like `/tmp`, where only the owner of
+/// an entry can rename it); and any symlink on the way was put there by
+/// root (`/tmp` on macOS). Whoever passes a path through this may open it
+/// twice and get the same thing.
+pub fn dir_is_unreplaceable(dir: &Path, uid: u32) -> bool {
+    let Some(real) = resolve_through_closed_dirs(dir, uid) else {
+        return false;
+    };
+    fs::symlink_metadata(&real)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
+}
+
+/// Follows `path` one name at a time, the way the kernel will, and
+/// returns where it ends. `None` unless every directory passed through,
+/// on either side of every link, belongs to root or `uid` and is closed
+/// to other writers (or sticky), and every link was made by root. So
+/// nobody else can change what any name on the way refers to.
+fn resolve_through_closed_dirs(path: &Path, uid: u32) -> Option<std::path::PathBuf> {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+    use std::path::Component;
+    const MAX_LINKS: usize = 40;
+    if !path.is_absolute() {
+        return None;
+    }
+    let closed = |dir: &Path| {
+        fs::symlink_metadata(dir).is_ok_and(|meta| {
+            meta.is_dir()
+                && (meta.uid() == 0 || meta.uid() == uid)
+                && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)
+        })
+    };
+    let names = |path: &Path| -> VecDeque<OsString> {
+        path.components().map(|part| part.as_os_str().to_os_string()).collect()
+    };
+    let mut pending = names(path);
+    let mut current = std::path::PathBuf::from("/");
+    let mut links = 0;
+    if !closed(&current) {
+        return None;
+    }
+    // Every directory passed, the ones a link or `..` leaves behind too:
+    // on macOS each is also asked for access rules at the end.
+    let mut passed = vec![current.clone()];
+    while let Some(name) = pending.pop_front() {
+        match Path::new(&name).components().next() {
+            Some(Component::RootDir) => current = std::path::PathBuf::from("/"),
+            Some(Component::CurDir) | None => {}
+            Some(Component::ParentDir) => {
+                current.pop();
+            }
+            Some(_) => {
+                let next = current.join(&name);
+                let meta = fs::symlink_metadata(&next).ok()?;
+                if meta.file_type().is_symlink() {
+                    links += 1;
+                    if meta.uid() != 0 || links > MAX_LINKS {
+                        return None;
+                    }
+                    // What the link says comes next, before the rest.
+                    let mut target = names(&fs::read_link(&next).ok()?);
+                    target.append(&mut pending);
+                    pending = target;
+                } else if closed(&next) {
+                    passed.push(next.clone());
+                    current = next;
+                } else {
+                    return None;
+                }
+            }
+        }
+    }
+    let passed: Vec<&Path> = passed.iter().map(std::path::PathBuf::as_path).collect();
+    (!crate::acl::grants_access(&passed)).then_some(current)
+}
+
 /// True when another process holds the lock on `path`. Never creates it.
 pub fn is_flocked(path: &Path) -> Result<bool> {
     if !regular_file_exists(path)? {
@@ -277,6 +356,47 @@ pub fn is_flocked(path: &Path) -> Result<bool> {
 
 fn sync_dir(dir: &Path) -> Result<()> {
     File::open(dir).and_then(|handle| handle.sync_all()).map_err(|err| Error::io("flush", dir, err))
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn chmod(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_directory_is_unreplaceable_only_if_nobody_else_can_write_on_the_way_to_it() {
+        let me = crate::privilege::current_uid();
+        let root = tempfile::tempdir().unwrap();
+        // Whatever the umask of the test run made it.
+        chmod(root.path(), 0o700);
+        let dir = root.path().join("a/b");
+        fs::create_dir_all(&dir).unwrap();
+        chmod(&root.path().join("a"), 0o755);
+        chmod(&dir, 0o700);
+        assert!(dir_is_unreplaceable(&dir, me));
+        // Somebody else's, as far as the caller is concerned.
+        assert!(!dir_is_unreplaceable(&dir, me.wrapping_add(1)));
+        // Writable by others, itself or one level up.
+        chmod(&dir, 0o777);
+        assert!(!dir_is_unreplaceable(&dir, me));
+        chmod(&dir, 0o700);
+        chmod(&root.path().join("a"), 0o777);
+        assert!(!dir_is_unreplaceable(&dir, me), "a parent others can write lets them swap the child");
+        // The same parent with the sticky bit: only owners can rename entries.
+        chmod(&root.path().join("a"), 0o1777);
+        assert!(dir_is_unreplaceable(&dir, me));
+        chmod(&root.path().join("a"), 0o755);
+        // Reached through this user's own symlink: not accepted.
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(!dir_is_unreplaceable(&link, me));
+        assert!(!dir_is_unreplaceable(Path::new("relative"), me));
+        assert!(!dir_is_unreplaceable(&root.path().join("missing"), me));
+    }
 }
 
 #[cfg(test)]

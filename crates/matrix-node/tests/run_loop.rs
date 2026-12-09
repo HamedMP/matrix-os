@@ -136,6 +136,7 @@ fn run_for(fixture: &Fixture, make: impl FnMut(usize) -> Sample + Send + 'static
         identity: Identity::load(&fixture.paths).expect("load").expect("key"),
         monitor: Monitor::new(Box::new(ScriptedSampler { calls: 0, make: Box::new(make) }), "x86_64"),
         reach: Box::new(|| Reach { user: Some("pi".into()), ssh: None, tailscale: None }),
+        chores: None,
         logger: &logger,
     };
     daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: virtual_ms }).expect("loop")
@@ -158,6 +159,33 @@ fn state(paths: &NodePaths) -> RunState {
 
 fn ok_platform() -> FakePlatform {
     FakePlatform::start(|_, _| (200, r#"{"status":"ok"}"#.to_string()))
+}
+
+#[test]
+fn chores_run_at_start_and_then_about_once_a_minute() {
+    let platform = ok_platform();
+    let fixture = fixture(&platform.url);
+    let mut log: Vec<u8> = Vec::new();
+    let logger = Logger::new(Level::Error, &mut log);
+    let node = NodeRecord::load(&fixture.paths).expect("load").expect("paired");
+    let mut ran: Vec<u64> = Vec::new();
+    {
+        let mut daemon = Daemon {
+            paths: &fixture.paths,
+            client: PlatformClient::new(&node.platform_url),
+            node,
+            identity: Identity::load(&fixture.paths).expect("load").expect("key"),
+            monitor: Monitor::new(
+                Box::new(ScriptedSampler { calls: 0, make: Box::new(|_| busy()) }),
+                "x86_64",
+            ),
+            reach: Box::new(|| Reach { user: None, ssh: None, tailscale: None }),
+            chores: Some(Box::new(|now_ms| ran.push(now_ms))),
+            logger: &logger,
+        };
+        daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: 130_000 }).expect("loop");
+    }
+    assert_eq!(ran, vec![0, 60_000, 120_000]);
 }
 
 #[test]
@@ -448,6 +476,7 @@ fn a_failing_sampler_sends_nothing_stale_and_does_not_spin() {
         identity: Identity::load(&fixture.paths).expect("load").expect("key"),
         monitor: Monitor::new(Box::new(FlakySampler(0)), "x86_64"),
         reach: Box::new(|| Reach { user: None, ssh: None, tailscale: None }),
+        chores: None,
         logger: &logger,
     };
     let mut pacer = CountingPacer { inner: FakePacer { now_ms: 0, stop_at_ms: 100_000 }, sleeps: 0 };
