@@ -23,7 +23,10 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-/** Polls readiness after approval until every check settles or the 60 s budget runs out. */
+/** After the first minute, readiness is checked this often (every Nth tick). */
+export const READINESS_SLOW_MS = 10_000;
+
+/** Polls readiness after approval until every check settles: every 1.5 s for a minute, then every 10 s. */
 function useReadiness(client: ComputeNodesClient, nodeId: string | null): { readiness: Readiness | null; timedOut: boolean } {
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [timedOut, setTimedOut] = useState(false);
@@ -32,13 +35,15 @@ function useReadiness(client: ComputeNodesClient, nodeId: string | null): { read
     const controller = new AbortController();
     const started = Date.now();
     let inFlight = false;
+    let lastPoll = 0;
     const poll = () => {
       if (inFlight) return;
-      if (Date.now() - started >= READINESS_DEADLINE_MS) {
-        clearInterval(timer);
+      const now = Date.now();
+      if (now - started >= READINESS_DEADLINE_MS) {
         setTimedOut(true);
-        return;
+        if (now - lastPoll < READINESS_SLOW_MS) return;
       }
+      lastPoll = now;
       inFlight = true;
       client.readiness({ nodeId }, { signal: controller.signal }).then((result) => {
         if (controller.signal.aborted) return;
@@ -78,13 +83,14 @@ function useImportHint(nodeId: string | null, load?: (nodeId: string, signal: Ab
   return hint;
 }
 
-function ApprovalCard({ pending, left, decided, busy, error, onDecide }: {
+function ApprovalCard({ pending, left, decided, busy, error, onDecide, onBack }: {
   pending: PendingEnrollment;
   left: string;
   decided: boolean;
   busy: boolean;
   error: string | null;
   onDecide: (decision: "approve" | "deny") => void;
+  onBack: () => void;
 }) {
   const handshake = handshakePill(pending);
   return (
@@ -102,23 +108,35 @@ function ApprovalCard({ pending, left, decided, busy, error, onDecide }: {
         <div className="cx-card-head"><span className="cx-card-title">Host identity</span><InfoTip label={`Requested from ${pending.ipPrefix}. Compare the fingerprint with the one your terminal shows.`} /></div>
         {hostIdentityLines(pending).map((text, index) => <span key={text} className="cx-mono" data-tone={index === 3 ? "done" : undefined}>{text}</span>)}
       </div>
-      {decided ? null : (
-        <div className="cx-actions">
-          <Button tone="studio" size="sm" disabled={busy || left === "Expired"} onClick={() => onDecide("approve")}>Approve</Button>
-          <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => onDecide("deny")}>Deny</Button>
+      {left === "Expired" && !decided ? (
+        <div className="cx-actions" role="status">
+          <span className="cx-meta">This code expired. Run <code className="cx-mono">matrix join --qr</code> again, or get a new code.</span>
+          <Button tone="studio" size="sm" onClick={onBack}>Get a new code</Button>
         </div>
-      )}
+      ) : null}
+      <div className="cx-actions">
+        {decided || left === "Expired" ? null : (
+          <>
+            <Button tone="studio" size="sm" disabled={busy} onClick={() => onDecide("approve")}>Approve</Button>
+            <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => onDecide("deny")}>Deny</Button>
+          </>
+        )}
+        <span className="cx-spacer" />
+        <Button tone="studio" variant="ghost" size="sm" onClick={onBack}>Back</Button>
+      </div>
       {error ? <p role="alert" className="cx-meta">{error}</p> : null}
     </section>
   );
 }
 
-function ReadinessCard({ pending, checks, slow, importHint, done }: {
+function ReadinessCard({ pending, checks, slow, importHint, done, stalled }: {
   pending: PendingEnrollment;
   checks: readonly ReadinessCheck[];
   slow: boolean;
   importHint: ImportHint | null;
   done: { failed: boolean; onDone: () => void } | null;
+  /** Past a minute without settling: the way on, while checks continue every 10 s. */
+  stalled: { onFixes?: () => void; onComputers: () => void } | null;
 }) {
   const [details, setDetails] = useState(false);
   return (
@@ -135,7 +153,13 @@ function ReadinessCard({ pending, checks, slow, importHint, done }: {
           );
         })}
       </ol>
-      {slow ? <p role="status" className="cx-meta">Checks are taking longer than a minute. The machine keeps trying; you can leave this page.</p> : null}
+      {slow ? <p role="status" className="cx-meta">Taking longer than a minute. Still checking every 10 s; you can leave this page.</p> : null}
+      {stalled ? (
+        <div className="cx-actions">
+          {stalled.onFixes ? <Button tone="studio" variant="secondary" size="sm" onClick={stalled.onFixes}>See fixes</Button> : null}
+          <Button tone="studio" variant="secondary" size="sm" onClick={stalled.onComputers}>Go to Computers</Button>
+        </div>
+      ) : null}
       {importHint ? (
         <div className="cx-card" data-tone="info" data-testid="import-hint">
           <div className="cx-card-head"><span>{importHint.text}</span><span className="cx-spacer" /><Button tone="studio" size="sm" onClick={importHint.onImport}>Import</Button></div>
@@ -152,11 +176,13 @@ function ReadinessCard({ pending, checks, slow, importHint, done }: {
 }
 
 /** Figma 87.2: the code, the host identity to compare, Approve / Deny, then the five readiness checks. */
-export function PairingPanel({ client, pending, crumbs, onDone, onBack, loadImportHint, embedded = false }: {
+export function PairingPanel({ client, pending, crumbs, onDone, onFixes, onBack, loadImportHint, embedded = false }: {
   client: ComputeNodesClient;
   pending: PendingEnrollment;
   crumbs?: readonly string[];
   onDone: (nodeId: string) => void;
+  /** Diagnostics for this machine (87.4). */
+  onFixes?: (nodeId: string) => void;
   onBack: () => void;
   /** Bring your setup's scan of the new machine; stable identity, called once per approval. */
   loadImportHint?: (nodeId: string, signal: AbortSignal) => Promise<ImportHint | null>;
@@ -186,12 +212,13 @@ export function PairingPanel({ client, pending, crumbs, onDone, onBack, loadImpo
   };
 
   return (
-    <div className="cx-page" data-embedded={embedded ? "true" : undefined} data-testid="pairing">
+    <div className="cx-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="pairing">
       <PageHero crumbs={crumbs} title={nodeId && settled && !failed ? `${pending.hostname} is ready` : `Pairing ${pending.hostname}…`} subtitle="Verify the code matches your terminal." />
       <div className="cx-columns" data-layout="pairing">
-        <ApprovalCard pending={pending} left={left} decided={nodeId !== null} busy={busy} error={error} onDecide={decide} />
+        <ApprovalCard pending={pending} left={left} decided={nodeId !== null} busy={busy} error={error} onDecide={decide} onBack={onBack} />
         <ReadinessCard pending={pending} checks={checks} slow={timedOut && !settled} importHint={importHint}
-          done={nodeId && settled ? { failed, onDone: () => onDone(nodeId) } : null} />
+          done={nodeId && settled ? { failed, onDone: () => onDone(nodeId) } : null}
+          stalled={nodeId && timedOut && !settled ? { onFixes: onFixes ? () => onFixes(nodeId) : undefined, onComputers: () => onDone(nodeId) } : null} />
       </div>
     </div>
   );
