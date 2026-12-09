@@ -1,7 +1,7 @@
 /* Studio Chat transcript, Figma 3b.3 `3036:1861` / 4.2 `3064:23175`: Studio/Message user (`3034:640`) and
-   Studio/Message assistant (`3034:651`). Scoped to Studio; Web Desktop and Electron's classic Chat keep their look.
+   Studio/Message assistant (`3034:651`). Scoped to an active Studio view ([data-studio-active]; [data-studio-v2] is also on Desktop/Canvas); Web Desktop and Electron's classic Chat keep their look.
    Electron: ChatHumanMessageBubble (data-chat-human-bubble). Web: ai-elements MessageContent inside Message from="user". */
-[data-studio-v2] [data-chat-human-bubble] {
+[data-studio-active] [data-chat-human-bubble] {
   --chat-human-bubble-bg: var(--studio-chat-user-bubble);
   --chat-human-bubble-border: transparent;
   border-radius: 16px;
@@ -10,8 +10,8 @@
   letter-spacing: var(--studio-text-chat-tracking);
   color: var(--studio-text-primary);
 }
-[data-studio-v2] [data-slot="bubble"]:has(> [data-chat-human-bubble]) { max-width: min(448px, 85%); }
-[data-studio-v2] .is-user > [data-slot="message-content"] {
+[data-studio-active] [data-slot="bubble"]:has(> [data-chat-human-bubble]) { max-width: min(448px, 85%); }
+[data-studio-active] .is-user > [data-slot="message-content"] {
   background: var(--studio-chat-user-bubble);
   border-radius: 16px;
   padding: 10px 14px;
@@ -19,15 +19,15 @@
   letter-spacing: var(--studio-text-chat-tracking);
   color: var(--studio-text-primary);
 }
-[data-studio-v2] .is-user:has(> [data-slot="message-content"]) { max-width: min(448px, 85%); }
-[data-studio-v2] .is-assistant > [data-slot="message-content"] {
+[data-studio-active] .is-user:has(> [data-slot="message-content"]) { max-width: min(448px, 85%); }
+[data-studio-active] .is-assistant > [data-slot="message-content"] {
   font: var(--studio-text-chat);
   letter-spacing: var(--studio-text-chat-tracking);
   color: var(--studio-text-primary);
 }
 
 /* Supervised tool approval (packages/ui/src/chat/SupervisedToolApprovalCard.tsx). Classic layout first — the same
-   values the card had inline — then Studio/Approval, Figma 4.2 `3064:23226`. */
+   values the card had inline — then Studio/Approval (active Studio view), Figma 4.2 `3064:23226`. */
 .st-approval {
   --st-approval-warning: var(--surface-warning-emphasis, var(--warning, #e0aa52));
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
@@ -52,33 +52,33 @@
 .st-approval-settled { color: var(--text-secondary, #6e6969); }
 .st-approval-retry { grid-area: actions; justify-self: start; border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; text-decoration: underline; color: var(--text-primary, #171717); cursor: pointer; }
 
-[data-studio-v2] .st-approval {
+[data-studio-active] .st-approval {
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas: "dot title pill details" "summary summary summary summary" "actions actions actions actions";
   row-gap: 10px; padding: 12px; border-radius: var(--studio-radius-xl, 14px);
   border-color: var(--studio-status-needs-you); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-card, 0 1px 2px #0000000a);
 }
-[data-studio-v2] .st-approval[data-expired="true"] { border-color: var(--studio-border-default); grid-template-areas: "title title pill details" "summary summary summary summary" "actions actions actions actions"; }
-[data-studio-v2] .st-approval-dot { width: 8px; height: 8px; background: var(--studio-status-needs-you); }
-[data-studio-v2] .st-approval-kicker { display: none; }
-[data-studio-v2] .st-approval-title { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); color: var(--studio-text-primary); }
-[data-studio-v2] .st-approval-pill {
+[data-studio-active] .st-approval[data-expired="true"] { border-color: var(--studio-border-default); grid-template-areas: "title title pill details" "summary summary summary summary" "actions actions actions actions"; }
+[data-studio-active] .st-approval-dot { width: 8px; height: 8px; background: var(--studio-status-needs-you); }
+[data-studio-active] .st-approval-kicker { display: none; }
+[data-studio-active] .st-approval-title { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); color: var(--studio-text-primary); }
+[data-studio-active] .st-approval-pill {
   display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 4px; white-space: nowrap;
   font: var(--studio-text-caption-medium); letter-spacing: var(--studio-text-caption-medium-tracking);
   background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you);
 }
-[data-studio-v2] .st-approval-pill[data-tone="neutral"] { background: var(--studio-surface-sunken); color: var(--studio-text-muted); }
-[data-studio-v2] .st-approval-details, [data-studio-v2] .st-approval-access { font: var(--studio-text-small-medium); color: var(--studio-text-muted); border-radius: var(--studio-radius-md, 8px); }
-[data-studio-v2] .st-approval-summary {
+[data-studio-active] .st-approval-pill[data-tone="neutral"] { background: var(--studio-surface-sunken); color: var(--studio-text-muted); }
+[data-studio-active] .st-approval-details, [data-studio-active] .st-approval-access { font: var(--studio-text-small-medium); color: var(--studio-text-muted); border-radius: var(--studio-radius-md, 8px); }
+[data-studio-active] .st-approval-summary {
   padding: 8px 10px; border-radius: var(--studio-radius-md, 8px); border: 1px solid var(--studio-border-default);
   background: var(--studio-surface-sunken); color: var(--studio-text-primary); font: var(--studio-text-body);
 }
-[data-studio-v2] .st-approval-pre { font: var(--studio-text-mono); color: var(--studio-text-muted); }
-[data-studio-v2] .st-approval-actions { gap: 6px; }
-[data-studio-v2] .st-approval-btn { height: 24px; padding: 0 8px; border-radius: var(--studio-radius-md, 8px); font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); }
-[data-studio-v2] .st-approval-btn[data-variant="primary"] { background: var(--studio-action-primary); color: var(--studio-action-primary-fg); }
-[data-studio-v2] .st-approval-btn[data-variant="secondary"] { background: var(--studio-action-secondary); color: var(--studio-text-primary); }
-[data-studio-v2] .st-approval-btn[data-variant="ghost"] { color: var(--studio-text-primary); }
-[data-studio-v2] .st-approval-btn[data-variant="ghost"]:hover { background: var(--studio-surface-hover); }
-[data-studio-v2] .st-approval-context { font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); }
-[data-studio-v2] .st-approval-settled { font: var(--studio-text-small-medium); color: var(--studio-text-muted); }
+[data-studio-active] .st-approval-pre { font: var(--studio-text-mono); color: var(--studio-text-muted); }
+[data-studio-active] .st-approval-actions { gap: 6px; }
+[data-studio-active] .st-approval-btn { height: 24px; padding: 0 8px; border-radius: var(--studio-radius-md, 8px); font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); }
+[data-studio-active] .st-approval-btn[data-variant="primary"] { background: var(--studio-action-primary); color: var(--studio-action-primary-fg); }
+[data-studio-active] .st-approval-btn[data-variant="secondary"] { background: var(--studio-action-secondary); color: var(--studio-text-primary); }
+[data-studio-active] .st-approval-btn[data-variant="ghost"] { color: var(--studio-text-primary); }
+[data-studio-active] .st-approval-btn[data-variant="ghost"]:hover { background: var(--studio-surface-hover); }
+[data-studio-active] .st-approval-context { font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); }
+[data-studio-active] .st-approval-settled { font: var(--studio-text-small-medium); color: var(--studio-text-muted); }

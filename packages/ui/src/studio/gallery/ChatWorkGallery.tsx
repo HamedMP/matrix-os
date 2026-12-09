@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
+import { useStudioActiveViewMarker } from "../use-studio-flags.js";
 
 const STEPS: WorkStep[] = [
   { id: "read", verb: "Read", icon: "read", detail: "packages/gateway/src/terminal/reconnect.ts", meta: "0.1s", state: "completed" },
@@ -13,6 +14,8 @@ const STEPS: WorkStep[] = [
 /** Figma 3b.3 `3036:1861` (working, open) and 4.2 `3064:23175` (worked, closed): one 720 px thread column. */
 export function ChatWorkGallery() {
   const [startedAt] = useState(() => Date.now() - 48_000);
+  // The transcript styles are Studio-view only; the board previews them as Studio would.
+  useStudioActiveViewMarker(true);
   return (
     <section className="st-gallery-board" aria-label="Chat work steps">
       <h3>Chat work steps</h3>
