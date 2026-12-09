@@ -132,10 +132,11 @@ describe("rabbit schema ledger", () => {
   });
 
   it("adds an explicit organization binding without sharing any legacy rabbit", async () => {
-    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 11)) });
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 13)) });
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
     await gallery(harness);
-    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [12], mode: "current" });
+    expect(RABBIT_MIGRATIONS[13]).toMatchObject({ version: 14, name: "rabbit_organization_binding" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 14))).toEqual({ applied: [14], mode: "current" });
     const result = await sql`SELECT scope, organization_id FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness.db);
     expect(result.rows).toEqual([{ scope: "personal", organization_id: null }]);
     await expect(sql`UPDATE rabbit_profiles SET organization_id = 'org_alpha' WHERE rabbit_id = ${pixel.id}`.execute(harness.db)).rejects.toThrow();
