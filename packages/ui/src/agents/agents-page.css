@@ -163,3 +163,21 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-broadcast-outcome ul { display: contents; list-style: none; }
 .agents-broadcast p.agents-broadcast-summary { margin: 0; font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
 .agents-broadcast-error { margin: 0; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
+
+/* 17.8 Session history (`3086:35034`): 760 px, search, one row per session. */
+.st-dialog.agents-history { width: min(760px, 94vw); padding: 16px 8px 8px; border-radius: 14px; }
+.agents-history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 8px 12px; }
+.agents-history-head h2 { margin: 0; font: var(--studio-text-heading); color: var(--studio-text-primary); }
+.agents-history-head span { font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.agents-history-search { box-sizing: border-box; width: calc(100% - 16px); height: 30px; margin: 0 8px 8px; padding: 0 9px; border: 1px solid var(--studio-border-strong, var(--studio-border-default)); border-radius: var(--studio-radius-md, 8px); outline: none; background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-body); }
+.agents-history-search:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
+.agents-history-error { margin: 0 8px 8px; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
+.agents-history-list { display: flex; flex-direction: column; gap: 0; max-height: 60vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.agents-history-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 14px; border-radius: var(--studio-radius-md, 8px); }
+.agents-history-row:hover, .agents-history-row[data-first="true"] { background: var(--studio-selected-bg, var(--studio-surface-hover)); }
+.agents-history-mark { width: 16px; height: 16px; border-radius: 4px; background: var(--studio-action-secondary); }
+.agents-history-text { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; }
+.agents-history-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.agents-history-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.agents-history-day { flex: none; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-history-empty { padding: 24px; text-align: center; font: var(--studio-text-small); color: var(--studio-text-muted); }

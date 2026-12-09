@@ -9,6 +9,7 @@ import { useActivityReview, useAgentsInbox } from "./use-agents-inbox.js";
 import { runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
+import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
 import { RunningTab, type RunningDisplay, type RunningView } from "./RunningTab.js";
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
@@ -37,6 +38,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   const [spawning, setSpawning] = useState(false);
   const [racing, setRacing] = useState(false);
   const [tasking, setTasking] = useState(false);
+  const [history, setHistory] = useState(false);
   const [selectedTab, setTab] = useState<AgentsTab>("activity");
   const review = useActivityReview(store);
   useEffect(() => {
@@ -75,6 +77,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
     ] }, { id: "more", items: [
       { id: "races", label: "Races", onSelect: () => setTab("races") },
       { id: "open-new", label: "Open new…", onSelect: () => setSpawning(true) },
+      { id: "history", label: "Session history…", onSelect: () => setHistory(true) },
     ] }]} /> : null;
 
   return <section aria-label="Agents" className="agents-page ph-no-capture relative flex h-full min-h-0 flex-col" data-testid="agents-page" data-tab={activeTab}
@@ -110,6 +113,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
         if (node.focus) onOpen({ kind: "terminal", workspaceId: node.workspaceId, tabId: node.tabId }, { computerId });
         setTab("running");
       }} /> : null}
+    <SessionHistoryDialog open={history} onClose={() => setHistory(false)} store={store} onOpen={onOpen} />
     {spawnClient ? <RaceLauncher open={racing} onClose={() => setRacing(false)} client={spawnClient} onStarted={() => setTab("races")} /> : null}
     {spawnClient && spawnComputer ? <SpawnPicker open={spawning} onClose={() => setSpawning(false)} client={spawnClient} initialTarget="tab"
       onSpawned={(node) => {
