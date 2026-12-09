@@ -41,3 +41,5 @@ export { AttachmentChip, type AttachmentState } from "./components/attachment";
 export { ModelMenu, type ModelGroup, type ModelRoute } from "./components/model-menu";
 export { IntegrationChip, Step, EvidenceChip, PermissionRow, AppRow, type IntegrationState, type StepState } from "./components/store";
 export { NavRow, Overline, IconSegmented, FileListHeader, FileRow, ViaChip, ChipButton, DocThumb, FileCard, OutlineRow, type FileColumn } from "./components/files";
+export { VirtualList, useVirtualRows, VIRTUAL_THRESHOLD } from "./components/virtual-list";
+export { rowOffsets, visibleRange, type VirtualRange } from "./lib/virtual";

@@ -12,12 +12,22 @@ import { AgentMark, Avatar, ComputerMark, MachineChip } from "../components/iden
 import { ModelMenu } from "../components/model-menu";
 import { PaletteRow, ProjectRow, SectionHeader, SessionRow, SettingsNavItem, SidebarItem } from "../components/rows";
 import { AppRow, EvidenceChip, IntegrationChip, PermissionRow, Step } from "../components/store";
+import { VirtualList } from "../components/virtual-list";
+import type { AgentStatus } from "../components/status";
 import { SwarmIcon } from "../foundations/icons";
 import { Board, Row } from "./Board";
 import { FilesBoards } from "./FilesBoards";
 
 const STATUSES = ["working", "needs-you", "done", "failed", "idle", "offline"] as const;
 const META: Record<(typeof STATUSES)[number], string | undefined> = { working: "2m", "needs-you": undefined, done: undefined, failed: "exit 1", idle: "1h", offline: undefined };
+
+const VIRTUAL_STATUSES: readonly AgentStatus[] = ["working", "idle", "done", "needs-you", "idle", "failed"];
+const VIRTUAL_SAMPLE = Array.from({ length: 300 }, (_, index) => ({
+  id: `t${index}`,
+  title: `terminal-${index + 1} · ${index % 3 === 0 ? "claude" : index % 3 === 1 ? "codex" : "shell"}`,
+  status: VIRTUAL_STATUSES[index % VIRTUAL_STATUSES.length]!,
+  meta: `${(index % 59) + 1}m`,
+}));
 
 export function Composites({ notify }: { notify(message: string): void }) {
   const [selectedSession, setSelectedSession] = useState("working");
@@ -125,6 +135,16 @@ export function Composites({ notify }: { notify(message: string): void }) {
           ))}
           <TerminalCard title="fix-ci" status="done" meta="2m" mark={<AgentMark agent="claude" />} where="claude · Main computer" lastLine="✓ result waiting for parent" unread />
         </div>
+      </Board>
+      <Board title="Virtual list" node="code-only" note="Long lists (156+ terminals): renders only the rows in view. Fixed or per-row heights; under 80 rows it renders all.">
+        <VirtualList
+          className="h-[196px] w-[260px]"
+          label="300 terminals"
+          items={VIRTUAL_SAMPLE}
+          rowHeight={28}
+          getKey={(item) => item.id}
+          renderRow={(item) => <SessionRow title={item.title} status={item.status} meta={item.meta} />}
+        />
       </Board>
       <Board title="Palette row" node="3032:492" note="⌘K rows: 32px, icon, label, context (muted), shortcut. Highlight follows keyboard.">
         <div role="listbox" aria-label="Palette sample">
