@@ -20,12 +20,25 @@ function placesOf(rabbits: readonly RabbitSummary[]): Place[] {
   return [...places.values()];
 }
 
+/** "Offline 12 min" from the longest-gone rabbit on the computer; "Asleep" when it reports sleeping. */
+function offlineCaption(rabbits: readonly RabbitSummary[], now: Date): string {
+  if (rabbits.some((rabbit) => rabbit.status.asleep)) return "Asleep";
+  const since = rabbits.map((rabbit) => rabbit.status.offlineSince).filter((value): value is string => Boolean(value)).map(Date.parse);
+  if (since.length === 0) return "Offline";
+  const minutes = Math.max(1, Math.round((now.getTime() - Math.min(...since)) / 60_000));
+  if (minutes < 60) return `Offline ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `Offline ${hours} h` : `Offline ${Math.floor(hours / 24)} d`;
+}
+
 /**
  * R.9 World (live Figma 3157:105679): computers as places, each with the rabbits that live there and what they are
  * doing. Read-only: a place is offline when its rabbits report it offline; a rabbit opens its profile.
  */
-export function WorldView({ rabbits, onOpen, onBack }: {
+export function WorldView({ rabbits, now = new Date(), onOpen, onBack }: {
   rabbits: readonly RabbitSummary[];
+  /** The clock offline ages read from; the gallery refresh re-renders it. */
+  now?: Date;
   onOpen: (rabbit: RabbitSummary) => void;
   onBack: () => void;
 }) {
@@ -35,7 +48,7 @@ export function WorldView({ rabbits, onOpen, onBack }: {
       <header className="matrix-rabbits-header">
         <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back</button>
         <h1>World</h1>
-        <span className="matrix-rabbits-count">Where your rabbits are working</span>
+        <span className="matrix-rabbits-count">Live · where your rabbits are working</span>
       </header>
       {places.length === 0 ? <p className="matrix-rabbit-empty-line">No rabbits yet.</p> : (
         <div className="matrix-rabbit-world-map">
@@ -49,7 +62,7 @@ export function WorldView({ rabbits, onOpen, onBack }: {
                   <h2>{place.label}</h2>
                   <span className="matrix-rabbit-world-dot" aria-hidden="true" />
                 </header>
-                <p className="matrix-rabbit-caption">{offline ? "Offline" : KIND_CAPTION[place.kind]}</p>
+                <p className="matrix-rabbit-caption">{offline ? offlineCaption(place.rabbits, now) : KIND_CAPTION[place.kind]}</p>
                 <ul>
                   {place.rabbits.map((rabbit) => (
                     <li key={rabbit.rabbitId}>

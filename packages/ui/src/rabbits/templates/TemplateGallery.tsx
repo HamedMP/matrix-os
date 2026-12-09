@@ -21,7 +21,7 @@ function TemplateIcon({ entry }: { entry: RabbitTemplateSummary }) {
   return Icon ? <Icon aria-hidden="true" size={16} data-template-icon={entry.icon} /> : <RabbitAvatar look={entry.look} size={20} />;
 }
 
-const GROUP_LABEL: Record<RabbitTemplateSummary["group"], string> = {
+export const TEMPLATE_GROUP_LABEL: Record<RabbitTemplateSummary["group"], string> = {
   coding: "Coding", planning: "Planning", releases: "Releases", support: "Support", ops: "Ops and personal", everyday: "Everyday",
 };
 type Filter = "all" | RabbitTemplateSummary["group"];
@@ -49,7 +49,7 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
     );
     return () => { cancelled = true; };
   }, [client, attempt]);
-  const groups = (Object.keys(GROUP_LABEL) as Array<RabbitTemplateSummary["group"]>).filter((group) => templates?.some((entry) => entry.group === group));
+  const groups = (Object.keys(TEMPLATE_GROUP_LABEL) as Array<RabbitTemplateSummary["group"]>).filter((group) => templates?.some((entry) => entry.group === group));
   const shown = (templates ?? []).filter((entry) => filter === "all" || entry.group === filter);
   return (
     <div className="matrix-rabbit-templates">
@@ -61,14 +61,14 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
       </header>
       <div className="matrix-rabbit-tabs" role="tablist" aria-label="Template groups">
         <button type="button" role="tab" aria-selected={filter === "all"} onClick={() => setFilter("all")}>All {templates?.length ?? ""}</button>
-        {groups.map((group) => <button key={group} type="button" role="tab" aria-selected={filter === group} onClick={() => setFilter(group)}>{GROUP_LABEL[group]}</button>)}
+        {groups.map((group) => <button key={group} type="button" role="tab" aria-selected={filter === group} onClick={() => setFilter(group)}>{TEMPLATE_GROUP_LABEL[group]}</button>)}
         <span className="matrix-rabbits-header-spacer" />
         <button type="button" className="matrix-rabbits-primary" onClick={onScratch}><Sparkles aria-hidden="true" size={13} />Start from scratch</button>
       </div>
       {failed ? <LoadError message="Templates couldn't load." onRetry={() => setAttempt((value) => value + 1)} /> : null}
       {groups.filter((group) => filter === "all" || filter === group).map((group) => (
         <section key={group} aria-labelledby={`rabbit-templates-${group}`}>
-          <h2 id={`rabbit-templates-${group}`} className="matrix-rabbits-sidebar-heading">{GROUP_LABEL[group]}</h2>
+          <h2 id={`rabbit-templates-${group}`} className="matrix-rabbits-sidebar-heading">{TEMPLATE_GROUP_LABEL[group]}</h2>
           <ul className="matrix-rabbit-template-grid">
             {shown.filter((entry) => entry.group === group).map((entry) => (
               <li key={entry.templateId}>

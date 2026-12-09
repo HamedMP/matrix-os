@@ -1,7 +1,9 @@
-import { useId } from "react";
+import { useContext, useId } from "react";
 import { RABBIT_SLIDERS, sliderBandPhrase, type RabbitMemoryItem, type RabbitProfile, type RabbitSliderKey } from "@matrix-os/contracts/rabbits";
 import { AUTONOMY_LEVEL_LABEL } from "./AutonomyControl.js";
 import type { RabbitsClient } from "./rabbits-client.js";
+import { Button } from "../Button.js";
+import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 import { formatReportsTo, formatWorkHours, useReportsToRabbits } from "./work-schedule-fields.js";
 
 /** Live Figma R.2 reads as a profile, not a form: these are the read-only views the Edit toggle swaps for the editors. */
@@ -28,11 +30,14 @@ export function ReadOnlyTraits({ profile }: { profile: RabbitProfile }) {
   );
 }
 
-export function ReadOnlyAutonomy({ autonomy }: { autonomy: RabbitProfile["autonomy"] }) {
+/** The level in words; `onOpen` offers the R.11 page with the level cards and per-action overrides. */
+export function ReadOnlyAutonomy({ autonomy, onOpen }: { autonomy: RabbitProfile["autonomy"]; onOpen?: () => void }) {
+  const studio = useContext(RabbitStudioPresentation);
   return (
     <section className="matrix-rabbit-section" aria-labelledby="rabbit-autonomy">
       <h2 id="rabbit-autonomy">Autonomy</h2>
       <p className="matrix-rabbit-fact-line">{AUTONOMY_LEVEL_LABEL[autonomy]}</p>
+      {onOpen ? <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbit-section-link" onClick={onOpen}>Autonomy and overrides</Button> : null}
     </section>
   );
 }
