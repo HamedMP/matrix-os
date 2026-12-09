@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
+import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
 
 const STEPS: WorkStep[] = [
@@ -22,6 +23,11 @@ export function ChatWorkGallery() {
         </div>
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+        <SupervisedToolApprovalCard
+          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, decline: true }}
+          context="in matrix-os · Main computer"
+          onDecision={() => undefined}
+        />
       </div>
     </section>
   );
