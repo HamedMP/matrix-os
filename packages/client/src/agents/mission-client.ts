@@ -3,6 +3,7 @@ import type {
   MentionTarget, MissionActivity, Move, MoveOptionsResponse, MoveRequest, PageSendRequest, PermissionRule, PermissionRuleCreateRequest,
   PermissionRulesResponse, ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
+import type { GatewayNamespaces } from "../namespaces.js";
 import type { CallOptions } from "../transport.js";
 
 /**
@@ -60,4 +61,48 @@ export interface AgentsMissionClient {
     /** Owner-only: drops the archive's expiry ("Keep forever"). */
     keepArchive(input: { jobComputerId: string }, options?: CallOptions): Promise<JobComputer>;
   };
+}
+
+const adapters = new WeakMap<object, AgentsMissionClient>();
+
+/**
+ * The transport-backed `AgentsMissionClient` over a computer's generated `agents.*` namespace
+ * (`client.computer(slot)` or the root client for this computer). One adapter per client.
+ */
+export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "agents">): AgentsMissionClient {
+  const cached = adapters.get(computer);
+  if (cached) return cached;
+  const a = computer.agents;
+  const client: AgentsMissionClient = {
+    goals: { list: (input, o) => a.goals.list(input ?? {}, o), get: (input, o) => a.goals.get(input, o) },
+    fleet: { get: (o) => a.fleet.get({}, o) },
+    moves: {
+      list: async (o) => (await a.moves.list({}, o)).moves,
+      options: (input, o) => a.moves.options(input, o),
+      start: async (input, o) => (await a.moves.start(input, o)).moves,
+      get: (input, o) => a.moves.get(input, o),
+      cancel: (input, o) => a.moves.cancel(input, o),
+    },
+    permissionRules: { list: (o) => a.rules.list({}, o), create: (input, o) => a.rules.create(input, o), revoke: (input, o) => a.rules.revoke(input, o) },
+    activity: { get: (o) => a.activity.get({}, o), decide: (input, o) => a.activity.decide(input, o) },
+    heavyQueue: {
+      list: async (input, o) => (await a.heavyQueue.list(input, o)).items,
+      startAnyway: (input, o) => a.heavyQueue.startAnyway(input, o),
+      runElsewhere: (input, o) => a.heavyQueue.runElsewhere(input, o),
+    },
+    pages: { get: (input, o) => a.pages.get(input, o), send: (input, o) => a.pages.send(input, o) },
+    refs: { search: async (input, o) => (await a.refs.search(input, o)).targets },
+    backlinks: { list: async (input, o) => (await a.backlinks.list(input, o)).backlinks },
+    capacity: {
+      get: (o) => a.capacity.get({}, o),
+      reclaim: (input, o) => a.capacity.reclaim(input, o),
+      dismiss: (input, o) => a.capacity.dismiss(input, o),
+      quoteJobComputer: (input, o) => a.capacity.quoteJobComputer(input, o),
+      createJobComputer: (input, o) => a.capacity.createJobComputer(input, o),
+      resumeArchive: (input, o) => a.capacity.resumeArchive(input, o),
+      keepArchive: (input, o) => a.capacity.keepArchive(input, o),
+    },
+  };
+  adapters.set(computer, client);
+  return client;
 }
