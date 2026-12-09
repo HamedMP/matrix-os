@@ -55,6 +55,7 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
         layoutId={win.terminalLayoutId}
         persistence={win.terminalPersistence ?? "durable"}
         embeddedChrome
+        sessionList={false}
       />
     );
   }
