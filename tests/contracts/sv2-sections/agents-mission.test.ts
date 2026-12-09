@@ -6,7 +6,7 @@ import {
 
 const at = "2026-12-09T10:00:00.000Z";
 const goal = {
-  id: "g1", title: "WS-9 Desktop, files, browser", subtitle: "4 agents · Stack D", state: "stalled", specPath: "specs/2787/spec.md", specChangedAt: at,
+  id: "g1", title: "WS-9 Desktop, files, browser", subtitle: "4 agents · Stack D", state: "stalled", specPath: "specs/2787/spec.md", specState: "ok", specChangedAt: at,
   layersDone: 2, layersPlanned: 5, prLine: "#4201 stack · 3/5", ci: "pass", findingsLine: "1 P1 · 2 P2", qa: "not_reported",
   lastActivity: "Stalled 42m · ws9-d2 no progress", needsYouCount: 0, agentCount: 4,
   stamp: { source: "github", observedAt: at, stale: false }, revision: 1,
@@ -21,7 +21,8 @@ describe("agents-mission contracts", () => {
   });
 
   it("caps layers at 20 and validates the repo slug on create", () => {
-    expect(GoalDetailSchema.safeParse({ goal, stall: null, layers: [], findings: [], qa: [], children: [] }).success).toBe(true);
+    const sources = { layers: goal.stamp, findings: "Greptile", qa: null, agentsAt: null };
+    expect(GoalDetailSchema.safeParse({ goal, context: "Studio v2", stall: null, layers: [], findings: [], qa: [], children: [], sources, archive: null }).success).toBe(true);
     expect(GoalCreateRequestSchema.safeParse({ programId: "p1", title: "x", computerId: "c", repo: "owner/repo" }).success).toBe(true);
     expect(GoalCreateRequestSchema.safeParse({ programId: "p1", title: "x", computerId: "c", repo: "../etc" }).success).toBe(false);
     expect(GoalCreateRequestSchema.safeParse({ programId: "p1", title: "x", computerId: "c", plannedLayers: 21 }).success).toBe(false);
@@ -32,28 +33,32 @@ describe("agents-mission contracts", () => {
     expect(MoveRequestSchema.parse(body).setPoolPolicyHandOff).toBe(false);
     expect(MoveRequestSchema.safeParse({ ...body, nodeIds: Array.from({ length: 11 }, (_, i) => `n${i}`) }).success).toBe(false);
     expect(MoveRequestSchema.safeParse({ ...body, clientRequestId: undefined }).success).toBe(false);
-    const move = { id: "m1", nodeId: "n1", newNodeId: null, from: body.to, to: body.to, initiator: "owner", state: "stopping_old", error: null, revision: 0, createdAt: at, finishedAt: null };
+    const move = { id: "m1", nodeId: "n1", newNodeId: null, from: body.to, to: body.to, initiator: "owner", agentLabel: "n1", fromLabel: "Claude", toLabel: "Codex", toComputerName: "Main", summaryBytes: null, approvalsReset: 0, state: "stopping_old", error: null, revision: 0, createdAt: at, finishedAt: null };
     expect(MoveSchema.safeParse(move).success).toBe(true);
   });
 
   // Fault: a hard-deny kind stored as a standing rule, so merges or deploys run unattended.
   it("keeps hard-deny kinds out of standing rules", () => {
-    const rule = { id: "r1", scope: "agent", scopeLabel: "ux-pass", commandKind: "run_tests", matchPrefix: ["pnpm", "test"], createdVia: "studio", useCount: 7, lastUsedAt: at, createdAt: at, revision: 0 };
+    const rule = { id: "r1", scope: "agent", scopeLabel: "ux-pass", originLabel: "ux-pass", commandKind: "run_tests", matchPrefix: ["pnpm", "test"], createdVia: "studio", useCount: 7, lastUsedAt: at, createdAt: at, expiresAt: at, revision: 0 };
     expect(PermissionRulesResponseSchema.safeParse({ rules: [rule], hardDeny: [...HARD_DENY_KINDS], audit: [] }).success).toBe(true);
     expect(PermissionRulesResponseSchema.safeParse({ rules: [{ ...rule, commandKind: "git_merge_pr" }], hardDeny: [], audit: [] }).success).toBe(false);
   });
 
   it("parses fleet, capacity and every block kind of an agent page", () => {
-    expect(FleetSnapshotSchema.safeParse({ computers: [{ computerId: "c", name: "Main", state: "offline", cpuPct: null, ramPct: null, lastSeenAt: null }], accounts: [], creditMinor: null, warning: false }).success).toBe(true);
-    expect(CapacityOverviewSchema.safeParse({ reclaim: [], jobComputers: [{ id: "j1", goalId: "g1", label: "job · ws9-race", state: "archive_failed", archiveExpiresAt: null }], pausedComputerIds: [] }).success).toBe(true);
+    const computer = { computerId: "c", name: "Main", state: "offline", cpuPct: null, ramPct: null, lastSeenAt: null, queuedCount: 0, saturatedSince: null };
+    const fleet = { computers: [computer], accounts: [], creditMinor: null, creditLimitMinor: null, agents: [], limits: [], warning: false, observedAt: at };
+    expect(FleetSnapshotSchema.safeParse(fleet).success).toBe(true);
+    // Fault: an unknown load reported as 0 instead of null.
+    expect(FleetSnapshotSchema.safeParse({ ...fleet, computers: [{ ...computer, cpuPct: undefined }] }).success).toBe(false);
+    expect(CapacityOverviewSchema.safeParse({ reclaim: [], jobComputers: [{ id: "j1", goalId: "g1", label: "job · ws9-race", state: "archive_failed", archiveExpiresAt: null }], pausedComputerIds: [], plan: null }).success).toBe(true);
     const base = { id: "b-1", position: "a0", revision: 0, createdAt: at };
     const ref = { lineageId: "l1", label: "ux-pass", harness: "codex" };
     const blocks = [
-      { ...base, kind: "message", author: "envelope", from: ref, text: "◆ From ux-pass" },
-      { ...base, kind: "tool_call", name: "bash", summary: "pnpm test", state: "done" },
+      { ...base, kind: "message", author: "envelope", from: ref, relation: "child", headline: "finished", text: "◆ From ux-pass" },
+      { ...base, kind: "tool_call", name: "bash", verb: "Ran", summary: "pnpm test", meta: null, state: "done" },
       { ...base, kind: "terminal_snapshot", lines: ["ok"] },
-      { ...base, kind: "child_agent", child: ref, state: "finished_unread", summary: null },
-      { ...base, kind: "result", resultKind: "pr", title: "#4201", body: "" },
+      { ...base, kind: "child_agent", child: ref, state: "finished_unread", computerName: null, summary: null },
+      { ...base, kind: "result", resultKind: "pr", title: "#4201", body: "", testRun: null, pr: { number: 4201, head: "h", base: "main", reviewScore: 5, ci: "pass", additions: 1, deletions: 0, files: 1 } },
       { ...base, kind: "approval", approvalId: "a1", title: "Run tests", state: "pending" },
       { ...base, kind: "note", text: "n" },
       { ...base, kind: "embed", target: ref, blockId: null, status: "stale", snapshot: "", lastSeenAt: at },
@@ -61,6 +66,8 @@ describe("agents-mission contracts", () => {
     ];
     for (const block of blocks) expect(AgentBlockSchema.safeParse(block).success, block.kind).toBe(true);
     expect(AgentBlockSchema.safeParse({ ...base, kind: "video" }).success).toBe(false);
-    expect(AgentPageSchema.safeParse({ agent: ref, breadcrumbs: [], blocks: Array.from({ length: 201 }, () => blocks[6]), nextCursor: null, catchingUp: false }).success).toBe(false);
+    const page = { agent: ref, computerName: null, location: null, parent: null, breadcrumbs: [], nextCursor: null, catchingUp: false };
+    expect(AgentPageSchema.safeParse({ ...page, blocks }).success).toBe(true);
+    expect(AgentPageSchema.safeParse({ ...page, blocks: Array.from({ length: 201 }, () => blocks[6]) }).success).toBe(false);
   });
 });

@@ -1,152 +1,184 @@
 import type { AgentsMissionClient } from "@matrix-os/client";
-import {
-  HARD_DENY_KINDS, type AgentBlock, type AgentPage, type CapacityOverview, type FleetSnapshot, type GoalDetail, type GoalSummary, type Move,
-  type PermissionRule, type ProgramSummary,
-} from "@matrix-os/contracts/agents-mission";
+import { COMMAND_KIND_LABEL, type GoalSummary, type HeavyQueueItem, type Move, type PermissionRule, type ReclaimProposal } from "@matrix-os/contracts/agents-mission";
 import { fixtureCall, minutesAgo, type FixtureOptions } from "../studio-section/fixture.js";
+import {
+  FIXTURE_HARD_DENY, fixtureActivity, fixtureCapacity, fixtureFleet, fixtureGoalDetail, fixtureGoals, fixtureHeavyQueue, fixtureMoveOptions, fixtureMoves,
+  fixtureProgram, fixtureQuote, fixtureRules, type MissionStory,
+} from "./fixture-data.js";
+import { fixtureBacklinks, fixtureMentions, fixturePage } from "./fixture-pages.js";
 
-type GoalSeed = [id: string, title: string, subtitle: string, state: GoalSummary["state"], layers: [number, number], prLine: string, ci: GoalSummary["ci"], findings: string | null, qa: GoalSummary["qa"], last: string, needsYou: number];
+export type { MissionStory } from "./fixture-data.js";
 
-const GOALS: GoalSeed[] = [
-  ["ws11", "WS-11 Team & org", "3 agents · A1–D4", "failed", [3, 7], "#4178 stack · 4/5 · CI ✗ · 1 merged", "fail", "1 P1", "fail", "CI failed 8m ago · e2e-team", 0],
-  ["ws4", "WS-4 Agents orchestration", "5 agents · A1–A6 · Main computer", "needs_you", [4, 6], "#4135 stack · 4/5 · CI ✓ · 3 merged", "pass", "2 P2", "not_reported", "13m ago · Codex signed out", 1],
-  ["ws9", "WS-9 Desktop, files, browser", "4 agents · Stack D · 2 computers", "stalled", [2, 5], "#4201 stack · 3/5 · CI ✓ · 2 merged", "pass", "1 P1 · 2 P2", "not_reported", "Stalled 42m · ws9-d2 no progress", 0],
-  ["ws1", "WS-1 Terminals & herdr-core", "6 agents · Stacks A–C · 2 computers", "on_track", [7, 9], "#4120 stack · 5/5 · CI ✓ · 5 merged", "pass", null, "pass", "6m ago · ws1-c2 pushed", 0],
-  ["ws5", "WS-5 Chat & memory", "3 agents · R1–R8", "on_track", [3, 5], "#4150 stack · 5/5 · CI running", "running", "1 P2", "not_reported", "2m ago · ws5-r8 committed", 0],
-];
-
-function goalSummary(seed: GoalSeed, now: () => Date): GoalSummary {
-  const [id, title, subtitle, state, [done, planned], prLine, ci, findingsLine, qa, lastActivity, needsYouCount] = seed;
-  return {
-    id, title, subtitle, state, specPath: `specs/${id}/spec.md`, specChangedAt: minutesAgo(now, 90), layersDone: done, layersPlanned: planned,
-    prLine, ci, findingsLine, qa, lastActivity, needsYouCount, agentCount: Number(subtitle[0]) || 1,
-    stamp: { source: "github", observedAt: minutesAgo(now, 2), stale: false }, revision: 1,
-  };
+export interface MissionFixtureOptions extends FixtureOptions {
+  /** Which Figma state the populated fixture shows (85.1 board, 85.10 saturated, 85.19 placement, 85.20 pressure, 85.22 archive, 85.13 stale). */
+  story?: MissionStory;
 }
 
-function program(goals: readonly GoalSummary[]): ProgramSummary {
-  const count = (state: GoalSummary["state"]) => goals.filter((goal) => goal.state === state).length;
-  return {
-    id: "studio-v2", name: "Studio v2 launch", goalCount: goals.length, agentCount: goals.reduce((sum, goal) => sum + goal.agentCount, 0), computerCount: 3,
-    counts: { on_track: count("on_track"), stalled: count("stalled"), needs_you: count("needs_you"), failed: count("failed"), done: count("done") },
-    githubConnected: true,
-  };
-}
-
-function agentPage(lineageId: string, now: () => Date): AgentPage {
-  const base = (n: number) => ({ id: `b-${lineageId}-${n}`, position: `a${n}`, revision: 0, createdAt: minutesAgo(now, 20 - n) });
-  const me = { lineageId, label: lineageId, harness: "codex" };
-  const child = { lineageId: `${lineageId}-ux`, label: "ux-pass", harness: "claude" };
-  const blocks: AgentBlock[] = [
-    { ...base(1), kind: "message", author: "user", from: null, text: "Ship Stack D: routed browser and the files grid." },
-    { ...base(2), kind: "tool_call", name: "bash", summary: "pnpm test tests/ui/ws9 — 48 passed", state: "done" },
-    { ...base(3), kind: "child_agent", child, state: "finished_unread", summary: "Visual QA on Web Desktop and Electron" },
-    { ...base(4), kind: "message", author: "envelope", from: child, text: "◆ From ux-pass (child) · finished · 2 layout fixes · Result: #4203" },
-    { ...base(5), kind: "result", resultKind: "pr", title: "#4201 feat(files): grid view", body: "5/5 · CI ✓" },
-    { ...base(6), kind: "approval", approvalId: "apr-ws9", title: "Run pnpm install --frozen-lockfile", state: "pending" },
-    { ...base(7), kind: "embed", target: child, blockId: null, status: "stale", snapshot: "Layout fixes on Electron", lastSeenAt: minutesAgo(now, 12) },
-    { ...base(8), kind: "marker", text: "Moved from Claude to Codex" },
-  ];
-  return { agent: me, breadcrumbs: [{ lineageId: "studio-v2", label: "Studio v2 launch", harness: null }, me], blocks, nextCursor: null, catchingUp: false };
-}
+/** The heavy-queue slot limit the fixture enforces, like the gateway's per-computer limit. */
+export const FIXTURE_SLOT_LIMIT = 1;
 
 /**
- * In-memory `AgentsMissionClient` for the skeleton (flag `agents_mission_control`). Revokes and moves are
- * revision-checked like the gateway's single writer.
+ * In-memory `AgentsMissionClient` (flag `agents_mission_control`) for tests and the fixture-backed demo.
+ * Writes are revision-checked like the gateway's single writer.
  */
-export function createMissionFixtureClient(options: FixtureOptions = {}): AgentsMissionClient {
+export function createMissionFixtureClient(options: MissionFixtureOptions = {}): AgentsMissionClient {
   const now = options.now ?? (() => new Date());
+  const story = options.story ?? "board";
   const empty = options.scenario === "empty";
-  const goals = empty ? [] : GOALS.map((seed) => goalSummary(seed, now));
-  let rules: PermissionRule[] = empty ? [] : [
-    { id: "rule-tests", scope: "agent", scopeLabel: "ux-pass", commandKind: "run_tests", matchPrefix: ["pnpm", "test"], createdVia: "studio", useCount: 7, lastUsedAt: minutesAgo(now, 5), createdAt: minutesAgo(now, 600), revision: 0 },
-    { id: "rule-lint", scope: "project", scopeLabel: "matrix-os", commandKind: "lint_format", matchPrefix: ["pnpm", "lint"], createdVia: "mobile_action", useCount: 2, lastUsedAt: null, createdAt: minutesAgo(now, 3000), revision: 0 },
-  ];
-  const moves = new Map<string, Move>();
-
-  const fleet = (): FleetSnapshot => ({
-    computers: empty ? [] : [
-      { computerId: "computer:primary", name: "Main computer", state: "ok", cpuPct: 31, ramPct: 44, lastSeenAt: minutesAgo(now, 0) },
-      { computerId: "computer:build-server", name: "build-server", state: "busy", cpuPct: 71, ramPct: 66, lastSeenAt: minutesAgo(now, 0) },
-      { computerId: "computer:kiki-staging", name: "kiki-staging", state: "offline", cpuPct: null, ramPct: null, lastSeenAt: minutesAgo(now, 12) },
-    ],
-    accounts: empty ? [] : [
-      { accountId: "acct-claude", harness: "claude", label: "Claude Max", level: "warn", fiveHourPct: 82, weeklyPct: 35, resetsAt: minutesAgo(now, -40), agentCount: 6, runOutEstimate: "runs out in about 40 min", observedAt: minutesAgo(now, 1), stale: false },
-      { accountId: "acct-codex", harness: "codex", label: "Codex", level: "ok", fiveHourPct: 18, weeklyPct: 22, resetsAt: null, agentCount: 4, runOutEstimate: null, observedAt: minutesAgo(now, 1), stale: false },
-    ],
-    creditMinor: empty ? null : 4100,
-    warning: !empty,
-  });
+  const call = <T>(value: () => T, signal?: AbortSignal) => fixtureCall(options, value, signal);
+  const goals: GoalSummary[] = empty ? [] : fixtureGoals(now, story);
+  let rules: PermissionRule[] = empty ? [] : fixtureRules(now);
+  const moves = new Map<string, Move>(empty ? [] : fixtureMoves(now).map((move) => [move.id, move]));
+  const queue = new Map<string, HeavyQueueItem>(empty || (story !== "saturated" && story !== "placement") ? [] : fixtureHeavyQueue(now).map((item) => [item.id, item]));
+  const capacity = empty ? { reclaim: [], jobComputers: [], pausedComputerIds: [], plan: null } : fixtureCapacity(story);
+  const decided = new Set<string>();
+  const rulesResponse = () => ({ rules, hardDeny: FIXTURE_HARD_DENY, audit: rules.map((rule) => ({ id: `ev-${rule.id}`, ruleId: rule.id, kind: "created" as const, commandKind: rule.commandKind, at: rule.createdAt })) });
+  const findReclaim = (id: string): ReclaimProposal => {
+    const proposal = capacity.reclaim.find((entry) => entry.id === id);
+    if (!proposal) throw new Error("not_found");
+    return proposal;
+  };
 
   return {
     goals: {
-      list: (_input, call) => fixtureCall(options, () => ({ programs: empty ? [] : [program(goals)], program: empty ? null : program(goals), goals, nextCursor: null }), call?.signal),
-      get: ({ goalId }, call) => fixtureCall(options, (): GoalDetail => {
+      list: (_input, c) => call(() => {
+        const program = empty ? null : fixtureProgram(goals, story);
+        return { programs: program ? [program] : [], program, goals, nextCursor: null };
+      }, c?.signal),
+      get: ({ goalId }, c) => call(() => {
         const goal = goals.find((entry) => entry.id === goalId);
         if (!goal) throw new Error("not_found");
-        return {
-          goal,
-          stall: goal.state === "stalled" ? { since: minutesAgo(now, 42), reason: "ws9-d2 no progress" } : null,
-          layers: Array.from({ length: goal.layersPlanned }, (_, index) => ({
-            ordinal: index + 1, title: `Layer ${index + 1}`, prNumber: index < goal.layersDone + 1 ? 4200 + index : null, branch: null,
-            state: index < goal.layersDone ? "merged" : index === goal.layersDone ? "review" : "planned", reviewScore: index < goal.layersDone ? 5 : null,
-            ci: index < goal.layersDone ? "pass" : "unknown",
-          })),
-          findings: goal.findingsLine ? [{ severity: "P1", title: "Dock overlaps the status bar on Electron", path: "desktop/src/renderer/src/features/desktop-shell/Dock.tsx", line: 88, prNumber: 4201 }] : [],
-          qa: [{ surface: "web_desktop", result: goal.qa }, { surface: "electron", result: "not_reported" }, { surface: "web_canvas", result: "not_reported" }, { surface: "mobile", result: "not_reported" }],
-          children: [{ nodeId: `${goal.id}-d2`, label: `${goal.id}-d2`, harness: "codex", state: goal.state === "stalled" ? "blocked" : "working", computerName: "Main computer" }],
-        };
-      }, call?.signal),
+        return fixtureGoalDetail(goal, now, story);
+      }, c?.signal),
     },
-    fleet: { get: (call) => fixtureCall(options, fleet, call?.signal) },
+    fleet: {
+      get: (c) => call(() => (empty
+        ? { computers: [], accounts: [], creditMinor: null, creditLimitMinor: null, agents: [], limits: [], warning: false, observedAt: now().toISOString() }
+        : fixtureFleet(now, story)), c?.signal),
+    },
     moves: {
-      options: (_input, call) => fixtureCall(options, () => [
-        { target: { harness: "codex", accountId: "acct-codex" }, label: "Codex", computerName: "Main computer", usageLeftPct: 82, recommended: true, disabledReason: null },
-        { target: { harness: "claude", accountId: "acct-claude" }, label: "Claude Max", computerName: "Main computer", usageLeftPct: 18, recommended: false, disabledReason: null },
-        { target: { harness: "codex", accountId: "acct-codex-build" }, label: "Codex", computerName: "build-server", usageLeftPct: null, recommended: false, disabledReason: "Codex is signed out on build-server" },
-      ], call?.signal),
-      start: (input, call) => fixtureCall(options, () => input.nodeIds.map((nodeId, index) => {
-        const move: Move = { id: `move-${moves.size + index + 1}`, nodeId, newNodeId: `${nodeId}-moved`, from: { harness: "claude", accountId: "acct-claude" }, to: input.to, initiator: "owner", state: "done", error: null, revision: 0, createdAt: now().toISOString(), finishedAt: now().toISOString() };
+      list: (c) => call(() => [...moves.values()], c?.signal),
+      options: ({ nodeId }, c) => call(() => fixtureMoveOptions(nodeId), c?.signal),
+      start: (input, c) => call(() => input.nodeIds.map((nodeId, index) => {
+        const move: Move = {
+          id: `move-${moves.size + index + 1}`, nodeId, newNodeId: null, from: { harness: "claude", accountId: "acct-claude-max" }, to: input.to, initiator: "owner",
+          agentLabel: nodeId, fromLabel: "Claude", toLabel: input.to.harness, toComputerName: "Main computer", summaryBytes: null, approvalsReset: 0,
+          state: "requested", error: null, revision: 0, createdAt: now().toISOString(), finishedAt: null,
+        };
         moves.set(move.id, move);
         return move;
-      }), call?.signal),
-      get: ({ moveId }, call) => fixtureCall(options, () => {
+      }), c?.signal),
+      get: ({ moveId }, c) => call(() => {
         const move = moves.get(moveId);
         if (!move) throw new Error("not_found");
         return move;
-      }, call?.signal),
-      cancel: ({ moveId }, call) => fixtureCall(options, () => {
+      }, c?.signal),
+      cancel: ({ moveId, baseRevision }, c) => call(() => {
         const move = moves.get(moveId);
         if (!move) throw new Error("not_found");
-        return move;
-      }, call?.signal),
+        if (move.revision !== baseRevision) throw new Error("conflict");
+        // MC-4.7: cancel works until stopping_old starts.
+        if (["stopping_old", "done", "failed", "cancelled"].includes(move.state)) throw new Error("conflict");
+        const next: Move = { ...move, state: "cancelled", revision: move.revision + 1, finishedAt: now().toISOString() };
+        moves.set(moveId, next);
+        return next;
+      }, c?.signal),
     },
     permissionRules: {
-      list: (call) => fixtureCall(options, () => ({ rules, hardDeny: [...HARD_DENY_KINDS], audit: rules.map((rule) => ({ id: `ev-${rule.id}`, ruleId: rule.id, kind: "created" as const, commandKind: rule.commandKind, at: rule.createdAt })) }), call?.signal),
-      revoke: ({ ruleId, baseRevision }, call) => fixtureCall(options, () => {
+      list: (c) => call(rulesResponse, c?.signal),
+      create: (input, c) => call(() => {
+        const approval = fixtureActivity(now, rules).approvals.find((entry) => entry.approvalId === input.approvalId);
+        if (!approval) throw new Error("not_found");
+        if (!approval.commandKind || approval.hardDeny) throw new Error("not_ruleable");
+        const rule: PermissionRule = {
+          id: `rule-${rules.length + 1}`, scope: input.scope, scopeLabel: input.scope === "agent" ? approval.agentLabel : approval.projectLabel, originLabel: approval.agentLabel,
+          commandKind: approval.commandKind, matchPrefix: input.matchPrefix ?? approval.suggestedPrefix, createdVia: "studio", useCount: 1, lastUsedAt: now().toISOString(),
+          createdAt: now().toISOString(), expiresAt: minutesAgo(now, -30 * 1_440), revision: 0,
+        };
+        rules = [...rules, rule];
+        decided.add(input.approvalId);
+        return rule;
+      }, c?.signal),
+      revoke: ({ ruleId, baseRevision }, c) => call(() => {
         const rule = rules.find((entry) => entry.id === ruleId);
         if (!rule) throw new Error("not_found");
         if (rule.revision !== baseRevision) throw new Error("conflict");
         rules = rules.filter((entry) => entry.id !== ruleId);
-        return { rules, hardDeny: [...HARD_DENY_KINDS], audit: [] };
-      }, call?.signal),
+        return rulesResponse();
+      }, c?.signal),
+    },
+    activity: {
+      get: (c) => call(() => {
+        if (empty) return { suggestion: null, approvals: [], today: [], ruleCount: 0, ruleUses: 0, needsYou: [] };
+        const activity = fixtureActivity(now, rules);
+        return { ...activity, suggestion: activity.suggestion && !decided.has(activity.suggestion.approvalId) ? activity.suggestion : null, approvals: activity.approvals.filter((entry) => !decided.has(entry.approvalId)) };
+      }, c?.signal),
+      decide: ({ approvalId }, c) => call(() => {
+        decided.add(approvalId);
+        return { decided: true as const };
+      }, c?.signal),
     },
     heavyQueue: {
-      list: (_input, call) => fixtureCall(options, () => (empty ? [] : [{ id: "hq-1", computerId: "computer:build-server", kind: "race_test" as const, label: "ws9 race · pnpm test", position: 1, estimate: "~6 min", state: "queued" as const, queuedAt: minutesAgo(now, 3) }]), call?.signal),
-      startAnyway: ({ id }, call) => fixtureCall(options, () => ({ id, computerId: "computer:build-server", kind: "race_test" as const, label: "ws9 race · pnpm test", position: 1, estimate: null, state: "started_anyway" as const, queuedAt: minutesAgo(now, 3) }), call?.signal),
+      list: ({ computerId }, c) => call(() => [...queue.values()].filter((item) => item.state === "queued" && (!computerId || item.computerId === computerId)), c?.signal),
+      startAnyway: ({ id }, c) => call(() => {
+        const item = queue.get(id);
+        if (!item) throw new Error("not_found");
+        const running = [...queue.values()].filter((entry) => entry.computerId === item.computerId && entry.state === "started_anyway").length;
+        if (running >= FIXTURE_SLOT_LIMIT) throw new Error("slot_limit");
+        const next: HeavyQueueItem = { ...item, state: "started_anyway" };
+        queue.set(id, next);
+        return next;
+      }, c?.signal),
+      runElsewhere: ({ id }, c) => call(() => {
+        const item = queue.get(id);
+        if (!item) throw new Error("not_found");
+        if (item.kind !== "spawn" || !item.runOnComputerName) throw new Error("conflict");
+        const next: HeavyQueueItem = { ...item, state: "moved" };
+        queue.set(id, next);
+        return next;
+      }, c?.signal),
     },
-    pages: { get: ({ lineageId }, call) => fixtureCall(options, () => agentPage(lineageId, now), call?.signal) },
-    refs: { search: ({ q }, call) => fixtureCall(options, () => (empty ? [] : [{ kind: "result" as const, lineageId: "ws9-ux", blockId: null, label: `ux-pass/result · ${q}`, archived: false }]), call?.signal) },
-    backlinks: { list: ({ lineageId }, call) => fixtureCall(options, () => (empty ? [] : [{ from: { lineageId: "ws4", label: "ws4-a3", harness: "codex" }, blockId: "b-ws4-1", excerpt: `Mentioned @${lineageId}/result`, at: minutesAgo(now, 9) }]), call?.signal) },
+    pages: {
+      get: ({ lineageId }, c) => call(() => fixturePage(lineageId, now), c?.signal),
+      send: (input, c) => call(() => ({ sent: true as const, blockId: `b-sent-${input.clientRequestId.slice(0, 8)}` }), c?.signal),
+    },
+    refs: { search: ({ q }, c) => call(() => (empty ? [] : fixtureMentions(q)), c?.signal) },
+    backlinks: { list: ({ lineageId }, c) => call(() => (empty ? [] : fixtureBacklinks(lineageId, now)), c?.signal) },
     capacity: {
-      get: (call) => fixtureCall(options, (): CapacityOverview => (empty ? { reclaim: [], jobComputers: [], pausedComputerIds: [] } : {
-        reclaim: [{ id: "rc-1", computerId: "computer:build-server", computerName: "build-server", pressure: "warn", state: "proposed", items: [
-          { id: "rc-1a", kind: "stale_build_cache", label: "Turbo cache · matrix-os", bytes: 2_400_000_000 },
-          { id: "rc-1b", kind: "finished_worktree", label: "ws9-d1 worktree", bytes: 700_000_000 },
-        ] }],
-        jobComputers: [{ id: "job-1", goalId: "ws9", label: "job · ws9-race", state: "running", archiveExpiresAt: null }],
-        pausedComputerIds: [],
-      }), call?.signal),
+      get: (c) => call(() => capacity, c?.signal),
+      reclaim: ({ proposalId, itemIds, baseRevision }, c) => call(() => {
+        const proposal = findReclaim(proposalId);
+        if (proposal.revision !== baseRevision) throw new Error("conflict");
+        if (itemIds.some((id) => !proposal.items.some((item) => item.id === id))) throw new Error("not_reclaimable");
+        Object.assign(proposal, { state: "done", revision: proposal.revision + 1 });
+        return proposal;
+      }, c?.signal),
+      dismiss: ({ proposalId, baseRevision }, c) => call(() => {
+        const proposal = findReclaim(proposalId);
+        if (proposal.revision !== baseRevision) throw new Error("conflict");
+        Object.assign(proposal, { state: "dismissed", revision: proposal.revision + 1 });
+        return proposal;
+      }, c?.signal),
+      quoteJobComputer: ({ goalId, jobLabel }, c) => call(() => fixtureQuote(now, goalId, jobLabel), c?.signal),
+      createJobComputer: ({ quoteId }, c) => call(() => {
+        if (quoteId !== "quote-1") throw new Error("not_found");
+        return { id: "job-8", goalId: "ws9", label: "job · ws9-race", state: "requested" as const, archiveExpiresAt: null };
+      }, c?.signal),
+      resumeArchive: ({ jobComputerId }, c) => call(() => {
+        if (!capacity.jobComputers.some((job) => job.id === jobComputerId)) throw new Error("not_found");
+        return { queued: true as const };
+      }, c?.signal),
+      keepArchive: ({ jobComputerId }, c) => call(() => {
+        const job = capacity.jobComputers.find((entry) => entry.id === jobComputerId);
+        if (!job) throw new Error("not_found");
+        job.archiveExpiresAt = null;
+        return job;
+      }, c?.signal),
     },
   };
+}
+
+/** "Run tests", never the enum (shared by the Activity card, rules page and mobile rows). */
+export function commandKindLabel(kind: PermissionRule["commandKind"]): string {
+  return COMMAND_KIND_LABEL[kind];
 }
