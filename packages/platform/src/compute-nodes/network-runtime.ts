@@ -1,7 +1,8 @@
 import { sql } from "kysely";
-import { hasVerifiedClerkBrowserSession, type ClerkAuth } from "../clerk-auth.js";
+import type { ClerkAuth } from "../clerk-auth.js";
 import type { PlatformDB } from "../db.js";
 import { runPlatformMigration } from "../migration-runner.js";
+import { computeEnrollmentOwner } from "./owner-session.js";
 import { createManagedEnrollmentApp } from "./managed-enrollment-app.js";
 import { HeadscaleController } from "./headscale-controller.js";
 import { cleanNetworkGrant } from "./network-cleanup.js";
@@ -30,12 +31,8 @@ export async function createComputeNetworkRuntime(deps: {
   const routes = createManagedEnrollmentApp({
     db: deps.db, managed, publicOrigin: origin, canIssue: deps.canIssue,
     edgeSecret: deps.env.EDGE_ROUTER_SECRET, installerSha256: deps.env.MATRIX_NODE_INSTALLER_SHA256,
-    async humanOwner(request) {
-      const bearer = /^Bearer ([^\s,]{1,8192})$/.exec(request.headers.get("authorization") ?? "")?.[1];
-      if (!bearer || !deps.clerkAuth) return null;
-      const identity = await deps.clerkAuth.verify(bearer);
-      return identity.userId && hasVerifiedClerkBrowserSession(identity, identity.userId) ? identity.userId : null;
-    },
+    humanOwner: computeEnrollmentOwner({ db: deps.db, clerkAuth: deps.clerkAuth,
+      platformJwtSecret: deps.env.PLATFORM_JWT_SECRET ?? "", publicOrigin: origin }),
   });
   await deps.db.ready;
   await runPlatformMigration(deps.db.kysely, async trx => {

@@ -38,7 +38,7 @@ function coarsePrefix(source: string) {
 
 export function createManagedEnrollmentApp(deps: {
   db: PlatformDB; managed?: { controller: HeadscaleController; loginServer: string }; publicOrigin: string;
-  /** Resolved by the host using an explicit verified Clerk browser-session bearer. */
+  /** Resolved by the host from a verified human Web session or trusted Desktop bearer. */
   humanOwner(request: Request): Promise<string | null>;
   canIssue(): Promise<boolean>; edgeSecret?: string;
   /** Published SHA-256 of the matrix-node installer (WS-2 release); Studio's command needs it. */
