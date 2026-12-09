@@ -1,4 +1,5 @@
-import { useEffect, useId, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
@@ -21,11 +22,12 @@ function DesktopStudioGalleryOverlay() {
 
 function GalleryNotification({ children }: { children: ReactNode }) {
   const id = useId();
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
-    toast.custom(() => <>{children}</>, { id, duration: Infinity, dismissible: false });
+    toast.custom(() => <div ref={setContainer} />, { id, duration: Infinity, dismissible: false });
     return () => { toast.dismiss(id); };
-  }, [children, id]);
-  return null;
+  }, [id]);
+  return container ? createPortal(children, container) : null;
 }
 
 /** Electron host for the Figma comparison gallery: open with `#studio-gallery` while both flags are on. */
