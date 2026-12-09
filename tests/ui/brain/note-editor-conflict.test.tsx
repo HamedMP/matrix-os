@@ -120,7 +120,7 @@ describe("Brain note editor conflicts", () => {
     const vault = fakeVault({});
     render(<BrainSurface client={vault.client} computerName="Main computer" />);
     expect(await screen.findByText("Your brain is empty")).toBeTruthy();
-    expect(screen.getByText("Start today’s note or connect your tools.")).toBeTruthy();
+    expect(screen.getByText("Start a note or connect your tools.")).toBeTruthy();
     expect(screen.queryByText(/Meet your brain/)).toBeNull();
     const empty = screen.getByText("Your brain is empty").closest(".mxb-empty") as HTMLElement;
     fireEvent.click(within(empty).getByRole("button", { name: /New note/ }));

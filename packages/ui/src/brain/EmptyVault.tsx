@@ -13,7 +13,7 @@ export function EmptyVault({ onStartWriting, busy, onMeet }: EmptyVaultProps) {
     <div className="mxb-empty">
       <div className="mxb-empty__icon" aria-hidden="true"><Brain size={18} strokeWidth={1.75} /></div>
       <h2 className="mxb-empty__title">Your brain is empty</h2>
-      <p className="mxb-empty__body">Start today’s note or connect your tools.</p>
+      <p className="mxb-empty__body">Start a note or connect your tools.</p>
       <div className="mxb-empty__actions">
         {onMeet && (
           <button type="button" className="mxb-button mxb-button--primary" onClick={onMeet}>
