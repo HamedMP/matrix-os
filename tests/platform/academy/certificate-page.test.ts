@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
-import { createAcademyCertificateRoutes } from '../../../packages/platform/src/academy/certificate-routes.js';
+import { academyCertificatesInstalled, createAcademyCertificateRoutes } from '../../../packages/platform/src/academy/certificate-routes.js';
 import { buildPlatformRuntimeVerificationToken } from '../../../packages/platform/src/platform-token.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
@@ -17,8 +17,10 @@ const CERT = { holderName: 'Sara <b>Lindqvist</b>', trackTitle: 'Agentic coding'
 describe('academy certificate pages', () => {
   let db: PlatformDB;
   let enabled = true;
+  let academyOn = new Set(['user_sara', 'user_omar']);
   beforeEach(async () => {
     enabled = true;
+    academyOn = new Set(['user_sara', 'user_omar']);
     ({ db } = await createTestPlatformDb());
     for (const [handle, user] of [['sara', 'user_sara'], ['omar', 'user_omar']] as const) {
       await insertUserMachine(db, { machineId: `m-${handle}`, clerkUserId: user, handle, status: 'running', imageVersion: 'b1', provisionedAt: T0, activationState: 'authorized' });
@@ -26,7 +28,7 @@ describe('academy certificate pages', () => {
   });
   afterEach(async () => { await destroyTestPlatformDb(db); });
 
-  const app = () => createAcademyCertificateRoutes({ db, platformSecret: SECRET, enabled: () => enabled });
+  const app = () => createAcademyCertificateRoutes({ db, platformSecret: SECRET, installed: () => enabled, academyOn: async (user) => academyOn.has(user) });
   const bearer = (handle: string) => `Bearer ${buildPlatformRuntimeVerificationToken({ handle, machineId: `m-${handle}`, runtimeSlot: 'primary' }, SECRET, 1)}`;
   const put = (a: ReturnType<typeof app>, body: unknown, handle = 'sara', slug = SLUG) => a.request(`/internal/academy/runtimes/${handle}/certificates/${slug}`, {
     method: 'PUT', body: JSON.stringify(body), headers: { authorization: bearer(handle), 'content-type': 'application/json' },
@@ -66,11 +68,38 @@ describe('academy certificate pages', () => {
     expect((await a.request(`/public/academy/certificates/${SLUG}`)).status).toBe(404);
   });
 
-  it('hides every page behind the kill switch', async () => {
+  // Fault: certificate publishing or verification live while the capability is not installed.
+  it('is off unless MATRIX_ACADEMY_CERTIFICATES is explicitly on', () => {
+    expect(academyCertificatesInstalled({})).toBe(false);
+    expect(academyCertificatesInstalled({ MATRIX_ACADEMY_CERTIFICATES: '' })).toBe(false);
+    expect(academyCertificatesInstalled({ MATRIX_ACADEMY_CERTIFICATES: 'off' })).toBe(false);
+    expect(academyCertificatesInstalled({ MATRIX_ACADEMY_CERTIFICATES: 'yes' })).toBe(false);
+    expect(academyCertificatesInstalled({ MATRIX_ACADEMY_CERTIFICATES: ' ON ' })).toBe(true);
+  });
+
+  it('refuses publish and verification without the capability, and still lets the owner revoke', async () => {
     const a = app();
     await put(a, CERT);
     enabled = false;
     expect((await a.request(`/public/academy/certificates/${SLUG}`)).status).toBe(404);
-    expect((await put(a, CERT)).status).toBe(503);
+    expect((await put(a, CERT, 'sara', 'BbCdEfGhIjKlMnOpQrStUv')).status).toBe(503);
+    expect((await a.request(`/internal/academy/runtimes/sara/certificates/${SLUG}`, { method: 'DELETE', headers: { authorization: bearer('sara') } })).status).toBe(204);
+    enabled = true;
+    expect((await a.request(`/public/academy/certificates/${SLUG}`)).status).toBe(404);
+  });
+
+  // Fault: an owner with Academy rolled out off can publish, or their page stays public.
+  it('refuses publish and verification with the owner\'s Academy flag off, and still lets the owner revoke', async () => {
+    const a = app();
+    expect((await put(a, CERT)).status).toBe(204);
+    academyOn.delete('user_sara');
+    expect((await a.request(`/public/academy/certificates/${SLUG}`)).status).toBe(404);
+    expect((await put(a, CERT, 'sara', 'BbCdEfGhIjKlMnOpQrStUv')).status).toBe(503);
+    expect((await a.request(`/internal/academy/runtimes/sara/certificates/${SLUG}`, { method: 'DELETE', headers: { authorization: bearer('sara') } })).status).toBe(204);
+    academyOn.add('user_sara');
+    expect((await a.request(`/public/academy/certificates/${SLUG}`)).status).toBe(404);
+    // A failing flag lookup reads as off.
+    const failing = createAcademyCertificateRoutes({ db, platformSecret: SECRET, installed: () => true, academyOn: async () => { throw new Error('posthog down'); } });
+    expect((await put(failing, CERT)).status).toBe(503);
   });
 });

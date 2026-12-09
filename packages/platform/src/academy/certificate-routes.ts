@@ -50,17 +50,44 @@ function fail(c: Context, status: 400 | 401 | 404 | 409 | 503, code: string): Re
   return c.json({ error: code === 'unavailable' ? 'Service unavailable' : 'Request refused', code }, status);
 }
 
-export function createAcademyCertificateRoutes(deps: { db: PlatformDB; platformSecret: string; enabled?: () => boolean }): Hono {
+/** `MATRIX_ACADEMY_CERTIFICATES` installs the pages only when explicitly `on`; unset or anything else is off. */
+export function academyCertificatesInstalled(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env.MATRIX_ACADEMY_CERTIFICATES?.trim().toLowerCase() === 'on';
+}
+
+export interface AcademyCertificateRouteDeps {
+  db: PlatformDB;
+  platformSecret: string;
+  /** The installed capability (env switch). Default off. */
+  installed: () => boolean;
+  /** The owner's `studio_v2_academy` rollout. Publishing and the public page need both; a failure reads as off. */
+  academyOn: (clerkUserId: string) => Promise<boolean>;
+}
+
+/**
+ * Publishing and the public page need the capability AND the owner's Academy rollout; otherwise publish answers
+ * 503 and the page 404. Revocation (DELETE) always works for the authenticated owner, so turning Academy off
+ * never strands a public page.
+ */
+export function createAcademyCertificateRoutes(deps: AcademyCertificateRouteDeps): Hono {
   const app = new Hono();
-  const enabled = deps.enabled ?? (() => true);
   const viewLimiter = createBoundedRateLimiter(VIEWS_PER_MINUTE);
+  const rolledOut = async (clerkUserId: string): Promise<boolean> => {
+    try {
+      return await deps.academyOn(clerkUserId);
+    } catch (error: unknown) {
+      console.warn('[academy] flag lookup failed', error instanceof Error ? error.name : 'unknown');
+      return false;
+    }
+  };
 
   app.put('/internal/academy/runtimes/:handle/certificates/:slug',
     bodyLimit({ maxSize: STORE_BODY_LIMIT, onError: (c) => fail(c, 400, 'invalid_request') }), async (c) => {
       try {
-        if (!enabled()) return fail(c, 503, 'unavailable');
+        if (!deps.installed()) return fail(c, 503, 'unavailable');
         const machine = await authenticateRuntime(c, deps.db, deps.platformSecret);
         if (!machine || !(await getAccountDeletionAdmission(deps.db, machine.clerkUserId)).newWorkAllowed) return fail(c, 401, 'unauthorized');
+        if (!(await rolledOut(machine.clerkUserId))) return fail(c, 503, 'unavailable');
         const slug = SlugSchema.safeParse(c.req.param('slug'));
         let raw: unknown;
         try { raw = await c.req.json(); } catch (error: unknown) {
@@ -109,11 +136,11 @@ export function createAcademyCertificateRoutes(deps: { db: PlatformDB; platformS
     if (!viewLimiter.check('direct')) return page('Slow down', '<main><h1>Too many requests</h1><p>Try again in a minute.</p></main>', 429);
     const notFound = () => page('Not found', '<main><h1>This certificate is not available</h1><p>Its owner may have made it private.</p></main>', 404);
     const slug = SlugSchema.safeParse(c.req.param('slug'));
-    if (!slug.success || !enabled()) return notFound();
+    if (!slug.success || !deps.installed()) return notFound();
     try {
       const row = await deps.db.executor.selectFrom('academy_public_certificates')
-        .select(['holder_name', 'track_title', 'track_version', 'lesson_count', 'issued_at']).where('slug', '=', slug.data).executeTakeFirst();
-      if (!row) return notFound();
+        .select(['clerk_user_id', 'holder_name', 'track_title', 'track_version', 'lesson_count', 'issued_at']).where('slug', '=', slug.data).executeTakeFirst();
+      if (!row || !(await rolledOut(row.clerk_user_id))) return notFound();
       const cert = PublicCertificateSchema.safeParse({
         holderName: row.holder_name, trackTitle: row.track_title, trackVersion: row.track_version, lessonCount: row.lesson_count, issuedAt: new Date(row.issued_at).toISOString(),
       });
