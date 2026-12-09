@@ -15,5 +15,5 @@
 .team-assignment-picker strong { font: var(--studio-text-body-medium); }
 .team-assignment-picker small { font: var(--studio-text-caption); color: var(--studio-text-muted); }
 .team-assignment-picker .st-btn > small { margin-left: auto; }
-.team-assignment-avatar { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--studio-brand-on-accent); background: var(--studio-avatar-purple, var(--studio-action-primary)); font: var(--studio-text-caption-medium); }
+.team-assignment-picker .team-avatar { width: 20px; height: 20px; font: var(--studio-text-caption-medium); }
 .team-assignment-avatar[data-kind="rabbit"] { border-radius: var(--studio-radius-sm); background: var(--studio-brand-accent); }

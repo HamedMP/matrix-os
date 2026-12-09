@@ -19,7 +19,7 @@ export function TicketAssigneePicker({ ticketKey, selected, members, onSelect }:
       if (!options.length) return null;
       return <section key={kind}><h3>{kind === "person" ? "People" : "Rabbits"}</h3>
         {options.map(member => <Button key={member.actor} tone="studio" size="md" variant="ghost" aria-pressed={selected === member.actor} onClick={() => onSelect(member)}>
-          <span className="team-assignment-avatar" data-kind={kind} aria-hidden>{member.name[0]}</span>
+          <span className="team-avatar team-assignment-avatar" data-kind={kind} data-color={member.avatarColor} aria-hidden>{member.name[0]}</span>
           <span><strong>{member.name}</strong><small>{member.detail}</small></span>
           <small>{member.open} open</small>{member.actor === selected && <Check size={14} />}
         </Button>)}
