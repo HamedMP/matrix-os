@@ -9,7 +9,7 @@ const REDACTED = "[redacted]";
 // Transcripts can stop midway through a PEM block or a quoted value.
 const privateKey = /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
 const credentialHeader = /\b(?:set-cookie|cookie|(?:proxy-)?authorization):[^\r\n]*/gi;
-const assignment = /(?:password|passwd|secret|token|cookie|credential|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[=:]\s*(?:"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s,;}]+)/gi;
+const assignment = /(?:password|passwd|secret|token|cookie|credential|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[=:]\s*(?:"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|\S+)/gi;
 
 /** Scrub the complete source before taking the UTF-8 excerpt used for MC-4 or BM-4. */
 export function redactHandoffText(text: string): string {

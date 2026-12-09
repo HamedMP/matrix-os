@@ -24,6 +24,13 @@ describe("text passed to a replacement agent or inlined mention", () => {
       .toBe("Work saved.\n[redacted]");
   });
 
+  it("removes an entire unquoted credential containing punctuation", () => {
+    const text = "password=fixture-part-one,fixture-part-two;fixture-part-three\nResume the saved task.";
+    const safe = redactHandoffText(text);
+    expect(safe).not.toContain("fixture-part");
+    expect(safe).toContain("Resume the saved task.");
+  });
+
   it("passes printable text to the replacement terminal", () => {
     expect(redactHandoffText("\x1b[31mSaved\x1b[0m\x03\rNext line")).toBe("Saved\nNext line");
   });
