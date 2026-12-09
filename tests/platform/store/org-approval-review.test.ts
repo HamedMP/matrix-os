@@ -105,3 +105,68 @@ describe('the approval toggle only turns a reviewed approval on or off', () => {
     await expect(setOrgApproval(db, 'user_maya', 'org_acme', 'mail-digest', false)).rejects.toMatchObject({ code: 'forbidden' });
   });
 });
+
+// Codex r8 P0-2. Outcome: an org's admins see only listings they could be served.
+// Fault: a request needed only that the requester could see the listing. A publisher in an org
+// asked that org to approve their own link-only listing, and its admins were shown the private
+// release and everything it can do. The queue also joined the listing as it is now, so a listing
+// that turned private kept showing its (new) name.
+describe('the org queue and approvals show only listings the org can be served', () => {
+  it('a member cannot ask the org about their own link-only listing', async () => {
+    await listing('ben-private', MAIL, { visibility: 'link', owner: 'user_ben' });
+    await expect(ask('ben-private', 'user_ben')).rejects.toMatchObject({ code: 'not_found' });
+    expect((await store()).queue.map(r => r.listingId)).not.toContain('ben-private');
+  });
+
+  it('an org-only listing can be asked about in its own org and in no other', async () => {
+    await listing('other-internal', MAIL, { visibility: 'org', orgId: 'org_other' });
+    // A member of both orgs can be served it, but org_acme's admins cannot.
+    await expect(ask('other-internal', 'user_dual', 'org_acme')).rejects.toMatchObject({ code: 'not_found' });
+    const asked = await ask('other-internal', 'user_dual', 'org_other');
+    expect((await store('org_other')).queue.map(r => r.id)).toContain(asked.id);
+    expect((await store('org_acme')).queue.map(r => r.listingId)).not.toContain('other-internal');
+  });
+
+  it('a request written for a private listing is not shown to the org\'s admins and cannot be approved', async () => {
+    // What the earlier rule allowed: the publisher's request for their link-only listing.
+    await db.executor.insertInto('org_store_requests').values({ id: '00000000-0000-4000-8000-000000000001', org_id: 'org_acme', requester_clerk_id: 'user_ben', requester_name: 'ben', listing_id: 'ben-private', reason: '', scopes: '["gmail.send_email"]', decided_by: null, created_at: new Date().toISOString(), decided_at: null, version_id: 'ben-private@1' }).execute();
+    const seen = await store();
+    expect(seen.queue.map(r => r.listingId)).not.toContain('ben-private');
+    expect(JSON.stringify(seen)).not.toContain('ben-private');
+    // The requester does not get it back through the org store either.
+    expect((await getOrgStore(db, 'user_ben', 'org_acme')).queue.map(r => r.listingId)).not.toContain('ben-private');
+    await expect(decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: '00000000-0000-4000-8000-000000000001', baseRevision: 1, decision: 'approved', versionId: 'ben-private@1', scopesDigest: 'a'.repeat(64) })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await approvalRow('ben-private')).toBeUndefined();
+  });
+
+  it('a listing that turns private leaves the queue and the approved list, name and scopes included', async () => {
+    await listing('went-private', MAIL);
+    await listing('approved-then-private', MAIL);
+    const waiting = await ask('went-private');
+    await approve((await ask('approved-then-private')).id);
+    const before = await store();
+    expect(before.queue.map(r => r.listingId)).toContain('went-private');
+    expect(before.approved.map(a => a.listingId)).toContain('approved-then-private');
+
+    // The publisher makes both link-only and renames them.
+    await db.executor.updateTable('store_listings').set({ visibility: 'link', name: 'Secret plan' }).where('id', 'in', ['went-private', 'approved-then-private']).execute();
+    const after = await store();
+    expect(after.queue.map(r => r.listingId)).not.toContain('went-private');
+    expect(after.approved.map(a => a.listingId)).not.toContain('approved-then-private');
+    expect(JSON.stringify(after)).not.toContain('Secret plan');
+    // An admin who still holds the request cannot approve what they could not be shown now.
+    const held = before.queue.find(r => r.id === waiting.id)!;
+    await expect(decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: held.id, baseRevision: held.revision, decision: 'approved', versionId: held.versionId!, scopesDigest: held.scopesDigest })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await statusOf(waiting.id)).toBe('pending');
+    // Taking the approval away is always allowed; giving it back needs a listing they can be shown.
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'approved-then-private', false);
+    await expect(setOrgApproval(db, 'user_rosa', 'org_acme', 'approved-then-private', true)).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('a listing that is taken down leaves the queue too', async () => {
+    await listing('taken-down', MAIL);
+    await ask('taken-down');
+    await db.executor.updateTable('store_listings').set({ status: 'removed' }).where('id', '=', 'taken-down').execute();
+    expect((await store()).queue.map(r => r.listingId)).not.toContain('taken-down');
+  });
+});

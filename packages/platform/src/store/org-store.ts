@@ -84,6 +84,28 @@ async function entitledLiveRelease(db: PlatformDB, listingId: string, userId: st
   return { versionId: row.versionId, version: row.version, capabilities: row.capabilities };
 }
 
+/**
+ * What an org, as an org, may be served: a live listing (`l`) that is public, or org-only for that
+ * same org. It is what the org's admins can be shown, whoever asks: a link-only listing is its
+ * publisher's alone, and another org's listing is that org's, even when the asking member could
+ * be served it themself. The rule is read from the listing as it is now, so a listing that turns
+ * private or is taken down leaves the org store with its name, its release and its scopes.
+ *
+ * Every org-store read and write about a listing applies it: asking (requestOrgApproval), the
+ * queue and the approved list (getOrgStore), approving (decideOrgRequest) and switching an
+ * approval on (setOrgApproval).
+ */
+function servedToOrg(orgId: string) {
+  return sql<boolean>`(l.status = 'live' AND (l.visibility = 'public' OR (l.visibility = 'org' AND l.org_id = ${orgId})))`;
+}
+
+/** The live release of a listing the org may be served (servedToOrg), or null. Null never tells a private listing from a missing one. */
+async function orgServedLiveRelease(db: PlatformDB, listingId: string, orgId: string): Promise<{ versionId: string; version: string; capabilities: unknown } | null> {
+  const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
+    .select(['v.id as versionId', 'v.version', 'v.capabilities']).where('l.id', '=', listingId).where('v.state', '=', 'live').where(servedToOrg(orgId)).executeTakeFirst();
+  return row ?? null;
+}
+
 /** A stored scope set, whole: a request's and an approval's are both complete, never a prefix. */
 function parseScopes(raw: unknown, max = STORE_SCOPE_SET_MAX): string[] {
   const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -114,11 +136,12 @@ export async function getOrgStore(db: PlatformDB, userId: string, orgId: string,
   let queueQuery = db.executor.selectFrom('org_store_requests as r').innerJoin('store_listings as l', 'l.id', 'r.listing_id')
     .leftJoin('store_listing_versions as v', join => join.onRef('v.id', '=', 'r.version_id').onRef('v.listing_id', '=', 'r.listing_id'))
     .select(['r.id', 'r.listing_id', 'l.name', 'l.live_version_id', 'r.requester_name', 'r.requester_clerk_id', 'r.reason', 'r.scopes', 'r.status', 'r.revision', 'r.created_at', 'v.id as version_id', 'v.version'])
-    .where('r.org_id', '=', orgId).where('r.status', '=', 'pending');
+    // Only listings the org may be served: a request for anything else is not shown to anyone here.
+    .where('r.org_id', '=', orgId).where('r.status', '=', 'pending').where(servedToOrg(orgId));
   if (role !== 'admin') queueQuery = queueQuery.where('r.requester_clerk_id', '=', userId);
   const queue = await queueQuery.orderBy('r.created_at', 'asc').limit(20).execute();
   const approved = await db.executor.selectFrom('org_store_listing_approvals as a').innerJoin('store_listings as l', 'l.id', 'a.listing_id')
-    .select(['a.listing_id', 'l.name', 'a.enabled', 'a.revision']).where('a.org_id', '=', orgId).orderBy('l.name').limit(100).execute();
+    .select(['a.listing_id', 'l.name', 'a.enabled', 'a.revision']).where('a.org_id', '=', orgId).where(servedToOrg(orgId)).orderBy('l.name').limit(100).execute();
   return {
     org: { id: orgId, name: org?.name ?? orgId }, role, memberCount: members.rows[0]?.n ?? 0,
     policy: policy?.install_policy ?? 'low_risk_instant', policyRevision: policy?.revision ?? 1,
@@ -166,8 +189,9 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
   await requireRole(db, input.userId, input.orgId, false);
   return db.transaction(async trx => {
     await lockOrgStore(trx, input.orgId);
-    // Only a release the member could install can be asked about (the same rule as the gate).
-    const live = await entitledLiveRelease(trx, input.listingId, input.userId);
+    // Only a release the org's admins can be shown can be asked about (servedToOrg). The member is
+    // in the org, so they can be served it too.
+    const live = await orgServedLiveRelease(trx, input.listingId, input.orgId);
     if (!live) throw new StoreError('not_found');
     if (input.versionId !== undefined && input.versionId !== live.versionId) throw new StoreError('conflict');
     const now = (input.now ?? new Date()).toISOString();
@@ -221,6 +245,9 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
       .returning(['listing_id', 'version_id', 'scopes']).executeTakeFirst();
     if (!updated) throw new StoreError('conflict');
     if (input.decision === 'declined') return { status: input.decision, versionId: updated.version_id, coversLive: false };
+    // What the org cannot be served now, its admins were not shown now: nothing to approve.
+    const served = await trx.executor.selectFrom('store_listings as l').select('l.id').where('l.id', '=', updated.listing_id).where(servedToOrg(input.orgId)).executeTakeFirst();
+    if (!served) throw new StoreError('conflict');
     const reviewed = updated.version_id === null ? undefined : await trx.executor.selectFrom('store_listing_versions').select(['id', 'capabilities'])
       .where('id', '=', updated.version_id).where('listing_id', '=', updated.listing_id).executeTakeFirst();
     if (!reviewed || reviewed.id !== input.versionId) throw new StoreError('conflict');
@@ -263,7 +290,9 @@ export async function setOrgApproval(db: PlatformDB, userId: string, orgId: stri
     await lockOrgStore(trx, orgId);
     let update = trx.executor.updateTable('org_store_listing_approvals').set({ enabled, revision: sql`revision + 1` })
       .where('org_id', '=', orgId).where('listing_id', '=', listingId);
-    if (enabled) update = update.where('version_id', 'is not', null);
+    // Switching on needs a listing the org may be served now; switching off is always allowed.
+    if (enabled) update = update.where('version_id', 'is not', null)
+      .where(sql<boolean>`EXISTS (SELECT 1 FROM store_listings l WHERE l.id = org_store_listing_approvals.listing_id AND ${servedToOrg(orgId)})`);
     const switched = await update.returning('listing_id').executeTakeFirst();
     if (!switched) throw new StoreError('conflict');
   });
