@@ -48,7 +48,7 @@ export function StudioIntegrationList<T extends IntegrationCatalogItem>({
 
   return (
     <div className="mx-connect" data-testid="integrations-grid" ref={listRef}>
-      <input type="search" className="mx-connect__search" aria-label="Search apps" placeholder={`Search ${services.length} apps`}
+      <input type="search" className="mx-connect__search" aria-label="Search apps" placeholder={services.length > 1 ? `Search ${services.length} apps` : "Search apps"}
         value={query} onChange={(event) => setQuery(event.target.value.slice(0, 80))} />
       {sections.map((section) => {
         const all = query.trim() !== "" || section.title === "Connected" || expanded.includes(section.title)

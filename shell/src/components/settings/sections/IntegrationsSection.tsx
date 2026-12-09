@@ -10,6 +10,8 @@ import {
   IntegrationsUnavailableError,
   INTEGRATIONS_UNAVAILABLE_NOTICE,
   PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE,
+  STUDIO_INTEGRATIONS_UNAVAILABLE_NOTICE,
+  STUDIO_PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE,
   type ConnectedService,
 } from "./integrations-helpers";
 import { GITHUB_DEVELOPER_SERVICE_ID, GmailConnectionChoice, useGmailConnectionChoice, IntegrationMarketplace, withGithubDeveloperCatalogEntry } from "@matrix-os/ui";
@@ -474,7 +476,9 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
               ) : null}
               {!loading && appsUnavailable ? (
                 <p role="status" className={studio ? "mx-connect-page__notice" : "rounded-lg border border-border/60 px-4 py-3 text-sm text-muted-foreground"}>
-                  {appsUnavailable === "preview" ? PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE : INTEGRATIONS_UNAVAILABLE_NOTICE}
+                  {studio
+                    ? (appsUnavailable === "preview" ? STUDIO_PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE : STUDIO_INTEGRATIONS_UNAVAILABLE_NOTICE)
+                    : (appsUnavailable === "preview" ? PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE : INTEGRATIONS_UNAVAILABLE_NOTICE)}
                 </p>
               ) : null}
 
