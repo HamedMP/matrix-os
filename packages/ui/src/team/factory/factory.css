@@ -25,7 +25,8 @@
 .fx-mark[data-source="Jira"] { background-image: url("../marks/jira.svg"); }
 .fx-mark[data-source="Slack"] { background-image: url("../marks/slack.svg"); }
 .fx-mark[data-source="GitHub"] { background-image: url("../marks/github.svg"); }
-[data-studio-theme="dark"] .fx-mark[data-source="GitHub"] { filter: invert(1); }
+[data-studio-theme="dark"] .fx-mark[data-source="GitHub"],
+[data-studio-theme="dark"] .fx-mark[data-source="Slack"] { filter: brightness(0) invert(1); }
 .fx-workers, .fx-side { border-left: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken, var(--studio-surface-chrome)); }
 .fx-workers { padding: 12px; }
 .fx-workers p { margin: 4px 0; font: var(--studio-text-small); }
