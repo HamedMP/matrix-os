@@ -1,0 +1,524 @@
+//! Reaching a machine behind a router (spec 2798 CI-D2, §3.2 "Behind NAT").
+//!
+//! A machine that is already on a tailnet through the system's Tailscale
+//! needs nothing from here. For one that is not, `matrix-node tailscale on`
+//! runs the machine's own `tailscaled` in user-space networking mode, as
+//! the owner and without root, with its socket and state under the node's
+//! state directory. The running node keeps that daemon up, and stops it
+//! when the node stops, when it is switched off, when the system's
+//! Tailscale comes online, or when an administrator's device policy
+//! forbids it. A Headscale server is used by naming it with
+//! `--login-server`.
+//!
+//! matrix-node does not ship or download Tailscale: `tailscale` and
+//! `tailscaled` must be installed on the machine.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::cli::Context;
+use crate::config::Config;
+use crate::env::EnvLookup;
+use crate::error::{Error, Result};
+use crate::exec::run_with_timeout;
+use crate::fsutil;
+use crate::paths::NodePaths;
+use crate::policy::{self, Action};
+use crate::reach::{parse_tailscale_status, TailscaleReach};
+
+const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
+const DAEMON_READY: Duration = Duration::from_secs(15);
+const DAEMON_STOP: Duration = Duration::from_secs(5);
+/// How long `tailscale up` may wait for the owner to sign in.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const SOCKET_PATH_LIMIT: usize = 100;
+/// Where Tailscale's programs are installed. Fixed paths, not `PATH`: the
+/// daemon handles this machine's network identity.
+const BIN_DIRS: [&str; 5] =
+    ["/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin", "/opt/homebrew/bin"];
+
+const MACOS_APP_CLI: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+
+/// The two Tailscale programs, where they were found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Programs {
+    pub cli: Option<PathBuf>,
+    pub daemon: Option<PathBuf>,
+}
+
+impl Programs {
+    pub fn find(env: EnvLookup<'_>) -> Programs {
+        #[cfg(debug_assertions)]
+        if let Some(dir) = env("MATRIX_NODE_TAILSCALE_BIN_DIR") {
+            // Tests only: release builds look in the fixed system paths.
+            let at = |name: &str| Some(Path::new(&dir).join(name)).filter(|path| path.is_file());
+            return Programs { cli: at("tailscale"), daemon: at("tailscaled") };
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = env;
+        let find =
+            |name: &str| BIN_DIRS.iter().map(|dir| Path::new(dir).join(name)).find(|path| path.is_file());
+        // The macOS app carries its own command-line program.
+        let app = Some(PathBuf::from(MACOS_APP_CLI)).filter(|path| path.is_file());
+        Programs { cli: find("tailscale").or(app), daemon: find("tailscaled") }
+    }
+}
+
+/// The user-space daemon's own files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TsPaths {
+    pub dir: PathBuf,
+}
+
+impl TsPaths {
+    pub fn new(paths: &NodePaths) -> TsPaths {
+        TsPaths { dir: paths.state_dir.join("tailscale") }
+    }
+
+    pub fn socket(&self) -> PathBuf {
+        self.dir.join("tailscaled.sock")
+    }
+
+    fn prepare(&self) -> Result<()> {
+        if self.socket().as_os_str().len() > SOCKET_PATH_LIMIT {
+            return Err(Error::local(format!(
+                "{} is too long a path for Tailscale's socket. Set MATRIX_NODE_STATE_DIR to a shorter directory.",
+                self.dir.display()
+            )));
+        }
+        fsutil::ensure_private_dir(&self.dir)
+    }
+}
+
+/// `tailscale status` of the system daemon (`socket` = `None`) or of the
+/// node's own. `None` when there is no daemon to ask.
+pub fn status(cli: &Path, socket: Option<&Path>) -> Option<TailscaleReach> {
+    let mut command = Command::new(cli);
+    if let Some(socket) = socket {
+        command.arg(format!("--socket={}", socket.display()));
+    }
+    command.args(["status", "--json", "--peers=false"]);
+    // `tailscale status` exits non-zero when logged out but still prints JSON.
+    parse_tailscale_status(&run_with_timeout(&mut command, STATUS_TIMEOUT).ok()?.stdout)
+}
+
+/// How this machine is on a tailnet, if it is: the system's Tailscale when
+/// that is online, otherwise the node's own daemon.
+pub fn reach(paths: &NodePaths, env: EnvLookup<'_>) -> Option<TailscaleReach> {
+    let cli = Programs::find(env).cli?;
+    let system = status(&cli, None);
+    if system.as_ref().is_some_and(|system| system.online) {
+        return system;
+    }
+    let own = TsPaths::new(paths);
+    let own = fsutil::is_real_dir(&own.dir).then(|| status(&cli, Some(&own.socket()))).flatten();
+    own.or(system)
+}
+
+/// A running `tailscaled`, stopped when this is dropped.
+pub struct Daemon {
+    child: Child,
+}
+
+impl Daemon {
+    /// Starts the user-space daemon and waits until it answers.
+    pub fn start(programs: &Programs, ts: &TsPaths) -> Result<Daemon> {
+        let (Some(cli), Some(daemon)) = (&programs.cli, &programs.daemon) else {
+            return Err(not_installed());
+        };
+        ts.prepare()?;
+        let mut command = Command::new(daemon);
+        command
+            .arg("--tun=userspace-networking")
+            .arg(format!("--socket={}", ts.socket().display()))
+            .arg(format!("--statedir={}", ts.dir.display()))
+            // Any free port: the system's own tailscaled may hold the usual one.
+            .arg("--port=0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child =
+            command.spawn().map_err(|err| Error::local(format!("tailscaled could not be started: {err}")))?;
+        let mut daemon = Daemon { child };
+        let deadline = Instant::now() + DAEMON_READY;
+        while status(cli, Some(&ts.socket())).is_none() {
+            if !daemon.alive() || Instant::now() >= deadline {
+                return Err(Error::local(
+                    "tailscaled did not come up in user-space mode. Check that this Tailscale version supports \
+                     `--tun=userspace-networking`.",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(daemon)
+    }
+
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if let Ok(pid) = i32::try_from(self.child.id()) {
+            // SAFETY: kill only sends a signal, to a child that has not
+            // been reaped, so the id cannot have been reused. SIGTERM lets
+            // tailscaled leave the tailnet cleanly.
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+        }
+        let deadline = Instant::now() + DAEMON_STOP;
+        while self.alive() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn not_installed() -> Error {
+    Error::local(
+        "Tailscale is not installed on this machine. Install it (https://tailscale.com/download), then run \
+         `matrix-node tailscale on` again. matrix-node runs it in user-space mode and needs no root.",
+    )
+}
+
+/// What the running node does about the user-space daemon, about once a
+/// minute: keep it up exactly while it is wanted.
+pub struct Upkeep<'a> {
+    paths: NodePaths,
+    env: EnvLookup<'a>,
+    daemon: Option<Daemon>,
+}
+
+impl<'a> Upkeep<'a> {
+    pub fn new(paths: &NodePaths, env: EnvLookup<'a>) -> Upkeep<'a> {
+        Upkeep { paths: paths.clone(), env, daemon: None }
+    }
+
+    /// Returns whether the node's own daemon is running after this turn.
+    pub fn tick(&mut self) -> bool {
+        if !self.wanted() {
+            self.daemon = None;
+            return false;
+        }
+        if self.daemon.as_mut().is_some_and(Daemon::alive) {
+            return true;
+        }
+        let programs = Programs::find(self.env);
+        let ts = TsPaths::new(&self.paths);
+        // Someone else's daemon on our socket (a login in progress): leave
+        // it; it ends by itself and the next turn takes over.
+        if programs.cli.as_ref().is_some_and(|cli| status(cli, Some(&ts.socket())).is_some()) {
+            self.daemon = None;
+            return true;
+        }
+        self.daemon = Daemon::start(&programs, &ts).ok();
+        self.daemon.is_some()
+    }
+
+    fn wanted(&self) -> bool {
+        let enabled = Config::load(&self.paths, &|_| None).is_ok_and(|config| config.tailscale_userspace);
+        if !enabled || policy::load(self.env).check(Action::Tailscale).is_err() {
+            return false;
+        }
+        // Already on a tailnet through the system's Tailscale: one is enough.
+        let system_online = Programs::find(self.env)
+            .cli
+            .and_then(|cli| status(&cli, None))
+            .is_some_and(|system| system.online);
+        !system_online
+    }
+}
+
+/// What `matrix-node tailscale ...` was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TailscaleCommand {
+    Status { json: bool },
+    On { login_server: Option<String>, auth_key_file: Option<PathBuf> },
+    Off,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusReport {
+    installed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system: Option<TailscaleReach>,
+    /// The owner switched the node's own Tailscale on.
+    userspace_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    userspace: Option<TailscaleReach>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    login_server: Option<String>,
+    policy_allows: bool,
+}
+
+impl StatusReport {
+    fn to_text(&self) -> String {
+        let line = |reach: &TailscaleReach| match (
+            reach.online,
+            reach.dns_name.as_deref().or(reach.ips.first().map(String::as_str)),
+        ) {
+            (true, Some(name)) => format!("online as {name}"),
+            (true, None) => "online".to_string(),
+            (false, _) => "not signed in or offline".to_string(),
+        };
+        let mut text = String::new();
+        if !self.installed {
+            text.push_str("Tailscale is not installed on this machine.\n");
+        }
+        if let Some(system) = &self.system {
+            text.push_str(&format!("System Tailscale:      {}\n", line(system)));
+        }
+        let own = match (&self.userspace, self.userspace_enabled) {
+            (Some(own), _) => line(own),
+            (None, true) => "switched on; the running node starts it".to_string(),
+            (None, false) => "off".to_string(),
+        };
+        text.push_str(&format!("matrix-node Tailscale: {own}\n"));
+        if let Some(server) = &self.login_server {
+            text.push_str(&format!("Login server:          {server}\n"));
+        }
+        if !self.policy_allows {
+            text.push_str("Tailscale is disabled by this machine's device policy.\n");
+        } else if self.installed
+            && !self.userspace_enabled
+            && !self.system.as_ref().is_some_and(|system| system.online)
+        {
+            text.push_str("To reach this machine from outside its network: matrix-node tailscale on\n");
+        }
+        text
+    }
+}
+
+/// A Headscale (or other) coordination server: `https://host[:port]`.
+pub fn normalize_login_server(raw: &str) -> Result<String> {
+    let bad =
+        || Error::usage("--login-server takes an https address, for example https://headscale.example.com.");
+    let rest = raw.strip_prefix("https://").ok_or_else(bad)?;
+    let host = rest.trim_end_matches('/');
+    let valid = !host.is_empty()
+        && host.len() <= 253
+        && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'))
+        && !host.starts_with(['.', '-', ':']);
+    if !valid {
+        return Err(bad());
+    }
+    Ok(format!("https://{host}"))
+}
+
+pub fn command(
+    ctx: &Context<'_, '_>,
+    command: &TailscaleCommand,
+    out: &mut dyn std::io::Write,
+) -> Result<()> {
+    let programs = Programs::find(ctx.env);
+    let ts = TsPaths::new(&ctx.paths);
+    let text = match command {
+        TailscaleCommand::Status { json } => {
+            let own_socket = ts.socket();
+            let report = StatusReport {
+                installed: programs.cli.is_some() && programs.daemon.is_some(),
+                system: programs.cli.as_ref().and_then(|cli| status(cli, None)),
+                userspace_enabled: ctx.config.tailscale_userspace,
+                userspace: programs
+                    .cli
+                    .as_ref()
+                    .filter(|_| fsutil::is_real_dir(&ts.dir))
+                    .and_then(|cli| status(cli, Some(&own_socket))),
+                login_server: ctx.config.tailscale_login_server.clone(),
+                policy_allows: policy::load(ctx.env).check(Action::Tailscale).is_ok(),
+            };
+            if *json {
+                let mut text = serde_json::to_string_pretty(&report)
+                    .map_err(|err| Error::local(format!("Could not encode the Tailscale status: {err}")))?;
+                text.push('\n');
+                text
+            } else {
+                report.to_text()
+            }
+        }
+        TailscaleCommand::On { login_server, auth_key_file } => {
+            policy::load(ctx.env).check(Action::Tailscale)?;
+            let (Some(cli), Some(_)) = (&programs.cli, &programs.daemon) else {
+                return Err(not_installed());
+            };
+            if let Some(system) = status(cli, None).filter(|system| system.online) {
+                let name = system.dns_name.or_else(|| system.ips.first().cloned()).unwrap_or_default();
+                return write(
+                    out,
+                    &format!(
+                        "This machine is already on a tailnet through the system's Tailscale ({name}). \
+                         Nothing was changed.\n"
+                    ),
+                );
+            }
+            if let Some(file) = auth_key_file {
+                if !fsutil::regular_file_exists(file)? {
+                    return Err(Error::local(format!("{} is not a file.", file.display())));
+                }
+            }
+            // Saved from the file, not this run's view of it (see `power`).
+            let mut saved = Config::load(&ctx.paths, &|_| None)?;
+            saved.tailscale_userspace = true;
+            if login_server.is_some() {
+                saved.tailscale_login_server = login_server.clone();
+            }
+            let server = saved.tailscale_login_server.clone();
+            saved.save(&ctx.paths)?;
+            // A running node may already hold the daemon; otherwise one is
+            // started for the sign-in and the node starts its own later.
+            let _own = match status(cli, Some(&ts.socket())) {
+                Some(_) => None,
+                None => Some(Daemon::start(&programs, &ts)?),
+            };
+            let mut up = Command::new(cli);
+            up.arg(format!("--socket={}", ts.socket().display())).arg("up");
+            up.arg(format!(
+                "--hostname={}",
+                crate::hostinfo::HostReport::collect(&ctx.paths.config_dir).hostname
+            ));
+            if let Some(server) = &server {
+                up.arg(format!("--login-server={server}"));
+            }
+            if let Some(file) = auth_key_file {
+                // `file:` keeps the key out of the process list and the shell history.
+                up.arg(format!("--auth-key=file:{}", file.display()));
+            }
+            up.arg(format!("--timeout={}s", LOGIN_TIMEOUT.as_secs()));
+            // The sign-in link is Tailscale's to print, straight to the owner.
+            let signed_in = up.stdin(Stdio::null()).status().is_ok_and(|status| status.success());
+            if !signed_in {
+                return Err(Error::local(
+                    "Tailscale sign-in did not finish. Run `matrix-node tailscale on` again to retry, or \
+                     `matrix-node tailscale off` to switch it off.",
+                ));
+            }
+            let reach = status(cli, Some(&ts.socket()));
+            let name = reach
+                .and_then(|reach| reach.dns_name.or_else(|| reach.ips.first().cloned()))
+                .map(|name| format!(" as {name}"))
+                .unwrap_or_default();
+            format!(
+                "This machine is on your tailnet{name}. The running node keeps it connected; start it with \
+                 `matrix-node start` if it is not running.\n"
+            )
+        }
+        TailscaleCommand::Off => {
+            let mut saved = Config::load(&ctx.paths, &|_| None)?;
+            saved.tailscale_userspace = false;
+            saved.save(&ctx.paths)?;
+            if let Some(cli) = programs.cli.as_ref().filter(|cli| status(cli, Some(&ts.socket())).is_some()) {
+                let mut down = Command::new(cli);
+                down.arg(format!("--socket={}", ts.socket().display())).arg("down");
+                let _ = run_with_timeout(&mut down, STATUS_TIMEOUT);
+            }
+            "matrix-node's own Tailscale is off. A running node stops it within a minute. The system's Tailscale, \
+             if any, was not touched.\n"
+                .to_string()
+        }
+    };
+    write(out, &text)
+}
+
+fn write(out: &mut dyn std::io::Write, text: &str) -> Result<()> {
+    out.write_all(text.as_bytes()).map_err(|err| Error::local(format!("Could not write output: {err}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_login_server_is_an_https_host_and_nothing_else() {
+        assert_eq!(
+            normalize_login_server("https://headscale.example.com").unwrap(),
+            "https://headscale.example.com"
+        );
+        assert_eq!(
+            normalize_login_server("https://hs.example.com:8443/").unwrap(),
+            "https://hs.example.com:8443"
+        );
+        for bad in [
+            "http://headscale.example.com",
+            "headscale.example.com",
+            "https://",
+            "https://host/path",
+            "https://host --auth-key=x",
+            "https://-host",
+            "https://user@host",
+        ] {
+            assert_eq!(normalize_login_server(bad).unwrap_err().exit_code(), 2, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_daemons_files_live_under_the_nodes_state_and_long_paths_are_refused() {
+        let paths = NodePaths {
+            config_dir: PathBuf::from("/c"),
+            state_dir: PathBuf::from("/home/ada/.local/state/matrix-node"),
+            bin_dir: PathBuf::from("/b"),
+        };
+        let ts = TsPaths::new(&paths);
+        assert_eq!(ts.socket(), Path::new("/home/ada/.local/state/matrix-node/tailscale/tailscaled.sock"));
+        let deep = TsPaths { dir: PathBuf::from(format!("/{}", "d".repeat(100))) };
+        assert!(deep.prepare().unwrap_err().to_string().contains("too long a path"));
+    }
+
+    #[test]
+    fn the_status_text_points_at_the_next_step() {
+        let online = TailscaleReach {
+            online: true,
+            ips: vec!["100.64.0.7".into()],
+            dns_name: Some("pi.tail.ts.net".into()),
+        };
+        let base = StatusReport {
+            installed: true,
+            system: None,
+            userspace_enabled: false,
+            userspace: None,
+            login_server: None,
+            policy_allows: true,
+        };
+        let text = base.to_text();
+        assert!(
+            text.contains("matrix-node Tailscale: off") && text.contains("matrix-node tailscale on"),
+            "{text}"
+        );
+
+        let on = StatusReport {
+            userspace_enabled: true,
+            userspace: Some(online.clone()),
+            login_server: Some("https://hs.example.com".into()),
+            ..base
+        };
+        let text = on.to_text();
+        assert!(text.contains("matrix-node Tailscale: online as pi.tail.ts.net"), "{text}");
+        assert!(
+            text.contains("Login server:          https://hs.example.com")
+                && !text.contains("tailscale on\n"),
+            "{text}"
+        );
+
+        let system = StatusReport {
+            system: Some(online),
+            userspace: None,
+            userspace_enabled: false,
+            login_server: None,
+            ..on
+        };
+        assert!(!system.to_text().contains("tailscale on"), "already reachable: {}", system.to_text());
+
+        let blocked = StatusReport { policy_allows: false, installed: false, system: None, ..system };
+        let text = blocked.to_text();
+        assert!(
+            text.contains("not installed") && text.contains("disabled by this machine's device policy"),
+            "{text}"
+        );
+    }
+}

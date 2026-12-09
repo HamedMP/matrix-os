@@ -5,7 +5,6 @@
 
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
@@ -14,20 +13,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::env::EnvLookup;
-use crate::exec::run_with_timeout;
 use crate::validate;
 
 const MAX_HOST_KEYS: usize = 8;
 const MAX_KEY_FILE_BYTES: u64 = 16 * 1024;
-const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(3);
 const SSH_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
-const TAILSCALE_PATHS: [&str; 4] = [
-    "/usr/bin/tailscale",
-    "/usr/local/bin/tailscale",
-    "/opt/homebrew/bin/tailscale",
-    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Reach {
@@ -74,10 +64,10 @@ pub struct TailscaleReach {
     pub dns_name: Option<String>,
 }
 
-pub fn collect(env: EnvLookup<'_>) -> Reach {
+pub fn collect(paths: &crate::paths::NodePaths, env: EnvLookup<'_>) -> Reach {
     let host_keys = read_host_keys(Path::new("/etc/ssh"));
     let ssh = (!host_keys.is_empty()).then(|| SshReach { listening: port_22_open(), host_keys });
-    Reach { user: login_name(env), ssh, tailscale: tailscale_status() }
+    Reach { user: login_name(env), ssh, tailscale: crate::tailscale::reach(paths, env) }
 }
 
 pub fn login_name(env: EnvLookup<'_>) -> Option<String> {
@@ -131,17 +121,6 @@ pub fn parse_host_key(line: &str) -> Option<HostKey> {
         algorithm: algorithm.to_string(),
         fingerprint: format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(&blob))),
     })
-}
-
-fn tailscale_status() -> Option<TailscaleReach> {
-    let program = TAILSCALE_PATHS.iter().find(|path| Path::new(path).is_file())?;
-    let output = run_with_timeout(
-        Command::new(program).args(["status", "--json", "--peers=false"]),
-        TAILSCALE_TIMEOUT,
-    )
-    .ok()?;
-    // `tailscale status` exits non-zero when logged out but still prints JSON.
-    parse_tailscale_status(&output.stdout)
 }
 
 #[derive(Deserialize)]

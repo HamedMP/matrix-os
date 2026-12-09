@@ -37,6 +37,12 @@ pub struct Config {
     /// Ask the system not to sleep while this machine is plugged in and
     /// the node runs. Off unless the owner switches it on.
     pub keep_awake_on_ac: bool,
+    /// Run this machine's Tailscale in user-space mode from the node, for
+    /// a machine that is not on a tailnet through the system's Tailscale.
+    pub tailscale_userspace: bool,
+    /// A Headscale (or other) coordination server for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tailscale_login_server: Option<String>,
 }
 
 impl Default for Config {
@@ -45,6 +51,8 @@ impl Default for Config {
             platform_url: DEFAULT_PLATFORM_URL.to_string(),
             channel: Channel::Stable,
             keep_awake_on_ac: false,
+            tailscale_userspace: false,
+            tailscale_login_server: None,
         }
     }
 }
@@ -173,6 +181,8 @@ mod tests {
             platform_url: "https://example.test".into(),
             channel: Channel::Preview,
             keep_awake_on_ac: true,
+            tailscale_userspace: true,
+            tailscale_login_server: Some("https://hs.example.test".into()),
         };
         config.save(&paths).unwrap();
         assert_eq!(Config::load(&paths, &env_of(&[])).unwrap(), config);
