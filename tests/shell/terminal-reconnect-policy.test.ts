@@ -83,7 +83,24 @@ describe("terminal reconnect policy", () => {
     expect(p.due()).toBe(false);
   });
 
-  it.each(["invalid_request", "authorization_failed", "session_not_found"])("stops when the gateway said %s before closing", (code) => {
+  // WS-1 (2026-12-09): older gateways also send authorization_failed when the runtime stream is gone, so that frame
+  // alone is not a permanent refusal. Fault detected: a terminal stranded after one transient stream loss.
+  it("backs off on authorization_failed and stops only after 3 in a row; a healthy socket resets the count", () => {
+    const clock = { t: 0 };
+    const p = policy({ clock });
+    const refuse = () => { p.opened(); p.noteServerError("authorization_failed"); return p.closed(1005); };
+    expect(refuse().kind).toBe("retry");
+    expect(refuse().kind).toBe("retry");
+    expect(refuse()).toEqual({ kind: "stop" });
+    p.resume();
+    expect(refuse().kind).toBe("retry");
+    p.opened(); clock.t += 20_000; expect(p.closed(1006).kind).toBe("retry");
+    expect(refuse().kind).toBe("retry");
+    expect(refuse().kind).toBe("retry");
+    expect(classifyTerminalClose(1005, "authorization_failed")).toBe("ambiguous");
+  });
+
+  it.each(["invalid_request", "session_not_found"])("stops when the gateway said %s before closing", (code) => {
     const p = policy();
     p.opened();
     p.noteServerError(code);

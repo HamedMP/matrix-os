@@ -5,6 +5,8 @@
  *   min(cap, base * 2^n), so the first retry lands in 250-500 ms and later ones never exceed the cap.
  * - A socket that stayed open for `healthyMs` resets the backoff; a quick open-then-close does not.
  * - A definitive refusal (policy/auth/forbidden/not found, or an error frame naming one) stops retries.
+ * - `authorization_failed` is ambiguous: older gateways also send it when the runtime stream is gone (WS-1), so it
+ *   backs off like a transient close and stops only after AMBIGUOUS_STOP_AFTER in a row without a healthy socket.
  * - While the page is hidden nothing reconnects; the pane resumes when the page is shown.
  * - While a retry is scheduled, stopped or waiting for the page, `mayConnect()` is false, so no other
  *   path (viewport measurement, focus) can open a socket ahead of the backoff.
@@ -21,14 +23,18 @@ const DEFINITIVE_CLOSE_CODES: ReadonlySet<number> = new Set([
 /** Gateway error-frame codes sent just before it closes a terminal socket for good. */
 const DEFINITIVE_SERVER_ERROR_CODES: ReadonlySet<string> = new Set([
   "invalid_request",
-  "authorization_failed",
   "session_not_found",
 ]);
 
-export type TerminalCloseClass = "definitive" | "transient";
+/** Error frames that may be a real denial or an infrastructure failure, depending on the gateway's age. */
+const AMBIGUOUS_SERVER_ERROR_CODES: ReadonlySet<string> = new Set(["authorization_failed"]);
+export const AMBIGUOUS_STOP_AFTER = 3;
+
+export type TerminalCloseClass = "definitive" | "ambiguous" | "transient";
 
 export function classifyTerminalClose(closeCode: number | undefined, serverErrorCode?: string | null): TerminalCloseClass {
   if (serverErrorCode && DEFINITIVE_SERVER_ERROR_CODES.has(serverErrorCode)) return "definitive";
+  if (serverErrorCode && AMBIGUOUS_SERVER_ERROR_CODES.has(serverErrorCode)) return "ambiguous";
   if (closeCode === undefined) return "transient";
   // 4400-4499 mirror HTTP 4xx (4401 unauthorized, 4403 forbidden, 4404 not found, 4423 locked).
   if (DEFINITIVE_CLOSE_CODES.has(closeCode) || (closeCode >= 4400 && closeCode <= 4499)) return "definitive";
@@ -79,6 +85,7 @@ export function createTerminalReconnectPolicy({
   isHidden = documentHidden,
 }: TerminalReconnectPolicyOptions = {}): TerminalReconnectPolicy {
   let attempt = 0;
+  let ambiguousStreak = 0;
   let openedAt: number | null = null;
   let serverError: string | null = null;
   let state: "idle" | "backoff" | "stopped" | "wait-visible" = "idle";
@@ -94,11 +101,12 @@ export function createTerminalReconnectPolicy({
       if (code) serverError = code;
     },
     closed(closeCode) {
-      if (openedAt !== null && now() - openedAt >= healthyMs) attempt = 0;
+      if (openedAt !== null && now() - openedAt >= healthyMs) { attempt = 0; ambiguousStreak = 0; }
       openedAt = null;
       const verdict = classifyTerminalClose(closeCode, serverError);
       serverError = null;
-      if (verdict === "definitive") {
+      if (verdict === "ambiguous") ambiguousStreak += 1;
+      if (verdict === "definitive" || (verdict === "ambiguous" && ambiguousStreak >= AMBIGUOUS_STOP_AFTER)) {
         state = "stopped";
         return { kind: "stop" };
       }
@@ -124,6 +132,7 @@ export function createTerminalReconnectPolicy({
     },
     resume() {
       attempt = 0;
+      ambiguousStreak = 0;
       serverError = null;
       state = "idle";
     },
