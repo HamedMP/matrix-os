@@ -3,7 +3,7 @@ import {
   type CanonicalChatApprovalDecision, type CanonicalChatFailureActionKind, type CanonicalChatModelSelection,
 } from "@matrix-os/contracts";
 import { Approval, Composer, ComposerContext, IconButton, Menu, MenuItem, SegmentedControl } from "@matrix-os/studio-ui";
-import { Ellipsis, Monitor, ShieldCheck } from "lucide-react";
+import { Ellipsis, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClient } from "@/platform/client";
 import type { SurfaceProps } from "@/platform/feature";
@@ -12,7 +12,8 @@ import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { useRunCommand } from "@/shell/commands";
 import { ChatRequestError, chatErrorMessage } from "./api";
-import { defaultSelection, instanceById, modelDisplayName, PERMISSION_LABEL } from "./catalog";
+import { defaultSelection, instanceById, modelDisplayName, PERMISSION_LABEL, routeId, selectionForRoute } from "./catalog";
+import { RunOnMenu } from "./RunOnMenu";
 import { ChatHeader, ChatLayout, NewChatHero, Thread } from "./ChatView";
 import { ModelPicker } from "./ModelPicker";
 import { applyAdmission, chatApi, loadCatalog, loadDetail, setDetail, updateDetail, useCatalog, useChatEvents, useChatStore } from "./store";
@@ -256,7 +257,25 @@ export function LiveChat({ tab, active }: SurfaceProps) {
           {...(detail?.record.providerBinding ? { lockedInstanceId: detail.record.providerBinding.instanceId } : {})}
         />
       )}
-      context={<ComposerContext icon={Monitor} label={computerLabel} />}
+      context={(
+        <RunOnMenu
+          slot={slot}
+          label={computerLabel}
+          canMove={!chatId}
+          onMove={(next) => {
+            if (chatId || next === slot) return;
+            setSelection(undefined);
+            useWorkspace.getState().updateTab(tab.id, { computer: next });
+          }}
+          onHarness={(instanceId) => {
+            const harness = catalog ? instanceById(catalog, instanceId) : undefined;
+            const model = harness?.defaultSelection?.model ?? harness?.models.find((candidate) => candidate.availability === "available")?.id;
+            const next = catalog && model && selection ? selectionForRoute(catalog, routeId(instanceId, model), selection) : undefined;
+            if (next) { setSelection(next); remember(next); }
+          }}
+          onSignIn={() => runNamed("settings.agents")}
+        />
+      )}
       contextEnd={access ? (
         <span ref={accessAnchor} className="inline-flex">
           <ComposerContext icon={ShieldCheck} label={PERMISSION_LABEL[access] ?? access} title="Who approves commands" onClick={() => setAccessOpen((open) => !open)} />

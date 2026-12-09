@@ -138,6 +138,26 @@ export function modelDisplayName(catalog: CanonicalProviderCatalog | null, model
   return undefined;
 }
 
+const CODING_HARNESSES = ["claude_code", "codex", "pi", "opencode", "hermes", "openclaw"] as const;
+
+/** One harness's login on a computer (93.5 "Harnesses on this Mac"). */
+export interface HarnessLogin { driverKind: string; label: string; tone: "done" | "needs-you" | "info" | "neutral"; ready: boolean; instanceId: string }
+
+export function harnessLogins(catalog: CanonicalProviderCatalog | null): HarnessLogin[] {
+  if (!catalog) return [];
+  return CODING_HARNESSES.flatMap((kind) => {
+    const instances = catalog.instances.filter((instance) => instance.driverKind === kind);
+    if (instances.length === 0) return [];
+    const ready = instances.find((instance) => instance.availability === "available");
+    const best = ready ?? instances[0]!;
+    const login = ready ? { label: "Signed in here", tone: "done" as const }
+      : best.availability === "auth_required" || best.unavailabilityReason === "authentication_required" ? { label: "Sign in here", tone: "needs-you" as const }
+        : best.unavailabilityReason === "not_installed" ? { label: "Not installed", tone: "neutral" as const }
+          : { label: "Unavailable", tone: "neutral" as const };
+    return [{ driverKind: kind, ...login, ready: Boolean(ready), instanceId: best.id }];
+  });
+}
+
 /** "Ask before commands" / "Full access": the access row under the composer. */
 export const PERMISSION_LABEL: Record<string, string> = {
   supervised: "Ask before commands",

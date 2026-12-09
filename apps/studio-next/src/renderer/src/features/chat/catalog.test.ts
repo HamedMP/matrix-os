@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { defaultSelection, effortOption, harnessOf, pickerGroups, routeId, selectionForRoute } from "./catalog";
+import { defaultSelection, effortOption, harnessLogins, harnessOf, pickerGroups, routeId, selectionForRoute } from "./catalog";
 
 const supports = {
   rootChat: true, resume: true, cancellation: true, attachments: [], tools: [], approvals: true, userInput: false,
@@ -65,6 +65,15 @@ describe("selections", () => {
   it("prefers a remembered selection that is still runnable", () => {
     expect(defaultSelection(catalog, { instanceId: "opencode_default", model: "opencode:iceman-free" })?.model).toBe("opencode:iceman-free");
     expect(defaultSelection(catalog, { instanceId: "codex_default", model: "gpt" })?.instanceId).toBe("opencode_default");
+  });
+
+  it("lists each harness's login on the computer, in a fixed order", () => {
+    expect(harnessLogins(catalog).map((login) => [login.driverKind, login.label, login.ready])).toEqual([
+      ["claude_code", "Sign in here", false],
+      ["codex", "Not installed", false],
+      ["opencode", "Signed in here", true],
+    ]);
+    expect(harnessLogins(null)).toEqual([]);
   });
 
   it("finds the effort option and the harness mark", () => {

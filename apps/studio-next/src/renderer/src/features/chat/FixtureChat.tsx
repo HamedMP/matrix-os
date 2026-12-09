@@ -1,5 +1,5 @@
 import { Approval, Composer, ComposerContext } from "@matrix-os/studio-ui";
-import { Folder, GitBranch, Monitor, ShieldCheck } from "lucide-react";
+import { Folder, GitBranch, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Tab } from "@/platform/feature";
 import { notify } from "@/platform/notifications";
@@ -8,14 +8,27 @@ import { useRunCommand } from "@/shell/commands";
 import { ChatHeader, ChatLayout, NewChatHero, Thread } from "./ChatView";
 import { CHAT_FIXTURES, type FixtureState } from "./fixtures";
 import { ModelPicker } from "./ModelPicker";
+import { RunOnMenu, type HarnessLogin } from "./RunOnMenu";
 import { useCatalog } from "./store";
 
 /** DESIGN FIXTURE renderer (dev, `?fixture=figma`): the Figma chat states with the live model menu. */
 const FIGMA_MODEL = { harness: "claude", model: "Opus 5", effort: "High" } as const;
 
-function FixtureComposer({ draft, setDraft, running }: { draft: string; setDraft(next: string): void; running: boolean }) {
+/** 93.5 (3509:249049): what each drawn computer runs, and the harness logins on This Mac. */
+const RUN_ON_FIXTURE = {
+  summaries: { primary: "Matrix AI · Claude", "this-mac": "Claude · Codex · Pi", "build-server": "Codex · OpenCode", "kiki-staging": "Reconnecting", "old-laptop": "Offline" },
+  logins: [
+    { driverKind: "claude_code", label: "Signed in here", tone: "done", ready: true, instanceId: "fixture" },
+    { driverKind: "codex", label: "Signed in here", tone: "done", ready: true, instanceId: "fixture" },
+    { driverKind: "pi", label: "Token shared", tone: "info", ready: true, instanceId: "fixture" },
+    { driverKind: "opencode", label: "Sign in here", tone: "needs-you", ready: false, instanceId: "fixture" },
+  ] satisfies HarnessLogin[],
+};
+
+function FixtureComposer({ draft, setDraft, running, runOn = false }: { draft: string; setDraft(next: string): void; running: boolean; runOn?: boolean }) {
   const runNamed = useRunCommand();
   const { catalog } = useCatalog("primary");
+  const [slot, setSlot] = useState(runOn ? "this-mac" : "primary");
   return (
     <Composer
       value={draft}
@@ -32,7 +45,15 @@ function FixtureComposer({ draft, setDraft, running }: { draft: string; setDraft
         <>
           <ComposerContext icon={Folder} label="matrix-os" />
           <ComposerContext icon={GitBranch} label="fix-ci" />
-          <ComposerContext icon={Monitor} label="Main computer" />
+          <RunOnMenu
+            slot={slot}
+            label={slot === "this-mac" ? "This Mac" : slot === "primary" ? "Main computer" : slot}
+            canMove
+            fixture={RUN_ON_FIXTURE}
+            onMove={setSlot}
+            onHarness={() => notify({ tone: "info", title: "Design fixture", body: "Pick a harness on a real chat." })}
+            onSignIn={() => runNamed("settings.agents")}
+          />
         </>
       )}
       contextEnd={<ComposerContext icon={ShieldCheck} label="Ask before commands" />}
@@ -55,9 +76,11 @@ function header(title: string, subtitle: string, runNamed: (id: string) => void)
 export function FixtureNewChat() {
   const runNamed = useRunCommand();
   const [draft, setDraft] = useState("");
+  // `&chat=runon` draws 93.5: a new chat on This Mac with the Run on menu open.
+  const runOn = new URLSearchParams(location.search).get("chat") === "runon";
   return (
-    <ChatLayout empty header={header("New chat", "matrix-os · Main computer", runNamed)} dock={(
-      <NewChatHero project="matrix-os" onNoProject={() => undefined} onSuggestion={setDraft} composer={<FixtureComposer draft={draft} setDraft={setDraft} running={false} />} />
+    <ChatLayout empty header={header("New chat", runOn ? "matrix-os · This Mac" : "matrix-os · Main computer", runNamed)} dock={(
+      <NewChatHero project="matrix-os" onNoProject={() => undefined} onSuggestion={setDraft} composer={<FixtureComposer draft={draft} setDraft={setDraft} running={false} runOn={runOn} />} />
     )} />
   );
 }
