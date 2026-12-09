@@ -612,7 +612,7 @@ export function createApp(deps: {
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
-  else app.get('/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
+  else app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({

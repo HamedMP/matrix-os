@@ -8,6 +8,7 @@ import {
   type OwnedMachineReport,
 } from '@matrix-os/contracts';
 import type { PlatformDB, UserMachineRecord } from '../db.js';
+import { getActiveUserMachineByClerkId, lockUserMachineProvisioning } from '../database/user-machines.js';
 import { mapUserMachine, toUserMachineRow } from '../database/user-machine-records.js';
 import type { OwnedTunnelState } from './types.js';
 
@@ -365,6 +366,7 @@ export async function getWorkspaceHost(db: PlatformDB, owner: string) {
 
 /** Caller holds account-deletion admission for this owner through commit. */
 export async function electWorkspaceHost(trx: PlatformDB, owner: string, machineId: string, now: Date) {
+  await lockUserMachineProvisioning(trx, owner);
   await advisoryLock(trx, `owned-owner:${owner}`);
   const row = await linkQuery(trx).where('owned_machine_links.clerk_user_id', '=', owner)
     .where('owned_machine_links.machine_id', '=', machineId)
@@ -377,6 +379,8 @@ export async function electWorkspaceHost(trx: PlatformDB, owner: string, machine
   if (current || link.machine.status !== 'running' || ownedComputerStatus(link, now) !== 'online') {
     return { status: 409 } as const;
   }
+  const primary = await getActiveUserMachineByClerkId(trx, owner, 'primary');
+  if (primary?.activationState === 'authorized') return { status: 409 } as const;
   const inserted = await trx.executor.insertInto('workspace_hosts').values({ clerk_user_id: owner, machine_id: machineId })
     .onConflict(oc => oc.column('clerk_user_id').doNothing()).returning('machine_id').executeTakeFirst();
   if (!inserted) {

@@ -121,7 +121,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
       + "worker-src 'self' blob:; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; "
       + "img-src 'self' data: https://img.clerk.com; connect-src 'self' https://clerk.matrix-os.com; object-src 'none'; base-uri 'none'");
     const query = ConnectQuerySchema.safeParse({ code: c.req.query('code') });
-    return c.html(ownedConnectPage({ code: query.success ? query.data.code ?? '' : '', publishableKey: deps.publishableKey, nonce, hostSetup: c.req.query('host') === '1' }));
+    return c.html(ownedConnectPage({ code: query.success ? query.data.code ?? '' : '', publishableKey: deps.publishableKey, nonce, hostSetup: c.req.query('host') === '1', platformUrl: deps.config?.publicUrl }));
   });
 
   routes.post('/api/auth/owned-enrollments/lookup', limit, async (c) => {

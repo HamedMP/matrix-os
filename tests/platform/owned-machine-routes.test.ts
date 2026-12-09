@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { getAccessibleActiveUserMachineByClerkId, type PlatformDB } from '../../packages/platform/src/db.js';
+import { getAccessibleActiveUserMachineByClerkId, insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { OwnedCloudflareError, type OwnedCloudflareClient } from '../../packages/platform/src/owned-machines/cloudflare.js';
 import type { OwnedMachinesConfig } from '../../packages/platform/src/owned-machines/config.js';
 import { createOwnedMachineRoutes } from '../../packages/platform/src/owned-machines/machine-routes.js';
@@ -109,6 +109,12 @@ describe('owned machine enrollment and machine routes', () => {
     return { ...issued, ...(await approved.json() as { machineId: string }) };
   }
 
+  it('points the installer back to the platform that issued the owner setup page', async () => {
+    const app = buildApp(db, fakeCloudflare().client);
+    const page = await app.request('/connect?host=1', { headers: { host: 'different.example.com' } });
+    expect(await page.text()).toContain('--connect --platform-url https://app.example.com</code>');
+  });
+
   it('elects one online full host and preserves that choice after sleep and a second sign-in', async () => {
     const cf = fakeCloudflare();
     const app = buildApp(db, cf.client);
@@ -132,6 +138,13 @@ describe('owned machine enrollment and machine routes', () => {
       expect(beat.status).toBe(200);
     }
     expect((await elect(first.machineId, 'Bearer other-token')).status).toBe(404);
+    const paidId = 'c0ffee01-1234-4123-a456-123456789abc';
+    await insertUserMachine(db, { machineId: paidId, clerkUserId: 'user_1', handle: 'alice',
+      runtimeSlot: 'primary', status: 'running', provisionedAt: now().toISOString() });
+    expect((await elect(first.machineId)).status).toBe(409);
+    expect((await getAccessibleActiveUserMachineByClerkId(db, 'user_1'))?.machineId).toBe(paidId);
+    await db.executor.updateTable('user_machines').set({ deleted_at: now().toISOString() })
+      .where('machine_id', '=', paidId).execute();
     const claims = await Promise.all([elect(first.machineId), elect(second.machineId)]);
     expect(claims.map(r => r.status).sort()).toEqual([200, 409]);
     const winner = claims[0].status === 200 ? first : second;

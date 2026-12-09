@@ -11,9 +11,12 @@ function escapeAttr(value: string): string {
  * no cookie-authenticated mutation exists. Machine-reported details are shown
  * as reported, never trusted.
  */
-export function ownedConnectPage(input: { code: string; publishableKey: string | null; nonce: string; hostSetup?: boolean }): string {
+export function ownedConnectPage(input: { code: string; publishableKey: string | null; nonce: string; hostSetup?: boolean; platformUrl?: string }): string {
   const code = input.code.replace(/[^BCDFGHJKLMNPQRSTVWXZ-]/gi, '').toUpperCase().slice(0, 9);
   const key = input.publishableKey ? escapeAttr(input.publishableKey) : '';
+  const origin = input.platformUrl && URL.canParse(input.platformUrl) ? new URL(input.platformUrl).origin : '';
+  const platformArgument = origin !== 'https://app.matrix-os.com' && /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(origin)
+    ? ' --platform-url ' + origin : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -49,7 +52,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
     ${input.hostSetup ? `<section id="host-setup" hidden>
       <p>Run Matrix for free on a computer you own. Your files, apps and agents live there. Keep it on to connect from other devices.</p>
       <div id="install"><p>On a supported Ubuntu or Debian computer, run the install command below and approve its connection code. Then come back to this tab.</p>
-      <code id="install-command">curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- --connect</code>
+      <code id="install-command">curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- --connect${escapeAttr(platformArgument)}</code>
       <button id="copy-command" type="button">Copy install command</button></div>
       <div id="hosts"></div>
       <section id="selection" class="card" hidden>
