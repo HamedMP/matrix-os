@@ -19,6 +19,7 @@ import { registerRabbitsWebStudio } from "@/components/rabbits/rabbits-registrat
 import { registerBrainStudio } from "@/components/brain/brain-registrations";
 import { registerStoreStudio } from "@/components/store/store-studio-registrations";
 import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
+import { registerResearchWebStudio } from "@/components/office/research-registrations"; // WS-10 Research (38.7)
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import { Server } from "lucide-react";
@@ -40,6 +41,7 @@ void host;
 registerBrainStudio(host);
 registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
+registerResearchWebStudio(host); // WS-10 Research (38.7)
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1
