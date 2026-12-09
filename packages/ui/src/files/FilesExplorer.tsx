@@ -519,8 +519,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   // The path row's `…` acts on the shown folder, like right-clicking its background.
   const folderMenuItems: DesktopMenuItem[] = [
     ...actions.backgroundItems,
-    ...(onOpenTerminal ? [{ kind: "action" as const, id: "folder-terminal-here", label: "Terminal here", onSelect: () => onOpenTerminal(computer, location.path) }] : []),
-    ...(onAskAgent && location.path ? [{ kind: "action" as const, id: "folder-ask-agent", label: "Ask agent about this folder", onSelect: () => onAskAgent(computer, [location.path]) }] : []),
+    ...(onOpenTerminal && computer ? [{ kind: "action" as const, id: "folder-terminal-here", label: "Terminal here", onSelect: () => onOpenTerminal(computer, location.path) }] : []),
+    ...(onAskAgent && computer && location.path ? [{ kind: "action" as const, id: "folder-ask-agent", label: "Ask agent about this folder", onSelect: () => onAskAgent(computer, [location.path]) }] : []),
   ];
 
   if (!computer) {
