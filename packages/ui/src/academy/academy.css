@@ -16,7 +16,7 @@
 .ac-link:hover { color: var(--studio-text-primary); }
 a.st-btn { text-decoration: none; color: var(--studio-text-primary); display: inline-flex; align-items: center; gap: 6px; }
 a.st-btn[data-variant="primary"] { color: var(--studio-action-primary-fg); }
-.ac-link:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
+.ac-link:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 
 .ac-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--studio-space-3); }
 .ac-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--studio-space-3); }
@@ -118,7 +118,7 @@ a.st-btn[data-variant="primary"] { color: var(--studio-action-primary-fg); }
 .ac-check-row { display: flex; align-items: center; gap: var(--studio-space-3); padding: var(--studio-space-3); }
 .ac-check-row input { width: 16px; height: 16px; accent-color: var(--studio-action-primary); flex: none; }
 .ac-chip { border: 0; cursor: pointer; font: inherit; }
-.ac-chip:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.ac-chip:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .ac-chip[aria-pressed="true"] .st-pill { background: var(--studio-action-primary); color: var(--studio-action-primary-fg); }
 
 @media (max-width: 960px) {

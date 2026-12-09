@@ -29,7 +29,7 @@
   font-size: 13px;
 }
 .mxb-root *, .mxb-root *::before, .mxb-root *::after { box-sizing: border-box; }
-.mxb-root :focus-visible { outline: 2px solid var(--mxb-focus); outline-offset: 1px; }
+.mxb-root :focus-visible { outline: var(--studio-focus-outline, 2px solid var(--mxb-focus)); outline-offset: var(--studio-focus-offset, 1px); }
 
 [data-studio-v2] :is(.mxb-root--studio, .mxb-settings) {
   --mxb-text: var(--studio-text-primary);
@@ -482,7 +482,7 @@
 }
 .mxb-md__check:checked { border-color: var(--mxb-link); background: var(--mxb-link); }
 .mxb-md__check:checked::after { content: ""; width: 4px; height: 7px; margin-top: -2px; border: solid var(--mxb-surface); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-.mxb-md__check:focus-visible { outline: 2px solid var(--mxb-focus); outline-offset: 2px; }
+.mxb-md__check:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--mxb-focus)); outline-offset: var(--studio-focus-offset, 2px); }
 .mxb-md__task--done > .mxb-md__task-label > span { color: var(--mxb-muted); }
 .mxb-md__quote { margin: 0 0 12px; padding: 2px 0 2px 14px; border-left: 2px solid var(--mxb-border); color: var(--mxb-muted); }
 .mxb-md__pre { margin: 0 0 12px; padding: 12px 14px; border-radius: 8px; background: var(--mxb-sunken); overflow-x: auto; font-size: 13px; }

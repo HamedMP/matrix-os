@@ -44,7 +44,7 @@
 .st-settings-sidebar { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; padding: 8px 4px 0; }
 .st-settings-back { display: flex; align-items: center; gap: 8px; height: var(--studio-size-row); padding: 0 8px; border: 0; border-radius: var(--studio-radius-md); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-body); cursor: pointer; flex: none; }
 .st-settings-back:hover { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
-.st-settings-back:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: -2px; }
+.st-settings-back:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: -1px; }
 .st-settings-back svg { width: 14px; height: 14px; }
 .st-settings-sidebar .mx-settings-nav { width: 100%; flex: 1; border: 0; background: transparent; padding: 4px 0; }
 
@@ -72,7 +72,7 @@
   background: transparent; color: inherit; cursor: default; flex: none; min-width: 0;
 }
 .st-titlebar-brand:hover, .st-titlebar-brand[data-state="open"] { background: var(--studio-sidebar-hover); }
-.st-titlebar-brand:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-titlebar-brand:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .st-view-menu {
   --text-primary: var(--studio-text-primary); --text-secondary: var(--studio-text-muted);
   --bg-hover: var(--studio-sidebar-hover); --border-default: var(--studio-border-default);
@@ -95,7 +95,7 @@
 .st-rail-btn svg { width: 16px; height: 16px; }
 .st-rail-btn:hover { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
 .st-rail-btn[aria-current="page"] { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
-.st-rail-btn:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-rail-btn:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .st-rail-badge {
   position: absolute; top: 4.5px; right: 3.5px; width: 8px; height: 8px; border-radius: var(--studio-radius-full);
   background: var(--studio-status-needs-you); box-shadow: 0 0 0 1.5px var(--studio-surface-chrome);
@@ -127,7 +127,7 @@
   border: 0; padding: 0; background: none; cursor: pointer; font: var(--studio-text-small-medium); color: var(--studio-text-primary);
 }
 .st-rail-picker-link:disabled { color: var(--studio-text-faint); cursor: default; }
-.st-rail-picker-link:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 2px; }
+.st-rail-picker-link:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); border-radius: 2px; }
 .st-rail-picker-error { display: flex; align-items: center; gap: 8px; margin: 2px 8px; font: var(--studio-text-caption); color: var(--studio-status-failed); }
 .st-rail-picker-error > .st-rail-picker-link { margin-left: auto; font: var(--studio-text-caption-medium); }
 
@@ -322,13 +322,13 @@
 /* Pane error boundary */
 .st-pane-error { padding: 16px; font: var(--studio-text-small); color: var(--studio-text-muted); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .st-tab-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; height: 100%; }
-.st-tab-main:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 4px; }
+.st-tab-main:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); border-radius: 4px; }
 
 /* View switcher `3064:19635` */
 .st-view-switcher { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--studio-radius-md); background: var(--studio-action-secondary); -webkit-app-region: no-drag; }
 .st-view-switcher-item { height: 22px; padding: 0 8px; border: 0; border-radius: var(--studio-radius-sm); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-small-medium); cursor: pointer; }
 .st-view-switcher-item[aria-checked="true"] { background: var(--studio-surface-base); color: var(--studio-text-primary); box-shadow: var(--studio-shadow-card); }
-.st-view-switcher-item:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-view-switcher-item:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 
 /* Studio root on Electron and Web: covers the host's own chrome */
 .st-studio-root { position: absolute; inset: 0; z-index: 40; display: flex; }
@@ -347,7 +347,7 @@
 .st-simple-footer-label { flex: 1; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
 .st-simple-footer-switch { border: 0; padding: 0; background: none; cursor: pointer; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-simple-footer-switch:hover { color: var(--studio-text-primary); }
-.st-simple-footer-switch:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 2px; }
+.st-simple-footer-switch:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); border-radius: 2px; }
 
 /* Studio terminal pane (D42, Figma 3b.1 `3035:1000`): header with title, directory, computer, controls, close */
 .st-terminal-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
@@ -406,7 +406,7 @@
 }
 .st-apps-tile img { width: 48px; height: 48px; flex: none; object-fit: contain; }
 .st-apps-tile:hover { background: var(--studio-surface-hover); }
-.st-apps-tile:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-apps-tile:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .st-apps-tile-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; }
 .st-apps-tile-name { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-tracking); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-apps-tile-detail { font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -425,7 +425,7 @@
 .st-welcome-choices { display: flex; flex-direction: column; gap: 8px; width: min(520px, 100%); }
 .st-welcome-choice { display: flex; gap: 14px; align-items: flex-start; text-align: left; padding: 14px 16px; border-radius: var(--studio-radius-xl); border: 1px solid var(--studio-border-default); background: var(--studio-surface-raised); color: var(--studio-text-primary); cursor: pointer; box-shadow: var(--studio-shadow-card); }
 .st-welcome-choice:hover { border-color: var(--studio-border-strong); }
-.st-welcome-choice:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
+.st-welcome-choice:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .st-welcome-choice-text { display: flex; flex-direction: column; gap: 3px; }
 .st-welcome-choice-title { display: inline-flex; align-items: center; gap: 8px; font: var(--studio-text-body-strong); }
 .st-welcome-choice-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
@@ -450,7 +450,7 @@
 .st-welcome-signin { margin: 0; display: inline-flex; align-items: center; gap: 6px; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-welcome-signin-btn { height: 24px; padding: 0 8px; border: 0; border-radius: var(--studio-radius-md); background: none; cursor: pointer; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
 .st-welcome-signin-btn:hover { background: var(--studio-surface-hover); }
-.st-welcome-signin-btn:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-welcome-signin-btn:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .st-welcome-footer { flex: none; height: 36px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 
 /* Offline card `3046:9966` and reconnect banner `3046:9545`: overlays, never shift the tab content */

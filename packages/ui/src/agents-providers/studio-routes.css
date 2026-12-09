@@ -30,8 +30,9 @@
   font: inherit; font-weight: 500; text-align: left; cursor: pointer;
 }
 .matrix-ap-route button::after { position: absolute; inset: 0; content: ""; }
-.matrix-ap-route:focus-within { outline: 2px solid var(--matrix-ap-focus); outline-offset: -2px; }
+.matrix-ap-route:has(:focus-visible) { outline: var(--studio-focus-outline, 2px solid var(--matrix-ap-focus)); outline-offset: -1px; }
 .matrix-ap-route:hover { background: var(--matrix-ap-sunken); }
+.matrix-ap-route:has([aria-expanded="true"]) { background: var(--studio-selected-bg, var(--matrix-ap-sunken)); }
 .matrix-ap-route td:nth-child(2) { color: var(--matrix-ap-muted); }
 .matrix-ap-route td small { display: block; color: var(--matrix-ap-muted); font-size: 11px; }
 .matrix-ap-route-editor > td { padding: 0; }

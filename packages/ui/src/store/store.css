@@ -58,7 +58,7 @@
 :where(.matrix-store) button { font: inherit; color: inherit; }
 /* The shell's global :focus-visible box-shadow (an amber ring) would stack on the Store's own focus styles. */
 .matrix-store :focus-visible { box-shadow: none; }
-.matrix-store button:focus-visible { outline: 2px solid var(--mxs-focus); outline-offset: 2px; }
+.matrix-store button:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--mxs-focus)); outline-offset: var(--studio-focus-offset, 2px); }
 .matrix-store h1, .matrix-store h2, .matrix-store h3, .matrix-store p { margin: 0; }
 .matrix-store ul { list-style: none; margin: 0; padding: 0; }
 
@@ -218,7 +218,7 @@
 .mxst-toolbar { gap: 12px; }
 .mxst-searchbox { flex: 1; max-width: 360px; display: flex; align-items: center; gap: 6px; border: 1px solid var(--mxs-border); border-radius: 8px; padding: 4px 8px; background: var(--mxs-surface); }
 /* 79.1: a quiet field; focus is a border change and a soft halo, not a second outline. */
-.mxst-searchbox:focus-within { border-color: var(--mxs-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mxs-focus) 22%, transparent); }
+.mxst-searchbox:focus-within { border-color: var(--studio-focus-color, var(--mxs-focus)); }
 .mxst-searchbox input { flex: 1; border: 0; background: transparent; color: inherit; font: inherit; outline: none; min-width: 0; }
 .mxst-searchbox kbd { font-size: 11px; color: var(--mxs-faint); border: 1px solid var(--mxs-border); border-radius: 4px; padding: 0 4px; }
 .mxst-toolbar__note { margin-left: auto; }
