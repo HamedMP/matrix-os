@@ -252,3 +252,10 @@ aside.mc-panel[aria-label="Never touched"] .mc-panel-body > .mc-title { font: va
 .mc-board-table td.mc-stale-cell svg { color: var(--studio-text-faint); }
 .mc-stale-banner { display: flex; align-items: center; gap: var(--studio-space-2); min-height: 44px; padding: 0 var(--studio-space-2) 0 var(--studio-space-4); border-radius: var(--studio-radius-lg); background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); }
 .mc-stale-banner .st-btn { color: var(--studio-text-primary); }
+/* 85.15: the note from a parent reads in sans (header small-medium, brief at body size); only a child's result body stays mono.
+   Tool rows are <p>s: no default margins, 28 px rows like the Figma 40 px rhythm with the page gap. */
+.mc-envelope { font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); }
+.mc-envelope-head { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); }
+.mc-envelope-body { font: var(--studio-text-mono); }
+p.mc-tool, p.mc-agent-text, p.mc-bubble { margin: 0; }
+.mc-tool { min-height: 28px; }
