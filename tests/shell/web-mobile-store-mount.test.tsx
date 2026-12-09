@@ -12,6 +12,7 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({ TerminalA
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({
   MobileShell: ({ launchAppPath }: { launchAppPath?: string | null }) => <div data-testid="classic-mobile-shell">{launchAppPath ?? ""}</div>,
 }));
+vi.mock("../../shell/src/components/mobile/MobileChatApp.js", () => ({ MobileChatApp: () => <div data-testid="mobile-chat-app" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js")>()),
   useWebMobileStudioFlag: () => true,
@@ -79,12 +80,20 @@ describe("Web Mobile More → Store mounts the WS-8 host (D32)", () => {
     expect(screen.getByTestId("classic-mobile-shell")).toHaveTextContent("/apps/notes/");
   });
 
-  it("Build it with Matrix opens Chat", async () => {
+  it("Build it with Matrix opens Chat in place, inside Studio", async () => {
     renderSwitch();
     fireEvent.click(await screen.findByRole("button", { name: /^Store/ }));
     await screen.findByTestId("store-host");
     act(() => mounted!.onBuildWithMatrix("A habit tracker"));
-    expect(screen.getByTestId("classic-mobile-shell")).toHaveTextContent("__chat__");
+    expect(screen.getByTestId("mobile-chat-app")).toBeInTheDocument();
+    expect(screen.queryByTestId("classic-mobile-shell")).toBeNull();
+  });
+
+  it("More › Chats opens Chat in place, inside Studio (M5)", async () => {
+    renderSwitch();
+    fireEvent.click(await screen.findByRole("button", { name: /^Chats/ }));
+    expect(screen.getByTestId("mobile-chat-app")).toBeInTheDocument();
+    expect(screen.queryByTestId("classic-mobile-shell")).toBeNull();
   });
 
   it("hides the Store row unless studio_v2_store is on", async () => {

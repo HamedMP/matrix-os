@@ -185,7 +185,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" ? <RabbitsTab computers={data.computers} /> : null}
       {tab === "brain" ? <BrainTab computers={data.computers} /> : null}
-      {tab === "more" ? <WebMobileMoreTab computers={data.computers} gateway={gateway} onClassic={onClassic} /> : null}
+      {tab === "more" ? <WebMobileMoreTab computers={data.computers} gateway={gateway} onClassic={onClassic} onOpenChat={() => setChatOpen(true)} /> : null}
       <WebMobileTabBar active={tab} inboxCount={needsYouCount(data.inbox)} onSelect={setTab} />
     </div>
   );
