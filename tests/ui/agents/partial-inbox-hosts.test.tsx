@@ -39,7 +39,7 @@ it.each([["Web Studio", AgentsWindow], ["Electron Studio", AgentsTab]] as const)
       store.start();
       if (Surface === AgentsWindow) {
         const window = render(<AgentsWindow windowId="agents-window" />);
-        await screen.findByText("Build server is unreachable.");
+        await screen.findByTestId("agents-inbox-partial");
         expect(screen.queryByRole("button", { name: "Open computers" })).toBeNull();
         window.unmount();
       }
