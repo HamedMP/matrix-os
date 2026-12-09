@@ -91,3 +91,15 @@ export function splitDiffRows(hunk: SourceControlHunk): SplitDiffRow[] {
   }
   return rows;
 }
+
+/** A PR link the panel may render: https on github.com only; anything else stays plain text. */
+export function pullRequestHref(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") ? parsed.toString() : null;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}

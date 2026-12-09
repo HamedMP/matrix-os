@@ -13,6 +13,9 @@ export interface SourceControlFile {
 export interface SourceControlPullRequest {
   number: number;
   title: string;
+  /** The PR page. Linked only when it is an https URL on github.com (`pullRequestHref`). */
+  url?: string;
+  draft?: boolean;
 }
 
 export interface SourceControlStatus {
@@ -203,7 +206,7 @@ export function createFixtureSourceControlPort(options: FixtureSourceControlOpti
     async push() { status = { ...status, ahead: 0 }; },
     async pull() { status = { ...status, behind: 0 }; },
     async createDraftPullRequest() {
-      status = { ...status, pullRequest: status.pullRequest ?? { number: 1, title: status.branch } };
+      status = { ...status, pullRequest: status.pullRequest ?? { number: 1, title: status.branch, url: "https://github.com/matrix-os/fixture/pull/1", draft: true } };
       return status.pullRequest!;
     },
     async suggestCommitMessage() { return "fix(terminal): wait for close before reconnecting"; },

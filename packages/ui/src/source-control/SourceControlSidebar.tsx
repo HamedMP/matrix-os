@@ -1,9 +1,10 @@
 import type { KeyboardEvent } from "react";
-import { GitBranch, GitPullRequest, RefreshCw, Sparkles } from "lucide-react";
+import { ExternalLink, GitBranch, GitPullRequest, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "../Button.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { SectionHeader } from "../studio/shell/SectionHeader.js";
-import { commitLabel, fileName, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import { commitLabel, fileName, pullRequestHref, SOURCE_CONTROL_COPY } from "./source-control-model.js";
+import type { SourceControlPullRequest } from "./source-control-port.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlAlert, SourceControlFileButton } from "./SourceControlParts.js";
 import type { SourceControlView } from "./use-source-control.js";
@@ -21,6 +22,23 @@ const commitOnModEnter = (view: SourceControlView) => (event: KeyboardEvent<HTML
     void view.commit();
   }
 };
+
+/** The branch's PR: number and title, a Draft pill, and "Open on GitHub" for a safe github.com URL. */
+function PullRequestRow({ pullRequest }: { pullRequest: SourceControlPullRequest }) {
+  const href = pullRequestHref(pullRequest.url);
+  return (
+    <div className="st-sc-pr">
+      <span className="st-sc-pr-title">{`#${pullRequest.number} ${pullRequest.title}`}</span>
+      {pullRequest.draft ? <span className="st-sc-pr-draft">Draft</span> : null}
+      <span className="st-sc-spacer" />
+      {href ? (
+        <a className="st-sc-pr-link" href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open #${pullRequest.number} on GitHub`} title="Open on GitHub">
+          <ExternalLink aria-hidden strokeWidth={1.75} />
+        </a>
+      ) : null}
+    </div>
+  );
+}
 
 /** 3h.1 source-control panel `3098:57549`: branch, message, Commit/Push, Changes and Pull request. */
 export function SourceControlSidebar({ view, port, activePath, onSelect }: SourceControlSidebarProps) {
@@ -73,7 +91,7 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
       ) : <p className="st-sc-note">{SOURCE_CONTROL_COPY.emptyTitle}</p>}
       <SectionHeader label="Pull request" />
       {status.pullRequest
-        ? <p className="st-sc-note">{`#${status.pullRequest.number} ${status.pullRequest.title}`}</p>
+        ? <PullRequestRow pullRequest={status.pullRequest} />
         : <p className="st-sc-note">{`No PR yet for ${status.branch}`}</p>}
       {!status.pullRequest && port.createDraftPullRequest ? (
         <div className="st-sc-pr">
