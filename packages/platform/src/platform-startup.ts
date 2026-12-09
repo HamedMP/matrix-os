@@ -143,6 +143,7 @@ import {
 } from './r2-capability.js';
 import { bootstrapPlatformCollaboration } from './collaboration/bootstrap.js';
 import { createTeamOrg } from './team/wiring.js';
+import { createOrgAcademy, registerOrgAcademyOperations } from './academy/org-academy.js';
 import { createClerkStepUpResolver } from './team/step-up.js';
 import { orgBillingStripeOption } from './org-billing/stripe-mode.js';
 import { bootstrapPlatformSlack } from './slack-startup.js';
@@ -658,6 +659,8 @@ async function startPlatformServerWithCleanup(
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
     resolveActor: resolveSessionActor });
   const teamOrg = await createTeamOrg({ env: process.env, flags: serverFlags, db: db.kysely as never, startTimers: backgroundWorkersEnabled, organizations: platformOrganizations, resolveActor: resolveSessionActor, ...(clerkAuth ? { resolveStepUp: createClerkStepUpResolver(clerkAuth) } : {}), ...orgBillingStripeOption(process.env), resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
+  // WS-18 Academy for teams (academy.org.* operations, behind studio_v2_academy_teams).
+  registerOrgAcademyOperations(createOrgAcademy(db.kysely as never));
   if (teamOrg.orgBilling && platformOrganizations) {
     const billing = teamOrg.orgBilling;
     platformOrganizations.setDeletionBlocker((organizationId) => billing.deletionBlocker(organizationId));

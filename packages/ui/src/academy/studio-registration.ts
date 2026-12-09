@@ -3,7 +3,7 @@ import { GraduationCap } from "lucide-react";
 import { registerSettingsPage, settingsPages } from "../settings/registry.js";
 import { railItems, registerRailItem, registerStudioCommand, registerTabSurface, studioCommands, tabSurfaces, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
-import { ACADEMY_BUILTIN_PATH, ACADEMY_FLAG, ACADEMY_TITLE, academyTabRef } from "./default-client.js";
+import { ACADEMY_BUILTIN_PATH, ACADEMY_FLAG, ACADEMY_TITLE, academyTabRef, setAcademyHost } from "./default-client.js";
 import { AcademySettingsPage } from "./surfaces.js";
 
 /**
@@ -13,6 +13,8 @@ import { AcademySettingsPage } from "./surfaces.js";
  */
 export function registerAcademyStudio(host: StudioHost, surface: ComponentType<TabSurfaceProps>): () => void {
   const undo: Array<() => void> = [];
+  setAcademyHost(host);
+  undo.push(() => setAcademyHost(null));
   const open = () => host.openTab(academyTabRef(), { title: ACADEMY_TITLE });
   if (!railItems.get("academy")) undo.push(registerRailItem({ id: "academy", label: ACADEMY_TITLE, icon: GraduationCap, flag: ACADEMY_FLAG, onSelect: open }));
   if (!tabSurfaces.get(`builtin:${ACADEMY_BUILTIN_PATH}`)) {
