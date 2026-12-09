@@ -109,7 +109,7 @@ export class BrowserRunsStore {
         window_cap INTEGER NOT NULL DEFAULT 1 CHECK (window_cap BETWEEN 1 AND 16), signed_in_sites JSONB NOT NULL DEFAULT '[]', revision INTEGER NOT NULL DEFAULT 0
       )`.execute(this.db);
     await sql`
-      CREATE TABLE IF NOT EXISTS browser_chat_grants (
+      CREATE TABLE IF NOT EXISTS browser_run_chat_grants (
         chat_id TEXT NOT NULL, origin TEXT NOT NULL, risk_class TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (chat_id, origin, risk_class)
       )`.execute(this.db);
     await sql`
@@ -202,7 +202,7 @@ export class BrowserRunsStore {
       if (decision === "allow_in_chat") {
         if (!chatId) throw new BrowserRunsError("invalid_action");
         await sql`
-          INSERT INTO browser_chat_grants (chat_id, origin, risk_class, created_at) VALUES (${chatId}, ${approval.origin}, ${approval.riskClass}, ${this.now()})
+          INSERT INTO browser_run_chat_grants (chat_id, origin, risk_class, created_at) VALUES (${chatId}, ${approval.origin}, ${approval.riskClass}, ${this.now()})
           ON CONFLICT DO NOTHING`.execute(trx);
       }
       const set = decision === "cancel"
@@ -401,7 +401,7 @@ export class BrowserRunsStore {
       const handoff = HANDOFF_RISK_CLASSES.includes(input.riskClass);
       const chatId = run.actor.kind === "swarm_child" ? null : run.actor.chatId ?? null;
       if (!handoff && chatId && !(NO_CHAT_GRANT_RISK_CLASSES as readonly BrowserRiskClass[]).includes(input.riskClass)) {
-        const grant = await sql`SELECT 1 FROM browser_chat_grants WHERE chat_id = ${chatId} AND origin = ${input.origin} AND risk_class = ${input.riskClass}`.execute(trx);
+        const grant = await sql`SELECT 1 FROM browser_run_chat_grants WHERE chat_id = ${chatId} AND origin = ${input.origin} AND risk_class = ${input.riskClass}`.execute(trx);
         if (grant.rows.length > 0) return "allow";
       }
       if (!handoff && run.actor.kind === "rabbit" && run.actor.routineId && run.actor.routineRevision !== undefined
