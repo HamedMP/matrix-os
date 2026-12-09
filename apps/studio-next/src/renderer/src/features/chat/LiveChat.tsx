@@ -344,7 +344,7 @@ export function LiveChat({ tab, active }: SurfaceProps) {
       {loadError && !detail ? <p className="type-small mx-auto max-w-[720px] pt-5 text-text-muted">{loadError}</p> : null}
       <Thread
         items={items}
-        {...(master ? { header: <SeesRow items={sees} /> } : {})}
+        {...(master ? { header: <SeesRow items={sees} />, userStart: true } : {})}
         {...(master && items.length === 0 && detail ? { footer: <p className="type-body text-text-muted">Ask what's running, what needs you, or tell an agent what to do next.</p> } : {})}
         onAction={(kind, turnId) => void onAction(kind, turnId)}
         onCopy={(text) => {

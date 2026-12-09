@@ -88,8 +88,10 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-export function Thread({ items, onAction, onCopy, onOpenFile, header, footer }: {
+export function Thread({ items, onAction, onCopy, onOpenFile, header, footer, userStart = false }: {
   items: readonly TranscriptItem[];
+  /** Master chat (5.1): your messages sit on the left with the replies. */
+  userStart?: boolean;
   onAction(kind: CanonicalChatFailureActionKind, turnId: string): void;
   onCopy(text: string): void;
   onOpenFile(path: string): void;
@@ -105,9 +107,9 @@ export function Thread({ items, onAction, onCopy, onOpenFile, header, footer }: 
           case "user":
             return (
               <Fragment key={item.id}>
-                {item.text ? <MessageUser>{item.text}</MessageUser> : null}
+                {item.text ? <MessageUser {...(userStart ? { className: "justify-start!" } : {})}>{item.text}</MessageUser> : null}
                 {item.attachments?.length ? (
-                  <div className="flex flex-wrap justify-end gap-1.5">
+                  <div className={`flex flex-wrap gap-1.5 ${userStart ? "justify-start" : "justify-end"}`}>
                     {item.attachments.map((attachment) => <AttachmentChip key={attachment.id} name={attachment.label} image={attachment.image} />)}
                   </div>
                 ) : null}

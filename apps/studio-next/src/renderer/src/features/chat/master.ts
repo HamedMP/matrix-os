@@ -31,10 +31,20 @@ export function ensureMasterTabFirst(): void {
   useWorkspace.setState({ tabs: [master, ...state.tabs], activeTabId: state.activeTabId ?? master.id });
 }
 
-/** Overlay: runs once per window. Captures (`?fixture=…`) keep the drawn tab bar. */
+/**
+ * Overlay: runs once per window. Captures (`?fixture=…`) keep the drawn tab bar, except
+ * `?fixture=figma&chat=master`, which opens the 5.1 DESIGN FIXTURE in front.
+ */
 export function MasterTabBoot() {
   useEffect(() => {
-    if (fixtureActive("figma") || new URLSearchParams(location.search).has("fixture")) return;
+    const query = new URLSearchParams(location.search);
+    if (fixtureActive("figma") && query.get("chat") === "master") {
+      const state = useWorkspace.getState();
+      const master: Tab = { id: MASTER_TAB_ID, kind: "chat", title: masterTabTitle("global"), computer: "primary", params: { master: "global", fixture: true } };
+      useWorkspace.setState({ tabs: [master, ...state.tabs.filter((tab) => tab.id !== MASTER_TAB_ID)], activeTabId: master.id });
+      return;
+    }
+    if (fixtureActive("figma") || query.has("fixture")) return;
     ensureMasterTabFirst();
   }, []);
   return null;
