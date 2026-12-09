@@ -24,6 +24,7 @@ import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
 import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; // WS-4 mission control
+import { registerAcademyWebStudio } from "@/components/academy/academy-registrations"; // WS-18 Academy
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
@@ -45,6 +46,7 @@ registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudio(host); // WS-9 agent browser use
 registerMissionControlStudio(host); // WS-4 mission control
+registerAcademyWebStudio(host); // WS-18 Academy
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1
