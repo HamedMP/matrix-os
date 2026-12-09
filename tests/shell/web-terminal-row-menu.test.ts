@@ -1,0 +1,38 @@
+// @vitest-environment jsdom
+// Figma L10.2 on Web: right-click a terminal row → Open in new tab, Rename, Stop agent (while an agent runs) and
+// Delete (idle only, as Web has no in-pane confirm yet). Faults detected: deleting a running agent without asking,
+// items on another computer's rows, dead items.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildRowMenu, sidebarRowMenus } from "@matrix-os/ui/studio";
+
+const openWebTerminalRef = vi.fn();
+vi.mock("../../shell/src/components/studio/use-web-studio-terminals", () => ({ openWebTerminalRef: (ref: string) => openWebTerminalRef(ref) }));
+vi.mock("@/lib/gateway", () => ({ getGatewayUrl: () => "http://gw" }));
+
+import { registerWebTerminalRowMenu, setWebTerminalRowMenuState } from "../../shell/src/components/studio/web-terminal-row-menu";
+
+const ctx = { rowKind: "session" as const, id: "tws_a:tt_1", computerId: "computer:primary" };
+const labels = (c = ctx) => buildRowMenu(c, sidebarRowMenus.list(), () => true).flatMap((section) => section.items.map((item) => item.label));
+
+beforeEach(() => { sidebarRowMenus.clear(); registerWebTerminalRowMenu(() => undefined); });
+afterEach(() => { sidebarRowMenus.clear(); vi.restoreAllMocks(); });
+
+describe("Web terminal row menu", () => {
+  it("a running agent offers Stop agent but not Delete", () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }]);
+    expect(labels()).toEqual(["Open in new tab", "Rename", "Stop agent"]);
+  });
+
+  it("an idle terminal offers Delete, which calls DELETE on its tab", async () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
+    expect(labels()).toEqual(["Open in new tab", "Rename", "Delete"]);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    sidebarRowMenus.get("web.session.delete")!.run(ctx);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith("http://gw/api/terminal/workspaces/tws_a/tabs/tt_1", expect.objectContaining({ method: "DELETE" })));
+  });
+
+  it("another computer's rows get nothing from this menu", () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active" }]);
+    expect(labels({ ...ctx, computerId: "computer:other" })).toEqual([]);
+  });
+});

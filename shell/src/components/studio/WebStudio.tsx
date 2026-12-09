@@ -6,7 +6,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, sessionStatus, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
+  isMacPlatform, RegistryRowMenu, sessionStatus, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -31,6 +31,7 @@ import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./we
 import { webStudioComputer } from "./web-studio-terminals";
 import { openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
+import { registerWebTerminalRowMenu, setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
@@ -89,6 +90,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const retainEvents = useTerminalAgentEvents((state) => state.retain);
   useEffect(() => retainEvents(), [retainEvents]);
   const liveSessions = useMemo(() => mergeTerminalAgentStatus(terminals.sessions, eventTabs), [terminals.sessions, eventTabs]);
+  // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
+  useEffect(() => { setWebTerminalRowMenuState(COMPUTER_ID, liveSessions); registerWebTerminalRowMenu(terminals.refresh); }, [liveSessions, terminals.refresh]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   const computers = useMemo(() => [computer], [computer]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
@@ -97,6 +100,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
   const [renameRequest, setRenameRequest] = useState(0);
   const [findRequest, setFindRequest] = useState(0);
+  useEffect(() => {
+    const onRename = () => setRenameRequest((n) => n + 1);
+    window.addEventListener(WEB_TERMINAL_RENAME_EVENT, onRename);
+    return () => window.removeEventListener(WEB_TERMINAL_RENAME_EVENT, onRename);
+  }, []);
   const refreshTerminals = terminals.refresh;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
@@ -291,6 +299,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={selectedTerminalKey}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
           />}
           </div>
         )}
