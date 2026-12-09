@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
+import { ChatNoticeCard } from "../../chat/ChatNoticeCard.js";
 import { StudioModelPickerContent } from "../../chat/composer/StudioModelPicker.js";
 import { STUDIO_PICKER_FIXTURE } from "./studio-picker-fixture.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
@@ -28,6 +29,9 @@ export function ChatWorkGallery() {
         </div>
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+        <ChatNoticeCard label="Agent work failed" failed actions={[{ key: "retry", label: "Retry" }]} onAction={() => undefined}>
+          The model stopped before finishing. Your message is saved.
+        </ChatNoticeCard>
         <SupervisedToolApprovalCard
           approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, decline: true }}
           context="in matrix-os · Main computer"

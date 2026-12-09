@@ -31,39 +31,26 @@ export function ChatNoticeCard({ label, failed, children, actions = [], onAction
       setPendingAction(null);
     }
   };
+  // One DOM, two layouts (packages/ui/src/studio/primitives/chat-transcript.css): the classic card, or Studio's
+  // Figma 3b.5 Error banner (one tinted row: icon, sentence, actions on the right; the title stays the label).
   return (
-    <div
-      role="status"
-      aria-label={label}
-      className={`w-fit min-w-[20rem] max-w-full rounded-xl border px-3 py-2.5 text-sm sm:max-w-[42rem] ${failed ? "flex items-start gap-2.5" : ""}`}
-      style={{ borderColor: failed ? "var(--danger)" : "var(--border-default)", color: "var(--text-primary)" }}
-    >
-      {failed ? (
-        <HugeiconsIcon icon={CircleAlert} size={16} strokeWidth={1.5} aria-hidden className="mt-0.5 shrink-0"
-          style={{ color: "var(--danger-text, var(--danger))" }} />
-      ) : null}
-      <div className="min-w-0">
-        <p className="font-medium leading-5">{label}</p>
-        <div className="mt-0.5 leading-5" style={{ color: "var(--text-secondary)" }}>{children}</div>
-        {visibleActions.length > 0 ? (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {visibleActions.map((action) => (
-              <button
-                key={action.key}
-                type="button"
-                aria-label={`${action.label} ${label}`}
-                disabled={pendingAction !== null}
-                className="rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring,var(--accent))] disabled:opacity-50"
-                style={{ borderColor: "var(--border-default)" }}
-                onClick={() => void perform(action.key)}
-              >
-                {action.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {actionFailed ? <p role="alert" className="mt-1 text-xs">The action failed. Try again.</p> : null}
+    <div role="status" aria-label={label} className="st-notice" data-failed={failed ? "true" : undefined}>
+      {failed ? <HugeiconsIcon icon={CircleAlert} size={16} strokeWidth={1.5} aria-hidden className="st-notice-icon" /> : null}
+      <div className="st-notice-body">
+        <p className="st-notice-title">{label}</p>
+        <div className="st-notice-message">{children}</div>
+        {actionFailed ? <p role="alert" className="st-notice-alert">The action failed. Try again.</p> : null}
       </div>
+      {visibleActions.length > 0 ? (
+        <div className="st-notice-actions">
+          {visibleActions.map((action) => (
+            <button key={action.key} type="button" aria-label={`${action.label} ${label}`} disabled={pendingAction !== null}
+              className="st-notice-btn" onClick={() => void perform(action.key)}>
+              {action.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

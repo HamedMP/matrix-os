@@ -120,13 +120,10 @@ describe("provider-neutral conversation transcript", () => {
     render(<ConversationTranscript turns={turns} callbacks={{ copyText: vi.fn() }} />);
 
     const receipt = screen.getByRole("button", { name: "Worked for 5s" });
-    const receiptMarker = receipt.closest('[data-slot="marker"]') as HTMLElement;
+    // Figma 3b.3 Work header (shared Studio primitive), 14 px above the steps.
     const receiptRow = receipt.closest('[data-slot="message-scroller-item"]') as HTMLElement;
-    expect(receiptMarker.className).toContain("pb-1");
-    expect(receiptMarker.className).not.toContain("pb-2");
-    expect(receiptMarker.className).toContain("border-[var(--border-xsoft)]");
-    expect(receiptMarker.className).not.toContain("border-[var(--border-subtle)]");
-    expect(receiptRow.className).toContain("mb-3");
+    expect(receipt.className).toContain("st-work-header");
+    expect(receiptRow.className).toContain("mb-3.5");
     expect(receiptRow.className).not.toContain("-mb-1");
     expect(screen.getByText("Inspect the workspace")).toBeTruthy();
     const assistantText = screen.getByText("The workspace is clean.");
@@ -157,8 +154,8 @@ describe("provider-neutral conversation transcript", () => {
     expect(screen.getByText("The workspace is clean.")).toBeTruthy();
     expect(screen.getByText("I’ll inspect the repository first.")).toBeTruthy();
     const activity = screen.getByRole("button", { name: "Ran command: git status --short" });
-    expect(activity.className).toContain("w-fit");
-    expect(activity.className).not.toContain("flex-1");
+    // Figma 3b.3 Tool call: a full-width 26 px row in the 720 px thread.
+    expect(activity.className).toContain("st-work-row");
     const workItems = activity.closest("[data-work-items]") as HTMLElement;
     expect(workItems).toBeTruthy();
     expect(workItems.className).toContain("gap-0.5");
@@ -423,15 +420,14 @@ describe("provider-neutral conversation transcript", () => {
     render(<ConversationTranscript turns={turns} callbacks={{ copyText: vi.fn() }} />);
 
     const activity = screen.getByRole("button", { name: "Run build: pnpm build" });
-    const progress = activity.querySelector("svg.animate-spin");
-    expect(progress?.getAttribute("class")).toContain("animate-spin");
+    // Running steps spin via the shared state icon (work-steps.css), not a pulse.
+    const progress = activity.querySelector('.st-work-state[data-state="running"]');
+    expect(progress).toBeTruthy();
     expect(progress?.getAttribute("class")).not.toContain("status-pulse");
+    // The notice is the shared class-based card: compact classic card, Figma 3b.5 banner in Studio.
     const failure = screen.getByRole("status", { name: "Agent work failed" });
-    expect(failure.className).toContain("rounded-xl");
-    expect(failure.className).toContain("border");
-    expect(failure.className).toContain("w-fit");
-    expect(failure.className).toContain("px-3");
-    expect(failure.className).toContain("py-2.5");
+    expect(failure.className).toContain("st-notice");
+    expect(failure.getAttribute("data-failed")).toBe("true");
     expect(failure.getAttribute("style") ?? "").not.toContain("background:");
   });
 
@@ -476,7 +472,7 @@ describe("provider-neutral conversation transcript", () => {
     expect(transcript.className).not.toContain("gap-3");
     const rows = transcript.querySelectorAll('[data-slot="message-scroller-item"]');
     expect(rows[1]?.textContent).toContain("I’ll inspect the project first.");
-    expect(rows[2]?.textContent).toContain("Run command");
+    expect(rows[2]?.querySelector('[aria-label^="Run command"]')).toBeTruthy();
   });
 
   it("renders provider-neutral approval actions through transcript callbacks", async () => {
