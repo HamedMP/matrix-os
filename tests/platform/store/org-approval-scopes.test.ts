@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'kysely';
 import { StoreOrgStoreSchema } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, storeScopeDigest } from '../../../packages/platform/src/store/org-store.js';
+import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, setOrgApproval, storeScopeDigest } from '../../../packages/platform/src/store/org-store.js';
 import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
@@ -147,5 +147,64 @@ describe('the org gate answers only for a release the caller could be served', (
   it('says what it decided and why, without the release\'s scope list', async () => {
     await listing('plain-mail', MAIL);
     expect(await gate('plain-mail')).toEqual({ decision: 'approval_required', risk: 'broad', reasons: ['gmail'], versionId: 'plain-mail@1' });
+  });
+});
+
+// Codex r7 P1-2. Outcome: a member blocked on the current release can always get that release in
+// front of an admin, and is never told an old approval covers it.
+// Fault: one pending request per member and listing, whatever the release. After a broader release
+// went live, asking again returned the first release's request; approving it left the new one blocked.
+describe('a request is for one release, and a newer release gets its own', () => {
+  const V1: Capability[] = [{ id: 'gmail', actions: ['send_email'] }];
+  const V2: Capability[] = [{ id: 'gmail', actions: ['send_email', 'list_messages'] }];
+  const approve = async (requestId: string) => {
+    const shown = await queued(requestId);
+    return decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId, baseRevision: shown.revision, decision: 'approved', versionId: shown.versionId!, scopesDigest: shown.scopesDigest });
+  };
+  const statusOf = async (id: string) => (await db.executor.selectFrom('org_store_requests').select('status').where('id', '=', id).executeTakeFirstOrThrow()).status;
+
+  it('asking again for the same release returns the same request', async () => {
+    await listing('mail-flow', V1);
+    const first = await ask('mail-flow');
+    expect(first).toEqual({ id: first.id, created: true, versionId: 'mail-flow@1', version: '1.0.0', supersededRequestId: null });
+    expect(await ask('mail-flow')).toEqual({ ...first, created: false });
+  });
+
+  it('asking after a newer release replaces the old request with one for that release', async () => {
+    const [old] = (await getOrgStore(db, 'user_maya', 'org_acme')).queue.filter(r => r.listingId === 'mail-flow');
+    const live = await release('mail-flow', 2, V2);
+    // Until the member asks again, the queue says the waiting request is for an earlier release.
+    expect(await queued(old!.id)).toMatchObject({ versionId: 'mail-flow@1', current: false });
+    const next = await ask('mail-flow');
+    expect(next).toEqual({ id: expect.not.stringMatching(old!.id), created: true, versionId: live, version: '1.1.0', supersededRequestId: old!.id });
+    expect(await statusOf(old!.id)).toBe('expired');
+    expect(await queued(next.id)).toMatchObject({ versionId: live, current: true, scopes: ['gmail.list_messages', 'gmail.send_email'] });
+    expect(await approve(next.id)).toEqual({ status: 'approved', versionId: live, coversLive: true });
+    expect((await gate('mail-flow')).decision).toBe('instant');
+  });
+
+  it('requests the exact release a computer is blocked on, and refuses one that is no longer current', async () => {
+    await listing('mail-sort', V1);
+    const live = await release('mail-sort', 2, V2);
+    await expect(requestOrgApproval(db, { userId: 'user_ben', userName: 'ben', orgId: 'org_acme', listingId: 'mail-sort', reason: '', versionId: 'mail-sort@1' })).rejects.toMatchObject({ code: 'conflict' });
+    expect(await requestOrgApproval(db, { userId: 'user_ben', userName: 'ben', orgId: 'org_acme', listingId: 'mail-sort', reason: '', versionId: live })).toMatchObject({ created: true, versionId: live });
+  });
+
+  it('approving a request for an earlier release says the live release is not covered', async () => {
+    await listing('mail-rules', V1);
+    const stale = await ask('mail-rules', 'user_ben');
+    await release('mail-rules', 2, V2);
+    expect(await approve(stale.id)).toEqual({ status: 'approved', versionId: 'mail-rules@1', coversLive: false });
+    expect((await gate('mail-rules')).decision).toBe('approval_required');
+  });
+
+  it('approving a request for an earlier release never narrows an approval that covers the live one', async () => {
+    await listing('mail-tags', V1);
+    const stale = await ask('mail-tags', 'user_ben');
+    await release('mail-tags', 2, V2);
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'mail-tags', true);
+    expect((await gate('mail-tags')).decision).toBe('instant');
+    expect(await approve(stale.id)).toEqual({ status: 'approved', versionId: 'mail-tags@1', coversLive: true });
+    expect((await gate('mail-tags')).decision).toBe('instant');
   });
 });

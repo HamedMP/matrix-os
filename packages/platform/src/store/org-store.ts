@@ -8,7 +8,9 @@ import {
   classifyStoreRisk,
   orgInstallDecision,
   storeScopeSet,
+  type StoreOrgDecisionResult,
   type StoreOrgGateAnswer,
+  type StoreOrgRequestResult,
   type StoreOrgPolicy,
   type StoreOrgStore,
 } from '@matrix-os/contracts/store';
@@ -108,7 +110,7 @@ export async function getOrgStore(db: PlatformDB, userId: string, orgId: string,
   const policy = await db.executor.selectFrom('org_store_policies').selectAll().where('org_id', '=', orgId).executeTakeFirst();
   let queueQuery = db.executor.selectFrom('org_store_requests as r').innerJoin('store_listings as l', 'l.id', 'r.listing_id')
     .leftJoin('store_listing_versions as v', join => join.onRef('v.id', '=', 'r.version_id').onRef('v.listing_id', '=', 'r.listing_id'))
-    .select(['r.id', 'r.listing_id', 'l.name', 'r.requester_name', 'r.requester_clerk_id', 'r.reason', 'r.scopes', 'r.status', 'r.revision', 'r.created_at', 'v.id as version_id', 'v.version'])
+    .select(['r.id', 'r.listing_id', 'l.name', 'l.live_version_id', 'r.requester_name', 'r.requester_clerk_id', 'r.reason', 'r.scopes', 'r.status', 'r.revision', 'r.created_at', 'v.id as version_id', 'v.version'])
     .where('r.org_id', '=', orgId).where('r.status', '=', 'pending');
   if (role !== 'admin') queueQuery = queueQuery.where('r.requester_clerk_id', '=', userId);
   const queue = await queueQuery.orderBy('r.created_at', 'asc').limit(20).execute();
@@ -120,7 +122,8 @@ export async function getOrgStore(db: PlatformDB, userId: string, orgId: string,
     queue: queue.map(r => {
       const scopes = parseScopes(r.scopes);
       return { id: r.id, listingId: r.listing_id, listingName: r.name, requester: r.requester_name || 'A member', reason: r.reason,
-        versionId: r.version_id, version: r.version, scopes, scopesDigest: storeScopeDigest(scopes), status: r.status, revision: r.revision, createdAt: r.created_at };
+        versionId: r.version_id, version: r.version, scopes, scopesDigest: storeScopeDigest(scopes),
+        current: r.version_id !== null && r.version_id === r.live_version_id, status: r.status, revision: r.revision, createdAt: r.created_at };
     }),
     approved: approved.map(a => ({ listingId: a.listing_id, name: a.name, enabled: a.enabled, revision: a.revision })),
   };
@@ -138,30 +141,52 @@ export async function setOrgPolicy(db: PlatformDB, userId: string, orgId: string
   });
 }
 
-/** R-OR-5: a member's request is unique while pending; more than 200 pending per org is busy. */
-export async function requestOrgApproval(db: PlatformDB, input: { userId: string; userName: string; orgId: string; listingId: string; reason: string; now?: Date }): Promise<{ id: string; created: boolean }> {
+/** Serializes an org's requests and decisions: held to the end of the transaction. */
+async function lockOrgStore(trx: PlatformDB, orgId: string): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`org-store:${orgId}`}, 0))`.execute(trx.executor);
+}
+
+/**
+ * A member asks their org to approve a listing's live release (R-OR-5). A request is for one
+ * release: a member has at most one pending request per listing and release, and asking again for
+ * the same release returns it (`created: false`). More than 200 pending per org is `busy`.
+ *
+ * When a newer release is live, asking makes a request for that release. The org's pending requests
+ * for the listing's other releases, from any member, are marked `expired` in the same transaction:
+ * nobody can install those releases any more, and approving them would not let the live one in.
+ * `supersededRequestId` is the caller's own request that was replaced.
+ *
+ * `versionId` names the release the member is blocked on (an update on their computer). It must be
+ * the live release, else `conflict`: the request would be for something other than what they saw.
+ */
+export async function requestOrgApproval(db: PlatformDB, input: { userId: string; userName: string; orgId: string; listingId: string; reason: string; versionId?: string; now?: Date }): Promise<StoreOrgRequestResult> {
   await requireRole(db, input.userId, input.orgId, false);
   return db.transaction(async trx => {
-    await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`org-store:${input.orgId}`}, 0))`.execute(trx.executor);
+    await lockOrgStore(trx, input.orgId);
     // Only a release the member could install can be asked about (the same rule as the gate).
     const live = await entitledLiveRelease(trx, input.listingId, input.userId);
     if (!live) throw new StoreError('not_found');
-    const listing = { capabilities: live.capabilities, version_id: live.versionId };
+    if (input.versionId !== undefined && input.versionId !== live.versionId) throw new StoreError('conflict');
+    const now = (input.now ?? new Date()).toISOString();
+    const answer = { versionId: live.versionId, version: live.version };
+    const mine = await trx.executor.selectFrom('org_store_requests').select(['id', 'version_id']).where('org_id', '=', input.orgId)
+      .where('requester_clerk_id', '=', input.userId).where('listing_id', '=', input.listingId).where('status', '=', 'pending').executeTakeFirst();
+    if (mine?.version_id === live.versionId) return { id: mine.id, created: false, ...answer, supersededRequestId: null };
+    await trx.executor.updateTable('org_store_requests').set({ status: 'expired', decided_at: now, revision: sql`revision + 1` })
+      .where('org_id', '=', input.orgId).where('listing_id', '=', input.listingId).where('status', '=', 'pending')
+      .where(sql<boolean>`version_id IS DISTINCT FROM ${live.versionId}`).execute();
     const pending = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM org_store_requests WHERE org_id = ${input.orgId} AND status = 'pending'`.execute(trx.executor);
     if ((pending.rows[0]?.n ?? 0) >= STORE_ORG_PENDING_MAX) throw new StoreError('busy');
     // Everything the release declares: the admin is shown all of it (never a prefix).
-    const scopes = storeScopeSet(capabilitiesOf(listing.capabilities));
+    const scopes = storeScopeSet(capabilitiesOf(live.capabilities));
     const id = randomUUID();
-    const inserted = await trx.executor.insertInto('org_store_requests').values({
+    await trx.executor.insertInto('org_store_requests').values({
       id, org_id: input.orgId, requester_clerk_id: input.userId, requester_name: input.userName.slice(0, 80), listing_id: input.listingId,
-      reason: input.reason, scopes: JSON.stringify(scopes), decided_by: null, created_at: (input.now ?? new Date()).toISOString(), decided_at: null,
+      reason: input.reason, scopes: JSON.stringify(scopes), decided_by: null, created_at: now, decided_at: null,
       // The release the member is asking about: an approval is for this one, whatever is live when it is decided.
-      version_id: listing.version_id,
-    }).onConflict(oc => oc.columns(['org_id', 'requester_clerk_id', 'listing_id']).where('status', '=', 'pending').doNothing()).returning('id').executeTakeFirst();
-    if (inserted) return { id, created: true };
-    const existing = await trx.executor.selectFrom('org_store_requests').select('id').where('org_id', '=', input.orgId)
-      .where('requester_clerk_id', '=', input.userId).where('listing_id', '=', input.listingId).where('status', '=', 'pending').executeTakeFirstOrThrow();
-    return { id: existing.id, created: false };
+      version_id: live.versionId,
+    }).execute();
+    return { id, created: true, ...answer, supersededRequestId: mine?.id ?? null };
   });
 }
 
@@ -177,18 +202,22 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
  * - everything the release declares.
  * So no scope is approved that was not displayed. A request that names no release (from before
  * requests did) cannot be approved. A release published since the request is not what the admin
- * was shown: the gate judges it against these scopes.
+ * was shown: the gate judges it against these scopes, and `coversLive` in the answer says whether
+ * the live release is let in. An approval that is on and already covers the reviewed release is
+ * left as it is, so approving a request for an earlier release never takes access away from a
+ * later one that was approved since.
  */
-export async function decideOrgRequest(db: PlatformDB, input: { userId: string; orgId: string; requestId: string; baseRevision: number; decision: 'approved' | 'declined'; versionId?: string; scopesDigest?: string; now?: Date }): Promise<{ status: 'approved' | 'declined'; versionId: string | null }> {
+export async function decideOrgRequest(db: PlatformDB, input: { userId: string; orgId: string; requestId: string; baseRevision: number; decision: 'approved' | 'declined'; versionId?: string; scopesDigest?: string; now?: Date }): Promise<StoreOrgDecisionResult> {
   await requireRole(db, input.userId, input.orgId, true);
   if (input.decision === 'approved' && (input.versionId === undefined || input.scopesDigest === undefined)) throw new StoreError('invalid_request');
   return db.transaction(async trx => {
+    await lockOrgStore(trx, input.orgId);
     const updated = await trx.executor.updateTable('org_store_requests')
       .set({ status: input.decision, decided_by: input.userId, decided_at: (input.now ?? new Date()).toISOString(), revision: sql`revision + 1` })
       .where('id', '=', input.requestId).where('org_id', '=', input.orgId).where('status', '=', 'pending').where('revision', '=', input.baseRevision)
       .returning(['listing_id', 'version_id', 'scopes']).executeTakeFirst();
     if (!updated) throw new StoreError('conflict');
-    if (input.decision === 'declined') return { status: input.decision, versionId: updated.version_id };
+    if (input.decision === 'declined') return { status: input.decision, versionId: updated.version_id, coversLive: false };
     const reviewed = updated.version_id === null ? undefined : await trx.executor.selectFrom('store_listing_versions').select(['id', 'capabilities'])
       .where('id', '=', updated.version_id).where('listing_id', '=', updated.listing_id).executeTakeFirst();
     if (!reviewed || reviewed.id !== input.versionId) throw new StoreError('conflict');
@@ -196,10 +225,19 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
     if (declared.length > STORE_SCOPE_SET_MAX) throw new StoreError('conflict');
     const digest = storeScopeDigest(declared);
     if (digest !== input.scopesDigest || digest !== storeScopeDigest(parseScopes(updated.scopes))) throw new StoreError('conflict');
-    const scopes = JSON.stringify(declared);
-    await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: reviewed.id, scopes })
-      .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: reviewed.id, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
-    return { status: input.decision, versionId: reviewed.id };
+    const existing = await trx.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes'])
+      .where('org_id', '=', input.orgId).where('listing_id', '=', updated.listing_id).forUpdate().executeTakeFirst();
+    let approved = new Set(existing?.enabled === true ? parseScopes(existing.scopes) : []);
+    if (!declared.every(scope => approved.has(scope))) {
+      const scopes = JSON.stringify(declared);
+      await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: reviewed.id, scopes })
+        .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: reviewed.id, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+      approved = new Set(declared);
+    }
+    const live = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
+      .select('v.capabilities').where('l.id', '=', updated.listing_id).where('l.status', '=', 'live').executeTakeFirst();
+    const coversLive = live !== undefined && storeScopeSet(capabilitiesOf(live.capabilities)).every(scope => approved.has(scope));
+    return { status: input.decision, versionId: reviewed.id, coversLive };
   });
 }
 

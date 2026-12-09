@@ -50,14 +50,14 @@ describe('org store (S-C1/S-C2, R-OR-1..5)', () => {
   it('a pending request is unique; the admin sees it with its scopes; a decision applies exactly once and approves the app for the org', async () => {
     const first = await requestOrgApproval(db, { userId: 'user_maya', userName: 'maya', orgId: 'org_acme', listingId: 'mail-zero', reason: 'Invoices go out from here' });
     const again = await requestOrgApproval(db, { userId: 'user_maya', userName: 'maya', orgId: 'org_acme', listingId: 'mail-zero', reason: 'again' });
-    expect(again).toEqual({ id: first.id, created: false });
+    expect(again).toMatchObject({ id: first.id, created: false });
     const member = await getOrgStore(db, 'user_ben', 'org_acme');
     expect(member).toMatchObject({ role: 'member', memberCount: 3, queue: [] });
     const admin = await getOrgStore(db, 'user_rosa', 'org_acme');
     expect(admin.queue).toEqual([expect.objectContaining({ id: first.id, listingName: 'mail-zero', requester: 'maya', reason: 'Invoices go out from here', scopes: ['gmail.send_email'] })]);
     const shown = { versionId: admin.queue[0]!.versionId!, scopesDigest: admin.queue[0]!.scopesDigest };
     await expect(decideOrgRequest(db, { userId: 'user_maya', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved', ...shown })).rejects.toMatchObject({ code: 'forbidden' });
-    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved', ...shown })).toEqual({ status: 'approved', versionId: 'mail-zero@1' });
+    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved', ...shown })).toEqual({ status: 'approved', versionId: 'mail-zero@1', coversLive: true });
     await expect(decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'declined' })).rejects.toMatchObject({ code: 'conflict' });
     expect((await orgInstallGate(db, 'user_ben', 'org_acme', 'mail-zero')).decision).toBe('instant');
     expect((await getOrgStore(db, 'user_rosa', 'org_acme')).approved).toEqual([expect.objectContaining({ listingId: 'mail-zero', enabled: true })]);
