@@ -3,6 +3,7 @@ import { memorySourceLine, type MemoryItem } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import type { MemoryClient } from "./memory-client.js";
 import { MEMORY_COPY } from "./memory-copy.js";
+import { DANGER_TEXT_COLOR } from "../status-text.js";
 
 function requestId(): string { return `req_mem_${globalThis.crypto.randomUUID().replaceAll("-", "")}`; }
 
@@ -54,7 +55,7 @@ export function MemorySuggestions({ client, count, onChanged }: { client: Memory
       </h2>
       <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>Nothing here is used until you keep it.</p>
       {error ? (
-        <p role="alert" className="mt-2 flex items-center gap-2 text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>
+        <p role="alert" className="mt-2 flex items-center gap-2 text-xs" style={{ color: DANGER_TEXT_COLOR }}>
           {error}
           {loadFailed ? <button type="button" className="underline" onClick={() => setReload((value) => value + 1)}>Retry</button> : null}
         </p>

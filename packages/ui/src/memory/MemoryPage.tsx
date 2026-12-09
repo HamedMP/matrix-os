@@ -10,6 +10,7 @@ import { MEMORY_COPY, memoryTabLabel } from "./memory-copy.js";
 import { MemoryRow } from "./MemoryRow.js";
 import { MemorySuggestions } from "./MemorySuggestions.js";
 import { useMemoryView, type MemoryViewTab } from "./use-memory-view.js";
+import { DANGER_TEXT_COLOR } from "../status-text.js";
 
 const TABS: MemoryViewTab[] = ["all", "pinned", "about_you", "work"];
 type MemoryView = ReturnType<typeof useMemoryView>;
@@ -114,7 +115,7 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
       <MemoryHeader view={view} />
       {view.page?.paused ? <p role="status" className="mx-4 mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>{MEMORY_COPY.pausedBanner}</p> : null}
       <MemoryFilters view={view} />
-      {view.actionError ? <p role="alert" className="mx-4 text-sm" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{view.actionError}</p> : null}
+      {view.actionError ? <p role="alert" className="mx-4 text-sm" style={{ color: DANGER_TEXT_COLOR }}>{view.actionError}</p> : null}
       {/* Suggestions scroll with the list, so many of them never squeeze saved memories out of view. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view.page ? <MemorySuggestions client={client} count={view.page.suggestedCount} onChanged={view.retry} /> : null}
