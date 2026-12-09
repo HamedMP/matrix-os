@@ -81,5 +81,5 @@ export function nextPoolMember(pool: AccountPool, memberId: string | null, unava
   const current = members.findIndex((member) => member.id === memberId);
   const ordered = current >= 0 ? [...members.slice(current + 1), ...members.slice(0, current)] : members;
   return ordered.find((member) =>
-    member.enabled && isAutoSwitchTarget(member.kind) && member.id !== memberId && !unavailable?.has(member.id));
+    member.enabled && !member.observedLimit && isAutoSwitchTarget(member.kind) && member.id !== memberId && !unavailable?.has(member.id));
 }

@@ -1,6 +1,9 @@
 import {
   AccountPoolSchema,
   PoolCandidateSchema,
+  PoolLimitResetReceiptSchema,
+  type PoolLimitResetReceipt,
+  MEMBER_LIMIT_PREFERENCE,
   RUN_POLICY_MEDIA_TYPE,
   type AccountPool,
   type AccountPoolUpdate,
@@ -20,6 +23,7 @@ export class PoolConflictError extends Error {
 export interface AccountPoolClient {
   get(harness: PoolHarness, signal?: AbortSignal): Promise<AccountPool>;
   update(update: AccountPoolUpdate): Promise<AccountPool>;
+  resetLimit?(memberId: string, observationId: string): Promise<PoolLimitResetReceipt>;
   remove(memberId: string): Promise<void>;
   candidates(harness: PoolHarness, signal?: AbortSignal): Promise<PoolCandidate[]>;
 }
@@ -44,12 +48,17 @@ export function createAccountPoolClient(fetcher: Fetcher): AccountPoolClient {
   return {
     async get(harness, signal) {
       return AccountPoolSchema.parse(await json(await fetcher(`/api/ai/accounts/pool?harness=${harness}`, {
-        headers: { accept: RUN_POLICY_MEDIA_TYPE }, signal: timeout(signal),
+        headers: { accept: RUN_POLICY_MEDIA_TYPE, prefer: MEMBER_LIMIT_PREFERENCE }, signal: timeout(signal),
       })));
     },
     async update(update) {
       return AccountPoolSchema.parse(await json(await fetcher("/api/ai/accounts/pool", {
-        method: "PUT", headers: { "content-type": "application/json", accept: RUN_POLICY_MEDIA_TYPE }, body: JSON.stringify(update), signal: timeout(),
+        method: "PUT", headers: { "content-type": "application/json", accept: RUN_POLICY_MEDIA_TYPE, prefer: MEMBER_LIMIT_PREFERENCE }, body: JSON.stringify(update), signal: timeout(),
+      })));
+    },
+    async resetLimit(memberId, observationId) {
+      return PoolLimitResetReceiptSchema.parse(await json(await fetcher(`/api/ai/accounts/pool/${encodeURIComponent(memberId)}/reset-limit`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ observationId }), signal: timeout(),
       })));
     },
     async remove(memberId) {
