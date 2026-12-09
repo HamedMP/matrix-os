@@ -27,8 +27,8 @@ describe("view import boundary", () => {
     const root = await tree({
       "packages/ui/src/studio/a.tsx": 'const r = await fetch("/api/chats");\n',
       "packages/ui/src/view-picker/b.ts": 'import { useDesktop } from "@/stores/desktop-mode";\n',
-      "desktop/src/renderer/src/features/studio/c.ts": 'import type { X } from "../../../shared/ipc-contract";\nwindow.matrixDesktop.open();\n',
-      "shell/src/components/studio/d.tsx": "new WebSocket(`/ws/terminal/tab`);\n",
+      "packages/ui/src/views/c.ts": 'import type { X } from "../../../shared/ipc-contract";\nwindow.matrixDesktop.open();\n',
+      "packages/ui/src/views-plugins/d.tsx": "new WebSocket(`/ws/terminal/tab`);\n",
     });
     const result = await run(root);
     expect(result.violations.map((v) => v.split(" ")[0]).sort()).toEqual(["[desktop-ipc]", "[ipc-contract]", "[raw-api-fetch]", "[raw-api-fetch]", "[renderer-store]"]);
