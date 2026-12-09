@@ -1,7 +1,7 @@
 // @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { AgentToastCard } from "../../../packages/ui/src/agents/AgentToastCard";
@@ -62,6 +62,8 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   expect(openSource).not.toHaveBeenCalled();
   expect(await screen.findByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
   expect((await screen.findByRole("button", {name: /c → d → c|d → c → d/}))).toHaveAttribute("aria-current", "true");
+  act(() => store.activityReview?.select({ computerId: "main", itemId: "missing-item" }));
+  expect(store.activityReview?.current()).toBeNull();
   toast.unmount();
 
   const card = await screen.findByTestId("deadlock-card");

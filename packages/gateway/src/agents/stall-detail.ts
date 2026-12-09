@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Kysely } from "kysely";
-import type { ActivityInboxItem, StallDetail } from "@matrix-os/contracts/agents-orchestration";
+import { WATCHDOG_STALL_MINUTES, type ActivityInboxItem, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
 import { AgentsError } from "./errors.js";
 import type { ProgressProbe } from "./watchdog.js";
 
-export const STALL_AFTER_MS = 10 * 60_000;
+export const STALL_AFTER_MS = WATCHDOG_STALL_MINUTES * 60_000;
 const SOURCE_REF_MAX = 160;
 
 /** One inbox item per node: a long id is hashed, never cut (a cut id collides and cannot be read back). */

@@ -46,12 +46,17 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const review = useActivityReview(store);
   useEffect(() => {
-    if (review && rows.some(row => inboxRowKey(row) === review)) {
+    if (!review) return;
+    const match = rows.find(row => row.computerId === review.computerId && row.item.id === review.itemId);
+    if (match) {
       setFilter("all");
-      setSelectedKey(review);
-      store.activityReview?.select(null);
+      setSelectedKey(inboxRowKey(match));
+    } else {
+      const computer = computers.find(entry => entry.computerId === review.computerId);
+      if (computer?.status === "loading" || computer?.status === "idle") return;
     }
-  }, [review, rows, store]);
+    store.activityReview?.select(null);
+  }, [review, rows, computers, store]);
   const selected = ordered.find((row) => inboxRowKey(row) === selectedKey) ?? ordered[0] ?? null;
   const inspector = useRef<HTMLDivElement>(null);
   const [cycleActionsTarget, setCycleActionsTarget] = useState<HTMLDivElement | null>(null);

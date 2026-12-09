@@ -30,9 +30,11 @@ export interface AgentsInboxComputer {
   client: AgentsClient;
 }
 
+export type ActivityReviewTarget = { computerId: string; itemId: string };
+
 export interface AgentsInboxStore {
   /** A toast can select a row before the host mounts its Agents page. Scoped to this store and owner. */
-  activityReview?: { current(): string | null; select(key: string | null): void };
+  activityReview?: { current(): ActivityReviewTarget | null; select(target: ActivityReviewTarget | null): void };
   getSnapshot(): readonly ComputerInboxState[];
   subscribe(listener: () => void): () => void;
   start(): void;
@@ -85,7 +87,7 @@ export function createAgentsInboxStore(options: {
   const listeners = new Set<() => void>();
   const controllers = new Map<string, InboxController>();
   let running = false;
-  let reviewKey: string | null = null;
+  let reviewTarget: ActivityReviewTarget | null = null;
   let lifecycle = new AbortController();
   const read = createInventoryReads(options.computers.length);
 
@@ -310,8 +312,8 @@ export function createAgentsInboxStore(options: {
 
   return {
     activityReview: {
-      current: () => reviewKey,
-      select(key) { if (key !== reviewKey) { reviewKey = key; publish(); } },
+      current: () => reviewTarget,
+      select(target) { if (target !== reviewTarget) { reviewTarget = target; publish(); } },
     },
     getSnapshot: () => states,
     subscribe(listener) {
