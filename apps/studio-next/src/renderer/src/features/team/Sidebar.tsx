@@ -1,11 +1,11 @@
 import { ChartColumn, GitPullRequestArrow, LayoutGrid, User, Users } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useClient } from "@/platform/client";
 import { fixtureActive } from "@/platform/launch";
 import { shellContext } from "@/platform/shell-context";
 import { useWorkspace } from "@/platform/workspace";
 import { RabbitsIcon, SearchField, SidebarItem } from "@matrix-os/studio-ui";
-import { KIND, openAnalytics, openBoard, openEmployee, showOverview } from "./actions";
+import { focusOnRailEnter, KIND, openAnalytics, openBoard, openEmployee, showOverview } from "./actions";
 import { FIGMA_HANDOFFS } from "./fixtures";
 import { matchesSearch } from "./model";
 import { useTeam } from "./store";
@@ -18,6 +18,7 @@ export function TeamSidebar() {
   const search = useRef<HTMLInputElement>(null);
   const activeId = useWorkspace((state) => state.activeTabId);
   const ctx = () => shellContext(client);
+  useEffect(() => { focusOnRailEnter(shellContext(client)); }, [client]);
   const groups = view.groups
     .map((group) => ({ ...group, members: group.members.filter((member) => matchesSearch(query, member.name, member.meta)) }))
     .filter((group) => group.members.length > 0);
@@ -34,7 +35,7 @@ export function TeamSidebar() {
         onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); search.current?.blur(); } }}
         className="shrink-0"
       />
-      <SidebarItem icon={Users} label="Overview" meta={total ? String(total) : undefined} onClick={() => showOverview(ctx())} />
+      <SidebarItem icon={Users} label="Overview" meta={total ? String(total) : undefined} selected={activeId === KIND.overview} onClick={() => showOverview(ctx())} />
       <SidebarItem icon={LayoutGrid} label="Board" meta={view.openTickets !== null ? `${view.openTickets} open` : undefined} selected={activeId === KIND.board} onClick={() => openBoard(ctx())} />
       <SidebarItem icon={ChartColumn} label="Analytics" selected={activeId === KIND.analytics} onClick={() => openAnalytics(ctx())} />
 

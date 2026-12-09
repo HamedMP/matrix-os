@@ -5,6 +5,7 @@ import { useWorkspace } from "@/platform/workspace";
 
 /** Team tab kinds (one surface each). Stable ids keep one tab per screen. */
 export const KIND = {
+  overview: "team.overview",
   employee: "team.employee",
   board: "team.board",
   analytics: "team.analytics",
@@ -29,10 +30,17 @@ export function openInbox(ctx: ShellContext): void {
   ctx.openTab({ id: KIND.inbox, kind: KIND.inbox, title: "Inbox", computer: primarySlot(ctx), params: {} });
 }
 
-/** Back to the Team overview: the home shows while no tab is active. */
+/** The Team overview as its own tab, so it shows over whatever tab was in front. */
 export function showOverview(ctx: ShellContext): void {
   ctx.setRail("team");
-  useWorkspace.setState({ activeTabId: null });
+  ctx.openTab({ id: KIND.overview, kind: KIND.overview, title: "Team", computer: null, params: {} });
+}
+
+/** Picking Team on the rail brings a Team tab forward unless one already is. */
+export function focusOnRailEnter(ctx: ShellContext): void {
+  const { tabs, activeTabId } = useWorkspace.getState();
+  const active = tabs.find((tab) => tab.id === activeTabId);
+  if (!active || !(active.kind.startsWith("team.") || active.kind === KIND.inbox)) showOverview(ctx);
 }
 
 /** Runs another feature's command when it exists; otherwise says plainly what is missing. */
@@ -52,10 +60,12 @@ export function hireEmployee(ctx: ShellContext): void {
   ctx.notify({ id: "team-hire", tone: "info", title: "Hire from Rabbits", body: "Hatch a rabbit, then give it a role and a work email." });
 }
 
-export function messageMember(ctx: ShellContext, name: string): void {
-  ctx.notify({ id: "team-message", tone: "info", title: `Messaging ${name} isn't here yet`, body: "Team messages need the direct-message route." });
+/** An AI employee is messaged in a chat; people have no direct-message route yet, so their cards show no Message button. */
+export function messageEmployee(ctx: ShellContext): void {
+  runIfPresent(ctx, "chat.new", { title: "Start a chat", body: "Chats open from the Studio sidebar." });
 }
 
-export function teleport(ctx: ShellContext, name: string): void {
-  runIfPresent(ctx, "computers.teleport", { title: `Teleport to ${name}'s computer isn't here yet`, body: "View-only Teleport ships with the remote desktop." });
+/** Teleport opens the computer the employee works on in Computers (the live remote view ships with the desktop stream). */
+export function teleport(ctx: ShellContext): void {
+  runIfPresent(ctx, "computers.manage", { title: "Open Computers", body: "Computers are in the Studio sidebar." });
 }

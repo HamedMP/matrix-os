@@ -18,6 +18,7 @@ export default defineFeature({
   sidebar: TeamSidebar,
   home: TeamOverview,
   surfaces: {
+    [KIND.overview]: { icon: Users, component: TeamOverview },
     [KIND.employee]: { icon: Bot, component: EmployeeProfile },
     [KIND.board]: { icon: LayoutGrid, component: TeamBoard },
     [KIND.analytics]: { icon: ChartColumn, component: OrgAnalytics },

@@ -7,7 +7,7 @@ import { fixtureActive } from "@/platform/launch";
 import { shellContext } from "@/platform/shell-context";
 import { BrandLogo, Button, EmptyState, MachineChip, MemberTile, PageTabs, Pill, StatusGlyph, type AgentStatus } from "@matrix-os/studio-ui";
 import { Bot } from "lucide-react";
-import { messageMember, openBoard, runIfPresent, teleport } from "./actions";
+import { messageEmployee, openBoard, runIfPresent, teleport } from "./actions";
 import { FIGMA_NOVA } from "./fixtures";
 import { runLine, type TeamEmployee } from "./model";
 import { Card, CardTitle } from "./parts";
@@ -47,9 +47,9 @@ function Profile({ employee }: { employee: TeamEmployee }) {
           <Pill tone="brand">AI employee</Pill>
           <span className="type-body min-w-0 truncate text-text-faint">{[employee.title, figma ? FIGMA_NOVA.since : null].filter(Boolean).join(" · ")}</span>
           <span className="min-w-0 flex-1" />
-          <Button variant="outline" icon={MessageSquare} onClick={() => messageMember(ctx(), employee.name)}>Message</Button>
+          <Button variant="outline" icon={MessageSquare} onClick={() => messageEmployee(ctx())}>Message</Button>
           <Button variant="outline" icon={Plus} onClick={() => openBoard(ctx())}>Assign task</Button>
-          <Button variant="primary" icon={ExternalLink} onClick={() => teleport(ctx(), employee.name)}>Teleport</Button>
+          <Button variant="primary" icon={ExternalLink} onClick={() => teleport(ctx())}>Teleport</Button>
         </div>
         <PageTabs<ProfileTab>
           label={`${employee.name} profile`}
@@ -65,13 +65,13 @@ function Profile({ employee }: { employee: TeamEmployee }) {
         <div className={`grid items-start gap-5 p-6 ${page === "overview" ? "grid-cols-2" : "grid-cols-1"}`}>
           {(show("computer") || show("inbox")) ? (
             <div className="flex min-w-0 flex-col gap-4">
-              {show("computer") ? <ComputerCard employee={employee} figma={figma} onTeleport={() => teleport(ctx(), employee.name)} /> : null}
+              {show("computer") ? <ComputerCard employee={employee} figma={figma} onTeleport={() => teleport(ctx())} /> : null}
               {show("inbox") ? <InboxCard employee={employee} figma={figma} /> : null}
             </div>
           ) : null}
           {(show("integrations") || show("tasks") || show("activity")) ? (
             <div className="flex min-w-0 flex-col gap-4">
-              {show("integrations") ? <IntegrationsCard employee={employee} figma={figma} onConnect={() => runIfPresent(ctx(), "integrations.open", { title: "Connecting apps isn't here yet", body: "Connect GitHub from Settings › Integrations." })} /> : null}
+              {show("integrations") ? <IntegrationsCard employee={employee} figma={figma} onConnect={() => runIfPresent(ctx(), "settings.mcp", { title: "Connect apps in Settings", body: "Settings › MCP & connectors." })} /> : null}
               {show("tasks") ? <TasksCard figma={figma} /> : null}
               {show("activity") ? <ActivityCard figma={figma} runs={runs} /> : null}
             </div>

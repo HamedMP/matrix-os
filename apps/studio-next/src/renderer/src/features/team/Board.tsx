@@ -29,7 +29,7 @@ export function TeamBoard(_: SurfaceProps) {
             icon={LayoutGrid}
             title="Bring your tickets"
             description="Connect Linear, GitHub, GitLab or Jira to see who is on what."
-            actions={<Button variant="primary" icon={Plus} onClick={() => runIfPresent(ctx(), "integrations.open", { title: "Ticket sources aren't here yet", body: "The Team board needs a ticket sync route." })}>Connect a source</Button>}
+            actions={<Button variant="primary" icon={Plus} onClick={() => runIfPresent(ctx(), "settings.task-sources", { title: "Connect a source in Settings", body: "Settings › Task sources." })}>Connect a source</Button>}
           />
         </div>
       </div>
@@ -66,7 +66,7 @@ function FixtureBoard() {
       <PageHeader title={FIGMA_BOARD.title} subtitle={FIGMA_BOARD.meta}>
         <SegmentedControl<Who> label="Show" value={who} onChange={setWho} size="md" options={[{ value: "everyone", label: "Everyone" }, { value: "people", label: "People" }, { value: "agents", label: "Agents" }]} />
         <SearchField placeholder="Find a ticket" aria-label="Find a ticket" value={query} onChange={(event) => setQuery(event.target.value)} className="w-[230px]" />
-        <Button variant="primary" icon={Plus} onClick={() => runIfPresent(ctx(), "tickets.new", { title: "New tickets aren't here yet", body: "Create it in Linear for now; it syncs here." })}>New ticket</Button>
+        <Button variant="primary" icon={Plus} onClick={() => runIfPresent(ctx(), "tasks.open", { title: "Open Tasks", body: "Tickets come from your Linear and GitHub sources." })}>New ticket</Button>
       </PageHeader>
       <div className="flex min-h-0 flex-1">
         <div className="grid min-w-0 flex-1 auto-rows-min grid-cols-4 gap-3 overflow-y-auto p-4">
@@ -99,7 +99,7 @@ function FixtureBoard() {
                 <span className="type-small text-text-muted">{row.line}</span>
               </div>
               <StatusGlyph status={row.status} />
-              <IconButton icon={Eye} label={`Watch ${row.name}`} onClick={() => runIfPresent(ctx(), "agents.watch", { title: `Watching ${row.name} isn't here yet`, body: "Follow-along opens with Mission control." })} />
+              <IconButton icon={Eye} label={`Watch ${row.name}`} onClick={() => runIfPresent(ctx(), "agents.running", { title: `Find ${row.name} in Agents`, body: "Agents › Running." })} />
             </div>
           ))}
         </aside>

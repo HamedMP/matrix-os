@@ -33,7 +33,7 @@ export function InviteDialog({ open, org, onClose }: { open: boolean; org: TeamO
         footer={(
           <>
             <Button variant="ghost" onClick={close}>Not now</Button>
-            <Button variant="primary" onClick={() => { close(); runIfPresent(shellContext(client), "settings.organization", { title: "Organization settings aren't here yet", body: "Create a team at app.matrix-os.com for now." }); }}>Open Settings</Button>
+            <Button variant="primary" onClick={() => { close(); runIfPresent(shellContext(client), "settings.open", { title: "Create a team at app.matrix-os.com", body: "Studio can't create organizations yet." }); }}>Open Settings</Button>
           </>
         )}
       />

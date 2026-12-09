@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useClient } from "@/platform/client";
 import { shellContext } from "@/platform/shell-context";
 import { avatarColorFor, BrandLogo, Button, EmptyState, ErrorBanner, MachineChip, MemberTile, PageTabs, StatusGlyph, BRAND_LOGOS } from "@matrix-os/studio-ui";
-import { hireEmployee, messageMember, openBoard, openEmployee, teleport } from "./actions";
+import { hireEmployee, openBoard, openEmployee, teleport } from "./actions";
 import { InviteDialog, useCopyInviteLink } from "./InviteDialog";
 import { teamSubtitle, type TeamEmployee, type TeamPerson, type TeamView } from "./model";
 import { Card, PageHeader, TagChip } from "./parts";
@@ -88,7 +88,7 @@ function Roster({ view, problem, onReload, onInvite }: { view: TeamView; problem
               <h2 className="type-body-medium m-0 text-text-primary">People</h2>
               {view.people.length ? (
                 <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
-                  {view.people.map((person) => <PersonCard key={person.id} person={person} onMessage={() => messageMember(ctx(), person.name)} />)}
+                  {view.people.map((person) => <PersonCard key={person.id} person={person} />)}
                 </ul>
               ) : (
                 <Card className="flex items-center gap-3 p-3">
@@ -104,7 +104,7 @@ function Roster({ view, problem, onReload, onInvite }: { view: TeamView; problem
               {view.employees.length ? (
                 <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
                   {view.employees.map((employee) => (
-                    <EmployeeCard key={employee.id} employee={employee} onOpen={() => openEmployee(ctx(), employee)} onTeleport={() => teleport(ctx(), employee.name)} />
+                    <EmployeeCard key={employee.id} employee={employee} onOpen={() => openEmployee(ctx(), employee)} onTeleport={() => teleport(ctx())} />
                   ))}
                 </ul>
               ) : (
@@ -139,7 +139,8 @@ function TicketSources({ view }: { view: TeamView }) {
   );
 }
 
-function PersonCard({ person, onMessage }: { person: TeamPerson; onMessage(): void }) {
+/** A teammate. No Message button: Team has no direct-message route yet (gap logged), and a dead button is worse than none. */
+function PersonCard({ person }: { person: TeamPerson }) {
   return (
     <li className="flex items-start gap-3 rounded-lg border border-border-default bg-surface-base p-3">
       <MemberTile name={person.name} kind="person" color={person.color ?? avatarColorFor(person.id)} />
@@ -151,7 +152,6 @@ function PersonCard({ person, onMessage }: { person: TeamPerson; onMessage(): vo
         {person.tags.length ? <div className="flex gap-1">{person.tags.map((tag) => <TagChip key={tag}>{tag}</TagChip>)}</div> : null}
         {person.line ? <span className="type-small truncate text-text-muted">{person.line}</span> : person.email ? <span className="type-small truncate text-text-muted">{person.email}</span> : null}
       </div>
-      <Button size="sm" variant="ghost" onClick={onMessage}>Message</Button>
     </li>
   );
 }
