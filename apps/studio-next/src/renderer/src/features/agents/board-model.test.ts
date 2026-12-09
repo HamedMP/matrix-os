@@ -1,11 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramSummary } from "@matrix-os/contracts/agents-mission";
 import { boardFooter, layerBar, placements, programLine, programPills, workerTask } from "./board-model";
+import { planIdOf } from "./board-data";
 
 const program: ProgramSummary = {
   id: "p1", name: "Studio v2 launch", goalCount: 17, agentCount: 41, computerCount: 3,
   counts: { on_track: 11, stalled: 2, needs_you: 3, failed: 1, done: 4 }, githubConnected: true,
 };
+
+describe("goal plan computer ids", () => {
+  it("names computers that share a mission id by their slot, so a plan never lists one id twice", () => {
+    const fleet = [
+      { slot: "primary", computerId: "studio-qa", name: "Main", state: "ok" as const, line: "", queued: 0 },
+      { slot: "owned-9a7e0001", computerId: "studio-qa", name: "QA Laptop", state: "ok" as const, line: "", queued: 0 },
+      { slot: "gone", computerId: null, name: "Gone", state: "offline" as const, line: "", queued: 0 },
+    ];
+    expect(fleet.map((tile) => planIdOf(tile, fleet))).toEqual(["studio-qa", "owned-9a7e0001", null]);
+  });
+});
 
 describe("Agents › Board model (85.1)", () => {
   it("reads the program header the way Figma writes it", () => {

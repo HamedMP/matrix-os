@@ -22,6 +22,16 @@ export interface FleetTile {
   queued: number;
 }
 
+/**
+ * The id a goal plan names a computer by: its mission-control id, or its runtime slot when several computers
+ * report the same id (one owner's computers can share a handle). Null when the computer never answered.
+ */
+export function planIdOf(tile: FleetTile, fleet: readonly FleetTile[]): string | null {
+  if (!tile.computerId) return null;
+  const shared = fleet.filter((other) => other.computerId === tile.computerId);
+  return shared.length > 1 && shared[0]!.slot !== tile.slot ? tile.slot : tile.computerId;
+}
+
 export interface BoardData {
   status: "loading" | "ready" | "error";
   programs: ProgramSummary[];

@@ -2,7 +2,7 @@ import type { GoalSummary } from "@matrix-os/contracts/agents-mission";
 import { useEffect, useRef, useState } from "react";
 import { AgentMark, Button, Checkbox, Dialog, Field, Input, Select } from "@matrix-os/studio-ui";
 import type { MixHarness } from "./board-model";
-import { createGoal, goalCreateMessage, type FleetTile, type GoalCreateInput } from "./board-data";
+import { createGoal, goalCreateMessage, planIdOf, type FleetTile, type GoalCreateInput } from "./board-data";
 
 const HARNESSES: ReadonlyArray<{ id: MixHarness; label: string }> = [
   { id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "pi", label: "Pi" },
@@ -49,7 +49,7 @@ export function NewGoalDialog({ open, programId, fleet, onClose, onCreated }: {
     if (!open) return;
     requestId.current = crypto.randomUUID();
     setError(null);
-    setChosen(reachable.slice(0, 1).map((tile) => tile.computerId!));
+    setChosen(reachable.slice(0, 1).map((tile) => planIdOf(tile, fleet)!));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset once per open.
   }, [open]);
 
@@ -98,20 +98,23 @@ export function NewGoalDialog({ open, programId, fleet, onClose, onCreated }: {
         <Field label="Run on">
           {() => (
             <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-              {fleet.map((tile) => (
-                <Checkbox key={tile.slot} label={tile.name} disabled={!tile.computerId || tile.state === "offline"}
-                  checked={Boolean(tile.computerId && chosen.includes(tile.computerId))}
-                  onChange={(on) => tile.computerId && setChosen((current) => (on ? [...current, tile.computerId!] : current.filter((id) => id !== tile.computerId)))}>
+              {fleet.map((tile) => {
+                const id = planIdOf(tile, fleet);
+                return (
+                <Checkbox key={tile.slot} label={tile.name} disabled={!id || tile.state === "offline"}
+                  checked={Boolean(id && chosen.includes(id))}
+                  onChange={(on) => id && setChosen((current) => (on ? [...new Set([...current, id])] : current.filter((other) => other !== id)))}>
                   <span className="type-body text-text-primary">{tile.name}</span>
                   <span className="type-caption ml-1.5 text-text-faint">{tile.line}</span>
                 </Checkbox>
-              ))}
+                );
+              })}
             </div>
           )}
         </Field>
         <Field label="Agents">
           {() => (
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2">
               {HARNESSES.map((h) => (
                 <span key={h.id} className="flex items-center gap-1.5">
                   <AgentMark agent={h.id} />
