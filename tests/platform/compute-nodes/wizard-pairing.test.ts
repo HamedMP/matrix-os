@@ -79,6 +79,7 @@ it("pairs a node with the wizard's code alone, for owner A only, with one approv
   expect((await post("/api/auth/compute-enrollments/approve", { userCode }, a)).status).toBe(404);
   const ready = ComputeNodeEnrollPollResponseSchema.parse(await (await post("/api/compute-nodes/enroll/poll", { deviceCode: started.deviceCode })).json());
   expect(ready).toMatchObject({ status: "ready", ownerId: "owner_a", displayName: "old-thinkpad" });
+  expect(ready).not.toHaveProperty("tailscaleLoginServer");
   const rows = (await sql<{ id: string; owner_id: string }>`SELECT id, owner_id FROM compute_nodes`.execute(db!.executor)).rows;
   expect(rows.map((row) => [row.id, row.owner_id])).toEqual([[(ready as { nodeId: string }).nodeId, "owner_a"]]);
   const approvals = (await sql<{ total: string }>`SELECT count(*) AS total FROM compute_node_enrollments WHERE status = 'approved'`.execute(db!.executor)).rows;

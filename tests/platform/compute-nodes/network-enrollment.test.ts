@@ -55,8 +55,13 @@ it("delivers a single-use key only after human approval and node signature, then
     if (url.endsWith("/preauthkey")) return Response.json({ preAuthKey: { id: "31", key: "fake-private-marker", user: { id: "17" }, expiration: body.expiration } });
     throw new Error("unexpected fixture request");
   });
+  const wireReplies: unknown[] = JSON.parse(await readFile(new URL("../../../crates/matrix-node/tests/fixtures/enroll-poll-responses.json", import.meta.url), "utf8"));
+  const managedReply = wireReplies.map(reply => ComputeNodeEnrollPollResponseSchema.parse(reply))
+    .find(reply => reply.status === "ready" && reply.tailscaleLoginServer);
+  if (managedReply?.status !== "ready" || !managedReply.tailscaleLoginServer) throw new Error("Missing Rust managed-ready fixture");
+  const loginServer = managedReply.tailscaleLoginServer;
   const routes = createManagedEnrollmentApp({ db, publicOrigin: "https://matrix.example",
-    managed: { controller: new HeadscaleController("https://control.example", "fake-admin", upstream), loginServer: "https://login.example" },
+    managed: { controller: new HeadscaleController("https://control.example", "fake-admin", upstream), loginServer },
     canIssue: async () => true,
     humanOwner: async request => {
       const auth = request.headers.get("authorization");
@@ -86,6 +91,7 @@ it("delivers a single-use key only after human approval and node signature, then
   const readyResponse = await post("/api/compute-nodes/enroll/poll", { deviceCode });
   const ready = await readyResponse.json();
   expect(ComputeNodeEnrollPollResponseSchema.parse(ready)).toEqual(ready);
+  expect(ready).toEqual({ ...managedReply, nodeId: ready.nodeId, ownerId: "test_owner", displayName: "test-node" });
   expect(await (await post("/api/compute-nodes/enroll/poll", { deviceCode })).json()).toEqual(ready);
   expect(ready.status).toBe("ready");
   expect(JSON.stringify(ready)).not.toContain("fake-private-marker");
@@ -101,7 +107,7 @@ it("delivers a single-use key only after human approval and node signature, then
   const proof = headers();
   const first = await post(path, {}, proof);
   expect(first.headers.get("cache-control")).toContain("no-store");
-  expect(await first.json()).toMatchObject({ authKey: "fake-private-marker", loginServer: "https://login.example" });
+  expect(await first.json()).toMatchObject({ authKey: "fake-private-marker", loginServer });
   expect((await post(path, {}, proof)).status).toBe(403);
   const beatPath = "/api/compute-nodes/heartbeat";
   const fixture = JSON.parse(await readFile(new URL("../../../crates/matrix-node/tests/fixtures/heartbeat-request.json", import.meta.url), "utf8"));

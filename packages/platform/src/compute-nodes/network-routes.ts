@@ -1,3 +1,4 @@
+import { ComputeNodeTailscaleLoginServerSchema } from "@matrix-os/contracts/compute-nodes";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
@@ -19,7 +20,7 @@ export function createComputeNetworkRoutes(deps: {
   now?: () => Date;
 }) {
   const url = URL.canParse(deps.loginServer) ? new URL(deps.loginServer) : null;
-  if (!url || url.protocol !== "https:" || url.origin !== deps.loginServer) throw new Error("Invalid network configuration");
+  if (!ComputeNodeTailscaleLoginServerSchema.safeParse(deps.loginServer).success || !url || url.origin !== deps.loginServer) throw new Error("Invalid network configuration");
   const routes = new Hono();
   const source = createBoundedRateLimiter(10);
   const now = deps.now ?? (() => new Date());
