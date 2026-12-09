@@ -1,5 +1,7 @@
+import { Search, Sparkles, X } from "lucide-react";
 import {
   STORE_CATEGORIES,
+  deriveStoreIntegrationStates,
   storeCategoryLabel,
   storeErrorCopy,
   type StoreCategoryId,
@@ -10,29 +12,58 @@ import {
 } from "@matrix-os/contracts/store";
 import { appGalleryBuildPrompt as appGalleryBuildPromptForStore } from "@matrix-os/contracts/app-gallery";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
-import { StoreAppIcon, StoreGetButton, StoreMeta, StoreShowMore } from "./StoreParts.js";
+import { StoreAppIcon, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreShowMore } from "./StoreParts.js";
 import { useMorePages } from "./use-more-pages.js";
 import { useDelayedTrue } from "./use-store-data.js";
 import { orderResults, type SearchState, type StoreSearchFilters } from "./use-store-search.js";
 import { Button } from "../Button.js";
 
 const MATCH_LABEL: Record<StoreMatchField, string> = { name: "name", tagline: "tagline", description: "description", category: "category", integrations: "works with" };
+const CLOSE_MATCHES_MAX = 6;
 
-export function StoreResultRow({ listing, matched, iconUrl, onSelect, onGet, onOpen }: {
-  listing: StoreListingView; matched: readonly StoreMatchField[]; iconUrl: string;
-  onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void;
+type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+type Inventory = readonly StoreConnection[] | null | undefined;
+
+/** Figma 79.2 result card: icon, name and creator, description, integration chips; rating and Get on the right. */
+export function StoreResultCard({ listing, matched, iconUrl, inventory, onSelect, onGet, onOpen }: Actions & {
+  listing: StoreListingView; matched: readonly StoreMatchField[]; iconUrl: string; inventory: Inventory;
 }) {
+  const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
   return (
-    <li className="mxst-row mxst-result">
-      <button type="button" className="mxst-row__main" aria-label={`${listing.name} details`} onClick={() => onSelect(listing)}>
+    <li className="mxst-result-card">
+      <button type="button" className="mxst-result-card__main" aria-label={`${listing.name} details`} onClick={() => onSelect(listing)}>
         <StoreAppIcon src={iconUrl} name={listing.name} size={44} />
+        <span className="mxst-result-card__text">
+          <span className="mxst-result-card__title"><strong>{listing.name}</strong><span className="mxst-muted">by {listing.creator.name}</span></span>
+          <span className="mxst-row__tagline">{listing.description || listing.tagline}</span>
+          {/* Figma shows no match line; the matched fields stay available to screen readers. */}
+          {matched.length > 0 ? <span className="mxst-sr-only">Matched in {matched.map(m => MATCH_LABEL[m]).join(", ")}</span> : null}
+        </span>
+      </button>
+      {listing.worksWith.length > 0 ? (
+        <span className="mxst-result-card__chips">
+          {listing.worksWith.map((service, i) => <StoreIntegrationChip key={service.id} service={service} state={states[i]?.state ?? "unknown"} />)}
+        </span>
+      ) : null}
+      <span className="mxst-result-card__aside">
+        <StoreMeta listing={listing} />
+        <StoreGetButton listing={listing} onGet={onGet} onOpen={onOpen} />
+      </span>
+    </li>
+  );
+}
+
+/** Figma 79.26 Close matches: a compact tile per listing. */
+function CloseMatchTile({ listing, iconUrl, onSelect, onGet, onOpen }: Actions & { listing: StoreListingView; iconUrl: string }) {
+  return (
+    <li className="mxst-close-match">
+      <button type="button" className="mxst-close-match__main" aria-label={`${listing.name} details`} onClick={() => onSelect(listing)}>
+        <StoreAppIcon src={iconUrl} name={listing.name} size={40} />
         <span className="mxst-row__text">
           <strong>{listing.name}</strong>
           <span className="mxst-row__tagline">{listing.tagline}</span>
-          <span className="mxst-meta">{listing.creator.name}{listing.worksWith.length ? ` · works with ${listing.worksWith.map(s => s.name).join(", ")}` : ""}</span>
-          {matched.length > 0 ? <span className="mxst-matched">Matched in {matched.map(m => MATCH_LABEL[m]).join(", ")}</span> : null}
+          <StoreMeta listing={listing} withCategory />
         </span>
-        <StoreMeta listing={listing} />
       </button>
       <StoreGetButton listing={listing} onGet={onGet} onOpen={onOpen} />
     </li>
@@ -41,88 +72,118 @@ export function StoreResultRow({ listing, matched, iconUrl, onSelect, onGet, onO
 
 type SearchPageFetcher = (cursor: string, signal: AbortSignal) => Promise<StoreSearchPage>;
 const NO_MORE: SearchPageFetcher = () => Promise.resolve({ items: [], nextCursor: null, asOf: new Date(0).toISOString(), stale: false, match: "all" });
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
 
-export function StoreSearchPageView({ q, state, retry, filters, setFilters, inventory, iconUrl, onBuild, actions, fetchMore = NO_MORE }: {
+export function StoreSearchPageView({ q, state, retry, filters, setFilters, inventory, serviceNames = NO_NAMES, iconUrl, onBuild, actions, fetchMore = NO_MORE }: {
   q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; setFilters(f: StoreSearchFilters): void; fetchMore?: SearchPageFetcher;
-  inventory: readonly StoreConnection[] | null | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
-  actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+  inventory: Inventory; serviceNames?: ReadonlyMap<string, string>; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; actions: Actions;
 }) {
   const skeleton = useDelayedTrue(state.status === "loading");
   const selected = new Set(filters.worksWith);
   // Every active filter stays visible (and removable), then other connections up to eight chips.
   const connected = [...new Set([...filters.worksWith, ...(inventory ?? []).filter(c => c.status === "active").map(c => c.service)])]
     .slice(0, Math.max(8, filters.worksWith.length));
+  // Names as listings carry them: the Store's Home, then this page's results, then the id.
+  const names = new Map(serviceNames);
+  if (state.status === "ready") for (const { listing } of state.page.items) for (const s of listing.worksWith) if (!names.has(s.id)) names.set(s.id, s.name);
   const toggleService = (id: string) => setFilters({ ...filters, worksWith: selected.has(id) ? filters.worksWith.filter(s => s !== id) : [...filters.worksWith, id] });
   const prompt = appGalleryBuildPromptForStore(q);
   const filtersOn = filters.category !== null || filters.worksWith.length > 0 || filters.readyFirst;
+  const clearFilters = filtersOn ? () => setFilters({ category: null, worksWith: [], readyFirst: false }) : undefined;
+  // The empty state carries its own Clear filters (79.26); the bar's is for a page with results (79.2).
+  const hasResults = state.status === "ready" && state.page.items.length > 0 && state.page.match === "all";
   return (
     <section aria-labelledby="mxst-search-title" className="mxst-search">
       <div className="mxst-filters" role="group" aria-label="Filters">
-        <Select value={filters.category ?? "all"} onValueChange={next => setFilters({ ...filters, category: next === "all" ? null : next as StoreCategoryId })}>
-          <SelectTrigger size="sm" aria-label="Category"><SelectValue /></SelectTrigger>
+        <Select value={filters.category ?? ""} onValueChange={next => setFilters({ ...filters, category: next === "all" ? null : next as StoreCategoryId })}>
+          <SelectTrigger size="sm" aria-label="Category"><SelectValue placeholder="Category" /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All categories</SelectItem>
             {STORE_CATEGORIES.map(c => <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>)}
           </SelectContent>
         </Select>
         {connected.map(service => (
-          <button key={service} type="button" className="mxst-filter-chip" aria-pressed={selected.has(service)} onClick={() => toggleService(service)}>Works with {service}</button>
+          <button key={service} type="button" className="mxst-filter-chip" aria-pressed={selected.has(service)} onClick={() => toggleService(service)}>
+            {selected.has(service) ? <X size={12} aria-hidden="true" /> : null}Works with {names.get(service) ?? service}
+          </button>
         ))}
-        <button type="button" className="mxst-filter-chip" aria-pressed={filters.readyFirst} disabled={!inventory} onClick={() => setFilters({ ...filters, readyFirst: !filters.readyFirst })}>Ready to use first</button>
+        {clearFilters && hasResults ? <Button variant="ghost" size="sm" className="mxst-filters__clear" onClick={clearFilters}>Clear filters</Button> : null}
       </div>
-      <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory}
-        onClearFilters={filtersOn ? () => setFilters({ category: null, worksWith: [], readyFirst: false }) : undefined} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} fetchMore={fetchMore} />
+      <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory} onClearFilters={clearFilters}
+        onToggleReady={() => setFilters({ ...filters, readyFirst: !filters.readyFirst })}
+        iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} fetchMore={fetchMore} />
     </section>
   );
 }
 
-function SearchBody({ q, state, retry, filters, onClearFilters, inventory, iconUrl, onBuild, actions, prompt, skeleton, fetchMore }: {
-  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; onClearFilters?(): void; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
-  iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null; skeleton: boolean;
-  actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+/** Figma 79.26: centred search icon, the heading, the hint, Clear filters (when any are on) and Build it. */
+function NoResults({ q, onClearFilters, onBuild, prompt }: { q: string; onClearFilters?(): void; onBuild(prompt: string): void; prompt: string | null }) {
+  return (
+    <div className="mxst-no-results" role="status">
+      <span className="mxst-no-results__icon" aria-hidden="true"><Search size={16} /></span>
+      <h2 id="mxst-search-title" className="mxst-no-results__title">No apps for “{q}”</h2>
+      <p className="mxst-muted">Try fewer words, clear filters, or build it.</p>
+      <div className="mxst-dialog__actions">
+        {onClearFilters ? <Button variant="secondary" size="sm" onClick={onClearFilters}>Clear filters</Button> : null}
+        <Button variant="primary" size="sm" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}><Sparkles size={13} aria-hidden="true" />Build it with Matrix</Button>
+      </div>
+    </div>
+  );
+}
+
+function SearchBody({ q, state, retry, filters, onClearFilters, onToggleReady, inventory, iconUrl, onBuild, actions, prompt, skeleton, fetchMore }: {
+  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; onClearFilters?(): void; onToggleReady(): void; inventory: Inventory; fetchMore: SearchPageFetcher;
+  iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null; skeleton: boolean; actions: Actions;
 }) {
   if (state.status === "loading") return skeleton ? <div className="mxst-skeleton" aria-label="Searching"><div className="mxst-skeleton__row" /><div className="mxst-skeleton__row" /></div> : <div className="mxst-pending" />;
   if (state.status === "error") return <div className="mxst-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>;
-  if (state.page.items.length === 0) {
-    // Figma 79.26: clear filters (when any are on) or build it.
+  if (state.page.items.length === 0) return <NoResults q={q} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />;
+  if (state.page.match === "any") {
+    // No listing matched every word: say so, then show the ones that matched some (79.26).
     return (
-      <div className="mxst-empty-state" role="status">
-        <h2 id="mxst-search-title" className="mxst-page-title">No apps for “{q}”</h2>
-        <p className="mxst-muted">Try fewer words, clear filters, or build it.</p>
-        <div className="mxst-dialog__actions">
-          {onClearFilters ? <Button variant="secondary" size="sm" onClick={onClearFilters}>Clear filters</Button> : null}
-          <Button variant="primary" size="sm" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}>Build it with Matrix</Button>
-        </div>
-      </div>
+      <>
+        <NoResults q={q} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />
+        <section className="mxst-close-matches" aria-labelledby="mxst-close-matches">
+          <h3 id="mxst-close-matches" className="mxst-section-title">Close matches</h3>
+          <ul className="mxst-close-matches__grid">
+            {state.page.items.slice(0, CLOSE_MATCHES_MAX).map(({ listing }) => <CloseMatchTile key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
+          </ul>
+        </section>
+      </>
     );
   }
-  return <SearchResults q={q} page={state.page} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} fetchMore={fetchMore} />;
+  return <SearchResults q={q} page={state.page} filters={filters} onToggleReady={onToggleReady} inventory={inventory} iconUrl={iconUrl} actions={actions} fetchMore={fetchMore} />;
 }
 
-function SearchResults({ q, page, filters, inventory, iconUrl, onBuild, actions, prompt, fetchMore }: {
-  q: string; page: StoreSearchPage; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
-  iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null;
-  actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+/** Figma 79.2: bold count and query, then "· sorted by …" small. */
+function SearchHeading({ q, count, hasMore, filters }: { q: string; count: number; hasMore: boolean; filters: StoreSearchFilters }) {
+  const apps = `${count}${hasMore ? "+" : ""} app${count === 1 ? "" : "s"}`;
+  return (
+    <h2 id="mxst-search-title" className="mxst-search__title">
+      {apps} for “{q}”{" "}<span className="mxst-search__sort">· sorted by {filters.readyFirst ? "ready to use first" : "best match"}</span>
+      {filters.category ? <>{" "}<span className="mxst-search__sort">· {storeCategoryLabel(filters.category)}</span></> : null}
+    </h2>
+  );
+}
+
+function SearchResults({ q, page, filters, onToggleReady, inventory, iconUrl, actions, fetchMore }: {
+  q: string; page: StoreSearchPage; filters: StoreSearchFilters; onToggleReady(): void; inventory: Inventory; fetchMore: SearchPageFetcher;
+  iconUrl(l: StoreListingView): string; actions: Actions;
 }) {
   const more = useMorePages(page, fetchMore);
   const count = more.items.length;
-  const state = { page: { ...page, items: more.items, nextCursor: more.hasMore ? "more" : null } };
   return (
     <>
-      <h2 id="mxst-search-title" className="mxst-page-title">
-        {state.page.match === "any" ? <>No exact matches for “{q}” · Close matches</>
-          : <>{count}{state.page.nextCursor ? "+" : ""} app{count === 1 ? "" : "s"} for “{q}” · sorted by {filters.readyFirst ? "ready to use first" : "best match"}</>}
-        {filters.category ? <span className="mxst-muted"> · {storeCategoryLabel(filters.category)}</span> : null}
-      </h2>
-      <ul className="mxst-rows">
-        {orderResults(state.page.items, filters.readyFirst, inventory).map(({ listing, matched }) => (
-          <StoreResultRow key={listing.id} listing={listing} matched={matched} iconUrl={iconUrl(listing)} {...actions} />
+      <div className="mxst-search__head">
+        <SearchHeading q={q} count={count} hasMore={more.hasMore} filters={filters} />
+        <button type="button" className="mxst-search__ready" aria-pressed={filters.readyFirst} disabled={!inventory} onClick={onToggleReady}>Ready to use first</button>
+      </div>
+      <ul className="mxst-result-cards" aria-label="Results">
+        {orderResults(more.items, filters.readyFirst, inventory).map(({ listing, matched }) => (
+          <StoreResultCard key={listing.id} listing={listing} matched={matched} iconUrl={iconUrl(listing)} inventory={inventory} {...actions} />
         ))}
       </ul>
       <StoreShowMore more={more} />
-      {state.page.match === "any" && prompt ? (
-        <p className="mxst-build-hint">Not quite it? <Button variant="ghost" size="sm" onClick={() => onBuild(prompt)}>Build it with Matrix</Button></p>
-      ) : null}
     </>
   );
 }
