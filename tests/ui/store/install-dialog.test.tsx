@@ -180,6 +180,31 @@ describe("Store install dialog (79.5-79.8)", () => {
     expect(opened).toEqual([]);
   });
 
+  // Figma 79.9 / R-IN-12: the new app is announced; Undo only where the host can remove the placement.
+  it("announces the new app on the Desktop, and offers Undo only where the host can remove its placement (79.9)", async () => {
+    const { port } = setup();
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    const toast = await screen.findByRole("status", { name: "Folio is on your Desktop" }, { timeout: 4000 });
+    expect(within(toast).getByText("Installed from the Matrix Store")).toBeTruthy();
+    expect(within(toast).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("Undo on the announcement removes only the Desktop placement through the host (79.9)", async () => {
+    const { port } = setup();
+    const removed: string[] = [];
+    render(<StoreView port={{ ...port, removeDesktopPlacement: async (path: string) => { removed.push(path); } }} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    const toast = await screen.findByRole("status", { name: "Folio is on your Desktop" }, { timeout: 4000 });
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(removed).toEqual(["apps/folio"]));
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Folio is on your Desktop" })).toBeNull());
+  });
+
   it("skipping a required integration still installs, in limited mode (R-IN-4)", async () => {
     const { port } = setup();
     render(<StoreView port={port} />);

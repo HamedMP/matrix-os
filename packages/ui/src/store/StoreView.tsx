@@ -5,10 +5,12 @@ import {
   storeErrorCopy,
   type StoreCategoryId,
   type StoreHome,
+  type StoreInstallJob,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
 import { StoreDiscover, StoreSectionPage, type StoreHomeSectionKey } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
+import { StoreInstalledToast, type StoreInstalledAnnouncement } from "./StoreInstalledToast.js";
 import { StoreReviews } from "./StoreReviews.js";
 import { MyApps } from "./MyApps.js";
 import type { StoreInitialView } from "./store-launch.js";
@@ -195,7 +197,14 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const [orgs] = useStoreLoad("orgs", signal => client.orgs(signal));
   const [listingRevision, setListingRevision] = useState(0);
   const [query, setQuery] = useState("");
-  const onInstalled = useCallback(() => { retryHome(); setListingRevision(n => n + 1); }, [retryHome]);
+  // R-IN-12 (79.9): a finished install is announced, with its icon when the Store has the listing.
+  const [announced, setAnnounced] = useState<StoreInstalledAnnouncement | null>(null);
+  const listingIconsRef = useRef(new Map<string, string>());
+  const onInstalled = useCallback((job: StoreInstallJob) => {
+    retryHome(); setListingRevision(n => n + 1);
+    if (job.launchPath) setAnnounced({ id: job.id, name: job.name, launchPath: job.launchPath, iconUrl: listingIconsRef.current.get(job.listingId) ?? "" });
+  }, [retryHome]);
+  const dismissAnnouncement = useCallback(() => setAnnounced(null), []);
   // An install hidden before it finished still flips Get to Open when it does.
   const trackInstall = useBackgroundInstalls(client, onInstalled);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -225,7 +234,13 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
   const actions = {
     onSelect: select,
-    onGet: (listing: StoreListingView) => setInstalling(listing),
+    onGet: (listing: StoreListingView) => {
+      // Bounded: only the icons of recent installs are kept for their announcement.
+      const icons = listingIconsRef.current;
+      icons.set(listing.id, iconUrl(listing));
+      if (icons.size > 32) icons.delete(icons.keys().next().value!);
+      setInstalling(listing);
+    },
     onOpen: (listing: StoreListingView) => { if (listing.launchPath) port.openApp(listing.launchPath, listing.name); },
     // R-ER-4: a release this computer is too old for offers the host's system update, when it has one.
     ...(port.updateSystem ? { onUpdateSystem: () => port.updateSystem?.() } : {}),
@@ -283,6 +298,10 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
           onClose={pendingJobId => { if (pendingJobId) trackInstall(pendingJobId); setInstalling(null); }}
           onBackgroundJob={trackInstall}
         />
+      ) : null}
+      {announced ? (
+        <StoreInstalledToast key={announced.id} announcement={announced} onDismiss={dismissAnnouncement}
+          onUndo={port.removeDesktopPlacement ? path => port.removeDesktopPlacement!(path) : undefined} />
       ) : null}
     </div>
   );

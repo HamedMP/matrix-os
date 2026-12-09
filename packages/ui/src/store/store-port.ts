@@ -91,6 +91,11 @@ export interface StorePort {
    * point; the Store then keeps the written directions.
    */
   updateSystem?(): void;
+  /**
+   * R-IN-12 Undo: remove only the new app's Desktop icon placement (the app stays installed). Hosts
+   * implement it once WS-9's placement API is available; without it the announcement has no Undo.
+   */
+  removeDesktopPlacement?(launchPath: string): Promise<void>;
 }
 
 /** A failed Store request. `code` is only ever an allowlisted Store code. */

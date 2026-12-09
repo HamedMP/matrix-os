@@ -23,6 +23,7 @@
   font-size: 13px;
   /* Layout follows the Store pane, not the viewport (a narrow window or a phone). */
   container-type: inline-size;
+  position: relative;
 }
 
 [data-studio-v2] .matrix-store {
@@ -305,3 +306,8 @@
 .mxst-stepper__back { display: inline-flex; align-items: center; gap: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .mxst-show-more { display: flex; align-items: center; gap: 8px; justify-content: center; margin-top: 12px; }
 .mxst-publishing__head-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 79.9 / R-IN-12: the new-app announcement, top right of the Store pane. */
+.mxst-installed-toast { position: absolute; top: 12px; right: 16px; z-index: 5; display: flex; align-items: center; gap: 10px; max-width: min(360px, calc(100% - 32px)); padding: 10px 12px; border: 1px solid var(--mxs-border); border-radius: 12px; background: var(--mxs-card); box-shadow: 0 8px 24px color-mix(in srgb, var(--mxs-text) 12%, transparent); }
+.mxst-installed-toast__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12.5px; }
+.mxst-installed-toast__text strong { font-weight: 550; }
