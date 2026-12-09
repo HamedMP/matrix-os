@@ -9,6 +9,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { normalizeBuiltInAppPath } from "@/lib/builtin-apps";
 import { webShellIconUrlForApp } from "@/lib/web-desktop-app-launch";
 import { openWebStudioApp } from "@/components/studio/use-web-studio-apps";
+import { MATRIX_STORE_PATH } from "./use-web-store-launcher";
 
 const LEGACY_GALLERY = /(^|\/)apps\/app-gallery(\/|$)/;
 
@@ -26,9 +27,15 @@ function useWebApps(): AppsPaneList {
 
 const openWindow = (name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0);
 
+/** The Store row is selected while the focused window (Web Studio's active tab) is the Matrix Store. */
+function useWebStoreOpen(): boolean {
+  return useWindowManager(state => state.windows.find(win => win.id === state.focusedWindowId)?.path === MATRIX_STORE_PATH);
+}
+
 export function createWebAppsPaneSource(host: StudioHost): AppsPaneSource {
   return {
     useApps: useWebApps,
+    useStoreOpen: useWebStoreOpen,
     openApp: app => openWebStudioApp(app.path, app.name, { openSettings: section => host.openSettings(section ?? "general"), open: openWindow }),
     // "New app · opens the agent": a new Chat on this computer.
     newApp: () => openWindow("Chat", "__chat__"),
