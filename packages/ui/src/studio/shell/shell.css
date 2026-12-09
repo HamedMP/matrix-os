@@ -97,7 +97,7 @@
 .st-rail-btn[aria-current="page"] { background: var(--studio-sidebar-selected); color: var(--studio-text-primary); }
 .st-rail-btn:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
 .st-rail-badge {
-  position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: var(--studio-radius-full);
+  position: absolute; top: 4.5px; right: 3.5px; width: 8px; height: 8px; border-radius: var(--studio-radius-full);
   background: var(--studio-status-needs-you); box-shadow: 0 0 0 1.5px var(--studio-surface-chrome);
 }
 
@@ -145,7 +145,7 @@
 .st-section-header-spacer { flex: 1; min-width: 1px; }
 .st-section-header[data-emphasis="strong"] .st-section-header-label { color: var(--studio-text-primary); }
 /* "All computers · grouped by computer" is a few px wider in Matrix Geist than in Figma: give the note the right inset. */
-.st-section-header:has(.st-section-header-note) { padding-right: 0; }
+.st-section-header:has(.st-section-header-note) { padding-right: 0; gap: 4px; }
 .st-section-header:has(.st-section-header-note) .st-section-header-spacer { min-width: 0; }
 /* Chats group `3191:174210`: a hairline above the header. */
 .st-section-header[data-section="chats"] { border-top: 1px solid var(--studio-border-default); border-radius: 0; }
@@ -174,7 +174,7 @@
 /* Computer rows (Figma 3191:174125 / 3088:39545): the dot follows the name; meta sits next to it in the tree. */
 .st-row[data-computer] .st-row-label { flex: 0 1 auto; }
 .st-row[data-computer] .st-row-spacer { flex: 1; min-width: 1px; }
-.st-row[data-computer="option"] > svg:first-child { width: 16px; height: 16px; }
+.st-sidebar-top .st-row > svg:first-child { width: 16px; height: 16px; }
 .st-row[data-computer="tree"] { gap: 7px; padding-right: 4px; }
 .st-row[data-computer="tree"] .st-row-hover-action { display: inline-flex; }
 .st-row-chevron { width: 12px; height: 12px; transition: transform var(--studio-motion-status) linear; }

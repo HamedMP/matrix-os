@@ -3,7 +3,7 @@ import { Laptop, ListFilter, Plus, Server } from "lucide-react";
 import { Button } from "../../Button.js";
 import { IconButton } from "../primitives/IconButton.js";
 import { SidebarSearch } from "../primitives/SidebarSearch.js";
-import { STUDIO_KIND_ICONS } from "../icon-map.js";
+import { STUDIO_RAIL_ICONS } from "../icon-map.js";
 import type { SidebarRow, TreeComputer } from "../model/session-tree.js";
 import { computerMeta, countRunning } from "../model/session-tree.js";
 import { clampPaneSplit } from "../model/layout.js";
@@ -84,7 +84,7 @@ function ComputersList({ computers, selection, onSelect, identities }: Pick<Stud
     <div role="listbox" aria-label="Computers" onKeyDown={onKeyDown} style={{ maxHeight: TOP_PANE_MAX_ROWS * 28, overflowY: scrolls ? "auto" : undefined }}>
       {showAll ? (
         <div id={optionId("all")} role="option" aria-selected={selection === "all"} tabIndex={current === "all" ? 0 : -1} className="st-row" onClick={() => onSelect("all")} onKeyDown={(e) => { if (e.key === "Enter") onSelect("all"); }}>
-          <STUDIO_KIND_ICONS.app aria-hidden strokeWidth={1.75} />
+          <STUDIO_RAIL_ICONS.studio aria-hidden strokeWidth={1.75} />
           <span className="st-row-label" data-weight="medium">All computers</span>
           <span className="st-row-meta">{running > 0 ? `${running} running` : "idle"}</span>
         </div>
