@@ -37,6 +37,17 @@ describe("Web Studio tab surfaces", () => {
     expect(screen.queryByText(/^appviewer:/)).toBeNull();
   });
 
+  // Fault: Web rebuilt the ref from the path alone, so a tab opened with params (Factory run's ticketId,
+  // Team's organizationId) rendered "Run unavailable" / the personal state.
+  it("a registered surface receives the params of the ref it was opened with", async () => {
+    const { rememberWebBuiltinRef } = await import("../../shell/src/components/studio/web-studio-model");
+    registerTabSurface({ id: "run", kind: "builtin", path: "__factory-run-preview__",
+      component: ({ tabRef }) => <div>{`ticket:${tabRef.kind === "builtin" ? String(tabRef.params?.ticketId ?? "") : ""}`}</div> });
+    rememberWebBuiltinRef({ kind: "builtin", computerId: "local", path: "__factory-run-preview__", params: { ticketId: "ENG-812" } });
+    render(<WebTabSurface win={win("__factory-run-preview__")} active />);
+    expect(screen.getByText("ticket:ENG-812")).toBeInTheDocument();
+  });
+
   it("an installed app still uses AppViewer", () => {
     render(<WebTabSurface win={win("apps/notes/index.html")} active />);
     expect(screen.getByText("appviewer:apps/notes/index.html")).toBeInTheDocument();
