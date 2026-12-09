@@ -145,6 +145,25 @@ describe("compute node heartbeat contract", () => {
     }
   });
 
+  it("accepts a node's description of its machine, and only a clean one", () => {
+    const described = fixture("heartbeat-request-described.json");
+    const parsed = ComputeNodeHeartbeatRequestSchema.parse(described);
+    expect(parsed.osLabel).toBe("Ubuntu 24.04");
+    expect(parsed.machineType).toBe("laptop");
+    expect(parsed.engineVersion).toBe("0.1.23");
+    const invalid = [
+      { ...described, osLabel: "" },
+      { ...described, osLabel: "Evil\u001b[2J" },
+      { ...described, osLabel: " Ubuntu" },
+      { ...described, osLabel: "x".repeat(49) },
+      { ...described, machineType: "mainframe" },
+      { ...described, engineVersion: "0.1.23 (dirty)" },
+    ];
+    for (const body of invalid) {
+      expect(ComputeNodeHeartbeatRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+
   it("produces the replies the Rust node understands", () => {
     // A node that holds a full-host grant reports exactly the issued slot.
     const beat = fixture("heartbeat-request.json");

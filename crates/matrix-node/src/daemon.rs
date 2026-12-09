@@ -212,6 +212,10 @@ pub struct Daemon<'a, 'sink> {
     /// the monotonic clock at start and then about once a minute.
     /// Returns true when how this machine can be reached may have changed.
     pub chores: Option<Box<dyn FnMut(u64) -> bool + 'a>>,
+    /// What kind of machine this is, read once at start.
+    pub machine: crate::machine::Machine,
+    /// The herdr-core version the chores last saw running, if any.
+    pub engine: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     pub logger: &'a Logger<'sink>,
 }
 
@@ -313,7 +317,14 @@ impl Daemon<'_, '_> {
                     // refused a report that carried it: capacity reports
                     // must keep arriving whatever happens to this field.
                     let host = crate::host::report(self.paths).filter(|_| !host_refused);
-                    let body = heartbeat::encode_body_as_host(uptime_sec, report, &reach, host.as_ref())?;
+                    let engine = self.engine.lock().map(|seen| seen.clone()).unwrap_or_default();
+                    let extras = heartbeat::Extras {
+                        host: host.as_ref(),
+                        os_label: self.machine.os_label.as_deref(),
+                        machine_type: self.machine.machine_type,
+                        engine_version: engine.as_deref(),
+                    };
+                    let body = heartbeat::encode_body_with(uptime_sec, report, &reach, &extras)?;
                     let wall_ms = unix_ms(pacer.wall());
                     let timestamp_ms = wall_ms.saturating_add_signed(clock_offset_ms);
                     // Pacing counts from the moment the request leaves, not
@@ -501,6 +512,8 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     let reach_paths = ctx.paths.clone();
     let mut tailscale_up: Option<bool> = None;
     let logger = ctx.logger;
+    let engine = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let engine_seen = std::sync::Arc::clone(&engine);
     let mut daemon = Daemon {
         paths: &ctx.paths,
         client: PlatformClient::new(&node.platform_url),
@@ -512,6 +525,13 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         chores: Some(Box::new(move |now_ms| {
             if let Some(state) = herdr_core.tick(now_ms) {
                 logger.info("herdr_core", &[("state", serde_json::json!(state))]);
+                let running = match &state {
+                    crate::herdr::CoreState::Running { version } => Some(version.clone()),
+                    _ => None,
+                };
+                if let Ok(mut seen) = engine_seen.lock() {
+                    *seen = running;
+                }
             }
             if let Some(outcome) = host.tick() {
                 logger.info("host_grant", &[("outcome", serde_json::json!(format!("{outcome:?}")))]);
@@ -521,6 +541,8 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
             tailscale_up = Some(up);
             changed
         })),
+        machine: crate::machine::Machine::collect(),
+        engine,
         logger: ctx.logger,
     };
     match daemon.run(&mut SystemPacer::install())? {

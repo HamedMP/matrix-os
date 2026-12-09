@@ -41,6 +41,25 @@ pub struct HeartbeatBody<'a> {
     /// machine it approved is the one that is running.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<&'a crate::host::HostReport>,
+    /// "Ubuntu 24.04": what the owner would call this system.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_label: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_type: Option<crate::machine::MachineType>,
+    /// The herdr-core this node keeps running, while it is running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<&'a str>,
+}
+
+/// What a heartbeat may carry beside liveness, capacity and reach. Every
+/// part is optional, and a platform that does not know one ignores it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Extras<'a> {
+    /// The full-host identity, for a machine that holds a grant.
+    pub host: Option<&'a crate::host::HostReport>,
+    pub os_label: Option<&'a str>,
+    pub machine_type: Option<crate::machine::MachineType>,
+    pub engine_version: Option<&'a str>,
 }
 
 /// What the platform said, reduced to what the node acts on.
@@ -80,15 +99,15 @@ struct ErrorReply {
 /// Serializes the body, dropping the smallest agent footprints (largest
 /// first is what placement needs) until it fits [`MAX_BODY_BYTES`].
 pub fn encode_body(uptime_sec: u64, capacity: &CapacityReport, reach: &Reach) -> Result<Vec<u8>> {
-    encode_body_as_host(uptime_sec, capacity, reach, None)
+    encode_body_with(uptime_sec, capacity, reach, &Extras::default())
 }
 
-/// The same, for a machine that holds a full-host grant.
-pub fn encode_body_as_host(
+/// The same, with the optional parts a running node adds.
+pub fn encode_body_with(
     uptime_sec: u64,
     capacity: &CapacityReport,
     reach: &Reach,
-    host: Option<&crate::host::HostReport>,
+    extras: &Extras<'_>,
 ) -> Result<Vec<u8>> {
     let encode = |capacity: &CapacityReport, truncated: bool| {
         serde_json::to_vec(&HeartbeatBody {
@@ -97,7 +116,11 @@ pub fn encode_body_as_host(
             capacity,
             reach,
             agent_footprints_truncated: truncated,
-            host,
+            host: extras.host,
+            os_label: extras.os_label,
+            machine_type: extras.machine_type,
+            // Only a plain version string: the platform refuses anything else.
+            engine_version: extras.engine_version.filter(|version| is_version(version)),
         })
         .map_err(|err| Error::local(format!("Could not encode the heartbeat: {err}")))
     };
@@ -117,6 +140,11 @@ pub fn encode_body_as_host(
             return Ok(bytes);
         }
     }
+}
+
+fn is_version(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
 }
 
 /// Sends one signed heartbeat. Never returns `Err` for anything the platform
@@ -313,6 +341,34 @@ mod tests {
         assert_eq!(body["uptimeSec"], 42);
         assert_eq!(body["capacity"]["agentFootprints"][0]["rssBytes"], 0);
         assert_eq!(body["reach"]["user"], "pi");
+    }
+
+    #[test]
+    fn a_running_node_describes_the_machine_and_its_engine() {
+        use crate::machine::MachineType;
+        let extras = Extras {
+            os_label: Some("Ubuntu 24.04"),
+            machine_type: Some(MachineType::Laptop),
+            engine_version: Some("0.1.23"),
+            ..Extras::default()
+        };
+        let body: serde_json::Value =
+            serde_json::from_slice(&encode_body_with(42, &report(1), &reach(), &extras).unwrap()).unwrap();
+        assert_eq!(body["osLabel"], "Ubuntu 24.04");
+        assert_eq!(body["machineType"], "laptop");
+        assert_eq!(body["engineVersion"], "0.1.23");
+        assert!(body.get("host").is_none());
+        crate::fixtures::check("heartbeat-request-described.json", &body);
+    }
+
+    #[test]
+    fn an_engine_version_the_platform_would_refuse_is_left_out() {
+        for bad in ["", "0.1.23 (dirty)", "v\n1", &"9".repeat(65)] {
+            let extras = Extras { engine_version: Some(bad), ..Extras::default() };
+            let body: serde_json::Value =
+                serde_json::from_slice(&encode_body_with(1, &report(1), &reach(), &extras).unwrap()).unwrap();
+            assert!(body.get("engineVersion").is_none(), "{bad:?}");
+        }
     }
 
     #[test]

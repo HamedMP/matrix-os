@@ -24,6 +24,7 @@ pub mod http;
 pub mod identity;
 pub mod install;
 pub mod log;
+pub mod machine;
 pub mod node;
 pub mod pairing;
 pub mod panes;

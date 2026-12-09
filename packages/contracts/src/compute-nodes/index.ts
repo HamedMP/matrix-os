@@ -234,6 +234,11 @@ export const ComputeNodeFullHostReportSchema = z.union([
 ]);
 export type ComputeNodeFullHostReport = z.infer<typeof ComputeNodeFullHostReportSchema>;
 
+/** Printable ASCII: the node strips everything else before sending. */
+export const ComputeNodeOsLabelSchema = z.string().regex(/^[\x21-\x7e](?:[\x20-\x7e]{0,46}[\x21-\x7e])?$/);
+export const ComputeNodeMachineTypeSchema = z.enum(["laptop", "desktop", "server", "virtual"]);
+export type ComputeNodeMachineType = z.infer<typeof ComputeNodeMachineTypeSchema>;
+
 export const ComputeNodeHeartbeatRequestSchema = z.object({
   agentVersion: ComputeNodeAgentVersionSchema,
   uptimeSec: z.number().int().min(0).max(10 * 365 * 86_400),
@@ -242,6 +247,12 @@ export const ComputeNodeHeartbeatRequestSchema = z.object({
   /** Present when the smallest agent footprints were dropped to fit the body limit. */
   agentFootprintsTruncated: z.literal(true).optional(),
   host: ComputeNodeFullHostReportSchema.optional(),
+  /** What the owner would call the system: "Ubuntu 24.04", "macOS 15.2". */
+  osLabel: ComputeNodeOsLabelSchema.optional(),
+  /** Left out when the machine does not say (a single-board computer, WSL). */
+  machineType: ComputeNodeMachineTypeSchema.optional(),
+  /** The herdr-core the node keeps running; left out while none runs. */
+  engineVersion: ComputeNodeAgentVersionSchema.optional(),
 });
 export type ComputeNodeHeartbeatRequest = z.infer<typeof ComputeNodeHeartbeatRequestSchema>;
 

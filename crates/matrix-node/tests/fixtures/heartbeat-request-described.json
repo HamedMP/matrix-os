@@ -1,0 +1,49 @@
+{
+  "agentVersion": "0.1.0",
+  "capacity": {
+    "agentFootprints": [
+      {
+        "nodeId": "node-0000-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "rssBytes": 0
+      }
+    ],
+    "cpu": {
+      "cores": 8,
+      "load1m": 0.5
+    },
+    "disk": {
+      "freeBytes": 107374182400,
+      "mount": "/"
+    },
+    "maxConcurrentAgents": 6,
+    "memory": {
+      "availableBytes": 10737418240,
+      "swapGrowthBytesPerMin": 0,
+      "swapTotalBytes": 4294967296,
+      "swapUsedBytes": 0,
+      "totalBytes": 17179869184
+    },
+    "power": {
+      "lidInhibitActive": false,
+      "onAc": true
+    },
+    "pressure": {
+      "fullAvg10": 0.0,
+      "kind": "linux_psi",
+      "someAvg10": 0.0
+    },
+    "pressureState": {
+      "level": "ok",
+      "reasons": []
+    },
+    "profile": "standard",
+    "sampledAt": "1970-01-01T00:00:00.000Z"
+  },
+  "engineVersion": "0.1.23",
+  "machineType": "laptop",
+  "osLabel": "Ubuntu 24.04",
+  "reach": {
+    "user": "pi"
+  },
+  "uptimeSec": 42
+}
