@@ -4,6 +4,7 @@ import { cx, EmptyState, IconButton } from "@matrix-os/studio-ui";
 import { pageById, type NavPage, type PageId } from "./nav";
 import { AiUsagePage } from "./pages/AiUsage";
 import { ComputerDetail } from "./pages/ComputerDetail";
+import { ShortcutsPage } from "./pages/Shortcuts";
 
 /** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
 const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
@@ -74,6 +75,8 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return <AiUsagePage />;
     case "appearance":
       return <AppearancePage />;
+    case "shortcuts":
+      return <ShortcutsPage />;
     case "computers":
       return harness ? <ComputerDetail cardId={harness} /> : <ComputersPage />;
     default:

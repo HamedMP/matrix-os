@@ -54,7 +54,7 @@ export const NAV: readonly NavGroup[] = [
     { id: "shared-links", label: "Shared links", icon: Link2, figma: "3088:36915" },
     { id: "session-search", label: "Agent session search", icon: History, figma: "3088:37386" },
     { id: "cli", label: "CLI", icon: SquareTerminal, figma: "3049:14058" },
-    { id: "shortcuts", label: "Shortcuts", icon: Keyboard, figma: "3049:14827" },
+    { id: "shortcuts", label: "Shortcuts", icon: Keyboard, figma: "3049:14827", built: true },
     { id: "installed-apps", label: "Installed apps", icon: AppWindow, figma: "3049:15592" },
   ] },
   { id: "interface", label: "Interface", pages: [
