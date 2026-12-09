@@ -9,6 +9,36 @@ import {
 describe("generic harness model catalog", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("serves the last listing after idle while ordinary and forced reads share one refresh", async () => {
+    let time = Date.UTC(2026, 11, 9);
+    const listed = Promise.withResolvers<void>();
+    let updating = false;
+    const run = vi.fn(async (command: string) => {
+      if (updating) await listed.promise;
+      const model = updating ? "new" : "old";
+      return { stdout: command === "opencode" ? `opencode/${model}\n` : `provider model\nlocal ${model}\n`, stderr: "" };
+    });
+    const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home",
+      enabledHarnesses: ["pi", "opencode"], run, now: () => new Date(time) });
+    await reader.getCatalog();
+    time += 60_001;
+    updating = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const stale = await Promise.race([
+        Promise.all([reader.getCatalog(), reader.getCatalog()]),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("idle Chat waited for CLI")), 500); }),
+      ]);
+      for (const result of stale) expect(result.providers.flatMap(provider => provider.models.map(model => model.id)).sort())
+        .toEqual(["local:old", "opencode:old"]);
+      const forced = reader.getCatalog({ refresh: true });
+      listed.resolve();
+      expect((await forced).accessSources.flatMap(source => source.eligibleModelIds).sort()).toEqual(["local:new", "opencode:new"]);
+      expect((await reader.getCatalog()).providers).toEqual((await forced).providers);
+      expect(run).toHaveBeenCalledTimes(4);
+    } finally { listed.resolve(); clearTimeout(timer); }
+  });
+
   it("keeps a single cold OpenCode discovery running while Settings can return Pi and retry", async () => {
     vi.useFakeTimers();
     try {
