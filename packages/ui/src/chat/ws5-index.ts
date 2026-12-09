@@ -29,7 +29,8 @@ export { MemoryRememberedNotices, REMEMBERED_NOTICE_WINDOW_MS } from "./MemoryRe
 export { BtwSheet } from "./BtwSheet.js";
 export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";
 export { ComposerContextRow } from "./composer/ComposerContextRow.js";
-export { ChatRunOnControl, chatRunOnHarnessLabels, RUN_ON_STARTED_CHAT, type ChatRunOnChoice } from "./composer/ChatRunOnControl.js";
+export { ChatRunOnControl } from "./composer/ChatRunOnControl.js";
+export { chatRunOnHarnessLabels, RUN_ON_STARTED_CHAT, type ChatRunOnChoice } from "./composer/chat-run-on.js";
 export { STUDIO_NEW_CHAT_STARTERS, type ChatNewChatStudio } from "./new-chat/studio-starters.js";
 export { ReplyChip } from "./composer/ReplyChip.js";
 export { ChatEffortControl } from "./composer/ChatEffortControl.js";

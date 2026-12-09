@@ -1,33 +1,11 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown, Monitor } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { deriveChatPickerEntries } from "../../chat-picker-entries.js";
 import { useComputerBinding } from "../../computers/computer-binding.js";
 import { assignComputerIdentities } from "../../studio/computers/computer-identity.js";
 import { ComputerMark } from "../../studio/primitives/ComputerMark.js";
+import { RUN_ON_STARTED_CHAT, type ChatRunOnChoice } from "./chat-run-on.js";
 import { ChatRunOnMenu, type ChatRunOnComputer } from "./ChatRunOnMenu.js";
-
-/** One of the owner's computers, as the host's inventory knows it. */
-export interface ChatRunOnChoice {
-  /** `computer:<runtimeSlot>`, the id the ComputerBinding and Studio use. */
-  id: string;
-  name: string;
-  /** Harness labels it can run; the host knows them only for the computer it is connected to. */
-  harnesses?: string[];
-  /** Why it can't be chosen ("Offline", "Unavailable"). */
-  unavailableReason?: string;
-}
-
-export const RUN_ON_STARTED_CHAT = "Start a new chat to switch";
-
-/** The harnesses a catalog can run now, named as the model picker names them. */
-export function chatRunOnHarnessLabels(catalog: CanonicalProviderCatalog | null | undefined): string[] {
-  if (!catalog) return [];
-  return deriveChatPickerEntries(catalog)
-    .filter((entry) => entry.instances.some((instance) => instance.availability === "available"))
-    .map((entry) => entry.label);
-}
 
 /**
  * Figma 93.5 "Chat · run on a computer": the composer context row's computer item opens the Run on menu. The selected

@@ -31,7 +31,7 @@ import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, typ
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
-import { webPlanReply } from "./chat/web-plan-reply";
+import { useWebPlanReply } from "./chat/web-plan-reply";
 import { WebRunOnControl } from "./chat/WebRunOnControl";
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
@@ -627,8 +627,8 @@ function ChatAppContent({
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
       onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} studio={Boolean(studioTab)} computerLabel={studioTab?.computerLabel} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: approvePlan }} />
     : undefined;
-  const planReply = webPlanReply({ enabled: Boolean(studioTab && composerToolbar) && !busy && planAwaitingApproval, messages, draft: composer.text, approve: approvePlan,
-    setDraft: composer.setText, focusComposer: () => rootRef.current?.querySelector<HTMLTextAreaElement>("[data-slot=chat-composer] textarea")?.focus() });
+  const planReply = useWebPlanReply({ enabled: Boolean(studioTab && composerToolbar) && !busy && planAwaitingApproval, messages, draft: composer.text, approve: approvePlan,
+    setDraft: composer.setText, rootRef });
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   // A Studio tab has no rail: Studio's sidebar holds the Chats and New chat.
   const sidebarToggle = studioTab || (mobile && sidebarOpen) ? null : (
