@@ -149,3 +149,20 @@ export function ReviewBatchGallery() {
     </div>
   </section>;
 }
+
+/** Figma 90.1–90.6: Activity with the watchdog's deadlock, refused wait and stalled agent. Cancel a wait to break the cycle. */
+export function WatchdogGallery() {
+  const [store, setStore] = useState<AgentsInboxStore | null>(null);
+  useEffect(() => {
+    const next = createAgentsFixtureStore(Date.now, "watchdog");
+    setStore(next);
+    return () => next.stop();
+  }, []);
+  return <section id="watchdog-gallery" className="st-gallery-board" aria-label="Agents watchdog preview">
+    <h3>Agents · Activity · deadlock, stalled</h3>
+    <p>3442:238135 · 3442:238533 · Deadlock and Stalled filters.</p>
+    <div data-watchdog-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
+      {store ? <AgentsPage store={store} device="gallery" computerCount={3} onOpen={() => undefined} /> : null}
+    </div>
+  </section>;
+}

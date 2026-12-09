@@ -33,3 +33,24 @@ describe("Agents gallery fixture", () => {
     }
   });
 });
+
+// Outcome: the gallery's 90.x board shows the watchdog's deadlock, refused wait and stall, and cancelling one
+// wait clears the deadlock, as the gateway does.
+describe("Agents gallery watchdog scenario", () => {
+  it("reports a deadlock that one released wait resolves", async () => {
+    const store = createAgentsFixtureStore(Date.now, "watchdog");
+    try {
+      await vi.waitFor(() => expect(store.getSnapshot()[0]!.status).toBe("ready"), { timeout: 3000 });
+      const kinds = Object.values(store.getSnapshot()[0]!.items).map((item) => item.kind).sort();
+      expect(kinds).toEqual(["deadlock", "info", "stalled"]);
+      const client = store.clientFor("primary")!;
+      const graph = await client.waitGraph.get("0f3c2a9d8e7b6a5c4d3e2f1a0b9c8d7e");
+      expect(graph.edges).toHaveLength(2);
+      expect((await client.inbox.stall(Object.values(store.getSnapshot()[0]!.items).find((item) => item.kind === "stalled")!.id)).screenState).toBe("unchanged");
+      await client.waitGraph.release(graph.edges[0]!.id);
+      await vi.waitFor(() => expect(Object.values(store.getSnapshot()[0]!.items).some((item) => item.kind === "deadlock")).toBe(false));
+    } finally {
+      store.stop();
+    }
+  });
+});

@@ -1,5 +1,5 @@
 import type { ActivityInboxItem, AgentNode, InboxCounts, InboxTarget, SpawnHarness } from "@matrix-os/contracts/agents-orchestration";
-import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
+import { isNeedsYou, PREVENTED_WAIT_SOURCE_REF, type WaitEdge } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentsClient, type AgentsSocket, type AgentsTransport } from "./agents-client.js";
 import { createAgentsInboxStore, type AgentsInboxStore } from "./inbox-store.js";
 
@@ -109,10 +109,46 @@ class FixtureSocket implements AgentsSocket {
   }
 }
 
-function fixtureTransport(computerId: string, now: () => number): AgentsTransport {
-  const nodes: AgentNode[] = NODES.filter((seed) => seed.computer === computerId).map((seed) => nodeFrom(seed, now()));
+export type FixtureScenario = "studio" | "watchdog";
+
+const CYCLE_ID = "0f3c2a9d8e7b6a5c4d3e2f1a0b9c8d7e";
+const WATCHDOG_NODES: NodeSeed[] = [
+  { name: "ws4-agents", computer: "primary", harness: "claude", status: "working", message: "Waiting for schema", ageMin: 8 },
+  { name: "ws15-billing", computer: "primary", harness: "codex", status: "working", message: "Waiting for A6 layer", ageMin: 6 },
+  { name: "Release soak", computer: "primary", harness: "claude", status: "working", message: "pnpm test", ageMin: 14 },
+];
+
+/** Figma 90.1–90.4: a two-agent deadlock, a refused wait and a stalled agent, as the watchdog reports them. */
+function watchdogItems(nodes: readonly AgentNode[], now: number, next: () => number): ActivityInboxItem[] {
+  const at = (ageMin: number) => new Date(now - ageMin * MINUTE).toISOString();
+  const base = { state: "open" as const, revision: 1, harness: null, computerId: "primary", suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null };
+  const soak = nodes.find((node) => node.name === "Release soak")!;
+  return [
+    { ...base, id: uuid(), source: "watchdog", sourceRef: `deadlock:${CYCLE_ID}`, kind: "deadlock", title: "Agents are waiting on each other",
+      preview: "ws4-agents → ws15-billing → ws4-agents", target: { kind: "none" }, actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
+      createdAt: at(2), updatedAt: at(2), seq: next() },
+    { ...base, id: uuid(), source: "watchdog", sourceRef: PREVENTED_WAIT_SOURCE_REF, kind: "info", title: "Wait blocked · 409 wait_cycle",
+      preview: "ws6-rabbits → ws4-agents rejected before the new wait began.", target: { kind: "none" }, actions: [{ type: "dismiss", label: "Dismiss" }],
+      createdAt: at(1), updatedAt: at(1), seq: next() },
+    { ...base, id: uuid(), source: "watchdog", sourceRef: `stall:${soak.id}`, kind: "stalled", title: "Release soak", harness: "claude",
+      preview: "No progress for 10 min", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: soak.tabId },
+      actions: [{ type: "nudge", label: "Nudge" }, { type: "interrupt", label: "Interrupt" }, { type: "open", label: "Open" }],
+      createdAt: at(4), updatedAt: at(4), seq: next() },
+  ];
+}
+
+function fixtureTransport(computerId: string, now: () => number, scenario: FixtureScenario = "studio"): AgentsTransport {
+  const watchdog = scenario === "watchdog";
+  const nodes: AgentNode[] = (watchdog ? WATCHDOG_NODES : NODES).filter((seed) => seed.computer === computerId).map((seed) => nodeFrom(seed, now()));
   let seq = 0;
-  const items: ActivityInboxItem[] = ITEMS.filter((seed) => seed.computer === computerId).map((seed) => itemFrom(seed, nodes, ++seq, now()));
+  const items: ActivityInboxItem[] = watchdog
+    ? (computerId === "primary" ? watchdogItems(nodes, now(), () => ++seq) : [])
+    : ITEMS.filter((seed) => seed.computer === computerId).map((seed) => itemFrom(seed, nodes, ++seq, now()));
+  const party = (name: string) => ({ kind: "node" as const, id: nodes.find((node) => node.name === name)?.id ?? "fixture.unknown", name });
+  let edges: WaitEdge[] = watchdog && computerId === "primary" ? [
+    { id: "00000000-0000-4000-8000-0000000000e1", waiter: party("ws4-agents"), target: party("ws15-billing"), reason: "wait", leaseExpiresAt: new Date(now() + 142_000).toISOString(), startedAt: new Date(now() - 8 * MINUTE).toISOString() },
+    { id: "00000000-0000-4000-8000-0000000000e2", waiter: party("ws15-billing"), target: party("ws4-agents"), reason: "wait_children", leaseExpiresAt: new Date(now() + 118_000).toISOString(), startedAt: new Date(now() - 6 * MINUTE).toISOString() },
+  ] : [];
   const sockets = new Set<FixtureSocket>();
   const broadcast = (type: string, subjectKind: string, subjectId: string, revision: number, payload: unknown) => {
     seq += 1;
@@ -210,6 +246,19 @@ function fixtureTransport(computerId: string, now: () => number): AgentsTranspor
           : verb === "archive" ? { archived: true } : verb === "restore" ? { archived: false } : {};
         return json({ node: touchNode(node, change) });
       }
+      if (parts[2] === "wait-graph" && parts[3] === "cycles" && method === "GET") return json({ edges });
+      if (url.pathname === "/api/agents/wait-graph" && method === "GET") return json({ edges });
+      if (parts[2] === "wait-graph" && parts[3] === "edges" && method === "DELETE") {
+        edges = edges.filter((edge) => edge.id !== parts[4]);
+        // One released wait breaks the cycle: the watchdog resolves its warning.
+        const cycle = items.find((item) => item.sourceRef === `deadlock:${CYCLE_ID}` && item.state === "open");
+        if (cycle) touchItem(cycle, { state: "resolved" });
+        return json({ ok: true });
+      }
+      if (parts[2] === "inbox" && parts[4] === "stall" && method === "GET") {
+        return json({ lastProgressAt: new Date(now() - 14 * MINUTE).toISOString(), screenState: "unchanged", sampledAt: new Date(now() - MINUTE).toISOString(),
+          snapshot: "$ pnpm test\nWaiting for the local test worker…", waits: 0 });
+      }
       if (url.pathname === "/api/agents/spawn" && method === "POST") {
         const name = String(body.name ?? "agent").slice(0, 64);
         const slug = `${name.replace(/[^A-Za-z0-9]+/g, "-").toLowerCase()}-${nodes.length + 1}`;
@@ -241,9 +290,9 @@ function fixtureTransport(computerId: string, now: () => number): AgentsTranspor
 }
 
 /** A started inbox store over the three fixture computers. Call `stop()` when the gallery unmounts. */
-export function createAgentsFixtureStore(now: () => number = Date.now): AgentsInboxStore {
+export function createAgentsFixtureStore(now: () => number = Date.now, scenario: FixtureScenario = "studio"): AgentsInboxStore {
   const store = createAgentsInboxStore({
-    computers: FIXTURE_COMPUTERS.map((computer) => ({ computerId: computer.id, name: computer.name, client: createAgentsClient(fixtureTransport(computer.id, now)) })),
+    computers: FIXTURE_COMPUTERS.map((computer) => ({ computerId: computer.id, name: computer.name, client: createAgentsClient(fixtureTransport(computer.id, now, scenario)) })),
     now,
   });
   store.start();
