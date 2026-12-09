@@ -10,7 +10,7 @@ import { webAgentsInbox, webAgentsSource } from "./shared";
 import { rabbitInventoryCount } from "@matrix-os/ui/rabbits";
 import { ShellRabbitsTab, useShellRabbitsSource } from "../rabbits/RabbitsTab";
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
-import { MISSION_CONTROL_FLAG, MissionControlSurface } from "@matrix-os/ui/mission-control";
+import { MISSION_CONTROL_FLAG, MissionBoardPanel, useMissionBoardCount } from "@matrix-os/ui/mission-control";
 
 type PageProps = React.ComponentProps<typeof AgentsPage>;
 
@@ -27,6 +27,12 @@ function AgentsWithRabbits(props: PageProps) {
   }} />;
 }
 
+/** Figma 90.1: mission control's Board as an Agents tab, with its goal count, when the host runs mission control. */
+function WithBoard({ props, render }: { props: PageProps; render(props: PageProps): React.ReactNode }) {
+  const count = useMissionBoardCount();
+  return <>{render({ ...props, board: { count, content: <MissionBoardPanel /> } })}</>;
+}
+
 /** `__agents__` for Web Desktop and Web Canvas windows and the Studio tab (spec 2782 surface matrix). */
 export function AgentsWindow({ windowId, onBack }: { windowId?: string; tabId?: string; /** Full-page mode: return to the app. */ onBack?: () => void } = {}) {
   const generation = useAgentsSourceGeneration(webAgentsSource);
@@ -41,10 +47,9 @@ export function AgentsWindow({ windowId, onBack }: { windowId?: string; tabId?: 
   const props: PageProps = {
     store: webAgentsInbox.store(), onOpen: open, device: "web",
     onOpenComputers: canOpenComputers ? openComputers : undefined, windowTitled: windowId !== undefined, onBack,
-    // Figma 90.1: mission control's Board is an Agents tab, reachable with a click.
-    ...(flag(MISSION_CONTROL_FLAG) ? { board: { count: null, content: <MissionControlSurface /> } } : {}),
   };
+  const page = (next: PageProps) => (flag("studio_v2_rabbits") ? <AgentsWithRabbits {...next} /> : <AgentsPage {...next} />);
   return <div key={generation} className="h-full overflow-hidden" style={{ background: "var(--bg-surface, var(--background))", color: "var(--text-primary, var(--foreground))" }}>
-    {flag("studio_v2_rabbits") ? <AgentsWithRabbits {...props} /> : <AgentsPage {...props} />}
+    {flag(MISSION_CONTROL_FLAG) ? <WithBoard props={props} render={page} /> : page(props)}
   </div>;
 }

@@ -4,6 +4,9 @@ import { ReviewBatchPanel } from "./ReviewBatchPanel.js";
 import type { AgentsClient } from "./agents-client.js";
 import { TestsCiTab } from "./TestsCiTab.js";
 import { StatusUsageSegment } from "../ai-usage/StatusUsageSegment.js";
+import { createMissionFixtureClient } from "../mission-control/fixture-client.js";
+import { MissionControlApp } from "../mission-control/MissionControlApp.js";
+import "../mission-control/mission-control.css";
 import { AgentsPage } from "./AgentsPage.js";
 import { createAgentsFixtureStore } from "./agents-fixture.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -24,6 +27,7 @@ function describe(target: InboxTarget): string {
 export function AgentsGallery() {
   const [store, setStore] = useState<AgentsInboxStore | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
+  const [missionClient] = useState(() => createMissionFixtureClient());
   useEffect(() => {
     const next = createAgentsFixtureStore();
     setStore(next);
@@ -34,7 +38,7 @@ export function AgentsGallery() {
     <p>3039:4549 · 3039:5283 · fixture computers Main computer, This Mac, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
     {store ? <ToastsPreview store={store} onOpen={setOpened} /> : null}
     <div data-agents-gallery-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
-      {store ? <AgentsPage store={store} device="gallery" computerCount={3}
+      {store ? <AgentsPage store={store} device="gallery" computerCount={3} board={{ count: null, content: <MissionControlApp client={missionClient} chrome="board" /> }}
         onOpen={(target, context) => setOpened(`${describe(target)} on ${context.computerId}`)} /> : null}
     </div>
   </section>;
