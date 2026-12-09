@@ -3,7 +3,7 @@ import type { CanonicalChatRecord, CanonicalChatTransportFrame, CanonicalProvide
 import { useEffect } from "react";
 import { create } from "zustand";
 import { useClient } from "@/platform/client";
-import { chatErrorMessage, computerBase, createChatApi, type ChatApi } from "./api";
+import { chatErrorMessage, ChatRequestError, computerBase, createChatApi, type ChatApi } from "./api";
 import { applyAdmission, applyContent } from "./merge";
 import type { ChatDetail } from "./transcript";
 
@@ -125,7 +125,9 @@ export async function loadDetail(client: MatrixClient, slot: string, chatId: str
     setDetail(slot, await chatApi(client, slot).detail(chatId));
   } catch (error: unknown) {
     console.warn("[chat] detail load failed", error instanceof Error ? error.name : "UnknownError");
-    useChatStore.setState({ detailErrors: { ...useChatStore.getState().detailErrors, [chatId]: chatErrorMessage(error) } });
+    // A restored tab whose chat is gone says so, instead of blaming the connection.
+    const message = error instanceof ChatRequestError && error.status === 404 ? "This chat isn't on this computer anymore." : chatErrorMessage(error);
+    useChatStore.setState({ detailErrors: { ...useChatStore.getState().detailErrors, [chatId]: message } });
   }
 }
 
