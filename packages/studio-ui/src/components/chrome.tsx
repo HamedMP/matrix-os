@@ -163,7 +163,8 @@ export function StatusBarItem({ label, icon, lead, tone = "default", onClick, ti
  * Unfocused panes recede to the sunken surface with a muted name.
  */
 export function PaneHeader({ title, path, status, mark, machine, focused = true, zoomed = false, onSplitRight, onSplitDown, onZoom, onClose, className }: {
-  title: string;
+  /** The pane name; a node (e.g. an inline rename field) is allowed. */
+  title: ReactNode;
   path?: string;
   status: AgentStatus;
   mark?: ReactNode;
