@@ -66,7 +66,7 @@ const WORK_FIELD_PRESENT = {
   email: validWorkIdentity("email"),
   slack: validWorkIdentity("slack"),
 };
-const EMPLOYEE_PREDICATE = sql.join(
+export const EMPLOYEE_PREDICATE = sql.join(
   RABBIT_EMPLOYEE_REQUIREMENTS.map((group) => sql`(${sql.join(group.map((field) => WORK_FIELD_PRESENT[field]), sql` OR `)})`),
   sql` AND `,
 );

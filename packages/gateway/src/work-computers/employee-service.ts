@@ -1,17 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import { createDefaultOsViewDocument, type OsViewDocument } from "@matrix-os/contracts";
-import { WorkComputerQuoteSchema, type WorkComputerAllocation, type WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
+import { WorkComputerQuoteSchema, type DesktopMove, type WorkComputerAllocation, type WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { z } from "zod/v4";
 import { RabbitError } from "../rabbits/errors.js";
-import { LIVE_ORG_EMPLOYEE } from "../rabbits/repository.js";
+import { EMPLOYEE_PREDICATE, LIVE_ORG_EMPLOYEE } from "../rabbits/repository.js";
 import { workComputerTarget } from "./provider.js";
 
 type Subject = { organizationId: string; rabbitId: string };
 type Destination = Subject & { computerId: string };
 type Desktop = OsViewDocument["desktop"] & { apps: OsViewDocument["apps"]; revision: number };
 type Quote = z.infer<typeof WorkComputerQuoteSchema>;
-type Lease = { actor: string; id: string; until: string; priorPause: string | null };
+type Lease = { machineId?: string; actor: string; id: string; until: string; priorPause: string | null };
 interface Employee {
   owner_id: string; home_computer_id: string | null; home_dedicated: boolean;
   paused_until: Date | null; computer_quote: Quote | null; computer_allocation: WorkComputerAllocation | null;
@@ -33,13 +33,24 @@ export async function bootstrapEmployeeComputers(db: Kysely<unknown>) {
 
 export class EmployeeComputerService {
   constructor(private readonly db: Kysely<unknown>, private readonly provider: WorkComputerProvisioner | null,
-    private readonly now = () => new Date()) {}
+    private readonly now = () => new Date(), private readonly remoteMove?: (input: DesktopMove) => Promise<void>) {}
 
   private async employee(trx: Transaction<unknown>, ref: Subject) {
     const { rows } = await sql<Employee>`SELECT owner_id, home_computer_id, home_dedicated, paused_until, computer_quote,
       computer_allocation, computer_control, development_desktop FROM rabbit_profiles WHERE ${scope(ref)} FOR UPDATE`.execute(trx);
     if (!rows[0]) throw new RabbitError("not_found");
     return rows[0];
+  }
+
+  async assign(actor: string, input: Subject & { baseRevision: number; confirmed: true }) {
+    if (!input.confirmed) throw new RabbitError("forbidden");
+    const result = await sql`UPDATE rabbit_profiles SET scope = 'org', organization_id = ${input.organizationId},
+      revision = revision + 1, updated_at = now()
+      WHERE owner_id = ${actor} AND rabbit_id = ${input.rabbitId} AND revision = ${input.baseRevision}
+        AND scope = 'personal' AND organization_id IS NULL AND archived_at IS NULL AND NOT is_matrix_rabbit
+        AND (${EMPLOYEE_PREDICATE}) RETURNING rabbit_id`.execute(this.db);
+    if (!result.rows.length) throw new RabbitError("not_found");
+    return { assigned: true as const };
   }
 
   async quote(actor: string, input: Subject & { payer: "owner" | "organization" }): Promise<Quote> {
@@ -89,7 +100,9 @@ export class EmployeeComputerService {
       const slot = id?.replace(/^computer:/, "") ?? null;
       if (slot && !/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(slot)) throw new RabbitError("unavailable");
       const development = !!id && row.computer_allocation?.computerId === id && row.computer_allocation.provider === "development";
-      return { computerId: id, slot, development, canFund: row.owner_id === actor && !!this.provider,
+      const price = row.computer_allocation?.computerId === id ? row.computer_quote : null;
+      return { computerId: id, slot, development, size: price?.size ?? null, region: price?.region ?? null, ownerId: row.owner_id, machineId: row.computer_allocation?.computerId === id ? row.computer_allocation.machineId : null,
+        canTakeControl: row.owner_id === actor && (development || !!this.remoteMove), canFund: row.owner_id === actor && !!this.provider,
         status: id && row.computer_allocation?.computerId === id ? row.computer_allocation.status : null };
     });
   }
@@ -102,18 +115,28 @@ export class EmployeeComputerService {
     });
   }
 
-  async takeControl(actor: string, ref: Destination) {
+  async takeControl(actor: string, ref: Destination & { machineId?: string }) {
     return this.db.transaction().execute(async trx => {
       const row = await this.destination(trx, ref);
       if (row.owner_id !== actor) throw new RabbitError("forbidden");
-      if (!row.development_desktop || row.computer_allocation?.computerId !== ref.computerId) throw new RabbitError("unavailable");
+      const local = row.computer_allocation?.provider === "development" && row.computer_allocation.computerId === ref.computerId;
+      if (local ? !row.development_desktop : !this.remoteMove || !ref.machineId ||
+        (row.computer_allocation?.computerId === ref.computerId && ref.machineId !== row.computer_allocation.machineId)) {
+        throw new RabbitError("unavailable");
+      }
       const previous = row.computer_control;
       const now = +this.now();
       if (previous && Date.parse(previous.until) > now) throw new RabbitError("conflict");
+      const slot = ref.computerId.replace(/^computer:/, "");
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${actor}), hashtext(${slot}))`.execute(trx);
+      const competing = await sql`SELECT 1 FROM rabbit_profiles WHERE owner_id = ${actor} AND archived_at IS NULL
+        AND home_computer_id IN (${slot}, ${"computer:" + slot}) AND computer_control IS NOT NULL
+        AND (computer_control->>'until')::timestamptz > ${new Date(now).toISOString()}::timestamptz LIMIT 1`.execute(trx);
+      if (competing.rows.length) throw new RabbitError("conflict");
       const leaseId = randomUUID();
       const expiresAt = new Date(now + 120_000).toISOString();
       const priorPause = row.paused_until && +new Date(row.paused_until) > now ? new Date(row.paused_until).toISOString() : null;
-      const lease: Lease = { actor, id: leaseId, until: expiresAt, priorPause };
+      const lease: Lease = { ...(!local ? { machineId: ref.machineId } : {}), actor, id: leaseId, until: expiresAt, priorPause };
       // The scheduler and broker check this same pause before taking employee work.
       await sql`UPDATE rabbit_profiles SET computer_control = ${JSON.stringify(lease)}::jsonb,
         paused_until = GREATEST(paused_until, ${expiresAt}::timestamptz), revision = revision + 1 WHERE ${scope(ref)}`.execute(trx);
@@ -138,13 +161,21 @@ export class EmployeeComputerService {
       const row = await this.destination(trx, ref);
       const lease = row.computer_control;
       if (!lease || lease.actor !== actor || lease.id !== ref.leaseId || Date.parse(lease.until) <= +this.now()) throw new RabbitError("forbidden");
+      if (lease.machineId) {
+        if (!this.remoteMove) throw new RabbitError("unavailable");
+        // Leave and reassignment wait for this row lock while the destination applies its revision-checked edit.
+        await this.remoteMove({ ownerId: actor, machineId: lease.machineId, runtimeSlot: ref.computerId.replace(/^computer:/, ""),
+          organizationId: ref.organizationId, mutationId: randomUUID(), revision: ref.revision, icon: ref.icon, x: ref.x, y: ref.y,
+          expiresAt: new Date(Math.min(Date.parse(lease.until), +this.now() + 5000)).toISOString() });
+        return { moved: true as const };
+      }
       const desktop = row.development_desktop;
       if (!desktop || !desktop.icons.some(icon => icon.path === ref.icon)) throw new RabbitError("not_found");
       if (desktop.revision !== ref.revision) throw new RabbitError("conflict");
       const updated = { ...desktop, revision: desktop.revision + 1,
         icons: desktop.icons.map(icon => icon.path === ref.icon ? { ...icon, x: ref.x, y: ref.y } : icon) };
       await sql`UPDATE rabbit_profiles SET development_desktop = ${JSON.stringify(updated)}::jsonb WHERE ${scope(ref)}`.execute(trx);
-      return { computerId: ref.computerId, ...updated, canControl: true };
+      return { moved: true as const };
     });
   }
 }

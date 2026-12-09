@@ -148,7 +148,7 @@ export function JobComputerDialog({ client, request, onClose, onCreated }: JobCo
   return (
     <StudioDialog open={request !== null} onClose={onClose} title={`Job computer · ${request?.jobLabel ?? ""}`}
       footer={<>
-        <span className="sx-meta">{data?.development ? "Development estimate · no charge · " : ""}{data ? `~${money(data.estimateMinor)} · ${money(data.budgetLeftMinor)} left · requires approval` : ""}</span>
+        <span className="sx-meta">{data?.development ? `Development VM · estimated ${money(data.estimateMinor)} · no charge` : data ? `~${money(data.estimateMinor)} · ${money(data.budgetLeftMinor)} left · requires approval` : ""}</span>
         <span className="sx-spacer" />
         <Button tone="studio" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
         <Button tone="studio" size="sm" disabled={!data || action.busy !== null}
@@ -185,7 +185,7 @@ export function JobComputerDialog({ client, request, onClose, onCreated }: JobCo
               <span className="sx-spacer" />
               <InfoTip label="Only the rows marked kept are archived automatically. The archive is findable from the goal's page." />
             </div>
-            <span className="mc-inline sx-meta"><Cloud aria-hidden />Archived and destroyed when the jobs finish or it sits idle.</span>
+            <span className="mc-inline sx-meta"><Cloud aria-hidden />{data.development ? "The development computer expires at its shutdown time. The allocation receipt stays with the goal." : "Archived and destroyed when the jobs finish or it sits idle."}</span>
           </>
         ) : null}
         {action.error ? <p role="alert" className="sx-meta">{action.error}</p> : null}

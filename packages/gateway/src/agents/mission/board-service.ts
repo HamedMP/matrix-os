@@ -340,13 +340,14 @@ export function createBoardService(deps: BoardServiceDeps) {
       // Bounded to the owner's own computers that are online.
       if (!computers.some((computer) => computer.computerId === input.computerId && computer.state !== "offline")) throw new AgentsError("not_found");
       const row = await db.updateTable("mission_job_computers").set({ resume: JSON.stringify({ computerId: input.computerId, clientRequestId: input.clientRequestId, requestedAt: now().toISOString() }) })
-        .where("owner_id", "=", ownerId).where("id", "=", input.jobComputerId).where("state", "=", "destroyed").returning("id").executeTakeFirst();
+        .where("owner_id", "=", ownerId).where("id", "=", input.jobComputerId).where("state", "=", "destroyed").where(sql<boolean>`approved_terms ->> 'provider' IS DISTINCT FROM 'development'`).returning("id").executeTakeFirst();
       if (!row) throw new AgentsError("not_found");
       return { queued: true };
     },
 
     async keepArchive(ownerId: string, jobComputerId: string): Promise<JobComputer> {
-      const row = await db.updateTable("mission_job_computers").set({ archive_expires_at: null }).where("owner_id", "=", ownerId).where("id", "=", jobComputerId).returningAll().executeTakeFirst();
+      const row = await db.updateTable("mission_job_computers").set({ archive_expires_at: null }).where("owner_id", "=", ownerId).where("id", "=", jobComputerId)
+        .where(eb => eb.or([eb("archive_expires_at", "is", null), eb("archive_expires_at", ">", now())])).returningAll().executeTakeFirst();
       if (!row) throw new AgentsError("not_found");
       return { id: row.id, goalId: row.goal_id, label: row.label, state: row.state as JobComputer["state"], archiveExpiresAt: null };
     },

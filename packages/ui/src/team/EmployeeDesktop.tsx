@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ComputerClient } from "@matrix-os/client";
-import { OS_VIEW_PLACEABLE_BUILTIN_APPS } from "@matrix-os/contracts";
+import { MatrixClientError, type ComputerClient } from "@matrix-os/client";
+import { osViewBundledIconUrlForPath, OS_VIEW_PLACEABLE_BUILTIN_APPS } from "@matrix-os/contracts";
 import { AppWindow, File, Monitor } from "lucide-react";
+import { Dialog } from "../Dialog.js";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
-import { SectionError, SectionLoading } from "../studio-section/SectionStates.js";
+import { SectionError, SectionLoading, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import type { TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
 
 type Employees = ComputerClient["rabbits"]["employees"];
@@ -18,6 +19,7 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
   const { organizationId } = source;
   const records = source.client.computer(source.slot).rabbits.employees;
   const [desktop, setDesktop] = useState<Desktop | null>(null);
+  const [stale, setStale] = useState(false);
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -52,6 +54,7 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
     const controller = new AbortController();
     const options = { signal: controller.signal };
     let timer: ReturnType<typeof setTimeout>;
+    let delay = 5000;
     async function refresh() {
       const subject = { organizationId, rabbitId };
       try {
@@ -59,16 +62,18 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
         if (!binding.slot || binding.computerId !== computerId) throw new Error("Assignment changed");
         const ref = { ...subject, computerId };
         const frame = binding.development ? await records.desktop.watch(ref, options)
-          : await source.client.computer(binding.slot).rabbits.employees.desktop.read(ref, options);
+          : await source.client.computer(binding.slot).rabbits.employees.desktop.read({ ...ref, ownerId: binding.ownerId, ...(binding.machineId ? { machineId: binding.machineId } : {}) }, options);
         if (frame.computerId !== computerId) throw new Error("Destination changed");
-        if (!controller.signal.aborted) { setDesktop(frame); setFailed(false); }
+        if (!controller.signal.aborted) { setDesktop({ ...frame, canControl: frame.canControl && binding.canTakeControl }); setFailed(false); setStale(false); delay = 5000; }
       } catch (error: unknown) {
         if (!controller.signal.aborted) {
           console.warn("[team] desktop unavailable", error instanceof Error ? error.name : "UnknownError");
-          setDesktop(null); setFailed(true);
+          const temporary = error instanceof MatrixClientError && ["offline", "timeout"].includes(error.code);
+          if (!temporary) setDesktop(null);
+          setStale(temporary); setFailed(true); delay = Math.min(60_000, delay * 2);
         }
       }
-      if (!controller.signal.aborted) timer = setTimeout(refresh, 5000);
+      if (!controller.signal.aborted) timer = setTimeout(refresh, delay);
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -89,28 +94,31 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
     onLeave();
   });
   const control = () => action(async () => {
-    const next = await records.desktop.takeControl(ref);
+    const next = await records.desktop.takeControl({ ...ref, ...(desktop?.machineId ? { machineId: desktop.machineId } : {}) });
     if (!mounted.current) { await release(next); return; }
     held.current = next; setLease(next);
   });
   const move = (path: string, x: number, y: number) => action(async () => {
-    if (!held.current || !desktop) return;
-    const next = await records.desktop.move({ ...ref, leaseId: held.current.leaseId, revision: desktop.revision, icon: path,
+    if (!held.current || !desktop || stale) return;
+    await records.desktop.move({ ...ref, leaseId: held.current.leaseId, revision: desktop.revision, icon: path,
       x: Math.max(0, Math.min(16384, x)), y: Math.max(0, Math.min(16384, y)) });
-    if (mounted.current) setDesktop(next);
+    if (mounted.current) { setMessage(`${label(path)} moved to ${x}, ${y}.`); setAttempt(n => n + 1); }
   });
   const label = (path: string) => desktop?.apps.find(app => app.path === path)?.title
     ?? OS_VIEW_PLACEABLE_BUILTIN_APPS.find(app => app.path === path)?.name ?? path;
-  return <section className="employee-desktop ph-no-capture" aria-label={`${employee}'s desktop`}>
+  return <Dialog open tone="studio" onClose={leave} aria-label={`${employee}’s desktop`} className="employee-desktop ph-no-capture"
+    overlayStyle={{ inset: 0, margin: 0, width: "100vw", height: "100dvh", maxWidth: "100vw", maxHeight: "100dvh" }}
+    style={{ display: "flex", flexDirection: "column", border: 0, borderRadius: 0, padding: 0, width: "100%", height: "100%", maxWidth: "none", maxHeight: "none" }}>
     <header className="employee-desktop-banner">
       <Monitor aria-hidden size={18} /><div><strong>You are in {employee}’s computer</strong>
-        <p>{computerId.replace(/^computer:/, "")} · {lease ? "Employee paused" : `${employee} keeps working`}</p></div>
+        <p>{desktop?.name || `${employee}’s work computer`} · {lease ? "Employee paused" : `${employee} keeps working`}</p></div>
       <Pill>{lease ? "In control" : "View only"}</Pill>
-      {desktop?.canControl && !lease && <Button tone="studio" size="sm" disabled={busy} onClick={control}>Take control</Button>}
+      {desktop?.canControl && !stale && !lease && <Button tone="studio" size="sm" disabled={busy} onClick={control}>Take control</Button>}
       <Button tone="studio" size="sm" variant="outline" disabled={busy} onClick={leave}>Leave</Button>
     </header>
     {message && <p role="status">{message}</p>}
-    {failed ? <SectionError title="Desktop unavailable" onRetry={() => setAttempt(n => n + 1)} /> : !desktop ?
+    {stale && desktop && <SectionStaleBanner text="Connection interrupted. Showing the last desktop update." onRetry={() => setAttempt(n => n + 1)} />}
+    {failed && !desktop ? <SectionError title="Desktop unavailable" onRetry={() => setAttempt(n => n + 1)} /> : !desktop ?
       <SectionLoading slow label="Connecting to the desktop" /> :
       <div className="employee-desktop-viewport" aria-label="Desktop layout">
         <div className="employee-desktop-canvas" style={{
@@ -123,16 +131,16 @@ export function EmployeeDesktop({ source, employee, rabbitId, computerId, onLeav
           if (icon) void move(icon, Math.round(e.clientX - bounds.left), Math.round(e.clientY - bounds.top));
         } : undefined}>
           {desktop.icons.map(icon => <div key={icon.path} className="employee-desktop-icon" style={{ left: icon.x, top: icon.y }}
-            tabIndex={lease ? 0 : undefined} draggable={!!lease}
+            role="group" aria-label={`${label(icon.path)}, position ${icon.x}, ${icon.y}${lease ? ". Use arrow keys to move." : ""}`} tabIndex={lease ? 0 : undefined} draggable={!!lease && !stale}
             onDragStart={lease ? e => e.dataTransfer.setData("application/x-matrix-desktop-icon", icon.path) : undefined}
             onKeyDown={lease ? e => {
               const delta = { ArrowLeft: [-16,0], ArrowRight: [16,0], ArrowUp: [0,-16], ArrowDown: [0,16] }[e.key];
               if (delta) { e.preventDefault(); void move(icon.path, icon.x + delta[0]!, icon.y + delta[1]!); }
-            } : undefined}><File aria-hidden size={24} /><span>{label(icon.path)}</span></div>)}
+            } : undefined}>{osViewBundledIconUrlForPath(icon.path) ? <img alt="" draggable={false} width={32} height={32} src={osViewBundledIconUrlForPath(icon.path)} /> : <File aria-hidden size={28} />}<span>{label(icon.path)}</span></div>)}
           {desktop.windows.filter(w => desktop.apps.some(app => app.path === w.path && app.state === "open")).map(w =>
             <div className="employee-desktop-window" key={w.path} style={{ left: w.x, top: w.y, width: w.width, height: w.height }}>
               <AppWindow aria-hidden size={16} /> {label(w.path)}</div>)}
         </div>
       </div>}
-  </section>;
+  </Dialog>;
 }

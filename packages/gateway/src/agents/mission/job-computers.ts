@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Selectable } from "kysely";
 import type { GoalArchive, JobComputer, JobComputerQuote } from "@matrix-os/contracts/agents-mission";
-import { WorkComputerPriceSchema, type WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
+import { WorkComputerAllocationSchema, WorkComputerPriceSchema, type WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { workComputerTarget } from "../../work-computers/provider.js";
 import { AgentsError } from "../errors.js";
 import type { MissionDatabase, MissionJobComputersTable } from "./database.js";
@@ -15,9 +15,14 @@ export function createJobComputerService(db: Kysely<MissionDatabase>, now: () =>
   provider?: WorkComputerProvisioner | null, pricer?: JobComputerPricer | null) {
   async function expire(ownerId: string) {
     // A development VM has no external process. The persisted allocation receipt survives its logical shutdown.
-    await db.updateTable("mission_job_computers").set({ state: "destroyed" }).where("owner_id", "=", ownerId)
-      .where("state", "=", "running").where("shutdown_at", "<=", now())
-      .where(sql<boolean>`allocation ->> 'provider' = 'development'`).execute();
+    await db.transaction().execute(async trx => {
+      await trx.updateTable("mission_job_computers").set({ state: "destroyed" }).where("owner_id", "=", ownerId)
+        .where("state", "=", "running").where("shutdown_at", "<=", now())
+        .where(sql<boolean>`allocation ->> 'provider' = 'development'`).execute();
+      await trx.updateTable("mission_job_computers").set({ allocation: null }).where("owner_id", "=", ownerId)
+        .where("state", "=", "destroyed").where("archive_expires_at", "<=", now())
+        .where(sql<boolean>`allocation ->> 'provider' = 'development'`).execute();
+    });
   }
   return {
     expire,
@@ -29,11 +34,12 @@ export function createJobComputerService(db: Kysely<MissionDatabase>, now: () =>
         .where(eb => eb.or([eb("archive_expires_at", "is", null), eb("archive_expires_at", ">", now())]))
         .orderBy("created_at", "desc").limit(1).executeTakeFirst();
       if (!row?.shutdown_at || !row.allocation) return null;
+      const receipt = WorkComputerAllocationSchema.parse(row.allocation);
       const price = WorkComputerPriceSchema.parse(row.approved_terms);
-      return { jobComputerId: row.id, jobLabel: row.label, destroyedAt: row.shutdown_at.toISOString(), costMinor: 0,
+      return { allocationOnly: true, jobComputerId: row.id, jobLabel: row.label, destroyedAt: row.shutdown_at.toISOString(), costMinor: 0,
         budgetMinor: price.capMinor, outcome: "Development computer expired. Allocation receipt saved.", verified: true,
         keptUntil: row.archive_expires_at?.toISOString() ?? null,
-        items: [{ kind: "logs", label: "Allocation receipt", size: "in Postgres" }], resumeComputer: null };
+        items: [{ kind: "logs", label: `Allocation receipt · ${receipt.runtimeSlot}`, size: price.size }], resumeComputer: null };
     },
     async quote(ownerId: string, input: { goalId: string; jobLabel: string }) {
       const quoteId = `quote-${randomUUID()}`;

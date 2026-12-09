@@ -1,3 +1,4 @@
+import { assignedComputerRoutes } from "./assigned-computer-startup.js";
 import { registerGrowthWorkers } from './growth/register.js';
 import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
 import { registerMcpServerOperations, type McpBrokerServer } from './public-api/mcp-servers.js';
@@ -320,6 +321,7 @@ type CreatePlatformApp = (deps: {
   orgMcpRoutes?: Hono<any>;
   teamOrgRoutes?: Hono<any>;
   orgBillingWebhook?: Parameters<typeof import('./billing-routes.js').createBillingRoutes>[0]['orgBillingWebhook'];
+  assignedComputerRoutes?: Hono<any>;
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -1440,6 +1442,7 @@ async function startPlatformServerWithCleanup(
     orgMcpRoutes: orgMcp.routes,
     teamOrgRoutes: teamOrg.routes,
     orgBillingWebhook: teamOrg.orgBillingWebhook,
+    assignedComputerRoutes: assignedComputerRoutes({ db, env: appEnv, organizations: platformOrganizations, platformSecret, personal: customerVpsService, dispatcher: customerVpsProxyDispatcher }),
     coreRepoRoutes: coreRepo.routes,
     internalSyncRoutes,
     internalFundedAiRuntimeRoutes,

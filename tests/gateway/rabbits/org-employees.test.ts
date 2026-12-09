@@ -187,3 +187,15 @@ it("previews cost before creating one employee computer, then grants exclusive c
   expect((await employee.profile(subject)).profile.pausedUntil).toBeNull();
   expect((await ownerRequest("desktop.move", { ...input, leaseId })).status).toBe(403);
 });
+
+it("lets only the owner assign a personal employee to the selected organization", async () => {
+  currentOrgs = new Set([alpha, beta]);
+  const rabbitId = ids.Personal!;
+  const ref = { organizationId: alpha, rabbitId };
+  const rows = await sql<{ revision: number }>`select revision from rabbit_profiles where rabbit_id = ${rabbitId}`.execute(db);
+  const input = { ...ref, baseRevision: Number(rows.rows[0]!.revision), confirmed: true };
+  expect((await post("assign", input)).status).toBe(404);
+  expect((await post("assign", input, { "x-fixture-user": OWNER })).status).toBe(200);
+  expect((await post("profile", ref)).status).toBe(200);
+  expect((await post("assign", { ...input, organizationId: beta }, { "x-fixture-user": OWNER })).status).toBe(404);
+});

@@ -1,4 +1,4 @@
-import { developmentWorkComputerProvider } from "../work-computers/provider.js";
+import { workComputerServices } from "../work-computers/platform-client.js";
 import type { Context, Hono } from "hono";
 import type { UpgradeWebSocket } from "hono/ws";
 import type { Kysely } from "kysely";
@@ -330,7 +330,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   };
   try {
     registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
-    registerMissionOperations({ services: missionServicesFactory({ db: ctx.kysely, provisioner: developmentWorkComputerProvider(ctx.env), agents: () => mount.services() }), ownerIds: ctx.ownerIds, env: ctx.env });
+    registerMissionOperations({ services: missionServicesFactory({ db: ctx.kysely, provisioner: workComputerServices(ctx.env).provider, agents: () => mount.services() }), ownerIds: ctx.ownerIds, env: ctx.env });
     mount.mountRoutes();
   } catch (error: unknown) {
     // The composer gets no handle from a module that failed to start (routes already sealed),

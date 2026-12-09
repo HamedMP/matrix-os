@@ -17,7 +17,7 @@ export function registerRabbitEmployeeReads(options: {
   rabbits: RabbitService;
   profiles: RabbitProfileService;
   computers: EmployeeComputerService;
-  destination?: { ownerIds: readonly string[]; runtimeSlot: string; desktop: Pick<OsViewStateRepository, "getOrCreate"> };
+  destination?: { ownerIds: readonly string[]; runtimeSlot: string; machineId: string; name?: string; control: boolean; desktop: Pick<OsViewStateRepository, "getOrCreate"> };
 }): () => void {
   async function read(
     principal: RequestPrincipal, context: OperationContext, organizationId: string, query: () => Promise<unknown>,
@@ -51,6 +51,7 @@ export function registerRabbitEmployeeReads(options: {
   const release = () => { for (const stop of releases.splice(0)) stop(); };
   const { computers } = options;
   try {
+    releases.push(registerOperationHandler("rabbits.employees.assign", (p, i, c) => read(p,c,i.organizationId, () => computers.assign(p.userId,i))));
     releases.push(registerOperationHandler("rabbits.employees.list", (p, i, c) =>
       read(p, c, i.organizationId, () => options.rabbits.listOrganizationEmployees(i.organizationId, { limit: i.limit ?? RABBIT_LIST_DEFAULT, cursor: i.cursor }))));
     releases.push(registerOperationHandler("rabbits.employees.profile", (p, i, c) =>
@@ -64,9 +65,9 @@ export function registerRabbitEmployeeReads(options: {
     releases.push(registerOperationHandler("rabbits.employees.desktop.move", (p, i, c) => read(p,c,i.organizationId, () => computers.move(p.userId,i))));
     releases.push(registerOperationHandler("rabbits.employees.desktop.read", (p, i, c) => read(p,c,i.organizationId, async () => {
       const dest = options.destination;
-      if (!dest || !dest.ownerIds.includes(p.userId) || i.computerId.replace(/^computer:/, "") !== dest.runtimeSlot) throw new RabbitError("not_found");
+      if (!dest || p.userId !== i.ownerId || !dest.ownerIds.includes(i.ownerId) || (i.machineId && i.machineId !== dest.machineId) || i.computerId.replace(/^computer:/, "") !== dest.runtimeSlot) throw new RabbitError("not_found");
       const { document, revision } = await dest.desktop.getOrCreate(p.userId);
-      return { computerId: i.computerId, revision, ...document.desktop, apps: document.apps, canControl: false };
+      return { computerId: i.computerId, machineId: dest.machineId, name: dest.name, revision, ...document.desktop, apps: document.apps, canControl: dest.control };
     })));
     return release;
   } catch (error: unknown) {

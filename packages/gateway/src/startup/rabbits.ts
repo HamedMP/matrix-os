@@ -23,7 +23,7 @@ import { RabbitWarrenService } from "../rabbits/warrens.js";
 import { RabbitRelationshipService } from "../rabbits/relationships.js";
 import { registerRabbitOperations, type RabbitOperationApproval } from "../rabbits/operations.js";
 import { bootstrapEmployeeComputers, EmployeeComputerService } from "../work-computers/employee-service.js";
-import { developmentWorkComputerProvider } from "../work-computers/provider.js";
+import { workComputerServices } from "../work-computers/platform-client.js";
 import { registerRabbitEmployeeReads } from "../rabbits/employee-operations.js";
 
 export interface RabbitsRuntime {
@@ -87,6 +87,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const env = options.env ?? process.env;
   const gate = options.featureGate ?? envRabbitFeatureGate(env);
   const db = options.ownerDb as unknown as Kysely<unknown>;
+  const assigned = workComputerServices(env);
   const repository = new RabbitRepository(db);
   const service = new RabbitService({
     repository,
@@ -187,7 +188,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     },
     registerEmployeeReads(membership) {
       releaseEmployeeReads ??= registerRabbitEmployeeReads({
-        membership, rabbits: service, profiles, computers: new EmployeeComputerService(db, developmentWorkComputerProvider(env)),
+        membership, rabbits: service, profiles, computers: new EmployeeComputerService(db, assigned.provider, undefined, assigned.move),
         destination: options.destination, ready: () => requestGate.isEnabled("studio_v2_rabbits"),
       });
     },

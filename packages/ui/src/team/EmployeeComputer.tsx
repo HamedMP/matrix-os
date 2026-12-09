@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ComputerClient } from "@matrix-os/client";
+import { MatrixClientError, type ComputerClient } from "@matrix-os/client";
 import type { RabbitProfile } from "@matrix-os/contracts/rabbits";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -34,14 +34,19 @@ export function EmployeeComputer({ source, profile, onChanged }: {
         (err: unknown) => {
           if (!controller.signal.aborted) {
             console.warn("[team] employee quote unavailable", err instanceof Error ? err.name : "UnknownError");
-            setError("Funding is unavailable for this payer.");
+            setError(err instanceof MatrixClientError && ["offline", "timeout"].includes(err.code) ? "Couldn’t reach the computer to get a quote." : "Funding is unavailable for this payer.");
           }
         });
     return () => controller.abort();
   }, [api, source.organizationId, profile.rabbitId, payer, review, attempt]);
 
+  useEffect(() => {
+    if (!review || !quote || busy) return;
+    const timer = setTimeout(() => { setQuote(null); setAttempt(n => n + 1); }, Math.max(0, Date.parse(quote.expiresAt) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [review, quote, busy]);
   const approve = async () => {
-    if (!quote || busy || quote.payer !== payer) return;
+    if (!quote || busy || quote.payer !== payer || Date.parse(quote.expiresAt) <= Date.now()) return;
     setBusy(true); setError("");
     try {
       await api.approve({ ...subject, quoteId: quote.quoteId, approved: true });
@@ -58,9 +63,8 @@ export function EmployeeComputer({ source, profile, onChanged }: {
     computerId={machine.computerId} onLeave={() => setWatching(false)} />;
   return <section className="employee-computer-card">
     <strong>Work computer</strong>
-    {machine.computerId ? <><p>{machine.slot} · {machine.development ? "Development VM" : "Assigned computer"}</p>
-      {machine.status === "provisioning" ? <Button tone="studio" size="sm" variant="outline" onClick={binding.reload}>Check provisioning</Button>
-        : <Button tone="studio" size="sm" onClick={() => setWatching(true)}>Teleport</Button>}</> :
+    {machine.computerId ? <><p>{profile.name}’s work computer · {machine.development ? "Development VM" : "Assigned computer"}{machine.size && machine.region && <> · {machine.size} · {machine.region}</>}</p>
+      <Button tone="studio" size="sm" onClick={() => setWatching(true)}>Teleport</Button></> :
       <><p>No computer assigned</p>{machine.canFund && <Button tone="studio" size="sm" onClick={() => setReview(true)}>Give this employee a computer</Button>}</>}
     {review && <StudioDialog open title={`Give ${profile.name} a computer`} onClose={() => { if (!busy) { setReview(false); setQuote(null); } }}
       footer={<><Button tone="studio" variant="ghost" disabled={busy} onClick={() => { setReview(false); setQuote(null); }}>Cancel</Button>

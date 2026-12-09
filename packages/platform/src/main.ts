@@ -318,6 +318,7 @@ export function createApp(deps: {
   /** WS-11 org billing webhook branch (D7); null or absent when org billing is not wired. */
   orgBillingWebhook?: Parameters<typeof createBillingRoutes>[0]['orgBillingWebhook'];
   /** Matrix Core repo webhook, admin sync, and VPS tarball routes (spec 2691); platform-owned. */
+  assignedComputerRoutes?: Hono<any>;
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -775,6 +776,7 @@ export function createApp(deps: {
   deps.collaboration?.register(app);
   if (deps.orgMcpRoutes) app.route('/', deps.orgMcpRoutes);
   if (deps.teamOrgRoutes) app.route('/', deps.teamOrgRoutes);
+  if (deps.assignedComputerRoutes) app.route('/', deps.assignedComputerRoutes);
   if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });

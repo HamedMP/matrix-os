@@ -16,7 +16,7 @@ export function TeamView({ client, organizationId, events, onInvite, onCopyInvit
   onMessage?: (member: TeamMember) => void;
 }) {
   const roster = useTeamRoster({ client, organizationId, ...(events ? { events } : {}) });
-  if (employeePanel && roster.view.kind !== "roster") return <><TeamPage view={roster.view} onRetry={roster.retry} studio={studio} {...(onInvite ? { onInvite } : {})} />{employeePanel}</>;
+  if (employeePanel && roster.view.kind !== "roster") return <div className="team-page team-employee-fallback"><TeamPage view={roster.view} onRetry={roster.retry} studio={studio} {...(onInvite ? { onInvite } : {})} />{employeePanel}</div>;
   return (
     <TeamPage
       aside={employeePanel}

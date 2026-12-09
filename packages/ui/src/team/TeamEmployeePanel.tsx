@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComputerClient, MatrixClient } from "@matrix-os/client";
-import { Rabbit } from "lucide-react";
+import { ArrowLeft, AtSign, Mail, Rabbit } from "lucide-react";
 import { MatrixClientError } from "@matrix-os/client";
 import { SectionError, SectionLoading, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
+import { AssignEmployee } from "./AssignEmployee.js";
 import { EmployeeComputer } from "./EmployeeComputer.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { isRabbitEmployee, type RabbitProfile, type RabbitSummary } from "@matrix-os/contracts/rabbits";
@@ -80,13 +81,14 @@ function EmployeeRead({ employees, source, revision, restoreFocus, cursor, rabbi
     return <article aria-label={profile.name}>
       <h3 ref={title} tabIndex={-1}>{profile.name}</h3>{banner}
       <p><Pill>Employee</Pill> {profile.role}</p>
-      <dl>
-        {profile.workIdentity?.email && <><dt>Work email</dt><dd>{profile.workIdentity.email}</dd></>}
-        {profile.workIdentity?.slack && <><dt>Slack</dt><dd>{profile.workIdentity.slack}</dd></>}
+      <dl className="employee-identities">
+        {profile.workIdentity?.email && <div><dt><Mail size={14} aria-hidden />Work email</dt><dd>{profile.workIdentity.email}</dd></div>}
+        {profile.workIdentity?.slack && <div><dt><AtSign size={14} aria-hidden />Slack</dt><dd>{profile.workIdentity.slack}</dd></div>}
       </dl>
       <EmployeeComputer source={source} profile={profile} onChanged={onRetry} />
     </article>;
   }
+  const assign = <AssignEmployee source={source} onAssigned={onSelect} />;
   return <>
     {banner}
     {result.rabbits.length ? <ul className="team-employees">
@@ -95,7 +97,8 @@ function EmployeeRead({ employees, source, revision, restoreFocus, cursor, rabbi
         <Button tone="studio" variant="ghost" ref={restoreFocus === rabbit.rabbitId ? row : undefined} onClick={() => onSelect(rabbit.rabbitId)}>{rabbit.name}</Button>
         <Pill>{rabbit.role}</Pill>
       </li>)}
-    </ul> : <EmptyState icon={Rabbit} title="No employees yet" description="Assign a rabbit with a work role and inbox to this organization." />}
+    </ul> : <EmptyState actions={assign} icon={Rabbit} title="No employees yet" description="Assign a rabbit with a work role and inbox to this organization." />}
+    {result.rabbits.length > 0 && assign}
     {cursor && <Button tone="studio" size="sm" variant="outline" onClick={() => onPage(null)}>First page</Button>}
     {result.nextCursor && <Button tone="studio" size="sm" variant="outline" onClick={() => onPage(result.nextCursor)}>Next page</Button>}
   </>;
@@ -117,7 +120,7 @@ export function TeamEmployeePanel({ source, events }: { source: TeamEmployeeReco
   }, [events, organizationId]);
   return <section className="team-column team-employee-panel ph-no-capture" aria-label="Employees">
     <h2>AI employees</h2>
-    {rabbitId && <Button tone="studio" size="sm" variant="outline" onClick={() => setRabbitId(null)}>Back</Button>}
+    {rabbitId && <Button tone="studio" size="sm" className="team-employee-back" variant="ghost" onClick={() => setRabbitId(null)}><ArrowLeft size={14} aria-hidden />Back</Button>}
     <EmployeeRead key={JSON.stringify([cursor, rabbitId])} employees={employees} source={source} revision={revision} restoreFocus={lastSelected.current}
       cursor={cursor} rabbitId={rabbitId} onPage={setCursor} onSelect={id => { lastSelected.current = id; setRabbitId(id); }} onRetry={() => setRevision(value => value + 1)} />
   </section>;
