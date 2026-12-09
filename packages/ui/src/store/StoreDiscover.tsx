@@ -1,5 +1,5 @@
 import { BriefcaseBusiness, Code2, Gamepad2, GraduationCap, HeartPulse, House, TrendingUp, Wallet } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   STORE_CATEGORIES,
   deriveStoreIntegrationStates,
@@ -10,9 +10,8 @@ import {
   type StoreHomeSection,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
-import { StoreAppRow, StoreAppTile, StoreIntegrationChip, StoreMeta, StoreAppIcon, type StoreActionProps } from "./StoreParts.js";
+import { StoreAppRow, StoreAppTile, StoreButton, StoreIntegrationChip, StoreMatrixAvatar, StoreMeta, StoreAppIcon, type StoreActionProps } from "./StoreParts.js";
 import type { StoreInventory } from "./use-store-data.js";
-import { Button } from "../Button.js";
 
 const CATEGORY_ICONS: Record<StoreCategoryId, ReactNode> = {
   work: <BriefcaseBusiness size={26} />,
@@ -24,6 +23,25 @@ const CATEGORY_ICONS: Record<StoreCategoryId, ReactNode> = {
   learning: <GraduationCap size={26} />,
   games: <Gamepad2 size={26} />,
 };
+
+/** Figma 79.1 category tiles use the sculpted gallery art, one app per category. */
+const CATEGORY_ART: Record<StoreCategoryId, string> = {
+  work: "gallery-projects",
+  money: "gallery-cashflow",
+  sales: "gallery-pipeline",
+  engineering: "gallery-releases",
+  "home-life": "gallery-meal-planner",
+  health: "gallery-workout-coach",
+  learning: "gallery-study-notes",
+  games: "gallery-chess-coach",
+};
+
+function CategoryIcon({ category, systemIconUrl }: { category: StoreCategoryId; systemIconUrl?(slug: string): string }) {
+  const src = systemIconUrl?.(CATEGORY_ART[category]) ?? "";
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return <span className="mxst-category__icon" aria-hidden="true">{CATEGORY_ICONS[category]}</span>;
+  return <img className="mxst-category__art" src={src} alt="" width={40} height={40} onError={() => setFailed(true)} />;
+}
 
 /** The home sections that have a "See all" page (79.1). */
 export type StoreHomeSectionKey = "forYou" | "topApps" | "newThisWeek" | "madeByMatrix";
@@ -45,6 +63,8 @@ export interface StoreDiscoverProps {
   /** "All categories": every app, across categories. */
   onAllCategories?(): void;
   onSeeAll?(section: StoreHomeSectionKey): void;
+  /** A shipped OS icon by slug (category art). */
+  systemIconUrl?(slug: string): string;
   onGet: StoreActionProps["onGet"];
   onOpen: StoreActionProps["onOpen"];
 }
@@ -56,7 +76,7 @@ function SectionHead({ id, title, action, onAction, children }: { id?: string; t
         <h2 id={id} className="mxst-section-title">{title}</h2>
         {children}
       </div>
-      {onAction ? <Button variant="ghost" size="sm" aria-label={action === "See all" ? `See all ${title}` : action} onClick={onAction}>{action}</Button> : null}
+      {onAction ? <StoreButton variant="ghost" size="sm" aria-label={action === "See all" ? `See all ${title}` : action} onClick={onAction}>{action}</StoreButton> : null}
     </div>
   );
 }
@@ -98,7 +118,10 @@ function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit
   return (
     <section className="mxst-hero" aria-labelledby="mxst-hero-title" data-accent={listing.accent}>
       <div className="mxst-hero__text">
-        <p className="mxst-hero__eyebrow"><span className="mxst-badge">Featured</span>{listing.firstParty ? <span className="mxst-hero__by">Made by Matrix</span> : null}</p>
+        <p className="mxst-hero__eyebrow">
+          <span className="mxst-badge">Featured</span>
+          {listing.firstParty ? <><StoreMatrixAvatar /><span className="mxst-hero__by">Made by Matrix</span></> : null}
+        </p>
         <h2 id="mxst-hero-title" className="mxst-hero__title">{listing.name}</h2>
         <p className="mxst-hero__description">{listing.description}</p>
         {listing.worksWith.length > 0 ? (
@@ -109,13 +132,13 @@ function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit
         ) : null}
         <p className="mxst-hero__actions">
           {listing.installed
-            ? <Button variant="primary" size="sm" onClick={() => onOpen(listing)}>Open</Button>
-            : <Button variant="primary" size="sm" onClick={() => onGet(listing)}>Get</Button>}
-          <Button variant="ghost" size="sm" onClick={() => onSelect(listing)}>See details</Button>
+            ? <StoreButton variant="primary" onClick={() => onOpen(listing)}>Open</StoreButton>
+            : <StoreButton variant="primary" onClick={() => onGet(listing)}>Get</StoreButton>}
+          <StoreButton variant="ghost" onClick={() => onSelect(listing)}>See details</StoreButton>
           <StoreMeta listing={listing} />
         </p>
       </div>
-      <div className="mxst-hero__art"><StoreAppIcon src={iconUrl(listing)} name={listing.name} size={120} /></div>
+      <div className="mxst-hero__art"><StoreAppIcon src={iconUrl(listing)} name={listing.name} size={144} /></div>
     </section>
   );
 }
@@ -158,7 +181,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
       {home.offline ? (
         <div className="mxst-banner" role="status">
           <span>You’re offline · Cached from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · installs require connection. Your apps work offline.</span>
-          {props.onRetry ? <Button variant="secondary" size="sm" onClick={props.onRetry}>Try again</Button> : null}
+          {props.onRetry ? <StoreButton variant="secondary" size="sm" onClick={props.onRetry}>Try again</StoreButton> : null}
         </div>
       ) : home.stale ? <p className="mxst-stale" role="status">Showing the Store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Some sections may be out of date.</p> : null}
       {home.featured ? <Featured listing={home.featured} {...props} /> : null}
@@ -169,7 +192,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
           {STORE_CATEGORIES.map(category => (
             <li key={category.id}>
               <button type="button" className="mxst-category" onClick={() => props.onCategory(category.id)}>
-                <span className="mxst-category__icon" aria-hidden="true">{CATEGORY_ICONS[category.id]}</span>
+                <CategoryIcon category={category.id} systemIconUrl={props.systemIconUrl} />
                 {category.label}
               </button>
             </li>

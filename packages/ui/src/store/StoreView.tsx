@@ -1,4 +1,4 @@
-import { ArrowUp, Search } from "lucide-react";
+import { ArrowLeft, ArrowUp, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   storeCategoryLabel,
@@ -24,7 +24,8 @@ import { storeConnectedServices } from "./toolbar-services.js";
 import { useBackgroundInstalls } from "./use-background-installs.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
-import { Button } from "../Button.js";
+import { StoreButton } from "./StoreParts.js";
+import { storeListingIcon } from "./store-format.js";
 
 type Route =
   | { kind: "discover" }
@@ -56,7 +57,7 @@ function ErrorState({ code, onRetry }: { code: string; onRetry(): void }) {
   return (
     <div className="mxst-error" role="alert">
       <p>{code === "offline" ? "You're offline. Installing needs a connection." : storeErrorCopy(code)}</p>
-      <Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button>
+      <StoreButton variant="secondary" size="sm" onClick={onRetry}>Try again</StoreButton>
     </div>
   );
 }
@@ -109,10 +110,10 @@ function ShareButton({ listing }: { listing: StoreListingView }) {
   const publisher = listing.creator.kind === "matrix" ? "matrix" : listing.creator.handle ?? "apps";
   const url = `https://app.matrix-os.com/store/${encodeURIComponent(publisher)}/${encodeURIComponent(listing.slug)}`;
   return (
-    <Button variant="ghost" size="sm" aria-label={`Share ${listing.name}`} onClick={async () => {
+    <StoreButton variant="ghost" size="sm" aria-label={`Share ${listing.name}`} onClick={async () => {
       try { await navigator.clipboard.writeText(url); setCopied("copied"); }
       catch (error) { console.warn("[store] copy failed", error instanceof Error ? error.name : "UnknownError"); setCopied("failed"); }
-    }}>{copied === "copied" ? "Link copied" : copied === "failed" ? "Couldn't copy" : "Share"}</Button>
+    }}>{copied === "copied" ? "Link copied" : copied === "failed" ? "Couldn't copy" : "Share"}</StoreButton>
   );
 }
 
@@ -149,7 +150,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
   switch (route.kind) {
     case "discover":
       return render(home, retryHome, value => (
-        <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })}
+        <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} systemIconUrl={slug => port.iconUrl({ type: "system", slug })} onCategory={category => setRoute({ kind: "category", category })}
           onAllCategories={() => setRoute({ kind: "category", category: null })} onSeeAll={section => setRoute({ kind: "section", section })} {...actions} />
       ));
     case "section":
@@ -171,6 +172,21 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
       const exhaustive: never = route;
       return exhaustive;
     }
+  }
+}
+
+const SECTION_LABELS: Record<StoreHomeSectionKey, string> = { forYou: "Made for you", topApps: "Top apps", newThisWeek: "New this week", madeByMatrix: "Made by Matrix" };
+
+/** Figma 79.4: the detail page's back link names the page it returns to ("← Money"). */
+function backLabel(route: Route): string {
+  switch (route.kind) {
+    case "category": return route.category ? storeCategoryLabel(route.category) : "All apps";
+    case "section": return SECTION_LABELS[route.section];
+    case "search": return "Search";
+    case "my-apps": return "My apps";
+    case "publishing": return "Publishing";
+    case "org": return "Org store";
+    default: return "Discover";
   }
 }
 
@@ -214,7 +230,7 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
   };
   const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
   const connectedServices = useMemo(() => storeConnectedServices(home.status === "ready" ? home.value : null, inventoryValue), [home, inventoryValue]);
-  const iconUrl = (listing: StoreListingView) => port.iconUrl(listing.icon);
+  const iconUrl = (listing: StoreListingView) => port.iconUrl(storeListingIcon(listing));
   const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
   const actions = {
     onSelect: select,
@@ -235,15 +251,22 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
           ) : null}
         </nav>
         {route.kind !== "publishing" ? (
-          <Button className="mxst-header__publish" variant="outline" size="sm" onClick={() => setRoute({ kind: "publishing" })}>
+          <StoreButton className="mxst-header__publish" variant="outline" size="sm" onClick={() => setRoute({ kind: "publishing" })}>
             <ArrowUp size={12} aria-hidden="true" />
             Publish an app
-          </Button>
+          </StoreButton>
         ) : null}
       </header>
-      <div className="mxst-toolbar">
+      {route.kind === "listing" ? (
+        <div className="mxst-toolbar mxst-toolbar--back">
+          <button type="button" className="mxst-backlink" onClick={() => setRoute(route.from)}>
+            <ArrowLeft size={14} aria-hidden="true" />
+            {backLabel(route.from)}
+          </button>
+        </div>
+      ) : <div className="mxst-toolbar">
         {route.kind !== "discover" ? (
-          <Button variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</Button>
+          <StoreButton variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</StoreButton>
         ) : null}
         <form className="mxst-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
           <Search size={14} className="mxst-muted" aria-hidden="true" />
@@ -257,7 +280,7 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
             onWorksWith={service => { setQuery(service.name); setRoute({ kind: "search", q: service.name, worksWith: [service.id] }); }} />
         ) : null}
         <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
-      </div>
+      </div>}
       <main className="mxst-body">
         <RouteBody route={route} setRoute={setRoute} client={client} port={port} home={home} retryHome={retryHome} inventory={inventoryValue}
           iconUrl={iconUrl} actions={actions} listingRevision={listingRevision} />
