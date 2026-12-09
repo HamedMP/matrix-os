@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Lock } from "lucide-react";
 import { EmptyState } from "@matrix-os/ui/studio";
 import "@matrix-os/ui/studio-section.css";
+import "@matrix-os/ui/academy.css"; // WS-18 Academy
 import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 /**
