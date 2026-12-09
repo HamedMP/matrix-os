@@ -268,7 +268,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
       <ProfileHeader profile={profile} state={state} onRetire={onRetire} editing={editing}
         onToggleEdit={view === "profile" ? () => setEditing((current) => !current) : undefined} />
       <SaveNotice state={state} />
-      <NeedsYouCard client={client} rabbitId={rabbitId} onFixed={state.reload} onOpenChat={onOpenChat} />
+      <NeedsYouCard client={client} rabbitId={rabbitId} profileRevision={profile.revision} onFixed={state.reload} onOpenChat={onOpenChat} />
       <div className="matrix-rabbit-tabs" role="tablist" aria-label="Rabbit views">
         {VIEWS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} onClick={() => setView(entry.id)}>{entry.label}</button>)}
       </div>

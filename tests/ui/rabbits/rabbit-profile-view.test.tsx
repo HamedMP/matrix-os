@@ -526,7 +526,7 @@ describe("Needs you (R.10)", () => {
     const approve = vi.fn(() => new Promise<void>((resolve) => { release = () => { pending = []; resolve(); }; }));
     Object.assign(view, { needsYou: vi.fn(async () => pending), approve });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Grant once" }));
     expect(approve).toHaveBeenCalledWith({ chatId: "chat_needsyou01", interactionId: "in_needsyou001", baseRevision: 1 });
     const loadsBefore = (view.profile as ReturnType<typeof vi.fn>).mock.calls.length;
     expect(screen.getByRole("button", { name: "Approving…" })).toBeTruthy();
@@ -552,7 +552,7 @@ describe("Needs you (R.10)", () => {
     const onOpenChat = vi.fn();
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} onOpenChat={onOpenChat} />);
     expect(await screen.findByText(longPreview)).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Grant once" })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Review in its chat" }));
     expect(onOpenChat).toHaveBeenCalledWith("chat_needsyou02");
   });

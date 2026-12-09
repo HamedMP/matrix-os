@@ -1,5 +1,11 @@
 /* Rabbits (spec 2784, Figma 75 R.1/R.13). Colours come from theme variables and brand
    tokens passed in as --rabbit-tone; no raw hex here. */
+/* Live Figma R.10: the grant line in an info-tinted strip with its primary action; Grant once and Ask me later beneath. */
+.matrix-rabbit-grant { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.matrix-rabbit-grant-strip { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--primary-accent, var(--ring)) 10%, var(--background)); color: var(--primary-accent, var(--foreground)); font-size: 13px; }
+.matrix-rabbit-grant-strip > span { flex: 1; min-width: 0; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-grant-strip { background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
+.matrix-rabbit-grant-actions { display: flex; gap: 4px; }
 /* Live Figma R.9 World: a soft map with one card per computer; offline places are outlined in the alert tone. */
 .matrix-rabbit-world { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
 .matrix-rabbit-world-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 24px 40px; padding: 32px 40px; border-radius: 14px; background: var(--muted); }
