@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computerSlug, highlight, pickerGroups, type PickerItem } from "./picker-model";
+import { computerSlug, highlight, pickerGroups, snippet, type PickerItem } from "./picker-model";
 
 const item = (over: Partial<PickerItem>): PickerItem => ({
   key: over.title ?? "k", computer: "primary", computerLabel: "Main computer", workspaceId: "w", tabId: "t",
@@ -31,5 +31,10 @@ describe("terminal picker", () => {
     expect(highlight("x", "y")).toEqual(["x", "", ""]);
     expect(computerSlug("Main computer", "primary")).toBe("main");
     expect(computerSlug("build-server", "build-server")).toBe("build");
+  });
+
+  it("cuts long screen lines to the match", () => {
+    expect(snippet("hamed@host:~/projects/studio-v2-swarm/devhome/projects$ echo hello", "hello")).toBe("…/devhome/projects$ echo hello");
+    expect(snippet("run deploy", "deploy")).toBe("run deploy");
   });
 });

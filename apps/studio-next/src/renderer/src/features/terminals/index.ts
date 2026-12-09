@@ -1,10 +1,12 @@
-import { Terminal } from "lucide-react";
+import { Bot, Terminal } from "lucide-react";
 import { defineFeature, type CommandDefinition, type ShellContext } from "@/platform/feature";
 import { useWorkspace } from "@/platform/workspace";
 import { useComputerFilter } from "@/shell/computer-filter";
 import { hidePane, isTerminalTab, layoutOf, newTerminal, paneActions, preferredComputer, splitPane, TERMINAL_KIND } from "./actions";
+import { hintKeys } from "./hints";
 import { TERMINAL_KEYS } from "./keymap";
 import { focusedLeaf, type Direction } from "./layout";
+import { AgentMenu } from "./AgentMenu";
 import { TerminalPicker } from "./Picker";
 import { useTerminalRows } from "./sessions";
 import { useTerminals } from "./store";
@@ -30,6 +32,10 @@ const commands: CommandDefinition[] = [
   {
     id: "terminal.new", title: "New terminal", keys: TERMINAL_KEYS.newTerminal, group: "Terminals",
     run: (ctx) => newTerminal(ctx, preferredComputer(ctx, useComputerFilter.getState().slot)),
+  },
+  {
+    id: "terminal.new-agent", title: "New agent terminal…", group: "Terminals",
+    run: (ctx) => useTerminals.setState({ agentMenu: preferredComputer(ctx, useComputerFilter.getState().slot) }),
   },
   { id: "terminal.find-any", title: "Find a terminal", keys: TERMINAL_KEYS.picker, group: "Terminals", run: () => useTerminals.setState({ pickerOpen: true }) },
   { id: "terminal.find-any-alt", title: "Find a terminal", keys: TERMINAL_KEYS.pickerAlt, group: "Terminals", hidden: true, run: () => useTerminals.setState({ pickerOpen: true }) },
@@ -82,6 +88,9 @@ export default defineFeature({
   },
   commands,
   sessions: { id: "terminals", useRows: useTerminalRows },
-  overlays: [TerminalPicker, TerminalKeys],
-  newTab: [{ id: "terminals.new", label: "Terminal", icon: Terminal, order: 10, hint: "⌘T", run: (ctx, computer) => { void newTerminal(ctx, computer); } }],
+  overlays: [TerminalPicker, AgentMenu, TerminalKeys],
+  newTab: [
+    { id: "terminals.new", label: "Terminal", icon: Terminal, order: 10, hint: hintKeys(TERMINAL_KEYS.newTerminal), run: (ctx, computer) => { void newTerminal(ctx, computer); } },
+    { id: "terminals.agent", label: "Agent in a terminal…", icon: Bot, order: 11, run: (_ctx, computer) => { useTerminals.setState({ agentMenu: computer }); } },
+  ],
 });

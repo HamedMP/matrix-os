@@ -10,7 +10,7 @@ import { listDirectory, searchScreens, type DirectoryEntry, type SearchHit } fro
 import { computerBase } from "./events";
 import { focusedLeaf, sameTarget, split, type PaneTarget } from "./layout";
 import { factsKey, statusOf, titleOf } from "./model";
-import { computerSlug, highlight, pickerGroups, type PickerItem } from "./picker-model";
+import { computerSlug, highlight, pickerGroups, snippet, type PickerItem } from "./picker-model";
 import { useTerminals } from "./store";
 
 const SEARCH_DEBOUNCE_MS = 220;
@@ -201,7 +201,7 @@ function Picker({ onClose }: { onClose(): void }) {
 }
 
 function ScreenLine({ text, query }: { text: string; query: string }) {
-  const [before, hit, after] = highlight(text, query);
+  const [before, hit, after] = highlight(snippet(text, query), query);
   return (
     <div className="truncate pl-11 font-mono text-[12px] leading-4 whitespace-pre text-text-muted">
       screen: {before}<span className="font-medium text-tint-text-working">{hit}</span>{after}

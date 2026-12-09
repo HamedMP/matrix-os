@@ -64,3 +64,10 @@ const indexOf = (list: readonly string[], value: string) => {
   const at = list.indexOf(value);
   return at === -1 ? list.length : at;
 };
+
+/** A screen line cut to show the match: "…the text around deploy:preview". */
+export function snippet(line: string, query: string, lead = 24): string {
+  const text = line.trim();
+  const at = query.trim() ? text.toLowerCase().indexOf(query.trim().toLowerCase()) : -1;
+  return at > lead + 8 ? `…${text.slice(at - lead)}` : text;
+}
