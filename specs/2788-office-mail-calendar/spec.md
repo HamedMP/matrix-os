@@ -197,7 +197,7 @@ Figma defects found while mapping (fix in Figma, never copy into code):
 
 **Cross-cutting**
 - **X-1** Slides (38.5): deferred to v1.1 and out of the launch target (Hamed, 2026-12-09).
-- **X-2** Research (38.7): a standalone Studio tab "Research · <topic>", as the live Figma frame shows. It has a question, a cited answer with source chips and a model/duration line, plus a "Searched" panel listing each source and its origin. It calls WS-7 `brain.ask` with citations through a typed client. WS-10 owns the UI module and mounts it with one registration line in WS-3's Studio registry. If WS-7 does not ship it, the tab and its ⌘K command stay hidden. This replaces the earlier Docs Assistant mode (orchestrator decision, 2026-12-09).
+- **X-2** Research (38.7): a standalone Studio tab "Research · <topic>", as the live Figma frame shows. It has a question, a cited answer with source chips and a model/duration line, plus a "Searched" panel listing each source and its origin. It calls WS-7's `BrainClient.ask` and `askSources` (`BrainAskRequest` → `BrainAskResult`) through a typed client. WS-10 owns the UI module and mounts it with one registration line in WS-3's Studio registry. If WS-7 does not ship it, the tab and its ⌘K command stay hidden. This replaces the earlier Docs Assistant mode (orchestrator decision, 2026-12-09).
 - **X-3** Add-ins (38.10): out of scope. The frame itself says "later".
 - **X-4** Every user action has a keyboard shortcut. The PoC Mail `ShortcutHelp` moves to `_shared/office-ui` and is used by all four apps (`?` opens it); Docs, Sheets and Calendar have none on `main` today. Each app registers its commands for Studio ⌘K through WS-3 `registerStudioCommand` when that exists. Focus order and focus rings follow the frames; every icon-only button has a screen-reader label.
 
@@ -386,7 +386,7 @@ Rules:
 - **WS-2:** `@matrix-os/client` generation, OpenAPI, the `MatrixOS.features` bridge snapshot, the contract PR for `ask-about.ts`, the CLI commands.
 - **WS-3:** `@matrix-os/brand` tokens bridged as `--matrix-*`; the Studio app tab host; `registerStudioCommand` for ⌘K (spec 2781).
 - **WS-6:** `client.rabbits.*` and `resolveMascotAsset` (spec 2784). "The default rabbit" is not defined in 2784; WS-10 requests a `default` marker, and until then shows "the rabbit" with the Matrix mascot.
-- **WS-7:** `brain.ask({ query, scope, citations: true })` for Research (X-2).
+- **WS-7:** `BrainClient.ask` and `askSources` with `BrainAskRequest` `{ question, scope? }`, returning `BrainAskResult` (status, answer with inline `[n]` markers resolved against `sources[].n`, `scope.searched`, `route`, `durationMs`), for Research (X-2). Research renders every status and WS-7's error copy through one typed client; until WS-7 adds `email | calendar` sources and string caps, Research mirrors the result schema as a marked stub (option (a), ui-review 2026-12-09).
 - **WS-9:** per-file version history (git, spec 2787 F-6) as `files.versions.list/read`, `files.trash.list({ ext })`, the `files.moved` event, and launcher gating (above). 2787 accepts all four by name (2787 Integration wiring: F-6 in B2, F-17 in B3, D-16 in A4).
 - **WS-11:** `sharing.sharedWithMe({ kinds: ["docx","xlsx"] })` and `sharing.openDialog({ ref })` (a file ref for the document's path), both produced in WS-11 B1 (open question 31, accepted 2026-12-08); Shared with me and Share stay hidden until B1 merges. `org.drive.list` and `team.freeBusy` are not produced in v1, so the Org entry, the Org drive source chip and the team free-busy row are hidden in v1.
 - **WS-14:** `openMatrixAgent({ context?: AgentContextRef[], prefill?: string })` (spec 2791 OV-7).
@@ -526,7 +526,7 @@ Candidates, for Hamed:
 ## 14. Risks and open questions for Hamed
 
 1. **Slides (38.5).** There is no `.pptx` engine; it is XL (feasibility-claude A17). Recommendation: defer to a post-launch spec, and mark the frame "later" as 38.10 is. Alternative: a fourth stack in Wave 3 that builds a minimal pptx model.
-2. **Research (38.7).** Recommendation: WS-7 owns retrieval (`brain.ask`), and WS-10 only adds the Docs Assistant mode. Confirm.
+2. **Research (38.7).** Decided 2026-12-09: WS-7 owns retrieval (`BrainClient.ask`/`askSources` with `BrainAskRequest`/`BrainAskResult`), and WS-10 builds Research as a standalone Studio tab on that contract (X-2), not a Docs Assistant mode.
 3. **Mobile.** Confirm N/A for Web Mobile and Native Mobile (no frames).
 4. **Ticket links.**
    - ENG-334 is the mail *archive and Edition* app, not this Mail app. The Mail origin is ENG-542 (Done) and the spec-2710 follow-on.
