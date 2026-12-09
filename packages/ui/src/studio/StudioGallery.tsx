@@ -17,6 +17,7 @@ import { Switch } from "./primitives/Switch.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
 import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
+import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
@@ -105,6 +106,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
       <ShellGallery />
       <BudgetsGallery />
       <AccountPoolGallery />
+      <ProviderDefaultsGallery />
       {children}
     </div>
   );

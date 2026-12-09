@@ -1,6 +1,6 @@
 "use client";
 
-import { formatShortcut } from "../studio/primitives/primitive-model.js";
+import { StudioDefaultsGroup, NewChatDefaultRow } from "./StudioDefaultsGroup.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CanonicalProviderCatalogSchema, type CanonicalProviderCatalog, type ChatDefaultSelection, type ChatDefaults, type ChatDefaultsWriteTarget } from "@matrix-os/contracts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -8,7 +8,7 @@ import { canonicalComposerSelectionIsRunnable, completeCanonicalComposerSelectio
 import { createChatDefaultsClient } from "../chat/chat-defaults-client.js";
 import type { Ws5ChatRequest } from "../chat/ws5-chat-client.js";
 import { canonicalChatProviderCatalogPath } from "../provider-projection-paths.js";
-import { SettingsCard, SettingsRow } from "../settings/SettingsRow.js";
+import { SettingsRow } from "../settings/SettingsRow.js";
 import { StudioProjectDefaults } from "./StudioProjectDefaults.js";
 
 function choicesFor(catalog: CanonicalProviderCatalog) {
@@ -127,10 +127,10 @@ export function StudioChatDefaults({ request, expectedTarget }: { request: Ws5Ch
     </Select>;
   }
 
-  return <SettingsCard title="Defaults">
+  return <StudioDefaultsGroup>
     {snapshot && !catalog && <SettingsRow label="Could not load models" control={<button type="button" className="matrix-ap-button"
       disabled={saving} onClick={() => setGeneration(previous => previous + 1)}>Retry</button>} />}
-    <SettingsRow label="New chats use" description={`Harness and model for ${formatShortcut("Mod+N")}`} control={snapshot
+    <NewChatDefaultRow control={snapshot
       ? modelSelect("New chats use", "Last choice on this device", snapshot.defaults.newChat)
       : loadFailed ? <button className="matrix-ap-button" type="button" onClick={() => { setMessage(""); setGeneration(previous => previous + 1); }}>Retry</button>
       : <span role="status">Loading…</span>} />
@@ -147,5 +147,5 @@ export function StudioChatDefaults({ request, expectedTarget }: { request: Ws5Ch
         control={modelSelect(label, "Use project recall", entry?.source === "setting" ? entry.selection : null, project.id)} />;
     }} />}
     {message && <p role="status">{message}</p>}
-  </SettingsCard>;
+  </StudioDefaultsGroup>;
 }
