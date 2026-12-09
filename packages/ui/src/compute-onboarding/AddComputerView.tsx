@@ -55,7 +55,7 @@ function useClaimWatch(client: ComputeNodesClient, userCode: string | null, onCl
       const stride = ticks > 20 ? 4 : ticks > 10 ? 2 : 1;
       if (inFlight || ticks % stride !== 0 || document.visibilityState === "hidden") return;
       inFlight = true;
-      client.enrollments.lookup({ userCode }, { signal: controller.signal }).then((pending) => {
+      client.enrollments.lookup({ userCode, includeNetworkOffer: true }, { signal: controller.signal }).then((pending) => {
         if (controller.signal.aborted || pending.status !== "pending") return;
         clearInterval(timer);
         claimed(pending);
@@ -83,7 +83,7 @@ function EnterCode({ client, onPending }: { client: ComputeNodesClient; onPendin
   const lookup = () => {
     setBusy(true);
     setError(null);
-    client.enrollments.lookup({ userCode }).then(onPending, (cause: unknown) => {
+    client.enrollments.lookup({ userCode, includeNetworkOffer: true }).then(onPending, (cause: unknown) => {
       console.warn("[compute] code lookup failed", cause instanceof Error ? cause.name : "UnknownError");
       setError("Code not found or expired. Run matrix join --qr again.");
     }).finally(() => setBusy(false));
@@ -157,14 +157,15 @@ function RunCommandCard({ client, request, command, copied, onCopied, onPending,
 }
 
 /** Figma 87.1 / 87.10: OS, install mode, connection, the one-line command and pre-flight checks. */
-export function AddComputerView({ client, crumbs, onPending, embedded = false }: {
+export function AddComputerView({ client, crumbs, onPending, initialTransport = DEFAULT_INSTALL_REQUEST.transport, embedded = false }: {
   client: ComputeNodesClient;
   crumbs?: readonly string[];
   /** A machine claimed the code (or the owner typed one): show its approval card. */
   onPending: (pending: PendingEnrollment) => void;
+  initialTransport?: InstallCommandRequest["transport"];
   embedded?: boolean;
 }) {
-  const [request, setRequest] = useState<InstallCommandRequest>(DEFAULT_INSTALL_REQUEST);
+  const [request, setRequest] = useState<InstallCommandRequest>({ ...DEFAULT_INSTALL_REQUEST, transport: initialTransport });
   const [copied, setCopied] = useState(false);
   const [viaSsh, setViaSsh] = useState(false);
   const [entering, setEntering] = useState(false);
