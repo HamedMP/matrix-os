@@ -35,15 +35,14 @@ export function IntegrationChip({ name, mark, state, onClick }: { name: string; 
 export type StepState = "done" | "current" | "upcoming";
 
 /** Store/Step (3203:6884): numbered step marker with a label. Done = filled check, current = ring, upcoming = faint ring. */
-export function Step({ index, label, state }: { index: number; label: string; state: StepState }) {
+export function Step({ index, label, state, variant = "store" }: { index: number; label: string; state: StepState; variant?: "store" | "flow" }) {
+  // "flow" = the first-run stepper (3a.2 `3040:6070`): done is a green check, current a filled number, upcoming a faint number.
+  const marker = variant === "flow"
+    ? state === "done" ? "bg-status-done text-brand-on-accent" : state === "current" ? "bg-action-primary text-action-primary-fg" : "bg-action-secondary text-text-muted"
+    : state === "done" ? "bg-action-primary text-action-primary-fg" : state === "current" ? "border-[1.5px] border-text-primary text-text-primary" : "border border-border-strong text-text-faint";
   return (
     <span className="inline-flex items-center gap-2" aria-current={state === "current" ? "step" : undefined}>
-      <span
-        className={cx(
-          "type-caption-medium inline-flex size-[18px] items-center justify-center rounded-full",
-          state === "done" ? "bg-action-primary text-action-primary-fg" : state === "current" ? "border-[1.5px] border-text-primary text-text-primary" : "border border-border-strong text-text-faint",
-        )}
-      >
+      <span className={cx("type-caption-medium inline-flex size-[18px] items-center justify-center rounded-full", marker)}>
         {state === "done" ? <Icon icon={Check} size={11} /> : index}
       </span>
       <span className={cx("type-small-medium", state === "upcoming" ? "text-text-faint" : "text-text-primary")}>{label}</span>

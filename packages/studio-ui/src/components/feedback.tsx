@@ -11,7 +11,7 @@ import { Switch } from "./form";
  * Studio/Dialog (3032:440): 480px, radius 14, dialog shadow over the scrim, fades in 150ms.
  * Footer right-aligned, primary last. Esc and the scrim cancel; focus is trapped and restored.
  */
-export function Dialog({ open, onClose, title, description, children, footer, width = 480, label }: {
+export function Dialog({ open, onClose, title, description, children, footer, width = 480, label, lead, titleSize = "heading" }: {
   open: boolean;
   onClose(): void;
   title: string;
@@ -20,6 +20,10 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
   footer?: ReactNode;
   width?: number;
   label?: string;
+  /** Above the title: a back button and stepper (first run 3a.2 `3040:6070`). */
+  lead?: ReactNode;
+  /** `title` = 18px for flow dialogs (3a.2-3a.5); default 15px. */
+  titleSize?: "heading" | "title";
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -73,7 +77,8 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
         style={{ width }}
       >
         <div className="flex flex-col gap-1.5 px-5 pt-5 pb-2">
-          <h2 id={titleId} className="type-heading m-0 text-text-primary">{title}</h2>
+          {lead ? <div className="mb-2.5 flex items-center">{lead}</div> : null}
+          <h2 id={titleId} className={cx(titleSize === "title" ? "type-title" : "type-heading", "m-0 text-text-primary")}>{title}</h2>
           {description ? <div className="type-body text-text-muted">{description}</div> : null}
         </div>
         {children ? <div className="min-h-0 overflow-auto px-5 pt-2 pb-4">{children}</div> : <div className="h-2" />}

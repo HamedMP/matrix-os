@@ -218,6 +218,9 @@ export function Composites({ notify }: { notify(message: string): void }) {
           <Step index={1} label="Step" state="done" />
           <Step index={1} label="Step" state="current" />
           <Step index={1} label="Step" state="upcoming" />
+          <Step index={1} label="Connect" state="done" variant="flow" />
+          <Step index={2} label="Check" state="current" variant="flow" />
+          <Step index={3} label="Install" state="upcoming" variant="flow" />
           <EvidenceChip icon={Mic} label="Interview · AP clerk" onClick={() => notify("evidence")} />
         </Row>
         <div className="grid grid-cols-2 gap-6">
