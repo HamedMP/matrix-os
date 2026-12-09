@@ -3,7 +3,7 @@
 // Screens reach it through `useMobileClient()`; request helpers stay in lib/requests.
 import { AccessibilityInfo } from "react-native";
 import { ProviderSettingsSnapshotSchema, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
-import { settingsComputerOf, type SettingsComputer } from "@matrix-os/contracts/mobile";
+import { harnessRowsFromSnapshot, settingsComputerOf, type ProviderHarnessRow, type SettingsComputer } from "@matrix-os/contracts/mobile";
 
 import { billingPlanName } from "@/lib/billing-plan";
 import { FeatureUnsupportedError, type MobileClientDeps } from "@/lib/client";
@@ -30,18 +30,7 @@ export type { SettingsComputer, SettingsComputerState } from "@matrix-os/contrac
 
 export type ThemeChoice = AppSettings["theme"];
 
-export interface ProviderHarnessRow {
-  /** Harness instance id. */
-  id: string;
-  /** Harness kind (codex, pi, …), for the logo. */
-  kind?: string;
-  name: string;
-  account: string | null;
-  status: string;
-  /** The access source that pays for a run, by its display name. */
-  paidThrough: string | null;
-  canSignIn: boolean;
-}
+export type { ProviderHarnessRow } from "@matrix-os/contracts/mobile";
 
 export interface SettingsClientMembers {
   settings: {
@@ -77,37 +66,8 @@ const PROVIDER_TIMEOUT_MS = 10_000;
 // pages, up to this many reads; beyond that the screen offers "Load more".
 const MAX_EXPORT_PAGE_REQUESTS = 5;
 
-const AUTH_STATUS: Record<ProviderSettingsSnapshot["harnesses"][number]["authState"], string> = {
-  authenticated: "Ready",
-  authenticating: "Signing in",
-  unauthenticated: "Not signed in",
-  expired: "Sign-in expired",
-  failed: "Sign-in failed",
-  unknown: "Status unknown",
-};
 
-/** One row per harness, read only from the snapshot: no auth is inferred here. */
-export function harnessRowsFromSnapshot(snapshot: ProviderSettingsSnapshot): ProviderHarnessRow[] {
-  const accounts = new Map(snapshot.accounts.map((account) => [account.id, account]));
-  const sources = new Map(snapshot.accessSources.map((source) => [source.id, source]));
-  const canStartLogin = snapshot.access.mode === "writable" && snapshot.supportedActions.includes("start_login");
-  return snapshot.harnesses.map((harness) => {
-    const installed = harness.installState === "installed";
-    const ready = harness.authState === "authenticated";
-    const status = !installed ? "Not installed" : ready && !harness.enabled ? "Off" : AUTH_STATUS[harness.authState];
-    const source = harness.accessSourceId ? sources.get(harness.accessSourceId) : undefined;
-    const signedOut = ["unauthenticated", "expired", "failed"].includes(harness.authState);
-    return {
-      id: harness.id,
-      kind: harness.harness,
-      name: harness.displayName,
-      account: harness.selectedAccountId ? accounts.get(harness.selectedAccountId)?.displayName ?? null : null,
-      status,
-      paidThrough: ready && source ? source.displayName : null,
-      canSignIn: installed && signedOut && canStartLogin && harness.loginMethods.length > 0,
-    };
-  });
-}
+export { harnessRowsFromSnapshot } from "@matrix-os/contracts/mobile";
 
 /** Wires the Settings members onto the client; `listComputers` is the client's own inventory read. */
 export function createSettingsClient(deps: MobileClientDeps, listComputers: () => Promise<StudioComputer[]>): SettingsClientMembers {

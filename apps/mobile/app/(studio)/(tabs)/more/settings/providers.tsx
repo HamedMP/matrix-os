@@ -6,16 +6,12 @@ import { MBanner } from "@/components/m/Banner";
 import { SettingsCard, SettingsLinkRow, SettingsSectionTitle, StudioSettingsScreen } from "@/components/studio-settings/SettingsChrome";
 import { ProviderLogo } from "@/components/ui";
 import { providerArtwork, type ArtworkProvider } from "@/lib/provider-logos";
-import type { ProviderHarnessRow } from "@/lib/settings-client";
+import { providerRowDetail, type ProviderHarnessRow } from "@matrix-os/contracts/mobile";
 import { useProviderHarnesses } from "@/lib/studio/settings-queries";
 
 function logoOf(harness: ProviderHarnessRow): ArtworkProvider | null {
   const kind = harness.kind ?? harness.id;
   return kind in providerArtwork ? (kind as ArtworkProvider) : null;
-}
-
-function detailOf(harness: ProviderHarnessRow): string {
-  return harness.account ? `${harness.account} · ${harness.status}` : harness.status;
 }
 
 /**
@@ -43,7 +39,7 @@ export default function ProvidersSettingsScreen() {
                   <SettingsLinkRow
                     key={harness.id}
                     label={harness.name}
-                    detail={detailOf(harness)}
+                    detail={providerRowDetail(harness)}
                     leading={logo ? <View style={styles.logo}><ProviderLogo provider={logo} size={22} /></View> : undefined}
                     value={harness.paidThrough ? `Paid through ${harness.paidThrough}` : harness.canSignIn ? "Sign in" : undefined}
                     valueTone={harness.canSignIn && !harness.paidThrough ? "action" : "default"}
