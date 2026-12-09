@@ -1,6 +1,7 @@
 "use client";
 
 import { mcpTokens as t } from "./mcp-settings-tokens.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 
 export type McpCustomAuthMode = "none" | "oauth" | "bearer" | "api_key";
 
@@ -42,12 +43,16 @@ export function McpCustomServerForm(props: McpCustomServerFormProps) {
         </label>
         <label className="space-y-1.5 text-xs font-medium sm:col-span-2" style={{ color: t.secondary }}>
           <span>Sign-in</span>
-          <select aria-label="Authentication mode" value={authMode} onChange={event => props.onAuthModeChange(event.target.value as McpCustomAuthMode)} className={field} style={fieldStyle}>
-            <option value="oauth">MCP OAuth</option>
-            <option value="none">No authentication</option>
-            <option value="bearer">Bearer token</option>
-            <option value="api_key">X-API-Key</option>
-          </select>
+          {/* Project rule: the shared shadcn Select, not a styled native control (lead 3g.19). */}
+          <Select value={authMode} onValueChange={value => props.onAuthModeChange(value as McpCustomAuthMode)}>
+            <SelectTrigger aria-label="Authentication mode" className="h-9 w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="oauth">MCP OAuth</SelectItem>
+              <SelectItem value="none">No authentication</SelectItem>
+              <SelectItem value="bearer">Bearer token</SelectItem>
+              <SelectItem value="api_key">X-API-Key</SelectItem>
+            </SelectContent>
+          </Select>
         </label>
         <div className="flex items-end sm:col-span-2">
           {/* Figma 3g.19 "Add server": short enough for the 720 px Settings column (the long label clipped). */}
