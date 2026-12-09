@@ -266,6 +266,23 @@ describe("/api/office/home", () => {
 });
 
 describe("/api/bridge/office", () => {
+  // Fault (Codex r10 P1 1): a window told `unavailable` for a removal that then committed asked again and
+  // heard `not_found`, so it could not offer the Undo of a removal that did happen.
+  it("answers a removal asked again under its operation id with the committed revision", async () => {
+    const { item } = await (await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx" } })).json() as { item: { id: string; revision: number } };
+    const remove = { kind: "home.remove", id: item.id, baseRevision: item.revision, opId: "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11" };
+    const committed = await bridge({ app: "docs", input: remove });
+    expect(await committed.json()).toEqual({ removed: true, revision: item.revision + 1 });
+    const again = await bridge({ app: "docs", input: remove });
+    expect([again.status, await again.json()]).toEqual([200, { removed: true, revision: item.revision + 1 }]);
+    const rest = await post(`${OFFICE_HOME_BASE_PATH}/remove`, { app: "docs", id: item.id, baseRevision: item.revision, opId: remove.opId });
+    expect([rest.status, await rest.json()]).toEqual([200, { removed: true, revision: item.revision + 1 }]);
+    expect((await bridge({ app: "docs", input: { ...remove, opId: undefined } })).status).toBe(404);
+    expect((await bridge({ app: "docs", input: { ...remove, opId: "not-an-id" } })).status).toBe(400);
+    // The Undo of the confirmed removal still works at that revision.
+    expect((await bridge({ app: "docs", input: { kind: "home.restore", id: item.id, baseRevision: item.revision + 1 } })).status).toBe(200);
+  });
+
   // Fault: the bridge does not reach the same rows the REST route serves.
   it("lists through the bridge with the bound app", async () => {
     expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", edited: true } })).status).toBe(200);

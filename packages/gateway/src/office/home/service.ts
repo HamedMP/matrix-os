@@ -187,9 +187,10 @@ export class OfficeHomeService {
     });
   }
 
-  async remove(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }, deadline = this.writeDeadline()): Promise<{ removed: true; revision: number }> {
+  /** With `opId`, a removal asked again answers what the first attempt committed (see the repository). */
+  async remove(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number; opId?: string | undefined }, deadline = this.writeDeadline()): Promise<{ removed: true; revision: number }> {
     return withinOfficeHomeDeadline(deadline, async () => {
-      const revision = await this.options.repository.remove(ownerId, input.app, input.id, input.baseRevision, deadline);
+      const revision = await this.options.repository.remove(ownerId, input.app, input.id, input.baseRevision, deadline, input.opId);
       this.changed(input.app, revision);
       return { removed: true, revision };
     });

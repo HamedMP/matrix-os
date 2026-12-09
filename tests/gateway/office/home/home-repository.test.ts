@@ -506,6 +506,31 @@ describe("OfficeHomeRepository", () => {
     expect(restored).toMatchObject({ revision: pinned.revision + 2, pinnedAt: pinned.pinnedAt });
   });
 
+  // Fault (Codex r10 P1 1): a removal whose COMMIT landed after its caller was told `unavailable` could not
+  // be told from one that never happened: asking again answered `not_found`, so its Undo was a guess.
+  it("answers a repeated remove under the same operation id with the removal that committed", async () => {
+    const [opId, otherOp] = ["7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11", "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c12"];
+    const row = await touch("docs/a.docx");
+    const pinned = await repo.pin(OWNER, "docs", row.id, true, row.revision);
+    // The first answer is lost; the removal is committed.
+    const revision = await repo.remove(OWNER, "docs", row.id, pinned.revision, undefined, opId);
+    const tombstone = () => db.selectFrom("office_home_items").select(["removed_at", "revision"]).where("id", "=", row.id).executeTakeFirstOrThrow();
+    const first = await tombstone();
+    tick += 3;
+    expect(await repo.remove(OWNER, "docs", row.id, pinned.revision, undefined, opId)).toBe(revision);
+    // The repeat changed nothing: the Undo window of the row's pin is not refreshed.
+    expect(await tombstone()).toEqual(first);
+    // Another operation, or none, did not remove this row.
+    await expect(repo.remove(OWNER, "docs", row.id, pinned.revision, undefined, otherOp)).rejects.toMatchObject({ code: "not_found" });
+    await expect(repo.remove(OWNER, "docs", row.id, pinned.revision)).rejects.toMatchObject({ code: "not_found" });
+    // Once undone, the operation is over: its repeat is a stale write, not a second removal.
+    const restored = await repo.restore(OWNER, "docs", row.id, revision);
+    await expect(repo.remove(OWNER, "docs", row.id, pinned.revision, undefined, opId)).rejects.toMatchObject({ code: "conflict" });
+    expect(await livePaths()).toEqual(["docs/a.docx"]);
+    // A removal that never happened is still made by its repeat.
+    expect(await repo.remove(OWNER, "docs", row.id, restored.revision, undefined, otherOp)).toBe(restored.revision + 1);
+  });
+
   // Fault (Codex r9 P1 5): pages of Pinned read around a pin swap had the same count, so a client could
   // not tell that the list it was paging had changed.
   it("gives the pinned list a version that changes with every change of its rows or order, and with nothing else", async () => {
@@ -555,9 +580,9 @@ describe("bootstrapOfficeHomeDatabase", () => {
     const fresh = new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect });
     try {
       const results = [await bootstrapOfficeHomeDatabase(fresh), await bootstrapOfficeHomeDatabase(fresh), await bootstrapOfficeHomeDatabase(fresh)];
-      expect(results.flatMap((r) => r.applied)).toEqual([1]);
-      const versions = await fresh.selectFrom("office_home_schema_migrations").select("version").execute();
-      expect(versions).toEqual([{ version: 1 }]);
+      expect(results.flatMap((r) => r.applied)).toEqual([1, 2]);
+      const versions = await fresh.selectFrom("office_home_schema_migrations").select("version").orderBy("version").execute();
+      expect(versions).toEqual([{ version: 1 }, { version: 2 }]);
     } finally {
       await fresh.destroy();
     }
