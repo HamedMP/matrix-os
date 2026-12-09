@@ -48,7 +48,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
     <h1>${input.hostSetup ? 'Use your own computer' : 'Connect a computer'}</h1>
     ${input.hostSetup ? `<section id="host-setup" hidden>
       <p>Run Matrix for free on a computer you own. Your files, apps and agents live there. Keep it on to connect from other devices.</p>
-      <div id="install"><p>On a supported Ubuntu or Debian computer, run the full-host installer and approve its connection code. Then come back to this tab.</p>
+      <div id="install"><p>On a supported Ubuntu or Debian computer, run the install command below and approve its connection code. Then come back to this tab.</p>
       <code id="install-command">curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- --connect</code>
       <button id="copy-command" type="button">Copy install command</button></div>
       <div id="hosts"></div>
@@ -60,7 +60,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
       <a id="workspace" hidden>Open workspace</a>
       <button id="refresh-hosts" type="button">Check computers again</button>
     </section>` : ''}
-    <p id="status" role="status" aria-live="polite">Loading...</p>
+    <p id="status" tabindex="-1" role="status" aria-live="polite">Loading...</p>
     <div id="signin"></div>
     <form id="code-form" hidden>
       <label for="code">Code shown on your computer</label>
@@ -85,7 +85,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
     </section>
     <section id="done" hidden>
       <p>Connected. Your computer finishes setup on its own, usually within a minute.
-        Then <a href="/connect?host=1">choose your workspace host</a> or open <a href="/">Matrix</a>.</p>
+        Then <a href="/connect?host=1">choose which computer will hold your workspace</a> or open <a href="/">Matrix</a>.</p>
     </section>
   </main>
   <script nonce="${input.nonce}">
@@ -181,8 +181,10 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
           var response = await request('/api/auth/workspace-host', { machineId: machine.machineId }, 'PUT');
           if (!response.ok) throw new Error('Unavailable');
           showHost((await response.json()).host);
+          el(el('workspace').hidden ? 'status' : 'workspace').focus();
         } catch (error) {
           status('Check your computers again to see where your workspace lives.');
+          el('status').focus();
         } finally { el('refresh-hosts').disabled = false; }
       }
       function start() {

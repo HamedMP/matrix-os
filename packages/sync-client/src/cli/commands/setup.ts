@@ -31,10 +31,10 @@ function sleep(ms: number): Promise<void> {
 export const setupCommand = defineCommand({
   meta: {
     name: "setup",
-    description: "Set up a cloud computer or find your own workspace host",
+    description: "Set up a cloud computer or use your own computer",
   },
   args: {
-    host: { type: "boolean", default: false, description: "Show how to set up or open your own workspace host" },
+    host: { type: "boolean", default: false, description: "Use your own computer for your workspace" },
     profile: { type: "string", required: false },
     dev: { type: "boolean", required: false, default: false },
     gateway: { type: "string", required: false },

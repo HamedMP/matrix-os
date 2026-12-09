@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 
 const discovery = z.object({
   host: z.object({
+    name: z.string().trim().min(1).max(64).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u).catch("your computer"),
     runtimeSlot: OwnedMachineRuntimeSlotSchema,
     status: z.enum(["online", "offline"]),
     path: z.string().max(256),
@@ -46,8 +47,8 @@ export async function fetchWorkspaceHostGuidance(platformUrl: string, token: str
     }
     const url = new URL(host.path, platformUrl).href;
     const message = host.status === "online"
-      ? `Open your workspace on ${host.runtimeSlot}: ${url}`
-      : `Your workspace host ${host.runtimeSlot} is offline. Wake it, then open ${url}`;
+      ? `Open your workspace on ${host.name} at ${url}`
+      : `Wake ${host.name} to open your workspace at ${url}`;
     return { guidance: { status: host.status, url, runtimeSlot: host.runtimeSlot, message } };
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof TypeError || error instanceof DOMException) return { error: "workspace_host_unavailable" };

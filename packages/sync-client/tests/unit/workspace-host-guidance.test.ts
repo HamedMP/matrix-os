@@ -4,7 +4,7 @@ import { fetchWorkspaceHostGuidance } from "../../src/cli/workspace-host-guidanc
 const platform = "https://studio.example";
 const slot = "owned-0123abcd";
 const path = `/vm/alice/~runtime/${slot}/`;
-const host = { machineId: "13563823-f778-4b25-a362-126cf8b45da6", runtimeSlot: slot, path };
+const host = { name: "Lab computer", machineId: "13563823-f778-4b25-a362-126cf8b45da6", runtimeSlot: slot, path };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,7 +20,7 @@ describe("host-free CLI guidance", () => {
 
   it.each(["online", "offline"])("keeps the elected slot and runtime path when %s", async (status) => {
     vi.stubGlobal("fetch", async () => Response.json({ host: { ...host, status }, setupUrl: "/connect?host=1" }));
-    expect(await fetchWorkspaceHostGuidance(platform, "session")).toMatchObject({ guidance: { url: platform + path, runtimeSlot: slot, status } });
+    expect(await fetchWorkspaceHostGuidance(platform, "session")).toMatchObject({ guidance: { url: platform + path, runtimeSlot: slot, status, message: expect.stringContaining(host.name) } });
   });
 
   it.each([

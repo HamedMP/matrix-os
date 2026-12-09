@@ -31,6 +31,7 @@ describe('owned computer connect page', () => {
       doc.querySelector<HTMLButtonElement>('#confirm-host')!.click();
       await vi.waitFor(() => expect(doc.querySelector('#workspace')?.getAttribute('href')).toBe(path));
       expect(doc.getElementById('status')?.textContent).toContain('Lab');
+      expect(doc.activeElement?.id).toBe('workspace');
     } finally { page.window.close(); }
   });
 
