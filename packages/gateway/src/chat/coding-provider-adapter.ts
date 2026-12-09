@@ -88,6 +88,9 @@ function permissions(
     if (permissionMode !== "supervised") {
       throw new Error(`Unsupported ${providerId === "pi" ? "Pi" : "OpenCode"} permission mode`);
     }
+    // Pi can enforce only read-only. OpenCode asks the owner before shell, edit and
+    // web fetch (opencode-permissions.ts); Plan mode still changes nothing.
+    if (providerId === "opencode" && mode !== "review") return { approvalPolicy: "on_request", sandboxMode: "workspace_write" };
     return { approvalPolicy: "on_request", sandboxMode: "read_only" };
   }
   if (!["full_access", "auto", "auto_accept_edits", "supervised"].includes(permissionMode)) {
