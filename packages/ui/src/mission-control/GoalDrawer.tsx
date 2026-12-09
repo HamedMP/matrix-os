@@ -10,7 +10,7 @@ import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { age, GOAL_STATE_STATUS, layerStateLine, money } from "./board-model.js";
-import { GoalPlan } from "./GoalPlan.js";
+import { GoalPlan, type PlanComputer } from "./GoalPlan.js";
 import { useMissionAction } from "./use-mission-action.js";
 
 const QA_LABEL = { web_desktop: "Web Desktop", electron: "Electron", web_canvas: "Web Canvas", mobile: "Mobile" } as const;
@@ -141,13 +141,13 @@ function sinceText(prefix: string, at: string | null, now: Date): string {
   return at ? `${prefix} · ${age(at, now)} ago` : "—";
 }
 
-function DrawerBody({ client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
+function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; computers?: readonly PlanComputer[]; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
   const { goal, stall, layers, findings, qa, children, sources, archive } = detail;
   const stalledChild = stall ? children.find((child) => child.label === stall.reason) ?? children[0] : undefined;
   const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
   return (
     <>
-      {detail.plan && !archive && <GoalPlan key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
+      {detail.plan && !archive && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
       {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
       {stall && stalledChild ? <StallCallout client={client} stall={stall} child={stalledChild} now={now} onOpenAgent={onOpenAgent} onMove={onMove} /> : null}
       <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${age(goal.specChangedAt, now)} ago` : "—"}</span></div>
@@ -173,6 +173,7 @@ const jobStatus = {
 };
 
 export interface GoalDrawerProps {
+  computers?: readonly PlanComputer[];
   jobs?: readonly import("@matrix-os/contracts/agents-mission").JobComputer[];
   onReviewJob?(input: { goalId: string; jobLabel: string }): void;
   client: AgentsMissionClient;
@@ -184,7 +185,7 @@ export interface GoalDrawerProps {
 }
 
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
-export function GoalDrawer({ jobs, client, goalId, onClose, onOpenAgent, onMove, onReviewJob, now = new Date() }: GoalDrawerProps) {
+export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAgent, onMove, onReviewJob, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
   const goal = detail.data?.goal;
   return (
@@ -197,7 +198,7 @@ export function GoalDrawer({ jobs, client, goalId, onClose, onOpenAgent, onMove,
       {detail.data ? <span className="sx-meta">{detail.data.archive ? `${detail.data.archive.jobLabel} archived · destroyed ${new Date(detail.data.archive.destroyedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : detail.data.context}</span> : null}
       {detail.status === "loading" && !detail.data ? <SectionLoading slow={detail.slow} label="Loading goal" /> : null}
       {!detail.data && detail.status === "error" ? <SectionError title="Goal unavailable" onRetry={detail.reload} /> : null}
-      {detail.data ? <DrawerBody client={client} detail={detail.data} onOpenAgent={onOpenAgent} onMove={onMove} now={now} reload={detail.reload} /> : null}
+      {detail.data ? <DrawerBody computers={computers} client={client} detail={detail.data} onOpenAgent={onOpenAgent} onMove={onMove} now={now} reload={detail.reload} /> : null}
       {detail.data && detail.status === "error" ? <span className="sx-meta" role="status"><Check aria-hidden size={12} /> Showing the last good copy</span> : null}
       {/* Job computers (85.21) sit after the goal's own blocks so the 85.2 header stays: title, context, stall. */}
       {jobs && jobs.length > 0 && <div role="status">{jobs.map(job => <p key={job.id} className="mc-row"><strong>{job.label}</strong> · {jobStatus[job.state]}</p>)}</div>}
