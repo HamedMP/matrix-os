@@ -110,6 +110,14 @@ describe("PaneGrid in Studio", () => {
     slot.remove();
   });
 
+  // Fault (4a35b1e441): a // comment inside the JSX fragment rendered as a text banner above every terminal.
+  it("renders no stray source text in the pane grid, in or out of Studio", () => {
+    const { container, rerender } = render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
+    rerender(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
+  });
+
   it("keeps the floating controls and no header outside Studio", () => {
     render(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
     expect(screen.queryByRole("group", { name: /pane$/ })).toBeNull();
