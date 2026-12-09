@@ -62,6 +62,15 @@ describe("local terminal runtime location", () => {
     expect(resolveLocalTerminalRuntime({ ...base, isPackaged: false, env: { MATRIX_DESKTOP_HC_PATH: "/opt/hc" }, exists: () => false }).binaryPath).toBe("/opt/hc");
     expect(resolveLocalTerminalRuntime({ ...base, isPackaged: false, env: { MATRIX_DESKTOP_HC_PATH: "hc", PATH: "/usr/bin" }, exists: () => false }).binaryPath).toBeNull();
   });
+  it("uses the checkout's fetched binary in development only, after an explicit override and the bundle", () => {
+    const fetched = "/repo/desktop/build/herdr/hc";
+    const only = (path: string) => (candidate: string) => candidate === path;
+    expect(resolveLocalTerminalRuntime({ ...base, isPackaged: false, env: {}, devBinaryPath: fetched, exists: only(fetched) }).binaryPath).toBe(fetched);
+    expect(resolveLocalTerminalRuntime({ ...base, isPackaged: false, env: {}, devBinaryPath: fetched, exists: () => false }).binaryPath).toBeNull();
+    expect(resolveLocalTerminalRuntime({ ...base, isPackaged: true, env: {}, devBinaryPath: fetched, exists: only(fetched) }).binaryPath).toBeNull();
+    expect(resolveLocalTerminalRuntime({ ...base, isPackaged: false, env: { MATRIX_DESKTOP_HC_PATH: "/opt/hc" }, devBinaryPath: fetched, exists: only(fetched) }).binaryPath).toBe("/opt/hc");
+    expect(resolveLocalTerminalRuntime({ ...base, isPackaged: false, env: {}, devBinaryPath: "relative/hc", exists: () => true }).binaryPath).toBe("/app/resources/herdr/hc");
+  });
   it("offers the bundled licence notices only when they ship inside the app", () => {
     const shipped = resolveLocalTerminalRuntime({ ...base, isPackaged: true, env: {}, exists: () => true });
     expect(shipped.noticesPath).toBe("/app/resources/herdr/NOTICES.txt");

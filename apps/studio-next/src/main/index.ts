@@ -196,6 +196,8 @@ function startLocalTerminals(): void {
   const userData = app.getPath("userData");
   const runtime = resolveLocalTerminalRuntime({
     isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, userData, home: homedir(), env: process.env,
+    // apps/studio-next -> <checkout>/desktop/build/herdr/hc (node scripts/release/fetch-herdr-core.mjs).
+    devBinaryPath: resolve(app.getAppPath(), "../../desktop/build/herdr/hc"),
   });
   const host = createLocalTerminalHost({
     ...runtime,

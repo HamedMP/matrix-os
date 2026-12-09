@@ -17,16 +17,22 @@ export interface LocalTerminalRuntime {
 /**
  * The bundled binary ships at `<resources>/herdr/hc`. The app never runs an
  * `hc` found on PATH. A development build may name one explicitly with
- * MATRIX_DESKTOP_HC_PATH; packaged builds ignore that variable.
+ * MATRIX_DESKTOP_HC_PATH; packaged builds ignore that variable. Without it, a
+ * development build uses the pinned binary `scripts/release/fetch-herdr-core.mjs`
+ * places in the checkout (`devBinaryPath`, `desktop/build/herdr/hc`), so a dev
+ * launch has This Mac terminals without extra setup.
  */
 export function resolveLocalTerminalRuntime(input: {
   isPackaged: boolean; resourcesPath: string; userData: string; home: string; env: NodeJS.ProcessEnv;
   exists?: (path: string) => boolean;
+  /** Development only: the checkout's fetched, checksum-pinned herdr-core. */
+  devBinaryPath?: string;
 }): LocalTerminalRuntime {
   const exists = input.exists ?? existsSync;
   const bundled = join(input.resourcesPath, "herdr", "hc");
   const override = input.isPackaged ? undefined : input.env.MATRIX_DESKTOP_HC_PATH;
-  const binaryPath = override && override.startsWith("/") ? override : exists(bundled) ? bundled : null;
+  const devFetched = !input.isPackaged && input.devBinaryPath?.startsWith("/") && exists(input.devBinaryPath) ? input.devBinaryPath : null;
+  const binaryPath = override && override.startsWith("/") ? override : exists(bundled) ? bundled : devFetched;
   // Unix socket paths are short, so sockets live under the home directory in a
   // directory named for this profile; state and config stay in userData.
   const profile = createHash("sha256").update(input.userData).digest("hex").slice(0, 8);
