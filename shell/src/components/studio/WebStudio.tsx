@@ -6,7 +6,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
+  isMacPlatform, sessionStatus, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -95,6 +95,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     return {
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
+      presenceOf: (sessionId) => {
+        const session = sessionId ? byName.get(sessionId) : undefined;
+        return session ? { agent: session.agent ?? null, status: sessionStatus(session), activity: null } : null;
+      },
       renameRequest,
       findRequest,
       rename: (sessionId, name) => {

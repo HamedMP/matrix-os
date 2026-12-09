@@ -89,6 +89,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: 
     if (focused && chromeRename > seenChromeRename) setRenameRequest((n) => n + 1);
   }
   const canRename = Boolean(chrome.rename && sessionId);
+  const presence = chrome.presenceOf?.(sessionId) ?? null;
   // Figma 19.5 pane menu on right-click (and Shift+F10): this pane's own actions.
   const menu = terminalPaneMenuSections({
     splitRight: () => dispatchTerminalPaneAction(paneId, { type: "split", direction: "right" }),
@@ -112,6 +113,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: 
         title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
         onRename={canRename ? (name) => chrome.rename!(sessionId!, name) : undefined}
         renameRequest={renameRequest}
+        agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presence?.activity}
       />
       <PaneControlsHostContext.Provider value={controlsHost}>
         <ContextMenu sections={menu} label="Pane">
