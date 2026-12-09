@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import {
   ATTRIBUTION_K,
+  INTERVIEW_LIMITS,
   SHARED_TRANSCRIPTS_PAGE,
   TranscriptCursorSchema,
   attributionFor,
@@ -31,39 +33,97 @@ function sharedSessions(db: DiscoveryDb | DiscoveryTrx, programmeId: string, int
 const PENDING_RELEASE_MAX = 500;
 
 /**
+ * Whether an actor administers Discover on this host today (the admin role). The role lives
+ * outside Discover's tables, so it is asked for by actor ID each time it matters.
+ * swarm-stub: WS-11 resolveOrgPrincipal replaces the host's owner list.
+ */
+export type OrganiserLookup = (actorId: string) => boolean | Promise<boolean>;
+
+export interface CohortEligibility {
+  /** The admin-role lookup. Absent means only stored rows and `known` establish an organiser. */
+  isOrganiser?: OrganiserLookup | undefined;
+  /** Actors known to organise right now, such as the admin reading the transcripts. */
+  known?: ReadonlyArray<string | null | undefined>;
+}
+
+/**
+ * Answers "does this actor organise the programme now?" from current state: its owner and
+ * creator, the interview's author, the admin role, and `known`. A role stored on a session is
+ * a record of the past and is never enough on its own to count someone as a plausible author.
+ */
+export async function currentOrganisers(db: DiscoveryDb | DiscoveryTrx, programmeId: string, interviewId: string, eligibility: CohortEligibility = {}) {
+  const stored = await db.selectFrom("discovery_programmes as g")
+    .innerJoin("discovery_interviews as i", "i.programme_id", "g.id")
+    .select(["g.owner_id", "g.created_by", "i.created_by as author"])
+    .where("g.id", "=", programmeId).where("i.id", "=", interviewId)
+    .executeTakeFirst();
+  const organisers = new Set<string>(stored ? [stored.owner_id, stored.created_by, stored.author] : []);
+  for (const actorId of eligibility.known ?? []) if (actorId) organisers.add(actorId);
+  // One answer per actor for this publication or read. Bounded by the rows the caller reads.
+  const asked = new Map<string, boolean>();
+  return async (actorId: string | null): Promise<boolean> => {
+    if (actorId === null) return false;
+    if (organisers.has(actorId)) return true;
+    let answer = asked.get(actorId);
+    if (answer === undefined) {
+      answer = eligibility.isOrganiser ? Boolean(await eligibility.isOrganiser(actorId)) : false;
+      asked.set(actorId, answer);
+    }
+    return answer;
+  };
+}
+
+/**
  * Release policy for shared transcripts (spec 2790 R10, R12). The caller holds the programme lock.
  *
- * Invariant: a hidden-name transcript becomes readable one by one only inside a cohort of at
+ * Invariant: a hidden-name transcript is readable one by one only inside a verified cohort: at
  * least ATTRIBUTION_K hidden-name responses whose authors do not administer the programme.
  * - A named response is published at its own Share and is never counted: its author is known.
  * - An organiser's own response is never counted: the organiser knows which transcript it is.
  *   It is released with the next cohort so it stays one of several.
- * - Until a cohort exists the programme gets aggregate evidence only (see the listing).
+ * - Who organises is asked again for every candidate when the cohort is published, and for
+ *   every member each time the cohort is read (see currentOrganisers and the listing). The role
+ *   a session stored at Start or Share only ever excludes; someone found to organise is marked.
+ * - A verified cohort is stored as `release_cohort`. A hidden-name release without one, from an
+ *   earlier head, keeps its record but is never served one by one.
+ * - Until a cohort exists, and whenever one stops verifying, the programme gets aggregate
+ *   evidence only (see the listing).
  * - A release never writes to an invitation. The named roster must not change in step with a
  *   cohort, or its status changes would list the cohort's authors.
  */
-export async function publishSharedTranscripts(trx: DiscoveryTrx, programmeId: string, interviewId: string, at: Date): Promise<void> {
+export async function publishSharedTranscripts(
+  trx: DiscoveryTrx, programmeId: string, interviewId: string, at: Date, eligibility: CohortEligibility = {},
+): Promise<void> {
   const pending = await sharedSessions(trx, programmeId, interviewId).where("s.released_at", "is", null)
     .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
-    .select(["s.id as session_id", "s.show_name", "s.organiser", "p.id", "p.display_name", "p.role_label", "p.team_label"])
+    .select(["s.id as session_id", "s.show_name", "s.organiser", "p.id", "p.actor_id", "p.display_name", "p.role_label", "p.team_label"])
     .orderBy("s.id", "asc")
     .limit(PENDING_RELEASE_MAX)
     .execute();
   const named = pending.filter((row) => row.show_name);
   const hidden = pending.filter((row) => !row.show_name);
-  const cohort = hidden.filter((row) => !row.organiser);
+  const organises = await currentOrganisers(trx, programmeId, interviewId, eligibility);
+  const promoted: string[] = [];
+  const cohort: typeof hidden = [];
+  for (const row of hidden) {
+    if (row.organiser) continue;
+    if (await organises(row.actor_id)) promoted.push(row.session_id);
+    else cohort.push(row);
+  }
+  if (promoted.length) await trx.updateTable("discovery_interview_sessions").set({ organiser: true }).where("id", "in", promoted).execute();
   const release = cohort.length >= ATTRIBUTION_K ? [...named, ...hidden] : named;
   if (!release.length) return;
 
-  // Everyone in the cohort receives the same release date. Role and team labels must be
-  // supported by the counted members alone: named shares, organisers and people in earlier
-  // releases cannot be plausible authors for its transcripts.
+  // Everyone in the cohort receives the same release date and cohort ID. Role and team labels
+  // must be supported by the counted members alone: named shares, organisers and people in
+  // earlier releases cannot be plausible authors for its transcripts.
+  const cohortId = randomUUID();
   for (const row of release) {
     const attribution = attributionFor({
       roleLabel: row.role_label, teamLabel: row.team_label, displayName: row.display_name, showName: row.show_name,
     }, populationFor(cohort, row.role_label, row.team_label, null));
     await trx.updateTable("discovery_interview_sessions")
-      .set({ released_at: at, released_attribution: attribution.label.slice(0, 160) })
+      .set({ released_at: at, released_attribution: attribution.label.slice(0, 160), release_cohort: row.show_name ? null : cohortId })
       .where("id", "=", row.session_id)
       .where("state", "=", "shared")
       .where("released_at", "is", null)
@@ -72,8 +132,30 @@ export async function publishSharedTranscripts(trx: DiscoveryTrx, programmeId: s
   await appendDiscoveryEvent(trx, programmeId, "session.shared", { interviewId }, at);
 }
 
+/**
+ * The cohorts whose transcripts may be read one by one right now: those that still hold at
+ * least ATTRIBUTION_K authors who do not organise the programme. Checked on every read, since
+ * a member can become an organiser after the release.
+ */
+async function verifiedCohorts(trx: DiscoveryTrx, programmeId: string, interviewId: string, eligibility: CohortEligibility): Promise<string[]> {
+  const members = await sharedSessions(trx, programmeId, interviewId)
+    .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
+    .select(["s.release_cohort", "s.organiser", "p.actor_id"])
+    .where("s.released_at", "is not", null).where("s.show_name", "=", false).where("s.release_cohort", "is not", null)
+    .limit(INTERVIEW_LIMITS.invitesPerProgrammeMax)
+    .execute();
+  const organises = await currentOrganisers(trx, programmeId, interviewId, eligibility);
+  const authors = new Map<string, number>();
+  for (const member of members) {
+    if (member.release_cohort === null || member.organiser || await organises(member.actor_id)) continue;
+    authors.set(member.release_cohort, (authors.get(member.release_cohort) ?? 0) + 1);
+  }
+  return [...authors].filter(([, count]) => count >= ATTRIBUTION_K).map(([cohort]) => cohort);
+}
+
 export async function listReleasedTranscripts(
   db: DiscoveryDb, programmeId: string, interviewId: string, cursor: string | null, pageSize: number = SHARED_TRANSCRIPTS_PAGE,
+  eligibility: CohortEligibility = {},
 ): Promise<SharedTranscriptList> {
   const limit = Math.min(Math.max(pageSize, 1), SHARED_TRANSCRIPTS_PAGE);
   return db.transaction().setIsolationLevel("repeatable read").execute(async (trx) => {
@@ -85,7 +167,11 @@ export async function listReleasedTranscripts(
       .executeTakeFirstOrThrow();
     const aggregate: SharedTranscriptList["aggregate"] = { completed: Number(done.n), minimumGroup: ATTRIBUTION_K };
 
-    const released = sharedSessions(trx, programmeId, interviewId).where("s.released_at", "is not", null);
+    // A named transcript is readable from its own Share. A hidden-name one is readable only
+    // while its cohort verifies; any other release answers like a share that was never shown.
+    const cohorts = await verifiedCohorts(trx, programmeId, interviewId, eligibility);
+    const released = sharedSessions(trx, programmeId, interviewId).where("s.released_at", "is not", null)
+      .where((eb) => eb.or([eb("s.show_name", "=", true), ...(cohorts.length ? [eb("s.release_cohort", "in", cohorts)] : [])]));
     let query = released.select(["s.id", "s.show_name", "s.released_at", "s.released_attribution"]).$narrowType<{
       released_at: Date; released_attribution: string;
     }>();

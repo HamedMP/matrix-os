@@ -190,6 +190,41 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(rows.filter((row) => row.organiser).map((row) => row.actor_id)).toEqual(["owner_1"]);
   });
 
+  it("checks who organises today when it publishes an anonymous cohort and each time it serves one", async () => {
+    await finish("member:a");
+    await finish("member:b");
+    // b shared as a member and is made an organiser afterwards: the role stored at Share is stale.
+    await handle.db.updateTable("discovery_programmes").set({ created_by: "b" }).where("id", "=", pid).execute();
+    await finish("member:c");
+    // b knows which transcript is theirs, so a, b and c leave only two plausible authors.
+    expect(await transcriptList()).toEqual({ items: [], nextCursor: null, aggregate: { completed: 0, minimumGroup: 3 } });
+    const own = await finish("member:d");
+    expect((await transcriptList()).items).toHaveLength(4);
+
+    // a becomes an organiser after the release: the cohort is checked again on every read.
+    await handle.db.updateTable("discovery_interviews").set({ created_by: "a" }).where("id", "=", iid).execute();
+    expect(await transcriptList()).toEqual({ items: [], nextCursor: null, aggregate: { completed: 0, minimumGroup: 3 } });
+    expect((await app.request(req(`${interviewPath()}/transcripts?cursor=${own.id}`))).status).toBe(400);
+    // The release and consent records are kept: only the individual reading is withheld.
+    const stored = await handle.db.selectFrom("discovery_interview_sessions").select(["released_at", "released_attribution"]).execute();
+    expect(stored.every((row) => row.released_at !== null && row.released_attribution !== null)).toBe(true);
+    expect(await handle.db.selectFrom("discovery_consents").select("id").where("decision", "=", "shared").execute()).toHaveLength(4);
+  });
+
+  it("withholds a cohort from a reader who wrote one of its three transcripts, and from a promoted admin's cohort", async () => {
+    await finish("member:a");
+    await finish("member:b");
+    await finish("member:c");
+    expect((await transcriptList()).items).toHaveLength(3);
+    const options = { db: handle.db as never, interviews: runtime.interviews!, now: () => clock };
+    // Whoever reads is an organiser now, whatever was stored when they shared.
+    expect((await new SessionService(options).sharedTranscripts(pid, iid, null, undefined, "a")).items).toEqual([]);
+    // The admin role is looked up for every author, not taken from the session.
+    const promoted = new SessionService({ ...options, isOrganiser: (actorId) => actorId === "b" });
+    expect((await promoted.sharedTranscripts(pid, iid, null, undefined, "owner_1")).items).toEqual([]);
+    expect((await new SessionService(options).sharedTranscripts(pid, iid, null, undefined, "owner_1")).items).toHaveLength(3);
+  });
+
   it("publishes a named transcript at its own Share and anonymous ones only in cohorts of three", async () => {
     const respondents = ["named-a", "named-b", "hidden-a", "hidden-b", "hidden-c", "later-a", "later-b", "later-c"];
     for (const [index, person] of respondents.entries()) {

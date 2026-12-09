@@ -92,7 +92,7 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
     const actor = requireAdmin(deps.resolveActor(c));
     const { pid, iid } = await interviewIds(c, actor.role);
     const cursor = c.req.query("cursor");
-    return c.json(await deps.sessions.sharedTranscripts(pid, iid, cursor === undefined ? null : parse(TranscriptCursorSchema, cursor)));
+    return c.json(await deps.sessions.sharedTranscripts(pid, iid, cursor === undefined ? null : parse(TranscriptCursorSchema, cursor), undefined, actor.actorId));
   });
 
   app.get("/sessions/:sid", async (c) => {

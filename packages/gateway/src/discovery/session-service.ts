@@ -23,7 +23,7 @@ import { DiscoveryError } from "./errors.js";
 import { appendDiscoveryEvent } from "./events.js";
 import { newDiscoveryId } from "./ids.js";
 import { lockDiscoveryProgramme, type InterviewService } from "./interview-service.js";
-import { listReleasedTranscripts, populationFor, publishSharedTranscripts, type SharedParticipant } from "./session-publication.js";
+import { currentOrganisers, listReleasedTranscripts, populationFor, publishSharedTranscripts, type CohortEligibility, type OrganiserLookup, type SharedParticipant } from "./session-publication.js";
 
 type SessionRow = Selectable<DiscoverySessionsTable>;
 
@@ -32,6 +32,8 @@ export interface SessionServiceOptions {
   interviews: InterviewService;
   now?: () => Date;
   audioRetentionDays?: number;
+  /** Who holds the admin role today. Asked for every cohort candidate and member, never cached on a session. */
+  isOrganiser?: OrganiserLookup;
 }
 
 export interface ScriptQuestion {
@@ -213,13 +215,11 @@ export class SessionService {
   /** An admin principal, the programme's owner or creator, or the interview's author. */
   private async organises(trx: DiscoveryTrx, programmeId: string, interviewId: string, actorId: string, role?: "admin" | "member"): Promise<boolean> {
     if (role === "admin") return true;
-    const row = await trx.selectFrom("discovery_programmes as g")
-      .innerJoin("discovery_interviews as i", "i.programme_id", "g.id")
-      .select("g.id")
-      .where("g.id", "=", programmeId).where("i.id", "=", interviewId)
-      .where((eb) => eb.or([eb("g.owner_id", "=", actorId), eb("g.created_by", "=", actorId), eb("i.created_by", "=", actorId)]))
-      .executeTakeFirst();
-    return Boolean(row);
+    return (await currentOrganisers(trx, programmeId, interviewId, this.eligibility()))(actorId);
+  }
+
+  private eligibility(known: ReadonlyArray<string | null | undefined> = []): CohortEligibility {
+    return { isOrganiser: this.options.isOrganiser, known };
   }
 
   /** Enrol an authorised participant under the programme and interview locks. */
@@ -441,7 +441,8 @@ export class SessionService {
       await trx.updateTable("discovery_invitations")
         .set({ completed_at: at, ...(choices.showName ? { status: "done" as const, progress: "Done", updated_at: at } : {}) })
         .where("id", "=", row.invitation_id).execute();
-      await publishSharedTranscripts(trx, row.programme_id, row.interview_id, at);
+      // Every candidate's role is asked again here. Whoever shares as an admin is one of them.
+      await publishSharedTranscripts(trx, row.programme_id, row.interview_id, at, this.eligibility(role === "admin" ? [actorId] : []));
     });
     return this.get(sessionId, actorId);
   }
@@ -512,8 +513,12 @@ export class SessionService {
     return expired;
   }
 
-  sharedTranscripts(programmeId: string, interviewId: string, cursor: string | null = null, pageSize?: number): Promise<SharedTranscriptList> {
-    return listReleasedTranscripts(this.options.db, programmeId, interviewId, cursor, pageSize);
+  /**
+   * `readerId` is the admin asking. They organise the programme now, so a cohort in which they
+   * wrote a transcript must hold ATTRIBUTION_K other authors to be served to them.
+   */
+  sharedTranscripts(programmeId: string, interviewId: string, cursor: string | null = null, pageSize?: number, readerId: string | null = null): Promise<SharedTranscriptList> {
+    return listReleasedTranscripts(this.options.db, programmeId, interviewId, cursor, pageSize, this.eligibility([readerId]));
   }
 }
 

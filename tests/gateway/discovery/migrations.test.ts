@@ -2,6 +2,7 @@ import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery/index.js";
 import { DISCOVERY_MIGRATIONS, runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
+import { listReleasedTranscripts } from "../../../packages/gateway/src/discovery/session-publication.js";
 import { createTestDb } from "./helpers.js";
 
 describe("discovery migrations (owner Postgres)", () => {
@@ -118,6 +119,16 @@ describe("discovery migrations (owner Postgres)", () => {
       expect(completed.map((row) => row.completed_at)).toEqual([null, at(11), at(12), at(13), at(14)]);
       const index = await sql<{ n: string }>`SELECT count(*)::text AS n FROM pg_indexes WHERE indexname = 'idx_discovery_sessions_pending_release'`.execute(handle.db);
       expect(index.rows[0]!.n).toBe("1");
+    });
+
+    it("keeps a round-four release on record but serves it as aggregate evidence, because its cohort was never verified", async () => {
+      await install("round_four");
+      const released = await sessions();
+      await runDiscoveryMigrations(handle.db);
+      // That head counted organisers and named its three authors done in the same step.
+      expect(await listReleasedTranscripts(handle.db as never, pid, iid, null)).toEqual({ items: [], nextCursor: null, aggregate: { completed: 3, minimumGroup: 3 } });
+      expect(await sessions()).toEqual(released);
+      expect(released.filter(({ released_at }) => released_at !== null)).toHaveLength(3);
     });
 
     it("gives a running interview from the original schema the length its interview states, not five minutes", async () => {

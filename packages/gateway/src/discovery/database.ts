@@ -7,6 +7,7 @@ import { migrateDiscoveryCohortReleaseV5 } from "./migrations/v5-cohort-release.
 import { migrateDiscoveryOrganiserResponsesV6 } from "./migrations/v6-organiser-responses.js";
 import { migrateDiscoveryUnresolvedRemindersV7 } from "./migrations/v7-unresolved-reminders.js";
 import { migrateDiscoveryCompletionRecordV8 } from "./migrations/v8-completion-record.js";
+import { migrateDiscoveryVerifiedCohortsV9 } from "./migrations/v9-verified-cohorts.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -132,6 +133,8 @@ export interface DiscoverySessionsTable {
   shared_at: Timestamp | null;
   released_at: Timestamp | null;
   released_attribution: string | null;
+  /** The verified anonymous cohort a hidden-name transcript was released in, or null. */
+  release_cohort: ColumnType<string | null, string | null | undefined, string | null>;
   resume_expires_at: Timestamp | null;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -199,6 +202,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 6, up: migrateDiscoveryOrganiserResponsesV6 },
   { version: 7, up: migrateDiscoveryUnresolvedRemindersV7 },
   { version: 8, up: migrateDiscoveryCompletionRecordV8 },
+  { version: 9, up: migrateDiscoveryVerifiedCohortsV9 },
 ];
 
 /**

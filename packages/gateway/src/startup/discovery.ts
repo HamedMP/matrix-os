@@ -97,7 +97,9 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     return hostKey;
   };
   const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
-  const sessions = new SessionService({ db, interviews, now });
+  // The admin role as the default resolver grants it. swarm-stub: WS-11 resolveOrgPrincipal.
+  const adminIds = new Set(options.ownerIds ?? []);
+  const sessions = new SessionService({ db, interviews, now, isOrganiser: (actorId) => adminIds.has(actorId) });
   const overview = new OverviewService(programmes, {
     // One statement, so the count, its detail and the team rows come from one snapshot.
     interviews: (pid) => interviews.coverage(pid),
