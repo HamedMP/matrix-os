@@ -58,6 +58,11 @@ export function browserRunsClient(): BrowserRunsClient {
   return fixture;
 }
 
+/** The host-bound gateway client, or null before a host binds one (never the fixture). */
+export function boundBrowserRunsClient(): BrowserRunsClient | null {
+  return bound;
+}
+
 /** The shared client and a version that changes when a host binds or unbinds; key surfaces by it. */
 export function useBrowserRunsClient(): { client: BrowserRunsClient; version: number } {
   const current = useSyncExternalStore(
