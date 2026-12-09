@@ -8,13 +8,13 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioTabRef } from "@matrix-os/contracts/studio";
-import { railItems, resolveTabSurface, tabSurfaceMeta, tabSurfaces, type StudioHost } from "@matrix-os/ui/studio";
+import { railItems, resolveTabSurface, studioCommands, tabSurfaceMeta, tabSurfaces, type StudioHost } from "@matrix-os/ui/studio";
 import { createFixtureScheduleClient } from "../../../packages/ui/src/schedules/fixture-client.js";
 import { registerSchedulesStudio, SCHEDULES_PATH, TASKS_PATH } from "../../../packages/ui/src/schedules/studio-registration.js";
 import { createFixtureTaskClient } from "../../../packages/ui/src/tasks/fixture-client.js";
 
 let undo: (() => void) | null = null;
-afterEach(() => { cleanup(); undo?.(); undo = null; railItems.clear(); tabSurfaces.clear(); });
+afterEach(() => { cleanup(); undo?.(); undo = null; railItems.clear(); tabSurfaces.clear(); studioCommands.clear(); });
 
 function register(schedules = createFixtureScheduleClient("studio")) {
   const opened: { ref: StudioTabRef; title?: string }[] = [];
@@ -40,6 +40,15 @@ describe("Schedules and Tasks in Studio", () => {
     expect(opened.map((o) => (o.ref.kind === "builtin" ? o.ref.path : ""))).toEqual([SCHEDULES_PATH, TASKS_PATH]);
     expect(tabSurfaceMeta(opened[0]!.ref).railId).toBe("schedules");
     expect(tabSurfaceMeta(opened[1]!.ref).railId).toBe("tasks");
+  });
+
+  it("offers Open Schedules and Open Tasks in the palette, behind the same flags", () => {
+    const { opened } = register();
+    const open = (title: string) => studioCommands.list().find((c) => c.title === title)!;
+    expect(open("Open Schedules").flag).toBe("studio_v2_schedules");
+    expect(open("Open Tasks").flag).toBe("studio_v2_tasks");
+    open("Open Tasks").run();
+    expect(opened.at(-1)!.ref).toMatchObject({ kind: "builtin", path: TASKS_PATH });
   });
 
   it("opens Schedules and Tasks as full pages (Figma 3e: no sidebar or tab strip), like Agents", () => {

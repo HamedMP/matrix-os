@@ -172,3 +172,12 @@ describe("capabilities of the live schedulers", () => {
     expect(within(dialog).queryByText("Project")).toBeNull();
   });
 });
+
+describe("empty runs (3e.4)", () => {
+  it("says there are no runs yet instead of showing a blank table", async () => {
+    const fixture = createFixtureScheduleClient("studio");
+    renderPage({ ...fixture, runs: async () => ({ items: [] }) });
+    fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
+    expect(await screen.findByText("No runs yet. Runs show here after a schedule fires.")).toBeInTheDocument();
+  });
+});

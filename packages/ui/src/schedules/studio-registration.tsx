@@ -2,7 +2,7 @@ import { CalendarClock, ListTodo } from "lucide-react";
 import type { ScheduleClient, ScheduleRun } from "@matrix-os/contracts/schedules";
 import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { Task, TaskClient } from "@matrix-os/contracts/tasks";
-import { registerRailItem, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
+import { registerRailItem, registerStudioCommand, registerTabSurface, type TabSurfaceProps } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { TasksPage } from "../tasks/TasksPage.js";
 import { SchedulesPage } from "./SchedulesPage.js";
@@ -51,5 +51,12 @@ export function registerSchedulesStudio(host: StudioHost, options: SchedulesStud
     registerRailItem({ id: "tasks", label: "Tasks", icon: ListTodo, flag: TASKS_FLAG, defaultHidden: true, onSelect: () => host.openTab(builtin(TASKS_PATH), { title: "Tasks" }) }),
     registerTabSurface({ id: `builtin:${TASKS_PATH}`, kind: "builtin", path: TASKS_PATH, title: "Tasks", icon: ListTodo, railId: "tasks", page: true, flag: TASKS_FLAG, component: TasksTab }),
   ];
+  // The palette reaches both pages, including Tasks while it is unpinned (D66).
+  undo.push(
+    registerStudioCommand({ id: "schedules.open", title: "Open Schedules", group: "Studio", icon: CalendarClock, flag: SCHEDULES_FLAG,
+      keywords: ["schedules", "cron", "routines", "automations", "runs"], run: () => host.openTab(builtin(SCHEDULES_PATH), { title: "Schedules" }) }),
+    registerStudioCommand({ id: "tasks.open", title: "Open Tasks", group: "Studio", icon: ListTodo, flag: TASKS_FLAG,
+      keywords: ["tasks", "linear", "github", "issues", "assigned"], run: () => host.openTab(builtin(TASKS_PATH), { title: "Tasks" }) }),
+  );
   return () => { for (const remove of undo.reverse()) remove(); };
 }
