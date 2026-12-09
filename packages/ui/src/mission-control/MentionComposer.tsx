@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowUp, AtSign, Brain, FileText, GitPullRequest, Terminal } from "lucide-react";
+import { ArrowUp, AtSign, FileText, GitPullRequest, Terminal } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { MentionTarget } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -11,7 +11,8 @@ const GROUPS: Array<{ id: string; label: string; kinds: MentionTarget["kind"][] 
   { id: "agents", label: "Agents", kinds: ["agent"] },
   { id: "brain", label: "Brain", kinds: ["brain_note"] },
 ];
-const KIND_ICON = { result: GitPullRequest, file: FileText, agent: Terminal, brain_note: Brain } as const;
+// Figma 85.16: a Brain note is a file under the Brain group heading.
+const KIND_ICON = { result: GitPullRequest, file: FileText, agent: Terminal, brain_note: FileText } as const;
 const MAX_REFS = 8;
 const SEARCH_DEBOUNCE_MS = 120;
 
