@@ -1,4 +1,5 @@
 import { randomUUID } from "@matrix-os/ui/random-uuid";
+import type { ComputerBinding } from "@matrix-os/ui/computers";
 import {
   ProviderManagedCreditObservationSchema,
   type ProviderManagedCreditObservation,
@@ -115,6 +116,17 @@ async function fetchJson(
     throw new ProviderSettingsTransportError("unavailable");
   }
   return await boundedProviderSettingsJson(response, path === providerSettingsManagedCreditPath ? 16 * 1024 : MAX_RESPONSE_BYTES);
+}
+
+/** The shared binding supplies the selected destination, session and write guard. */
+export function createBoundWebProviderSettingsTransport(binding: ComputerBinding): ProviderSettingsTransport {
+  return createProviderSettingsTransport({ gatewayUrl: "", fetcher: (path, init) => {
+    if (typeof path !== "string" || (init?.method !== undefined && init.method !== "POST")) {
+      throw new ProviderSettingsTransportError("invalid_request");
+    }
+    return binding.request(path, { method: init?.method === "POST" ? "POST" : "GET",
+      signal: init?.signal ?? undefined, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+  } });
 }
 
 export function createProviderSettingsTransport(
