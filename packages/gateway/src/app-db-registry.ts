@@ -20,13 +20,25 @@ export interface RegisterOpts {
   commitToken?: string;
 }
 
+/** The advisory lock a registration with a commit marker holds from its start to its end. */
+function commitLockKey(slug: string, token: string) {
+  return sql`hashtextextended(${`matrix-app-commit:${slug}:${token}`}, 0)`;
+}
+
 /**
  * Whether the registration that carried `token` for this app committed. False when it rolled
  * back (a failure, or a connection lost before the commit). It rejects when the database cannot
  * answer: that is not "no".
+ *
+ * A registration can still be finishing after its client lost the connection, and until its
+ * commit is visible a plain read finds no marker. So the lookup first waits on the lock that
+ * registration holds until it ends (released only after a commit is visible, or on rollback), and
+ * reads the marker in a later statement. Call it with a statement timeout: a registration that
+ * outlasts the wait rejects the lookup, it does not answer "not committed".
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a Kysely<any> or a Transaction<any>; the statements are raw SQL.
 export async function hasAppCommit(executor: Kysely<any>, slug: string, token: string): Promise<boolean> {
+  await sql`SELECT pg_advisory_xact_lock_shared(${commitLockKey(slug, token)})`.execute(executor);
   // No marker table: no registration with a marker has ever committed here.
   const table = await sql<{ present: boolean }>`SELECT to_regclass('public._app_commits') IS NOT NULL AS present`.execute(executor);
   if (table.rows[0]?.present !== true) return false;
@@ -76,6 +88,9 @@ export function createAppRegistry(db: AppDb, kysely: Kysely<any>): AppRegistry {
       const slug: AppSlug = parseAppSlug(opts.slug);
 
       await kysely.transaction().execute(async (trx) => {
+        // Held until this transaction ends: a commit lookup waits on it (hasAppCommit), so it can
+        // never read "no marker" while this registration may still commit.
+        if (opts.commitToken) await sql`SELECT pg_advisory_xact_lock(${commitLockKey(slug, opts.commitToken)})`.execute(trx);
         // PostgreSQL DDL is transactional. Every statement runs on this transaction's connection,
         // so a migration that fails part way leaves the schema and the registry row as they were.
         await createAppSchemaOn(trx, slug);
