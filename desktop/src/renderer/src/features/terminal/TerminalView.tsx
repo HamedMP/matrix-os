@@ -953,7 +953,11 @@ export default function TerminalView({
       data-terminal-surface
       style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
     >
-      {adoption && <AdoptedTerminalHeader sessionId={sessionName} binding={adoption} />}
+      {adoption?.sessionId === sessionName && (
+        <div className="ph-no-capture -mx-4 -mt-4 mb-4 shrink-0">
+          <AdoptedTerminalHeader sessionId={sessionName} binding={adoption} />
+        </div>
+      )}
       {controlsHost === undefined ? <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} theme={terminalTheme}
         attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} /> : controlsHost ? createPortal(
         <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} placement="header" theme={{ background: "var(--bg-surface)", foreground: "var(--text-primary)" }}

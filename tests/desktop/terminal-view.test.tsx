@@ -264,6 +264,7 @@ describe("TerminalView session switching", () => {
     expect(screen.queryByRole("button", { name: "Detach" })).toBeNull();
     rerender(<TerminalView sessionName={binding.sessionId} adoption={binding} />);
     expect(screen.getByText("Attached · tmux")).toBeTruthy();
+    expect(screen.getByTestId("adopted-pane-header").closest(".ph-no-capture")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Detach" }));
     expect(onDetach).toHaveBeenCalledOnce();
     expect(onMove).not.toHaveBeenCalled();
