@@ -7,7 +7,7 @@ import type {
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, studioPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
 import { findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
 import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
@@ -684,7 +684,7 @@ export function SharedChatComposer({
       />
       {studioChat ? <ComposerContextRow branch={studioBranch} computerLabel={computerLabel} projectControl={leadingControls}
         computerControl={<DesktopRunOnControl chatStarted={chatStarted} catalog={catalog} menuSide={menuSide} {...(computerLabel ? { currentLabel: computerLabel } : {})} />}
-        permissionLabel={permissionControl && chatPermissionModeLabel(permissionControl.value)}
+        permissionLabel={permissionControl && studioPermissionModeLabel(permissionControl.value)}
         permissionControl={permissionControl && permissionControl.options.length > 1 ? <ChatComposerSelect
           openRequest={permissionControl.openRequest} label={permissionControl.label} value={permissionControl.value}
           options={permissionControl.options} menuSide={menuSide} onChange={permissionControl.onChange} /> : undefined} /> : null}

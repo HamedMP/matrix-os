@@ -2,7 +2,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { AtIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button, ChatComposerSelect, ChatSpeechInputButton, ComposerContextRow, DictationUnavailableButton, chatPermissionModeLabel, chatSpeechControlVisible } from "@matrix-os/ui";
+import { Button, ChatComposerSelect, ChatSpeechInputButton, ComposerContextRow, DictationUnavailableButton, studioPermissionModeLabel, chatSpeechControlVisible } from "@matrix-os/ui";
 import { ChatDictationMicButton, type ChatDictationController } from "@matrix-os/ui/chat/dictation";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import type { useChatProviderState } from "../chat-app-provider-setup";
@@ -52,12 +52,12 @@ export function WebStudioContextRow({ providerState, projectControl, computerLab
   const selected = runnable?.selected ?? null;
   const permissionControl = runnable && selected && selected.permissionModes.length > 1 ? (
     <ChatComposerSelect openRequest={permissionModeRequest} label="Permission mode" value={selected.permissionMode}
-      options={selected.permissionModes.map((mode) => ({ value: mode, label: chatPermissionModeLabel(mode) }))}
+      options={selected.permissionModes.map((mode) => ({ value: mode, label: studioPermissionModeLabel(mode) }))}
       menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} onChange={runnable.selectPermissionMode} />
   ) : undefined;
   return (
     <ComposerContextRow projectControl={projectControl} computerLabel={computerLabel} computerControl={computerControl}
-      {...(selected ? { permissionLabel: chatPermissionModeLabel(selected.permissionMode) } : {})}
+      {...(selected ? { permissionLabel: studioPermissionModeLabel(selected.permissionMode) } : {})}
       permissionControl={permissionControl} />
   );
 }

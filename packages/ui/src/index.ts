@@ -412,7 +412,7 @@ export { ChatFollowUpEditor, useChatFollowUpDraft } from "./chat/composer/ChatFo
 export { ChatHumanMessageBubble } from "./chat/ChatHumanMessageBubble.js";
 export { ChatComposerSelect, type ChatComposerSelectOption } from "./chat/composer/ChatComposerSelect.js";
 export { ChatComposerOptionControls, ChatComposerAttachButton, type ChatComposerOptionControl } from "./chat/composer/ChatComposerOptionControls.js";
-export { chatPermissionModeLabel } from "./chat/composer/permission-mode-label.js";
+export { chatPermissionModeLabel, studioPermissionModeLabel } from "./chat/composer/permission-mode-label.js";
 export { ChatModelPicker, type ChatModelPickerStudio } from "./chat/composer/ChatModelPicker.js";
 export { StudioModelPickerContent, type StudioModelPickerContentProps, type StudioModelPickerEffort } from "./chat/composer/StudioModelPicker.js";
 export { ChatDiffCard, chatDiffDisplayPath, type ChatDiffCardProps } from "./chat/ChatDiffCard.js";
