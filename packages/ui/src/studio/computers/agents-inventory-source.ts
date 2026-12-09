@@ -46,9 +46,10 @@ export interface InventoryAgentsSource {
  * D63: binds the shared Agents inbox to the authorized inventory, one slot-bound client per row, so a row from
  * another computer reads, retries, launches and streams on that computer.
  */
-export function createInventoryAgentsSource<T extends AgentsInventoryRow>(inbox: SharedAgentsInbox, options: InventoryAgentsSourceOptions<T>): InventoryAgentsSource {
+export function createInventoryAgentsSource<T extends AgentsInventoryRow>(inbox: SharedAgentsInbox, options: InventoryAgentsSourceOptions<T>): InventoryAgentsSource & { rowFor(slot: string): T | null } {
   let controller: AbortController | null = null;
   let generation = 0;
+  let inventory: readonly T[] = [];
   const listeners = new Set<() => void>();
   const rebuild = (factory: () => readonly AgentsInboxComputer[]) => {
     inbox.reset(factory);
@@ -56,13 +57,16 @@ export function createInventoryAgentsSource<T extends AgentsInventoryRow>(inbox:
     for (const listener of listeners) listener();
   };
   return {
+    rowFor: slot => inventory.find(row => row.runtimeSlot === slot) ?? null,
     refresh() {
       controller?.abort();
       const current = new AbortController();
       controller = current;
+      inventory = [];
       rebuild(options.fallback);
       options.list(current.signal).then((rows) => {
         if (current.signal.aborted || rows.length === 0) return;
+        inventory = rows.slice(0, MAX_PAGES * PAGE_SIZE);
         rebuild(() => rows.map((row) => options.bind(row, current.signal)));
       }).catch((error: unknown) => {
         if (current.signal.aborted) return;
@@ -73,6 +77,7 @@ export function createInventoryAgentsSource<T extends AgentsInventoryRow>(inbox:
       controller?.abort();
       controller = null;
       // The previous owner's rows must not stay readable after sign-out.
+      inventory = [];
       rebuild(options.fallback);
     },
     getGeneration: () => generation,

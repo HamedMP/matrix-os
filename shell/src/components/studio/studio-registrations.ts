@@ -33,6 +33,8 @@ import { registerSetupImportStudio } from "@matrix-os/ui/setup-import"; // spec 
 import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 import { createAgentsMissionClient, createMissionHumanTransport } from "@matrix-os/client";
+import { currentDocumentSlot } from "@/lib/agent-terminal-open";
+import { webAgentsSource } from "../agents/shared";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import "@matrix-os/ui/browser-runs.css";
@@ -65,8 +67,9 @@ registerAcademyWebStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
 // The same-origin gateway is this window's computer; other computers' tabs fail closed until WS-3 maps ids to slots.
+const missionComputer = () => webAgentsSource.rowFor(currentDocumentSlot());
 const missionHuman = createMissionHumanTransport(); // same-origin session, like getShellMatrixClient
-setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient(), missionHuman) : null));
+setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient(), missionHuman, missionComputer) : null));
 bindShellBrowserRuns(); // WS-9 agent browser use: gateway-backed client
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth

@@ -27,7 +27,7 @@ export interface MissionServices {
 /** This computer's health from the OS (MC-6.1 thresholds); other computers and accounts come from WS-3/WS-15 sources. */
 export function localFleetSource(computerId: string | null, sample: () => { load: number; cores: number; free: number; total: number } = () => ({
   load: os.loadavg()[0] ?? 0, cores: Math.max(1, os.cpus().length), free: os.freemem(), total: os.totalmem(),
-})): FleetSource {
+}), runtimeSlot = "primary"): FleetSource {
   return {
     async computers() {
       const { load, cores, free, total } = sample();
@@ -35,7 +35,7 @@ export function localFleetSource(computerId: string | null, sample: () => { load
       const ramPct = total > 0 ? Math.min(100, Math.round(((total - free) / total) * 100)) : null;
       const top = Math.max(cpuPct, ramPct ?? 0);
       const state: FleetComputer["state"] = top >= 90 ? "saturated" : top >= 70 ? "busy" : "ok";
-      return [{ computerId: computerId ?? "local", name: "This computer", state, cpuPct, ramPct, lastSeenAt: new Date().toISOString(), queuedCount: 0, saturatedSince: null }];
+      return [{ computerId: computerId ?? "local", name: runtimeSlot === "primary" ? "Main computer" : "This computer", state, cpuPct, ramPct, lastSeenAt: new Date().toISOString(), queuedCount: 0, saturatedSince: null }];
     },
     async accounts() {
       return [];
@@ -48,6 +48,7 @@ export function missionServicesFactory(deps: {
   db: Kysely<unknown> | null;
   agents: () => Promise<AgentOrchestrationServices | null>;
   fleet?: FleetSource;
+  runtimeSlot?: string;
   moveRunner?: MoveRunner | null;
   pricer?: JobComputerPricer | null;
   provisioner?: import("@matrix-os/contracts/work-computers").WorkComputerProvisioner | null;
@@ -61,7 +62,7 @@ export function missionServicesFactory(deps: {
       await bootstrapMissionDatabase(db);
       return {
         ownerId: agents.ownerId,
-        board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
+        board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId, undefined, deps.runtimeSlot), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
         pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
       };

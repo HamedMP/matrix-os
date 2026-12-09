@@ -81,6 +81,28 @@ describe("agents mission App OS operations", () => {
 });
 
 describe("createAgentsMissionClient", () => {
+  it("labels the local load sample from its bound inventory row without changing its goal target", async () => {
+    const [row] = await localFleetSource("studio-dev").computers(OWNER);
+    expect(row).toMatchObject({ computerId: "studio-dev", name: "Main computer" });
+    const fleet = { computers: [row!], accounts: [], limits: [], perAgent: [] };
+    const get = vi.fn().mockResolvedValue(fleet);
+    const inventory = vi.fn<() => { handle: string; label: string } | null>()
+      .mockReturnValue({ handle: "studio-dev", label: "QA Mac Mini" });
+    const client = createAgentsMissionClient({ agents: { fleet: { get } } } as never, undefined, inventory);
+    const read = () => client.fleet.get().then(result => result.computers);
+    expect(await read()).toEqual([{ ...row, name: "QA Mac Mini" }]);
+    inventory.mockReturnValue({ handle: "studio-dev", label: "Preview Computer" });
+    expect(await read()).toEqual([{ ...row, name: "Preview computer" }]);
+    // Never use a later owner or slot's name for an in-flight health read.
+    const pending = read();
+    inventory.mockReturnValue({ handle: "studio-dev", label: "Different slot" });
+    expect(await pending).toEqual([row]);
+    inventory.mockReturnValue({ handle: "other", label: "Someone else's computer" });
+    expect(await read()).toEqual([row]);
+    inventory.mockReturnValue(null);
+    expect(await read()).toEqual([row]);
+  });
+
   it("adapts the generated agents namespace, unwrapping list results, once per client", async () => {
     const agents = {
       moves: { list: vi.fn().mockResolvedValue({ moves: [{ id: "m1" }] }) },

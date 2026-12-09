@@ -264,7 +264,7 @@ describe("fleet", () => {
   it("reads this computer's load from the OS with the MC-6.1 thresholds", async () => {
     const [busy] = await localFleetSource("primary", () => ({ load: 3, cores: 4, free: 4, total: 16 })).computers(OWNER);
     expect(busy).toMatchObject({ cpuPct: 75, ramPct: 75, state: "busy" });
-    const [saturated] = await localFleetSource("primary", () => ({ load: 1, cores: 4, free: 1, total: 16 })).computers(OWNER);
-    expect(saturated!.state).toBe("saturated");
+    const [saturated] = await localFleetSource("studio-dev", () => ({ load: 1, cores: 4, free: 1, total: 16 }), "build").computers(OWNER);
+    expect(saturated).toMatchObject({ computerId: "studio-dev", name: "This computer", state: "saturated" });
   });
 });

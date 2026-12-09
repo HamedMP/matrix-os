@@ -21,6 +21,7 @@ import { registerSettingsPage } from "@matrix-os/ui/settings";
 import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
 import { desktopAppearanceRequest } from "./terminal/desktop-account-appearance";
 import { resolvedAppearanceMode } from "../stores/appearance";
+import { desktopAgentsSource } from "./agents/shared";
 import { useConnection } from "../stores/connection";
 import { registerAgentsStudio } from "./agents/studio-registrations";
 import { registerVoiceStudio } from "./matrix-agent/studio-registrations";
@@ -77,9 +78,10 @@ registerAcademyDesktopStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
 // The signed-in computer's client, re-resolved on sign-in, reconnect and computer switch (useConnection notifies).
+const missionComputer = () => desktopAgentsSource.rowFor(useConnection.getState().runtimeSlot);
 setMissionClientResolver((computerId) => {
   const api = useConnection.getState().api;
-  return api && computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(matrixClientFor(api), createMissionHumanTransport({ fetch: electronFetch(api) })) : null;
+  return api && computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(matrixClientFor(api), createMissionHumanTransport({ fetch: electronFetch(api) }), missionComputer) : null;
 }, (onChange) => useConnection.subscribe(onChange));
 // Electron shows the agent's window through the WS-9 live view: Take control opens the named run in Browser
 // runs, whose aside streams the page and takes the owner's input (OwnerControlSurface). The route stays
