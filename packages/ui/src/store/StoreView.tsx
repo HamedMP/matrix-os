@@ -319,7 +319,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
       ) : null}
       {announced ? (
         <StoreInstalledToast key={announced.id} announcement={announced} onDismiss={dismissAnnouncement}
-          onUndo={port.removeDesktopPlacement ? path => port.removeDesktopPlacement!(path) : undefined} />
+          onUndo={port.removeInstalledPlacement ? (path, placement) => port.removeInstalledPlacement!(path, placement) : undefined} />
       ) : null}
     </div>
   );

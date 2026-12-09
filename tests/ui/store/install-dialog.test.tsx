@@ -200,21 +200,34 @@ describe("Store install dialog (79.5-79.8)", () => {
     const { port } = setup();
     const removed: string[] = [];
     const placed: string[] = [];
-    render(<StoreView port={{ ...port, placeInstalledApp: async (path: string) => { placed.push(path); return "desktop" as const; }, removeDesktopPlacement: async (path: string) => { removed.push(path); } }} />);
+    render(<StoreView port={{ ...port, placeInstalledApp: async (path: string) => { placed.push(path); return "desktop" as const; }, removeInstalledPlacement: async (path: string, placement: string) => { removed.push(`${placement}:${path}`); } }} />);
     const dialog = await openGet("Folio");
     fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
     const toast = await screen.findByRole("status", { name: "Folio is on your Desktop" }, { timeout: 4000 });
     expect(placed).toEqual(["apps/folio"]);
     fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(removed).toEqual(["apps/folio"]));
+    // UI review (8f11780da9): the remover is told which placement to undo (Canvas is not the Desktop).
+    await waitFor(() => expect(removed).toEqual(["desktop:apps/folio"]));
     await waitFor(() => expect(screen.queryByRole("status", { name: "Folio is on your Desktop" })).toBeNull());
+  });
+
+  it("an app placed on the Canvas says so, and Undo removes the Canvas placement (79.9)", async () => {
+    const { port } = setup();
+    const removed: string[] = [];
+    render(<StoreView port={{ ...port, placeInstalledApp: async () => "canvas" as const, removeInstalledPlacement: async (path: string, placement: string) => { removed.push(`${placement}:${path}`); } }} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    const toast = await screen.findByRole("status", { name: "Folio is on your Canvas" }, { timeout: 4000 });
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(removed).toEqual(["canvas:apps/folio"]));
   });
 
   it("a placement the host could not make is not claimed (79.9)", async () => {
     const { port } = setup();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    render(<StoreView port={{ ...port, placeInstalledApp: async () => { throw new Error("placement failed"); }, removeDesktopPlacement: async () => undefined }} />);
+    render(<StoreView port={{ ...port, placeInstalledApp: async () => { throw new Error("placement failed"); }, removeInstalledPlacement: async () => undefined }} />);
     const dialog = await openGet("Folio");
     fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));

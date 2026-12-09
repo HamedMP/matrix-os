@@ -112,10 +112,10 @@ export interface StorePort {
    */
   placeInstalledApp?(launchPath: string): Promise<StoreAppPlacement>;
   /**
-   * R-IN-12 Undo: remove only the new app's Desktop icon placement (the app stays installed). Hosts
-   * implement it once WS-9's placement API is available; without it the announcement has no Undo.
+   * R-IN-12 Undo: remove only the placement `placeInstalledApp` made (its Desktop or Canvas icon; the
+   * app stays installed). Hosts implement it with WS-9's placement API; without it there is no Undo.
    */
-  removeDesktopPlacement?(launchPath: string): Promise<void>;
+  removeInstalledPlacement?(launchPath: string, placement: StoreAppPlacement): Promise<void>;
   /** Figma 79.11 row menu "Show on Desktop": place or reveal the app's icon. Absent = no menu entry. */
   showOnDesktop?(launchPath: string): Promise<void>;
   /** Figma 79.19: a live listing's installs by day, sources and latest ratings, where the host can read them. */

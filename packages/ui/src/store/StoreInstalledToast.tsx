@@ -23,7 +23,7 @@ const PLACED: Record<StoreAppPlacement, string> = { desktop: "is on your Desktop
  */
 export function StoreInstalledToast({ announcement, onUndo, onDismiss }: {
   announcement: StoreInstalledAnnouncement;
-  onUndo?(launchPath: string): Promise<void>;
+  onUndo?(launchPath: string, placement: StoreAppPlacement): Promise<void>;
   onDismiss(): void;
 }) {
   const [undoing, setUndoing] = useState(false);
@@ -33,7 +33,7 @@ export function StoreInstalledToast({ announcement, onUndo, onDismiss }: {
     return () => clearTimeout(timer);
   }, [announcement.id, undoing, onDismiss]);
   const title = `${announcement.name} ${announcement.placement ? PLACED[announcement.placement] : "is installed"}`;
-  const undo = announcement.placement ? onUndo : undefined;
+  const placement = announcement.placement;
   return (
     <div className="mxst-installed-toast" role="status" aria-label={title}>
       <StoreAppIcon src={announcement.iconUrl} name={announcement.name} size={20} />
@@ -41,11 +41,11 @@ export function StoreInstalledToast({ announcement, onUndo, onDismiss }: {
         <strong>{title}</strong>
         <span className="mxst-muted">Installed from the Matrix Store</span>
       </span>
-      {undo ? (
+      {placement && onUndo ? (
         <Button variant="ghost" size="sm" disabled={undoing} aria-busy={undoing || undefined} onClick={() => {
           setUndoing(true);
-          undo(announcement.launchPath).then(onDismiss, (error: unknown) => {
-            console.warn("[store] removing the Desktop placement failed", error instanceof Error ? error.name : "UnknownError");
+          onUndo(announcement.launchPath, placement).then(onDismiss, (error: unknown) => {
+            console.warn("[store] removing the placement failed", error instanceof Error ? error.name : "UnknownError");
             setUndoing(false);
           });
         }}>Undo</Button>
