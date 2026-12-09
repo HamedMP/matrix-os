@@ -8,7 +8,7 @@ import { notify } from "@/platform/notifications";
 import { useWorkspace } from "@/platform/workspace";
 import { chatErrorMessage, ChatRequestError, gatewayUrl } from "./api";
 import { useChatProjects } from "./projects";
-import { chatApi, dropRecord, putRecord, setDetail } from "./store";
+import { chatApi, dropRecord, putRecord, setDetail, useChatStore } from "./store";
 
 /**
  * L10.1 Right-click a chat (3186:141825): Rename, Pin, Move to project ›, Fork, Share…, Archive,
@@ -26,6 +26,18 @@ const useMenuStore = create<MenuState>(() => ({ target: null, point: { x: 0, y: 
 /** Opens the chat menu at a point (a right-click, or under a "…" button). */
 export function openChatMenu(target: ChatMenuTarget, point: Point) {
   useMenuStore.setState({ target, point, mode: "menu" });
+}
+
+/**
+ * For the Studio sidebar: opens L10.1 for a chat session row (`row.id` is `chat:<chatId>`).
+ * Returns false for rows that aren't chats, so the caller can show its own menu.
+ */
+export function openChatRowMenu(rowId: string, point: Point): boolean {
+  if (!rowId.startsWith("chat:")) return false;
+  const entry = useChatStore.getState().records[rowId.slice("chat:".length)];
+  if (!entry) return false;
+  openChatMenu({ slot: entry.slot, record: entry.record }, point);
+  return true;
 }
 
 /** Opens the rename dialog directly (F2 on a focused chat row). */

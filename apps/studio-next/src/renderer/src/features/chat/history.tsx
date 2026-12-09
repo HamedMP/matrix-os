@@ -110,7 +110,7 @@ export function useChatSessionRows(): readonly SessionRow[] {
         id: `chat:${record.chat.id}`,
         // A chat in a project sits under computer › project; a plain chat in the Chats group.
         computer: project ? slot : null,
-        ...(project ? { project: { id: project.id, name: project.name, letter: projectLetter(project.name) } } : {}),
+        ...(project ? { project: { id: `${slot}:${project.id}`, name: project.name, letter: projectLetter(project.name) } } : {}),
         icon: record.chat.userState?.pinned ? Pin : MessageSquare,
         title: record.chat.title,
         status: recordStatus(record),
