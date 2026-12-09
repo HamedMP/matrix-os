@@ -82,3 +82,17 @@
 [data-studio-active] .st-approval-btn[data-variant="ghost"]:hover { background: var(--studio-surface-hover); }
 [data-studio-active] .st-approval-context { font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); }
 [data-studio-active] .st-approval-settled { font: var(--studio-text-small-medium); color: var(--studio-text-muted); }
+
+/* Web Studio thread (WebChatConversationColumn [data-chat-thread]), Figma 3b.3: top-aligned 720 px column,
+   14 px between turns. The WS-5 hover toolbar (Fork · Rewind · Reply · Copy) floats like Figma 34.12
+   instead of reserving a 32 px row under every message. */
+[data-studio-active] [data-chat-thread] { justify-content: flex-start; gap: 14px; }
+[data-studio-active] [data-chat-thread] .group\/ws5msg { position: relative; }
+[data-studio-active] [data-chat-thread] .group\/ws5msg > div:has(> [data-testid="message-action-bar"]) {
+  position: absolute; top: calc(100% + 2px); left: 0; z-index: 5; margin: 0; padding: 2px;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md, 8px);
+  background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); pointer-events: none;
+}
+[data-studio-active] [data-chat-thread] .group\/ws5msg:has(.is-user) > div:has(> [data-testid="message-action-bar"]) { left: auto; right: 0; }
+[data-studio-active] [data-chat-thread] .group\/ws5msg:hover > div:has(> [data-testid="message-action-bar"]),
+[data-studio-active] [data-chat-thread] .group\/ws5msg > div:has(> [data-testid="message-action-bar"]):focus-within { pointer-events: auto; }
