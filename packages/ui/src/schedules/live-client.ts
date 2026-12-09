@@ -59,7 +59,8 @@ function fireRun(fire: FireView, item: BotRoutineCenterItem, computer: ScheduleC
   const duration = settled ? new Date(fire.updatedAt).getTime() - new Date(fire.scheduledFor).getTime() : NaN;
   return {
     runId: fire.fireId, scheduleId: item.routineId, startedAt: fire.scheduledFor, durationMs: Number.isFinite(duration) && duration >= 0 ? duration : null,
-    status, computer, summary, exitCode: null, open: "chat", chatId: item.chatId,
+    // A failed run reads "Open logs" (Figma 3e.4); its chat holds the run's output and failure.
+    status, computer, summary, exitCode: null, open: status === "failed" ? "logs" : "chat", chatId: item.chatId,
   };
 }
 
