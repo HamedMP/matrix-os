@@ -270,8 +270,27 @@ function grantKey(grant: { services: Record<string, string[]> } | null): string 
  * Callers hold withOwnerFileMutation(homePath): the comparison and the write are one critical section.
  */
 export async function restoreCapabilityGrantIfUnchanged(homePath: string, slug: string, written: { services: Record<string, string[]> } | null, previous: { services: Record<string, string[]> } | null): Promise<boolean> {
-  if (grantKey(await readCapabilityGrant(homePath, slug)) !== grantKey(written)) return false;
+  const current = grantKey(await readCapabilityGrant(homePath, slug));
+  // Already what it was (the write never happened, or an earlier rollback got this far).
+  if (current === grantKey(previous)) return true;
+  if (current !== grantKey(written)) return false;
   await restoreCapabilityGrant(homePath, slug, previous);
+  return true;
+}
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/**
+ * The same rule for the install record: `previous` (the file's text; null: none) comes back only
+ * while the record on disk is still the one whose text hashes to `writtenSha256`. A record that
+ * is neither was rewritten since (an uninstall keeps the retired grant in it) and stays; false.
+ * Callers hold withOwnerFileMutation(homePath).
+ */
+async function restoreInstallRecordIfUnchanged(homePath: string, slug: string, writtenSha256: string, previous: string | null): Promise<boolean> {
+  const current = await readRecordFile(installRecordPath(homePath, slug));
+  if (current === previous) return true;
+  if (current === null || sha256(current) !== writtenSha256) return false;
+  await writeRecordText(homePath, slug, previous);
   return true;
 }
 
@@ -307,14 +326,17 @@ async function putCapabilityGrant(homePath: string, slug: string, grant: Capabil
  * apps that were granted something use it.
  */
 export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[], empty: "explicit" | "none" = "explicit"): Promise<CapabilityGrant | null> {
+  const grant = capabilityGrantFor(capabilities, skipped, empty);
+  if (grant) await putCapabilityGrant(homePath, slug, grant);
+  else await restoreCapabilityGrant(homePath, slug, null);
+  return grant;
+}
+
+/** The entry writeCapabilityGrants writes for these capabilities (null: it leaves none). */
+export function capabilityGrantFor(capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[], empty: "explicit" | "none" = "explicit"): CapabilityGrant | null {
   const skip = new Set(skipped);
   const services = Object.fromEntries(capabilities.filter(c => !skip.has(c.id) && c.actions.length > 0).map(c => [c.id, [...c.actions]]));
-  if (empty === "none" && Object.keys(services).length === 0) {
-    await restoreCapabilityGrant(homePath, slug, null);
-    return null;
-  }
-  await putCapabilityGrant(homePath, slug, { services });
-  return { services };
+  return empty === "none" && Object.keys(services).length === 0 ? null : { services };
 }
 
 /** Per-file hashes of what the Store installed, kept outside the app folder (R-MY-5 edit detection). */
@@ -580,11 +602,21 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       const replaceExisting = options.replaceExisting;
       if (Boolean(replaceExisting) !== await pathExists(target)) throw new StoreError("conflict");
       await options.checkReplacement?.();
+      // matrix.json is written last inside the staged folder; its hash is in the record.
+      const manifestText = JSON.stringify(manifest) + "\n";
+      const hashes: Record<string, string> = { "matrix.json": sha256(manifestText) };
+      for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");
+      const record: InstallRecord = { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, declared: signed.capabilities, files: hashes };
+      const recordText = JSON.stringify(record);
       // From here the app, its grant and its record change. What they were is on disk first: a
-      // gateway that stops before the publish puts them back at its next start.
+      // gateway that stops before the publish puts them back at its next start. What they become
+      // is there too, so a rollback that runs later (after the owner had the app for a while)
+      // can tell this install's grant and record from ones changed since.
       let checkpoint: InstallCheckpoint = {
         slug, listingId: signed.listingId, startedAt: new Date().toISOString(), replacing: Boolean(replaceExisting), previousGrant, previousRecord, trash: null,
         commit: commitToken ? { token: commitToken, versionId: signed.versionId } : null,
+        // A community app that is granted nothing takes no entry (and has no access without one).
+        written: { grant: capabilityGrantFor(granted, [], "none"), recordSha256: sha256(recordText) },
       };
       signal?.throwIfAborted();
       await writeInstallCheckpoint(homePath, checkpoint);
@@ -599,16 +631,12 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           checkpoint = { ...checkpoint, trash: replaced.trash };
           await writeInstallCheckpoint(homePath, checkpoint);
         }
-        // A community app that is granted nothing takes no entry (and has no access without one).
         const written = await writeCapabilityGrants(homePath, slug, granted, [], "none");
         await options.onProgress?.("grants");
-        // matrix.json is written last inside the staged folder; the record is committed before the
-        // folder is published at once, so a visible app always has its record.
-        const manifestText = JSON.stringify(manifest) + "\n";
+        // The record is committed before the folder is published at once, so a visible app
+        // always has its record.
         await writeFile(join(stage, "matrix.json"), manifestText, { flag: "wx", mode: 0o600 });
-        const hashes: Record<string, string> = { "matrix.json": createHash("sha256").update(manifestText).digest("hex") };
-        for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");
-        await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, declared: signed.capabilities, files: hashes });
+        await writeRecordText(homePath, slug, recordText);
         await mkdir(join(homePath, "apps"), { recursive: true });
         signal?.throwIfAborted();
         await rename(stage, target);
@@ -627,7 +655,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           await writeInstallCheckpoint(homePath, published);
           await rename(target, stage);
           if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written, previousGrant)) console.warn("[store] grant changed during the install; the owner's grant is kept");
-          await writeRecordText(homePath, slug, previousRecord);
+          if (!await restoreInstallRecordIfUnchanged(homePath, slug, published.written!.recordSha256, previousRecord)) console.warn("[store] install record changed during the install; it is kept");
           if (restorePrevious && !await restorePrevious()) throw new StoreError("unavailable");
           await removeInstallCheckpoint(homePath, slug);
           commit.awaited = false;
@@ -823,8 +851,16 @@ export async function reconcileInterruptedInstalls(
               restored = back.ok;
             }
           }
-          await restoreCapabilityGrant(homePath, slug, checkpoint.previousGrant);
-          await writeRecordText(homePath, slug, checkpoint.previousRecord);
+          if (checkpoint.written) {
+            // The owner may have had the app for a while (a publication that waited for its commit
+            // result). Only what this install wrote is undone: a grant the owner changed since, or
+            // a record rewritten since, is newer than the checkpoint and stays.
+            if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, checkpoint.written.grant, checkpoint.previousGrant)) console.warn("[store] grant changed since the install; the owner's grant is kept");
+            if (!await restoreInstallRecordIfUnchanged(homePath, slug, checkpoint.written.recordSha256, checkpoint.previousRecord)) console.warn("[store] install record changed since the install; it is kept");
+          } else {
+            await restoreCapabilityGrant(homePath, slug, checkpoint.previousGrant);
+            await writeRecordText(homePath, slug, checkpoint.previousRecord);
+          }
         }
         await removeInstallCheckpoint(homePath, slug);
         return restored ? "restored" : "cleared";

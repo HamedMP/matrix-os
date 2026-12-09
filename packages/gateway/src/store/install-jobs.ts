@@ -263,12 +263,11 @@ export function createStoreInstallJobs(options: {
    */
   async function settleAwaitingCommit(entry: JobEntry, decide: boolean): Promise<boolean> {
     if (!home) return false;
-    try {
-      if (decide && options.decideCommit) {
-        // Nothing else changes this app while its checkpoint is decided.
-        const run = () => options.decideCommit!(entry.slug);
-        await (options.mutateApp ? options.mutateApp(entry.slug, run) : run());
-      }
+    // One hold of the app guard for the decision, the job's result and the report it queues.
+    // Nothing else changes this app in between: an uninstall or an update starts only after all
+    // three, so what it finds is the settled app, and its own report is queued after this one.
+    const settle = async (): Promise<boolean> => {
+      if (decide && options.decideCommit) await options.decideCommit(entry.slug);
       if (await readInstallCheckpoint(home, entry.slug)) return false;
       if (await committed(entry)) {
         const job = await settleInstalled(entry.job.id, { stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}` });
@@ -277,6 +276,9 @@ export function createStoreInstallJobs(options: {
         await settleNotCommitted(entry.job.id);
       }
       return true;
+    };
+    try {
+      return await (options.mutateApp ? options.mutateApp(entry.slug, settle) : settle());
     } catch (error) {
       // Busy with another change of this app, or the files could not be read: asked again later.
       console.warn("[store] commit result not settled yet", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");

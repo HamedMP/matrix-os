@@ -104,6 +104,16 @@ const CheckpointSchema = z.strictObject({
    * database, `versionId` the version that was published. Absent in older checkpoints.
    */
   commit: z.strictObject({ token: z.uuid(), versionId: z.string().min(1).max(120) }).nullable().optional(),
+  /**
+   * What this install or update writes over `previousGrant` and `previousRecord`: the grant entry
+   * (null: none) and the SHA-256 of the install record's text. A rollback puts the previous ones
+   * back only over these: an entry or a record that is neither was changed since (a policy edit
+   * by the owner, an uninstall) and is newer. Absent in older checkpoints.
+   */
+  written: z.strictObject({
+    grant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
+    recordSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }).optional(),
 });
 export type InstallCheckpoint = z.infer<typeof CheckpointSchema>;
 

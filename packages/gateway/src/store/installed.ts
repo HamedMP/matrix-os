@@ -10,6 +10,7 @@ import { listCommunityInstalls } from "./community-installs.js";
 import { quarantinedListings } from "./kill-list.js";
 import { appCapabilityActionAllowed, readAppCapabilityAccess } from "../app-capabilities/policy.js";
 import { isGalleryInstall } from "./gallery-provenance.js";
+import { readInstallCheckpoint } from "./staging.js";
 
 export { isGalleryInstall } from "./gallery-provenance.js";
 
@@ -71,6 +72,16 @@ export function createStoreInstalled(options: {
     }
     return installed;
   }
+  /**
+   * An app whose publication still waits for its commit result (its checkpoint has a commit
+   * marker) may yet be taken back, with its grant and record put back as they were. An uninstall
+   * or an Undo in between would be overwritten by that, or leave it nothing consistent to restore,
+   * so both answer `busy` until the publication is decided (seconds, unless the owner database is
+   * away). Asked with the owner-file lock held: the decision removes the checkpoint under it.
+   */
+  async function refuseWhilePublicationPending(slug: string): Promise<void> {
+    if ((await readInstallCheckpoint(options.homePath, slug))?.checkpoint?.commit) throw new StoreError("busy");
+  }
   /** Finishes uninstalls that stopped half way. It never rejects: what is still pending is retried. */
   const replay = () => replayInterruptedUninstalls(options.homePath).then(result => {
     if (result.retired.length > 0 || result.pending.length > 0) console.warn("[store] interrupted uninstalls", `retired=${result.retired.length}`, `pending=${result.pending.length}`);
@@ -85,6 +96,7 @@ export function createStoreInstalled(options: {
         // File API writes use the same lock. Check Store ownership before moving the folder.
         const app = (await list()).find(item => item.slug === slug);
         if (!app) throw new StoreError("not_found");
+        await refuseWhilePublicationPending(slug);
         // Keep the app's data and install record so no other listing can reuse this slug.
         // For older Made by Matrix installs, write the missing record before the move.
         const createdRecord = app.firstParty && !await hasInstallRecord(options.homePath, slug);
@@ -126,6 +138,7 @@ export function createStoreInstalled(options: {
       if (entry.originalPath.replace(/^\/+/, "").replace(/\/+$/, "") !== `apps/${slug}`) throw new StoreError("conflict");
       // The same lock as installs and the File API: the grant and the app come back together.
       await withOwnerFileMutation(options.homePath, async () => {
+        await refuseWhilePublicationPending(slug);
         // The grant this uninstall retired is in the policy before the app is visible again. A
         // Made by Matrix app is never back without its entry, and when the policy has no room for
         // it the Undo is refused (`busy`) with the app still in Trash.
