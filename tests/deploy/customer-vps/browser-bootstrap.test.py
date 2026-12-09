@@ -16,6 +16,10 @@ VERSION, SHA = 'v-browser-first-upgrade', 'a' * 40
 
 class BootstrapTests(unittest.TestCase):
     def setUp(self):
+        # Keep synthetic host ancestors safe regardless of the runner's umask.
+        # Permission/tamper cases below continue to chmod their unsafe fixtures.
+        original_umask = os.umask(0o022)
+        self.addCleanup(os.umask, original_umask)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)

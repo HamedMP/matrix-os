@@ -21,6 +21,10 @@ fixture_spec.loader.exec_module(fixture)
 
 class BrowserRuntimeTest(unittest.TestCase):
     def setUp(self):
+        # Model protected host defaults inside this disposable subprocess fixture.
+        # Unsafe-mode cases below still set their rejected modes explicitly.
+        original_umask = os.umask(0o022)
+        self.addCleanup(os.umask, original_umask)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
