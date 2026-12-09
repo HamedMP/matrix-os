@@ -833,18 +833,23 @@ export class TerminalWorkspaceStore {
     return exited;
   }
 
-  async updateCanonicalSize(workspaceIdInput: string, sizeInput: { cols: number; rows: number }): Promise<TerminalWorkspace> {
+  async updateCanonicalSize(workspaceIdInput: string, sizeInput: { cols: number; rows: number },
+    scope: "workspace" | "herdr-tab" = "workspace"): Promise<TerminalWorkspace> {
     const workspaceId = TerminalWorkspaceIdSchema.parse(workspaceIdInput);
     const size = TerminalGridSizeSchema.parse(sizeInput);
     const now = this.now().toISOString();
     return this.mutate((state) => {
       const workspace = state.workspaces[workspaceId];
       if (!workspace) throw new TerminalRuntimeError("not_found");
-      workspace.canonicalSize = size;
+      // Legacy readers use this field for their whole Zellij session, including unattached tabs.
+      const preserveLegacyGrid = scope === "herdr-tab"
+        && Object.values(workspace.tabs).some((tab) => storedTabEngine(workspace, tab) === "zellij");
+      if (!preserveLegacyGrid) workspace.canonicalSize = size;
       workspace.revision += 1;
       workspace.updatedAt = now;
       state.revision += 1;
-      return this.toPublicWorkspace(workspace);
+      const updated = this.toPublicWorkspace(workspace);
+      return preserveLegacyGrid ? { ...updated, canonicalSize: size } : updated;
     });
   }
 
