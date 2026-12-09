@@ -10,7 +10,7 @@ import type { ComputeOs, InstallOptions } from "./api";
 import { FixIssues } from "./FixIssues";
 import { openSshDialog, type AddStep } from "./open";
 import { Card, CardTitle, Chip, PageHeader } from "./parts";
-import { PairingView } from "./Pairing";
+import { PairingView } from "./PairingView";
 import { SshDialogSlot } from "./SshDialog";
 import { usePairing, type PairingController } from "./use-pairing";
 
