@@ -16,7 +16,7 @@ const RESULT_RAIL_TEXT = { summary: "summary", pr: "PR", test_run: "test run", f
 
 function Rail({ client, page, onOpenAgent }: { client: AgentsMissionClient; page: AgentPage; onOpenAgent: (id: string) => void }) {
   const backlinks = useSectionResource((signal) => client.backlinks.list({ lineageId: page.agent.lineageId }, { signal }), `backlinks:${page.agent.lineageId}`);
-  useLiveRefresh(backlinks.reload, { intervalMs: 30_000, failing: backlinks.status === "error" });
+  useLiveRefresh(backlinks.reload, { intervalMs: 30_000, failing: backlinks.status === "error", busy: backlinks.status === "loading" });
   const children = page.blocks.filter((block): block is BlockOf<"child_agent"> => block.kind === "child_agent");
   const results = page.blocks.filter((block): block is BlockOf<"result"> => block.kind === "result");
   const embeds = page.blocks.filter((block): block is BlockOf<"embed"> => block.kind === "embed");
@@ -95,7 +95,7 @@ export interface AgentPageViewProps {
 export function AgentPageView({ client, lineageId, onOpenAgent, onBack, onMove }: AgentPageViewProps) {
   const page = useSectionResource((signal) => client.pages.get({ lineageId }, { signal }), `page:${lineageId}`);
   // P1: new blocks from the agent appear while the page is visible (bounded poll until the agents stream carries blocks).
-  useLiveRefresh(page.reload, { failing: page.status === "error" });
+  useLiveRefresh(page.reload, { failing: page.status === "error", busy: page.status === "loading" });
   const data = page.data;
   const crumbs = data?.breadcrumbs ?? [];
   return (
