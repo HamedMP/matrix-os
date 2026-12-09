@@ -107,6 +107,39 @@ describe("design token references", () => {
   });
 });
 
+// Outcome: shared UI looks the same on Electron and Web. Web gets the shadcn names (--border, --card, …) from
+// shell/src/app/theme-defaults.css; Electron must define them at its root too.
+// Fault detected (integration lead, rabbits on e50063104a): Electron defined none of them, so every shared
+// `border: 1px solid var(--border)` was invalid and dropped: cards, chips and buttons lost their borders.
+describe("shadcn aliases shared UI relies on", () => {
+  const SHADCN = ["--border", "--input", "--card", "--card-foreground", "--popover", "--popover-foreground", "--muted", "--muted-foreground", "--ring"];
+
+  it("every shadcn token shared packages/ui uses is defined in Electron's root token block", () => {
+    const uiSources = collectSources(path.resolve(RENDERER_SRC, "../../../../packages/ui/src"));
+    const used = new Set<string>();
+    for (const file of uiSources) {
+      for (const match of readFileSync(file, "utf8").matchAll(VAR_REFERENCE)) {
+        if (SHADCN.includes(match[1]!)) used.add(match[1]!);
+      }
+    }
+    const tokens = readFileSync(path.join(RENDERER_SRC, "design/tokens.css"), "utf8");
+    const rootBlock = tokens.slice(tokens.indexOf(":root {"), tokens.indexOf("}", tokens.indexOf(":root {")));
+    const rootDefined = new Set([...rootBlock.matchAll(CSS_DECLARATION)].map((match) => match[1]!));
+    expect([...used].filter((name) => !rootDefined.has(name)).sort()).toEqual([]);
+  });
+
+  it("aliases follow the Electron theme tokens, so Light, Dark and custom themes carry over", () => {
+    const tokens = readFileSync(path.join(RENDERER_SRC, "design/tokens.css"), "utf8");
+    for (const [alias, source] of [
+      ["--border", "--border-default"], ["--input", "--border-default"], ["--card", "--bg-surface"],
+      ["--card-foreground", "--text-primary"], ["--popover", "--bg-overlay"], ["--popover-foreground", "--text-primary"],
+      ["--muted-foreground", "--text-secondary"],
+    ] as const) {
+      expect(tokens).toMatch(new RegExp(`${alias}:\\s*var\\(${source}\\);`));
+    }
+  });
+});
+
 describe("tailwind text scale bridge", () => {
   const SCALE: Array<[string, string]> = [
     ["xs", "11px"], ["sm", "12px"], ["base", "13px"], ["md", "14px"],
