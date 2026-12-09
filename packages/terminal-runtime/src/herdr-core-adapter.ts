@@ -10,6 +10,7 @@ import { createConnection } from "node:net";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
+import { agentWireFactsFromHc, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
 import { HcCallError, type HcConnection, type HcSocket, type HcStream } from "@matrix-os/herdr-core-client/client";
 import { TerminalRuntimeError } from "./errors.js";
 import {
@@ -81,6 +82,19 @@ function terminals(result: unknown): HerdrTerminal[] {
     // E6: only Matrix's own terminals, and never another machine's (`vps/t3`).
     if (terminal.success && isMatrixTerminal(terminal.data.labels) && !terminal.data.address.includes("/")) {
       parsed.push(terminal.data);
+    }
+  }
+  return parsed;
+}
+
+/** Like `terminals`, keeping each record as the core sent it for agent facts. */
+function rawMatrixTerminals(result: unknown): Array<{ terminal: HerdrTerminal; raw: unknown }> {
+  const list = ListSchema.parse(result);
+  const parsed: Array<{ terminal: HerdrTerminal; raw: unknown }> = [];
+  for (const raw of list.terminals) {
+    const terminal = TerminalSchema.safeParse(raw);
+    if (terminal.success && isMatrixTerminal(terminal.data.labels) && !terminal.data.address.includes("/")) {
+      parsed.push({ terminal: terminal.data, raw });
     }
   }
   return parsed;
@@ -519,6 +533,34 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
           ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
           reportedAt: new Date(terminal.status_ms ?? Date.now()).toISOString(),
         });
+      }
+    }
+    return facts;
+  }
+
+  /**
+   * Herdr-style agent facts of the live Matrix terminals in these workspaces
+   * (spec 2772 agent-status S1): the 7501 report and records, the program in
+   * front (argv is reduced to the agent it names and dropped), turn, seen turn
+   * and the parent's pane id when it is a Matrix terminal here. Missing core
+   * times stay null (D58). One list per workspace, as `statuses`.
+   */
+  async agentFacts(sessionNames: readonly string[]): Promise<ReadonlyMap<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>> {
+    const facts = new Map<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>();
+    const names = [...new Set(sessionNames)].filter(isHerdrSessionName);
+    const observedAtMs = Date.now();
+    for (let start = 0; start < names.length; start += STATUS_READ_CONCURRENCY) {
+      const groups = await Promise.all(names.slice(start, start + STATUS_READ_CONCURRENCY)
+        .map(async (sessionName) => rawMatrixTerminals(await this.call("terminal.list", {
+          all: false,
+          labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, [HERDR_LABEL.workspace]: sessionName },
+        }))));
+      for (const { terminal, raw } of groups.flat()) {
+        const paneId = herdrPaneId(terminal.address);
+        if (!paneId || isFinished(terminal)) continue;
+        const parent = typeof (raw as { parent?: unknown }).parent === "string" ? (raw as { parent: string }).parent : undefined;
+        const parentPaneId = parent && !parent.includes("/") ? herdrPaneId(parent) : undefined;
+        facts.set(paneId, { facts: agentWireFactsFromHc(raw, { observedAtMs }), ...(parentPaneId ? { parentPaneId } : {}) });
       }
     }
     return facts;

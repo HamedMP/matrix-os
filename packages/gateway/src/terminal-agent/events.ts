@@ -3,6 +3,10 @@ import type { TerminalAgentStatusSource } from "./status-source.js";
 import { terminalRefKey } from "./status-source.js";
 import type { TerminalSeenStore } from "./seen-store.js";
 import type { TerminalAgentStatus } from "./verbs.js";
+import type { TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+
+type AgentFactsRead = { entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean };
+const NO_AGENT_FACTS: AgentFactsRead = { entries: new Map(), fresh: true };
 
 const DEFAULT_POLL_MS = 1_000;
 const DEFAULT_HEARTBEAT_MS = 15_000;
@@ -35,9 +39,16 @@ export interface TerminalTabFacts {
   agentStatus?: TerminalAgentStatus;
   statusMessage?: string;
   statusAt?: string;
+  /**
+   * Herdr-style agent facts (spec 2772 agent-status S1); each surface resolves
+   * them itself. `observedAtMs` is null while fresh, and keeps the last read's
+   * time while the runtime cannot answer, so the dot goes stale.
+   */
+  agentFacts?: TerminalAgentWireFacts;
 }
 
 export type TerminalEvent =
+  | { kind: "agent"; ref: TerminalRef; facts: TerminalAgentWireFacts }
   | { kind: "created"; ref: TerminalRef; tab: TerminalTabFacts }
   | { kind: "removed"; ref: TerminalRef }
   | { kind: "finished"; ref: TerminalRef; exitCode: number | null }
@@ -106,7 +117,7 @@ interface Listed {
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
   status: TerminalAgentStatus; message?: string; reportedAt: string;
-}>): Listed {
+}>, agentFacts: AgentFactsRead = NO_AGENT_FACTS): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
   // Every owner tab, so lifecycle changes (an exit and its code) are diffed before any
@@ -117,6 +128,7 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const finished = tab.status === "exited" || tab.status === "failed";
     const status = finished ? undefined : statuses.get(terminalRefKey(ref));
+    const agent = finished ? undefined : agentFacts.entries.get(terminalRefKey(ref));
     if (finished) done.set(terminalRefKey(ref), { at: tab.updatedAt, finished: true });
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt, finished: false });
     facts.set(terminalRefKey(ref), {
@@ -129,6 +141,7 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
       ...(finished ? { exitCode: tab.exitCode ?? null } : {}),
       ...(status ? { agentStatus: status.status, statusAt: status.reportedAt } : {}),
       ...(status?.message ? { statusMessage: status.message } : {}),
+      ...(agent ? { agentFacts: agentFacts.fresh ? { ...agent, observedAtMs: null } : agent } : {}),
     });
   }
   return { facts, done };
@@ -175,6 +188,9 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
           ...(tab.statusMessage ? { message: tab.statusMessage } : {}),
         });
       }
+    }
+    if (tab.state === "live" && tab.agentFacts && JSON.stringify(before.agentFacts) !== JSON.stringify(tab.agentFacts)) {
+      events.push({ kind: "agent", ref: tab.ref, facts: tab.agentFacts });
     }
     if (before.state === "live" && tab.state === "finished") {
       events.push({ kind: "finished", ref: tab.ref, exitCode: tab.exitCode ?? null });
@@ -280,8 +296,10 @@ export function createTerminalEventHub(options: {
       if (now() - subscriber.lastTouched > staleMs) evict(subscriber);
     }
     if (subscribers.size === 0) return;
-    const [workspaces, statuses] = await Promise.all([options.runtime.listWorkspaces(), options.status.list()]);
-    const listed = factsFrom(workspaces, statuses);
+    const [workspaces, statuses, agentFacts] = await Promise.all([
+      options.runtime.listWorkspaces(), options.status.list(), options.status.agentFacts?.() ?? NO_AGENT_FACTS,
+    ]);
+    const listed = factsFrom(workspaces, statuses, agentFacts);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
     facts = next;

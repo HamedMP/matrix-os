@@ -1,5 +1,6 @@
 import type { TerminalRef } from "@matrix-os/contracts";
-import type { TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
+import type { TerminalAgentFactsEntry, TerminalAgentStatusEntry } from "@matrix-os/terminal-runtime";
+import type { TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
 
 const DEFAULT_TTL_MS = 750;
 
@@ -11,6 +12,12 @@ export interface TerminalAgentStatusSource {
   sentAt?(ref: TerminalRef): number | undefined;
   /** Record a send: the next read refreshes, and older reports describe the previous turn. */
   noteSent?(ref: TerminalRef): void;
+  /**
+   * Herdr-style agent facts per tab key (spec 2772 agent-status S1), refreshed
+   * like `list`. `fresh` is false when the runtime could not answer and these
+   * are the last facts it gave.
+   */
+  agentFacts?(): Promise<{ entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean }>;
 }
 
 const MAX_SENT_TABS = 1_024;
@@ -25,7 +32,7 @@ export function terminalRefKey(ref: TerminalRef): string {
  * runtime that predates the status operation reports no statuses.
  */
 export function createTerminalAgentStatusSource(options: {
-  runtime: { listAgentStatuses?(): Promise<TerminalAgentStatusEntry[]> };
+  runtime: { listAgentStatuses?(): Promise<TerminalAgentStatusEntry[]>; listAgentFacts?(): Promise<TerminalAgentFactsEntry[]> };
   now?: () => number;
   ttlMs?: number;
 }): TerminalAgentStatusSource {
@@ -60,8 +67,35 @@ export function createTerminalAgentStatusSource(options: {
     return inFlight;
   }
 
+  type AgentFacts = { entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean };
+  let factsCached: { at: number; value: AgentFacts } | null = null;
+  let factsInFlight: Promise<AgentFacts> | null = null;
+  let factsWarned = false;
+
+  async function loadFacts(): Promise<AgentFacts> {
+    if (!options.runtime.listAgentFacts) return { entries: new Map(), fresh: true };
+    try {
+      const entries = await options.runtime.listAgentFacts();
+      factsWarned = false;
+      return { entries: new Map(entries.map((entry) => [terminalRefKey(entry.ref), entry.facts])), fresh: true };
+    } catch (error: unknown) {
+      // Advisory like statuses: keep the last facts, marked not fresh, so they go stale on screen.
+      if (!factsWarned) console.warn("[gateway] terminal agent facts unavailable", error instanceof Error ? error.name : "unknown_error");
+      factsWarned = true;
+      return { entries: factsCached?.value.entries ?? new Map(), fresh: false };
+    }
+  }
+
   return {
     list,
+    async agentFacts() {
+      if (factsCached && now() - factsCached.at < ttlMs) return factsCached.value;
+      factsInFlight ??= loadFacts().then((value) => {
+        factsCached = { at: now(), value };
+        return value;
+      }).finally(() => { factsInFlight = null; });
+      return factsInFlight;
+    },
     async get(ref) {
       return (await list()).get(terminalRefKey(ref));
     },
