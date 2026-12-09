@@ -1,7 +1,7 @@
-import { BookOpen, FileDiff, FileText, GitPullRequest, Globe, ListChecks, PanelRight, Search, Brain, Image, Terminal, Users, Wrench, FilePen } from "lucide-react";
+import { BookOpen, Brain, FileDiff, FilePen, FileText, GitPullRequest, Globe, Image, ListChecks, PanelRight, Search, Square, Terminal, Users, Wrench } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
-  Button, DiffCard, ErrorBanner, IconButton, MessageAssistant, MessageUser, ToolCallRow, WorkLog, cx, type Glyph,
+  Button, DiffCard, ErrorBanner, Icon, IconButton, MessageAssistant, MessageUser, ToolCallRow, WorkLog, type Glyph,
 } from "@matrix-os/studio-ui";
 import type { CanonicalChatFailureActionKind } from "@matrix-os/contracts";
 import type { ToolKind, TranscriptItem } from "./transcript";
@@ -83,10 +83,19 @@ export function Thread({ items, onAction, onCopy, onOpenFile, footer }: {
           case "diff":
             return <DiffCard key={item.id} path={item.path} adds={item.adds} dels={item.dels} lines={item.lines} onOpen={() => onOpenFile(item.path)} />;
           case "notice":
+            // A stop is the user's own choice: a quiet line, not a failure banner.
+            if (item.tone === "stopped") {
+              return (
+                <span key={item.id} className="type-small flex h-6 items-center gap-1.5 text-text-muted">
+                  <Icon icon={Square} size={12} />
+                  {item.message}
+                </span>
+              );
+            }
             return (
               <ErrorBanner
                 key={item.id}
-                className={cx("min-h-10", item.tone === "stopped" && "bg-surface-sunken [&_span]:text-text-muted [&_svg]:text-text-muted")}
+                className="min-h-10"
                 message={item.message}
                 action={item.actions.length ? (
                   <span className="flex gap-1.5">

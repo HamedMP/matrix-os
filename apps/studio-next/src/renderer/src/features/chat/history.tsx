@@ -100,7 +100,7 @@ export function ChatHistoryPanel() {
   const open = (record: CanonicalChatRecord) => openChat({ openTab: (tab) => useWorkspace.getState().openTab(tab) }, "primary", record);
   return (
     <div className="flex flex-col gap-2 p-2">
-      <SearchField value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search chats" aria-label="Search chats" />
+      <SearchField shortcut="" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search chats" aria-label="Search chats" />
       {rows.length === 0 ? (
         <EmptyState icon={MessageSquare} title={query ? "No chats match" : "No chats yet"} description={query ? "Try other words." : "Press ⌘N to start one."} className="w-full" />
       ) : (

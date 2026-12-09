@@ -2,8 +2,8 @@ import {
   canonicalChatApprovals, chatCreateTitle, masterChatHeadline,
   type CanonicalChatApprovalDecision, type CanonicalChatFailureActionKind, type CanonicalChatModelSelection,
 } from "@matrix-os/contracts";
-import { Approval, Composer, ComposerContext, Menu, MenuItem, SegmentedControl } from "@matrix-os/studio-ui";
-import { Monitor, ShieldCheck } from "lucide-react";
+import { Approval, Composer, ComposerContext, IconButton, Menu, MenuItem, SegmentedControl } from "@matrix-os/studio-ui";
+import { Ellipsis, Monitor, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClient } from "@/platform/client";
 import type { SurfaceProps } from "@/platform/feature";
@@ -219,12 +219,16 @@ export function LiveChat({ tab, active }: SurfaceProps) {
       onPanel={() => useWorkspace.getState().toggleRightPanel("chat.history")}
       {...(master ? {
         end: (
-          <SegmentedControl
-            label="Master chat scope"
-            value={master}
-            options={MASTER_SCOPES.map((scope) => ({ value: scope, label: scope === "global" ? "Global" : computerLabel }))}
-            onChange={(scope) => void switchMaster(scope)}
-          />
+          <>
+            <SegmentedControl
+              size="md"
+              label="Master chat scope"
+              value={master}
+              options={MASTER_SCOPES.map((scope) => ({ value: scope, label: scope === "global" ? "Global" : computerLabel }))}
+              onChange={(scope) => void switchMaster(scope)}
+            />
+            <IconButton icon={Ellipsis} label="Chat history" onClick={() => useWorkspace.getState().toggleRightPanel("chat.history")} />
+          </>
         ),
       } : {})}
     />
