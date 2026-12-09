@@ -6,7 +6,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -31,7 +31,10 @@ import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
-import { openNewWebTerminal, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { openNewWebTerminal, openWebTerminalRef, renameWebTerminal, useWebRuntimeComputerId, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { webPanelScope } from "./web-panel-scope";
+import { WebFileAuthorityRef } from "./WebFileAuthorityRef";
+import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
@@ -82,7 +85,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(shellFlagLookup);
   // Customize the rail (D66): the signed-in account's rail, kept across computers.
-  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient);
+  // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
+  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, { sessionFallback: process.env.NODE_ENV === "development" });
 
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);
@@ -176,12 +180,22 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     railPane.select("studio");
     leavePage();
   };
-  const panelContext = useMemo<RightPanelContext>(() => ({
-    computerId: COMPUTER_ID,
-    projectPath: null,
-    activeTab: activeWindow ? (activeWindow.path.startsWith("__") ? null : { kind: "app", computerId: COMPUTER_ID, path: activeWindow.path }) : null,
-    openFile: (path, at) => studioHost.host.openFile?.(COMPUTER_ID, path, at),
-  }), [activeWindow]);
+  // The right panel (D22, Tests & CI 3h.3) sees the computer this page is served by and the active terminal's
+  // project; until /api/system/info names the computer, no panel tab is bound to a guess.
+  const panelComputerId = useWebRuntimeComputerId();
+  const panelComputerRef = useRef<string | null>(null);
+  const fileAuthorityRef = useRef<string | null>(null);
+  useEffect(() => { panelComputerRef.current = panelComputerId; }, [panelComputerId]);
+  const activePath = activeWindow?.path;
+  const panelScope = useMemo(
+    () => (panelComputerId ? webPanelScope({ computerId: panelComputerId, activeWindow: activePath ? { path: activePath } : undefined, openedTerminal, sessions: terminals.sessions }) : null),
+    [panelComputerId, activePath, openedTerminal, terminals.sessions],
+  );
+  const projectPathOf = useMemo(() => projectPathsByComputer(panelComputerId ? [{ computerId: panelComputerId, projects: terminals.projects }] : []), [panelComputerId, terminals.projects]);
+  const panelContext = useMemo<RightPanelContext | null>(
+    () => (panelScope ? rightPanelContextFor(panelScope, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)) : null),
+    [panelScope, projectPathOf],
+  );
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
   // Opening or activating a tab closes a full page over it, so the requested tab is visible.
@@ -222,8 +236,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");
     },
-    openFile() {
-      open("Files", "__file-browser__");
+    openFile(computerId, path) {
+      // Web serves one computer: a file on another computer never opens here at the same path.
+      if (computerId !== panelComputerRef.current) {
+        console.warn("[studio] openFile for another computer is not available on Web");
+        toast.error("That file is on another computer.");
+        return;
+      }
+      const authority = fileAuthorityRef.current;
+      if (!authority) { open("Files", "__file-browser__"); return; }
+      usePreviewWindow.getState().openFile(path, { authority, mode: "source", focus: true });
+      open("Preview", "__preview-window__");
     },
     openSettings(pageId) {
       if (pageId === "billing" || pageId === "organization") openSettings(pageId);
@@ -387,7 +410,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             </div>
           </>
         )}
-        rightPanel={layout.rightPanel.open ? (
+        rightPanel={layout.rightPanel.open && panelContext ? (
           <RightPanelHost
             context={panelContext}
             tabId={layout.rightPanel.tab}
@@ -421,6 +444,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenImportedChat={(chatId) => { chat?.switchConversation(chatId); setSettingsOpen(false); open("Chat", "__chat__"); }}
       />
       {/* The persistent Matrix agent host: Desktop.tsx (and its host) is unmounted while Studio shows (D47). */}
+      <WebFileAuthorityRef target={fileAuthorityRef} />
       <OnboardingWidgetHost chatOnly accountId={startup.cacheScope?.userId ?? null} onOpenChat={openOnboardingChat} onOpenSettings={openSettings} />
       <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}

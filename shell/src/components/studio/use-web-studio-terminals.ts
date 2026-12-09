@@ -7,6 +7,7 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
 import { webProjects, webTerminalSessions } from "./web-studio-terminals";
+import { webRuntimeComputerId } from "./web-panel-scope";
 
 const API_TIMEOUT_MS = 10_000;
 const SESSIONS_REFRESH_MS = 5_000;
@@ -42,6 +43,17 @@ export function useWebStudioTerminals() {
     failed: sessions.isError,
     refresh,
   };
+}
+
+/** The Matrix computer this page is served by (`computer:<runtimeSlot>`), or null until `/api/system/info` answers. */
+export function useWebRuntimeComputerId(): string | null {
+  const info = useQuery({
+    queryKey: ["web-studio-runtime-computer", getGatewayUrl()],
+    queryFn: async () => webRuntimeComputerId(await readGatewayJson("/api/system/info")),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: 2,
+  });
+  return info.data ?? null;
 }
 
 /** Herdr F2: renames a terminal tab (`workspaceId:tabId`) at the revision the sidebar last read. */

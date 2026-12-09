@@ -612,3 +612,8 @@
 .st-computer-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font: var(--studio-text-small); }
 .st-computer-facts dt { color: var(--studio-text-faint); }
 .st-computer-facts dd { margin: 0; color: var(--studio-text-primary); }
+/* Figma 3b.2 `3036:826`: Pinned and Chats dock at the bottom of the sidebar, below a divider, with their own scroll. */
+.st-sidebar-dock { flex: 0 1 auto; max-height: 40%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--studio-border-default); }
+.st-sidebar-dock > .st-vlist { flex: 0 1 auto; }
+/* L10.1: a submenu entry ("Move to project ›") ends with a chevron. */
+.st-menu-item-chevron { margin-left: auto; width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
