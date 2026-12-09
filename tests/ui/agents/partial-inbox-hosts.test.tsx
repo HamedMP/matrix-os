@@ -35,6 +35,12 @@ it.each([["Web Studio", AgentsWindow], ["Electron Studio", AgentsTab]] as const)
     const unbind = studioHost.bind({ openTab, openSettings: vi.fn() });
     try {
       store.start();
+      if (Surface === AgentsWindow) {
+        const window = render(<AgentsWindow windowId="agents-window" />);
+        await screen.findByText("Build server is unreachable.");
+        expect(screen.queryByRole("button", { name: "Open computers" })).toBeNull();
+        window.unmount();
+      }
       render(<Surface />);
       fireEvent.click(await screen.findByRole("button", { name: "Open computers" }));
       expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "local", path: "__computers__" }, { title: "Computers", focus: true });
