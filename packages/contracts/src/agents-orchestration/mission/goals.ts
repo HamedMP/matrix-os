@@ -168,6 +168,19 @@ export const BoardGoalCreateRequestSchema = GoalCreateRequestSchema.omit({ compu
   stopAt: z.strictObject({ budgetMinor: z.number().int().positive().max(5000).nullable(), maxHours: z.number().int().positive().max(8).nullable() }),
 }).refine(input => Boolean(input.specPath) === Boolean(input.specComputerId));
 export type BoardGoalCreateRequest = z.input<typeof BoardGoalCreateRequestSchema>;
+
+/** The requested team and placement. Live agentCount is reported separately. */
+export function plannedGoalSubtitle(plan: Pick<BoardGoalCreateRequest, "agentMix" | "computerIds">,
+  computers: readonly { computerId: string; name: string }[]): string {
+  const count = plan.agentMix.reduce((total, entry) => total + entry.count, 0);
+  const team = count === 1 ? "1 agent" : `${count} agents`;
+  const names = plan.computerIds.map(id => computers.find(computer => computer.computerId === id)?.name.trim());
+  const named = `${team} · ${names.join(", ")}`;
+  if (names.every(Boolean) && named.length <= 120) return named;
+  const targets = plan.computerIds.length;
+  return `${team} · ${targets === 1 ? "1 computer" : `${targets} computers`}`;
+}
+
 export const BoardGoalPlanSchema = BoardGoalCreateRequestSchema.safeExtend({ programId: MissionId });
 
 export const GoalDetailSchema = z.strictObject({

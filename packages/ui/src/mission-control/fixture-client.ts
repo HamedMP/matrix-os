@@ -1,5 +1,5 @@
 import type { AgentsMissionClient } from "@matrix-os/client";
-import { BoardGoalCreateRequestSchema, BoardGoalPlanSchema, COMMAND_KIND_LABEL, type GoalDetail, type GoalSummary, type HeavyQueueItem, type Move, type PermissionRule, type ReclaimProposal } from "@matrix-os/contracts/agents-mission";
+import { BoardGoalCreateRequestSchema, BoardGoalPlanSchema, plannedGoalSubtitle, COMMAND_KIND_LABEL, type GoalDetail, type GoalSummary, type HeavyQueueItem, type Move, type PermissionRule, type ReclaimProposal } from "@matrix-os/contracts/agents-mission";
 import { fixtureCall, minutesAgo, type FixtureOptions } from "../studio-section/fixture.js";
 import {
   FIXTURE_HARD_DENY, fixtureActivity, fixtureCapacity, fixtureFleet, fixtureGoalDetail, fixtureGoals, fixtureHeavyQueue, fixtureMoveOptions, fixtureMoves,
@@ -60,11 +60,12 @@ export function createMissionFixtureClient(options: MissionFixtureOptions = {}):
           return prior;
         }
         if (goals.length >= 100) throw new Error("rate_limited");
-        const computers = fleet().computers.map(computer => computer.computerId);
+        const targets = fleet().computers;
+        const computers = targets.map(computer => computer.computerId);
         if ((request.programId && !goals.some(goal => programIdOf(goal) === request.programId)) || plan.computerIds.some(id => !computers.includes(id))
           || (plan.specComputerId && !computers.includes(plan.specComputerId))) throw new Error("not_found");
         const goal: GoalSummary = {
-          id: plan.clientRequestId, title: plan.title, subtitle: "", state: "on_track", specPath: plan.specPath ?? null,
+          id: plan.clientRequestId, title: plan.title, subtitle: plannedGoalSubtitle(plan, targets), state: "on_track", specPath: plan.specPath ?? null,
           specState: "missing", specChangedAt: null, layersDone: 0, layersPlanned: plan.plannedLayers, prLine: null, ci: "unknown",
           findingsLine: null, qa: "not_reported", lastActivity: "Goal created", needsYouCount: 0, agentCount: 0,
           stamp: { source: "owner", observedAt: now().toISOString(), stale: false }, revision: 0,

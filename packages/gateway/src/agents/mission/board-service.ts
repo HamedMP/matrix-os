@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  BoardGoalCreateRequestSchema, BoardGoalPlanSchema, GOAL_ROW_STATES, GoalLayerSchema, type BoardGoalCreateRequest, type CapacityOverview, type FleetAccount, type FleetComputer, type FleetSnapshot, type GoalDetail, type GoalRowState,
+  BoardGoalCreateRequestSchema, BoardGoalPlanSchema, plannedGoalSubtitle, GOAL_ROW_STATES, GoalLayerSchema, type BoardGoalCreateRequest, type CapacityOverview, type FleetAccount, type FleetComputer, type FleetSnapshot, type GoalDetail, type GoalRowState,
   type GoalSummary, type GoalsListRequest, type GoalsListResponse, type HeavyQueueItem, type JobComputer, type JobComputerQuote, type Move,
   type MoveOptionsResponse, type MoveRequest, type ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
@@ -75,12 +75,13 @@ export function deriveGoalState(row: Pick<Selectable<MissionGoalsTable>, "ci" | 
   return "on_track";
 }
 
-function toSummary(row: Selectable<MissionGoalsTable>, now: Date): GoalSummary {
+function toSummary(row: Selectable<MissionGoalsTable>, now: Date, computers: readonly FleetComputer[]): GoalSummary {
+  const plan = !row.subtitle && row.create_plan ? BoardGoalPlanSchema.safeParse(row.create_plan) : null;
   const layers = (row.layers as Array<{ state: string }>) ?? [];
   const observed = row.github_observed_at ? new Date(row.github_observed_at) : null;
   const stale = observed === null || now.getTime() - observed.getTime() > GITHUB_STALE_MS;
   return {
-    id: row.id, title: row.title, subtitle: row.subtitle, state: deriveGoalState(row), specPath: row.spec_path,
+    id: row.id, title: row.title, subtitle: plan?.success ? plannedGoalSubtitle(plan.data, computers) : row.subtitle, state: deriveGoalState(row), specPath: row.spec_path,
     specState: (row.spec_path ? row.spec_state : "missing") as GoalSummary["specState"], specChangedAt: iso(row.spec_changed_at),
     layersDone: layers.filter((layer) => layer.state === "merged").length, layersPlanned: row.planned_layers,
     prLine: row.pr_line && stale ? row.pr_line.replace("CI ✓", "CI —") : row.pr_line, ci: stale && row.ci === "pass" ? "unknown" : row.ci as GoalSummary["ci"],
@@ -143,6 +144,17 @@ export function createBoardService(deps: BoardServiceDeps) {
   const jobs = createJobComputerService(db, now, deps.provisioner, deps.pricer);
   const slots = deps.heavySlots ?? DEFAULT_HEAVY_SLOTS;
 
+  async function goalComputers(ownerId: string, rows: readonly Selectable<MissionGoalsTable>[]) {
+    if (!rows.some(row => !row.subtitle && row.create_plan)) return [];
+    try {
+      return await deps.fleet.computers(ownerId);
+    } catch (error) {
+      // Computer labels are optional. The stored plan still supplies the target count.
+      console.warn("[agents] Board computer labels unavailable", error instanceof Error ? error.name : "unknown");
+      return [];
+    }
+  }
+
   async function goalRow(ownerId: string, goalId: string) {
     const row = await db.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId).where("id", "=", goalId).where("archived_at", "is", null).executeTakeFirst();
     if (!row) throw new AgentsError("not_found");
@@ -168,18 +180,19 @@ export function createBoardService(deps: BoardServiceDeps) {
       const plan = parsed.data;
       const prior = (reader: Kysely<MissionDatabase>) => reader.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId)
         .where("id", "=", plan.clientRequestId).executeTakeFirst();
-      const replay = async (reader: Kysely<MissionDatabase>, row: Selectable<MissionGoalsTable>) => {
+      const replay = async (reader: Kysely<MissionDatabase>, row: Selectable<MissionGoalsTable>, targets?: FleetComputer[]) => {
         if (row.archived_at || !isDeepStrictEqual(row.create_plan, { ...plan, programId: plan.programId ?? row.program_id })) throw new AgentsError("conflict");
         if (!plan.programId) {
           const wasDefault = await reader.selectFrom("agent_spaces").select("id").where("owner_id", "=", ownerId)
             .where(sql<boolean>`id::text = ${row.program_id}`).where("board_default", "=", true).executeTakeFirst();
           if (!wasDefault) throw new AgentsError("conflict");
         }
-        return toSummary(row, now());
+        return toSummary(row, now(), targets ?? await goalComputers(ownerId, [row]));
       };
       const existing = await prior(db);
       if (existing) return replay(db, existing);
-      const computers = new Set((await deps.fleet.computers(ownerId)).map(computer => computer.computerId));
+      const targets = await deps.fleet.computers(ownerId);
+      const computers = new Set(targets.map(computer => computer.computerId));
       if (plan.computerIds.some(id => !computers.has(id)) || (plan.specComputerId && !computers.has(plan.specComputerId))) throw new AgentsError("not_found");
       return db.transaction().execute(async trx => {
         const program = await resolveBoardProgram(trx, ownerId, plan.programId, now());
@@ -189,10 +202,10 @@ export function createBoardService(deps: BoardServiceDeps) {
             ${plan.computerIds[0]}, ${plan.plannedLayers}, 'Goal created', ${JSON.stringify({ ...plan, programId: program.id })}::jsonb)
           ON CONFLICT (owner_id, id) DO NOTHING RETURNING *
         `.execute(trx);
-        if (result.rows[0]) return toSummary(result.rows[0], now());
+        if (result.rows[0]) return toSummary(result.rows[0], now(), targets);
         const winner = await prior(trx);
         if (!winner) throw new AgentsError("conflict");
-        return replay(trx, winner);
+        return replay(trx, winner, targets);
       });
     },
 
@@ -207,7 +220,9 @@ export function createBoardService(deps: BoardServiceDeps) {
       if (after) page = page.where(sql<boolean>`(updated_at, id) < (${after.updatedAt}::timestamptz, ${after.id})`);
       const rows = await page.orderBy("updated_at", "desc").orderBy("id", "desc").limit(limit + 1).execute();
       const at = now();
-      const goals = rows.slice(0, limit).map((row) => toSummary(row, at));
+      const visible = rows.slice(0, limit);
+      const computers = await goalComputers(ownerId, visible);
+      const goals = visible.map(row => toSummary(row, at, computers));
       const last = rows.length > limit ? rows[limit - 1]! : null;
       // Program totals cover every active goal, not just this page (bounded read of the fields the state needs).
       const all = await db.selectFrom("mission_goals").select(["program_id", "ci", "findings", "needs_you_count", "stall", "layers", "planned_layers", "github_observed_at"])
@@ -229,11 +244,11 @@ export function createBoardService(deps: BoardServiceDeps) {
 
     async getGoal(ownerId: string, goalId: string): Promise<GoalDetail> {
       const row = await goalRow(ownerId, goalId);
-      const goal = toSummary(row, now());
+      const goal = toSummary(row, now(), await goalComputers(ownerId, [row]));
       const stall = row.stall as GoalDetail["stall"];
       return {
         goal, ...(row.create_plan ? { plan: BoardGoalPlanSchema.parse(row.create_plan) } : {}),
-        context: [row.program_name, row.subtitle].filter(Boolean).join(" · ").slice(0, 160), stall,
+        context: [row.program_name, goal.subtitle].filter(Boolean).join(" · ").slice(0, 160), stall,
         // MC-1.6: a stale GitHub read never shows a layer as passing.
         layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
         children: (row.children as GoalDetail["children"]).slice(0, 50),

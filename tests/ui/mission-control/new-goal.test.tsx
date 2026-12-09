@@ -83,6 +83,7 @@ describe("93.8 a fresh owner's first goal (no program yet)", () => {
     expect(await screen.findByText("Verify launch")).toBeTruthy();
     // A goal with no planned layers says so instead of "0 of 0 layers" (seen live on QA :3890).
     const row = screen.getByText("Verify launch").closest("tr")!;
+    expect(row.textContent).toContain("1 agent · Main computer");
     expect(row.textContent).toContain("Not planned yet");
     expect(row.textContent).not.toContain("0 of 0 layers");
     expect(await screen.findByText("1 goal across 1 computer")).toBeTruthy();

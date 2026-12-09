@@ -79,12 +79,40 @@ describe("agents mission App OS operations", () => {
     expect(await create({ ...input, specComputerId: "other" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await create({ ...input, programId: "unknown" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     const [first, retry] = await Promise.all([create(input), create(input)]);
-    expect(first).toMatchObject({ ok: true, result: { id: input.clientRequestId, agentCount: 0, layersPlanned: 2 } });
+    expect(first).toMatchObject({ ok: true, result: { id: input.clientRequestId, subtitle: "2 agents · Main computer", agentCount: 0, layersPlanned: 2 } });
     expect(retry).toEqual(first);
     expect(await call("agents.goals.create", { ...input, programId: undefined })).toMatchObject({ ok: false, error: { code: "conflict" } });
     expect(await create({ ...input, stopAt: { budgetMinor: 5000, maxHours: 8 } })).toMatchObject({ ok: false, error: { code: "conflict" } });
     expect(await call("agents.goals.list", { programId })).toMatchObject({ result: { program: { name: "Release", goalCount: 1 } } });
     expect(await call("agents.goals.get", { goalId: input.clientRequestId })).toMatchObject({ result: { plan: input, children: [] } });
+  });
+
+  it("describes older planned goals with their owner’s computer names and preserves reported subtitles", async () => {
+    const db = fixture.db as unknown as Kysely<MissionDatabase>;
+    const local = localFleetSource("primary");
+    const [main] = await local.computers(OWNER);
+    const computers = vi.fn().mockResolvedValue([main, { ...main, computerId: "slot-b", name: "QA Laptop" }]);
+    const board = createBoardService({ db, fleet: { ...local, computers } });
+    const input = {
+      clientRequestId: "95d17546-14e2-48ba-b8ee-d02dedbe156a", title: "Verify launch",
+      computerIds: ["slot-b", "primary"], agentMix: [{ harness: "claude" as const, count: 1 }, { harness: "codex" as const, count: 2 }],
+      needsYouRouting: "inbox" as const, stopAt: { budgetMinor: null, maxHours: 1 },
+    };
+    const goal = await board.createGoal(OWNER, input);
+    expect(goal).toMatchObject({ subtitle: "3 agents · QA Laptop, Main computer", agentCount: 0 });
+    await db.updateTable("mission_goals").set({ subtitle: "" }).where("id", "=", goal.id).execute();
+    expect((await board.listGoals(OWNER, {})).goals[0]?.subtitle).toBe(goal.subtitle);
+    expect((await board.getGoal(OWNER, goal.id)).context).toContain(goal.subtitle);
+    computers.mockResolvedValueOnce([main, { ...main, computerId: "slot-b", name: "QA Laptop renamed" }]);
+    expect((await board.listGoals(OWNER, {})).goals[0]?.subtitle).toBe("3 agents · QA Laptop renamed, Main computer");
+    computers.mockResolvedValue([]);
+    expect((await board.listGoals(OWNER, {})).goals[0]?.subtitle).toBe("3 agents · 2 computers");
+    computers.mockRejectedValueOnce(new Error("offline"));
+    expect((await board.getGoal(OWNER, goal.id)).goal.subtitle).toBe("3 agents · 2 computers");
+    await db.updateTable("mission_goals").set({ subtitle: "Release team · Stack B" }).where("id", "=", goal.id).execute();
+    computers.mockClear();
+    expect((await board.getGoal(OWNER, goal.id)).goal.subtitle).toBe("Release team · Stack B");
+    expect(computers).not.toHaveBeenCalled();
   });
 
   it("files concurrent first goals under one private My goals program and replays a lost reply", async () => {
