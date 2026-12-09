@@ -170,6 +170,10 @@ export type BoardGoalCreateRequest = z.input<typeof BoardGoalCreateRequestSchema
 export const GoalDetailSchema = z.strictObject({
   goal: GoalSummarySchema,
   plan: BoardGoalCreateRequestSchema.optional(),
+  orchestration: z.strictObject({
+    state: z.enum(["awaiting_approval", "approved", "paused", "expired"]),
+    allPaused: z.boolean(),
+  }).optional(),
   /** "Studio v2 launch · 4 agents · build-server, Main computer". */
   context: z.string().max(160),
   stall: z.strictObject({

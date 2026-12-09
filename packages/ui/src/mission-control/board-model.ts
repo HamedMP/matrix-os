@@ -64,6 +64,7 @@ export function untilReset(iso: string | null, now: Date = new Date()): string {
 
 export function harnessName(harness: string | null): string {
   if (!harness) return "Agent";
+  if (harness === "agy") return AGENT_MARK_NAMES.antigravity;
   return isAgentMarkKind(harness) ? AGENT_MARK_NAMES[harness] : harness;
 }
 

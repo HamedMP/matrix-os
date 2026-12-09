@@ -238,3 +238,47 @@ describe("85.19 Board › placement plan and 85.21 temporary job computer", () =
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ quoteId: "quote-1" })));
   });
 });
+
+it("reviews and approves the exact stored plan revision through the human client", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Verify checkout", computerIds: ["computer:build-server"], plannedLayers: 1,
+    agentMix: [{ harness: "codex", count: 2 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    clientRequestId: "bc4e007c-8e56-4a05-8ad6-cfa72c924546" });
+  const approve = vi.fn().mockResolvedValue({ approved: true, revision: goal.revision });
+  const pause = vi.fn().mockResolvedValue({ paused: true });
+  const human = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+    ...await api.goals.get(...args), orchestration: { state: "awaiting_approval" as const, allPaused: false },
+  }) }, conductor: { approve, pauseAll: pause } };
+  render(<GoalDrawer client={human} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  expect(await screen.findByText("2 × Codex")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Token limit"), { target: { value: "500" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  await waitFor(() => expect(approve).toHaveBeenCalledWith({ goalId: goal.id, revision: goal.revision, tokenCap: 500, costMinor: 125 }));
+  fireEvent.click(screen.getByRole("button", { name: "Pause all goals" }));
+  expect(pause).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm pause" }));
+  await waitFor(() => expect(pause).toHaveBeenCalledWith({ paused: true }));
+});
+
+it("requires a human spend limit when unset and hides approval when conductor status is unavailable", async () => {
+  const { GoalPlan } = await import("../../../packages/ui/src/mission-control/GoalPlan.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Investigate flaky tests", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "agy", count: 1 }], needsYouRouting: "parent", stopAt: { budgetMinor: null, maxHours: null },
+    clientRequestId: "76bb6821-a567-4eaf-9b96-fac80d479f6a" });
+  const detail = await api.goals.get({ goalId: goal.id });
+  const approve = vi.fn().mockResolvedValue({ approved: true, revision: goal.revision });
+  const human = { ...api, conductor: { approve, pauseAll: vi.fn() } };
+  const shared = { client: human, reload: vi.fn(), computers: [{ computerId: "computer:build-server", name: "Build server" }] };
+  const view = render(<GoalPlan detail={detail} {...shared} />);
+  expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  view.rerender(<GoalPlan detail={{ ...detail, orchestration: { state: "awaiting_approval", allPaused: false } }} {...shared} />);
+  expect(screen.getByText("1 × Antigravity")).toBeTruthy();
+  expect(screen.getByText(/Build server/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Token limit"), { target: { value: "500" } });
+  expect((screen.getByRole("button", { name: "Approve plan" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Spend limit (USD)"), { target: { value: "2.50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  await waitFor(() => expect(approve).toHaveBeenCalledWith({ goalId: goal.id, revision: goal.revision, tokenCap: 500, costMinor: 250 }));
+});
