@@ -9,7 +9,9 @@ import {
   useProviderSettingsController,
 } from "@matrix-os/ui";
 import "@matrix-os/ui/agents-providers.css";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
+import { createBoundProviderSettingsTransport, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { useStudioTarget } from "../studio/studio-actions";
@@ -84,6 +86,8 @@ function ProviderSettingsUnavailable({
 const DesktopChatDefaults = lazy(() => import("./DesktopChatDefaults"));
 
 function ConnectedAgentsProvidersAdapter({
+  binding,
+  boundClient,
   api,
   authGeneration,
   studioRoutes,
@@ -93,6 +97,8 @@ function ConnectedAgentsProvidersAdapter({
   runtimeSlot,
   automaticCreditRefreshEnabled,
 }: {
+  binding?: ComputerBinding;
+  boundClient?: ValidatedSettingsTransport;
   api: ApiClient;
   authGeneration: number;
   studioRoutes?: boolean;
@@ -103,12 +109,13 @@ function ConnectedAgentsProvidersAdapter({
   automaticCreditRefreshEnabled: boolean;
 }) {
   const runtimeApi = useMemo(() => api.forRuntime(runtimeSlot), [api, runtimeSlot]);
-  const transport = useMemo(() => createDesktopProviderSettingsTransport(runtimeApi), [runtimeApi]);
+  const transport = useMemo(() => boundClient ?? createDesktopProviderSettingsTransport(runtimeApi), [boundClient, runtimeApi]);
   const speechClient = useMemo(() => createBrowserSpeechClient({ baseUrl: platformHost, runtimeSlot }), [platformHost, runtimeSlot]);
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
   }, [identityKey]);
-  const controller = useProviderSettingsController({ identityKey, transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache, automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled });
+  const controller = useProviderSettingsController({ identityKey: binding ? computerBindingKey(binding) : identityKey,
+    transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache, automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled });
   const [actionError, setActionError] = useState<string | null>(null);
   const checkoutLifetime = useRef<AbortController | null>(null);
   const synchronizedInitialSnapshot = useRef(false);
@@ -123,9 +130,10 @@ function ConnectedAgentsProvidersAdapter({
 
   const isIdentityCurrent = useCallback(
     () => checkoutLifetime.current !== null
+      && !binding?.signal.aborted
       && desktopProviderIdentityKey(useConnection.getState()) === identityKey
       && (!studioRoutes || usesConnectedComputer(useStudioTarget.getState().selection, runtimeSlot)),
-    [identityKey, studioRoutes, runtimeSlot],
+    [binding, identityKey, studioRoutes, runtimeSlot],
   );
   useEffect(() => {
     // A snapshot shown from an earlier open is not authoritative yet; wait for this open's read.
@@ -264,6 +272,9 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
   const authGeneration = useConnection((state) => state.authGeneration);
   const api = useConnection((state) => state.api);
   const selection = useStudioTarget((state) => state.selection);
+  const source = useContext(ComputerBindingContext);
+  const bindingState = useComputerBinding();
+  const boundClient = useComputerClient("provider-settings-v3", createBoundProviderSettingsTransport);
   const identityKey = desktopProviderIdentityKey({
     status,
     handle,
@@ -282,12 +293,19 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
       <Button variant="subtle" onClick={() => useUi.getState().requestSettingsSection("runtime")}>Open Computers</Button>
     </div>;
   }
+  const binding = studioRoutes && source && bindingState.status === "bound" ? bindingState.binding : undefined;
+  if (studioRoutes && source && (!binding || !boundClient || binding.target.ownerId !== userId
+    || binding.kind !== "hosted" || binding.target.runtimeSlot !== runtimeSlot)) {
+    return <p role="status">{bindingState.status === "connecting" ? "Checking the selected computer…" : "Reconnect the selected computer to manage providers."}</p>;
+  }
 
   return (
     <ConnectedAgentsProvidersAdapter
       studioRoutes={studioRoutes}
       studioAccounts={studioAccounts}
-      key={identityKey}
+      key={binding ? computerBindingKey(binding) : identityKey}
+      binding={binding}
+      boundClient={binding && boundClient ? boundClient : undefined}
       api={api}
       authGeneration={authGeneration}
       identityKey={identityKey}
