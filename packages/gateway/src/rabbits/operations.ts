@@ -106,7 +106,7 @@ interface OperationServices {
 }
 
 async function approve(
-  services: OperationServices, principal: RequestPrincipal, input: AppOsInput<"rabbits.needs.approve" | `rabbits.employees.${string}`>, signal?: AbortSignal,
+  services: OperationServices, principal: RequestPrincipal, input: AppOsInput<"rabbits.needs.approve">, signal?: AbortSignal,
 ): Promise<AppOsCallReply> {
   const { approval, getInteraction, rabbits } = services;
   if (!approval) return appOsFailure("unavailable");
