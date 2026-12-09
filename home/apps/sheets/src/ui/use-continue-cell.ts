@@ -13,20 +13,48 @@ import { logFailure } from "./bridge";
 
 export type LeaveReport = (left: { path: string; anchor: CellAnchor }) => void;
 
+/** Home reports still in flight, per workbook path; only a handful are ever outstanding. */
+export interface PendingReports {
+  track(path: string, sent: Promise<unknown>): void;
+  /** Runs `send` once that workbook's reports in flight have settled (succeeded or failed). */
+  after(path: string, send: () => void): void;
+}
+
+const PENDING_REPORTS_MAX = 16;
+
+export function createPendingReports(): PendingReports {
+  const pending = new Map<string, Promise<unknown>>();
+  return {
+    track(path, sent) {
+      pending.delete(path);
+      pending.set(path, sent);
+      while (pending.size > PENDING_REPORTS_MAX) pending.delete(pending.keys().next().value!);
+      const clear = () => { if (pending.get(path) === sent) pending.delete(path); };
+      sent.then(clear, clear);
+    },
+    after(path, send) {
+      const before = pending.get(path);
+      if (before === undefined) send();
+      else before.then(send, send);
+    },
+  };
+}
+
 /**
  * Writes where the owner left a workbook to the office home (given only with
  * the home on). `refreshKey` is bumped when a write settles, so a home already
- * showing reads the new Continue cell.
+ * showing reads the new Continue cell. The anchor waits for that workbook's open
+ * report: sent first, it would find no row on a first open (Codex r10).
  */
-export function useLeaveRecorder(officeHome: Pick<MatrixOSOfficeHome, "touch"> | undefined): { onLeave: LeaveReport | undefined; refreshKey: number } {
+export function useLeaveRecorder(officeHome: Pick<MatrixOSOfficeHome, "touch"> | undefined, reports: PendingReports): { onLeave: LeaveReport | undefined; refreshKey: number } {
   const [refreshKey, setRefreshKey] = useState(0);
   const onLeave = useMemo<LeaveReport | undefined>(() => officeHome && ((left) => {
     // Only the anchor: leaving a workbook must not move it above the one being opened.
-    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).then(
+    reports.after(left.path, () => officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).then(
       () => setRefreshKey((value) => value + 1),
       (error: unknown) => logFailure("could not record where you left off", error),
-    );
-  }), [officeHome]);
+    ));
+  }), [officeHome, reports]);
   return { onLeave, refreshKey };
 }
 

@@ -15,7 +15,7 @@ import { LOCAL_ACCEPT, useDocumentFlow } from "./document-flow";
 import type { Download } from "./file-actions";
 import { FilePicker } from "./FilePicker";
 import type { ResumeRequest } from "./home-anchor";
-import { useLeaveRecorder } from "./use-continue-cell";
+import { createPendingReports, useLeaveRecorder } from "./use-continue-cell";
 import { useHostState } from "./hooks";
 import { ImportCsvDialog } from "./ImportCsvDialog";
 import { OpenError } from "./OpenError";
@@ -79,19 +79,23 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const officeHome = bridge.officeHome;
   // Bumped when an open or save report settles, so a Home already showing reads the new attribution (Codex r9).
   const [reportedKey, setReportedKey] = useState(0);
+  const [reports] = useState(createPendingReports);
   const host = useMemo(() => givenHost ?? new SessionHost({
     files: bridge.files, db: bridge.db ?? null, log: logFailure,
     ...(officeHome ? {
-      recentsMirror: (path: string, kind: "open" | "saved-as" | "saved", editedAt?: string) =>
-        officeHome.touch({
+      recentsMirror: (path: string, kind: "open" | "saved-as" | "saved", editedAt?: string) => {
+        const sent = officeHome.touch({
           path,
           intent: kind === "saved" ? "save" : "open",
           ...(kind === "saved-as" ? { edited: true } : {}),
           ...(editedAt === undefined ? {} : { editedAt }),
-        }).then((reply) => { setReportedKey((value) => value + 1); return reply; }),
+        }).then((reply) => { setReportedKey((value) => value + 1); return reply; });
+        reports.track(path, sent);
+        return sent;
+      },
     } : {}),
     ...sessionDeps,
-  }), [givenHost, bridge, sessionDeps, officeHome]);
+  }), [givenHost, bridge, sessionDeps, officeHome, reports]);
   // `studio_v2 && studio_v2_office` (spec 2788 HOME-1): only the start view depends on it.
   const officeHomeOn = useOfficeHomeFlag(bridge) === true;
   const recents = useMemo(() => createRecentFiles(bridge.db ?? null, { log: logFailure }), [bridge]);
@@ -111,7 +115,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const [rabbit, setRabbit] = useState<{ prompt: string; session: object | null } | null>(null);
   // Resume from the home's Continue card (HOME-3) belongs to the workbook it opened, never to one a racing open put in its place.
   const [resume, setResume] = useState<{ request: ResumeRequest; session: object } | null>(null);
-  const { onLeave, refreshKey: homeRefresh } = useLeaveRecorder(officeHomeOn ? officeHome : undefined);
+  const { onLeave, refreshKey: homeRefresh } = useLeaveRecorder(officeHomeOn ? officeHome : undefined, reports);
 
   useEffect(() => {
     let live = true;
