@@ -5,6 +5,8 @@ import { Kbd, Pill } from "../components/badges";
 import { ConfirmDialog, EmptyState, ErrorBanner, InfoTip, Toast, Tooltip } from "../components/feedback";
 import { Checkbox, Input, PageTabs, SearchField, SegmentedControl, Select, Switch } from "../components/form";
 import { AgentMark, Avatar, ComputerMark, MachineChip } from "../components/identity";
+import { BRAND_LOGOS, BrandLogo, type BrandName } from "../components/brand-logo";
+import { AVATAR_COLORS, MemberTile } from "../components/member-tile";
 import { Menu, MenuItem, MenuSeparator } from "../components/popover";
 import { StatusGlyph } from "../components/status";
 import { Board, Row } from "./Board";
@@ -129,6 +131,20 @@ export function Primitives({ notify }: { notify(message: string): void }) {
           <ComputerMark identity={{ emoji: "🦊", color: "pink" }} size="lg" />
           <Avatar name="Maya Ruiz" />
           <Avatar name="Maya Ruiz" size={28} />
+        </Row>
+      </Board>
+      <Board title="Brand logos · Member tile" node="3074:25388" note="Third-party marks (logo/*) at 14px in rows. GitHub follows the text colour. People are circles in an avatar colour; AI employees are brand-accent squares (15.1).">
+        <Row>
+          {(Object.keys(BRAND_LOGOS) as BrandName[]).map((brand) => (
+            <BrandLogo key={brand} brand={brand} />
+          ))}
+        </Row>
+        <Row>
+          {AVATAR_COLORS.map((color) => (
+            <MemberTile key={color} name={color} kind="person" color={color} />
+          ))}
+          <MemberTile name="Nova" kind="ai" />
+          <MemberTile name="Rex" kind="ai" size={24} />
         </Row>
       </Board>
       <Board title="Menu" node="3032:316" note="Floating layer: raised surface, hairline, float shadow, 4px inset. 28px rows, radius 6, icon + label + shortcut. Destructive uses failed text.">

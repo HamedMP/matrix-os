@@ -33,3 +33,4 @@ export { QuotaBar, quotaTone, ChoiceTile, Swatch, RadioRow, type QuotaTone } fro
 export { MessageUser, MessageAssistant, WorkLog, ToolCallRow, DiffCard, Approval, ModelTrigger, Composer, ComposerContext, type ComposerState, type DiffLine, type ToolCallState } from "./components/chat";
 export { ModelMenu, type ModelGroup, type ModelRoute } from "./components/model-menu";
 export { IntegrationChip, Step, EvidenceChip, PermissionRow, AppRow, type IntegrationState, type StepState } from "./components/store";
+export { NavRow, Overline, IconSegmented, FileListHeader, FileRow, ViaChip, ChipButton, DocThumb, FileCard, OutlineRow, type FileColumn } from "./components/files";

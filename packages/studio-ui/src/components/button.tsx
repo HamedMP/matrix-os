@@ -4,7 +4,7 @@ import { Icon } from "../foundations/icons";
 import { cx } from "../lib/cx";
 import { Spinner } from "./status";
 
-export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "destructive";
+export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "destructive" | "accent";
 export type ButtonSize = "sm" | "md";
 
 const VARIANT: Record<ButtonVariant, string> = {
@@ -13,6 +13,8 @@ const VARIANT: Record<ButtonVariant, string> = {
   outline: "border border-border-strong bg-surface-base text-text-primary hover:bg-surface-hover",
   ghost: "text-text-primary hover:bg-surface-hover",
   destructive: "bg-status-failed text-brand-on-accent hover:opacity-90",
+  /** Brand accent (Office homes 3166:134394: New document, Draft it, Resume). */
+  accent: "bg-brand-accent text-brand-on-accent hover:opacity-90",
 };
 
 const SIZE: Record<ButtonSize, string> = {

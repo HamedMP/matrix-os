@@ -54,6 +54,11 @@
   --mark-hermes: #0e7490;
   --mark-pi: #ffffff;
   --mark-antigravity: #ffffff;
+  --avatar-violet: #6d28d9;
+  --avatar-cyan: #0e7490;
+  --avatar-amber: #b45309;
+  --avatar-rose: #be123c;
+  --avatar-slate: #475569;
   --computer-violet: #7c3aed;
   --computer-brown: #78350f;
   --computer-pink: #db2777;
@@ -134,6 +139,11 @@
   --mark-hermes: #0e7490;
   --mark-pi: #ffffff;
   --mark-antigravity: #ffffff;
+  --avatar-violet: #6d28d9;
+  --avatar-cyan: #0e7490;
+  --avatar-amber: #b45309;
+  --avatar-rose: #be123c;
+  --avatar-slate: #475569;
   --computer-violet: #a78bfa;
   --computer-brown: #d6b48a;
   --computer-pink: #f472b6;
@@ -242,6 +252,11 @@
   --color-mark-hermes: var(--mark-hermes);
   --color-mark-pi: var(--mark-pi);
   --color-mark-antigravity: var(--mark-antigravity);
+  --color-avatar-violet: var(--avatar-violet);
+  --color-avatar-cyan: var(--avatar-cyan);
+  --color-avatar-amber: var(--avatar-amber);
+  --color-avatar-rose: var(--avatar-rose);
+  --color-avatar-slate: var(--avatar-slate);
   --color-computer-violet: var(--computer-violet);
   --color-computer-brown: var(--computer-brown);
   --color-computer-pink: var(--computer-pink);

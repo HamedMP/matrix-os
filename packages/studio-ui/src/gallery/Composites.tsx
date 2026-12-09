@@ -13,6 +13,7 @@ import { PaletteRow, ProjectRow, SectionHeader, SessionRow, SettingsNavItem, Sid
 import { AppRow, EvidenceChip, IntegrationChip, PermissionRow, Step } from "../components/store";
 import { SwarmIcon } from "../foundations/icons";
 import { Board, Row } from "./Board";
+import { FilesBoards } from "./FilesBoards";
 
 const STATUSES = ["working", "needs-you", "done", "failed", "idle", "offline"] as const;
 const META: Record<(typeof STATUSES)[number], string | undefined> = { working: "2m", "needs-you": undefined, done: undefined, failed: "exit 1", idle: "1h", offline: undefined };
@@ -223,6 +224,7 @@ export function Composites({ notify }: { notify(message: string): void }) {
         </div>
       </Board>
       <SettingsParts notify={notify} />
+      <FilesBoards notify={notify} />
     </div>
   );
 }

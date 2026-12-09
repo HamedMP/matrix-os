@@ -4,7 +4,8 @@
     "status/working, tint/working and tint-text/working: the bound Figma variables are blue (#3b82f6 / #3b82f61a / #1d4ed8, rendered blue on every board); the Foundations swatch labels still say amber. The variables win. Dark working follows status/info Dark.",
     "computer/* and computer-tint/*: section 89. Light tint alpha 0x24, Dark 0x38 where not read directly.",
     "logo/sentinel: the Rabbit mark colour on dark chrome (Figma 1936:32).",
-    "mark/*: harness tile fills from Studio/Agent mark 3030:251 (brand colours, same in both modes)."
+    "mark/*: harness tile fills from Studio/Agent mark 3030:251 (brand colours, same in both modes).",
+    "avatar/*: person tile fills from 15.1 Team 3081:30152 / 3081:30172 / 3081:30190 (unbound fills, same in both modes; white initials)."
   ],
   "color": {
     "surface/base": {
@@ -210,6 +211,26 @@
     "mark/antigravity": {
       "light": "#ffffff",
       "dark": "#ffffff"
+    },
+    "avatar/violet": {
+      "light": "#6d28d9",
+      "dark": "#6d28d9"
+    },
+    "avatar/cyan": {
+      "light": "#0e7490",
+      "dark": "#0e7490"
+    },
+    "avatar/amber": {
+      "light": "#b45309",
+      "dark": "#b45309"
+    },
+    "avatar/rose": {
+      "light": "#be123c",
+      "dark": "#be123c"
+    },
+    "avatar/slate": {
+      "light": "#475569",
+      "dark": "#475569"
     },
     "computer/violet": {
       "light": "#7c3aed",
