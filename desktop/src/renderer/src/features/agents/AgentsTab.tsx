@@ -25,7 +25,7 @@ function AgentsWithRabbits(props: PageProps) {
 }
 
 /** The Agents tab in Electron Desktop (spec 2782; Electron is the visual reference). */
-export default function AgentsTab() {
+export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {
   const generation = useAgentsSourceGeneration(desktopAgentsSource);
   const flag = useDesktopFlagLookup();
   const canOpenComputers = useRegistry(tabSurfaces).some(surface => surface.path === "__computers__");
@@ -34,7 +34,7 @@ export default function AgentsTab() {
   const scope = useSyncExternalStore(useConnection.subscribe, () => `${useConnection.getState().platformHost}|${useConnection.getState().runtimeSlot}`);
   const props: PageProps = {
     store: desktopAgentsInbox.store(), onOpen: open, device: "electron",
-    onOpenComputers: canOpenComputers ? openComputers : undefined,
+    onOpenComputers: canOpenComputers ? openComputers : undefined, onBack,
   };
   return <div key={`${scope}|${generation}`} className="h-full overflow-hidden" style={{ background: "var(--bg-surface)", color: "var(--text-primary)" }}>
     {flag("studio_v2_rabbits") ? <AgentsWithRabbits {...props} /> : <AgentsPage {...props} />}
