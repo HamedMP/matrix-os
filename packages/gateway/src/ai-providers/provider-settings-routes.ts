@@ -20,7 +20,8 @@ const ManagedCreditQuerySchema = z.object({}).strict();
 const RefreshQuerySchema = z.enum(["true", "false"]).optional();
 
 function withCapabilities(snapshot: ProviderSettingsSnapshot, include: boolean, includeModels = false,
-  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false, includeOpenAiConnection = false, includeUpstreamPreference = false): ProviderSettingsSnapshot {
+  includeInventory = false, includeFundingState = false, includeAccountDetails = false, includeChatFunding = false, includeMatrixConnection = false, includeClaudeAccountDetails = false, includeOpenAiConnection = false, includeUpstreamPreference = false,
+  includeAllowanceWindows = false): ProviderSettingsSnapshot {
   const { matrixOpenAiConnection, matrixModelInventory, matrixAnthropicConnection, upstreamPreference, ...baseSnapshot } = snapshot;
   const hiddenModels = new Set(includeUpstreamPreference ? [] :
     snapshot.accessSources.find(source => source.id === MATRIX_BEDROCK_SOURCE_ID)?.eligibleModelIds ?? []);
@@ -58,6 +59,10 @@ function withCapabilities(snapshot: ProviderSettingsSnapshot, include: boolean, 
         ? "credit_required" as const
         : source.readiness.safeReason === "budget_exceeded" && !includeChatFunding
           ? "policy" as const : source.readiness.safeReason;
+      if (source.usage.kind === "subscription_allowance" && !includeAllowanceWindows) {
+        const { windows: _windows, ...usage } = source.usage;
+        return { ...source, usage, readiness: { ...source.readiness, safeReason } };
+      }
       if (source.usage.kind !== "managed_credit" || includeChatFunding) {
         return { ...source, readiness: { ...source.readiness, safeReason } };
       }
@@ -228,6 +233,8 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     if (authError) return authError;
     const refresh = RefreshQuerySchema.safeParse(context.req.query("refresh"));
     const accountDetails = RefreshQuerySchema.safeParse(context.req.query("includeAccountDetails"));
+    const allowanceWindows = RefreshQuerySchema.safeParse(context.req.query("includeAllowanceWindows"));
+    if (!allowanceWindows.success) return invalidRequest(context);
     const claudeAccountDetails = RefreshQuerySchema.safeParse(context.req.query("includeClaudeAccountDetails"));
     const capabilities = RefreshQuerySchema.safeParse(context.req.query("includeCapabilities"));
     const modelCapabilities = RefreshQuerySchema.safeParse(context.req.query("includeModelCapabilities"));
@@ -242,7 +249,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
       const ownerMetadata = options.canReadNativeAccountMetadata?.(context) === true;
       const snapshot = await options.store.getSnapshot({ refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true } : {}) });
       if (options.canReadNativeAccountMetadata && !ownerMetadata) {
-        snapshot.accessSources = snapshot.accessSources.map(source => source.id === "owner_openai_profile"
+        snapshot.accessSources = snapshot.accessSources.map(source => source.id === "owner_openai_profile" || source.id === "owner_claude_profile"
           || source.kind === "harness_profile" && source.harness === "hermes"
           ? { ...source, displayName: source.kind === "harness_profile" ? "Hermes account" : source.displayName,
               usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "read_only", asOf: null } } : source);
@@ -252,7 +259,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
             ? { ...account, displayName: account.authMethod === "api_key" ? "API key" : "Codex account" } : account);
       }
       const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
-      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true"));
+      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true", ownerMetadata && allowanceWindows.data === "true"));
     } catch (error) {
       return handleStoreError(context, error);
     }

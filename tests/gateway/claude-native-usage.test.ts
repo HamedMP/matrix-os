@@ -26,9 +26,9 @@ it("preserves the five-hour summary and publishes independently validated weekly
    { id:"seven_day", label:"Weekly", usedBasisPoints:1400, resetsAt:"2026-10-12T13:00:00.000Z" },
    { id:"seven_day_opus", label:"Opus weekly", usedBasisPoints:0, resetsAt:null },
  ]});
- expect(normalizeClaudeNativeUsage({...raw,five_hour:null},now)).toBeUndefined();
- expect(normalizeClaudeNativeUsage({...raw,five_hour:{utilization:101,resets_at:raw.five_hour.resets_at}},now)).toBeUndefined();
- expect(normalizeClaudeNativeUsage({...raw,five_hour:{utilization:3,resets_at:now.toISOString()}},now)).toBeUndefined();
+ expect(normalizeClaudeNativeUsage({...raw,five_hour:null},now)?.windows?.map(window => window.id)).toEqual(["seven_day"]);
+ expect(normalizeClaudeNativeUsage({five_hour:{utilization:101,resets_at:raw.five_hour.resets_at}},now)).toBeUndefined();
+ expect(normalizeClaudeNativeUsage({five_hour:{utilization:3,resets_at:now.toISOString()}},now)).toBeUndefined();
 });
 it("reads a fresh inference credential only with the native inference scope", async () => {
  const f = await fixture();
