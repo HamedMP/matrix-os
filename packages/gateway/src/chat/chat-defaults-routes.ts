@@ -7,6 +7,7 @@ import {
 import { chatDefaultRouteOffered } from "./chat-defaults-validation.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { ChatDefaultsConflictError, ChatDefaultsLimitError, type ChatDefaultsRepository } from "./chat-defaults-repository.js";
+import { expectedTargetRefusal, processRuntimeIdentity, type RuntimeIdentitySource } from "./expected-target.js";
 import { ws5GateEnabled } from "./ws5-gates.js";
 import { Ws5UnavailableError, ws5RouteFailure, ws5SafeError } from "./ws5-route-errors.js";
 
@@ -38,24 +39,13 @@ export function createChatDefaultsRoutes(options: {
   /** The owner's Provider V3 chat catalog; writes are checked against it (D61) and refused while it is missing. */
   providerCatalog?: { getCatalog(principal: RequestPrincipal): Promise<CanonicalProviderCatalog> } | null;
   /** This gateway's physical computer, as its system info reports it; checked against a guarded write's target. */
-  runtimeIdentity?: () => { machineId: string | null; runtimeSlot: string };
+  runtimeIdentity?: RuntimeIdentitySource;
 }): Hono {
-  const runtimeIdentity = options.runtimeIdentity ?? (() => ({
-    machineId: process.env.MATRIX_MACHINE_ID ?? null, runtimeSlot: process.env.MATRIX_RUNTIME_SLOT ?? "primary",
-  }));
-  /**
-   * A guarded write (hosted Settings) names the owner and computer it is for; the cookie-routed request may have
-   * reached another one. Refuse before any write unless all three match. Unguarded writes are unchanged.
-   */
-  const targetRefusal = (context: Context, principal: RequestPrincipal, target: ChatDefaultsWriteTarget | undefined) => {
-    if (!target) return null;
-    const here = runtimeIdentity();
-    if (!here.machineId) throw new Ws5UnavailableError("runtime machine identity missing");
-    if (target.ownerId === principal.userId && target.machineId === here.machineId && target.runtimeSlot === here.runtimeSlot) return null;
-    return context.json({
-      error: ws5SafeError("chat_unavailable", "This computer or account changed. Reload Settings and try again."),
-    }, 409);
-  };
+  const runtimeIdentity = options.runtimeIdentity ?? processRuntimeIdentity;
+  /** A guarded write (hosted Settings) is refused before any write unless it is for this owner and computer. */
+  const targetRefusal = (context: Context, principal: RequestPrincipal, target: ChatDefaultsWriteTarget | undefined) =>
+    target ? expectedTargetRefusal(context, principal, target, runtimeIdentity(),
+      "This computer or account changed. Reload Settings and try again.") : null;
   const routes = new Hono();
   const access = (context: Context) => {
     const principal = options.getPrincipal(context);
