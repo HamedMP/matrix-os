@@ -76,6 +76,11 @@
     "./store": "./src/store/index.ts",
     "./studio": "./src/studio/index.ts",
     "./agents-orchestration": "./src/agents-orchestration/index.ts",
+    "./agents-mission": "./src/agents-orchestration/mission/index.ts",
+    "./browser-runs": "./src/browser-runs/index.ts",
+    "./academy": "./src/academy/index.ts",
+    "./compute-nodes": "./src/compute-nodes/index.ts",
+    "./setup-import": "./src/setup-import/index.ts",
     "./brain": "./src/brain/index.ts",
     "./growth": "./src/growth/index.ts"
   },
