@@ -1,6 +1,6 @@
 import { StallInspector } from "./StallInspector.js";
 import type { AgentsClient } from "./agents-client.js";
-import { useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button.js";
 import { inboxPill, isNeedsYou, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
 import { inboxRowKey, inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
@@ -60,6 +60,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   const selected = ordered.find((row) => inboxRowKey(row) === selectedKey) ?? ordered[0] ?? null;
   const inspector = useRef<HTMLDivElement>(null);
   const [cycleActionsTarget, setCycleActionsTarget] = useState<HTMLDivElement | null>(null);
+  const [stallStatusTarget, setStallStatusTarget] = useState<HTMLDivElement | null>(null);
   const actions = useInboxActions(store, onOpen);
 
   useEffect(() => {
@@ -78,9 +79,11 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   function rowButton(row: InboxRowModel) {
     const key = inboxRowKey(row);
     const select = () => setSelectedKey(key);
-    if (expanded && isWatchdogRow(row)) return <ActivityWatchdogRow key={key} row={row} now={now}
+    if (expanded && isWatchdogRow(row)) return <Fragment key={key}><ActivityWatchdogRow row={row} now={now}
       selected={row === selected} onSelect={select} cycleActionsRef={setCycleActionsTarget}
-      onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />;
+      onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />
+      {row === selected && row.item.kind === "stalled" && <div className="contents" ref={setStallStatusTarget} />}
+    </Fragment>;
     return <InboxRow key={key} row={row} now={now} selected={row === selected} onSelect={select} />;
   }
 
@@ -97,7 +100,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
         </div>)}
       </section>
       <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "min-h-0 overflow-y-auto p-4 outline-none"}>
-        <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)}
+        <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)} stallStatusTarget={stallStatusTarget}
           approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget)} onAction={type => actions.run(selected, type)} />
       </div>
     </div> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto"
@@ -114,7 +117,7 @@ function isWatchdogRow(row: InboxRowModel): boolean {
   return row.item.source === "watchdog" && (row.item.kind === "stalled" || row.item.kind === "deadlock");
 }
 
-function ItemPreview({ row, onAction, approval, client }: { row: InboxRowModel; client: AgentsClient | null; onAction(type: InboxActionType): Promise<void>; approval?: ReactNode }) {
+function ItemPreview({ row, onAction, approval, client, stallStatusTarget }: { row: InboxRowModel; client: AgentsClient | null; stallStatusTarget: HTMLElement | null; onAction(type: InboxActionType): Promise<void>; approval?: ReactNode }) {
   const pill = inboxPill(row.item.kind);
   const waiting = pill === "needs_you" || pill === "stalled";
   const [pendingAction, setPendingAction] = useState(false);
@@ -130,7 +133,7 @@ function ItemPreview({ row, onAction, approval, client }: { row: InboxRowModel; 
     {row.item.actions.some(action => action.type === "dismiss") && <Button tone="studio" size="sm" variant="ghost" className="mt-2" onClick={() => void run("dismiss")}>Dismiss</Button>}
   </article>;
   return <article aria-label={row.item.title} className="flex flex-col gap-3 rounded-xl border p-4" style={waiting && !stalled ? { borderColor: DOT[pill] } : border}>
-    {stalled && client ? <StallInspector key={row.item.id} client={client} itemId={row.item.id}
+    {stalled && client ? <StallInspector key={row.item.id} client={client} itemId={row.item.id} statusTarget={stallStatusTarget}
       title={row.item.title} subtitle={[row.item.harness, row.computerName].filter(Boolean).join(" · ")} /> : <>
       <div className="flex items-center gap-2">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{rowSubtitle(row.item, row.computerName)}</h2>
