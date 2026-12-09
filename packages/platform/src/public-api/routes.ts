@@ -1,3 +1,4 @@
+import { placementRoutes } from './placement-routes.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
@@ -102,6 +103,8 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
       return 'error';
     }
   }
+
+  routes.route('/', placementRoutes(deps, identify));
 
   // Schema only, readable without a session (spec 2773 Security).
   routes.get('/api/v1/platform/openapi.json', (c) => {
