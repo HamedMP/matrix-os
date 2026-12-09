@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { MissionControlApp, createMissionFixtureClient } from "../../../packages/ui/src/mission-control/index.js";
+import { MissionControlApp, addRef, createMissionFixtureClient, liveRefs, mentionToken } from "../../../packages/ui/src/mission-control/index.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 beforeAll(() => {
@@ -12,6 +12,83 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+describe("composer and breadcrumb review fixes (Greptile #4269)", () => {
+  const two = [
+    { kind: "result" as const, lineageId: "ws9-d1-broker", blockId: "b-br-8", label: "ws9-d1-broker/result · PR #4201", detail: "pull request", archived: false },
+    { kind: "result" as const, lineageId: "ws9-d1-broker", blockId: "b-br-7", label: "ws9-d1-broker/result · Shared-browser suite", detail: "test run", archived: false },
+  ];
+
+  // Fault: two results of one agent share a token, so deleting one still sends both.
+  it("gives each result its own token and sends only mentions left in full", () => {
+    expect(mentionToken(two[0]!)).not.toBe(mentionToken(two[1]!));
+    const text = `Compare @${mentionToken(two[1]!)} only`;
+    expect(liveRefs(text, two)).toEqual([two[1]]);
+    expect(liveRefs(`@${mentionToken(two[0]!)}x`, two)).toEqual([]);
+  });
+
+  // Fault: deleted mentions use up the eight-reference limit, so a new mention loses its content.
+  it("frees the limit from deleted mentions before adding one, and refuses past it", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ ...two[0]!, blockId: `b-x-${i}` }));
+    const next = { ...two[0]!, blockId: "b-x-9" };
+    expect(addRef("no tokens left", many, next)).toEqual([next]);
+    const full = many.map((ref) => `@${mentionToken(ref)}`).join(" ");
+    expect(addRef(full, many, next)).toBeNull();
+  });
+
+  // Fault: a lost reply makes a retry send the same message twice under a new id.
+  it("retries a failed send with the same request id", async () => {
+    const fixture = createMissionFixtureClient({ now });
+    const send = vi.spyOn(fixture.pages, "send").mockRejectedValueOnce(new Error("network"));
+    render(<MissionControlApp client={fixture} initialAgent="coordinator" />);
+    const box = await screen.findByRole("textbox", { name: "Message the agent" });
+    fireEvent.change(box, { target: { value: "Status?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByText("Not sent. Try again.")).toBeTruthy();
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]![0].clientRequestId).toBe(send.mock.calls[0]![0].clientRequestId);
+  });
+
+  it("locks the mention button and picker while sending", async () => {
+    const fixture = createMissionFixtureClient({ now });
+    vi.spyOn(fixture.pages, "send").mockReturnValue(new Promise(() => undefined));
+    render(<MissionControlApp client={fixture} initialAgent="coordinator" />);
+    const box = await screen.findByRole("textbox", { name: "Message the agent" });
+    fireEvent.change(box, { target: { value: "Hi" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Mention" }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  // Fault: Enter during a new search picks a result from the previous query.
+  it("never picks a result from the previous query", async () => {
+    render(<MissionControlApp client={createMissionFixtureClient({ now })} initialAgent="coordinator" />);
+    const box = await screen.findByRole("textbox", { name: "Message the agent" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "@ws9" } });
+    await screen.findByRole("listbox", { name: "Mention" });
+    fireEvent.change(box, { target: { value: "@brain" } });
+    expect(screen.queryByRole("listbox", { name: "Mention" })).toBeNull();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).not.toContain("ws9-d1-broker");
+  });
+
+  // Fault: the first ancestor crumb always went to the Board.
+  it("opens ancestor agents from their crumbs and goes to the Board from its own crumb", async () => {
+    const fixture = createMissionFixtureClient({ now });
+    const original = fixture.pages.get;
+    vi.spyOn(fixture.pages, "get").mockImplementation(async (input, options) => {
+      const page = await original(input, options);
+      // The gateway returns ancestors then the agent, no program crumb.
+      return { ...page, breadcrumbs: page.breadcrumbs.filter((crumb) => crumb.harness !== null) };
+    });
+    render(<MissionControlApp client={fixture} initialAgent="ws9-d1-broker" />);
+    const crumbs = await screen.findByRole("navigation", { name: "Breadcrumbs" });
+    fireEvent.click(await within(crumbs).findByRole("button", { name: "coordinator" }));
+    expect(await screen.findByRole("region", { name: "Child agents" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("button", { name: "Board" }));
+    expect(await screen.findByTestId("mission-board")).toBeTruthy();
+  });
 });
 
 describe("agent page review fixes (P1, P2-5)", () => {
@@ -69,7 +146,7 @@ describe("85.15 Entering a subagent · same view, breadcrumbs back up (85.17 bac
     expect(await within(rail).findByText("Live embed of the PR result")).toBeTruthy();
     fireEvent.click(within(crumbs).getByRole("button", { name: "coordinator" }));
     expect(await screen.findByRole("region", { name: "Child agents" })).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("button", { name: "Studio v2 launch" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumbs" })).getByRole("button", { name: "Board" }));
     expect(await screen.findByTestId("mission-board")).toBeTruthy();
   });
 });
@@ -87,11 +164,11 @@ describe("85.16 @-mention picker · agents, their results, Brain notes, files", 
     expect(within(picker).getByText("[[WS-9 plan]]")).toBeTruthy();
     expect(within(picker).getByText(/up to 8 KB · owner only/)).toBeTruthy();
     fireEvent.keyDown(box, { key: "Enter" });
-    expect((box as HTMLTextAreaElement).value).toBe("Compare @ws9-d1-broker/result ");
+    expect((box as HTMLTextAreaElement).value).toBe("Compare @ws9-d1-broker/result-br-8 ");
     fireEvent.change(box, { target: { value: `${(box as HTMLTextAreaElement).value}with D2a` } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({
-      lineageId: "coordinator", text: "Compare @ws9-d1-broker/result with D2a", refs: [{ lineageId: "ws9-d1-broker", blockId: "b-br-8" }],
+      lineageId: "coordinator", text: "Compare @ws9-d1-broker/result-br-8 with D2a", refs: [{ lineageId: "ws9-d1-broker", blockId: "b-br-8" }],
     })));
   });
 

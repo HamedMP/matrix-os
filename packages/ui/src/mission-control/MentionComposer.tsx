@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUp, AtSign, Brain, FileText, GitPullRequest, Terminal } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { MentionTarget } from "@matrix-os/contracts/agents-mission";
@@ -21,14 +21,26 @@ export function mentionQuery(text: string): string | null {
   return match ? match[1]! : null;
 }
 
-/** The token a picked target inserts ("ws9-d1-broker/result"). */
+/** The token a picked target inserts; a block gets its own suffix so two results of one agent never share one ("ws9-d1-broker/result-br-8"). */
 export function mentionToken(target: MentionTarget): string {
-  return target.label.split(" · ")[0]!;
+  const base = target.label.split(" · ")[0]!;
+  return target.blockId ? `${base}-${target.blockId.replace(/^b-/, "")}` : base;
 }
 
-/** The picked references whose `@token` is still in the message. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The picked references whose complete `@token` is still in the message (not a prefix of a longer word). */
 export function liveRefs(text: string, refs: readonly MentionTarget[]): MentionTarget[] {
-  return refs.filter((ref) => text.includes(`@${mentionToken(ref)}`));
+  return refs.filter((ref) => new RegExp(`(^|\\s)@${escapeRegExp(mentionToken(ref))}(?=$|[\\s.,;:!?)])`).test(text));
+}
+
+/** Adds a reference after dropping ones whose token was deleted; null when the eight-reference limit is still full. */
+export function addRef(text: string, refs: readonly MentionTarget[], target: MentionTarget): MentionTarget[] | null {
+  const live = liveRefs(text, refs);
+  if (live.some((ref) => ref.lineageId === target.lineageId && ref.blockId === target.blockId)) return live;
+  return live.length >= MAX_REFS ? null : [...live, target];
 }
 
 function RefCount({ count }: { count: number }) {
@@ -48,44 +60,60 @@ export interface MentionComposerProps {
 export function MentionComposer({ client, lineageId, onSent }: MentionComposerProps) {
   const [text, setText] = useState("");
   const [refs, setRefs] = useState<MentionTarget[]>([]);
-  const [results, setResults] = useState<MentionTarget[]>([]);
+  // Results remember the query they answer; only those for the current query can be picked.
+  const [found, setFound] = useState<{ query: string; targets: MentionTarget[] }>({ query: "", targets: [] });
   const [active, setActive] = useState(0);
   const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
+  // One id per draft: a retry after a lost reply is the same request, never a second message.
+  const requestId = useRef<string | null>(null);
   const query = mentionQuery(text);
+  const sending = state === "sending";
 
   useEffect(() => {
     if (query === null) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       client.refs.search({ q: query, lineageId }, { signal: controller.signal }).then(
-        (found) => { setResults(found.filter((target) => !target.archived)); setActive(0); },
+        (targets) => { setFound({ query, targets: targets.filter((target) => !target.archived) }); setActive(0); },
         (cause: unknown) => {
           if (controller.signal.aborted) return;
           console.warn("[mission-control] mention search failed", cause instanceof Error ? cause.name : "UnknownError");
-          setResults([]);
+          setFound({ query, targets: [] });
         },
       );
     }, SEARCH_DEBOUNCE_MS);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [client, lineageId, query]);
 
-  const ordered = useMemo(() => GROUPS.flatMap((group) => results.filter((target) => group.kinds.includes(target.kind))), [results]);
-  const open = query !== null && ordered.length > 0;
+  const results = query !== null && found.query === query ? found.targets : [];
+  const ordered = GROUPS.flatMap((group) => results.filter((target) => group.kinds.includes(target.kind)));
+  const open = !sending && ordered.length > 0;
+
+  const edit = (next: string) => {
+    setText(next);
+    if (state === "failed") requestId.current = null;
+    if (state === "failed") setState("idle");
+  };
 
   const pick = (target: MentionTarget) => {
-    setText((prev) => `${prev.replace(/@([^\s@]{0,60})$/, "")}@${mentionToken(target)} `);
-    setRefs((prev) => (prev.length >= MAX_REFS || prev.some((ref) => ref.lineageId === target.lineageId && ref.blockId === target.blockId) ? prev : [...prev, target]));
-    setResults([]);
+    if (sending) return;
+    const next = addRef(text, refs, target);
+    if (!next) return;
+    edit(`${text.replace(/@([^\s@]{0,60})$/, "")}@${mentionToken(target)} `);
+    setRefs(next);
+    setFound({ query: "", targets: [] });
   };
 
   const send = () => {
     const body = text.trim();
-    if (!body || state === "sending") return;
+    if (!body || sending) return;
     setState("sending");
+    // One id per draft: a retry after a lost reply is the same request, never a second message.
+    requestId.current ??= randomUUID();
     // Only mentions still in the text are sent; a deleted token drops its reference.
     const live = liveRefs(body, refs);
-    client.pages.send({ lineageId, text: body, refs: live.map((ref) => ({ lineageId: ref.lineageId, blockId: ref.blockId })), clientRequestId: randomUUID() }).then(
-      () => { setText(""); setRefs([]); setState("idle"); onSent(); },
+    client.pages.send({ lineageId, text: body, refs: live.map((ref) => ({ lineageId: ref.lineageId, blockId: ref.blockId })), clientRequestId: requestId.current }).then(
+      () => { setText(""); setRefs([]); requestId.current = null; setState("idle"); onSent(); },
       (cause: unknown) => {
         console.warn("[mission-control] send failed", cause instanceof Error ? cause.name : "UnknownError");
         setState("failed");
@@ -102,7 +130,7 @@ export function MentionComposer({ client, lineageId, onSent }: MentionComposerPr
       pick(ordered[active]!);
     } else if (open && event.key === "Escape") {
       event.preventDefault();
-      setResults([]);
+      setFound({ query: "", targets: [] });
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       send();
@@ -136,9 +164,9 @@ export function MentionComposer({ client, lineageId, onSent }: MentionComposerPr
         </div>
       ) : null}
       <textarea aria-label="Message the agent" placeholder="Message, or @ to mention an agent or result" value={text} maxLength={8_000} readOnly={state === "sending"}
-        onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown} />
+        onChange={(event) => edit(event.target.value)} onKeyDown={onKeyDown} />
       <div className="mc-row">
-        <Button tone="studio" variant="ghost" size="icon" aria-label="Mention" onClick={() => setText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`)}><AtSign aria-hidden size={14} /></Button>
+        <Button tone="studio" variant="ghost" size="icon" aria-label="Mention" disabled={sending} onClick={() => edit(`${text}${text && !text.endsWith(" ") ? " " : ""}@`)}><AtSign aria-hidden size={14} /></Button>
         <RefCount count={liveRefs(text, refs).length} />
         {state === "failed" ? <span role="alert" className="sx-meta">Not sent. Try again.</span> : null}
         <span className="sx-spacer" />
