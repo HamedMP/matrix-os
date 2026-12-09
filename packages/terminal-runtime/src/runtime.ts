@@ -32,7 +32,7 @@ import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type Termi
 import { readTerminalCommandObservation } from './terminal-command-observation.js';
 import { archiveEndedTerminalTab, TerminalEndedTabArchiveInputSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
 import { TerminalMouseModeState } from "./mouse-mode-state.js";
-import { applyWorkspaceResize, workspaceResizeProposal, type TerminalSizeListener } from "./workspace-resize.js";
+import { applyWorkspaceResize, tabSizingEnabled, workspaceResizeProposal, type TerminalSizeListener } from "./workspace-resize.js";
 import { createViewerOutput } from "./viewer-output.js";
 import { sweepHeldPaneExits, type HeldPaneExitSweepResult } from "./held-pane-exit-sweep.js";
 import type { TerminalExitRecorder } from "./exit-recorder.js";
@@ -192,6 +192,8 @@ interface AttachmentState {
   inputFenced?: true;
   migratedWrite?: (data: Uint8Array) => Promise<void>;
   scrollRead?: { at: number; ttl: number; pending: boolean; result: Promise<TerminalScrollState | null> };
+  /** The tab's own grid when sized per terminal (spec 2772 tab-sizing). */
+  size?: { cols: number; rows: number };
 }
 
 interface InputQueueState {
@@ -644,6 +646,7 @@ export class TerminalRuntime {
       const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
       const tab = workspace.tabs[ref.tabId];
       if (!tab || (expectedIncarnation && terminalTabIncarnation(tab) !== expectedIncarnation)) throw new TerminalRuntimeError("not_found");
+      if (tabSizingEnabled() && storedTabEngine(workspace, tab) === "herdr") return this.resizeTab(ref, input, viewerId);
       if (input.mode === "soft" && !viewerId) return (await this.listWorkspaces()).find((item) => item.id === ref.workspaceId)!;
       await this.sweepStaleViewers();
       const size = workspaceResizeProposal({ ref, size: input.size, mode: input.mode, viewerId, attachments: this.attachments.values() });
@@ -657,6 +660,37 @@ export class TerminalRuntime {
       });
       return updated;
     });
+  }
+
+  /**
+   * Spec 2772 tab-sizing: a herdr terminal owns its PTY, so its grid follows its own
+   * viewers only. Runs inside the caller's workspace mutation. The workspace keeps the
+   * latest size as the default for new tabs; other tabs are neither resized nor told.
+   */
+  private async resizeTab(ref: TerminalRef, input: {
+    mode: "hard" | "soft";
+    size: { cols: number; rows: number };
+  }, viewerId?: string): Promise<TerminalWorkspace> {
+    const key = refKey(ref);
+    const tabView = async () => {
+      const current = (await this.listWorkspaces()).find((item) => item.id === ref.workspaceId)!;
+      const own = this.attachments.get(key)?.size;
+      return own ? { ...current, canonicalSize: { ...own } } : current;
+    };
+    if (input.mode === "soft" && !viewerId) return tabView();
+    await this.sweepStaleViewers();
+    const attachment = this.attachments.get(key);
+    const size = workspaceResizeProposal({ ref, size: input.size, mode: input.mode, viewerId, attachments: attachment ? [attachment] : [] });
+    if (!size) return tabView();
+    const updated = await this.store.updateCanonicalSize(ref.workspaceId, size);
+    if (attachment) attachment.size = { ...size };
+    await applyWorkspaceResize({
+      workspace: updated,
+      resizeSession: async () => {},
+      attachments: attachment ? [attachment] : [],
+      closeEmpty: (attachmentRef) => this.closeAttachment(refKey(attachmentRef)),
+    });
+    return updated;
   }
 
   async terminateTab(refInput: TerminalRef, expectedIncarnation?: string): Promise<void> {
