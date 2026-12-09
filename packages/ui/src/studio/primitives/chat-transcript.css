@@ -108,3 +108,19 @@
 [data-studio-active] [data-testid="message-action-bar"] .message-action-btn svg { width: 12px; height: 12px; color: var(--studio-text-muted); }
 [data-studio-active] [data-testid="message-action-bar"] .message-action-btn:hover { background: var(--studio-surface-hover); }
 [data-studio-active] [data-testid="message-action-bar"] .message-action-label { display: inline; }
+
+/* Composer context row (ComposerContextRow), Figma 3b.3 Studio/Composer `3034:573`: 6 px under the card,
+   8 px inset, 14 px between items, 12 px glyphs, 11/14 caption in muted; the project and permission
+   controls read as text, not bordered buttons. */
+[data-studio-active] [data-testid="composer-context-row"] {
+  gap: 14px; padding: 0 8px; margin-top: -2px; min-height: 14px; flex-wrap: nowrap;
+  font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); --composer-context-color: var(--studio-text-muted);
+}
+[data-studio-active] [data-testid="composer-context-row"] > span { gap: 4px; }
+[data-studio-active] [data-testid="composer-context-row"] svg { width: 12px; height: 12px; flex: none; }
+[data-studio-active] [data-testid="composer-context-row"] button {
+  height: 18px; min-height: 0; width: auto; padding: 0 4px; gap: 4px; border: 0; box-shadow: none;
+  background: transparent; border-radius: var(--studio-radius-sm, 6px);
+  font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-muted);
+}
+[data-studio-active] [data-testid="composer-context-row"] button:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
