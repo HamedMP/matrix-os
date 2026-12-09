@@ -16,7 +16,7 @@ let mockPermission: "granted" | "denied" = "granted";
 jest.mock("@/lib/push-permission-timing", () => ({ readPushPermission: async () => mockPermission }));
 let mockInbox: unknown = null;
 jest.mock("@/lib/inbox/inbox-context", () => ({ useInboxContext: () => ({ inbox: mockInbox, computerCount: 2, viewOf: () => undefined }) }));
-jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeFleet: () => ({ home: null, snapshot: null }) }));
+jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeFleet: () => ({ home: null, snapshot: null }), useHomeMissionNeedsYou: () => [] }));
 
 const NOW = Date.now();
 const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
@@ -28,10 +28,10 @@ function inbox(states: Record<string, ComputerInboxState>): InboxState {
   return { merged: mergeInbox(computers, states, NOW), states, loading: false, inventoryFailed: false, refresh: jest.fn(async () => undefined) };
 }
 
-function renderInbox(value: InboxState, fleet?: Parameters<typeof InboxScreen>[0]["fleet"]) {
+function renderInbox(value: InboxState, fleet?: Parameters<typeof InboxScreen>[0]["fleet"], mission?: Parameters<typeof InboxScreen>[0]["mission"]) {
   return render(
     <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
-      <InboxScreen inbox={value} computerCount={2} viewOf={() => undefined} fleet={fleet} />
+      <InboxScreen inbox={value} computerCount={2} viewOf={() => undefined} fleet={fleet} mission={mission} />
     </SafeAreaInsetsContext.Provider>,
   );
 }
@@ -61,7 +61,7 @@ describe("Inbox (M4.1, M4.3)", () => {
       "a:mac": { kind: "ok", asOf: NOW, items: [] },
     }));
     await act(async () => undefined);
-    const segments = screen.getAllByRole("radio").map((radio) => radio.props.accessibilityLabel);
+    const segments = screen.getAllByRole("radio").filter((radio) => String(radio.props.testID ?? "").startsWith("inbox-segment-")).map((radio) => radio.props.accessibilityLabel);
     expect(segments).toEqual(["Needs you · 1", "Activity", "Done"]);
     expect(screen.getByText("Earlier today")).toBeTruthy();
     fireEvent.press(screen.getByRole("radio", { name: "Done" }));
@@ -86,6 +86,29 @@ describe("Inbox (M4.1, M4.3)", () => {
     expect(onOpen).toHaveBeenCalled();
     fireEvent.press(screen.getByRole("radio", { name: "Activity" }));
     expect(screen.queryByText("Main 31%")).toBeNull();
+  });
+
+  it("adds mission-control rows after the inbox's own and filters by kind (M17.1)", async () => {
+    const ny = (kind: "out_of_usage" | "auth" | "stalled", title: string) => ({ id: `ny_${kind}`, kind, nodeId: "n", agentLabel: "ws9-d2-runs", harness: "claude", computerName: "Main computer", title, detail: "Paused · work saved", actionTarget: null, at: new Date(NOW - 60_000).toISOString() });
+    const onMove = jest.fn();
+    const onSignIn = jest.fn();
+    renderInbox(inbox({ "a:primary": { kind: "ok", asOf: NOW, items: [item("Approve 3 file changes")] }, "a:mac": { kind: "ok", asOf: NOW, items: [] } }), undefined, {
+      items: [ny("out_of_usage", "Claude Max is out until 14:10"), ny("auth", "Codex is signed out"), ny("stalled", "No progress for 42 minutes")],
+      onMove, onSignIn,
+    });
+    await act(async () => undefined);
+    expect(screen.getAllByText("Needs you · 4").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("ws9-d2-runs · claude · Main")).toHaveLength(3);
+    fireEvent.press(screen.getByTestId("mission-row-ny_auth-action"));
+    expect(onSignIn).toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId("mission-row-ny_out_of_usage-action"));
+    expect(onMove).toHaveBeenCalled();
+    expect(screen.queryByTestId("mission-row-ny_stalled-action")).toBeNull();
+    const filters = screen.getAllByRole("radio").filter((r) => String(r.props.testID ?? "").startsWith("needs-you-filter-"));
+    expect(filters.map((r) => r.props.accessibilityLabel)).toEqual(["All 4", "Permissions", "Usage", "Sign-in", "Stalled"]);
+    fireEvent.press(screen.getByTestId("needs-you-filter-usage"));
+    expect(screen.queryByText("Approve 3 file changes")).toBeNull();
+    expect(screen.getByText("Claude Max is out until 14:10")).toBeTruthy();
   });
 
   it("says All caught up only when every computer answered", async () => {

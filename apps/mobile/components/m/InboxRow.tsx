@@ -14,7 +14,10 @@ export interface MInboxRowProps {
   detail: string;
   age: string;
   state: "needs_you" | "failed" | "stalled" | "done";
-  actionLabel: string;
+  /** Null: informational (a mission-control Maybe, or an action that lives elsewhere). */
+  actionLabel: string | null;
+  /** The avatar letter; defaults to the detail line's first letter. */
+  initial?: string;
   /** Shown instead of the action once decided (M4.5, M4.9). */
   outcome?: string | null;
   actionDisabled?: boolean;
@@ -24,14 +27,14 @@ export interface MInboxRowProps {
 }
 
 /** M/Inbox row `3212:226785`: Approval / Permission / Question / Race / Failed. */
-export function MInboxRow({ title, detail, age, state, actionLabel, outcome, actionDisabled, onAction, onPress, testID }: MInboxRowProps) {
+export function MInboxRow({ title, detail, age, state, actionLabel, initial, outcome, actionDisabled, onAction, onPress, testID }: MInboxRowProps) {
   const { theme } = useUnistyles();
   const dot = state === "done" ? theme.v2.colors.success : state === "needs_you" ? theme.v2.colors.action : theme.v2.colors.danger;
   const word = state === "needs_you" ? "Needs you" : state === "done" ? "Done" : state === "stalled" ? "Stalled" : "Failed";
   return (
     <PressableScale testID={testID} accessibilityRole="button" accessibilityLabel={`${title}, ${word}, ${detail}, ${age}`} onPress={onPress} style={styles.row}>
       <View style={styles.avatar}>
-        <Text style={styles.initial}>{detail.slice(0, 1).toUpperCase()}</Text>
+        <Text style={styles.initial}>{(initial ?? detail).slice(0, 1).toUpperCase()}</Text>
         <View style={[styles.dot, { backgroundColor: dot }]} />
       </View>
       {/* Item titles can hold commands, paths and URLs: never in session replay. */}
@@ -42,7 +45,7 @@ export function MInboxRow({ title, detail, age, state, actionLabel, outcome, act
       </MaskedView>
       {outcome ? (
         <Text testID={testID ? `${testID}-outcome` : undefined} style={styles.outcome} numberOfLines={2}>{outcome}</Text>
-      ) : state === "done" ? null : (
+      ) : state === "done" || !actionLabel ? null : (
         <Button testID={testID ? `${testID}-action` : undefined} label={actionLabel} disabled={actionDisabled} onPress={onAction} />
       )}
     </PressableScale>

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { homeComputer } from "@matrix-os/contracts/mobile";
+import { homeComputer, missionOnlyNeedsYou } from "@matrix-os/contracts/mobile";
 
 import { FeatureUnsupportedError, useMobileClient } from "@/lib/client";
 import { useStudioComputers } from "@/lib/studio/use-studio-computers";
@@ -16,4 +16,18 @@ export function useHomeFleet() {
     retry: (failures, error) => !(error instanceof FeatureUnsupportedError) && failures < 1,
   });
   return { home, snapshot: fleet.data ?? null };
+}
+
+/** M17.1: mission control's blocked states the inbox does not carry, from the home computer; empty until it serves them. */
+export function useHomeMissionNeedsYou() {
+  const client = useMobileClient();
+  const home = homeComputer(useStudioComputers().computers);
+  const activity = useQuery({
+    queryKey: ["mission-needs-you", home?.id ?? ""],
+    queryFn: () => client.computer(home!.id).agents.needsYou(),
+    enabled: home !== null,
+    refetchInterval: 30_000,
+    retry: (failures, error) => !(error instanceof FeatureUnsupportedError) && failures < 1,
+  });
+  return activity.data ? missionOnlyNeedsYou(activity.data) : [];
 }

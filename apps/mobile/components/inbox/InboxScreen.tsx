@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { RefreshControl, SectionList, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
@@ -9,10 +9,11 @@ import { MInboxRow } from "@/components/m/InboxRow";
 import { MNavBar } from "@/components/m/NavBar";
 import { MSegmentedControl } from "@/components/m/SegmentedControl";
 import { MFleetStrip } from "@/components/m/FleetStrip";
+import { MissionRow, NeedsYouFilters, type NeedsYouFilter } from "@/components/inbox/MissionNeedsYou";
 import { withRefreshTap } from "@/lib/haptics";
 import { elsewhereMessage, optionLabel, type DecisionView } from "@/lib/inbox/decide";
-import type { MobileFleetSnapshot } from "@matrix-os/contracts/mobile";
-import { ageLabel, inboxEmptyMessage, inboxSegmentSections, needsYouCount, primaryAction, type InboxSegment, type MergedInboxItem } from "@/lib/inbox/model";
+import type { MobileFleetSnapshot, MobileNeedsYouItem } from "@matrix-os/contracts/mobile";
+import { ageLabel, inboxEmptyMessage, inboxSegmentSections, needsYouCategory, needsYouCount, primaryAction, type InboxSegment, type MergedInboxItem } from "@/lib/inbox/model";
 import type { InboxState } from "@/lib/inbox/use-inbox";
 import { mTokens } from "@/lib/m-tokens";
 import { inboxItemHref } from "@/lib/inbox/routes";
@@ -44,7 +45,12 @@ export interface InboxScreenProps {
   viewOf: (item: MergedInboxItem) => DecisionView | undefined;
   /** M17 fleet strip on top of Needs you, once the home computer serves mission control. */
   fleet?: { snapshot: MobileFleetSnapshot; onOpen: () => void } | null;
+  /** M17.1 mission-control rows the inbox does not carry, and their actions. */
+  mission?: { items: MobileNeedsYouItem[]; onMove: () => void; onSignIn: () => void } | null;
 }
+
+type InboxRow = { type: "inbox"; item: MergedInboxItem } | { type: "mission"; item: MobileNeedsYouItem };
+interface InboxRowsSection { key: string; title: string; trailing: string | null; data: InboxRow[] }
 
 type Segment = InboxSegment;
 
@@ -52,7 +58,7 @@ function inboxSubtitle(count: number, computers: number): string {
   return `${count} need${count === 1 ? "s" : ""} you · across ${computers} ${computers === 1 ? "computer" : "computers"}`;
 }
 
-function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNotificationSettings, unsupported, fleet }: {
+function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNotificationSettings, unsupported, fleet, filters }: {
   subtitle: string | undefined;
   count: number;
   segment: Segment;
@@ -61,6 +67,7 @@ function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNo
   onOpenNotificationSettings: InboxScreenProps["onOpenNotificationSettings"];
   unsupported: readonly string[];
   fleet: InboxScreenProps["fleet"];
+  filters: ReactNode;
 }) {
   return (
     <View>
@@ -78,6 +85,7 @@ function InboxHeader({ subtitle, count, segment, onSegment, blockedRow, onOpenNo
           ]}
         />
       </View>
+      {filters}
       {blockedRow ? (
         <View style={styles.inset}>
           <MBanner testID="inbox-push-blocked" tone="info" message={`${blockedRow.title}. ${blockedRow.detail}`} actionLabel={onOpenNotificationSettings ? "Settings" : undefined} onAction={onOpenNotificationSettings} />
@@ -107,7 +115,7 @@ function InboxListEmpty({ empty, segment, onRetry }: { empty: { title: string; d
 }
 
 /** M4.1 Inbox (`3219:4018`): what needs you on every computer, oldest first; honest empty state (M4.3). */
-export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings, fleet }: InboxScreenProps) {
+export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNotificationSettings, fleet, mission }: InboxScreenProps) {
   const router = useRouter();
   const now = useNow(30_000);
   const [segment, setSegment] = useState<Segment>("needs_you");
@@ -117,7 +125,22 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
   const empty = inbox.inventoryFailed
     ? { title: "Couldn't load your computers", detail: "Try again to check their inboxes.", caughtUp: false }
     : inboxEmptyMessage(merged);
-  const sections = inboxSegmentSections(merged, segment, now).map((section) => ({ ...section, key: section.title, data: section.items }));
+  const [filter, setFilter] = useState<NeedsYouFilter>("all");
+  // M17.1: mission control adds only the kinds the inbox does not carry, so nothing shows twice.
+  const missionItems = mission?.items ?? [];
+  const total = count + missionItems.length;
+  const categories = [...merged.needsYou.map((item) => needsYouCategory(item.kind)), ...missionItems.map((item) => needsYouCategory(item.kind))];
+  const shownInbox = filter === "all" ? merged.needsYou : merged.needsYou.filter((item) => needsYouCategory(item.kind) === filter);
+  const shownMission = filter === "all" ? missionItems : missionItems.filter((item) => needsYouCategory(item.kind) === filter);
+  const needsYouSection: InboxRowsSection[] = segment === "needs_you" && shownInbox.length + shownMission.length > 0
+    ? [{ key: "needs_you", title: `Needs you · ${shownInbox.length + shownMission.length}`, trailing: "Oldest first", data: [...shownInbox.map((item) => ({ type: "inbox" as const, item })), ...shownMission.map((item) => ({ type: "mission" as const, item }))] }]
+    : [];
+  const sections: InboxRowsSection[] = [
+    ...needsYouSection,
+    ...inboxSegmentSections(merged, segment, now)
+      .filter((section) => segment !== "needs_you" || (!section.title.startsWith("Needs you") && filter === "all"))
+      .map((section) => ({ key: section.title, title: section.title, trailing: section.trailing, data: section.items.map((item) => ({ type: "inbox" as const, item })) })),
+  ];
 
   const open = (item: MergedInboxItem) => {
     if (item.approval) router.push(inboxItemHref(item.computerId, item.id) as never);
@@ -127,8 +150,9 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
 
   const header = (
     <InboxHeader
-      subtitle={inbox.loading || inbox.inventoryFailed ? undefined : inboxSubtitle(count, computerCount)}
-      count={count}
+      subtitle={inbox.loading || inbox.inventoryFailed ? undefined : inboxSubtitle(total, computerCount)}
+      count={total}
+      filters={segment === "needs_you" && total > 0 ? <NeedsYouFilters categories={categories} selected={filter} onSelect={setFilter} /> : null}
       segment={segment}
       onSegment={setSegment}
       blockedRow={blockedRow}
@@ -143,7 +167,7 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
       <SectionList
         testID="inbox-list"
         sections={sections}
-        keyExtractor={(item) => `${item.computerId}/${item.id}`}
+        keyExtractor={(row) => (row.type === "inbox" ? `${row.item.computerId}/${row.item.id}` : `mission/${row.item.id}`)}
         ListHeaderComponent={header}
         renderSectionHeader={({ section }) => (
           <View style={styles.sectionHeader}>
@@ -160,7 +184,11 @@ export function InboxScreen({ inbox, computerCount, viewOf, blockedRow, onOpenNo
         ListEmptyComponent={inbox.loading ? undefined : (
           <InboxListEmpty empty={(segment === "needs_you" || inbox.inventoryFailed) ? empty : null} segment={segment} onRetry={() => void inbox.refresh()} />
         )}
-        renderItem={({ item }) => {
+        renderItem={({ item: row }) => {
+          if (row.type === "mission") {
+            return <MissionRow item={row.item} onMove={mission?.onMove ?? (() => undefined)} onSignIn={mission?.onSignIn ?? (() => undefined)} />;
+          }
+          const item = row.item;
           const view = viewOf(item);
           const action = primaryAction(item);
           return (
