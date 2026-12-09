@@ -179,9 +179,9 @@ export type ComposerState = "idle" | "streaming" | "disabled";
 /**
  * Studio/Composer (3034:634): radius 16 card, 14px text, context row below (project, branch,
  * computer, access). Send is disabled until there is text; streaming turns it into Stop.
- * ↵ sends, ⇧↵ adds a line.
+ * ↵ sends, ⇧↵ adds a line. `attachments` (AttachmentChip) sit above the text.
  */
-export function Composer({ value, onChange, onSend, onStop, state = "idle", placeholder = "Ask anything. @ files, / commands", model, context, contextEnd, onAttach, onMention, onDictate, autoFocus, className }: {
+export function Composer({ value, onChange, onSend, onStop, state = "idle", placeholder = "Ask anything. @ files, / commands", model, attachments, canSendEmpty = false, context, contextEnd, onAttach, onMention, onDictate, autoFocus, className }: {
   value: string;
   onChange(next: string): void;
   onSend(): void;
@@ -189,6 +189,10 @@ export function Composer({ value, onChange, onSend, onStop, state = "idle", plac
   state?: ComposerState;
   placeholder?: string;
   model?: ReactNode;
+  /** Files added to the next message (AttachmentChip), drawn above the text. */
+  attachments?: ReactNode;
+  /** Send works with no text (attachments alone). */
+  canSendEmpty?: boolean;
   /** Left side of the context row: ComposerContext items. */
   context?: ReactNode;
   /** Right side of the context row (access policy, privacy). */
@@ -201,16 +205,18 @@ export function Composer({ value, onChange, onSend, onStop, state = "idle", plac
 }) {
   const streaming = state === "streaming";
   const disabled = state === "disabled";
-  const canSend = !disabled && (streaming || value.trim().length > 0);
+  const hasContent = value.trim().length > 0 || canSendEmpty;
+  const canSend = !disabled && (streaming || hasContent);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      if (!disabled && value.trim()) onSend();
+      if (!disabled && hasContent) onSend();
     }
   };
   return (
     <div className={cx("flex flex-col gap-1.5", className)}>
       <div className={cx("flex flex-col gap-2.5 rounded-[16px] border bg-surface-raised pt-3 pr-2.5 pb-2.5 pl-3.5 shadow-[var(--shadow-card)] focus-within:border-border-strong", value ? "border-border-strong" : "border-border-default")}>
+        {attachments ? <div className="-ml-0.5 flex flex-wrap gap-1.5">{attachments}</div> : null}
         <textarea
           aria-label="Message"
           value={value}

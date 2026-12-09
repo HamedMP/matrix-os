@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { IconButton } from "../components/button";
 import { Toast } from "../components/feedback";
 import { PageTabs } from "../components/form";
+import { ChatPartsBoards } from "./ChatPartsBoards";
 import { Composites } from "./Composites";
 import { Foundations } from "./Foundations";
 import { Primitives } from "./Primitives";
@@ -62,6 +63,7 @@ export function Gallery() {
         {show("foundations") ? <Foundations theme={theme} /> : null}
         {show("primitives") ? <Primitives notify={notify} /> : null}
         {show("composites") ? <Composites notify={notify} /> : null}
+        {show("composites") ? <ChatPartsBoards notify={notify} /> : null}
       </main>
       <div aria-live="polite" className="fixed top-16 right-6 z-[70] flex flex-col gap-2">
         {notes.map((note) => (

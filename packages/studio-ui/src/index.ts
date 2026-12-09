@@ -37,6 +37,7 @@ export { SettingsCard, SettingsRow, TemplateCard, TerminalCard, StatTile } from 
 export { QuotaBar, quotaTone, ChoiceTile, Swatch, RadioRow, type QuotaTone } from "./components/settings";
 export { TrendChart, SegmentBar, CapBar, niceTicks, type ChartSeries, type BarSegment } from "./components/charts";
 export { MessageUser, MessageAssistant, WorkLog, ToolCallRow, DiffCard, Approval, ModelTrigger, Composer, ComposerContext, type ComposerState, type DiffLine, type ToolCallState } from "./components/chat";
+export { AttachmentChip, type AttachmentState } from "./components/attachment";
 export { ModelMenu, type ModelGroup, type ModelRoute } from "./components/model-menu";
 export { IntegrationChip, Step, EvidenceChip, PermissionRow, AppRow, type IntegrationState, type StepState } from "./components/store";
 export { NavRow, Overline, IconSegmented, FileListHeader, FileRow, ViaChip, ChipButton, DocThumb, FileCard, OutlineRow, type FileColumn } from "./components/files";
