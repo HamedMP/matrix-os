@@ -170,7 +170,7 @@ export default function RuntimeSection() {
       </Card>
       <Card>
         {nodes.selected ? (
-          <ComputeNodeDetailPanel node={nodes.selected} at={nodes.at} client={computeNodesClient()}
+          <ComputeNodeDetailPanel key={nodes.selected.id} node={nodes.selected} at={nodes.at} client={computeNodesClient()}
             onBack={nodes.closeDetail} onRemoved={() => { nodes.closeDetail(); nodes.refresh(); }} />
         ) : ownedTransport ? (
           <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodes.rows}

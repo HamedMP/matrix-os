@@ -62,7 +62,7 @@ function NodeDetail({ nodes }: { nodes: ReturnType<typeof useNodeRows> }) {
   if (!nodes.selected) return null;
   return (
     <SectionFrame>
-      <ComputeNodeDetailPanel node={nodes.selected} at={nodes.at} client={computeNodesClient()}
+      <ComputeNodeDetailPanel key={nodes.selected.id} node={nodes.selected} at={nodes.at} client={computeNodesClient()}
         onBack={nodes.closeDetail} onRemoved={() => { nodes.closeDetail(); nodes.refresh(); }} />
     </SectionFrame>
   );
