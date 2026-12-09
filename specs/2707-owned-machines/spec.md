@@ -657,5 +657,15 @@ without an entitlement, and a second client resolving the same route.
   terminal. A live test must observe the same child PID, continued output
   and a completed agent turn across each replacement.
 
+#### Linux update verification
+
+| Path | Exercised boundary | Remaining qualification |
+| --- | --- | --- |
+| Host bundle apply and rollback | Both use `stop_runtime_services`. Run `bash tests/deploy/customer-vps/gateway-restart-survival.sh bundle` against a user systemd instance. The shared stop function drains a real provider child and an independent Zellij shell continues writing with the same PID. | Full archive install and failure-driven rollback on a disposable installed host. A pre-drain gateway needs a separate idle maintenance window for its first upgrade. |
+| Gateway restart | Run the same script without arguments. Systemd replaces the gateway service while the provider finishes and the terminal continues. The production dispatcher, restart coordinator and signal handler run with a local provider. | External service workers and older Symphony installations need separate workload qualification. |
+| Matrix-node | ENG-781 has signed upgrade, supervised restart and unhealthy rollback tests. Its generated systemd unit has a child-survival test including a negative control for an old control-group unit. | Run a signed full-profile node upgrade and rollback with the elected gateway and terminal attached. Qualify launchd on macOS. |
+| Herdr-core | The real two-binary test in `tests/desktop/local-terminals-host.test.ts` compares the PTY program PID, retained screen, session ID and shell environment after a compatible handover. | Each newly supported core/protocol pair needs the same check. |
+| Electron updater | Run `xvfb-run -a node tests/desktop/fixtures/electron-update-survival.cjs` with `MATRIX_DESKTOP_HC_PREVIOUS_PATH` and `MATRIX_DESKTOP_HC_PATH` set to the old and new binaries. The Linux installer takes a staged test launcher, quits Electron, and starts a second Electron process that reattaches to the same program. A separate local-inference test holds the installer until the final reply. | Channel download, packaged artifact signatures and the macOS updater need release qualification. |
+
 Qualify on disposable local fixtures. Publish a companion site documentation
 PR for supported host platforms and the free onboarding flow after qualification.
