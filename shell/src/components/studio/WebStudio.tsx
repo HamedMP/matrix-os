@@ -104,12 +104,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
   // Opening or activating a tab closes a full page over it, so the requested tab is visible.
-  const open = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
-  const activate = (id: string) => { setPage(null); useWindowManager.getState().restoreAndFocusWindow(id); };
+  // Opening or activating a tab here also leaves Settings. A focus change alone does not: window focus syncs
+  // from the owner's other devices, and Settings must not close under them.
+  const open = useCallback((name: string, path: string) => { setPage(null); setSettingsOpen(false); useWindowManager.getState().openWindow(name, path, 0); }, [setSettingsOpen]);
+  const activate = (id: string) => { setPage(null); setSettingsOpen(false); useWindowManager.getState().restoreAndFocusWindow(id); };
   // Any other focus change (palette focusing an open app, a notification, a deep link) also uncovers the tab.
-  const uncoverFocusedTab = useEffectEvent(() => { setPage(null); if (settingsTakeover) setSettingsOpen(false); });
   useEffect(() => useWindowManager.subscribe((state, previous) => {
-    if (state.focusedWindowId !== previous.focusedWindowId && state.focusedWindowId) uncoverFocusedTab();
+    if (state.focusedWindowId !== previous.focusedWindowId && state.focusedWindowId) setPage(null);
   }), []);
   const openMatrixChat = useCallback(() => open("Chat", "__chat__"), [open]);
   const openOnboardingChat = useCallback((chatId: string | null) => {
