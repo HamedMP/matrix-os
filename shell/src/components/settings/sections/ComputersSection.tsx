@@ -9,6 +9,8 @@ import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
 import { createOwnedComputersFetchTransport } from "@/lib/owned-computers-transport";
+import { COMPUTE_NODES_FLAG, ComputeNodesSettingsPanel } from "@matrix-os/ui/compute-onboarding";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
@@ -33,7 +35,14 @@ const StudioFrame = createContext(false);
 
 /** `studio`: rendered as a Studio Settings page (Figma 3g.8) instead of the Settings window. */
 export function ComputersSection({ studio = false }: { studio?: boolean } = {}) {
-  return <StudioFrame.Provider value={studio}><ComputersContent /></StudioFrame.Provider>;
+  const isFlagOn = useShellFlagLookup();
+  // Figma 87.3: paired matrix-node machines lead the page; owned computers follow.
+  return (
+    <StudioFrame.Provider value={studio}>
+      <ComputeNodesSettingsPanel enabled={isFlagOn(COMPUTE_NODES_FLAG)} />
+      <ComputersContent />
+    </StudioFrame.Provider>
+  );
 }
 
 function ComputersContent() {

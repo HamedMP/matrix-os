@@ -2,6 +2,8 @@ import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons
 import { useMemo, useEffect } from "react";
 import { createOwnedComputersTransport } from "../owned-computers-transport";
 import { OwnedComputersPanel } from "@matrix-os/ui/owned-computers";
+import { COMPUTE_NODES_FLAG, ComputeNodesSettingsPanel } from "@matrix-os/ui/compute-onboarding";
+import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
   matrixComputerAvailabilityLabel,
   type MatrixComputer,
@@ -76,6 +78,7 @@ function ComputerCard({
 }
 
 export default function RuntimeSection() {
+  const isFlagOn = useDesktopFlagLookup();
   const connectionStatus = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const platformHost = useConnection((state) => state.platformHost);
@@ -106,6 +109,8 @@ export default function RuntimeSection() {
 
   return (
     <>
+      {/* Figma 87.3: paired matrix-node machines lead the page; the Matrix computer choice follows. */}
+      <ComputeNodesSettingsPanel enabled={isFlagOn(COMPUTE_NODES_FLAG)} />
       <SettingsSectionHeader
         title="Computers"
         description="Choose the Matrix computer this desktop app connects to."

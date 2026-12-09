@@ -24,6 +24,7 @@ import { openWebStudioApp } from "./use-web-studio-apps";
 import { useWebFirstRun } from "@/stores/studio/web-first-run";
 import { useWebChecklistObservation } from "./use-web-checklist-observation";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
+import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
@@ -97,7 +98,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // (no re-render), so an effect would leave the first open with an empty menu.
   useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh), [liveSessions, terminals.refresh]);
   const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
-  const computers = useMemo(() => [computer], [computer]);
+  // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
+  const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
+  const computers = useMemo(() => [computer, ...nodeComputers], [computer, nodeComputers]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
