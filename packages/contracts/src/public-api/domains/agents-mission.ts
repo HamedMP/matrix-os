@@ -7,7 +7,7 @@ import {
   HeavyQueueItemSchema, JobComputerCreateRequestSchema, JobComputerQuoteSchema, JobComputerSchema, MentionTargetSchema, MissionActivitySchema, MissionId,
   MoveOptionsResponseSchema, MoveRequestSchema, MoveSchema, PageSendRequestSchema, PermissionRuleCreateRequestSchema, PermissionRuleRevokeRequestSchema,
   PermissionRuleSchema, PermissionRulesResponseSchema, ReclaimProposalSchema, ReclaimRequestSchema,
-} from "../../agents-orchestration/mission/index.js";
+} from "#agents-orchestration/mission/index";
 
 /**
  * Swarm mission control (spec 2782 mission-control.md, block-model.md, capacity-and-job-computers.md; Figma 85) as

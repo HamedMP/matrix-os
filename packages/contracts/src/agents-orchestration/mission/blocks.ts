@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { CiStateSchema, MissionId, MissionTimestamp } from "./goals.js";
+import { CiStateSchema, MissionId, MissionTimestamp } from "#agents-orchestration/mission/goals";
 
 /** The agent block model (spec 2782 block-model.md, Figma 85.14-85.18): an agent page is ordered blocks. */
 
