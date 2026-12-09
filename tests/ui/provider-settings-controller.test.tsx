@@ -52,12 +52,14 @@ it("paints saved routes during discovery and caches only the verified result", a
   });
   const pending = controller.refresh({ refresh: false });
   await waitFor(() => expect(controller.getState().snapshot?.revision).toBe(1));
-  expect(controller.getState().snapshotFromCache).toBe(true);
+  expect(controller.getState().discoveryPending).toBe(true);
+  expect(controller.getState().snapshotFromCache).toBe(false);
   expect(cache.get("computer_a")).toBeUndefined();
   complete.resolve(snapshot(2));
   await pending;
   expect(controller.getState().snapshotFromCache).toBe(false);
   expect(cache.get("computer_a")?.revision).toBe(2);
+  expect(controller.getState().discoveryPending).toBe(false);
   controller.dispose();
 });
 

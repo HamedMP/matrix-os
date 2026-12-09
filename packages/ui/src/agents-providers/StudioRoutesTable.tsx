@@ -1,14 +1,29 @@
 import { Fragment, useId, type ComponentProps, type ReactNode } from "react";
+import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { AgentRow, HarnessIcon } from "./AgentRow.js";
 import { ProviderAccordion } from "./ProviderAccordion.js";
 
 export type HarnessRow = ComponentProps<typeof AgentRow> & { paidThrough?: string; model?: string; modelProvider?: string; unavailable?: boolean; disabledRoute?: boolean };
 
-export function StudioRoutesTable({ rows, actions }: { rows: HarnessRow[]; actions?: ReactNode }) {
+type TableRow = Omit<HarnessRow, "onToggle" | "children"> & Partial<Pick<HarnessRow, "onToggle" | "children">>;
+
+export function StudioDiscoveryPreview({ snapshot }: { snapshot: ProviderSettingsSnapshot }) {
+  const saved = snapshot.harnesses.map(row => ({
+    id: row.id, harness: row.harness, name: row.displayName, model: row.route.modelId, status: "Checking", expanded: false,
+  }));
+  const remaining = snapshot.harnessCatalog.filter(entry => !saved.some(row => row.harness === entry.harness))
+    .map(entry => ({ id: `catalog:${entry.harness}`, harness: entry.harness, name: entry.displayName, status: "Checking", expanded: false }));
+  return <div className="matrix-agents-providers" data-studio-routes="true">
+    <StudioRoutesTable rows={[...saved, ...remaining]} checking />
+  </div>;
+}
+
+export function StudioRoutesTable({ rows, actions, checking }: { rows: TableRow[]; actions?: ReactNode; checking?: boolean }) {
   const heading = useId();
   return <section className="matrix-ap-routes">
     <header>
-      <div><h2 id={heading}>Harnesses and model routes</h2><p>One access source per harness.</p></div>
+      <div><h2 id={heading}>Harnesses and model routes</h2>
+        <p role={checking ? "status" : undefined}>{checking ? "Checking agents on this computer…" : "One access source per harness."}</p></div>
       {actions}
     </header>
     <div className="matrix-ap-routes-scroll">
@@ -18,7 +33,7 @@ export function StudioRoutesTable({ rows, actions }: { rows: HarnessRow[]; actio
           const details = `matrix-ap-details-${row.id}`;
           return <Fragment key={row.id}>
             <tr className="matrix-ap-route">
-              <th scope="row"><button id={`${details}-trigger`} type="button" onClick={row.onToggle} aria-expanded={row.expanded} aria-controls={details} aria-describedby={`${details}-source ${details}-model ${details}-status`}>
+              <th scope="row"><button id={`${details}-trigger`} type="button" disabled={!row.onToggle} onClick={row.onToggle} aria-expanded={row.expanded} aria-controls={details} aria-describedby={`${details}-source ${details}-model ${details}-status`}>
                 <HarnessIcon harness={row.harness} />{row.name}
               </button></th>
               <td id={`${details}-source`}>{row.paidThrough ?? "—"}</td>

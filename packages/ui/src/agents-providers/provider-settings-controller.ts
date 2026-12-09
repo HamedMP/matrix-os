@@ -63,6 +63,8 @@ export interface ProviderSettingsControllerState {
   error: string | null;
   /** The snapshot shown is the last verified one from an earlier open; a read has not replaced it yet. */
   snapshotFromCache: boolean;
+  /** Saved routes are visible while the first inventory for this computer is still running. */
+  discoveryPending: boolean;
 }
 
 /**
@@ -229,6 +231,7 @@ export class ProviderSettingsController {
       busy: false,
       error: null,
       snapshotFromCache: cached !== null,
+      discoveryPending: false,
     };
   }
 
@@ -325,7 +328,7 @@ export class ProviderSettingsController {
       const raw = progressive ? await progressive(request.signal, preview => {
         if (!this.disposed && !request.signal.aborted && operationId === this.operationClock && !this.state.snapshot
           && preview.access.mode === "read_only" && !preview.supportedActions.length) {
-          this.update({ snapshot: preview, snapshotFromCache: true });
+          this.update({ snapshot: preview, discoveryPending: true });
         }
       }) : cache && !refresh && !nativeAuthOnly
         ? await cache.read(this.options.identityKey, request.signal,
@@ -355,7 +358,10 @@ export class ProviderSettingsController {
     } catch (error) {
       if (request.signal.aborted) return false;
       console.warn("[provider-settings] Provider settings refresh failed:", error instanceof Error ? error.name : typeof error);
-      if (!this.disposed && operationId >= this.appliedOperationId) this.update({ error: LOAD_ERROR });
+      if (!this.disposed && operationId >= this.appliedOperationId) {
+        this.update({ error: LOAD_ERROR, ...(this.state.discoveryPending && operationId === this.operationClock
+          ? { snapshot: null, discoveryPending: false } : {}) });
+      }
       return false;
     } finally {
       signal?.removeEventListener("abort", abort);
@@ -471,7 +477,8 @@ export class ProviderSettingsController {
         || observedCodexSignIn(previousSnapshot) !== observedCodexSignIn(snapshot));
     const capabilityRefreshRevision = this.state.capabilityRefreshRevision
       + (options.refreshCapabilities || connectionChoicesChanged ? 1 : 0);
-    this.update({ snapshot, selectedHarnessId, connectionAttempt, capabilityRefreshRevision, error: null, snapshotFromCache: false });
+    this.update({ snapshot, selectedHarnessId, connectionAttempt, capabilityRefreshRevision, error: null,
+      snapshotFromCache: false, discoveryPending: false });
     this.options.snapshotCache?.set(this.options.identityKey, snapshot);
     return true;
   }
@@ -554,7 +561,7 @@ export function useProviderSettingsController(
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
 
   useNativeAuthRefresh(controller, options.automaticNativeAuthRefreshEnabled === true);
-  useManagedCreditRefresh(controller, options.automaticCreditRefreshEnabled === true && state.snapshot !== null);
+  useManagedCreditRefresh(controller, options.automaticCreditRefreshEnabled === true && state.snapshot !== null && !state.discoveryPending);
 
   useEffect(() => {
     const effectGeneration = ++lifecycle.effectGeneration;

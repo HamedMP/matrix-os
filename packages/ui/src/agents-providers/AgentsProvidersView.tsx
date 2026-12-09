@@ -1,6 +1,7 @@
 import type { StudioAccountTarget } from "./studio-account-target.js";
 import {BotUseAuthorizationPanel} from "./BotUseAuthorizationPanel.js";
 import { StudioAddAccount } from "./StudioAddAccount.js";
+import { StudioDiscoveryPreview } from "./StudioRoutesTable.js";
 import { Button } from "../Button.js";
 import type { ProviderWorkflowUICapability } from "./types.js";
 import { HarnessWorkflowPanel } from "./HarnessWorkflowPanel.js";
@@ -45,7 +46,12 @@ function supportedActions(snapshot: ProviderSettingsSnapshot): readonly Supporte
   return (snapshot as ProviderSettingsSnapshot & { supportedActions?: readonly SupportedAction[] }).supportedActions ?? [];
 }
 
-export function AgentsProvidersView({
+export function AgentsProvidersView(props: AgentsProvidersViewProps) {
+  if (props.discoveryPending) return <StudioDiscoveryPreview snapshot={props.snapshot} />;
+  return <VerifiedAgentsProvidersView {...props} />;
+}
+
+function VerifiedAgentsProvidersView({
   snapshot,
   studioRoutes = false,
   studioDefaults,
