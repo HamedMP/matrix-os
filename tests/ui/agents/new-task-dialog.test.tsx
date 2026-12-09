@@ -18,6 +18,44 @@ describe("New task dialog (5.3)", () => {
     expect(taskName("!!")).toBe("task");
   });
 
+  it("reports an unavailable project list and retries on the chosen computer without losing the draft", async () => {
+    const loadProjects = vi.fn().mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce(["release"]);
+    const spawn = vi.fn();
+    render(<NewTaskDialog open onClose={vi.fn()} onStarted={vi.fn()} initialComputerId="build"
+      computers={[{ computerId: "build", name: "Build", client: { spawn } as unknown as AgentsClient, running: 0 }]}
+      loadProjects={loadProjects} />);
+    const draft = screen.getByLabelText("Describe the task");
+    fireEvent.change(draft, { target: { value: "Prepare release notes" } });
+    expect(await screen.findByText("Projects unavailable")).toBeVisible();
+    expect(screen.queryByText("home folder")).toBeNull();
+    fireEvent.keyDown(draft, { key: "Enter", ctrlKey: true });
+    expect(spawn).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry projects" }));
+    await screen.findByText("1 on this computer");
+    expect(loadProjects.mock.calls.map(([id]) => id)).toEqual(["build", "build"]);
+    expect(draft).toHaveValue("Prepare release notes");
+    expect(screen.getByTestId("new-task-submit")).toBeEnabled();
+  });
+
+  it("provides one agent tab stop and moves the choice and focus together with arrow keys", async () => {
+    render(<NewTaskDialog open onClose={vi.fn()} onStarted={vi.fn()} initialComputerId="build"
+      computers={[{ computerId: "build", name: "Build", client: {} as AgentsClient, running: 0 }]}
+      loadProjects={async () => []} />);
+    await screen.findByText("home folder");
+    const radios = screen.getAllByRole("radio");
+    const claude = screen.getByRole("radio", { name: "Claude" });
+    const hermes = screen.getByRole("radio", { name: "Hermes" });
+    expect(radios.filter(radio => radio.tabIndex === 0)).toEqual([claude]);
+    claude.focus();
+    fireEvent.keyDown(claude, { key: "ArrowLeft" });
+    expect(hermes).toHaveFocus();
+    expect(hermes).toBeChecked();
+    expect(radios.filter(radio => radio.tabIndex === 0)).toEqual([hermes]);
+    fireEvent.keyDown(hermes, { key: "ArrowDown" });
+    expect(claude).toHaveFocus();
+    expect(claude).toBeChecked();
+  });
+
   it("keeps an open task on its chosen computer when inventory removes it", async () => {
     const spawn = vi.fn();
     const primary = { computerId: "main", name: "Main computer", client: { spawn } as unknown as AgentsClient, running: 0 };

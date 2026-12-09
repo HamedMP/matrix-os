@@ -27,6 +27,7 @@ const ERROR_COPY: Record<string, string> = {
 };
 
 const PROJECT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const RADIO_STEP: Readonly<Record<string, number | undefined>> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 export interface NewTaskComputer { computerId: string; name: string; client: AgentsClient | null; running: number | null }
 
@@ -55,7 +56,8 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
   const [task, setTask] = useState("");
   const [computerId, setComputerId] = useState(openingComputerId);
   const [wasOpen, setWasOpen] = useState(open);
-  const [projectList, setProjectList] = useState<{ computerId: string; ids: string[]; selected: string | null } | null>(null);
+  const [projectList, setProjectList] = useState<{ computerId: string; ids: string[]; selected: string | null; failed: boolean } | null>(null);
+  const [projectAttempt, setProjectAttempt] = useState(0);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [agent, setAgent] = useState<SpawnHarness>("claude");
   const [openTab, setOpenTab] = useState(false);
@@ -77,6 +79,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
   const projects = scopedProjects?.ids ?? [];
   const projectId = scopedProjects?.selected ?? null;
   const loading = projectsLoading || !scopedProjects;
+  const projectsUnavailable = !loading && scopedProjects?.failed;
   function chooseProject(selected: string | null) {
     setProjectList(current => current && current.computerId === loadFrom ? { ...current, selected } : current);
   }
@@ -88,19 +91,19 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
       if (controller.signal.aborted) return;
       setProjectsLoading(false);
       const valid = ids.filter((id) => PROJECT_ID.test(id));
-      setProjectList(current => ({ computerId: loadFrom, ids: valid,
+      setProjectList(current => ({ computerId: loadFrom, ids: valid, failed: false,
         selected: current?.computerId === loadFrom && current.selected && valid.includes(current.selected) ? current.selected : null }));
     }, (failure: unknown) => {
       if (controller.signal.aborted) return;
       console.warn("[agents] project list failed:", failure instanceof Error ? failure.name : "unknown_error");
       setProjectsLoading(false);
-      setProjectList({ computerId: loadFrom, ids: [], selected: null });
+      setProjectList({ computerId: loadFrom, ids: [], selected: null, failed: true });
     });
     return () => controller.abort();
-  }, [open, loadFrom, loadProjects]);
+  }, [open, loadFrom, loadProjects, projectAttempt]);
 
   async function submit() {
-    if (!computer?.client || loading || busy) return;
+    if (!computer?.client || loading || projectsUnavailable || busy) return;
     if (!task.trim()) { setError("Describe the task"); return; }
     const intent = JSON.stringify([computer.computerId, task.trim(), agent, projectId, openTab]);
     if (submission.current?.intent !== intent) submission.current = { intent, id: randomRequestId() };
@@ -152,13 +155,16 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
           </div>
           <div className="agents-new-task-row">
             <span className="agents-new-task-label">Project</span>
-            <Menu label="Project" align="start" container={menuHost} trigger={<button type="button" className="agents-new-task-select" disabled={!computer || loading}>
+            {projectsUnavailable ? <>
+              <span role="status">Projects unavailable</span>
+              <Button tone="studio" variant="ghost" aria-label="Retry projects" onClick={() => setProjectAttempt(attempt => attempt + 1)}>Retry</Button>
+            </> : <Menu label="Project" align="start" container={menuHost} trigger={<button type="button" className="agents-new-task-select" disabled={!computer || loading}>
               <Folder aria-hidden size={16} /><span>{projectId ?? "No project"}</span>
               <small>{!computer ? "" : loading ? "Loading projects…" : projectId ? "" : projects.length ? `${projects.length} on this computer` : "home folder"}</small><ChevronDown aria-hidden size={16} />
             </button>} sections={[{ id: "projects", items: [
               { id: "none", label: "No project", onSelect: () => chooseProject(null) },
               ...projects.map((id) => ({ id: `project:${id}`, label: id, onSelect: () => chooseProject(id) })),
-            ] }]} />
+            ] }]} />}
           </div>
           <div className="agents-new-task-row">
             <span className="agents-new-task-label">Computer</span>
@@ -172,7 +178,16 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
           <div className="agents-new-task-row">
             <span className="agents-new-task-label" id="new-task-agent">Agent</span>
             <div className="agents-new-task-agents" role="radiogroup" aria-labelledby="new-task-agent">
-              {TASK_AGENTS.map((entry) => <button key={entry.id} type="button" role="radio" aria-checked={agent === entry.id}
+              {TASK_AGENTS.map((entry, index) => <button key={entry.id} type="button" role="radio" aria-checked={agent === entry.id}
+                tabIndex={agent === entry.id ? 0 : -1}
+                onKeyDown={(event) => {
+                  const step = RADIO_STEP[event.key];
+                  if (!step) return;
+                  event.preventDefault();
+                  const next = (index + step + TASK_AGENTS.length) % TASK_AGENTS.length;
+                  setAgent(TASK_AGENTS[next]!.id);
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+                }}
                 className="agents-new-task-agent" onClick={() => setAgent(entry.id)}>
                 <span aria-hidden><AgentMark agent={entry.mark} /></span>{entry.label}
               </button>)}
@@ -193,7 +208,7 @@ export function NewTaskDialog({ open, onClose, computers, initialComputerId, loa
         {error ? <p role="alert" className="agents-new-task-error">{error}</p> : null}
         <span className="agents-new-task-spacer" />
         <Button tone="studio" variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button tone="studio" disabled={busy || !computer || loading} onClick={() => void submit()} data-testid="new-task-submit">
+        <Button tone="studio" disabled={busy || !computer || loading || projectsUnavailable} onClick={() => void submit()} data-testid="new-task-submit">
           {busy ? "Starting…" : "Start task"}<span className="agents-new-task-kbd" aria-hidden>{formatShortcut("Mod+Enter")}</span>
         </Button>
       </footer>
