@@ -26,6 +26,7 @@ import { ChatWorkGallery } from "./gallery/ChatWorkGallery.js";
 import { ArchivedGallery } from "./gallery/ArchivedGallery.js";
 import { AccountGallery } from "./gallery/AccountGallery.js";
 import { FirstAgentGallery } from "./gallery/FirstAgentGallery.js";
+import { NewProjectGallery } from "./gallery/NewProjectGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
@@ -121,6 +122,7 @@ export function StudioGallery({ children, showAgentFixtures = false }: StudioGal
       <ExhaustedAccountsGallery />
       <AccountGallery />
       <FirstAgentGallery />
+      <NewProjectGallery />
       <ProviderDefaultsGallery />
       <ProviderComputerGallery />
       <HarnessCatalogGallery />
