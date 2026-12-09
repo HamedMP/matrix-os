@@ -114,9 +114,9 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-async function dial(path: string, runtimeSlot = SLOT, owner = OWNER): Promise<WebSocket> {
+async function dial(path: string, runtimeSlot = SLOT, owner = OWNER, handle = HANDLE): Promise<WebSocket> {
   const { token } = await issueSyncJwt({
-    secret: JWT_SECRET, clerkUserId: owner, handle: HANDLE, runtimeSlot, gatewayUrl: "https://app.matrix-os.com",
+    secret: JWT_SECRET, clerkUserId: owner, handle, runtimeSlot, gatewayUrl: "https://app.matrix-os.com",
   });
   const ws = new WebSocket(`ws://127.0.0.1:${port(platform)}${path}`, {
     headers: { host: "app.matrix-os.com", authorization: `Bearer ${token}`, "x-matrix-desktop-link-admission": "caller-forged" },
@@ -179,10 +179,15 @@ describe("Desktop Link admission for enrolled owned computers", () => {
     expect(tls.connect).not.toHaveBeenCalled();
   });
 
-  it("does not admit a private preview pretending to be Main", async () => {
-    await db.executor.updateTable("user_machines").set({ provisioning_class: "private-preview" })
-      .where("machine_id", "=", MAIN).execute();
-    await assertRefused(await dial(`/vm/${HANDLE}/ws/desktop-link`, "primary"), 403);
+  it("does not admit an owner-authenticated private preview", async () => {
+    const preview = "pv-495-01234567";
+    await insertUserMachine(db, {
+      machineId: "6f1c2b8e-3a4d-4e5f-8a9b-0c1d2e3f4a5d", clerkUserId: OWNER, handle: preview,
+      runtimeSlot: preview, provisioningClass: "private-preview", sourcePr: 495,
+      confirmedBundleVersion: "v2026.12.09-pr495-1-1-abcdef0", status: "running",
+      publicIPv4: "203.0.113.42", provisionedAt: new Date().toISOString(),
+    });
+    await assertRefused(await dial(`/vm/${preview}/ws/desktop-link`, preview, OWNER, preview), 403);
     expect(tls.connect).not.toHaveBeenCalled();
   });
 });
