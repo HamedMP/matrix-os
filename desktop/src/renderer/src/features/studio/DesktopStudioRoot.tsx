@@ -4,8 +4,12 @@ import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
+  masterChatTreeRows,
 } from "@matrix-os/ui/studio";
+import { createWs5ChatClient, useMasterChats } from "@matrix-os/ui";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
+import { desktopWs5Request } from "../chat/use-desktop-chat-branching";
+import { useDesktopStudioV2Chat } from "../chat/use-desktop-studio-v2-chat";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
@@ -204,7 +208,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow the Matrix computers.
   const nodeComputers = useComputeNodeComputers({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId])), ...nodeComputers], [computer, localComputers, fleet, computerId, nodeComputers]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
+  // 5.1 (Figma 3060:17209): the owner's master chats lead the sidebar's Pinned section, global first.
+  const masterClient = useMemo(() => (api ? createWs5ChatClient(desktopWs5Request(api)) : null), [api]);
+  const masters = useMasterChats(masterClient, useDesktopStudioV2Chat() === true);
+  const mastersKey = masters.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
+  const pinned = useMemo(() => masterChatTreeRows(masters), [mastersKey]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search, pinned }), [computers, selection, collapsed, search, pinned]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");

@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
 import type { SidebarRow } from "../model/session-tree.js";
@@ -120,7 +121,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         break;
       case "chat":
         // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
-        element = <SessionRow {...common} level={2} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={0} />;
+        element = <SessionRow {...common} level={2} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={0} icon={row.pinned ? Globe : undefined} />;
         break;
       case "section":
         return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.section} actions={sectionActions?.(row.section)} /></div>;
