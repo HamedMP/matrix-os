@@ -19,6 +19,7 @@ import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { TerminalAgentLogo } from "@/components/terminal/TerminalAgentLogo";
 import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options";
 import { createProviderSettingsTransport } from "@/lib/provider-settings-transport";
+import { useShellSignOut } from "@/lib/use-shell-sign-out";
 import { AddGlyph, BackGlyph } from "../m/icons";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 import { PairComputer } from "./PairComputer";
@@ -178,6 +179,29 @@ export function ProvidersScreen({ onBack, onOpenSettings }: { onBack: () => void
         </ul>
       )}
       <button type="button" onClick={onOpenSettings} className="mx-4 mt-3 flex min-h-11 items-center text-left text-base">All agent and provider settings</button>
+    </div>
+  );
+}
+
+/**
+ * M12.10 Account `3233:11519` on Web Mobile: who is signed in, and Sign out.
+ * Export and delete are Native-only today (Web Desktop has neither).
+ */
+export function AccountScreen({ email, onBack }: { email: string | null; onBack: () => void }) {
+  const signOut = useShellSignOut();
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title="Account" back="Settings" onBack={onBack} />
+      {email ? (
+        <div className="mx-4 mt-2 rounded-[12px] border border-border px-4 py-3">
+          <p className="text-xs text-muted-foreground">Signed in as</p>
+          <p className="truncate text-base">{email}</p>
+        </div>
+      ) : null}
+      <Button variant="outline" className="mx-4 mt-4 min-h-12 border-destructive text-base text-destructive" disabled={signOut.signingOut} onClick={() => void signOut.signOut()}>
+        {signOut.signingOut ? "Signing out…" : "Sign out"}
+      </Button>
+      {signOut.error ? <p role="alert" className="mx-4 mt-2 text-sm text-destructive">{signOut.error}</p> : null}
     </div>
   );
 }

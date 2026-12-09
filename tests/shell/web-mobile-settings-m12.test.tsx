@@ -10,6 +10,8 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({ TerminalA
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => true }));
 vi.mock("../../shell/src/lib/shell-profile.js", () => ({ useShellProfile: () => ({ name: "Hamed Example", email: "hamed@example.com", canSignOut: true }) }));
+const mockSignOut = vi.fn(async () => undefined);
+vi.mock("../../shell/src/lib/use-shell-sign-out.js", () => ({ useShellSignOut: () => ({ signingOut: false, error: null, signOut: mockSignOut }) }));
 const mockChange = vi.fn(async () => undefined);
 vi.mock("../../shell/src/hooks/use-appearance-mode.js", () => ({ useAppearanceMode: () => ({ value: { mode: "dark" }, resolvedMode: "dark", loaded: true, loadError: false, busy: false, error: null, change: mockChange }) }));
 const mockSnapshot = {
@@ -84,7 +86,7 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     expect(profile).toHaveTextContent("HE");
     expect(profile).toHaveTextContent("hamed@example.com");
     const rows = screen.getAllByRole("button").filter((b) => b.dataset.settingsRow);
-    expect(rows.map((b) => b.dataset.settingsRow)).toEqual(["computers", "providers", "rabbits", "notifications", "appearance", "identity", "billing"]);
+    expect(rows.map((b) => b.dataset.settingsRow)).toEqual(["computers", "providers", "rabbits", "notifications", "appearance", "identity", "billing", "account"]);
     expect(within(rows[0]!).getByText("1")).toBeInTheDocument();
     expect(within(rows[4]!).getByText("Dark")).toBeInTheDocument();
   });
@@ -166,5 +168,26 @@ describe("Web Mobile Agents and providers (M12.5 3233:10782)", () => {
     const pi = screen.getByRole("listitem", { name: "Pi" });
     fireEvent.click(within(pi).getByRole("button", { name: "Sign in" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-section", "agents-providers");
+  });
+});
+
+describe("Web Mobile Account (M12.10 3233:11519)", () => {
+  beforeEach(() => {
+    useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null });
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+    mockSignOut.mockClear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows who is signed in and signs out", async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole("button", { name: /^Account/ }));
+    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(screen.getByText("hamed@example.com")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(mockSignOut).toHaveBeenCalled();
   });
 });

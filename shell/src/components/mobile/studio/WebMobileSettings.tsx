@@ -8,22 +8,22 @@ import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useShellProfile } from "@/lib/shell-profile";
 import { useMobileShellStore } from "@/stores/mobile-shell-store";
-import { AppearanceScreen, ComputersScreen, NotificationsScreen, ProvidersScreen, ScreenHeader, useProviderRows } from "./WebMobileSettingsScreens";
+import { AccountScreen, AppearanceScreen, ComputersScreen, NotificationsScreen, ProvidersScreen, ScreenHeader, useProviderRows } from "./WebMobileSettingsScreens";
 
 type SharedSection = "agents-providers" | "notifications" | "identity-personality" | "billing";
-type Screen = "home" | "computers" | "notifications" | "appearance" | "providers";
+type Screen = "home" | "computers" | "notifications" | "appearance" | "providers" | "account";
 
 /** Rows whose screen is the shared Settings section (Web Desktop's), opened over Web Mobile. */
 const SHARED_SECTION: Partial<Record<SettingsRowId, SharedSection>> = {
   identity: "identity-personality",
   billing: "billing",
 };
-const OWN_SCREEN: Partial<Record<SettingsRowId, Screen>> = { computers: "computers", notifications: "notifications", appearance: "appearance", providers: "providers" };
+const OWN_SCREEN: Partial<Record<SettingsRowId, Screen>> = { computers: "computers", notifications: "notifications", appearance: "appearance", providers: "providers", account: "account" };
 const MODE_LABEL = { system: "System", light: "Light", dark: "Dark" } as const;
 
-// swarm-stub: Account (sign out, export, delete; M12.10/M12.11) lands with a shared sign-out hook.
+// Self-hosted runtimes have no billing and no Clerk session to end.
 const WEB_ROWS: ReadonlySet<SettingsRowId> = new Set<SettingsRowId>(
-  ["computers", "providers", "rabbits", "notifications", "appearance", "identity", ...(isSelfHostedRuntime() ? [] : ["billing" as const])],
+  ["computers", "providers", "rabbits", "notifications", "appearance", "identity", ...(isSelfHostedRuntime() ? [] : ["billing" as const, "account" as const])],
 );
 
 function Row({ id, label, value, onPress }: { id: string; label: string; value?: string; onPress: () => void }) {
@@ -49,6 +49,7 @@ export function WebMobileSettings({ computers, onBack }: { computers: readonly S
   const sharedSettings = section ? <Settings open onOpenChange={(open) => { if (!open) setSection(null); }} defaultSection={section} /> : null;
   if (screen === "computers") return <ComputersScreen computers={computers} onBack={home} />;
   if (screen === "appearance") return <AppearanceScreen onBack={home} />;
+  if (screen === "account") return <AccountScreen email={profile.email} onBack={home} />;
   if (screen === "providers") {
     return (
       <>
