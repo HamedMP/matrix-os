@@ -27,7 +27,9 @@ import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAg
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
-import { rememberWebBuiltinRef, webChats, webCurrentComputer, webTabViews, webWindowRef } from "./web-studio-model";
+import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
+import { webStudioComputer } from "./web-studio-terminals";
+import { openWebTerminalRef, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
 
@@ -55,6 +57,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [openedTerminal, setOpenedTerminal] = useState<string | null>(null);
   const [page, setPage] = useState<"apps" | null>(null);
   // Figma 3g.1: with the Studio v2 Settings frame, Settings takes over the sidebar and main pane (no window).
   const settingsFrameOn = useStudioLifecycleEnabled();
@@ -72,7 +75,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);
   useWebChecklistObservation(connected, windows);
-  const computer = useMemo(() => webCurrentComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, windows }), [connected, windows]);
+  // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
+  const terminals = useWebStudioTerminals();
+  const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: terminals.sessions, projects: terminals.projects, now: Date.now() }), [connected, terminals.sessions, terminals.projects]);
   const computers = useMemo(() => [computer], [computer]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
@@ -174,7 +179,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, []);
 
   const openRow = (row: SidebarRow) => {
-    if (row.type === "session") activate(row.session.id);
+    if (row.type === "session") { setPage(null); setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
     else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
   };
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
@@ -214,7 +219,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
             onAddComputer={() => open("Computers", "__computers__")}
-            selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
+            selectedKey={openedTerminal && activeWindow?.path === "__terminal__" ? `s:${COMPUTER_ID}:${openedTerminal}` : null}
           />}
           </div>
         )}
