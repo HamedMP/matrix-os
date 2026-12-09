@@ -14,6 +14,7 @@
   --studio-diff-add-fg: #047857;
   --studio-diff-del-bg: #ef44441a;
   --studio-diff-del-fg: #b91c1c;
+  --studio-logo-mark: #0e3422;
   --studio-overlay-scrim: #00000066;
   --studio-radius-full: 999px;
   --studio-radius-lg: 10px;
@@ -133,6 +134,7 @@
   --studio-diff-add-fg: #6ee7b7;
   --studio-diff-del-bg: #ef444429;
   --studio-diff-del-fg: #fca5a5;
+  --studio-logo-mark: #fafafa;
   --studio-overlay-scrim: #0000009e;
   --studio-ring: #737373;
   --studio-sidebar-hover: #222222;
@@ -190,6 +192,7 @@
     --studio-diff-add-fg: #6ee7b7;
     --studio-diff-del-bg: #ef444429;
     --studio-diff-del-fg: #fca5a5;
+    --studio-logo-mark: #fafafa;
     --studio-overlay-scrim: #0000009e;
     --studio-ring: #737373;
     --studio-sidebar-hover: #222222;

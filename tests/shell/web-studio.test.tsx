@@ -32,6 +32,8 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
 });
 vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection }: { open: boolean; defaultSection?: string }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
+vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
 
 let WebViewHost: typeof import("../../shell/src/components/studio/WebViewHost").WebViewHost;
@@ -145,6 +147,13 @@ describe("Web Studio", () => {
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:apps/notes/index.html")).toBe(true));
   });
 
+  it("the Apps rail item opens the Apps page and Back returns to the tabs", () => {
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "apps page" }));
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+  });
 
   // Fault: an unregistered or third-party view id reaching the Desktop/Canvas mode store (WS-2 launch gate).
   it("refuses an unregistered view id and falls back to Studio", async () => {
@@ -198,6 +207,55 @@ describe("Web Studio", () => {
     expect(screen.getByText("section:integrations")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "nav files" }));
     expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__file-browser__");
+  });
+
+  it("the Apps page keeps the tabs mounted underneath", () => {
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
+    expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+  });
+
+  // Fault (Greptile #4106): selecting a sidebar session or opening a terminal from the sidebar left Apps covering it.
+  it("a sidebar session click and the sidebar's New terminal both close the Apps page", () => {
+    useWindowManager.setState({ windows: [
+      { id: "t1", title: "api", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+      { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
+    ], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    fireEvent.click(screen.getByRole("button", { name: "New…" }));
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+  });
+
+  // Fault: the palette focusing an already-open app left the Apps page covering it.
+  it("any focus change (e.g. the palette focusing an open app) closes the Apps page", () => {
+    useWindowManager.setState({ windows: [
+      { id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+      { id: "w2", title: "Files", path: "__file-browser__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
+    ], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
+    act(() => { useWindowManager.getState().restoreAndFocusWindow("w2"); });
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+  });
+
+  it("selecting a tab while Apps is open closes Apps; covered content is inert", () => {
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    const { container } = render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(container.querySelector(".st-page-covered")).toHaveAttribute("inert");
+    fireEvent.keyDown(window, { key: "1", metaKey: true });
+    expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
   });
 
   it("a corrupt stored value falls back to defaults", async () => {

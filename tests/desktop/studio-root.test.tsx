@@ -203,6 +203,17 @@ describe("Electron Studio root", () => {
     expect(row).toHaveAccessibleName("api, Needs you");
   });
 
+  it("⌘⌥B opens and closes the right panel without touching the tabs", () => {
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
+    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    expect(screen.getByRole("complementary", { name: "Right panel" })).toBeInTheDocument();
+    expect(screen.getByTestId("pane")).toHaveTextContent("Notes:active");
+    fireEvent.keyDown(window, { code: "KeyB", key: "∫", metaKey: true, altKey: true });
+    expect(screen.queryByRole("complementary", { name: "Right panel" })).toBeNull();
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });

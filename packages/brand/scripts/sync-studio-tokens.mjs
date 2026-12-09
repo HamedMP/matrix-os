@@ -37,7 +37,7 @@ function chunk(items, size) {
 }
 
 function sortedVariables(json) {
-  return [...json.variables].sort((a, b) => a.name.localeCompare(b.name));
+  return [...json.variables, ...(json.brandAliases ?? [])].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function renderStudioTokensCss(json) {
