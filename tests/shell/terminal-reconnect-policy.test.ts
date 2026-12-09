@@ -148,4 +148,22 @@ describe("terminal reconnect policy", () => {
     expect(p.mayConnect()).toBe(true);
     expect(p.attempt).toBe(0);
   });
+
+  // Older gateways (packages/gateway/src/herdr/ws.ts fail()) close with 1008 for "Terminal unavailable" (no adapter
+  // yet) and attach_failed, which are runtime failures; WS-1's candidate moves them to 1013. Fault detected: a
+  // terminal stopping for good on a gateway restart. A 44xx close stays definitive even with the generic frame.
+  it("a legacy 1008 after an unavailable/attach_failed/capacity frame backs off; 4404 + attach_failed stops", () => {
+    for (const code of ["unavailable", "attach_failed", "capacity"]) {
+      expect(classifyTerminalClose(1008, code)).toBe("transient");
+      const p = policy();
+      p.opened();
+      p.noteServerError(code);
+      expect(p.closed(1008).kind).toBe("retry");
+    }
+    expect(classifyTerminalClose(1008)).toBe("definitive");
+    expect(classifyTerminalClose(4404, "attach_failed")).toBe("definitive");
+    expect(classifyTerminalClose(4403)).toBe("definitive");
+    expect(classifyTerminalClose(1013, "unavailable")).toBe("transient");
+    expect(classifyTerminalClose(1012)).toBe("transient");
+  });
 });

@@ -17,7 +17,7 @@ const DEFINITIVE_CLOSE_CODES: ReadonlySet<number> = new Set([
   1002, // protocol error
   1003, // unsupported data
   1007, // invalid payload
-  1008, // policy violation (gateway: unauthorized, lease expired, unavailable)
+  1008, // policy violation (gateway: unauthorized, lease expired; see LEGACY_1008_TRANSIENT_ERROR_CODES)
 ]);
 
 /** Gateway error-frame codes sent just before it closes a terminal socket for good. */
@@ -30,12 +30,19 @@ const DEFINITIVE_SERVER_ERROR_CODES: ReadonlySet<string> = new Set([
 const AMBIGUOUS_SERVER_ERROR_CODES: ReadonlySet<string> = new Set(["authorization_failed"]);
 export const AMBIGUOUS_STOP_AFTER = 3;
 
+/**
+ * Runtime failures an older gateway announced before closing with 1008 (herdr/ws.ts `fail()`); WS-1's close-code
+ * candidate sends these as 1013 instead. Only a legacy 1008 is softened: a 44xx close stays definitive.
+ */
+const LEGACY_1008_TRANSIENT_ERROR_CODES: ReadonlySet<string> = new Set(["unavailable", "attach_failed", "capacity"]);
+
 export type TerminalCloseClass = "definitive" | "ambiguous" | "transient";
 
 export function classifyTerminalClose(closeCode: number | undefined, serverErrorCode?: string | null): TerminalCloseClass {
   if (serverErrorCode && DEFINITIVE_SERVER_ERROR_CODES.has(serverErrorCode)) return "definitive";
   if (serverErrorCode && AMBIGUOUS_SERVER_ERROR_CODES.has(serverErrorCode)) return "ambiguous";
   if (closeCode === undefined) return "transient";
+  if (closeCode === 1008 && serverErrorCode && LEGACY_1008_TRANSIENT_ERROR_CODES.has(serverErrorCode)) return "transient";
   // 4400-4499 mirror HTTP 4xx (4401 unauthorized, 4403 forbidden, 4404 not found, 4423 locked).
   if (DEFINITIVE_CLOSE_CODES.has(closeCode) || (closeCode >= 4400 && closeCode <= 4499)) return "definitive";
   // 1000/1001/1005/1006 (abnormal, includes a refused HTTP upgrade), 1011, 1012, 1013, 1014, 4500+.
