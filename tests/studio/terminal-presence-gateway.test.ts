@@ -17,9 +17,9 @@ describe("gatewayTerminalPresence", () => {
   it("lists only the tabs whose agentFacts name it as parent", () => {
     const tabs = {
       "tws_a:tt_1": tab({ agentStatus: "working" }),
-      "tws_a:tt_2": tab({ agentStatus: "working", agentFacts: { parentKey: "tws_a:tt_1" } }),
+      "tws_a:tt_2": tab({ name: "tests", agentStatus: "working", agentFacts: { parentKey: "tws_a:tt_1" } }),
       "tws_a:tt_3": tab({ agentStatus: "idle", agentFacts: { parentKey: "tws_a:tt_9" } }),
     };
-    expect(gatewayTerminalPresence("tws_a:tt_1", tabs, Date.now())?.children?.map((child) => child.id)).toEqual(["tws_a:tt_2"]);
+    expect(gatewayTerminalPresence("tws_a:tt_1", tabs, Date.now())?.children?.map((child) => [child.id, child.title])).toEqual([["tws_a:tt_2", "tests"]]);
   });
 });

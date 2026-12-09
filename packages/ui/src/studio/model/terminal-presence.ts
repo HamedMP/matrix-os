@@ -38,7 +38,8 @@ export function gatewayTerminalPresence(sessionName: string, tabs: Readonly<Reco
     .slice(0, 64)
     .map(([key, child]) => {
       const status = tabAgentStatus(child, { nowMs });
-      return { id: key, title: status.program?.name ?? status.agent ?? "Terminal", status: status.status, agent: status.agent };
+      // The child's own tab name (as its sidebar row), then what runs in it.
+      return { id: key, title: child.name || status.program?.name || status.agent || "Terminal", status: status.status, agent: status.agent };
     });
   return children.length > 0 ? { ...presence, children } : presence;
 }
