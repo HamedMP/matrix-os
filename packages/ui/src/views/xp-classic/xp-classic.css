@@ -1,8 +1,18 @@
-/* Frame 21.8 uses the same XP chrome in both host appearances. */
+/* Frame 21.8 uses the same XP chrome in both appearances. Chat and terminal bodies follow their host theme. */
 .xp-classic {
   --xp-sky: #3a7bd5;
   --xp-title: #245edc;
   --xp-taskbar-height: 36px;
+  --xp-caption-button: #3c6fe0;
+  --xp-close: #d9502f;
+  --xp-icon: #f4f4f4;
+  --xp-start: #3c9a3c;
+  --xp-task: #3c81f3;
+  --xp-active-edge: rgb(255 255 255 / 55%);
+  --xp-white: white;
+  --xp-menu-text: #222;
+  --xp-separator: #ece9d8;
+  --xp-hill: #6fa83a;
   --xp-type: Geist, "Segoe UI", sans-serif;
   isolation: isolate;
 }
@@ -14,7 +24,8 @@
   top: 62.22222%;
   width: 152.77778%;
   height: 77.77778%;
-  background: url("./hill.svg") center / 100% 100% no-repeat;
+  background: var(--xp-hill);
+  mask: url("./hill.svg") center / 100% 100% no-repeat;
 }
 .xp-window {
   position: absolute;
@@ -28,7 +39,7 @@
 }
 .xp-caption, .xp-taskbar, .xp-menu-heading {
   background: var(--xp-title);
-  color: white;
+  color: var(--xp-white);
   font-family: var(--xp-type);
 }
 .xp-caption {
@@ -52,11 +63,11 @@
   padding: 0;
   border: 0;
   border-radius: 4px;
-  background: #3c6fe0;
-  color: white;
+  background: var(--xp-caption-button);
+  color: var(--xp-white);
   font: 14px/20px var(--xp-type);
 }
-.xp-caption .xp-close { background: #d9502f; }
+.xp-caption .xp-close { background: var(--xp-close); }
 .xp-window-body { flex: 1; min-height: 0; overflow: hidden; }
 .xp-shortcuts {
   position: absolute;
@@ -77,12 +88,12 @@
   gap: 4px;
   border: 0;
   padding: 0;
-  color: white;
+  color: var(--xp-white);
   background: transparent;
   font: 12px/16px var(--xp-type);
 }
 .xp-shortcuts button:disabled { opacity: .65; }
-.xp-shortcuts button span { width: 40px; height: 40px; border-radius: 6px; background: #f4f4f4; }
+.xp-shortcuts button span { width: 40px; height: 40px; border-radius: 6px; background: var(--xp-icon); }
 .xp-taskbar {
   position: absolute;
   inset: auto 0 0;
@@ -94,8 +105,8 @@
   padding-right: 8px;
   font-size: 12px;
 }
-.xp-taskbar button { border: 0; color: white; font-family: inherit; }
-.xp-start { height: 100%; padding: 0 18px; background: #3c9a3c; font-size: 13px; font-weight: 600; }
+.xp-taskbar button { border: 0; color: var(--xp-white); font-family: inherit; }
+.xp-start { height: 100%; padding: 0 18px; background: var(--xp-start); font-size: 13px; font-weight: 600; }
 .xp-taskbar [role="toolbar"] { flex: 1; display: flex; gap: 6px; min-width: 0; }
 .xp-taskbar [role="toolbar"] button {
   width: 190px;
@@ -104,24 +115,33 @@
   padding: 0 10px;
   border-radius: 3px;
   text-align: left;
-  background: #3c81f3;
+  background: var(--xp-task);
   font-size: 12px;
 }
-.xp-taskbar [aria-pressed="true"] { box-shadow: inset 0 -2px rgb(255 255 255 / 55%); }
+.xp-taskbar [aria-pressed="true"] { box-shadow: inset 0 -2px var(--xp-active-edge); }
 .xp-classic button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .xp-start-menu {
-  position: absolute;
-  bottom: var(--xp-taskbar-height);
-  left: 0;
   z-index: 10001;
-  width: min(300px, 100%);
-  max-height: 70%;
+  width: min(300px, var(--radix-popover-content-available-width));
+  max-height: min(70vh, var(--radix-popover-content-available-height));
   overflow: auto;
   border: 2px solid var(--xp-title);
   border-radius: 8px 8px 0 0;
-  background: white;
-  color: #222;
+  background: var(--xp-white);
+  color: var(--xp-menu-text);
   font: 12px var(--xp-type);
 }
 .xp-menu-heading { padding: 10px 12px; font-size: 14px; font-weight: 600; }
-.xp-start-actions { display: flex; flex-direction: column; border-top: 1px solid #ece9d8; padding: 4px; }
+.xp-start-actions { display: flex; flex-direction: column; border-top: 1px solid var(--xp-separator); padding: 4px; }
+
+.xp-start-group { display: flex; flex-direction: column; padding: 4px; }
+.xp-start-group strong, .xp-start-group span { padding: 4px 8px; }
+.xp-start-menu button {
+  text-align: left;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.xp-start-menu button:is(:hover, :focus-visible) { background: var(--xp-title); color: var(--xp-white); }

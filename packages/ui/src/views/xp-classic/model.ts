@@ -9,7 +9,7 @@ export type XpItemRef =
   | { kind: "terminal"; id: string; workspaceId: string };
 
 export type WindowBounds = { x: number; y: number; w: number; h: number };
-export interface XpWindow extends WindowBounds { key: string; ref: XpItemRef; minimized: boolean }
+export interface XpWindow extends WindowBounds { key: string; ref: XpItemRef; minimized: boolean; maximized?: boolean }
 /** `windows` is in z-order (last on top); `opened` is first-open order, for the taskbar. */
 export interface XpLayout { version: 1; windows: XpWindow[]; opened: string[]; focused: string | null }
 
@@ -40,6 +40,11 @@ export function focusWindow(layout: XpLayout, key: string): XpLayout {
   const target = layout.windows.find((w) => w.key === key);
   if (!target) return layout;
   return { ...layout, windows: [...layout.windows.filter((w) => w.key !== key), { ...target, minimized: false }], focused: key };
+}
+
+export function toggleMaximizeWindow(layout: XpLayout, key: string): XpLayout {
+  const focused = focusWindow(layout, key);
+  return { ...focused, windows: focused.windows.map(w => w.key === key ? { ...w, maximized: !w.maximized } : w) };
 }
 
 export function minimizeWindow(layout: XpLayout, key: string): XpLayout {
@@ -94,6 +99,7 @@ export function parseLayout(document: unknown): XpLayout {
       key: keyOf(ref), ref,
       x: num(w.x, 80, 0, MAX_COORD), y: num(w.y, 60, 0, MAX_COORD), w: num(w.w, 560, 240, 4_000), h: num(w.h, 440, 160, 4_000),
       minimized: w.minimized === true,
+      ...(w.maximized === true ? { maximized: true } : {}),
     });
   }
   const focusedRaw = (document as { focused?: unknown }).focused;

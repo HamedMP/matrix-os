@@ -55,6 +55,24 @@ describe("XP Classic view (B3, E6)", () => {
     expect(screen.getByTestId(`content-terminal-${TAB}`)).toBe(content);
   });
 
+  it("focuses shortcut choices, restores focus on Escape, and dismisses on outside interaction", async () => {
+    renderView(fakeGateway());
+    const trigger = screen.getByRole("button", { name: "Chats" });
+    fireEvent.click(trigger);
+    const choice = await screen.findByRole("button", { name: "Plan the launch" });
+    await waitFor(() => expect(document.activeElement).toBe(choice));
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(choice, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(trigger);
+    await screen.findByRole("dialog", { name: "Chats" });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    fireEvent.pointerDown(screen.getByRole("toolbar"));
+    await waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  });
+
   // Fault: XP Classic shows its own copies instead of the same chats and terminals as Studio.
   it("opens the same chat and terminal ids as Studio, through the host's own surfaces", async () => {
     const gateway = fakeGateway();
@@ -78,11 +96,12 @@ describe("XP Classic view (B3, E6)", () => {
       fireEvent.click(screen.getByRole("button", { name: "start" }));
       await waitFor(() => screen.getByRole("button", { name: "Plan the launch" }));
       fireEvent.click(screen.getByRole("button", { name: "Plan the launch" }));
+      fireEvent.click(screen.getByRole("button", { name: "Maximize Plan the launch" }));
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
       await waitFor(() => expect(gateway.patches).toHaveLength(1));
       cleanup();
       renderView(gateway);
-      await waitFor(() => expect(screen.getByRole("region", { name: "Plan the launch" })).toBeTruthy());
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore Plan the launch" })).toBeTruthy());
     } finally {
       vi.useRealTimers();
     }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { closeWindow, focusWindow, keyOf, minimizeWindow, openWindow, taskbarItems, type WindowBounds, type XpLayout, type XpItemRef } from "../xp-classic/model";
+import { closeWindow, focusWindow, keyOf, minimizeWindow, openWindow, taskbarItems, toggleMaximizeWindow, type WindowBounds, type XpLayout, type XpItemRef } from "../xp-classic/model";
 import { useXpLayout, type XpLayoutStore } from "../xp-classic/useXpLayout";
 
 export interface WindowedTerminalList { workspaces: { id: string; scope: string; tabs: { id: string; name: string; status: string }[] }[] }
@@ -11,6 +11,7 @@ export interface WindowFrameProps {
   item: XpItemRef;
   computerLabel?: string;
   title: string; active: boolean; x: number; y: number; w: number; h: number; z: number;
+  maximized: boolean; onToggleMaximize(): void;
   onFocus(): void; onMinimize(): void; onClose(): void; children: ReactNode;
 }
 interface DesktopActions {
@@ -89,6 +90,8 @@ export function WindowedView({ loadTerminals, layoutStore, chats = NO_CHATS, ren
         <Frame key={window.key} item={window.ref} {...(computerLabel ? { computerLabel } : {})} title={titleOf(window.key, window.ref)} active={layout.focused === window.key}
           x={window.x} y={window.y} w={window.w} h={window.h} z={index + 1}
           onFocus={() => update((current) => current.focused === window.key && current.windows.at(-1)?.key === window.key ? current : focusWindow(current, window.key))}
+          maximized={window.maximized === true}
+          onToggleMaximize={() => update(current => toggleMaximizeWindow(current, window.key))}
           onMinimize={() => update((current) => minimizeWindow(current, window.key))}
           onClose={() => update((current) => closeWindow(current, window.key))}>
           {renderItem(window.ref)}
