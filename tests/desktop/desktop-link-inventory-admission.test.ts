@@ -12,7 +12,7 @@ async function fixture(readInventory: NonNullable<DesktopLinkServiceOptions["rea
   const machineId = "5e6b2b8e-3a4d-4e5f-8a9b-0c1d2e3f4a5b";
   const service = createDesktopLinkService({
     pairing: { linkIdentity: async () => ({
-      origin: "https://paired.test", machineId, ownerId: "owner", revision: 1,
+      origin: "https://paired.test", machineId, ownerId: "owner", runtimeSlot: "primary", revision: 1,
       deviceId: "e".repeat(64), privateKey: generateKeyPairSync("ed25519").privateKey,
     }) },
     now, home: "/test", deviceName: "Mac", app: { os: "macOS", version: "1" }, readInventory,
