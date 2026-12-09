@@ -9,8 +9,9 @@ export interface BrowserRunsCaller {
 }
 
 /**
- * The transport-backed `BrowserRunsClient` over `client.computer(slot)` (the `browser.*` operations in the
- * WS-2 registry). `callOperation` validates inputs and projects outputs through the same contracts.
+ * The transport-backed `BrowserRunsClient` over a Matrix client's current gateway (`client.call`) or a
+ * named computer (`client.computer(slot)`), for the `browser.*` operations in the WS-2 registry.
+ * `callOperation` validates inputs and projects outputs through the same contracts.
  */
 export function browserRunsClientFor(computer: BrowserRunsCaller): BrowserRunsClient {
   return {
