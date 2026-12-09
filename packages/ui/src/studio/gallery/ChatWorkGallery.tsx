@@ -24,7 +24,7 @@ export function ChatWorkGallery() {
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
         <SupervisedToolApprovalCard
-          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, decline: true }}
+          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, allowForChat: true, decline: true }}
           context="in matrix-os · Main computer"
           onDecision={() => undefined}
         />

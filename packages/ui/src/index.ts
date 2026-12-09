@@ -370,6 +370,7 @@ export { ChatInspectorResizeHandle } from "./chat/ChatInspectorTabs.js";
 export { ChatMenuActionLabel } from "./chat/ChatContextMenu.js";
 export { ChatSourceFilterMenu } from "./chat/ChatContextMenu.js";
 export { SupervisedToolApprovalBar, SupervisedToolApprovalCard } from "./chat/SupervisedToolApprovalCard.js";
+export { ChatApprovalDock, ChatApprovalDockProvider } from "./chat/chat-approval-dock.js";
 
 export { OverflowingChatTitle } from "./chat/OverflowingChatTitle.js";
 
