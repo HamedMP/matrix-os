@@ -9,7 +9,7 @@ export type TerminalMachinesState =
   | { status: "loading" }
   | { status: "signed-out" }
   | { status: "error" }
-  | { status: "ready"; computers: MatrixComputer[]; platformHost: string; sessionKey: string };
+  | { status: "ready"; computers: MatrixComputer[]; platformHost: string; sessionKey: string; runtimeSlot: string };
 
 const AVAILABILITY_REFRESH_MS = 30_000;
 
@@ -36,6 +36,7 @@ export function useTerminalMachines(): { state: TerminalMachinesState; retry: ()
         status: "ready",
         computers: parsed.data.items,
         platformHost: status.platformHost,
+        runtimeSlot: status.runtimeSlot,
         // A replaced credential is a new session even for the same account.
         sessionKey: `${status.platformHost}|${status.handle}|${status.authGeneration}`,
       });

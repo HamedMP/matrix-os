@@ -6,7 +6,7 @@ import { EventEmitter, once } from "node:events";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
@@ -58,8 +58,8 @@ afterEach(async () => {
 });
 afterAll(async () => db.destroy());
 
-function ownerJwt(subject = OWNER): Promise<string> {
-  return new SignJWT({ handle: HANDLE, runtime_slot: "primary", gateway_url: "https://test.example" })
+function ownerJwt(subject = OWNER, runtimeSlot = "primary"): Promise<string> {
+  return new SignJWT({ handle: HANDLE, runtime_slot: runtimeSlot, gateway_url: "https://test.example" })
     .setProtectedHeader({ alg: "HS256" }).setSubject(subject).setIssuer("matrix-os-platform")
     .setAudience("matrix-os-sync").setIssuedAt().setExpirationTime("5m").sign(new TextEncoder().encode(JWT_SECRET));
 }
@@ -69,7 +69,7 @@ function openFixtureSocket(url: string, headers: Record<string, string>): Deskto
   return new WebSocket(url, { headers: { ...headers, ...assertion } }) as unknown as DesktopLinkSocket;
 }
 
-async function computer(callTimeoutMs?: number) {
+async function computer(callTimeoutMs?: number, runtimeSlot = "primary") {
   const app = new Hono();
   app.use("*", authMiddleware(SECRET));
   const ws = createNodeWebSocket({ app });
@@ -78,8 +78,9 @@ async function computer(callTimeoutMs?: number) {
   });
   const env = {
     MATRIX_DESKTOP_PAIRING_ENABLED: "1", MATRIX_DESKTOP_LINK_ENABLED: "1", MATRIX_USER_ID: OWNER, MATRIX_MACHINE_ID: MACHINE,
-    MATRIX_HANDLE: HANDLE, MATRIX_RUNTIME_SLOT: "primary",
+    MATRIX_HANDLE: HANDLE, MATRIX_RUNTIME_SLOT: runtimeSlot, MATRIX_SUBSTRATE: runtimeSlot === "primary" ? "vps" : "owned",
   };
+  vi.stubEnv("MATRIX_RUNTIME_SLOT", runtimeSlot);
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({
     ownerDatabase: db, env, onPairingChanged: (state) => registry.pairingChanged(state),
   }));
@@ -115,10 +116,10 @@ function desktopKeys() {
  * disconnect as the dialog would, and the link identity read from the gateway's
  * current pairing (as `createDesktopPairing().linkIdentity` does over HTTPS).
  */
-function testPairing(origin: string, key: { privateKey: KeyObject; publicKey: string; deviceId: string } = desktopKeys(), subject = OWNER) {
+function testPairing(origin: string, key = desktopKeys(), subject = OWNER, runtimeSlot = "primary") {
   const call = async (path: string, init: RequestInit = {}) => fetch(`${origin}/api/desktop-pairing${path}`, {
     ...init, signal: AbortSignal.timeout(5_000),
-    headers: { Authorization: `Bearer ${await ownerJwt(subject)}`, "content-type": "application/json", ...(init.headers as Record<string, string> ?? {}) },
+    headers: { Authorization: `Bearer ${await ownerJwt(subject, runtimeSlot)}`, "content-type": "application/json", ...(init.headers as Record<string, string> ?? {}) },
   });
   const read = async () => DesktopPairingStateSchema.parse(await (await call("")).json());
   return {
@@ -138,28 +139,29 @@ function testPairing(origin: string, key: { privateKey: KeyObject; publicKey: st
         headers: { "If-Match": desktopPairingRevisionTag({ machineId: MACHINE, deviceId: key.deviceId, revision }) },
       });
     },
-    linkIdentity: vi.fn(async () => {
+    linkIdentity: vi.fn(async (_signal: AbortSignal, slot?: string) => {
+      if (slot !== undefined && slot !== runtimeSlot) return null;
       const response = await call("");
       if (!response.ok) throw new Error("pairing unavailable");
       const state = DesktopPairingStateSchema.parse(await response.json());
       return state.deviceId === key.deviceId
-        ? { origin, ownerId: subject, machineId: state.machineId, deviceId: key.deviceId, revision: state.revision, privateKey: key.privateKey }
+        ? { origin, ownerId: subject, runtimeSlot, machineId: state.machineId, deviceId: key.deviceId, revision: state.revision, privateKey: key.privateKey }
         : null;
     }),
   };
 }
 
-function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore>; loadPreferences?: DesktopLinkPreferenceStore["load"]; credential?: DesktopLinkServiceOptions["credential"] } = {}) {
+function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore>; loadPreferences?: DesktopLinkPreferenceStore["load"]; credential?: DesktopLinkServiceOptions["credential"]; runtimeSlot?: string } = {}) {
   const userData = mkdtempSync(join(tmpdir(), "desktop-link-"));
   cleanup.push(() => rmSync(userData, { recursive: true, force: true }));
-  const pairing = testPairing(origin);
+  const pairing = testPairing(origin, undefined, OWNER, options.runtimeSlot);
   const keys = { key: pairing.key };
   const core = options.core ?? createFakeHerdrCore();
   const sockets: DesktopLinkSocket[] = [];
   const preferences = createDesktopLinkPreferenceStore(userData, () => {});
   const service: DesktopLinkService = createDesktopLinkService({
     pairing,
-    credential: options.credential ?? (() => ownerJwt()),
+    credential: options.credential ?? ((slot) => ownerJwt(OWNER, slot)),
     consent: ALLOW_ALL,
     openCore: async () => core.connect(),
     preferences: { ...preferences, load: options.loadPreferences ?? preferences.load },
@@ -183,6 +185,20 @@ function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdr
 const until = (check: () => boolean, ms = 5_000) => vi.waitFor(() => { if (!check()) throw new Error("waiting"); }, { timeout: ms, interval: 10 });
 
 describe("Desktop link service", () => {
+  it("links and stops the paired owned computer by its exact runtime slot", async () => {
+    const runtimeSlot = "owned-0a1b2c3d";
+    const { origin, registry } = await computer(undefined, runtimeSlot);
+    const { service, pairing, sockets } = mac(origin, { runtimeSlot });
+    await service.start();
+    await pairing.pair();
+    await service.enable(runtimeSlot, "Owned computer");
+    await until(() => service.statuses().some(link => link.slot === runtimeSlot && link.state === "on"));
+    expect(new URL((sockets[0] as unknown as WebSocket).url).searchParams.get("runtime")).toBe(runtimeSlot);
+    expect(pairing.linkIdentity).toHaveBeenLastCalledWith(expect.any(AbortSignal), runtimeSlot);
+    expect(registry.online(pairing.key.deviceId)).toBe(true);
+    await service.disable(runtimeSlot);
+    await until(() => !registry.online(pairing.key.deviceId));
+  });
   it("keeps the paired Mac reachable when a window cancels quitting", async () => {
     const { origin, registry } = await computer();
     const { service, keys, pairing, core } = mac(origin);
@@ -432,7 +448,7 @@ describe("Desktop link service", () => {
       const key = desktopKeys();
       const sockets: Array<{ closed: number | null }> = [];
       const service = createDesktopLinkService({
-        pairing: { key, linkIdentity: async () => ({ origin: "https://computer.test", ownerId: OWNER, machineId: MACHINE, deviceId: key.deviceId, revision: 1, privateKey: key.privateKey }) } as never,
+        pairing: { key, linkIdentity: async () => ({ origin: "https://computer.test", ownerId: OWNER, runtimeSlot: "primary", machineId: MACHINE, deviceId: key.deviceId, revision: 1, privateKey: key.privateKey }) } as never,
         credential: async () => "token", consent: ALLOW_ALL, openCore: async () => createFakeHerdrCore().connect(),
         preferences: createDesktopLinkPreferenceStore(userData, () => {}), home: tmpdir(), deviceName: "desktop", app: { version: "0.9.0", os: "macOS" },
         createSocket: () => {

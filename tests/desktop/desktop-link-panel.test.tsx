@@ -29,9 +29,9 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-function Harness() {
+function Harness({ runtimeSlot }: { runtimeSlot?: string } = {}) {
   const link = useDesktopLink();
-  return <DesktopLinkPanel link={link} />;
+  return <DesktopLinkPanel link={link} runtimeSlot={runtimeSlot} />;
 }
 
 describe("Desktop link panel", () => {
@@ -45,6 +45,19 @@ describe("Desktop link panel", () => {
     expect(screen.queryByRole("region", { name: "Computers using this device" })).toBeNull();
   });
 
+  it("shows and controls an owned link even while the Main connection remains visible", async () => {
+    const runtimeSlot = "owned-0a1b2c3d";
+    render(<Harness runtimeSlot={runtimeSlot} />);
+    expect(await screen.findByRole("button", { name: "Pair this device with your computer…" })).toBeTruthy();
+    emit("desktop-link:changed", { slot: "primary", computerName: "Main", state: "on" });
+    emit("desktop-link:changed", { slot: runtimeSlot, computerName: "Owned computer", state: "on" });
+    expect(screen.queryByText("Pair this device with your computer…")).toBeNull();
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual([
+      "Main can use this device", "Owned computer can use this device",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Stop Owned computer using this device" }));
+    await waitFor(() => expect(window.operator.invoke).toHaveBeenCalledWith("desktop-link:disable", { slot: runtimeSlot }));
+  });
   it("links nothing itself: pairing happens in 2698's native dialog, which main opens", async () => {
     render(<Harness />);
     expect(screen.queryByRole("status")).toBeNull();
