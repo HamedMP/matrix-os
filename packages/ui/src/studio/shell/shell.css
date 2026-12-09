@@ -36,6 +36,10 @@
 .st-page-header-meta { font: var(--studio-text-small); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .st-page-header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
 .st-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; padding: 8px 12px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised); color: var(--studio-text-primary); font: var(--studio-text-small); }
+/* A notice placed inside a padded list (Agents Activity) instead of at the top of a page. */
+.st-notice[data-inline] { margin: 0; flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.st-notice[data-inline] > :last-child:is(button) { margin-left: auto; }
+.st-notice-icon { color: var(--studio-text-muted); flex: none; }
 
 .st-resize-handle { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; z-index: 2; }
 .st-resize-handle:hover, .st-resize-handle[data-dragging="true"] { background: color-mix(in srgb, var(--studio-ring) 35%, transparent); }
