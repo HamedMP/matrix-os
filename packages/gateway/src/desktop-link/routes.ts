@@ -16,7 +16,8 @@ import {
 } from "@matrix-os/contracts/desktop-link";
 import { DESKTOP_LINK_SEEN_INTERVAL_MS, DesktopPairingRepository, type DesktopPairingDatabase } from "../desktop-pairing/database.js";
 import { verifyDeviceProof } from "../desktop-pairing/proof.js";
-import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer, readVerifiedRuntimeJwtExpiry, SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
+import { readDesktopPairingRuntime, type DesktopPairingRuntime } from "../desktop-pairing/runtime.js";
+import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer, readVerifiedRuntimeJwtExpiry } from "../request-principal.js";
 import { createDesktopLink, type DesktopLink } from "./link.js";
 import { createDesktopLinkRegistry, type DesktopLinkRegistry } from "./registry.js";
 
@@ -30,20 +31,16 @@ export const DESKTOP_LINK_MAX_BINARY_BYTES = 4 * 1024 * 1024;
 // backoff; more than this is a loop or abuse.
 const MAX_ADMISSIONS_PER_MINUTE = 30;
 
-export interface DesktopLinkConfig { ownerId: string; machineId: string }
+export type DesktopLinkConfig = DesktopPairingRuntime;
 
 /**
  * The owner and computer this gateway serves, or null when the desktop link is
  * off or misconfigured. The link rides on 2698 pairing, so it needs the same
- * gate as the pairing routes: pairing on, primary computer, owner, machine id, handle.
+ * gate as the pairing routes: pairing on and a hosted primary or enrolled owned computer.
  */
 export function readDesktopLinkConfig(env: NodeJS.ProcessEnv = process.env): DesktopLinkConfig | null {
   if (env.MATRIX_DESKTOP_LINK_ENABLED !== "1" || env.MATRIX_DESKTOP_PAIRING_ENABLED !== "1") return null;
-  if (!env.MATRIX_HANDLE || env.MATRIX_RUNTIME_SLOT !== "primary") return null;
-  const ownerId = env.MATRIX_USER_ID ?? env.MATRIX_CLERK_USER_ID;
-  const machineId = z.uuid().safeParse(env.MATRIX_MACHINE_ID);
-  if (!ownerId || !SAFE_PRINCIPAL_USER_ID.test(ownerId) || !machineId.success) return null;
-  return { ownerId, machineId: machineId.data.toLowerCase() };
+  return readDesktopPairingRuntime(env);
 }
 
 /** The pairing routes' own gate (2698): only a signed-in desktop may open the link. */
