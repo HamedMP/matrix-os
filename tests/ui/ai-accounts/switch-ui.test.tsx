@@ -22,13 +22,16 @@ const event = {
 };
 
 describe("SwitchToast", () => {
-  it("names the new account with Undo, and shows nothing for other outcomes", () => {
-    const onUndo = vi.fn();
-    const { rerender, container } = render(<SwitchToast event={event} onUndo={onUndo} onDismiss={() => undefined} />);
-    expect(screen.getByRole("status").textContent).toContain("Switched to Team seat");
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    expect(onUndo).toHaveBeenCalledTimes(1);
-    rerender(<SwitchToast event={{ ...event, outcome: "exhausted", toLabel: null }} onUndo={onUndo} onDismiss={() => undefined} />);
+  it("keeps a paused session on its source while a replacement executor is unavailable", () => {
+    const onResume = vi.fn();
+    const onDismiss = vi.fn();
+    const { rerender, container } = render(<SwitchToast event={{ ...event, outcome: "asked", window: "week", resumeAvailable: false }} onResume={onResume} onDismiss={onDismiss} />);
+    expect(screen.getByRole("alert").textContent).toContain("This session is paused.");
+    expect(screen.queryByRole("button", { name: /Resume on/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Keep paused" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onResume).not.toHaveBeenCalled();
+    rerender(<SwitchToast event={event} onResume={onResume} onDismiss={onDismiss} />);
     expect(container.textContent).toBe("");
   });
 });
