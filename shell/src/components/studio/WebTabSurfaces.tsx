@@ -66,6 +66,8 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
         persistence={win.terminalPersistence ?? "durable"}
         embeddedChrome
         sessionList={false}
+        // A tab that isn't shown keeps its layout but no panes, so it opens no /ws/terminal/tab until shown.
+        suspended={!active}
       />
       </StudioPaneChromeContext.Provider>
       </div>

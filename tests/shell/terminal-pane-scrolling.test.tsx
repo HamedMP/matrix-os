@@ -431,7 +431,7 @@ class WebSocketMock {
   });
   onopen: (() => void) | null = null;
   onmessage: ((event: unknown) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: { code?: number }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(public url: string) {
@@ -716,7 +716,7 @@ describe("TerminalPane scrolling", () => {
         };
         return 750 as unknown as ReturnType<typeof window.setTimeout>;
       }
-      if (typeof timeout === "number" && timeout >= 800 && timeout <= 1_200) {
+      if (typeof timeout === "number" && timeout >= 250 && timeout <= 500) {
         runReconnect = () => {
           if (typeof handler === "function") handler(...args);
         };
@@ -724,6 +724,8 @@ describe("TerminalPane scrolling", () => {
       }
       return nativeSetTimeout(handler, timeout, ...args);
     });
+    // The second retry waits 250-500 ms (equal jitter at its floor), clear of the 750 ms banner timer.
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
 
     try {
       await act(async () => {
@@ -749,7 +751,111 @@ describe("TerminalPane scrolling", () => {
       await waitFor(() => expect(view.getByText("Reconnecting terminal...")).toBeTruthy());
     } finally {
       setTimeoutSpy.mockRestore();
+      randomSpy.mockRestore();
     }
+  });
+
+  // Fault detected (QA trace on 3c74c669e7): refused attaches re-opened /ws/terminal/tab about 40 times
+  // a second, because a viewport re-measure after each close reconnected at once, ahead of the backoff.
+  describe("a refused terminal socket", () => {
+    function renderCanonicalPane(paneId: string) {
+      return render(
+        <TerminalPane paneId={paneId} cwd="" theme={theme} isFocused sessionId={TERMINAL_REF_KEY} isClosing={false}
+          shouldCacheOnUnmount={() => false} shouldDestroyOnUnmount={() => false} onFocus={() => {}} />,
+      );
+    }
+
+    function captureLongTimers() {
+      const nativeSetTimeout = window.setTimeout.bind(window);
+      const scheduled: Array<{ delay: number; run: () => void }> = [];
+      const spy = vi.spyOn(window, "setTimeout").mockImplementation((handler, timeout, ...args) => {
+        if (typeof timeout === "number" && timeout >= 250 && timeout !== 750) {
+          scheduled.push({ delay: timeout, run: () => { if (typeof handler === "function") handler(...args); } });
+          return (10_000 + scheduled.length) as unknown as ReturnType<typeof window.setTimeout>;
+        }
+        return nativeSetTimeout(handler, timeout, ...args);
+      });
+      return { scheduled, restore: () => spy.mockRestore() };
+    }
+
+    async function closeAndRemeasure(socket: WebSocketMock, code: number) {
+      await act(async () => {
+        socket.onclose?.({ code });
+      });
+      await act(async () => {
+        for (const observer of ResizeObserverMock.instances) observer.trigger();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+
+    it("re-attaches only when its growing backoff comes due, never on a viewport re-measure", async () => {
+      renderCanonicalPane("pane-refused-backoff");
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      const timers = captureLongTimers();
+      const reconnectDelays: number[] = [];
+      try {
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const before = timers.scheduled.length;
+          await closeAndRemeasure(WebSocketMock.instances.at(-1)!, 1006);
+          expect(WebSocketMock.instances).toHaveLength(attempt + 1);
+          const reconnect = timers.scheduled.slice(before).at(0)!;
+          reconnectDelays.push(reconnect.delay);
+          await act(async () => { reconnect.run(); });
+          await waitFor(() => expect(WebSocketMock.instances).toHaveLength(attempt + 2));
+        }
+      } finally {
+        timers.restore();
+      }
+      reconnectDelays.forEach((delay, attempt) => {
+        expect(delay).toBeGreaterThanOrEqual(250 * 2 ** attempt);
+        expect(delay).toBeLessThanOrEqual(500 * 2 ** attempt);
+      });
+    });
+
+    it.each([
+      ["a policy close", 1008, null],
+      ["an authorization_failed error frame", 1005, "authorization_failed"],
+    ])("stops on %s and shows the pane disconnected", async (_label, code, errorCode) => {
+      const view = renderCanonicalPane(`pane-refused-stop-${code}`);
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      const timers = captureLongTimers();
+      try {
+        const socket = WebSocketMock.instances[0]!;
+        if (errorCode) {
+          await act(async () => {
+            socket.onmessage?.({ data: JSON.stringify({ type: "error", terminalRef: TERMINAL_REF, code: errorCode, message: "Terminal operation unavailable" }) });
+          });
+        }
+        const before = timers.scheduled.length;
+        await closeAndRemeasure(socket, code);
+        expect(timers.scheduled.slice(before)).toEqual([]);
+      } finally {
+        timers.restore();
+      }
+      expect(WebSocketMock.instances).toHaveLength(1);
+      expect(view.getByText("Terminal disconnected")).toBeTruthy();
+    });
+
+    it("waits while the page is hidden and re-attaches once it is shown", async () => {
+      renderCanonicalPane("pane-refused-hidden");
+      await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
+      const timers = captureLongTimers();
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      try {
+        const before = timers.scheduled.length;
+        await closeAndRemeasure(WebSocketMock.instances[0]!, 1006);
+        expect(timers.scheduled.slice(before)).toEqual([]);
+        expect(WebSocketMock.instances).toHaveLength(1);
+        Reflect.deleteProperty(document, "visibilityState");
+        await act(async () => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await waitFor(() => expect(WebSocketMock.instances).toHaveLength(2));
+      } finally {
+        Reflect.deleteProperty(document, "visibilityState");
+        timers.restore();
+      }
+    });
   });
 
   // Fault detected (#3529 live fix): the gateway ends attaches to a gone Herdr terminal
