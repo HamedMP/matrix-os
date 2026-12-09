@@ -7,7 +7,7 @@ export {
   resolveNewChatSelection, NEW_CHAT_DEFAULT_UNAVAILABLE, PROJECT_DEFAULT_UNAVAILABLE,
   type NewChatSelectionSource, type ResolvedNewChatSelection,
 } from "./resolve-new-chat-selection.js";
-export { chatRowStatus, chatRowStatusKind, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
+export { chatRowStatus, chatRowStatusKind, chatRowStudioStatus, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
