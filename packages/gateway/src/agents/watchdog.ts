@@ -159,7 +159,7 @@ export function startWatchdog(options: {
       });
       // A stall episode starts with a new item or one that had cleared; a longer stall only updates its item.
       const episode = item !== null && (!existing || existing.state === "resolved" || existing.state === "expired");
-      if (episode) await appendAgentEvent(trx, { ownerId, type: "watchdog.stall", subjectKind: "node", subjectId: node.id, revision: node.revision, payload: { nodeId: node.id, name: node.name }, at });
+      if (episode) await appendAgentEvent(trx, { ownerId, type: "watchdog.stall", subjectKind: "node", subjectId: node.id, revision: node.revision, payload: { nodeId: node.id, name: node.name, goal: (node.labels as Record<string, string> | null)?.goal ?? null }, at });
       return { changed: item !== null, episode };
     });
   }

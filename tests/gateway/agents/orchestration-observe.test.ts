@@ -51,3 +51,19 @@ it("replays the committed status event and advances the stream cursor only throu
   expect(page).toMatchObject({ ok: true, result: { events: [{ event: { type: "node.status", subjectId: "worker" } }] } });
   expect(services.stream.size()).toBe(0);
 });
+
+it("wakes a goal driver once on a result after its cursor even when the worker still reports working", async () => {
+  const { appendAgentEvent } = await import("../../../packages/gateway/src/agents/events.js");
+  await fixture.db.transaction().execute(async trx => {
+    await appendAgentEvent(trx, { ownerId: OWNER, type: "result.published", subjectKind: "node", subjectId: "worker", revision: 1,
+      payload: { goal: "tests", path: "agents/results/tests/test-1.md", state: "done", seq: 1 } });
+  });
+  const result = await call("agents.wait", { goal: "tests", after: 0, until: "any", timeoutMs: 0 });
+  expect(result).toMatchObject({ ok: true, result: { reason: "result", nodeId: "worker", cursor: 1 } });
+  expect(await call("agents.wait", { goal: "tests", after: 1, until: "any", timeoutMs: 0 })).toMatchObject({ result: { reason: "timeout", cursor: 1 } });
+  expect(await call("agents.wait", { goal: "unrelated", after: 0, until: "any", timeoutMs: 0 })).toMatchObject({ result: { reason: "timeout", cursor: 1 } });
+});
+
+it("returns a missing-node reason through the wait verb", async () => {
+  expect(await call("agents.wait", { nodeId: "missing", timeoutMs: 0 })).toMatchObject({ ok: true, result: { reason: "not_found" } });
+});

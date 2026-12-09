@@ -67,19 +67,32 @@ export function createAgentObservations(db: Kysely<AgentsDatabase>, stream: Agen
         incomplete: Boolean(data.incomplete || data.screen.length > limit || data.history.length > limit || node.agent_status === "working") };
     },
     wait(owner: string, input: AgentWaitInput, signal?: AbortSignal): Promise<AgentWaitResult> {
-      return observe<AgentWaitResult>(stream, owner, null, input.timeoutMs, signal, frame => {
-        if (frame.type === "resync_required") return { reason: "resync" };
-        if (frame.type !== "event" || frame.event.subjectKind !== "node") return;
-        const node = AgentNodeSchema.safeParse((frame.event.payload as { node?: unknown } | null)?.node);
-        if (node.success) return condition(node.data, input);
-      }, reason => ({ reason }), async () => {
+      let cursor = input.after ?? 0;
+      return observe<AgentWaitResult>(stream, owner, input.after ?? null, input.timeoutMs, signal, frame => {
+        if (frame.type === "resync_required") return { reason: "resync", cursor: frame.seq };
+        if (frame.type === "ready" && input.after === undefined) cursor = frame.seq;
+        if (frame.type !== "event") return;
+        cursor = frame.seq;
+        if (frame.event.subjectKind !== "node") return;
+        const { type, subjectId, payload } = frame.event;
+        if (type === "result.published" || type === "watchdog.stall") {
+          const forTarget = input.nodeId ? subjectId === input.nodeId : (payload as { goal?: unknown } | null)?.goal === input.goal;
+          const reason = type === "result.published" ? "result" : "stalled";
+          if (forTarget && (input.until === "any" || input.until === reason)) return { reason, nodeId: subjectId, cursor };
+          return;
+        }
+        const node = AgentNodeSchema.safeParse((payload as { node?: unknown } | null)?.node);
+        const match = node.success ? condition(node.data, input) : undefined;
+        if (match) return { ...match, cursor };
+      }, reason => ({ reason, cursor }), async () => {
+        if (input.after !== undefined) return;
         const query = rows(owner);
         const nodes = input.nodeId ? await query.where("id", "=", input.nodeId).execute()
           : await query.where(sql<boolean>`labels ->> 'goal' = ${input.goal}`).orderBy("last_progress_at", "desc").limit(256).execute();
-        if (input.nodeId && !nodes.length) throw new AgentsError("not_found");
+        if (input.nodeId && !nodes.length) return { reason: "not_found", cursor };
         for (const row of nodes) {
           const match = condition(nodeFromRow(row), input);
-          if (match) return match;
+          if (match) return { ...match, cursor };
         }
       });
     },

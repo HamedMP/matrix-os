@@ -5,12 +5,13 @@ import { AgentsEventTypeSchema, AgentsSubjectKindSchema } from "#agents-orchestr
 const timeout = z.number().int().min(0).max(8_000);
 export const AgentWaitInputSchema = z.strictObject({
   nodeId: NodeIdSchema.optional(), goal: z.string().min(1).max(128).optional(),
-  until: z.enum(["any", "done", "blocked", "idle"]).default("any"), timeoutMs: timeout.default(8_000),
+  after: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  until: z.enum(["any", "done", "blocked", "idle", "result", "stalled"]).default("any"), timeoutMs: timeout.default(8_000),
 }).refine(value => Boolean(value.nodeId) !== Boolean(value.goal), "Choose a node or a goal");
 export type AgentWaitInput = z.output<typeof AgentWaitInputSchema>;
 export const AgentWaitResultSchema = z.strictObject({
-  reason: z.enum(["idle", "done", "blocked", "failed", "removed", "timeout", "cancelled", "resync", "unavailable"]),
-  nodeId: NodeIdSchema.optional(),
+  reason: z.enum(["idle", "done", "blocked", "failed", "removed", "timeout", "cancelled", "resync", "unavailable", "result", "stalled", "not_found"]),
+  cursor: z.number().int().nonnegative().optional(), nodeId: NodeIdSchema.optional(),
 });
 export type AgentWaitResult = z.output<typeof AgentWaitResultSchema>;
 export const AgentEventPageInputSchema = z.strictObject({
