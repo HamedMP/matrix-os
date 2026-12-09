@@ -317,7 +317,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={settingsTakeover ? "settings" : page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={settingsTakeover ? "settings" : page ?? (pageActive && activeRail ? activeRail : railPane.activeId)} isFlagOn={shellFlagLookup} onSelect={(id) => {
           // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
           if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);

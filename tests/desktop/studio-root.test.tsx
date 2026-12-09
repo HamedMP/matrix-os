@@ -55,13 +55,15 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 describe("Electron Studio root", () => {
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
-    const { registerStudioBuiltins, registerTabSurface, tabSurfaces } = await import("@matrix-os/ui/studio");
+    const { registerRailItem, registerStudioBuiltins, registerTabSurface, railItems, STUDIO_RAIL_ICONS, tabSurfaces } = await import("@matrix-os/ui/studio");
     registerStudioBuiltins();
-    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
+    if (!railItems.get("page-rail")) registerRailItem({ id: "page-rail", label: "Page rail", icon: STUDIO_RAIL_ICONS.agents });
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", railId: "page-rail", page: true, component: () => null });
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
     const first = useTabs.getState().activeTabId;
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const shell = () => document.querySelector(".st-shell");
+    const railButton = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
     const openPage = () => act(() => {
       useTabs.getState().openTab({ kind: "studio", title: "Page test", studioRef: { kind: "builtin", computerId: "local", path: "__page-test__" } });
       activateStudioTab(useTabs.getState().activeTabId!);
@@ -69,6 +71,9 @@ describe("Electron Studio root", () => {
     openPage();
     expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
     expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    // QA receipt (fid-polish 5a15ef5): the rail kept Studio current on the Agents page; the page's rail is current.
+    expect(railButton("Page rail")).toHaveAttribute("aria-current", "page");
+    expect(railButton("Studio")).not.toHaveAttribute("aria-current");
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useTabs.getState().activeTabId).toBe(first);
     expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();

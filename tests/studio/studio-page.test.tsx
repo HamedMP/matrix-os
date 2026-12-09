@@ -4,6 +4,8 @@
 // Faults detected: page metadata lost for a registered surface, a page header without Back when hosted,
 // Back that does not call the host, a header showing Back when the surface is not a page.
 import React from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +14,19 @@ import { registerTabSurface, StudioPageHeader, tabSurfaceMeta, tabSurfaces } fro
 afterEach(() => { cleanup(); tabSurfaces.clear(); });
 
 const Empty = () => null;
+
+// QA receipt (fid-polish 5a15ef5): the Agents tab row jumped ~10px between Running and Activity because the
+// header grew with its actions; a fixed-height header keeps everything below it in place.
+it("the page header has a fixed height, not a minimum", () => {
+  // jsdom gives import.meta.url an http: scheme here, so read from the repo root (Vitest's working directory).
+  const css = readFileSync(join(process.cwd(), "packages/ui/src/studio/shell/shell.css"), "utf8");
+  const start = css.indexOf(".st-page-header {");
+  expect(start).toBeGreaterThanOrEqual(0);
+  const rule = css.slice(start, css.indexOf("}", start));
+  expect(rule).toMatch(/[^-]height:\s*56px;/);
+  expect(rule).not.toMatch(/min-height/);
+  expect(rule).toMatch(/flex:\s*none;/);
+});
 
 describe("Studio page mode", () => {
   it("a page surface's metadata says page; others do not", () => {

@@ -402,16 +402,21 @@ describe("Web Studio", () => {
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
-    const { registerTabSurface, studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
-    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
+    const { registerRailItem, registerTabSurface, railItems, STUDIO_RAIL_ICONS, studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
+    if (!railItems.get("page-rail")) registerRailItem({ id: "page-rail", label: "Page rail", icon: STUDIO_RAIL_ICONS.agents });
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", railId: "page-rail", page: true, component: () => null });
     useWindowManager.setState({ windows: [{ id: "t1", title: "First", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "t1" });
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     const shell = () => document.querySelector(".st-shell");
+    const railButton = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
     const openPage = () => act(() => { studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__page-test__" }); });
     openPage();
     expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
     expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    // QA receipt (fid-polish 5a15ef5): the rail kept Studio current on the Agents page; the page's rail is current.
+    expect(railButton("Page rail")).toHaveAttribute("aria-current", "page");
+    expect(railButton("Studio")).not.toHaveAttribute("aria-current");
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useWindowManager.getState().focusedWindowId).toBe("t1");
     expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();

@@ -31,7 +31,8 @@
 .st-full-page { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--studio-surface-base); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); }
 .st-full-page-back { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--studio-border-default); }
 /* A page surface's header row (Figma 4.3 `3064:23613`): Back to app · title · meta, actions at the right. */
-.st-page-header { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 12px 28px 4px 24px; min-width: 0; }
+/* Fixed height: the tab row below must not move when the actions change (Running vs Activity). */
+.st-page-header { display: flex; flex: none; align-items: center; gap: 12px; height: 56px; padding: 8px 28px 0 24px; min-width: 0; }
 .st-page-header-title { margin: 0; font: var(--studio-text-heading); color: var(--studio-text-primary); white-space: nowrap; }
 .st-page-header-meta { font: var(--studio-text-small); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .st-page-header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
