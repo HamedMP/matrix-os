@@ -32,6 +32,12 @@ export const APPROVAL_HOLD_DEFAULT_MS = 120_000;
 export const APPROVAL_HOLD_MAX_MS = 300_000;
 /** One `await` poll never exceeds this (below the 90 s wait cap and proxy idle limits). */
 export const APPROVAL_AWAIT_MAX_MS = 60_000;
+/**
+ * A card takes an answer only while its hook proves it is still waiting (APR-4): registering
+ * grants this much, and every `await` poll renews it for the poll plus this much. A hook that
+ * is gone (killed, fallen back to the pane) lets it lapse, and the card says "Answer in the pane".
+ */
+export const APPROVAL_HOOK_LEASE_MS = 15_000;
 export const APPROVAL_SUMMARY_MAX = 240;
 
 const DigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -144,10 +150,16 @@ export const ApprovalAppliedRequestSchema = z.object({
   revision: z.number().int().min(1),
 }).strict();
 
-/** The pane answered the prompt itself (a later hook of the same agent session in the same tab, APR-5). */
+export const APPROVAL_PANE_PROMPTS_MAX = 16;
+/**
+ * The pane answered the prompt itself (a later hook of the same agent session in the same tab, APR-5).
+ * `requests` names the prompts that pane raised, by the public request id registration returned:
+ * only those resolve, never the session's other approvals.
+ */
 export const ApprovalPaneResolvedRequestSchema = z.object({
   caller: TerminalCallerInputSchema,
   sessionGeneration: SessionGenerationSchema,
+  requests: z.array(z.string().regex(/^[0-9a-f]{32}$/)).min(1).max(APPROVAL_PANE_PROMPTS_MAX),
 }).strict();
 
 /**

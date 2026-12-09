@@ -32,6 +32,10 @@ export const RaceMetricsSchema = z.object({
   tokens: z.number().int().min(0).nullable(),
   testsPassed: z.number().int().min(0).nullable(),
   testsTotal: z.number().int().min(0).nullable(),
+  /** RAC-4: the test command finished (counts stay null when no parser read its output). */
+  testsRan: z.boolean().optional(),
+  /** Its exit code; null when it timed out or could not start. */
+  testsExitCode: z.number().int().nullable().optional(),
   filesChanged: z.number().int().min(0).nullable(),
   additions: z.number().int().min(0).nullable(),
   deletions: z.number().int().min(0).nullable(),
@@ -48,9 +52,11 @@ export const RaceEntrySchema = z.object({
   workspaceId: z.string().max(128).nullable(),
   tabId: z.string().max(128).nullable(),
   state: RaceEntryStateSchema,
-  /** Generic reason when failed ("worktree", "spawn", "crash"); never raw errors. */
-  failure: z.enum(["worktree", "spawn", "crash"]).nullable(),
+  /** Generic reason when failed ("worktree", "spawn", "crash", "exit" = the agent exited with an error); never raw errors. */
+  failure: z.enum(["worktree", "spawn", "crash", "exit"]).nullable(),
   metrics: RaceMetricsSchema,
+  /** RAC-6: after a pick, a losing worktree is "removed", or "kept" when removing it could lose work. */
+  worktreeState: z.enum(["removed", "kept"]).nullable().optional(),
 }).strict();
 export type RaceEntry = z.infer<typeof RaceEntrySchema>;
 

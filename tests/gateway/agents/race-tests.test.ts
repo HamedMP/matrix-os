@@ -1,4 +1,4 @@
-import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { access, readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -45,6 +45,15 @@ describe("race test runner", () => {
     const keys = (await readFile(join(dir, "keys.txt"), "utf8")).split(",");
     expect(keys).not.toContain("UPGRADE_TOKEN");
     expect(keys.filter((key) => !["CI", "HOME", "LANG", "NODE_ENV", "PATH"].includes(key))).toEqual([]);
+  });
+
+  it("does not spawn a test process for an already-aborted signal", async () => {
+    const result = await runTests({
+      argv: [process.execPath, "-e", "require('fs').writeFileSync('started', 'yes')"],
+      cwd: dir, home: dir, signal: AbortSignal.abort(), timeoutMs: 1_000,
+    });
+    await expect(access(join(dir, "started"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(result).toEqual({ exitCode: null, timedOut: false, counts: null, output: "" });
   });
 
   it("kills the whole process group on timeout and leaves no child behind", async () => {

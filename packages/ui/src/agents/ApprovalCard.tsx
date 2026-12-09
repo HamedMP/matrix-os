@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { digestPrefix, type AgentApproval, type ApprovalDecision } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { PILL_STYLE } from "./inbox-presentation.js";
@@ -80,21 +81,22 @@ export function ApprovalCard({ client, approvalId, device, onSettled, autoFocus 
       setPhase({ kind: "error" });
     }
   }
-  const approveOnce = useEffectEvent(() => { void decide("allow_once"); });
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (phase.kind !== "ready" || !phase.approval.options.some(option => option.decision === "allow_once")) return;
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      void decide("allow_once");
+    }
+  });
 
   useEffect(() => {
-    if (phase.kind !== "ready" || !autoFocus) return;
-    function onKey(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-        event.preventDefault();
-        approveOnce();
-      }
-    }
+    if (!autoFocus) return;
+    const onKey = (event: KeyboardEvent) => handleShortcut(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase.kind, autoFocus]);
+  }, [autoFocus]);
 
-  return <ApprovalPhaseView phase={phase} now={now} onDecide={(decision) => { void decide(decision); }} />;
+  return <ApprovalPhaseView shortcutEnabled={autoFocus} phase={phase} now={now} onDecide={(decision) => { void decide(decision); }} />;
 }
 
 /** What happened to an approval that this surface did not decide (or that settled). */
@@ -107,7 +109,7 @@ function approvalOutcomeText(approval: AgentApproval): string {
   return "Prompt changed: review again";
 }
 
-function ApprovalPhaseView({ phase, now, onDecide }: { phase: Phase; now: number; onDecide(decision: ApprovalDecision): void }) {
+function ApprovalPhaseView({ phase, now, shortcutEnabled, onDecide }: { shortcutEnabled: boolean; phase: Phase; now: number; onDecide(decision: ApprovalDecision): void }) {
   if (phase.kind === "loading") return <p className="text-xs" style={muted}>Loading approval…</p>;
   if (phase.kind === "error") return <p role="alert" className="text-xs">Approval unavailable · open the pane to answer</p>;
 
@@ -132,7 +134,7 @@ function ApprovalPhaseView({ phase, now, onDecide }: { phase: Phase; now: number
         onClick={() => onDecide(option.decision)}
         className="rounded-md border px-2.5 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-60"
         style={index === 0 ? { background: "var(--studio-action-primary, var(--primary))", color: "var(--studio-action-primary-fg, var(--primary-foreground))", borderColor: "transparent" } : border}>
-        {deciding && phase.decision === option.decision ? `${option.label}…` : option.label}{index === 0 ? <span className="ml-1.5 opacity-70" aria-hidden="true">⌘↵</span> : null}
+        {deciding && phase.decision === option.decision ? `${option.label}…` : option.label}{shortcutEnabled && option.decision === "allow_once" ? <span className="ml-1.5 opacity-70" aria-hidden="true">{formatShortcut("Mod+Enter")}</span> : null}
       </button>)}
     </div>
     <p className="text-[11px]" style={muted}>

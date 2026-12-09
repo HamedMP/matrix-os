@@ -23,6 +23,8 @@ export const WaitEdgeSchema = z.object({
   target: WaitPartySchema,
   reason: WaitReasonSchema,
   leaseExpiresAt: z.string(),
+  /** Present on the selected cycle when the producer knows when the wait began. */
+  startedAt: z.string().datetime().optional(),
 }).strict();
 export type WaitEdge = z.infer<typeof WaitEdgeSchema>;
 

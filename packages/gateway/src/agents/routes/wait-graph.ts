@@ -33,6 +33,17 @@ export function createAgentsWaitGraphRoutes(context: AgentsRouteContext): Hono {
       return agentsErrorResponse(c, error, "wait graph");
     }
   });
+  app.get("/wait-graph/cycles/:cycleId", async (c) => {
+    try {
+      const services = await context.authorize(c);
+      const id = z.string().regex(/^[0-9a-f]{32}$/).safeParse(c.req.param("cycleId"));
+      const include = z.literal("timing").optional().safeParse(c.req.query("include"));
+      if (!id.success || !include.success) throw new AgentsError("invalid_request");
+      return c.json(await services.waitGraph.getCycle(services.ownerId, id.data, include.data === "timing"));
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "wait cycle");
+    }
+  });
   app.post("/wait-graph/edges", limit, async (c) => {
     try {
       const services = await context.authorize(c);

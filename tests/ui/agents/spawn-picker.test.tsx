@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -35,6 +35,7 @@ describe("spawn picker (80.1)", () => {
   });
   afterEach(async () => {
     cleanup();
+    vi.restoreAllMocks();
     await services.close();
     await fixture.close();
   });
@@ -45,6 +46,19 @@ describe("spawn picker (80.1)", () => {
     expect(spawnRequestFrom({ ...defaultSpawnForm(), name: "" })).toEqual({ ok: false, field: "name" });
     expect(spawnRequestFrom({ ...defaultSpawnForm(), name: "x", labels: ["Bad Label"] })).toEqual({ ok: false, field: "labels" });
     expect(spawnRequestFrom({ ...defaultSpawnForm("computer"), name: "x" })).toEqual({ ok: false, field: "target" });
+  });
+
+  it.each([
+    ["Linux x86_64", "Ctrl+D", "Ctrl+Shift+D", "Ctrl+T", "Ctrl+K", "Ctrl+Enter"],
+    ["MacIntel", "⌘D", "⌘⇧D", "⌘T", "⌘K", "⌘↵"],
+  ])("labels the picker shortcuts for %s", (platform, right, below, tab, palette, submit) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    render(<SpawnPicker open onClose={vi.fn()} client={createAgentsClient(gatewayTransport(services))} onSpawned={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /Split right/ })).toHaveTextContent(right);
+    expect(screen.getByRole("button", { name: /Split below/ })).toHaveTextContent(below);
+    expect(screen.getByRole("button", { name: /New tab/ })).toHaveTextContent(tab);
+    expect(screen.getByText(/Also in /)).toHaveTextContent(palette);
+    expect(screen.getByTestId("spawn-submit")).toHaveTextContent(submit);
   });
 
   it("spawns through the gateway and keeps inputs when the server refuses", async () => {
@@ -65,5 +79,33 @@ describe("spawn picker (80.1)", () => {
     expect(onSpawned.mock.calls[0]![0]).toMatchObject({ name: "lint-fix", placement: "tab", focus: false });
     expect(runs[0]).toMatchObject({ cwd: "/home/matrix/projects/site", argv: ["claude"] });
     expect(screen.getByRole("button", { name: /Computer…/ })).toBeDisabled();
+  });
+
+  // Fault detected (Codex R2 P1-3): the agent started but its answer was lost; Retry sent a new
+  // request id, so the gateway started a second agent for the same submission.
+  it("retries a submission whose answer was lost under the same request id, so only one agent starts", async () => {
+    const onSpawned = vi.fn();
+    const real = createAgentsClient(gatewayTransport(services));
+    let answersLost = 1;
+    const client = {
+      ...real,
+      spawn: async (request: Parameters<typeof real.spawn>[0]) => {
+        const answer = await real.spawn(request);
+        if (answersLost > 0) { answersLost -= 1; throw new Error("connection lost"); }
+        return answer;
+      },
+    };
+    render(<SpawnPicker open onClose={vi.fn()} client={client} onSpawned={onSpawned} />);
+    fireEvent.change(screen.getByPlaceholderText("site-redesign"), { target: { value: "lint-fix" } });
+    fireEvent.click(screen.getByTestId("spawn-submit"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong · Retry");
+    fireEvent.click(screen.getByTestId("spawn-submit"));
+    await waitFor(() => expect(onSpawned).toHaveBeenCalledTimes(1));
+    expect(runs).toHaveLength(1);
+    // The next submission is a new one.
+    fireEvent.change(screen.getByPlaceholderText("site-redesign"), { target: { value: "docs" } });
+    fireEvent.click(screen.getByTestId("spawn-submit"));
+    await waitFor(() => expect(onSpawned).toHaveBeenCalledTimes(2));
+    expect(runs.map((run) => run.name)).toEqual(["lint-fix", "docs"]);
   });
 });

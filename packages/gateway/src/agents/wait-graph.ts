@@ -9,6 +9,17 @@ import type { InboxService } from "./inbox-service.js";
 
 /** LIV-3: a lease each poll renews; an expired edge is swept. */
 export const WAIT_LEASE_MS = 180_000;
+/** The 409 body names at most this many vertices (WaitCycleResponseSchema). */
+export const MAX_CYCLE_NAMES = 64;
+const SWEEP_PAGE = 200;
+
+/** A long cycle keeps both ends and says how many names the middle held. */
+export function boundedCycle(names: readonly string[]): string[] {
+  if (names.length <= MAX_CYCLE_NAMES) return [...names];
+  const head = MAX_CYCLE_NAMES / 2 - 1;
+  const tail = MAX_CYCLE_NAMES - head - 1;
+  return [...names.slice(0, head), `… ${names.length - head - tail} more`, ...names.slice(-tail)];
+}
 /** Spec Resource management: at most 4,096 edges per owner; the DFS visits at most that many nodes. */
 export const MAX_WAIT_EDGES = 4_096;
 
@@ -26,6 +37,11 @@ export function findCycle(edges: ReadonlyArray<{ from: Vertex; to: Vertex }>, wa
     if (list) list.push(edge.to);
     else out.set(edge.from, [edge.to]);
   }
+  return cyclePath(out, waiter, target);
+}
+
+function cyclePath(out: ReadonlyMap<Vertex, Vertex[]>, waiter: Vertex, target: Vertex): Vertex[] | null {
+  if (waiter === target) return [waiter, target];
   const parent = new Map<Vertex, Vertex | null>([[target, null]]);
   const stack: Vertex[] = [target];
   while (stack.length > 0 && parent.size <= MAX_WAIT_EDGES) {
@@ -33,7 +49,7 @@ export function findCycle(edges: ReadonlyArray<{ from: Vertex; to: Vertex }>, wa
     if (current === waiter) {
       const path: Vertex[] = [];
       for (let at: Vertex | null = current; at !== null; at = parent.get(at) ?? null) path.unshift(at);
-      return [waiter, ...path.filter((entry, index) => index > 0 || entry !== waiter)];
+      return [waiter, ...path];
     }
     for (const next of out.get(current) ?? []) {
       if (parent.has(next)) continue;
@@ -44,12 +60,45 @@ export function findCycle(edges: ReadonlyArray<{ from: Vertex; to: Vertex }>, wa
   return null;
 }
 
+/** Sweep and item inspection use the same vertex fingerprint, including for existing inbox items. */
+function* liveCycles(edges: readonly WaitEdge[]) {
+  const out = new Map<Vertex, Vertex[]>();
+  const byPair = new Map<string, WaitEdge>();
+  for (const edge of edges) {
+    const from = vertex(edge.waiter.kind, edge.waiter.id);
+    const to = vertex(edge.target.kind, edge.target.id);
+    const targets = out.get(from);
+    if (targets) targets.push(to);
+    else out.set(from, [to]);
+    byPair.set(`${from}|${to}`, edge);
+  }
+  const seen = new Set<string>();
+  for (const first of edges) {
+    const path = cyclePath(out, vertex(first.waiter.kind, first.waiter.id), vertex(first.target.kind, first.target.id));
+    if (!path) continue;
+    const id = createHash("sha256").update([...new Set(path)].sort().join("|")).digest("hex").slice(0, 32);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const members = [first];
+    for (let i = 1; i < path.length - 1; i++) members.push(byPair.get(`${path[i]}|${path[i + 1]}`)!);
+    yield { id, edges: members };
+  }
+}
+
 export interface WaitGraphService {
-  /** LIV-4: insert under the owner's wait-graph lock after a cycle check; a cycle is 409 wait_cycle with the names. */
+  /**
+   * LIV-4: insert under the owner's wait-graph lock after a cycle check; a cycle is 409 wait_cycle with the names.
+   * Every call stores its own edge: two waits on one pair end independently.
+   */
   register(ownerId: string, edge: RegisterWaitEdgeRequest): Promise<WaitEdge>;
+  /**
+   * Extends a live lease under the owner's wait-graph lock. An edge that expired by the time
+   * the lock is held is gone (not_found): the graph may have admitted a conflicting wait since.
+   */
   renew(ownerId: string, edgeId: string): Promise<void>;
   release(ownerId: string, edgeId: string): Promise<void>;
   get(ownerId: string): Promise<WaitGraph>;
+  getCycle(ownerId: string, cycleId: string, timing?: boolean): Promise<WaitGraph>;
   /**
    * Expired edges go; a cycle that formed anyway (status-derived waits, older bundles)
    * becomes one Deadlock item naming it (LIV-4).
@@ -83,7 +132,7 @@ export function createWaitGraphService(options: {
 
   async function liveEdges(trx: Transaction<AgentsDatabase> | Kysely<AgentsDatabase>, ownerId: string) {
     return trx.selectFrom("agent_wait_edges").selectAll().where("owner_id", "=", ownerId).where("lease_expires_at", ">", now())
-      .limit(MAX_WAIT_EDGES).execute();
+      .orderBy("id").limit(MAX_WAIT_EDGES).execute();
   }
 
   function toEdge(row: Awaited<ReturnType<typeof liveEdges>>[number]): WaitEdge {
@@ -97,9 +146,10 @@ export function createWaitGraphService(options: {
 
   return {
     async register(ownerId, edge) {
-      const at = now();
       const result = await db.transaction().execute(async (trx) => {
         await lock(trx, ownerId);
+        // Read after the lock: time spent waiting for it must count against every lease.
+        const at = now();
         const rows = await liveEdges(trx, ownerId);
         if (rows.length >= MAX_WAIT_EDGES) throw new AgentsError("rate_limited");
         const names = new Map<Vertex, string>();
@@ -115,22 +165,27 @@ export function createWaitGraphService(options: {
         if (cycle) {
           // Names only (spec LIV-4); the new wait is refused and nothing is stored.
           capture("agents_wait_cycle", { length: Math.max(1, cycle.length - 1) });
-          throw new AgentsError("wait_cycle", { cycle: cycle.map((entry) => names.get(entry) ?? "agent") });
+          throw new AgentsError("wait_cycle", { cycle: boundedCycle(cycle.map((entry) => names.get(entry) ?? "agent")) });
         }
         const row = await trx.insertInto("agent_wait_edges").values({
           id: randomUUID(), owner_id: ownerId, waiter_kind: edge.waiter.kind, waiter_id: edge.waiter.id, waiter_name: edge.waiter.name,
           target_kind: edge.target.kind, target_id: edge.target.id, target_name: edge.target.name, reason: edge.reason,
           lease_expires_at: new Date(at.getTime() + WAIT_LEASE_MS), created_at: at,
-        }).onConflict((conflict) => conflict.columns(["owner_id", "waiter_kind", "waiter_id", "target_kind", "target_id", "reason"])
-          .doUpdateSet({ lease_expires_at: sql`EXCLUDED.lease_expires_at` })).returningAll().executeTakeFirstOrThrow();
+        }).returningAll().executeTakeFirstOrThrow();
         return toEdge(row);
       });
       return result;
     },
 
     async renew(ownerId, edgeId) {
-      const renewed = await db.updateTable("agent_wait_edges").set({ lease_expires_at: new Date(now().getTime() + WAIT_LEASE_MS) })
-        .where("owner_id", "=", ownerId).where("id", "=", edgeId).returning("id").executeTakeFirst();
+      const renewed = await db.transaction().execute(async (trx) => {
+        // Serialized with `register`, and the clock is read once the lock is held: a renewal
+        // delayed past expiry finds its edge expired, whatever was admitted meanwhile.
+        await lock(trx, ownerId);
+        const at = now();
+        return trx.updateTable("agent_wait_edges").set({ lease_expires_at: new Date(at.getTime() + WAIT_LEASE_MS) })
+          .where("owner_id", "=", ownerId).where("id", "=", edgeId).where("lease_expires_at", ">", at).returning("id").executeTakeFirst();
+      });
       if (!renewed) throw new AgentsError("not_found");
     },
 
@@ -143,32 +198,51 @@ export function createWaitGraphService(options: {
       return { edges: rows.map(toEdge) };
     },
 
+    async getCycle(ownerId, cycleId, timing = false) {
+      const rows = await liveEdges(db, ownerId);
+      const edges = timing ? rows.map(row => ({ ...toEdge(row), startedAt: new Date(row.created_at).toISOString() })) : rows.map(toEdge);
+      for (const cycle of liveCycles(edges)) {
+        if (cycle.id === cycleId) return { edges: cycle.edges };
+      }
+      return { edges: [] };
+    },
+
     async sweep(ownerId) {
       const expired = (await db.deleteFrom("agent_wait_edges").where("owner_id", "=", ownerId).where("lease_expires_at", "<=", now())
         .returning("id").execute()).length;
       const rows = await liveEdges(db, ownerId);
       let deadlocks = 0;
       const seen = new Set<string>();
-      for (const row of rows) {
-        const cycle = findCycle(rows.filter((other) => other.id !== row.id).map((other) => ({ from: vertex(other.waiter_kind, other.waiter_id), to: vertex(other.target_kind, other.target_id) })),
-          vertex(row.waiter_kind, row.waiter_id), vertex(row.target_kind, row.target_id));
-        if (!cycle) continue;
-        const key = createHash("sha256").update([...new Set(cycle)].sort().join("|")).digest("hex").slice(0, 32);
-        if (seen.has(key)) continue;
+      for (const cycle of liveCycles(rows.map(toEdge))) {
+        const key = cycle.id;
         seen.add(key);
-        const names = rows.reduce((map, edge) => map.set(vertex(edge.waiter_kind, edge.waiter_id), edge.waiter_name).set(vertex(edge.target_kind, edge.target_id), edge.target_name), new Map<string, string>());
-        const named = cycle.map((entry) => names.get(entry) ?? "agent");
-        const item = await inbox.upsert(ownerId, {
-          source: "watchdog", sourceRef: `deadlock:${key}`, kind: "deadlock", title: "Agents are waiting on each other",
-          preview: named.join(" → ").slice(0, 180), computerId: options.computerId, target: { kind: "none" },
-          actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
+        const first = cycle.edges[0]!;
+        const named = [first.waiter.name, ...cycle.edges.map(edge => edge.target.name)];
+        // The item and its event commit together; a failed event leaves no item, so the next sweep retries.
+        const item = await db.transaction().execute(async (trx) => {
+          const upserted = await inbox.upsertIn(trx, ownerId, {
+            source: "watchdog", sourceRef: `deadlock:${key}`, kind: "deadlock", title: "Agents are waiting on each other",
+            preview: named.join(" → ").slice(0, 180), computerId: options.computerId, target: { kind: "none" },
+            actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
+          });
+          if (upserted) await appendAgentEvent(trx, { ownerId, type: "waitgraph.cycle", subjectKind: "wait_edge", subjectId: first.id, revision: 0, payload: { cycle: boundedCycle(named) }, at: now() });
+          return upserted;
         });
-        if (item) {
-          deadlocks += 1;
-          await db.transaction().execute((trx) => appendAgentEvent(trx, { ownerId, type: "waitgraph.cycle", subjectKind: "wait_edge", subjectId: row.id, revision: 0, payload: { cycle: named }, at: now() }));
-        }
+        if (item) deadlocks += 1;
       }
-      if (expired > 0 || deadlocks > 0) changed(ownerId);
+      // A warning whose cycle ended (a wait released or its lease ran out) clears.
+      let cleared = 0;
+      for (let after = "deadlock:", pages = 0; pages < 50; pages += 1) {
+        const open = await db.selectFrom("agent_inbox_items").select("source_ref").where("owner_id", "=", ownerId).where("source", "=", "watchdog")
+          .where("state", "in", ["open", "snoozed"]).where("source_ref", "like", "deadlock:%").where("source_ref", ">", after)
+          .orderBy("source_ref").limit(SWEEP_PAGE).execute();
+        for (const item of open) {
+          if (!seen.has(item.source_ref.slice("deadlock:".length)) && await inbox.resolveBySource(ownerId, "watchdog", item.source_ref)) cleared += 1;
+        }
+        if (open.length < SWEEP_PAGE) break;
+        after = open.at(-1)!.source_ref;
+      }
+      if (expired > 0 || deadlocks > 0 || cleared > 0) changed(ownerId);
       return { expired, deadlocks };
     },
   };

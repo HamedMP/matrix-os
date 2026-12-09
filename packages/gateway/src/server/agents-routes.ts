@@ -21,6 +21,8 @@ import { createAgentsHandoffRoutes } from "../agents/routes/handoffs.js";
 import { createAgentsRaceRoutes } from "../agents/routes/races.js";
 import { createAgentsSessionRoutes } from "../agents/routes/sessions.js";
 import type { RaceWorktrees } from "../agents/race/service.js";
+import { createRaceWorktrees } from "../agents/race/worktrees.js";
+import { createProjectRegistry } from "../project-registry.js";
 import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
 import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
@@ -31,12 +33,13 @@ export const AGENT_SESSION_CONTROL_PORT = defineStudioV2Port<AgentSessionControl
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort, gateAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
+import { bindAgentNotificationGate } from "../notifications/agent-source.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
-import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer, JWT_CLAIMS_CONTEXT_KEY } from "../request-principal.js";
+import { hasVerifiedHumanDevice, hasVerifiedRuntimeBearer, isInteractiveOwnerPrincipal, JWT_CLAIMS_CONTEXT_KEY } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 
@@ -45,6 +48,11 @@ export interface AgentOrchestrationMount {
   services(): Promise<AgentOrchestrationServices | null>;
   /** The request-time gate (featureGate port, else the MATRIX_FLAGS stub; the kill switch wins). */
   enabled(): Promise<boolean>;
+  /**
+   * The same gate for background work that asks often (every terminal wait, every notification
+   * pass): the last answer is reused for a few seconds, so a rollback reaches it that soon.
+   */
+  enabledRecently(): Promise<boolean>;
   /** The services if something already started them, else null (never starts them). */
   started(): Promise<AgentOrchestrationServices | null> | null;
   /** With `deferRoutes`, mounts the routes (call after every fallible step). */
@@ -57,9 +65,13 @@ export interface AgentOrchestrationMount {
  * Routes always exist: with the flag off they answer 503 `unavailable` (featureGate contract), and
  * without an owner database 503 `unavailable`. Data is kept either way.
  */
+/** How long background paths reuse the gate's last answer. */
+const BACKGROUND_GATE_TTL_MS = 5_000;
+
 /** The terminal side WS-4 builds on, as server.ts has it. */
 export interface AgentTerminalDeps {
-  terminalAgents: Pick<TerminalAgentServices, "events" | "agents" | "verbs">;
+  /** `admitted` for every launch and write (project fence); `verbs`/`status` only to read progress. */
+  terminalAgents: Pick<TerminalAgentServices, "events" | "agents" | "admitted" | "verbs" | "status">;
 }
 
 export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
@@ -90,24 +102,37 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const env = options.env ?? process.env;
   const { terminalAgents } = options;
   const terminalEvents = options.terminalEvents ?? terminalAgents?.events;
+  // The caller's tab with its runtime incarnation (approvals bind to it).
   const resolveCaller = options.resolveCaller ?? (terminalAgents ? (caller: { sessionName: string; paneId: string }) => terminalAgents.agents.resolveCallerTab(caller) : undefined);
-  const runner = options.runner ?? terminalAgents?.agents;
-  const sendText = options.sendText ?? (terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined);
-  const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
+  // Every launch and terminal write goes through the project execution fence (`admitted`), never the raw runner or verbs.
+  const admitted = terminalAgents?.admitted;
+  const runner: SpawnRunner | undefined = options.runner ?? (admitted
+    ? { run: (input) => admitted.run(input), discard: (ref, incarnation) => admitted.discard(ref, incarnation), findLaunch: (requestId) => admitted.findLaunch(requestId) }
+    : undefined);
+  const sendText = options.sendText ?? (admitted ? (ref: TabRef, text: string) => admitted.send(ref, text) : undefined);
+  const terminate = options.terminate ?? (admitted ? (ref: TabRef) => admitted.stop(ref) : undefined);
   // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
   const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
-  const worktrees: RaceWorktrees | undefined = worktreeManager ? {
-    async create(input) {
-      const result = await worktreeManager.createWorktree({ projectSlug: input.projectSlug, branch: input.branch, createBranch: true, ...(input.baseRef ? { baseRef: input.baseRef } : {}) });
-      return result.ok ? { ok: true, id: result.worktree.id, path: result.worktree.path } : { ok: false };
-    },
-    async remove(input) {
-      // A racer's worktree is disposable once another was kept; its branch stays.
-      const result = await worktreeManager.deleteWorktree({ projectSlug: input.projectSlug, worktreeId: input.worktreeId, confirmDirtyDelete: true });
-      if (!result.ok) console.warn("[agents] race worktree not removed:", result.error?.code ?? "unknown");
-    },
+  // A losing racer's worktree is never force-deleted while dirty (race/worktrees.ts).
+  const projectRegistry = options.homePath ? createProjectRegistry({ homePath: options.homePath }) : null;
+  const worktrees: RaceWorktrees | undefined = worktreeManager && projectRegistry ? createRaceWorktrees({
+    manager: worktreeManager,
+    defaultBranch: async (projectSlug) => (await projectRegistry.readConfig(projectSlug))?.defaultBranch ?? null,
+  }) : undefined;
+  const interrupt = admitted ? (ref: TabRef) => admitted.interrupt(ref) : undefined;
+  // Work that starts no terminal passes the same fence: race worktrees and test commands, the Tests tab's runs.
+  const projectAdmission = admitted?.forProject && admitted.forPath ? {
+    forProject: <T>(projectId: string, kind: "write" | "run", operation: () => Promise<T>) => admitted.forProject(projectId, kind, operation),
+    forPath: <T>(path: string, kind: "write" | "run", operation: () => Promise<T>) => admitted.forPath(path, kind, operation),
   } : undefined;
-  const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
+  // LIV-1: the watchdog's progress signals (reads only, so no fence). The screen is only hashed in memory, never stored.
+  const progressProbe = terminalAgents ? async (ref: TabRef, expectedIncarnation?: string) => {
+    const matchesPane = async () => (await terminalAgents.verbs.get(ref)).tab.incarnation === expectedIncarnation;
+    if (expectedIncarnation && !await matchesPane()) return null;
+    const [read, status] = await Promise.all([terminalAgents.verbs.read(ref, { lines: 0 }), terminalAgents.status.get(ref)]);
+    if (expectedIncarnation && !await matchesPane()) return null;
+    return { ...(read.incomplete ? {} : { screen: read.screen }), ...(status ? { reportedAt: status.reportedAt } : {}) };
+  } : undefined;
   const flags = readAgentsFlags(env);
   const killed = env.MATRIX_STUDIO_V2_AGENTS?.trim().toLowerCase() === "off";
   const gatePresent = Boolean(options.featureGate?.());
@@ -122,6 +147,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       console.warn("[agents] feature gate unavailable:", error instanceof Error ? error.name : "unknown_error");
       return false;
     }
+  };
+  let recent: { at: number; answer: Promise<boolean> } | null = null;
+  const enabledRecently = (): Promise<boolean> => {
+    if (!recent || Date.now() - recent.at >= BACKGROUND_GATE_TTL_MS) recent = { at: Date.now(), answer: isEnabled() };
+    return recent.answer;
   };
   const owners = [...new Set(options.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const computerId = env.MATRIX_HANDLE?.trim() || null;
@@ -138,7 +168,9 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(sendText ? { sendText } : {}),
       ...(terminate ? { terminate } : {}),
       ...(interrupt ? { interrupt } : {}),
+      ...(progressProbe ? { progressProbe } : {}),
       ...(worktrees ? { worktrees } : {}),
+      ...(projectAdmission ? { projectAdmission } : {}),
       ...(options.analytics ? { analytics: options.analytics } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
@@ -173,6 +205,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   return {
     services: start,
     enabled: isEnabled,
+    enabledRecently,
     started: () => ready,
     mountRoutes,
     async close() {
@@ -183,16 +216,25 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
 
 /** The platform proxy sets this (and strips it from callers) when a request came in on a bearer or native-app session. */
 const NATIVE_APP_SESSION_PROXY_HEADER = "x-matrix-native-app-session";
+/** The platform proxy sets this (and strips it from callers) on any auth session that is not a verified browser. */
+const HUMAN_UNVERIFIED_PROXY_HEADER = "x-matrix-human-unverified";
+
+/** Native clients a person signs in to through the Clerk browser approval page. Never the CLI. */
+const TRUSTED_NATIVE_CLIENTS: ReadonlySet<unknown> = new Set(["matrix-os-desktop", "matrix-os-macos"]);
 
 /**
- * APR-6 "human": a person in a browser session, and nothing an agent on this or another
- * machine can hold. Refused: this machine's terminals (local token over loopback),
- * delegated run bearers, and device-flow credentials, which is what `matrix login` stores
- * for the CLI. The two ways an owner reaches the gateway tell them apart:
- *  - a platform JWT presented directly carries its provenance: only `clerk-browser` with the
- *    platform's `verified_human_browser` proof counts (`clerk-device` and unlabelled tokens do not);
- *  - a request the platform proxied counts unless the platform marked it as a bearer or
- *    native-app session, which is how a device-flow token arrives there.
+ * APR-6 "human": a person in a browser session or in a trusted native desktop client
+ * (Electron Desktop), and nothing an agent on this or another machine can hold. Refused: this
+ * machine's terminals (local token over loopback), delegated run bearers, and every other
+ * device-flow credential, which is what `matrix login` stores for the CLI. The two ways an
+ * owner reaches the gateway tell them apart:
+ *  - a platform JWT presented directly carries its proof in its claims: `clerk-browser` with
+ *    `verified_human_browser`, or `clerk-device` with `verified_human_device`, a trusted native
+ *    `client` and an expiry still ahead (the verifier tolerates 30s of skew; this does not).
+ *    A plain `clerk-device` token (the CLI) and unlabelled tokens do not count;
+ *  - a proxied native-app session counts only with a device proof verified by authMiddleware.
+ *    That proof takes precedence if the platform also marks the session human-unverified.
+ *    Other proxied sessions count only when the human-unverified marker is absent.
  * Local dev with auth off has no session, so the dev principal counts there only.
  */
 export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestPrincipal, env: Record<string, string | undefined>): boolean {
@@ -208,10 +250,16 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
   if (principal.source === "dev-default") return env.NODE_ENV !== "production";
   if (!isInteractiveOwnerPrincipal(c, principal)) return false;
   if (principal.source === "jwt") {
-    const claims = c.get(JWT_CLAIMS_CONTEXT_KEY as never) as { session_provenance?: unknown; verified_human_browser?: unknown } | undefined;
-    return claims?.session_provenance === "clerk-browser" && claims.verified_human_browser === true;
+    const claims = c.get(JWT_CLAIMS_CONTEXT_KEY as never) as {
+      session_provenance?: unknown; verified_human_browser?: unknown; verified_human_device?: unknown; client?: unknown; exp?: unknown;
+    } | undefined;
+    if (claims?.session_provenance === "clerk-browser") return claims.verified_human_browser === true;
+    return claims?.session_provenance === "clerk-device" && claims.verified_human_device === true
+      && TRUSTED_NATIVE_CLIENTS.has(claims.client)
+      && typeof claims.exp === "number" && claims.exp * 1000 > Date.now();
   }
-  return c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) === undefined;
+  if (c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) !== undefined) return hasVerifiedHumanDevice(c);
+  return c.req.header(HUMAN_UNVERIFIED_PROXY_HEADER) === undefined;
 }
 
 /** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */
@@ -250,24 +298,42 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
     },
   }, mount.enabled));
   // LIV-3: real child waits become wait-graph edges while they run (once WS-4 is running).
+  // After a rollback the services may still be up: the gate decides, not their existence.
   const stopObserving = ctx.terminalAgents.agents.observeWaits(async (parent, children) => {
-    const services = await mount.started();
+    const services = await mount.enabledRecently() ? await mount.started() : null;
     if (!services) return async () => undefined;
     return createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })(parent, children);
   });
+  // INB-10: agent items push only while WS-4 is on (the router asks on every pass).
+  const unbindNotifications = bindAgentNotificationGate(mount.enabledRecently);
   // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
   ctx.ports.provide(AGENT_SESSION_CONTROL_PORT, createSessionControl({ services: async () => (await mount.enabled() ? mount.services() : null) }));
   // CLI-2: the kernel's agents_* tools, behind the same gate as the routes.
-  ctx.terminalAgents.setOrchestration(createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)));
-  // App OS operations (agents.* in public-api/domains/agents.ts): the SDK, CLI and MCP path.
-  registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
-  // With the flag off or startup failed, the routes still answer 503, never 404.
-  mount.mountRoutes();
-  return {
-    close: async () => {
-      stopObserving();
-      ctx.terminalAgents.setOrchestration(null);
-      await mount.close();
+  ctx.terminalAgents.setOrchestration(
+    createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)),
+    async (tab) => {
+      // Check existing prompts even during a feature rollback.
+      const services = await mount.started();
+      return services?.approvals.hasOpenItemForTab(services.ownerId, {
+        workspaceId: tab.workspaceId, tabId: tab.id, incarnation: tab.incarnation,
+      }) ?? false;
     },
+  );
+  // With the flag off or startup failed, the routes still answer 503, never 404.
+  const close = async () => {
+    stopObserving();
+    unbindNotifications();
+    ctx.terminalAgents.setOrchestration(null);
+    await mount.close();
   };
+  try {
+    registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
+    mount.mountRoutes();
+  } catch (error: unknown) {
+    // The composer gets no handle from a module that failed to start (routes already sealed),
+    // so undo the hooks here: the kernel tools answer `unavailable` again and the services stop.
+    await close();
+    throw error;
+  }
+  return { close };
 }
