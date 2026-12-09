@@ -7,6 +7,7 @@ import {
   type PoolHarness,
   type PoolLimitPolicy,
 } from "@matrix-os/contracts/ai-accounts";
+import { useProviderPoolObservations } from "./provider-observations.js";
 import { HARNESS_LABELS } from "./harness-labels.js";
 import { AccountQuotaList, type AccountObservation } from "./AccountQuotaList.js";
 import { PoolConflictError, type AccountPoolClient } from "./pool-client.js";
@@ -45,6 +46,7 @@ export function AccountPoolCard({ client, observations }: {
   client: AccountPoolClient;
   observations?: Readonly<Record<string, AccountObservation>>;
 }) {
+  const liveObservations = useProviderPoolObservations();
   const policyGroup = useId();
   const [harness, setHarness] = useState<PoolHarness>("claude");
   const [pool, setPool] = useState<AccountPool | null>(null);
@@ -156,7 +158,7 @@ export function AccountPoolCard({ client, observations }: {
       ) : null}
       {error ? <p className="mx-settings-error" role="alert">The account pool is unavailable right now. <button type="button" className="mx-button" onClick={() => void load()}>Retry</button></p> : null}
       {pool && members.length === 0 ? <p className="mx-pool__empty">No accounts for {HARNESS_LABELS[harness]} yet. Add one below.</p> : null}
-      {pool && <AccountQuotaList members={members} observations={observations} onRemove={removeMember} onMove={move}
+      {pool && <AccountQuotaList members={members} observations={observations ?? liveObservations} onRemove={removeMember} onMove={move}
         candidates={members.length < 8 ? addable : []}
         onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}

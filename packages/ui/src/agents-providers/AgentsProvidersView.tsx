@@ -26,6 +26,7 @@ import { CatalogSetupPanel } from "./CatalogSetupPanel.js";
 import { ConnectionFallback } from "./ConnectionFallback.js";
 import { useGatewaySelection } from "./use-gateway-selection.js";
 import { HarnessEditor } from "./HarnessEditor.js";
+import { ProviderPoolObservations } from "../ai-accounts/provider-observations.js";
 import { HarnessRail } from "./HarnessRail.js";
 import { ConnectionChoices } from "./ConnectionChoices.js";
 import { settingsErrorPresentation } from "./settings-error-presentation.js";
@@ -511,7 +512,7 @@ export function AgentsProvidersView({
         }} hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
           {accountPage && <>
             <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" aria-label="Back to agents and providers" onClick={closeAccounts}>Back</Button>
-            {studioAccounts}
+            <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
           </>}
           {gatewayPanel}
         </div>}

@@ -48,7 +48,7 @@ export function AccountQuotaList({ members, observations, candidates, onAdd, onM
       const reading = observations?.[member.accountRef];
       const rank = fallbacks.findIndex(other => other.id === member.id) + 1;
       const active = reading?.inUseBy ?? 0;
-      const label = active > 0 ? `In use · ${active} ${active === 1 ? "agent" : "agents"}` : rank ? `Fallback ${rank}` : member.kind === "personal_subscription" ? "Manual only" : reading ? "Idle" : undefined;
+      const label = active > 0 ? `In use · ${active} ${active === 1 ? "agent" : "agents"}` : rank ? `Fallback ${rank}` : member.kind === "personal_subscription" ? "Manual only" : reading?.inUseBy === 0 ? "Idle" : undefined;
       return <div key={member.id} className="mx-account-quotas__row">
         <div className="mx-account-quotas__name">
           <AgentMark agent={member.kind === "matrix_credit" ? "matrix" : reading?.harnesses?.[0] ?? member.harness} />
