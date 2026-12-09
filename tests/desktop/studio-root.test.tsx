@@ -147,7 +147,7 @@ describe("Electron Studio root", () => {
       useTabs.getState().openTab({ kind: "terminal", title: "Local shell", sessionName: "local:t1" });
       render(<DesktopStudioRoot onViewChange={vi.fn()} />);
       const header = screen.getByRole("group", { name: "Local shell pane" });
-      expect(header).toHaveTextContent("This Computer");
+      expect(header).toHaveTextContent("This computer");
       expect(header).not.toHaveTextContent("Main computer");
     } finally { useConnection.setState({ handle: previous }); }
   });
