@@ -11,14 +11,47 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* Focus and selection, one treatment for every Studio surface (Figma 3030:163: "Focus swaps the border to ring;
+   no inner glow"). Fields shift their 1px border to the ring. Everything else shows a 1px ring on keyboard focus
+   only (:focus-visible), never on a mouse click. Selected rows use a soft background, never a ring.
+   Component CSS writes `outline: var(--studio-focus-outline, <legacy>)` so non-Studio shells keep their own. */
+[data-studio-v2] {
+  --studio-focus-color: var(--studio-ring);
+  --studio-focus-outline: 1px solid var(--studio-focus-color);
+  --studio-focus-offset: 1px;
+  --studio-selected-bg: var(--studio-sidebar-selected);
+}
+/* Theme scripts set --ring inline on <html>; body re-scopes the shadcn and legacy ring names to the Studio ring. */
+[data-studio-v2] body {
+  --ring: var(--studio-focus-color);
+  --matrix-ring: var(--studio-focus-color);
+  --focus-ring: var(--studio-focus-color);
+  --sidebar-ring: var(--studio-focus-color);
+}
+/* Safety net for rules not yet on the token: thin, Studio-coloured, keyboard only. */
+[data-studio-v2] body :focus-visible { outline-width: 1px; outline-color: var(--studio-focus-color); }
+[data-studio-v2] body :focus:not(:focus-visible) { outline: none; }
+[data-studio-v2] body :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select):focus-visible {
+  outline: none;
+  border-color: var(--studio-focus-color);
+}
+/* shadcn `focus-visible:ring-[3px] ring-ring/50` halos become the same 1px ring; unlayered, so it wins over utilities. */
+[data-studio-v2] body [class*="focus-visible:ring"]:focus-visible,
+[data-studio-v2] body [class*="focus:ring"]:focus-visible {
+  --tw-ring-offset-shadow: 0 0 #0000;
+  --tw-ring-shadow: 0 0 0 1px var(--studio-focus-color);
+}
+[data-studio-v2] body :is(input, textarea, select)[class*="ring"]:focus-visible { --tw-ring-shadow: 0 0 #0000; }
+[data-studio-v2] body [class*="focus:ring"]:focus:not(:focus-visible) { --tw-ring-offset-shadow: 0 0 #0000; --tw-ring-shadow: 0 0 #0000; }
+
 .st-focus:focus-visible,
 .st-btn:focus-visible,
 .st-icon-btn:focus-visible,
 .st-switch:focus-visible,
 .st-page-tab:focus-visible,
 .st-select:focus-visible {
-  outline: 2px solid var(--studio-ring);
-  outline-offset: 1px;
+  outline: var(--studio-focus-outline);
+  outline-offset: var(--studio-focus-offset);
 }
 
 /* Status glyph `3030:9` */
@@ -104,7 +137,7 @@
   font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); outline: none;
 }
 .st-input::placeholder { color: var(--studio-text-faint); }
-.st-input:focus-visible { border-color: var(--studio-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--studio-ring) 25%, transparent); }
+.st-input:focus-visible { border-color: var(--studio-focus-color); }
 .st-input[aria-invalid="true"] { border-color: var(--studio-status-failed); }
 .st-input:disabled { background: var(--studio-surface-sunken); color: var(--studio-text-faint); cursor: not-allowed; }
 .st-field-label { display: block; margin-bottom: 4px; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
@@ -118,7 +151,7 @@
 .st-sidebar-search svg { width: 14px; height: 14px; flex: none; }
 .st-sidebar-search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; color: var(--studio-text-primary); font: var(--studio-text-body); }
 .st-sidebar-search input::placeholder { color: var(--studio-text-muted); }
-.st-sidebar-search:focus-within { background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-ring); }
+.st-sidebar-search:focus-within { background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
 
 /* Switch `3030:199` */
 .st-switch {
@@ -139,7 +172,7 @@
 }
 .st-info-tip svg { width: 14px; height: 14px; }
 .st-info-tip:hover { color: var(--studio-text-primary); }
-.st-info-tip:focus-visible, .st-info-disclosure-toggle:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-info-tip:focus-visible, .st-info-disclosure-toggle:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
 .st-info-tip-content {
   max-width: 280px; padding: 6px 10px; border-radius: var(--studio-radius-sm); background: var(--studio-surface-raised);
   border: 1px solid var(--studio-border-strong); box-shadow: var(--studio-shadow-float); z-index: 1100;
