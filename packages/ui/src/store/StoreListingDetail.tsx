@@ -111,6 +111,8 @@ export function StoreListingDetail({ listing, inventory, iconUrl, share, reviews
             <p className="mxst-version">
               <span className="mxst-version__number">{listing.version}</span>
               <span className="mxst-badge">Current</span>
+              {/* When the live release came out (not the listing's first publication). No date when unknown. */}
+              {listing.releasedAt ? <span className="mxst-muted">Released {new Date(listing.releasedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span> : null}
             </p>
           </section>
         </aside>
