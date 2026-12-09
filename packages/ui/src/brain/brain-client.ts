@@ -103,8 +103,8 @@ export interface BrainClient {
     detect(input: { text: string; localDate?: string }): Promise<BrainDetection>;
   };
   /** Retrieval only: the sources an answer would use, shown before the answer arrives. */
-  askSources(input: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: Record<string, number> }>;
-  ask(input: BrainAskRequest): Promise<BrainAskResult>;
+  askSources(input: BrainAskRequest, signal?: AbortSignal): Promise<{ sources: BrainAskSource[]; searched: Record<string, number> }>;
+  ask(input: BrainAskRequest, signal?: AbortSignal): Promise<BrainAskResult>;
   events: {
     /** Opens the ordered event stream from `after`. Returns a close function. */
     subscribe(after: string | undefined, handlers: BrainStreamHandlers): () => void;
@@ -209,8 +209,8 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
       undo: (id) => call("POST", `/api/brain/captures/${encodeURIComponent(id)}/undo`, (value) => BrainCaptureSchema.parse(value)),
       detect: (input) => call("POST", "/api/brain/captures/detect", (value) => BrainDetectionSchema.parse(value), input),
     },
-    askSources: (input) => call("POST", "/api/brain/ask/sources", (value) => AskSourcesSchema.parse(value), input),
-    ask: (input) => call("POST", "/api/brain/ask", (value) => BrainAskResultSchema.parse(value), input, ASK_TIMEOUT_MS),
+    askSources: (input, signal) => call("POST", "/api/brain/ask/sources", (value) => AskSourcesSchema.parse(value), input, REQUEST_TIMEOUT_MS, signal),
+    ask: (input, signal) => call("POST", "/api/brain/ask", (value) => BrainAskResultSchema.parse(value), input, ASK_TIMEOUT_MS, signal),
     events: {
       subscribe(after, handlers) {
         if (!options.openStream) return () => undefined;

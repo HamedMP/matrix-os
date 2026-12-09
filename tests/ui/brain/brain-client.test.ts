@@ -28,6 +28,22 @@ describe("parseSseFrames", () => {
 });
 
 describe("createBrainClient", () => {
+  it("cancels the answer and source requests when their caller stops a turn", async () => {
+    const signals: AbortSignal[] = [];
+    const client = createBrainClient({ fetch: async (_path, { signal }) => {
+      if (!signal) throw new Error("Missing request signal");
+      signals.push(signal);
+      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    } });
+    const turn = new AbortController();
+    const question = { question: "fixture" };
+    const requests = Promise.allSettled([client.ask(question, turn.signal), client.askSources(question, turn.signal)]);
+    const reason = new Error("Turn stopped");
+    turn.abort(reason);
+    expect(signals.map(signal => signal.reason)).toEqual([reason, reason]);
+    expect(await requests).toEqual([{ status: "rejected", reason }, { status: "rejected", reason }]);
+  });
+
   it("turns a 409 save into a conflict carrying the server copy", async () => {
     const fetch: BrainFetch = vi.fn(async () => respond(409, { error: "Conflict", code: "conflict", current: NOTE }));
     const client = createBrainClient({ fetch });
