@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Budgets, BudgetsUpdate } from "@matrix-os/contracts/ai-accounts";
+import { BudgetConflictError } from "../../../packages/ui/src/ai-usage/budgets-client.js";
 import { BudgetsPanel } from "../../../packages/ui/src/ai-usage/BudgetsPanel.js";
 
 afterEach(cleanup);
@@ -37,10 +38,21 @@ describe("BudgetsPanel", () => {
     expect(screen.getByRole("heading", { name: "Caps" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "When a cap is reached" }).textContent).toContain("Switch to next account");
     expect(screen.getByText("If no accounts are left")).toBeTruthy();
-    expect(screen.getByText("Pause and ask")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "If no accounts are left" }).getAttribute("disabled")).not.toBeNull();
     expect(screen.getByText("$2,422 of $3,000")).toBeTruthy();
     expect(screen.getByText("Spend not tracked yet · cap $600")).toBeTruthy();
     expect(screen.queryByRole("progressbar", { name: "kiki budget used" })).toBeNull();
+  });
+
+  it("keeps the cap draft visible when a conflict reload fails", async () => {
+    const get = vi.fn().mockResolvedValueOnce(base()).mockRejectedValueOnce(new Error("offline"));
+    const update = vi.fn().mockRejectedValueOnce(new BudgetConflictError());
+    render(<BudgetsPanel client={{ get, update }} />);
+    const amount = await screen.findByRole("textbox", { name: "Monthly cap in dollars" });
+    fireEvent.change(amount, { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set cap" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Reload");
+    expect((amount as HTMLInputElement).value).toBe("500");
   });
 
   it("sets an owner cap with the current revision and keeps other caps", async () => {
