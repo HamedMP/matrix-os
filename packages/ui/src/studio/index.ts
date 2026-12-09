@@ -13,6 +13,7 @@ export * from "./primitives/AgentMark.js";
 export * from "./primitives/MachineChip.js";
 export * from "./primitives/ComputerMark.js";
 export * from "./primitives/StatusItem.js";
+export * from "./primitives/WorkSteps.js";
 export * from "./primitives/SidebarSearch.js";
 export * from "./StudioGallery.js";
 export * from "./primitives/VirtualList.js";

@@ -1,0 +1,59 @@
+/* Figma Studio/Work header `3034:660` + Studio/Tool call (3b.3 `3036:1861`). --studio-* tokens with shell fallbacks
+   so the same rows render in the legacy Web Desktop Chat window, which has no [data-studio-v2] ancestor. */
+.st-work { display: flex; flex-direction: column; gap: 14px; min-width: 0; width: 100%; }
+.st-work-header {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; width: fit-content; max-width: 100%;
+  padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--studio-radius-sm, 6px);
+  font: var(--studio-text-small, 400 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+  letter-spacing: var(--studio-text-small-tracking, 0.12px);
+}
+.st-work-header:focus-visible, .st-work-row:focus-visible { outline: 2px solid var(--studio-ring, var(--ring)); outline-offset: 1px; }
+.st-work-chevron { width: 12px; height: 12px; flex: none; color: var(--studio-text-muted, var(--muted-foreground)); transition: transform 120ms var(--studio-motion-easing, ease); }
+.st-work-header[aria-expanded="false"] .st-work-chevron { transform: rotate(-90deg); }
+.st-work-label {
+  font: var(--studio-text-small-medium, 500 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+  letter-spacing: var(--studio-text-small-medium-tracking, 0.12px);
+  color: var(--studio-text-muted, var(--muted-foreground)); white-space: nowrap;
+}
+.st-work-header:hover .st-work-label { color: var(--studio-text-primary, var(--foreground)); }
+.st-work-count { color: var(--studio-text-faint, var(--muted-foreground)); white-space: nowrap; }
+.st-work-list { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.st-work-step { display: flex; flex-direction: column; min-width: 0; }
+.st-work-row {
+  display: flex; align-items: center; gap: 8px; height: 26px; width: 100%; min-width: 0; padding: 0 4px;
+  border: 0; background: none; text-align: left; border-radius: var(--studio-radius-sm, 6px); color: inherit;
+}
+button.st-work-row { cursor: pointer; }
+button.st-work-row:hover { background: var(--studio-surface-hover, var(--accent)); }
+.st-work-icon { width: 14px; height: 14px; flex: none; color: var(--studio-text-primary, var(--foreground)); }
+.st-work-verb {
+  flex: none; white-space: nowrap; color: var(--studio-text-primary, var(--foreground));
+  font: var(--studio-text-small-medium, 500 12px/16px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+  letter-spacing: var(--studio-text-small-medium-tracking, 0.12px);
+}
+.st-work-detail {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--studio-text-mono, 400 12px/18px var(--font-mono, ui-monospace, monospace));
+  color: var(--studio-text-muted, var(--muted-foreground));
+}
+.st-work-meta {
+  flex: none; white-space: nowrap; color: var(--studio-text-faint, var(--muted-foreground));
+  font: var(--studio-text-caption, 400 11px/14px var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+  letter-spacing: var(--studio-text-caption-tracking, 0.11px);
+}
+.st-work-meta[data-state="failed"] { color: var(--studio-tint-text-failed, var(--destructive)); }
+.st-work-state { width: 12px; height: 12px; flex: none; }
+.st-work-state[data-state="completed"] { color: var(--studio-status-done, #16a34a); }
+.st-work-state[data-state="failed"] { color: var(--studio-status-failed, var(--destructive)); }
+.st-work-state[data-state="running"] { color: var(--studio-status-working, var(--primary)); animation: st-spin var(--studio-motion-spinner, 0.9s) linear infinite; }
+.st-work-state[data-state="stopped"], .st-work-state[data-state="partial"] { color: var(--studio-text-faint, var(--muted-foreground)); }
+.st-work-output {
+  margin: 6px 0 2px 26px; max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding-left: 12px; border-left: 1px solid var(--studio-border-default, var(--border));
+  font: var(--studio-text-mono, 400 12px/18px var(--font-mono, ui-monospace, monospace));
+  color: var(--studio-text-muted, var(--muted-foreground));
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-work-state[data-state="running"] { animation: none; }
+  .st-work-chevron { transition: none; }
+}

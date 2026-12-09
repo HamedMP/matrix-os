@@ -33,6 +33,7 @@ export function projectCanonicalTranscript(detail: CanonicalChatDetailResponse):
         tool: activity.label, toolDisplay: activity,
         content: `${activity.state === "running" ? "Using" : "Used"} ${activity.label}`,
         timestamp: Date.parse(run.startedAt ?? run.createdAt),
+        ...(run.completedAt ? { metadata: { runCompletedAt: Date.parse(run.completedAt) } } : {}),
       } satisfies ChatMessage,
     }));
     if (runMessages.length === 0) {

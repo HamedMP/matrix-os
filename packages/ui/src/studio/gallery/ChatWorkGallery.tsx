@@ -1,0 +1,24 @@
+import { useState } from "react";
+import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
+
+const STEPS: WorkStep[] = [
+  { id: "read", verb: "Read", icon: "read", detail: "packages/gateway/src/terminal/reconnect.ts", meta: "0.1s", state: "completed" },
+  { id: "search", verb: "Searched", icon: "search", detail: "“setTimeout(reconnect” in packages/", meta: "0.3s", state: "completed" },
+  { id: "ran", verb: "Ran", icon: "command", detail: "bun run test -- terminal/reconnect", meta: "exit 1", state: "failed", output: "1 test failed\n  reconnect › waits for close (2004 ms)" },
+  { id: "repeat", verb: "Ran", icon: "command", detail: "bun run test -- terminal/reconnect --repeat 20", meta: "12s", state: "running" },
+];
+
+/** Figma 3b.3 `3036:1861` (working, open) and 4.2 `3064:23175` (worked, closed): one 720 px thread column. */
+export function ChatWorkGallery() {
+  const [startedAt] = useState(() => Date.now() - 48_000);
+  return (
+    <section className="st-gallery-board" aria-label="Chat work steps">
+      <h3>Chat work steps</h3>
+      <p>3b.3 3036:1861 · Work header 3034:660 + Tool call rows; 4.2 3064:23175 finished and closed.</p>
+      <div style={{ display: "flex", flexDirection: "column", gap: 28, width: 720 }} data-testid="chat-work-gallery">
+        <WorkSteps steps={STEPS} running startedAt={startedAt} />
+        <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+      </div>
+    </section>
+  );
+}
