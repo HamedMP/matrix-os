@@ -63,6 +63,8 @@ function ComputerCard({
           </div>
           <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-tertiary)" }}>
             <span className="truncate">{computer.handle}</span>
+            {/* Figma 3g.8 "Matrix computer · eu-central": the primary's verified zone only (WS-15 775607f728). */}
+            {computer.runtimeSlot === "primary" && computer.hostedRegion ? <span>· {computer.hostedRegion}</span> : null}
             <span aria-hidden="true">·</span>
             <span>{matrixComputerAvailabilityLabel(computer)}</span>
           </div>
