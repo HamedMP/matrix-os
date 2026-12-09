@@ -42,6 +42,12 @@
 .org-app-releases .st-pill { margin-left: auto; }
 .org-app-request { z-index: 1; width: min(380px, calc(100vw - 24px)); padding: 16px; color: var(--studio-text-primary); background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); box-shadow: var(--studio-shadow-float); }
 .org-app-request form { display: grid; gap: 10px; }
-.org-app-request p { margin: 0; }
+.org-app-request h2 { margin: 0; font: var(--studio-text-body-strong); }
+.org-app-request p { margin: 0; color: var(--studio-text-muted); font: var(--studio-text-small); }
+/* A.2 (3145:92450): 12 px between the description, the three facts and Releases; Releases is a section heading. */
+.org-app-detail > p { margin: 0 0 12px; }
+.org-app-detail > dl { margin: 0 0 12px; gap: 12px; }
+.org-app-releases h2 { margin: 0; font: var(--studio-text-heading); }
+.org-app-releases li + li { margin-top: 8px; }
 .org-app-request input { width: 100%; }
 .org-app-request footer { justify-content: flex-end; }
