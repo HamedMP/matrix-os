@@ -29,7 +29,7 @@ function sharedSessions(db: DiscoveryDb | DiscoveryTrx, programmeId: string, int
     .where("s.state", "=", "shared");
 }
 
-/** Unreleased shares read by one publication. The usual backlog is two hidden-name shares. */
+/** Unreleased shares read in one page. The usual backlog is two hidden-name shares. */
 const PENDING_RELEASE_MAX = 500;
 
 /**
@@ -93,43 +93,64 @@ export async function currentOrganisers(db: DiscoveryDb | DiscoveryTrx, programm
  */
 export async function publishSharedTranscripts(
   trx: DiscoveryTrx, programmeId: string, interviewId: string, at: Date, eligibility: CohortEligibility = {},
+  /** The session whose Share this transaction records, when it shows its author's name. */
+  namedShare: string | null = null,
 ): Promise<void> {
-  const pending = await sharedSessions(trx, programmeId, interviewId).where("s.released_at", "is", null)
+  const pending = (showName: boolean) => sharedSessions(trx, programmeId, interviewId)
+    .where("s.released_at", "is", null).where("s.show_name", "=", showName)
     .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
-    .select(["s.id as session_id", "s.show_name", "s.organiser", "p.id", "p.actor_id", "p.display_name", "p.role_label", "p.team_label"])
-    .orderBy("s.id", "asc")
-    .limit(PENDING_RELEASE_MAX)
-    .execute();
-  const named = pending.filter((row) => row.show_name);
-  const hidden = pending.filter((row) => !row.show_name);
-  const organises = await currentOrganisers(trx, programmeId, interviewId, eligibility);
-  const promoted: string[] = [];
-  const cohort: typeof hidden = [];
-  for (const row of hidden) {
-    if (row.organiser) continue;
-    if (await organises(row.actor_id)) promoted.push(row.session_id);
-    else cohort.push(row);
-  }
-  if (promoted.length) await trx.updateTable("discovery_interview_sessions").set({ organiser: true }).where("id", "in", promoted).execute();
-  const release = cohort.length >= ATTRIBUTION_K ? [...named, ...hidden] : named;
-  if (!release.length) return;
+    .select(["s.id as session_id", "s.organiser", "p.id", "p.actor_id", "p.display_name", "p.role_label", "p.team_label"]);
+  /** One write per label: a cohort usually carries one or two. */
+  const release = async (rows: Array<{ session_id: string; label: string }>, cohortId: string | null) => {
+    const byLabel = new Map<string, string[]>();
+    for (const row of rows) byLabel.set(row.label, [...(byLabel.get(row.label) ?? []), row.session_id]);
+    for (const [label, ids] of byLabel) {
+      await trx.updateTable("discovery_interview_sessions")
+        .set({ released_at: at, released_attribution: label.slice(0, 160), release_cohort: cohortId })
+        .where("id", "in", ids).where("state", "=", "shared").where("released_at", "is", null)
+        .execute();
+    }
+    return rows.length;
+  };
+  let released = 0;
 
-  // Everyone in the cohort receives the same release date and cohort ID. Role and team labels
-  // must be supported by the counted members alone: named shares, organisers and people in
-  // earlier releases cannot be plausible authors for its transcripts.
-  const cohortId = randomUUID();
-  for (const row of release) {
-    const attribution = attributionFor({
-      roleLabel: row.role_label, teamLabel: row.team_label, displayName: row.display_name, showName: row.show_name,
-    }, populationFor(cohort, row.role_label, row.team_label, null));
-    await trx.updateTable("discovery_interview_sessions")
-      .set({ released_at: at, released_attribution: attribution.label.slice(0, 160), release_cohort: row.show_name ? null : cohortId })
-      .where("id", "=", row.session_id)
-      .where("state", "=", "shared")
-      .where("released_at", "is", null)
-      .execute();
+  // 1. Named responses. The one being shared now is read by its ID, so no backlog of earlier
+  //    shares can stand between a named Share and its transcript. Earlier named shares with no
+  //    release record follow, a page per publication.
+  const named = [
+    ...(namedShare ? await pending(true).where("s.id", "=", namedShare).execute() : []),
+    ...await pending(true).$if(namedShare !== null, (qb) => qb.where("s.id", "<>", namedShare!)).orderBy("s.id", "asc").limit(PENDING_RELEASE_MAX).execute(),
+  ];
+  released += await release(named.map((row) => ({
+    session_id: row.session_id,
+    label: attributionFor({ roleLabel: row.role_label, teamLabel: row.team_label, displayName: row.display_name, showName: true }, { sameRoleInTeam: 0, inTeam: 0 }).label,
+  })), null);
+
+  // 2. Hidden-name responses, on their own. Each page is judged as a cohort by itself: people
+  //    who may count come first, so organisers' responses cannot fill a page. An interview holds
+  //    at most the programme's invitation cap, which bounds the pages one publication reads.
+  const organises = await currentOrganisers(trx, programmeId, interviewId, eligibility);
+  for (let page = 0; page < Math.ceil(INTERVIEW_LIMITS.invitesPerProgrammeMax / PENDING_RELEASE_MAX); page += 1) {
+    const hidden = await pending(false).orderBy("s.organiser", "asc").orderBy("s.id", "asc").limit(PENDING_RELEASE_MAX).execute();
+    const promoted: string[] = [];
+    const cohort: typeof hidden = [];
+    for (const row of hidden) {
+      if (row.organiser) continue;
+      if (await organises(row.actor_id)) promoted.push(row.session_id);
+      else cohort.push(row);
+    }
+    if (promoted.length) await trx.updateTable("discovery_interview_sessions").set({ organiser: true }).where("id", "in", promoted).execute();
+    if (cohort.length < ATTRIBUTION_K) break;
+    // Everyone in the cohort receives the same release date and cohort ID. Role and team labels
+    // must be supported by the counted members alone: named shares, organisers and people in
+    // earlier releases cannot be plausible authors for its transcripts.
+    released += await release(hidden.map((row) => ({
+      session_id: row.session_id,
+      label: attributionFor({ roleLabel: row.role_label, teamLabel: row.team_label, displayName: row.display_name, showName: false }, populationFor(cohort, row.role_label, row.team_label, null)).label,
+    })), randomUUID());
+    if (hidden.length < PENDING_RELEASE_MAX) break;
   }
-  await appendDiscoveryEvent(trx, programmeId, "session.shared", { interviewId }, at);
+  if (released) await appendDiscoveryEvent(trx, programmeId, "session.shared", { interviewId }, at);
 }
 
 /**

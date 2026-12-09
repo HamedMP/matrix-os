@@ -301,6 +301,51 @@ describe("member text interviews: consent, answer, review and share", () => {
     ]);
   });
 
+  /**
+   * Hidden-name shares with no release record, as an upgrade can leave them. Their IDs sort
+   * before any new session's, so they fill a page that is read in ID order.
+   */
+  const seedUnreleasedShares = async (count: number) => {
+    const earlier = new Date("2026-12-01T09:00:00.000Z");
+    const base32 = "abcdefghijklmnopqrstuvwxyz234567";
+    const backlog = Array.from({ length: count }, (_, n) => {
+      const tail = `${"2".repeat(24)}${base32[n >> 5]}${base32[n & 31]}`;
+      return { participant: `dpt_${tail}`, invitation: `dinv_${tail}`, session: `dss_${tail}`, actor: `earlier_${n}` };
+    });
+    await handle.db.insertInto("discovery_participants").values(backlog.map((row) => ({
+      id: row.participant, programme_id: pid, kind: "member", actor_id: row.actor, email_hmac: null, email_enc: null, display_name: "Earlier person", role_label: "", team_label: "", created_at: earlier,
+    }))).execute();
+    await handle.db.insertInto("discovery_invitations").values(backlog.map((row) => ({
+      id: row.invitation, programme_id: pid, interview_id: iid, participant_id: row.participant, status: "in_progress", progress: "Finished · reviewing", invited_at: earlier, updated_at: earlier, completed_at: earlier,
+    }))).execute();
+    await handle.db.insertInto("discovery_interview_sessions").values(backlog.map((row) => ({
+      id: row.session, programme_id: pid, interview_id: iid, invitation_id: row.invitation, participant_id: row.participant,
+      state: "shared", mode: "text", max_minutes: 20, question_index: 1, revision: 3, show_name: false, keep_audio: false,
+      started_at: earlier, last_active_at: earlier, ended_at: earlier, shared_at: earlier, created_at: earlier, updated_at: earlier,
+    }))).execute();
+  };
+
+  it("publishes a named transcript at its own Share behind a backlog of 500 unreleased hidden-name shares", async () => {
+    await seedUnreleasedShares(500);
+    const own = await finish("member:named", true);
+    // The roster says Done at once, so the transcript has to be readable at once as well.
+    expect(await doneNames()).toEqual(["Person named"]);
+    expect(await handle.db.selectFrom("discovery_interview_sessions").select(["released_at", "released_attribution"]).where("id", "=", own.id).executeTakeFirstOrThrow())
+      .toEqual({ released_at: clock, released_attribution: "Person named" });
+    // The earlier hidden-name shares are handled on their own, and all of them: here as one cohort.
+    const pending = await handle.db.selectFrom("discovery_interview_sessions").select((eb) => eb.fn.countAll<string>().as("n")).where("released_at", "is", null).executeTakeFirstOrThrow();
+    expect(Number(pending.n)).toBe(0);
+  });
+
+  it("releases a hidden-name backlog larger than one page in the same Share", async () => {
+    await seedUnreleasedShares(503);
+    await finish("member:hidden");
+    const cohorts = await handle.db.selectFrom("discovery_interview_sessions").select(["release_cohort", (eb) => eb.fn.countAll<string>().as("n")]).groupBy("release_cohort").execute();
+    // Two cohorts, each with at least three authors, and nothing left waiting.
+    expect(cohorts.map((row) => Number(row.n)).sort((a, b) => a - b)).toEqual([4, 500]);
+    expect(cohorts.every((row) => row.release_cohort !== null)).toBe(true);
+  });
+
   it("answers with aggregate evidence only while individual transcripts stay withheld", async () => {
     await finish("member:named", true);
     await finish("member:a");

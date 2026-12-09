@@ -469,7 +469,8 @@ export class SessionService {
         .set({ completed_at: at, ...(choices.showName ? { status: "done" as const, progress: "Done", updated_at: at } : {}) })
         .where("id", "=", row.invitation_id).execute();
       // Every candidate's role is asked again here. Whoever shares as an admin is one of them.
-      await publishSharedTranscripts(trx, row.programme_id, row.interview_id, at, this.eligibility(role === "admin" ? [actorId] : []));
+      // A named Share is published by its own ID here; the anonymous backlog is handled apart from it.
+      await publishSharedTranscripts(trx, row.programme_id, row.interview_id, at, this.eligibility(role === "admin" ? [actorId] : []), choices.showName ? row.id : null);
     });
     return this.get(sessionId, actorId);
   }
