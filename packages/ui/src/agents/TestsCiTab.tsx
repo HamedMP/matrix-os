@@ -22,6 +22,15 @@ const CHECK_STATUS: Record<CiCheck["state"], StudioStatusKind> = {
   passed: "done", failed: "failed", running: "working", pending: "idle", skipped: "none", cancelled: "none",
 };
 
+const selectProject = "Open a project on a connected Matrix computer to see its tests.";
+const unavailableCopy = {
+  disconnected: { title: "This computer is not connected", text: "Tests come back when it reconnects." },
+  mismatch: { title: "The active tab is on another computer", text: "Open Tests & CI from the tab containing the project." },
+  ssh: { title: "Tests & CI is unavailable on SSH computers", text: selectProject },
+  local: { title: "Tests & CI is unavailable on this local computer", text: selectProject },
+  unsupported: { title: "Tests & CI is unavailable on this computer", text: selectProject },
+};
+
 function Empty({ title, text }: { title: string; text: string }) {
   return <div className="agents-ci-empty">
     <FlaskConical size={20} aria-hidden />
@@ -175,14 +184,18 @@ function CiSection({ ci }: { ci: ProjectCi | "error" | null }) {
  * each failure (Open at its line, Re-run failed) and its pull request's CI checks.
  * It reads `context` fresh on every render (D22) and polls only while a run is going.
  */
-export function TestsCiTab({ context, client }: { context: TestsCiContext; client: () => AgentsClient | null }) {
+export function TestsCiTab({ context, client, unavailableReason = "disconnected" }: {
+  context: TestsCiContext;
+  client: () => AgentsClient | null;
+  unavailableReason?: keyof typeof unavailableCopy;
+}) {
   const api = client();
   const projectPath = context.projectPath;
   const key = `${context.computerId}|${projectPath ?? ""}`;
   const tests = useProjectTests(api, projectPath, key);
   const ci = useProjectCi(api, projectPath, key);
   if (!projectPath) return <Empty title="Open a project to see its tests" text="Tests & CI follows the active tab's project." />;
-  if (!api) return <Empty title="This computer is not connected" text="Tests come back when it reconnects." />;
+  if (!api) return <Empty {...unavailableCopy[unavailableReason]} />;
   return <div className="agents-ci" data-testid="tests-ci-tab">
     <section aria-label="CI" className="agents-ci-section"><CiSection ci={ci} /></section>
     <LocalTests tests={tests} projectPath={projectPath} openFile={context.openFile} />
