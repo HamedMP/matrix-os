@@ -85,6 +85,22 @@ describe("Docs find and replace", () => {
     await waitFor(() => expect(surface.textContent).toBe("ox ox"));
   });
 
+  it("replaces nothing and says so when more matches exist than the search reports", async () => {
+    installBridge({ "plan.docx": await docxFromParagraphs([Array(1_001).fill("cat").join(" ")]) }, { pending: "plan.docx" });
+    renderApp();
+    const surface = await findSurface();
+    fireEvent.keyDown(surface, { key: "h", ctrlKey: true });
+    const bar = await screen.findByLabelText("Find and replace", { selector: "search" });
+    fireEvent.change(within(bar).getByLabelText("Find"), { target: { value: "cat" } });
+    await waitFor(() => expect(within(bar).getByTestId("find-count").textContent).toBe("1 of 1000+"));
+    fireEvent.change(within(bar).getByLabelText("Replace with"), { target: { value: "fox" } });
+    fireEvent.click(within(bar).getByRole("button", { name: "Replace all" }));
+
+    await screen.findByText("Too many matches to replace at once");
+    expect(surface.textContent).not.toContain("fox");
+    expect(within(bar).getByTestId("find-count").textContent).toBe("1 of 1000+");
+  });
+
   it("matches whole words and case on request", async () => {
     installBridge({ "plan.docx": await docxFromParagraphs(["Cat cat catalog"]) }, { pending: "plan.docx" });
     renderApp();

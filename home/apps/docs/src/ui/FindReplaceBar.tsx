@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Checkbox, useToast } from "../../../_shared/office-ui";
 import type { DocumentEditorController, ViewMode } from "../editor/index";
 import type { DocumentSession } from "../session/index";
-import { MAX_QUERY_LENGTH, findMatches, replaceOps } from "./find-model";
+import { type FindResult, MAX_QUERY_LENGTH, findMatches, replaceOps } from "./find-model";
 import { visibleParagraphs } from "./text-index";
 
 export const SEARCH_LAYER = "search";
@@ -77,20 +77,29 @@ export function FindReplaceBar({ session, editor, viewMode, docVersion, focusTok
   };
 
   // The shown results refresh after a short delay; a replacement always reads the document as it is now.
-  const liveMatches = () => {
+  const liveMatches = (): FindResult => {
     const doc = session.document;
-    if (doc === null || query === "") return [];
-    return findMatches(visibleParagraphs(doc, viewMode), query, { matchCase, wholeWord }).matches;
+    if (doc === null || query === "") return { matches: [], truncated: false };
+    return findMatches(visibleParagraphs(doc, viewMode), query, { matchCase, wholeWord });
   };
 
   const replaceCurrent = () => {
-    const live = liveMatches();
+    const live = liveMatches().matches;
     const match = live[Math.min(Math.max(index, 0), live.length - 1)];
     if (match !== undefined) apply(replaceOps([match], replacement));
   };
 
   const replaceAll = () => {
-    const live = liveMatches();
+    const { matches: live, truncated } = liveMatches();
+    // The search stopped at a limit, so matches past it are unknown: replace every match or none.
+    if (truncated) {
+      toast.show({
+        title: "Too many matches to replace at once",
+        description: "Nothing was replaced. Narrow the search, for example with Match case or Whole words.",
+        tone: "warning",
+      });
+      return;
+    }
     if (live.length === 0) return;
     const count = live.length;
     if (apply(replaceOps(live, replacement))) {
