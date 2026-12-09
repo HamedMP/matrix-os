@@ -10,10 +10,8 @@ import { AddIcon, CloseIcon, SearchIcon } from "@/components/m/icons";
 import { MNavBar } from "@/components/m/NavBar";
 import { MToast } from "@/components/m/Toast";
 import { ComputerStrip } from "@/components/studio/ComputerStrip";
-import { NewSessionSheet, type NewSessionKind } from "@/components/studio/NewSessionSheet";
+import { NewSessionSheet } from "@/components/studio/NewSessionSheet";
 import { Chip, ConfirmDialog, ItemRowSkeletons, TextField } from "@/components/ui";
-import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
-import { useMobileClient } from "@/lib/client";
 import { mTokens } from "@/lib/m-tokens";
 import { studioSubtitle, type StudioComputer, type StudioSession } from "@/lib/studio/model";
 import { useStudioSelection } from "@/lib/studio/selection";
@@ -21,7 +19,7 @@ import { allSessions, filterCounts, filterLabel, filterSummaryStates, groupSessi
 import { sessionHref } from "@/lib/studio/session-routes";
 import { studioStorageScope, useSessionActions } from "@/lib/studio/use-session-actions";
 import type { StudioComputersState } from "@/lib/studio/use-studio-computers";
-import { twoWordShellSessionName } from "@/lib/shell-session-names";
+import { useNewSession } from "@/lib/studio/use-new-session";
 import { SessionList } from "@/components/studio/SessionList";
 
 /** Ticks so "as of" labels age without new data. */
@@ -88,18 +86,17 @@ function StudioNavBar({ subtitle, query, onQuery, onNewSession }: {
 export function StudioScreen({ data }: StudioScreenProps) {
   const { userId } = useAuth();
   const router = useRouter();
-  const client = useMobileClient();
   const [selection, select] = useStudioSelection(userId);
   const [filter, setFilter] = useState<SessionFilter>("all");
   const [pages, setPages] = useState<Record<string, number>>({});
   const [refreshing, setRefreshing] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
   /** M2.1 search: null while closed. */
   const [query, setQuery] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ session: StudioSession; value: string } | null>(null);
-  const { startDraftChat } = useCanonicalChatSession();
+  const newSession = useNewSession({
+    labelOf: (computerId) => data.computers.find((c) => c.id === computerId)?.label ?? "this computer",
+    refresh: data.refresh,
+  });
   const actions = useSessionActions(userId, {
     isOffline: (computerId) => data.connection?.[computerId] === "offline" || data.connection?.[computerId] === "reconnecting",
     labelOf: (computerId) => data.computers.find((c) => c.id === computerId)?.label ?? "your computer",
@@ -131,42 +128,13 @@ export function StudioScreen({ data }: StudioScreenProps) {
     }
   };
 
-  const start = async (kind: NewSessionKind, computerId: string) => {
-    if (kind === "chat") {
-      setSheetOpen(false);
-      // A new session is a new conversation, never the chat that was open last.
-      startDraftChat();
-      router.push("/(drawer)" as never);
-      return;
-    }
-    if (kind === "agent") {
-      // swarm-stub: agents.spawn({ target: "tab" }) from WS-4; today's agent flow until it lands.
-      setSheetOpen(false);
-      router.push("/agents/new" as never);
-      return;
-    }
-    setStarting(true);
-    setStartError(null);
-    try {
-      const sessionId = await client.computer(computerId).terminals.create(twoWordShellSessionName());
-      setSheetOpen(false);
-      await data.refresh();
-      router.push(sessionHref(computerId, sessionId) as never);
-    } catch (error: unknown) {
-      console.warn("[studio] new terminal failed", error instanceof Error ? error.name : typeof error);
-      setStartError("Couldn't start a terminal. Try again.");
-    } finally {
-      setStarting(false);
-    }
-  };
-
   const header = (
     <View>
       <StudioNavBar
         subtitle={data.loading ? undefined : studioSubtitle(data.totals)}
         query={query}
         onQuery={setQuery}
-        onNewSession={() => setSheetOpen(true)}
+        onNewSession={newSession.show}
       />
       {data.failed ? (
         <View style={styles.inset}>
@@ -221,13 +189,13 @@ export function StudioScreen({ data }: StudioScreenProps) {
         <MToast testID="studio-toast" message={actions.toast.message} tone={actions.toast.tone} onUndo={actions.toast.undo} />
       ) : null}
       <NewSessionSheet
-        visible={sheetOpen}
+        visible={newSession.open}
         computers={data.computers}
         defaultComputerId={effectiveSelection === "all" ? null : effectiveSelection}
-        busy={starting}
-        error={startError}
-        onClose={() => setSheetOpen(false)}
-        onStart={(kind, computerId) => void start(kind, computerId)}
+        busy={newSession.busy}
+        error={newSession.error}
+        onClose={newSession.close}
+        onStart={(choice) => void newSession.start(choice)}
       />
       <ConfirmDialog
         visible={renaming !== null}

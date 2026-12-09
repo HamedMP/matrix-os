@@ -15,10 +15,12 @@ const mockPush = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 const mockCreate = jest.fn(async () => "main:t9");
 const mockRename = jest.fn(async (..._args: unknown[]) => undefined);
-const mockClient = { computer: () => ({ terminals: { create: mockCreate }, sessions: { rename: mockRename } }) };
+const mockSpawn = jest.fn(async (..._args: unknown[]): Promise<unknown> => ({ node: { id: "n1", workspaceId: "matrix-os", tabId: "tt_1" }, replayed: false }));
+const mockClient = { computer: () => ({ terminals: { create: mockCreate }, sessions: { rename: mockRename }, agents: { spawn: mockSpawn } }) };
 jest.mock("../../lib/client", () => ({
   useMobileClient: () => mockClient,
   SessionRefusedError: class SessionRefusedError extends Error {},
+  FeatureUnsupportedError: class FeatureUnsupportedError extends Error {},
 }));
 const mockStartDraft = jest.fn();
 jest.mock("../../lib/canonical-chat-session-context", () => ({ useCanonicalChatSession: () => ({ startDraftChat: mockStartDraft }) }));
@@ -106,6 +108,8 @@ describe("Studio sessions (M2.1, M2.9, M2.10, M2.11)", () => {
     renderScreen(value);
     await act(async () => undefined);
     fireEvent.press(screen.getByRole("button", { name: "New session" }));
+    fireEvent.press(screen.getByTestId("new-session-kind-terminal"));
+    expect(screen.queryByLabelText("Task")).toBeNull();
     expect(screen.getByTestId("new-session-start").props.accessibilityState).toMatchObject({ disabled: false });
     fireEvent.press(screen.getByTestId("new-session-start"));
     await act(async () => undefined);
@@ -113,6 +117,44 @@ describe("Studio sessions (M2.1, M2.9, M2.10, M2.11)", () => {
     expect(mockCreate).toHaveBeenCalled();
     expect(value.refresh).toHaveBeenCalled();
     expect(mockPush).toHaveBeenCalledWith("/session/alice%3Aprimary/main%3At9");
+  });
+
+  it("shows the M2.11 sheet: Agent, Terminal or Chat, where, which agent, and Start on the computer (Figma 3216:2170)", async () => {
+    renderScreen(data([]));
+    await act(async () => undefined);
+    fireEvent.press(screen.getByRole("button", { name: "New session" }));
+    const kinds = screen.getAllByRole("radio").filter((n) => String(n.props.testID ?? "").startsWith("new-session-kind-"));
+    expect(kinds.map((n) => [n.props.accessibilityLabel, n.props.accessibilityState.selected])).toEqual([["Agent", true], ["Terminal", false], ["Chat", false]]);
+    expect(screen.getByText("Online")).toBeTruthy();
+    const harnesses = screen.getAllByRole("radio").filter((n) => String(n.props.testID ?? "").startsWith("new-session-harness-"));
+    expect(harnesses.map((n) => n.props.accessibilityLabel)).toEqual(["Claude", "Codex", "OpenCode", "Pi"]);
+    expect(screen.getByRole("button", { name: "Start on Main computer" })).toBeTruthy();
+  });
+
+  it("starts an agent in a new tab with the chosen harness and task, then opens it (MB-S6)", async () => {
+    mockSpawn.mockClear();
+    mockPush.mockClear();
+    const value = data([]);
+    renderScreen(value);
+    await act(async () => undefined);
+    fireEvent.press(screen.getByRole("button", { name: "New session" }));
+    fireEvent.press(screen.getByTestId("new-session-harness-codex"));
+    fireEvent.changeText(screen.getByLabelText("Task"), "Fix the flaky reconnect test");
+    await act(async () => { fireEvent.press(screen.getByTestId("new-session-start")); });
+    expect(mockSpawn).toHaveBeenCalledWith(expect.objectContaining({ target: "tab", harness: "codex", task: "Fix the flaky reconnect test", background: true }));
+    expect(value.refresh).toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith("/session/alice%3Aprimary/matrix-os%3Att_1");
+  });
+
+  it("says to update Matrix when the computer cannot start agents, and keeps the task", async () => {
+    mockSpawn.mockImplementationOnce(async () => { const { FeatureUnsupportedError } = jest.requireMock("../../lib/client") as { FeatureUnsupportedError: new (message: string) => Error }; throw new FeatureUnsupportedError("unsupported"); });
+    renderScreen(data([]));
+    await act(async () => undefined);
+    fireEvent.press(screen.getByRole("button", { name: "New session" }));
+    fireEvent.changeText(screen.getByLabelText("Task"), "Write the release notes");
+    await act(async () => { fireEvent.press(screen.getByTestId("new-session-start")); });
+    expect(screen.getByRole("alert").props.children).toBe("Update Matrix on Main computer to start agents from the phone.");
+    expect(screen.getByLabelText("Task").props.value).toBe("Write the release notes");
   });
 
   it("mounts a bounded window of a 10k-row computer", async () => {
