@@ -18,7 +18,9 @@ export const useEndTerminalRequest = create<{ pending: PendingEnd | null; reques
 }));
 
 /** The program a terminal is running that ending it would stop: its agent while one works or waits. */
-export function runningProgram(session: Pick<ShellSessionSummary, "agent" | "agentVisualStatus" | "visualStatus">): string | null {
+export function runningProgram(session: Pick<ShellSessionSummary, "agent" | "agentVisualStatus" | "visualStatus"> & { program?: { name: string } | null }): string | null {
+  // herdr-parity's foreground process, when known, is the truth: a shell at its prompt asks nothing.
+  if (session.program !== undefined) return session.program && !/^(ba|z|fi|da)?sh$/.test(session.program.name) ? session.program.name : null;
   const state = session.agentVisualStatus ?? session.visualStatus;
   if (session.agent && state !== "finished" && state !== "idle") return session.agent;
   return state === "running" || state === "waiting" ? "a program" : null;
