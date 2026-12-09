@@ -41,6 +41,26 @@ describe("WorldView (R.9)", () => {
     expect(within(kikiPlace).getByText("Offline")).toBeTruthy();
   });
 
+  it("says how long an offline computer has been gone, from its longest-gone rabbit", () => {
+    const now = new Date("2026-12-09T12:00:00Z");
+    const gone = (id: string, name: string, minutesAgo: number) => RabbitSummarySchema.parse({
+      ...row(id, name, "offline", kiki), status: { state: "offline", asOf: at, offlineSince: new Date(now.getTime() - minutesAgo * 60_000).toISOString() },
+    });
+    render(<WorldView rabbits={[gone("bot_eeeeeeeeeeeeeeee", "Concierge", 12), gone("bot_ffffffffffffffff", "Ledger", 3)]} now={now} onOpen={() => undefined} onBack={() => undefined} />);
+    expect(within(screen.getByRole("region", { name: "kiki-staging" })).getByText("Offline 12 min")).toBeTruthy();
+  });
+
+  it("reads hours past the first hour, and Asleep for a sleeping computer", () => {
+    const now = new Date("2026-12-09T12:00:00Z");
+    const sleepy = RabbitSummarySchema.parse({ ...row("bot_eeeeeeeeeeeeeeee", "Concierge", "offline", kiki),
+      status: { state: "offline", asOf: at, asleep: true, offlineSince: new Date(now.getTime() - 5 * 60_000).toISOString() } });
+    const long = RabbitSummarySchema.parse({ ...row("bot_ffffffffffffffff", "Quill", "offline", main),
+      status: { state: "offline", asOf: at, offlineSince: new Date(now.getTime() - 150 * 60_000).toISOString() } });
+    render(<WorldView rabbits={[sleepy, long]} now={now} onOpen={() => undefined} onBack={() => undefined} />);
+    expect(within(screen.getByRole("region", { name: "kiki-staging" })).getByText("Asleep")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Main computer" })).getByText("Offline 2 h")).toBeTruthy();
+  });
+
   it("opens a rabbit's profile from its place", () => {
     const onOpen = vi.fn();
     render(<WorldView rabbits={rabbits} onOpen={onOpen} onBack={() => undefined} />);

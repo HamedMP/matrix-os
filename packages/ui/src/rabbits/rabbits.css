@@ -8,14 +8,14 @@
 .matrix-rabbit-grant-actions { display: flex; gap: 4px; }
 /* Live Figma R.9 World: a soft map with one card per computer; offline places are outlined in the alert tone. */
 .matrix-rabbit-world { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
-.matrix-rabbit-world-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 24px 40px; padding: 32px 40px; border-radius: 14px; background: var(--muted); }
-.matrix-rabbit-world-place { display: flex; flex-direction: column; gap: 6px; min-height: 200px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card, var(--background)); }
+.matrix-rabbit-world-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 480px)); justify-content: center; align-items: start; gap: 40px 60px; padding: 40px; border-radius: 14px; background: var(--muted); }
+.matrix-rabbit-world-place { display: flex; flex-direction: column; gap: 6px; min-height: 220px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card, var(--background)); }
 .matrix-rabbit-world-place[data-offline] { border-color: var(--destructive); }
 .matrix-rabbit-world-place header { display: flex; align-items: center; gap: 8px; }
 .matrix-rabbit-world-place h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
 .matrix-rabbit-world-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success, var(--foreground)); }
 .matrix-rabbit-world-place[data-offline] .matrix-rabbit-world-dot { background: var(--destructive); }
-.matrix-rabbit-world-place ul { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 4px 0 0; padding: 0; list-style: none; }
+.matrix-rabbit-world-place ul { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 4px 0 0; padding: 0; list-style: none; }
 .matrix-rabbit-world-place li button { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .matrix-rabbit-world-name { font-weight: 500; }
 /* Live Figma 34.6 Triggers and schedule: a bordered trigger list with Test and a switch, run history on the right. */
