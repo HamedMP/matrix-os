@@ -31,6 +31,29 @@ describe("compute node join through the public installer", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  it("previews a managed join without a pairing code, terminal or approval", () => {
+    const result = run(["--join", "--dry-run", "--matrix-network", "--keep-awake-ac"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.calls).toEqual(["device-policy --json"]);
+    expect(result.stdout).toMatch(/pair.*managed Matrix network/i);
+    expect(result.stdout).toContain("keep awake on AC");
+    expect(result.stdout).toContain("user service");
+    expect(result.stdout).toContain("tailscale on");
+  });
+
+  it("checks the selected transport and keeps the pairing code out of the preview", () => {
+    const policy = '{"state":"enforced","policy":{"allowPairing":true,"allowRemoteAccess":true,"allowTailscale":false}}';
+    const refused = run([...pair, "--dry-run", "--matrix-network"], policy);
+    expect(refused.status).not.toBe(0);
+    expect(refused.calls).toEqual(["device-policy --json"]);
+    const allowed = run([...pair, "--tailscale", "--dry-run"], policy);
+    expect(allowed.status, allowed.stderr).toBe(0);
+    expect(allowed.calls).toEqual(["device-policy --json"]);
+    expect(allowed.stdout).toContain("existing Tailscale");
+    expect(allowed.stdout + allowed.stderr).not.toContain(code);
+    expect(allowed.stdout).not.toContain("tailscale on");
+  });
+
   it("uses the installed node and enables the Matrix network only on explicit approval", () => {
     const result = run([...pair, "--matrix-network", "--yes", "--keep-awake-ac"]);
     expect(result.status, result.stderr).toBe(0);

@@ -107,6 +107,12 @@ example, `sh scripts/install.sh --join --pair K7M4-P9Q2` pairs over SSH and
 starts the user service. Add `--keep-awake-ac` to enable that power setting.
 The installer checks the computer's device policy before pairing.
 
+To preview the join on an already-installed node, run
+`sh scripts/install.sh --join --dry-run` with the transport and power options
+you intend to use. It reads the local device policy and prints the steps.
+The preview works before you obtain a pairing code. To carry out the join,
+replace `--dry-run` with `--pair` and the code shown in Studio.
+
 Use `--tailscale` for an existing Tailscale connection. To request enrollment
 in Matrix's managed network, use `--matrix-network`. After pairing, the node
 shows the download and network details and asks for confirmation at the

@@ -9,6 +9,7 @@
 # Usage:
 #   curl -sL https://get.matrix-os.com | sh
 #   sh install.sh --join --pair K7M4-P9Q2 [--tailscale | --matrix-network] [--keep-awake-ac] [--yes]
+#   sh install.sh --join --dry-run [--tailscale | --matrix-network] [--keep-awake-ac]
 #
 # Env overrides:
 #   MATRIX_VERSION   pin to a specific release tag (default: latest)
@@ -266,10 +267,11 @@ join_compute_node() {
   transport=''
   keep_awake=no
   approved=no
+  dry_run=no
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --pair)
-        [ -z "$pair_code" ] && [ "$#" -ge 2 ] || die "provide one pairing code after --pair"
+        [ -z "$pair_code" ] && [ -n "${2:-}" ] || die "provide one pairing code after --pair"
         pair_code="$2"
         shift
         ;;
@@ -279,12 +281,14 @@ join_compute_node() {
         ;;
       --keep-awake-ac) keep_awake=yes ;;
       --yes) approved=yes ;;
+      --dry-run) dry_run=yes ;;
       --full|--browser) die "this join installer supports lightweight nodes only" ;;
       *) die "unknown compute-node join option" ;;
     esac
     shift
   done
   case "$pair_code" in
+    '') [ "$dry_run" = yes ] || die "provide the eight-character pairing code with --pair XXXX-XXXX" ;;
     [a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]-[a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]) ;;
     *) die "provide the eight-character pairing code with --pair XXXX-XXXX" ;;
   esac
@@ -296,6 +300,21 @@ join_compute_node() {
       (.state == "enforced" and .policy.allowPairing == true and
        .policy.allowRemoteAccess == true and ($transport != "--matrix-network" or .policy.allowTailscale == true)))' \
     >/dev/null || die "device policy does not allow this join"
+
+  if [ "$dry_run" = yes ]; then
+    case "$transport" in
+      --matrix-network) connection='the managed Matrix network' ;;
+      --tailscale) connection='the existing Tailscale connection' ;;
+      '') connection='SSH' ;;
+    esac
+    printf 'Would pair this computer using %s.\n' "$connection"
+    if [ "$keep_awake" = yes ]; then printf 'Would keep awake on AC power.\n'; fi
+    printf 'Would install and start the matrix-node user service.\n'
+    if [ "$transport" = --matrix-network ]; then
+      printf 'Would run matrix-node tailscale on after pairing.\n'
+    fi
+    return 0
+  fi
 
   if [ "$transport" = --matrix-network ] && [ "$approved" != yes ]; then
     [ -t 1 ] && ( : </dev/tty ) 2>/dev/null || die "an unattended Matrix network join requires explicit approval with --yes"
