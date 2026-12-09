@@ -11,6 +11,8 @@ import {
   toggleZoom, type Direction, type PaneLayout, type PaneTarget,
 } from "./layout";
 import { FIXTURE_FACTS } from "./fixtures";
+import { hintKeys } from "./hints";
+import { TERMINAL_KEYS } from "./keymap";
 import { factsKey, isBusy, statusOf, titleOf, type TerminalFacts } from "./model";
 import { useTerminals } from "./store";
 
@@ -206,10 +208,13 @@ export async function closePane(ctx: ShellContext, tabId: string, leafId?: strin
   const fixture = Boolean(useWorkspace.getState().tabs.find((tab) => tab.id === tabId)?.params.fixture);
   // DESIGN FIXTURE panes ask the same question but never end anything.
   const facts = fixture ? (FIXTURE_FACTS[leaf.target.tabId] as TerminalFacts | undefined) : factsOf(leaf.target);
-  if (isBusy(facts)) {
+  // A live terminal always asks: ending it loses its shell and scrollback. ⌘⇧W hides the pane instead.
+  if (isBusy(facts) || facts?.state === "live") {
     const ok = await askConfirm({
       title: `End ${facts?.name ?? "this terminal"}?`,
-      body: "Its program is still running. Ending the terminal stops it.",
+      body: isBusy(facts)
+        ? "Its program is still running. Ending the terminal stops it."
+        : `Its shell and scrollback end. ${hintKeys(TERMINAL_KEYS.hidePane)} hides the pane and keeps it running.`,
       confirm: "End terminal",
     });
     if (!ok) return;
