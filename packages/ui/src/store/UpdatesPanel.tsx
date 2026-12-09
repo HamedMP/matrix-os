@@ -30,20 +30,43 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
     } finally { setBusy(null); }
   };
   const refreshing = confirming !== null && confirming.staleList === updates;
+  // 79.11 "Update all": only updates that need nothing from the owner (no new access, not edited
+  // here). The rest keep their own button, which asks first.
+  const unattended = updates.filter(update => !update.edited && update.newAccess.length === 0);
+  const updateAll = async () => {
+    setBusy("__all__"); setError(null);
+    const failed: string[] = [];
+    let updated = 0;
+    for (const update of unattended) {
+      try { await client.updateApp(update.slug, false, update.toVersion); updated += 1; }
+      catch (failure) {
+        console.warn("[store] update failed", failure instanceof StoreRequestError ? failure.code : "unknown");
+        failed.push(update.name);
+      }
+    }
+    setBusy(null);
+    if (failed.length > 0) setError(`Couldn't update ${failed.join(", ")}. Try each one again.`);
+    if (updated > 0) onUpdated(); else onRefresh();
+  };
   return (
-    <section aria-labelledby="mxs-updates" className="mxs-updates">
-      <h3 id="mxs-updates" className="mxs-section-title">Updates available</h3>
-      <ul className="mxs-rows">
+    <section aria-labelledby="mxst-updates" className="mxst-updates">
+      <div className="mxst-section-head">
+        <h3 id="mxst-updates" className="mxst-section-title">Updates available</h3>
+        {unattended.length > 0 ? (
+          <Button variant="secondary" size="sm" disabled={busy !== null} aria-busy={busy === "__all__"} onClick={() => void updateAll()}>Update all ({unattended.length})</Button>
+        ) : null}
+      </div>
+      <ul className="mxst-rows">
         {updates.map(update => (
-          <li key={update.slug} className="mxs-row">
-            <span className="mxs-row__text">
+          <li key={update.slug} className="mxst-row">
+            <span className="mxst-row__text">
               <strong>{update.name}</strong>
-              <span className="mxs-meta">v{update.fromVersion} → v{update.toVersion}</span>
-              {update.newAccess.length > 0 ? <span className="mxs-muted">Adds access to {update.newAccess.map(readable).join(", ")}</span> : null}
-              {update.edited ? <span className="mxs-muted">Edited on this computer · Update manually</span> : null}
+              <span className="mxst-meta">v{update.fromVersion} → v{update.toVersion}</span>
+              {update.newAccess.length > 0 ? <span className="mxst-muted">Adds access to {update.newAccess.map(readable).join(", ")}</span> : null}
+              {update.edited ? <span className="mxst-muted">Edited on this computer · Update manually</span> : null}
             </span>
             {update.edited ? null : confirming?.slug === update.slug ? (
-              <span className="mxs-installed__confirm">
+              <span className="mxst-installed__confirm">
                 <Button variant="primary" size="sm" disabled={busy !== null || refreshing} aria-busy={refreshing || undefined} onClick={() => run(update, true)}>{refreshing ? "Checking the latest version…" : "Allow and update"}</Button>
                 <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>Not now</Button>
               </span>
@@ -54,7 +77,7 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
           </li>
         ))}
       </ul>
-      {error ? <p className="mxs-inline-error" role="alert">{error}</p> : null}
+      {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
     </section>
   );
 }

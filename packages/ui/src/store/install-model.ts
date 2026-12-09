@@ -37,3 +37,8 @@ export function joinNames(names: readonly string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
+
+/** How to add an integration's access later: connecting alone doesn't widen an installed app's grant. */
+export function restoreAccessCopy(names: readonly string[]): string {
+  return `To add access later, connect ${joinNames(names)}, then uninstall the app in My apps and install it again. Its data is kept.`;
+}
