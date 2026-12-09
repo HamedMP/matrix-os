@@ -9,7 +9,7 @@ import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, type StoreIn
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStoreInstallApproval } from "../../../packages/gateway/src/store/install-plan.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
-import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
+import { mapStoreError, registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 
 const gallery = AppGalleryCatalogSchema.parse(catalogJson);
 const starter = gallery.apps[0]!;
@@ -117,6 +117,31 @@ describe("createStoreInstallApproval", () => {
     const governed = createStoreInstallApproval({ orgs: async () => [{ id: "org_acme", name: "Acme Studio", role: "member" }], orgGate: async () => ({ decision: "approval_required", risk: "broad", reasons: ["gmail"], versionId: LIVE, scopes: ["gmail.send_email"] }) });
     expect(await governed.decide("matrix:folio")).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"] });
     await expect(governed.require("matrix:folio")).rejects.toMatchObject({ code: "approval_required" });
+  });
+
+  // Codex r7 new P1-2. Outcome: a member who is refused can ask their org for that exact release.
+  // Fault: the refusal reached the client as a bare code, or leaked more than org, listing and release.
+  it("a refusal names the org, the listing and the release judged, and the route sends only a valid block", async () => {
+    const governed = createStoreInstallApproval({ orgs: member, orgGate: async (_org, _listing, versionId) => ({ decision: "approval_required", risk: "broad", reasons: ["gmail"], versionId: versionId ?? LIVE, scopes: ["gmail.send_email"] }) });
+    const block = (versionId: string) => ({ org: { id: "org_acme", name: "Acme Studio" }, listingId: "abc123:garden", versionId });
+    await expect(governed.require("abc123:garden")).rejects.toMatchObject({ code: "approval_required", detail: { block: block(LIVE) } });
+    await expect(governed.require("abc123:garden", "release-2", "org_approval_required")).rejects.toMatchObject({ code: "org_approval_required", detail: { block: block("release-2") } });
+
+    const app = new Hono();
+    const refusals: Record<string, StoreError> = {
+      valid: new StoreError("org_approval_required", undefined, { block: block("release-2") }),
+      // Anything beyond the contract's three fields, or an id that is not one, is not sent at all.
+      extra: new StoreError("org_approval_required", undefined, { block: { ...block("release-2"), scopes: ["gmail.send_email"] } as never }),
+      malformed: new StoreError("approval_required", undefined, { block: { ...block("release-2"), listingId: "../etc" } }),
+      // A block belongs to the two approval refusals only.
+      other: new StoreError("conflict", undefined, { block: block("release-2") }),
+    };
+    app.get("/:kind", c => mapStoreError(c, refusals[c.req.param("kind")]));
+    const answer = async (kind: string) => { const res = await app.request(`/${kind}`); return { status: res.status, body: await res.json() }; };
+    expect(await answer("valid")).toEqual({ status: 423, body: { error: "org_approval_required", block: block("release-2") } });
+    expect(await answer("extra")).toEqual({ status: 423, body: { error: "org_approval_required" } });
+    expect(await answer("malformed")).toEqual({ status: 423, body: { error: "approval_required" } });
+    expect(await answer("other")).toEqual({ status: 409, body: { error: "conflict" } });
   });
 
   it("never reads a failed membership or gate lookup as no gate", async () => {

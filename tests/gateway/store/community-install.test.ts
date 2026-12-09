@@ -515,7 +515,9 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] };
     const refused = await revoked();
     expect(refused.status).toBe(423);
-    expect(await refused.json()).toEqual({ error: "approval_required" });
+    // Codex r7 new P1-2. Outcome: the member can ask their org for exactly the release that was
+    // refused. Fault: a refusal that names no org, listing or release, so the dialog can only say no.
+    expect(await refused.json()).toEqual({ error: "approval_required", block: { org: { id: "org_acme", name: "Acme Studio" }, listingId: LISTING_ID, versionId: "live-release" } });
 
     orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
     const outage = await start();
@@ -676,7 +678,9 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       const refused = await update(app);
       expect(refused.status).toBe(423);
       // Not the member's own permission prompt (`approval_required`): nothing they can allow.
-      expect(await refused.json()).toEqual({ error: "org_approval_required" });
+      // Codex r7 new P1-2. Outcome: My apps can offer "ask your organization" for the blocked
+      // update. Fault: the refusal carried only a code, so the release to ask for was unknown.
+      expect(await refused.json()).toEqual({ error: "org_approval_required", block: { org: { id: "org_acme", name: "Acme Studio" }, listingId: LISTING_ID, versionId: V2 } });
       // The org was asked about the release that would replace the app.
       expect(gateAsked.slice(before)).toEqual([V2]);
       await unchanged();
@@ -698,7 +702,7 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       onGateCheck = nth => { if (nth === before + 2) orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] }; };
       const refused = await update(app);
       expect(refused.status).toBe(423);
-      expect(await refused.json()).toEqual({ error: "org_approval_required" });
+      expect(await refused.json()).toEqual({ error: "org_approval_required", block: { org: { id: "org_acme", name: "Acme Studio" }, listingId: LISTING_ID, versionId: V2 } });
       expect(gateAsked.slice(before)).toEqual([V2, V2]);
       await unchanged();
     });

@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { firstPartyListingId, StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { firstPartyListingId, StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus, storeOrgApprovalBlock } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -89,7 +89,9 @@ export function mapStoreError(c: Context, error: unknown): Response {
   }
   if (error instanceof StoreError) {
     if (error.code === "unavailable" || error.code === "busy") console.warn("[store] request failed", error.code, error.internalCause instanceof Error ? error.internalCause.name : "");
-    return c.json({ error: error.code }, storeErrorStatus(error.code));
+    // An org refusal also says what to ask the org for: the validated block and nothing else.
+    const block = storeOrgApprovalBlock(error.code, error.detail?.block);
+    return c.json({ error: error.code, ...(block ? { block } : {}) }, storeErrorStatus(error.code));
   }
   if (error instanceof GalleryError) {
     const code = error.status === 404 ? "not_found" : error.status === 400 ? "invalid_request" : error.status === 403 ? "forbidden" : error.status === 409 ? "conflict" : "unavailable";
