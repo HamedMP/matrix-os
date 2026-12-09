@@ -588,6 +588,89 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readdir(homePath)).not.toContain("apps");
   });
 
+  // Codex r6 P0-2. Fault: My apps updated on the member's consent alone, so an app installed
+  // under the default policy took an update adding mail access that the org never approved.
+  describe("an update goes through the org gate, by release (R-OR-3, R-OR-5)", () => {
+    const V2 = "22222222-2222-4333-8444-555555555555";
+    const mailRelease = (): StoreSignedArtifact => {
+      const next = { ...signed({ ...GOOD, "index.html": "<html>Garden v2</html>" }, {}, privateKey, V2), version: "1.1.0" };
+      return { ...next, capabilities: [next.capabilities[0]!, { id: "gmail", name: "Gmail", optional: true, actions: ["send_email", "list_messages"] }] };
+    };
+    const update = (app: Hono) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true, version: "1.1.0", newAccess: ["gmail.list_messages"] });
+    const unchanged = async () => {
+      expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe(GOOD["index.html"]);
+      expect(JSON.parse(await readFile(join(homePath, "data/store-installs/garden.json"), "utf8"))).toMatchObject({ version: "1.0.0" });
+      expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+      expect((await trashList(homePath)).entries.filter(entry => entry.originalPath.includes("apps/garden"))).toEqual([]);
+    };
+    /** The org approves the installed release only: the one with more access needs an admin. */
+    const approveOnlyInstalled = (_nth: number, versionId: string | null) => {
+      orgGate = versionId === V2 ? { decision: "approval_required", risk: "broad", reasons: ["gmail"] } : { decision: "instant", risk: "low", reasons: [] };
+    };
+
+    it("refuses an update the org has not approved, even with the member's consent, and says the org must approve it", async () => {
+      orgGate = { decision: "instant", risk: "low", reasons: [] };
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
+      onGateCheck = approveOnlyInstalled;
+      const before = gateAsked.length;
+      const refused = await update(app);
+      expect(refused.status).toBe(423);
+      // Not the member's own permission prompt (`approval_required`): nothing they can allow.
+      expect(await refused.json()).toEqual({ error: "org_approval_required" });
+      // The org was asked about the release that would replace the app.
+      expect(gateAsked.slice(before)).toEqual([V2]);
+      await unchanged();
+      // An admin approves that release: the same update goes through.
+      onGateCheck = null;
+      orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+      expect(await (await update(app)).json()).toEqual({ version: "1.1.0" });
+      expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden v2</html>");
+    });
+
+    it("asks again right before the update replaces the app: an approval revoked while it was staged changes nothing", async () => {
+      orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      const before = gateChecks;
+      // The first check of the update passes; the admin revokes before the second, at publication.
+      onGateCheck = nth => { if (nth === before + 2) orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] }; };
+      const refused = await update(app);
+      expect(refused.status).toBe(423);
+      expect(await refused.json()).toEqual({ error: "org_approval_required" });
+      expect(gateAsked.slice(before)).toEqual([V2, V2]);
+      await unchanged();
+    });
+
+    it("does not update while the org policy cannot be read", async () => {
+      orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      orgPolicyDown = true;
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const refused = await update(app);
+      vi.restoreAllMocks();
+      expect(refused.status).toBe(503);
+      expect(await refused.json()).toEqual({ error: "unavailable" });
+      await unchanged();
+    });
+
+    it("an owner in no org updates on their own consent, as before", async () => {
+      let live = signed(GOOD);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      live = mailRelease();
+      expect(await (await update(app)).json()).toEqual({ version: "1.1.0" });
+    });
+  });
+
   it("a version published while a plan is open is not installed under the old approval (Greptile #4109)", async () => {
     let live = signed(GOOD);
     const app = build(() => live);

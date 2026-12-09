@@ -48,12 +48,14 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
     decide,
     /**
      * Throws unless the listing may be installed right now: `unavailable` (retryable) when the
-     * policy cannot be read, `approval_required` when the org has not approved it.
+     * policy cannot be read, `approval_required` when the org has not approved it. An update
+     * refuses with `org_approval_required` instead: there `approval_required` already means the
+     * owner's own permission prompt, which the owner can answer and this they cannot.
      */
-    async require(listingId: string, versionId?: string): Promise<void> {
+    async require(listingId: string, versionId?: string, refusal: "approval_required" | "org_approval_required" = "approval_required"): Promise<void> {
       const decision = await decide(listingId, versionId);
       if (decision === "unavailable") throw new StoreError("unavailable");
-      if (decision?.decision === "approval_required") throw new StoreError("approval_required");
+      if (decision?.decision === "approval_required") throw new StoreError(refusal);
     },
   };
 }

@@ -286,7 +286,13 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring, tables: options.appRegistry ?? null, computer });
+  // An update is a new release on this computer: it passes the same org gate as an install, by
+  // release, before the app is replaced. The org's refusal has its own code, so My apps can tell
+  // "your organization must approve this" from the owner's own permission prompt.
+  const updates = createStoreUpdates({
+    homePath: options.homePath, platform, keyring, tables: options.appRegistry ?? null, computer,
+    authorize: (listingId, versionId) => approval.require(listingId, versionId, "org_approval_required"),
+  });
   // `version` is the release the owner saw: a newer one (maybe with more access) asks again.
   // `newAccess` is the added access the owner saw (`service.action`, as GET /api/store/updates lists
   // it): only those actions are approved, so access that became new since then asks again.

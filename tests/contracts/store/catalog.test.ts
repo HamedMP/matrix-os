@@ -191,6 +191,14 @@ describe("store contracts: errors and home", () => {
     expect(storeErrorCopy("ECONNREFUSED postgres://10.0.0.1")).toBe("Something went wrong. Try again.");
   });
 
+  // Codex r6 P0-2. Fault: an org's refusal shown as the member's own permission prompt.
+  it("tells an org's refusal apart from the member's own permission prompt", () => {
+    expect(STORE_ERROR_CODES).toContain("org_approval_required");
+    expect(storeErrorStatus("org_approval_required" as never)).toBe(423);
+    expect(storeErrorCopy("org_approval_required")).toBe("This needs your organization's approval first.");
+    expect(storeErrorCopy("org_approval_required")).not.toBe(storeErrorCopy("approval_required"));
+  });
+
   it("allows a section to fail or hide on its own without failing the page", () => {
     const parsed = StoreHomeSchema.parse({
       featured: null,
