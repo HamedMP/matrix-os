@@ -82,6 +82,27 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   expect((await services.waitGraph.get(OWNER)).edges).toHaveLength(3);
 });
 
+it("shows the selected pane's stale status separately without adding a second stalled alert", async () => {
+  clock -= 14 * 60_000;
+  await services.spawn.spawn(OWNER, { name: "Release soak", harness: "claude", clientRequestId: "stale-status",
+    target: "tab", background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" });
+  await services.nodes.track(OWNER, { ref, state: "live", agentStatus: "working" });
+  clock += 14 * 60_000;
+  expect((await services.watchdog.tick()).stalled).toBe(1);
+  store.start();
+  render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
+  const list = within(await screen.findByRole("region", { name: "Activity items" }));
+  const stale = within(await list.findByRole("group", { name: "Last reported status" }));
+  expect(stale.getByText("Release soak")).toBeVisible();
+  expect(stale.getByText("Stale · 14m")).toBeVisible();
+  expect(stale.getByText("Watchdog threshold: 10 min without output.")).toBeVisible();
+  const filters = within(screen.getByRole("group", { name: "Activity filters" }));
+  fireEvent.click(filters.getByRole("button", { name: "Stalled" }));
+  expect(filters.getByRole("button", { name: "Stalled · 1" })).toBeVisible();
+  fireEvent.click(filters.getByRole("button", { name: "Questions" }));
+  expect(screen.queryByRole("group", { name: "Last reported status" })).toBeNull();
+});
+
 it("nudges and interrupts the stalled pane directly from the selected Activity item", async () => {
   await services.spawn.spawn(OWNER, { name: "soak", harness: "claude", clientRequestId: "stall-inspector",
     target: "tab", background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" });

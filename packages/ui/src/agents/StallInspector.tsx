@@ -1,4 +1,5 @@
 import { Terminal } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { WATCHDOG_STALL_MINUTES, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
@@ -8,8 +9,11 @@ import { Button } from "../Button.js";
 import { border, muted } from "./agent-styles.js";
 import { formatAge } from "./inbox-model.js";
 import { useNow } from "./use-agents-inbox.js";
+import { isStaleProgress } from "./nodes-model.js";
 
-export function StallInspector({ client, itemId, title, subtitle }: { client: AgentsClient; itemId: string; title: string; subtitle: string }) {
+export function StallInspector({ client, itemId, title, subtitle, statusTarget }: {
+  client: AgentsClient; itemId: string; title: string; subtitle: string; statusTarget?: HTMLElement | null;
+}) {
   const [detail, setDetail] = useState<StallDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -49,6 +53,18 @@ export function StallInspector({ client, itemId, title, subtitle }: { client: Ag
     ["Wait graph", detail.waits ? `${detail.waits} active ${detail.waits === 1 ? "wait" : "waits"}` : "None · not blocked"],
   ];
   return <>{header}
+    {statusTarget && isStaleProgress(detail.lastProgressAt, now) && createPortal(
+      <div role="group" aria-label="Last reported status" className="flex flex-col gap-2 rounded-[10px] border p-4 text-xs" style={border}>
+        <div className="flex items-center gap-2">
+          <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: PILL_STYLE.stalled.color }} />
+          <strong>{title}</strong><span className="min-w-0 flex-1 truncate" style={muted}>{subtitle}</span>
+          <span className="rounded px-1.5 py-0.5 font-medium" style={PILL_STYLE.stalled}>Stale · {age}</span>
+        </div>
+        <div className="flex items-center gap-1" style={muted}>
+          <span>Watchdog threshold: {WATCHDOG_STALL_MINUTES} min without output.</span>
+          <AgentsInfoTip text="The age shows when this agent last reported progress." />
+        </div>
+      </div>, statusTarget)}
     <dl className="grid gap-2 sm:grid-cols-3">
       {signals.map(([label, value]) => <div key={label} className="min-w-0 rounded-[10px] border px-3.5 py-3" style={border}>
         <dt className="text-xs" style={muted}>{label}</dt><dd className="mt-1 text-[13px] font-medium" style={label === "Last progress" ? { color: PILL_STYLE.stalled.color } : undefined}>{value}</dd>
