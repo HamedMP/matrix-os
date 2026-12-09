@@ -208,6 +208,11 @@ fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
         Ok(dir) if dir.mode() & 0o022 != 0 => return invalid("its directory is writable by other users"),
         Ok(_) => {}
     }
+    // Mode bits are not the whole story on macOS: an access control list
+    // can let an ordinary user delete from a directory that looks closed.
+    if has_access_control_list(parent) {
+        return invalid("its directory has an access control list");
+    }
     // The entry itself, without following a link at the last component.
     let entry = match std::fs::symlink_metadata(path) {
         Ok(entry) => entry,
@@ -219,6 +224,9 @@ fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
     }
     if !entry.is_file() {
         return invalid("it is not a regular file");
+    }
+    if has_access_control_list(path) {
+        return invalid("it has an access control list");
     }
     // Open once and check the open file, so what is checked is what is read.
     let file = match std::fs::OpenOptions::new()
@@ -257,6 +265,32 @@ fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
     match parse(&json) {
         Ok(policy) => PolicyState::Enforced { path: path.to_path_buf(), policy },
         Err(reason) => invalid(reason),
+    }
+}
+
+/// True when `path` carries an access control list, or when that cannot be
+/// ruled out. Only macOS policy paths are asked; elsewhere the mode bits
+/// and ownership decide.
+fn has_access_control_list(path: &Path) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let mut ls = std::process::Command::new("/bin/ls");
+    ls.arg("-lde").arg("--").arg(path);
+    match crate::exec::run_with_timeout(&mut ls, PLUTIL_TIMEOUT) {
+        Ok(output) if output.success => mode_field_marks_an_acl(&output.stdout),
+        // Could not look: fail closed.
+        _ => true,
+    }
+}
+
+/// `ls -l` puts a `+` after the ten mode characters of an entry that has
+/// an access control list (`drwxr-xr-x+`). Anything unreadable counts as
+/// having one.
+fn mode_field_marks_an_acl(listing: &str) -> bool {
+    match listing.split_whitespace().next() {
+        Some(mode) if mode.len() >= 10 => mode[10..].contains('+'),
+        _ => true,
     }
 }
 
@@ -477,6 +511,26 @@ mod tests {
         let huge = format!(r#"{{"version":1,"contact":"{}"}}"#, "a".repeat(70 * 1024));
         let path = policy_file(root.path(), &huge);
         assert_eq!(reason(&read_at(&path, me(), Format::Json)), "it is too large");
+    }
+
+    #[test]
+    fn an_access_control_list_is_read_off_the_mode_field() {
+        assert!(!mode_field_marks_an_acl(
+            "drwxr-xr-x  3 root  wheel  96 Dec  9 10:00 /Library/Application Support/Matrix\n"
+        ));
+        assert!(mode_field_marks_an_acl(
+            "drwxr-xr-x+ 3 root  wheel  96 Dec  9 10:00 /Library/Application Support/Matrix\n"
+        ));
+        // Extended attributes alone are not an access control list.
+        assert!(!mode_field_marks_an_acl("-rw-r--r--@ 1 root  wheel  88 Dec  9 10:00 device-policy.json\n"));
+        assert!(mode_field_marks_an_acl("-rw-r--r--+ 1 root  wheel  88 Dec  9 10:00 device-policy.json\n"));
+        // Nothing usable to read: treated as having one.
+        assert!(mode_field_marks_an_acl(""));
+        assert!(mode_field_marks_an_acl("total 0\n"));
+        // Only macOS policy paths are asked at all.
+        if !cfg!(target_os = "macos") {
+            assert!(!has_access_control_list(Path::new("/")));
+        }
     }
 
     #[test]
