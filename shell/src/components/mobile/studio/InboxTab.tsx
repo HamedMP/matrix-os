@@ -4,6 +4,7 @@ import {
   elsewhereMessage,
   inboxEmptyMessage,
   inboxSegmentSections,
+  needsYouCategory,
   needsYouCount,
   optionLabel,
   primaryAction,
@@ -20,6 +21,8 @@ import type { WebMobileData } from "./use-web-mobile-data";
 import type { useWebDecide } from "./use-web-mobile-data";
 import { WebSegmented } from "./WebSegmented";
 import { WebFleetScreen, WebFleetStrip } from "./WebFleetScreen";
+import { missionCategory, NeedsYouFilters, useMissionNeedsYou, WebMissionRow, type NeedsYouFilter } from "./WebNeedsYou";
+import { Settings } from "@/components/Settings";
 import { homeComputer } from "./web-mobile-reach";
 
 function outcome(view: DecisionView | undefined): string | null {
@@ -81,7 +84,28 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   const { inbox } = data;
   const count = needsYouCount(inbox);
   const empty = inboxEmptyMessage(inbox);
-  const sections = inboxSegmentSections(inbox, segment, now);
+  const [filter, setFilter] = useState<NeedsYouFilter>("all");
+  const [settingsSection, setSettingsSection] = useState<"agents-providers" | null>(null);
+  // M17.1: mission control adds only the kinds the inbox does not carry, so nothing shows twice.
+  const mission = useMissionNeedsYou(home);
+  const total = count + mission.length;
+  const categories = [...inbox.needsYou.map((item) => needsYouCategory(item.kind)), ...mission.map(missionCategory)];
+  const shownInbox = filter === "all" ? inbox.needsYou : inbox.needsYou.filter((item) => needsYouCategory(item.kind) === filter);
+  const shownMission = filter === "all" ? mission : mission.filter((item) => missionCategory(item) === filter);
+  const sections = inboxSegmentSections(inbox, segment, now)
+    .filter((section) => segment !== "needs_you" || (!section.title.startsWith("Needs you") && filter === "all"));
+  const inboxRow = (item: MergedInboxItem) => (
+    <WebInboxRow
+      key={`${item.computerId}/${item.id}`}
+      testId={`web-inbox-row-${item.computerId}/${item.id}`}
+      title={item.title}
+      detail={[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}
+      age={ageLabel(item.createdAt, now)}
+      actionLabel={primaryAction(item)}
+      outcome={outcome(decisions.viewOf(item))}
+      onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
+    />
+  );
   // After a decision the refresh may drop the row; keep it while Undo is possible.
   const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
 
@@ -96,33 +120,37 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
         <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
-        <p className="text-sm text-muted-foreground">{inboxSubtitle(count, data.computers.length)}</p>
+        <p className="text-sm text-muted-foreground">{inboxSubtitle(total, data.computers.length)}</p>
       </header>
       {home && segment === "needs_you" ? <WebFleetStrip home={home} onOpen={() => setFleetOpen(true)} /> : null}
-      <InboxSegments segment={segment} count={count} onSegment={setSegment} />
+      <InboxSegments segment={segment} count={total} onSegment={setSegment} />
+      {segment === "needs_you" && total > 0 ? <NeedsYouFilters categories={categories} selected={filter} onSelect={setFilter} /> : null}
       {inbox.unsupported.length > 0 ? <p className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Update Matrix on ${inbox.unsupported.join(", ")} to see its agents here.`}</p> : null}
-      {sections.length === 0 && segment === "needs_you" && empty ? <InboxEmpty empty={empty} onRetry={() => void data.refresh()} /> : null}
+      {segment === "needs_you" && total === 0 && sections.length === 0 && empty ? <InboxEmpty empty={empty} onRetry={() => void data.refresh()} /> : null}
       {sections.length === 0 && segment !== "needs_you" ? <p className="px-4 py-6 text-sm text-muted-foreground">{segment === "done" ? "Nothing finished yet." : "No activity yet."}</p> : null}
+      {segment === "needs_you" && shownInbox.length + shownMission.length > 0 ? (
+        <section aria-label="Needs you">
+          <div className="flex items-center justify-between px-4 pb-1 pt-4">
+            <h2 className="text-xs font-medium text-muted-foreground">{`Needs you · ${shownInbox.length + shownMission.length}`}</h2>
+            <span className="text-xs font-medium">Oldest first</span>
+          </div>
+          {shownInbox.map(inboxRow)}
+          {shownMission.map((item) => (
+            <WebMissionRow key={item.id} item={item} onMove={() => setFleetOpen(true)} onSignIn={() => setSettingsSection("agents-providers")} />
+          ))}
+        </section>
+      ) : null}
       {sections.map((section) => (
         <section key={section.title} aria-label={section.title}>
           <div className="flex items-center justify-between px-4 pb-1 pt-4">
             <h2 className="text-xs font-medium text-muted-foreground">{section.title}</h2>
             {section.trailing ? <span className="text-xs font-medium">{section.trailing}</span> : null}
           </div>
-          {section.items.map((item) => (
-            <WebInboxRow
-              key={`${item.computerId}/${item.id}`}
-              testId={`web-inbox-row-${item.computerId}/${item.id}`}
-              title={item.title}
-              detail={[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}
-              age={ageLabel(item.createdAt, now)}
-              actionLabel={primaryAction(item)}
-              outcome={outcome(decisions.viewOf(item))}
-              onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
-            />
-          ))}
+          {section.items.map(inboxRow)}
         </section>
       ))}
+      {/* Mounted only while open: the shared Settings loads its sections' data on mount. */}
+      {settingsSection ? <Settings open onOpenChange={(next) => { if (!next) setSettingsSection(null); }} defaultSection={settingsSection} /> : null}
     </div>
   );
 }

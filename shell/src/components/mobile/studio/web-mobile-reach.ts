@@ -1,5 +1,6 @@
 import {
   MobileFleetSnapshotSchema,
+  MobileMissionActivitySchema,
   Ws6RabbitListSchema,
   Ws6RabbitSchema,
   Ws7AskResultSchema,
@@ -12,6 +13,7 @@ import {
   sortRabbits,
   storeHomeView,
   type MobileFleetSnapshot,
+  type MobileNeedsYouItem,
   type RabbitRow,
   type StoreCard,
   type StoreHomeView,
@@ -59,6 +61,14 @@ export async function askBrain(computer: StudioComputer, question: string, fetch
 export async function captureToBrain(computer: StudioComputer, text: string, fetchImpl: typeof fetch = fetch): Promise<Ws7Capture> {
   const body = { clientCaptureId: globalThis.crypto.randomUUID(), text, channel: "app", ...localStamp(new Date()) };
   return Ws7CaptureSchema.parse(await call(endpoint(computer.baseUrl, "/api/brain/captures"), { method: "POST", body }, fetchImpl));
+}
+
+/**
+ * M17.1 Needs you from mission control (WS-4 `agents.activity.get` → `needsYou`).
+ * swarm-stub: WS-4 mission control, draft #4264, served as `POST /api/v1/agents.activity.get`.
+ */
+export async function readMissionNeedsYou(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileNeedsYouItem[]> {
+  return MobileMissionActivitySchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.activity.get"), { method: "POST", body: {} }, fetchImpl)).needsYou;
 }
 
 /**
