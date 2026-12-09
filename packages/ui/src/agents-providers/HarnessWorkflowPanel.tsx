@@ -1,3 +1,4 @@
+import { isKeylessNativeHarnessRoute } from "@matrix-os/contracts";
 import { isCodexDeviceOption, isCodexExistingAccountOption, isCodexTerminalOption } from "./managed-connection-capability.js";
 import { WorkflowConnectionChooser } from "./WorkflowConnectionChooser.js";
 import { ConnectionMethodCard } from "./ConnectionMethodCard.js";
@@ -62,7 +63,9 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
   const savedConnectionAction = onConnectSaved && !connected && (!recoveringCodexSignIn || reconnectExistingCodex) ? <button type="button"
     data-studio-connection-action className={harness.harness === "codex" ? "matrix-ap-button matrix-ap-button-primary" : "matrix-ap-button"}
     disabled={disabled || connectSavedDisabled || pending || connecting || reconciling || (harness.harness === "codex" && operationId !== null && operation?.id !== operationId)}
-    onClick={() => reconnectOption ? void start("login", reconnectOption.method === "terminal", reconnectOption) : void run(onConnectSaved)}>{reconnectExistingCodex ? "Use existing Codex account" : harness.harness === "codex" ? "Reconnect" : "Connect saved connection"}</button> : null;
+    onClick={() => reconnectOption ? void start("login", reconnectOption.method === "terminal", reconnectOption) : void run(onConnectSaved)}>{reconnectExistingCodex ? "Use existing Codex account" : harness.harness === "codex" ? "Reconnect"
+      // A free OpenCode route has nothing to connect: the action only switches it on.
+      : isKeylessNativeHarnessRoute(harness, source) ? "Turn on" : "Connect saved connection"}</button> : null;
   const refreshExistingCodexAccount = !onConnectSaved ? <button type="button" className="matrix-ap-button"
     disabled={disabled || pending} onClick={onRefresh}>Check again</button> : null;
 

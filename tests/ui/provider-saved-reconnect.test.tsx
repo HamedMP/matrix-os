@@ -108,7 +108,9 @@ it("switches on a saved-off free OpenCode route with no sign-in", async () => {
   render(<AgentsProvidersView snapshot={opencode()} selectedHarnessId="harness_opencode" onSelectHarness={vi.fn()} onRefresh={vi.fn()} onRefreshForConnection={refresh} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} workflowClient={client as never} />);
   const row = screen.getByRole("button", { name: /^OpenCode/ });
   if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
-  const connect = await screen.findByRole("button", { name: "Connect saved connection" });
+  // Nothing to connect for a free route: the action says what it does (orchestrator 'Turn on').
+  const connect = await screen.findByRole("button", { name: "Turn on" });
+  expect(screen.queryByRole("button", { name: "Connect saved connection" })).toBeNull();
   await waitFor(() => expect(connect).toBeEnabled());
   fireEvent.click(connect);
   await waitFor(() => expect(mutate).toHaveBeenCalledExactlyOnceWith({ type: "set_harness_enabled", harnessInstanceId: "harness_opencode", enabled: true }));
