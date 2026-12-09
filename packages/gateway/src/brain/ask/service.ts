@@ -1,7 +1,8 @@
 import type { BrainAnalytics } from "../analytics.js";
 import { sql, type Kysely } from "kysely";
 import {
-  BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_RATE_PER_MINUTE, BRAIN_ASK_SNIPPET_MAX_CHARS, BRAIN_ASK_TIMEOUT_MS,
+  BRAIN_ASK_ITEM_ID_MAX_CHARS, BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_RATE_PER_MINUTE, BRAIN_ASK_SNIPPET_MAX_CHARS,
+  BRAIN_ASK_TIMEOUT_MS, BRAIN_ASK_TITLE_MAX_CHARS,
   BrainAskRequestSchema, type BrainAskRequest, type BrainAskResult, type BrainAskSource,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
@@ -19,6 +20,12 @@ import { serializeAskPrompt } from "./prompt.js";
 import type { AppAskRow, BrainAppSources } from "../search/app-sources.js";
 
 const MAX_APP_SOURCES = 3;
+
+function appCitationId(row: AppAskRow): string {
+  const key = `${row.slug}:${row.id}`;
+  // Legacy app tables can have long text keys. The slash keeps this namespace distinct from slug:id.
+  return key.length <= BRAIN_ASK_ITEM_ID_MAX_CHARS ? key : `app/${brainCopyHash(key)}`;
+}
 
 /** The longest answer the Ask result carries (`BrainAskResultSchema.answer`). */
 const ANSWER_MAX_CHARS = 8_000;
@@ -181,10 +188,13 @@ export class BrainAskService {
         excerpt: sourceExcerpt(row, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
       })),
       ...apps.map((row) => ({
-        type: "app" as const, itemId: `${row.slug}:${row.id}`, title: row.title, path: null, appSlug: row.slug, appLabel: row.label,
+        type: "app" as const, itemId: appCitationId(row), title: row.title, path: null, appSlug: row.slug, appLabel: row.label,
         excerpt: row.text, occurredAt: row.updatedAt,
       })),
-    ].map((source, i) => ({ n: i + 1, ...source }));
+    ].map((source, i) => ({
+      n: i + 1, ...source,
+      title: source.title.slice(0, BRAIN_ASK_TITLE_MAX_CHARS).replace(/[\uD800-\uDBFF]$/u, "") || "Untitled",
+    }));
     // App retrieval excludes source-derived rows because the app snippets have no Ask binding.
     const googleOrigin = [...rows.map((row) => row.google_origin), ...apps.map(() => false)];
     return { sources, searched, googleOrigin, rows, apps };
@@ -270,7 +280,7 @@ export class BrainAskService {
       // Bound to the route described above: the adapter refuses if it is no longer the destination.
       const sentIds = new Set(sources.map((source) => source.itemId));
       const sentRows = retrieved.rows.filter((row) => sentIds.has(row.id));
-      const sentApps = retrieved.apps.filter((row) => sentIds.has(`${row.slug}:${row.id}`));
+      const sentApps = retrieved.apps.filter((row) => sentIds.has(appCitationId(row)));
       const sentGoogle = googleVersions(sentRows);
       const revalidateSources = async () => {
         const fresh = await Promise.all([

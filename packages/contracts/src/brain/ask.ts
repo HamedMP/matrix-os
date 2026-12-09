@@ -3,6 +3,8 @@ import { BrainNotePathSchema } from "./vault.js";
 
 export const BRAIN_ASK_QUESTION_MAX = 2_000;
 export const BRAIN_ASK_MAX_SNIPPETS = 8;
+export const BRAIN_ASK_ITEM_ID_MAX_CHARS = 256;
+export const BRAIN_ASK_TITLE_MAX_CHARS = 300;
 export const BRAIN_ASK_SNIPPET_MAX_CHARS = 1_200;
 export const BRAIN_ASK_PROMPT_MAX_CHARS = 12_000;
 export const BRAIN_ASK_TIMEOUT_MS = 30_000;
@@ -23,9 +25,9 @@ export type BrainAskRequest = z.input<typeof BrainAskRequestSchema>;
 export const BrainAskSourceSchema = z.object({
   /** The number the answer cites as [n]. */
   n: z.number().int().positive(),
-  itemId: z.string(),
+  itemId: z.string().min(1).max(BRAIN_ASK_ITEM_ID_MAX_CHARS),
   type: z.enum(["note", "app", "email", "calendar"]),
-  title: z.string(),
+  title: z.string().min(1).max(BRAIN_ASK_TITLE_MAX_CHARS),
   path: BrainNotePathSchema.nullable(),
   /** For app rows: the app that holds it (opens on click) and its name. */
   appSlug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
