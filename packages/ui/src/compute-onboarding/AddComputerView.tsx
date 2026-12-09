@@ -99,6 +99,24 @@ function EnterCode({ client, onPending }: { client: ComputeNodesClient; onPendin
   );
 }
 
+/** What the command card says when there is no command to copy: expired, failed, loading or watch stopped. */
+function CommandStatus({ command, expired, watchFailed, onRetryWatch }: { command: SectionResource<InstallCommand>; expired: boolean; watchFailed: boolean; onRetryWatch: () => void }) {
+  return (
+    <>
+      {expired ? (
+        <div className="cx-actions" role="status"><span className="cx-card-title">Code expired</span><span className="cx-meta">Get a new one to pair a machine.</span>
+          <Button tone="studio" size="sm" onClick={command.reload}>New code</Button></div>
+      ) : null}
+      {command.status === "error" ? <SectionError title="Command unavailable" onRetry={command.reload} /> : null}
+      {command.status === "loading" ? <SectionLoading slow={command.slow} label="Loading command" rows={1} /> : null}
+      {watchFailed ? (
+        <div className="cx-actions" role="status"><span className="cx-meta">Couldn't check for the machine.</span>
+          <Button tone="studio" variant="secondary" size="sm" onClick={onRetryWatch}>Check again</Button></div>
+      ) : null}
+    </>
+  );
+}
+
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 /**
@@ -131,16 +149,7 @@ function RunCommandCard({ client, request, command, copied, onCopied, onPending,
         {live && secondsLeft !== null ? <span className="cx-meta">Expires in {clock(secondsLeft)}</span> : null}
       </div>
       {line ? <pre className="cx-code"><span className="cx-code-line">$ {line}</span><span className="cx-code-hint">{INSTALL_OPTIONS_HINT}</span></pre> : null}
-      {fresh && !live ? (
-        <div className="cx-actions" role="status"><span className="cx-card-title">Code expired</span><span className="cx-meta">Get a new one to pair a machine.</span>
-          <Button tone="studio" size="sm" onClick={command.reload}>New code</Button></div>
-      ) : null}
-      {command.status === "error" ? <SectionError title="Command unavailable" onRetry={command.reload} /> : null}
-      {command.status === "loading" ? <SectionLoading slow={command.slow} label="Loading command" rows={1} /> : null}
-      {watch.failed ? (
-        <div className="cx-actions" role="status"><span className="cx-meta">Couldn't check for the machine.</span>
-          <Button tone="studio" variant="secondary" size="sm" onClick={watch.retry}>Check again</Button></div>
-      ) : null}
+      <CommandStatus command={command} expired={fresh !== null && !live} watchFailed={watch.failed} onRetryWatch={watch.retry} />
       <div className="cx-actions">
         <Button tone="studio" size="sm" disabled={!line} onClick={() => line && writeClipboard(line, onCopied)}>{copied ? "Copied" : "Copy"}</Button>
         <Button tone="studio" variant="secondary" size="sm" aria-pressed={viaSsh} disabled={!live} onClick={onToggleSsh}>{viaSsh ? "Run on the machine" : "Push via SSH"}</Button>

@@ -147,6 +147,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws15-lifecycle", start: startLifecycleStudio },
   { id: "ws14-voice", start: startVoiceStudio },
   { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
+  { id: "cloud-compute-import", start: (ctx) => import("./compute-import-studio.js").then((m) => m.startComputeImportStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

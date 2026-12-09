@@ -58,25 +58,39 @@ function DetectStep({ scan, picked, onToggle, onPreview, onRescan, busy }: {
   );
 }
 
-/** Re-reads a running import until it stops; aborted on unmount or when the run changes. */
-function useRunPolling(client: SetupImportClient, run: ImportRun | null, onRun: (run: ImportRun) => void) {
+/** Longest wait between progress reads after failures. */
+export const RUN_POLL_MAX_MS = 15_000;
+
+/**
+ * Re-reads a running import until it stops. A failed read is retried with backoff (1.5 s, 3 s, 6 s … 15 s);
+ * after two in a row the page says it is reconnecting and offers Retry. Aborted on unmount.
+ */
+function useRunPolling(client: SetupImportClient, run: ImportRun | null, onRun: (run: ImportRun) => void): { reconnecting: boolean; retry: () => void } {
   const id = run?.id ?? null;
   const running = run?.status === "running";
-  const revision = run?.revision ?? 0;
+  const [failures, setFailures] = useState(0);
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     if (!id || !running) return undefined;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      client.runs.get({ runId: id }, { signal: controller.signal }).then((next) => { if (!controller.signal.aborted) onRun(next); }, (cause: unknown) => {
-        if (!controller.signal.aborted) console.warn("[setup-import] progress read failed", cause instanceof Error ? cause.name : "UnknownError");
+      client.runs.get({ runId: id }, { signal: controller.signal }).then((next) => {
+        if (controller.signal.aborted) return;
+        setFailures(0);
+        setReads((value) => value + 1);
+        onRun(next);
+      }, (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[setup-import] progress read failed", cause instanceof Error ? cause.name : "UnknownError");
+        setFailures((value) => value + 1);
       });
-    }, RUN_POLL_MS);
+    }, Math.min(RUN_POLL_MS * 2 ** failures, RUN_POLL_MAX_MS));
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-    // A new revision schedules the next read; a failed read stops until the owner acts.
-  }, [client, id, running, revision, onRun]);
+  }, [client, id, running, failures, reads, onRun]);
+  return { reconnecting: running && failures >= 2, retry: () => { setFailures(0); setReads((value) => value + 1); } };
 }
 
 export interface BringYourSetupViewProps extends Omit<WelcomeReportActions, "onUndo"> {
@@ -102,7 +116,7 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
   const [showReport, setShowReport] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useRunPolling(client, run, setRun);
+  const polling = useRunPolling(client, run, setRun);
   const crumbs = (trail: string[]) => (showCrumbs ? trail : undefined);
 
   const step = (write: () => Promise<ImportRun>) => {
@@ -114,7 +128,11 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
     }).finally(() => setBusy(false));
   };
   const apply = (choices: Record<string, ConflictChoice>, vaultHandoff: boolean) => run && step(() => client.runs.apply({ runId: run.id, choices, vaultHandoff, baseRevision: run.revision }));
-  const control = (action: "pause" | "resume" | "cancel" | "skip_insights") => run && step(() => client.runs.control({ runId: run.id, action, baseRevision: run.revision }));
+  // The shown revision may be behind (a missed progress read): read the latest before acting on it.
+  const control = (action: "pause" | "resume" | "cancel" | "skip_insights") => run && step(async () => {
+    const latest = await client.runs.get({ runId: run.id });
+    return client.runs.control({ runId: run.id, action, baseRevision: latest.revision });
+  });
   // One undo at a time (each changes the run's revision); every result is shown as it lands, so a
   // failure part-way reports exactly how many were undone.
   const undo = (itemIds: string[]) => {
@@ -145,12 +163,17 @@ export function BringYourSetupView({ client, computerId: initialComputer, showCr
     page = <ReportPage client={client} runId={run.id} crumbs={crumbs(["Bring your setup", "Welcome report"])} actions={{ ...actions, onUndo: () => setShowReport(false) }} />;
   } else {
     page = <><PageHero crumbs={crumbs(["Bring your setup", "Importing"])} title={RUN_TITLE[run.status]} subtitle="Streaming to ~/history/ on Main." />
-      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)} /></>;
+      <ImportProgressView run={run} busy={busy} onUndo={undo} onControl={control} onBackground={onBackground} onReport={() => setShowReport(true)}
+        onStartAgain={() => setRun(null)} onRetry={() => step(() => client.runs.create({ computerId: run.computerId, sources: run.sources }))} /></>;
   }
 
   return (
     <div className="cx-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="bring-your-setup">
       {error ? <p role="alert" className="cx-meta">{error}</p> : null}
+      {polling.reconnecting ? (
+        <div className="cx-actions" role="status"><span className="cx-meta">Reconnecting…</span><span className="cx-meta">Progress may be out of date.</span>
+          <Button tone="studio" variant="secondary" size="sm" onClick={polling.retry}>Retry</Button></div>
+      ) : null}
       {page}
     </div>
   );
