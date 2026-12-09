@@ -528,8 +528,8 @@ export class ShellSocket {
     this.receivedOutput = true;
     const end = frame.end;
     if (typeof end === "number") {
-      const generation = this.creditAcker.generation();
-      this.opts.events.onOutput(data, seq, () => this.creditAcker.written(end, generation));
+      const token = this.creditAcker.token();
+      this.opts.events.onOutput(data, seq, () => this.creditAcker.written(end, token));
     } else {
       this.opts.events.onOutput(data, seq);
     }

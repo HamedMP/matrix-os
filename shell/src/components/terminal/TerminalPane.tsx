@@ -1200,7 +1200,7 @@ export function TerminalPane({
             // otherwise a socket kept across a cache restore would stall at its window.
             if (wsRef.current === ws && raw.includes("\"end\"")) {
               const dropped = parseTerminalServerMessage(raw);
-              if (dropped?.type === "output" && dropped.end !== null) creditAcker.written(dropped.end, creditAcker.generation());
+              if (dropped?.type === "output" && dropped.end !== null) creditAcker.written(dropped.end, creditAcker.token());
             }
             return;
           }
@@ -1293,8 +1293,8 @@ export function TerminalPane({
                 term.write(outputText);
               } else {
                 // credit-v1: the bytes count as consumed once xterm has parsed them.
-                const creditGeneration = creditAcker.generation();
-                term.write(outputText, () => creditAcker.written(creditEnd, creditGeneration));
+                const creditToken = creditAcker.token();
+                term.write(outputText, () => creditAcker.written(creditEnd, creditToken));
               }
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
