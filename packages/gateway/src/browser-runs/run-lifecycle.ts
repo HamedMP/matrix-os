@@ -56,7 +56,8 @@ export class BrowserRunLifecycle {
    * refuses the step with `rate_limited`.
    */
   async appendStep(runId: string, step: Pick<BrowserRunStep, "verb" | "targetLabel" | "state" | "riskClass" | "durationMs">, url?: string): Promise<BrowserRunStep> {
-    const outcome = await this.db.transaction().execute(async (trx) => {
+    type Outcome = { kind: "capped"; computerId: string } | { kind: "appended"; step: BrowserRunStep };
+    const outcome = await this.db.transaction().execute(async (trx): Promise<Outcome> => {
       const run = (await sql<Row>`SELECT step_count, state, computer_id FROM browser_runs WHERE run_id = ${runId} FOR UPDATE`.execute(trx)).rows[0];
       if (!run) throw new BrowserRunsError("not_found");
       if (!(ACTIVE_RUN_STATES as readonly string[]).includes(String(run.state))) throw new BrowserRunsError("invalid_action");
@@ -66,7 +67,7 @@ export class BrowserRunLifecycle {
           UPDATE browser_runs SET state = 'failed', phase = 'idle', approval = NULL, window_id = NULL, control_since = NULL,
             reason = ${`Stopped at ${MAX_BROWSER_RUN_STEPS} steps`}, ended_at = ${this.now()}, revision = revision + 1
           WHERE run_id = ${runId}`.execute(trx);
-        return { capped: String(run.computer_id) } as const;
+        return { kind: "capped", computerId: String(run.computer_id) };
       }
       const row = (await sql<Row>`
         INSERT INTO browser_run_steps (run_id, seq, verb, target_label, state, risk_class, duration_ms, at)
@@ -75,10 +76,10 @@ export class BrowserRunLifecycle {
       await sql`
         UPDATE browser_runs SET step_count = ${seq}, last_step = ${`Step ${seq} · ${step.verb.toLowerCase()} ${step.targetLabel}`.slice(0, 200)},
           url = COALESCE(${url ?? null}, url), revision = revision + 1 WHERE run_id = ${runId}`.execute(trx);
-      return { step: toStep(row) } as const;
+      return { kind: "appended", step: toStep(row) };
     });
-    if ("capped" in outcome) {
-      await this.store.promoteQueued(outcome.capped);
+    if (outcome.kind === "capped") {
+      await this.store.promoteQueued(outcome.computerId);
       throw new BrowserRunsError("rate_limited");
     }
     return outcome.step;
