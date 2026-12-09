@@ -222,6 +222,9 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
     open({ kind: "terminal", title: row.session.title, sessionName: row.session.id });
   } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
     open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
+  } else if (row.type === "chat") {
+    // A pinned master chat (5.1) or a chat row opens that conversation, like Chat import and Rabbits do.
+    open({ kind: "chat", title: row.chat.title, chatId: row.chat.id, chatView: "conversation", closable: false });
   } else return;
   const id = useTabs.getState().activeTabId;
   if (id) activateStudioTab(id);

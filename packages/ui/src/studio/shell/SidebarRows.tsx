@@ -1,5 +1,5 @@
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react";
-import { ChevronDown, Plus } from "lucide-react";
+import { ChevronDown, Plus, type LucideIcon } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
@@ -102,11 +102,13 @@ export interface SessionRowProps extends RowBase {
   meta?: string;
   indent?: number;
   dim?: boolean;
+  /** Replaces the kind glyph (a pinned master chat shows the globe, Figma 5.1). */
+  icon?: LucideIcon;
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
-export function SessionRow({ title, kind, status, meta, indent = 14, dim, ...base }: SessionRowProps) {
-  const Icon = kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal;
+export function SessionRow({ title, kind, status, meta, indent = 14, dim, icon, ...base }: SessionRowProps) {
+  const Icon = icon ?? (kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal);
   return (
     <div {...rowProps(base, meta ? `${title}, ${meta}` : title)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <Status status={status} />
