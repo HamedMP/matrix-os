@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({ TerminalApp: () => <div data-testid="terminal-app" /> }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => false }));
+vi.mock("../../shell/src/lib/shell-profile.js", () => ({ useShellProfile: () => ({ name: null, email: null, canSignOut: false }) }));
+vi.mock("../../shell/src/hooks/useTheme.js", () => ({ useTheme: () => ({ mode: "light" }) }));
 let mockOwnerToken: string | null = "clerk-owner";
 vi.mock("../../shell/src/lib/shell-auth-identity.js", () => ({
   useShellAuthIdentity: () => ({ isLoaded: true, userId: "owner", sessionId: "sess", getToken: async () => mockOwnerToken }),
@@ -52,6 +54,9 @@ function renderSwitch() {
 
 async function openPairing() {
   renderSwitch();
+  // M12: More › Settings › Computers › Add a computer.
+  fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Computers/ }));
   fireEvent.click(await screen.findByRole("button", { name: /^Add a computer/ }));
   return screen.getByRole("textbox", { name: "Pairing code" });
 }
