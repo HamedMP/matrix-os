@@ -52,6 +52,7 @@ export function missionClient(computerId: string = STUDIO_LOCAL_COMPUTER_ID): Ag
 
 function subscribe(onChange: () => void): () => void {
   if (listeners.size < MAX_LISTENERS) listeners.add(onChange);
+  else console.warn("[mission-control] too many surfaces listening for the host connection; this one won't re-resolve");
   return () => {
     listeners.delete(onChange);
   };

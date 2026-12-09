@@ -54,6 +54,31 @@ describe("useLiveRefresh (P1: screens refresh while visible)", () => {
   });
 });
 
+describe("re-review N-1, N-2: the poll waits for loads and backs off", () => {
+  // Fault: a tick aborts a load slower than the interval, so the Board stays on Loading forever.
+  it("lets a load slower than the interval finish", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fixture = createMissionFixtureClient({ now });
+    const data = await fixture.goals.list();
+    vi.spyOn(fixture.goals, "list").mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(data), 8_000)));
+    render(<MissionControlApp client={fixture} now={NOW} />);
+    // One second at a time, so each poll tick runs its reload effect while the slow load is still in flight.
+    for (let i = 0; i < 20; i += 1) await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect((await screen.findAllByTestId("board-row")).length).toBeGreaterThan(0);
+  });
+
+  // Fault: a failing source polled every 10 s forever instead of backing off toward the cap.
+  it("doubles the interval while every refresh fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fixture = createMissionFixtureClient({ now, scenario: "error" });
+    const list = vi.spyOn(fixture.goals, "list");
+    render(<MissionControlApp client={fixture} now={NOW} />);
+    for (let i = 0; i < 12; i += 1) await act(async () => { vi.advanceTimersByTime(5_000); });
+    // 0 s, then 5, 10, 20 and 40 s apart at most: 4 calls in 60 s, not 7.
+    expect(list.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+});
+
 describe("Running refreshes and shows its states (P1, P2-4)", () => {
   it("moves a card from progress to failed without a reload from the owner", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

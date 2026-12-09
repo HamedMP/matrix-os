@@ -91,6 +91,19 @@ describe("composer and breadcrumb review fixes (Greptile #4269)", () => {
   });
 });
 
+describe("agent page re-review N-1", () => {
+  // Fault: a large page slower than the poll is aborted on every tick and never shows.
+  it("lets a page load slower than the interval finish", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fixture = createMissionFixtureClient({ now });
+    const page = await fixture.pages.get({ lineageId: "coordinator" });
+    vi.spyOn(fixture.pages, "get").mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(page), 8_000)));
+    render(<MissionControlApp client={fixture} initialAgent="coordinator" />);
+    for (let i = 0; i < 20; i += 1) await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(await screen.findByText("Plan WS-9 D2, split it into D2a and D2b, and spawn the agents.")).toBeTruthy();
+  });
+});
+
 describe("agent page review fixes (P1, P2-5)", () => {
   it("shows the agent's newer blocks without the owner sending anything", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
