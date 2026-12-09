@@ -2,7 +2,7 @@ import { createWs9RightPanelTabs, type FilesComputer } from "@matrix-os/ui/files
 import { registerRightPanelTab, rightPanelTabFrom, rightPanelTabs, studioPortsFor } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { createDesktopBrowserPreviewSource } from "../browser/browser-preview-source";
-import { nativeFilesProvider } from "../files/Ws9NativeFiles";
+import { nativeFilesProvider } from "./Ws9NativeFiles";
 
 let cached: { api: unknown; slot: string; computer: FilesComputer } | null = null;
 

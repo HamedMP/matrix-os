@@ -48,9 +48,9 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
   openNewWebTerminal: () => openNewWebTerminal(),
-  // GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
-  useWebRuntimeComputerId: () => "computer:staging",
 }));
+// GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
+vi.mock("@/hooks/useWebRuntimeComputerId", () => ({ useWebRuntimeComputerId: () => "computer:staging" }));
 vi.mock("@clerk/nextjs", async (importOriginal) => ({ ...(await importOriginal<object>()), useAuth: () => ({ userId: "user_web", sessionId: "sess_web" }) }));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));

@@ -34,7 +34,7 @@ import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
-import { registerDesktopRightPanelTabs } from "./studio/desktop-right-panel"; // WS-3 + WS-9 right panel
+import { registerDesktopRightPanelTabs } from "./files/studio-right-panel"; // WS-3 + WS-9 right panel
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
 import { bindBrowserRunNavigation, registerBrowserRunsStudioWhenEnabled, studioBrowserRunNavigation } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use

@@ -5,7 +5,7 @@
 // a Files provider for another computer that the connected computer would answer, a new provider per render.
 import { afterEach, describe, expect, it } from "vitest";
 import { rightPanelTabs } from "@matrix-os/ui/studio";
-import { desktopPanelComputer, registerDesktopRightPanelTabs } from "@desktop/renderer/src/features/studio/desktop-right-panel";
+import { desktopPanelComputer, registerDesktopRightPanelTabs } from "@desktop/renderer/src/features/files/studio-right-panel";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 
 afterEach(() => { rightPanelTabs.clear(); });
