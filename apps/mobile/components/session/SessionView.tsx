@@ -9,7 +9,9 @@ import { MBanner } from "@/components/m/Banner";
 import { KeyAccessoryBar, applyArmedCtrl } from "@/components/session/KeyAccessoryBar";
 import { TerminalSurface, type TerminalSurfaceHandle } from "@/components/TerminalSurface";
 import { Button, Chip, Icon, PressableScale } from "@/components/ui";
+import { ChildBlockedCards } from "@/components/session/ChildBlockedCards";
 import { ChildCardStrip } from "@/components/session/ChildCardStrip";
+import { ChildrenSheet } from "@/components/session/ChildrenSheet";
 import { SpawnPicker } from "@/components/session/SpawnPicker";
 import { SteerSheet } from "@/components/session/SteerSheet";
 import { useSessionAgents } from "@/lib/session/use-session-agents";
@@ -18,6 +20,7 @@ import { AnalyticsMask } from "@/lib/analytics";
 import { mTokens } from "@/lib/m-tokens";
 import { RECONNECTING_AFTER_MS } from "@/lib/studio/connection-grace";
 import type { StudioSession } from "@/lib/studio/model";
+import type { AgentNode } from "@matrix-os/contracts/mobile";
 import { sessionHref } from "@/lib/studio/session-routes";
 import { useAfter } from "@/lib/session/use-after";
 import { useSessionConnection } from "@/lib/session/use-session-connection";
@@ -89,7 +92,13 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
   const controlling = phase === "controlling" || (phase === "reconnecting" && mode.resumeTo === "controlling");
   const ended = phase === "ended";
   const title = session ? (session.agent ? `${session.name} · ${session.agent}` : session.name) : "Session";
-  const agents = useSessionAgents(computerId, sessionId, session?.name ?? "agent", (id) => computers.find((computer) => computer.id === id)?.label ?? computerLabel);
+  const name = session?.name ?? "agent";
+  const agents = useSessionAgents(computerId, sessionId, name, (id) => computers.find((computer) => computer.id === id)?.label ?? computerLabel);
+  const openChild = (child: AgentNode) => {
+    if (child.sessionRef) router.push(sessionHref(child.where.computerId ?? computerId, child.sessionRef) as never);
+  };
+  // M3.10: children waiting on the person, answered here through their Inbox item.
+  const blocked = (agents.children ?? []).filter((child) => child.status === "needs_you" && child.inboxItemId);
 
   const typed = (data: string) => {
     const { data: out, used } = applyArmedCtrl(data, ctrlArmed);
@@ -137,16 +146,13 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         <View style={styles.agentRow}>
           {agents.canSteer ? <Chip testID="session-steer" label="Steer" onPress={agents.openSteer} /> : null}
           <Chip testID="session-spawn" label="Spawn…" onPress={agents.openSpawn} />
+          {agents.children && agents.children.length > 0 ? (
+            <Chip testID="session-children" label={`Children · ${agents.children.length}`} onPress={agents.openChildren} />
+          ) : null}
         </View>
       ) : null}
-      {agents.children ? (
-        <ChildCardStrip
-          nodes={agents.children}
-          onOpen={(child) => {
-            if (child.sessionRef) router.push(sessionHref(child.where.computerId ?? computerId, child.sessionRef) as never);
-          }}
-        />
-      ) : null}
+      {agents.children ? <ChildCardStrip nodes={agents.children} onOpen={openChild} /> : null}
+      {blocked.length > 0 ? <ChildBlockedCards blocked={blocked} parentName={name} now={Date.now()} onOpenChild={openChild} /> : null}
       {agents.notice ? <View style={styles.inset}><MBanner testID="session-agents-notice" tone={agents.notice.tone} message={agents.notice.message} /></View> : null}
       {mode.leaseRevoked && mode.phase === "observing" ? (
         <View style={styles.inset}><MBanner testID="session-lease-revoked" tone="info" message="Another device took control. You're watching." /></View>
@@ -199,7 +205,26 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         />
       ) : null}
       <View style={{ height: insets.bottom }} />
-      <SteerSheet visible={agents.steerOpen} busy={agents.busy} error={agents.error} onClose={agents.close} onSend={(text) => void agents.steer(text)} />
+      <SteerSheet
+        visible={agents.steerOpen}
+        name={name}
+        childNodes={agents.children ?? []}
+        initialMode={agents.steerMode}
+        busy={agents.busy}
+        error={agents.error}
+        onClose={agents.close}
+        onSend={(text, mode) => void agents.steer(text, mode)}
+      />
+      {agents.children && agents.children.length > 0 ? (
+        <ChildrenSheet
+          visible={agents.childrenOpen}
+          childNodes={agents.children}
+          now={Date.now()}
+          onClose={agents.close}
+          onOpen={(child) => { agents.close(); openChild(child); }}
+          onMessageAll={agents.children.some((child) => child.status !== "done" && child.status !== "failed") ? () => agents.openSteer("all") : undefined}
+        />
+      ) : null}
       <SpawnPicker visible={agents.spawnOpen} computers={computers} busy={agents.busy} error={agents.error} onClose={agents.close} onSpawn={(choice) => void agents.spawn(choice)} />
     </KeyboardAvoidingView>
   );

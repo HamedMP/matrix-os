@@ -45,6 +45,7 @@ import {
   pageSendRequest,
   alwaysAllowRequest,
   moveRequestFor,
+  broadcastRequestFor,
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
@@ -194,6 +195,8 @@ export interface ComputerClient {
       /** This session's agent node and its children (WS-4 `GET /api/agents/nodes`). */
       forSession(sessionId: string, labelOf: (computerId: string | null) => string): Promise<{ nodeId: string | null; children: AgentNode[] }>;
       send(nodeId: string, request: NodeSendRequest): Promise<void>;
+      // swarm-stub: WS-4 `agents.broadcast` (spec 2782 BRD-1, draft #4264): one note to the live children (M3.7).
+      broadcast(children: readonly AgentNode[], text: string): Promise<void>;
     };
     approvals: {
       decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult>;
@@ -463,6 +466,10 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           send: async (nodeId, request) => {
             const entry = await entryOf();
             await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/agents/nodes/${encodeURIComponent(nodeId)}/send`, { method: "POST", body: NodeSendRequestSchema.parse(request) }, () => undefined);
+          },
+          broadcast: async (children, text) => {
+            const entry = await entryOf();
+            await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.broadcast", { method: "POST", body: broadcastRequestFor(children, text, randomUUID()) }, () => undefined);
           },
         },
         inbox: {
