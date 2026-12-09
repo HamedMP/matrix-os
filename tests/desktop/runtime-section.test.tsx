@@ -136,4 +136,18 @@ describe("desktop runtime settings", () => {
     await waitFor(() => expect(screen.getByText("Couldn't switch computers. Try again.")).not.toBeNull());
     expect(screen.queryByText(/raw-secret|\/home\/matrix/i)).toBeNull();
   });
+
+  // Figma 3g.8 Defaults on Electron (WS-15 616f386946): read from the owner's Main gateway (primary session), even
+  // while this window shows another runtime. Fault: defaults read from or written to the selected runtime.
+  it("reads the Defaults card from the owner's Main session", async () => {
+    const main = { get: vi.fn(async () => ({ revision: 1, defaultComputer: "primary", keepAgentsRunning: true })), put: vi.fn() };
+    const forSession = vi.fn(() => main);
+    useConnection.setState({ runtimeSlot: "review", authGeneration: 4,
+      api: { forSession, forRuntime: vi.fn(() => ({ get: vi.fn(async () => ({ computers: [], limit: 3 })) })),
+        get: vi.fn(async () => { throw new Error("not this one"); }) } as never });
+    render(<RuntimeSection />);
+    expect(await screen.findByRole("switch", { name: "Keep agents running when Matrix closes" })).toBeTruthy();
+    expect(forSession).toHaveBeenCalledWith({ runtimeSlot: "primary", authGeneration: 4 });
+    expect(main.get).toHaveBeenCalledWith("/api/studio/computer-defaults", expect.anything());
+  });
 });

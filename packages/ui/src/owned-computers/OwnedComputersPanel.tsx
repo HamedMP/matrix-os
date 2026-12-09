@@ -44,19 +44,22 @@ export interface OwnedComputersPanelProps {
   trailingRows?: readonly ReactNode[];
   /** Opens matrix-node pairing; with it, Add becomes a menu (install Matrix / pair a node). */
   onPairNode?: () => void;
+  /** Each loaded owned list, e.g. for the 3g.8 Defaults computer choices. */
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
   return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow}
-    trailingRows={props.trailingRows} onPairNode={props.onPairNode} />;
+    trailingRows={props.trailingRows} onPairNode={props.onPairNode} onLoaded={props.onLoaded} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode }: {
+function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode, onLoaded }: {
   transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[]; onPairNode?: () => void;
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
 }) {
   // The host's own rows (Main computer, paired nodes) stay listed whatever the owned-computers read does.
   const hostRows = leadingRow || trailingRows.length > 0
@@ -71,6 +74,8 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   // Figma 3g.8 row chevron: the open computer's view replaces the list; Rename and Remove live there.
   const [openId, setOpenId] = useState<string | null>(null);
   const [showHost, setShowHost] = useState(false);
+  const loadedList = state.status === "ready" ? state.list.computers : null;
+  useEffect(() => { if (loadedList) onLoaded?.(loadedList); }, [loadedList, onLoaded]);
   const [showInstall, setShowInstall] = useState(false);
   // List loads never race changes: a load is applied only if no change was in
   // flight or started while it ran. A discarded load is retried once all

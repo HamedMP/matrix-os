@@ -1,16 +1,21 @@
 "use client";
 import { useAuth } from "@clerk/nextjs";
+import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import {
+  ComputerDefaultsCard,
   HostedComputerRow,
   OwnedComputersPanel,
+  createComputerDefaultsClient,
+  defaultComputerChoices,
   ownedComputersAvailability,
   useHostedRegion,
 } from "@matrix-os/ui/owned-computers";
 import { getShellMatrixClient } from "@/lib/matrix-client";
+import { getGatewayUrl } from "@/lib/gateway";
 import { openComputer, studioHost } from "@matrix-os/ui/studio";
 import { useConnectionHealth } from "@/hooks/useConnectionHealth";
 import { WEB_COMPUTER_ID } from "@/components/studio/WebComputersPage";
-import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
@@ -95,14 +100,23 @@ function ManagedComputers() {
     () => createOwnedComputersFetchTransport(async () => (userId ? getToken() : null)),
     [userId, getToken],
   );
+  const [owned, setOwned] = useState<readonly OwnedComputerSummary[]>([]);
+  const choices = useMemo(() => defaultComputerChoices(owned, nodes.nodes), [owned, nodes.nodes]);
   if (nodes.selected) return <NodeDetail nodes={nodes} />;
   return (
     <SectionFrame>
       <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged}
-        leadingRow={<MainComputerRow />} trailingRows={nodes.rows} onPairNode={onPairNode} />
+        leadingRow={<MainComputerRow />} trailingRows={nodes.rows} onPairNode={onPairNode} onLoaded={setOwned} />
+      {/* Figma 3g.8 Defaults, saved on the owner's Main gateway (WS-15 616f386946). */}
+      <ComputerDefaultsCard computers={choices} load={mainComputerDefaults.load} save={mainComputerDefaults.save} />
     </SectionFrame>
   );
 }
+
+// This shell's own gateway is the owner's Main computer on a hosted runtime.
+const mainComputerDefaults = createComputerDefaultsClient((path, init) => fetch(`${getGatewayUrl()}${path}`, {
+  ...init, credentials: "same-origin", redirect: "error", cache: "no-store", signal: init.signal ?? AbortSignal.timeout(10_000),
+}));
 
 // Stable for useHostedRegion's effect: one inventory read per mount.
 const listComputersWithRegion = (input: { includeHostedRegion: true }, options: { signal: AbortSignal }) =>
