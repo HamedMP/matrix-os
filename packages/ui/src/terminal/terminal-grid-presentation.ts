@@ -186,18 +186,24 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     if (viewportWidth <= 0 || viewportHeight <= 0) return;
     // xterm reserves this gutter beside its screen for native scrollback.
     const gutter = terminal.scrollToLine && terminal.onScroll ? 0 : terminal.options.scrollback === 0 ? 0 : terminal.options.overviewRuler?.width || 14;
+    // The account look pads the xterm element itself. Padding does not scale
+    // with the font, so it is part of the clipped grid box but not of a cell.
+    const rootStyle = getComputedStyle(root);
+    const padTop = pixels(rootStyle.paddingTop);
+    const padX = pixels(rootStyle.paddingLeft) + pixels(rootStyle.paddingRight);
+    const padY = padTop + pixels(rootStyle.paddingBottom);
     const allowScaling = options.allowScaling?.() !== false;
-    const metrics = [viewportWidth, viewportHeight, width, height, fontSize, configured, gutter, window.devicePixelRatio, Number(allowScaling)];
+    const metrics = [viewportWidth, viewportHeight, width, height, fontSize, configured, gutter, window.devicePixelRatio, Number(allowScaling), padX, padY];
     // Cell metrics are quantized: extrapolating the configured font from the
     // last fitted font can alternate between two sizes on every output batch.
     // Reuse the fitted result until the viewport, grid, or font metrics change.
     const layout = settledLayout?.metrics.every((value, index) => value === metrics[index])
       ? settledLayout.layout
       : computeSoftGridLayout({
-        viewportWidth: allowScaling ? viewportWidth : Math.max(viewportWidth, width * configured / fontSize + gutter),
-        viewportHeight: allowScaling ? viewportHeight : Math.max(viewportHeight, height * configured / fontSize),
-        gridWidth: width * configured / fontSize + gutter,
-        gridHeight: height * configured / fontSize,
+        viewportWidth: allowScaling ? viewportWidth : Math.max(viewportWidth, width * configured / fontSize + gutter + padX),
+        viewportHeight: allowScaling ? viewportHeight : Math.max(viewportHeight, height * configured / fontSize + padY),
+        gridWidth: width * configured / fontSize + gutter + padX,
+        gridHeight: height * configured / fontSize + padY,
         configuredFontSize: configured,
         minimumReadableFontSize: 10,
         devicePixelRatio: window.devicePixelRatio,
@@ -219,7 +225,7 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
     const content = terminalContentExtent(terminal);
     // Resume following at the bottom only when the cursor is already visible.
     // A native redraw with a prompt above the viewport must not undo a pan.
-    const cursorTop = buffer && stage ? buffer.cursorY * visualCellHeight : -1;
+    const cursorTop = buffer && stage ? padTop * presentationScale + buffer.cursorY * visualCellHeight : -1;
     // Scroll events are queued. A resize can precede the frame acknowledging
     // a return to the bottom, so also check the last presented viewport's
     // bottom against the still-existing stage before replacing its layout.
@@ -250,7 +256,7 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       element = root;
       restoreStyle = {
         position: root.style.position, width: root.style.width, height: root.style.height,
-        top: root.style.top, left: root.style.left,
+        boxSizing: root.style.boxSizing, top: root.style.top, left: root.style.left,
         transform: root.style.transform, transformOrigin: root.style.transformOrigin,
       };
       stage = document.createElement("div");
@@ -261,29 +267,41 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       // focused textarea; all deliberate panning belongs to the outer host.
       Object.assign(stage.style, { position: "relative", overflow: "clip", flexShrink: "0" });
       root.before(stage);
-      stage.append(root);
+      // Attachment may already have focused xterm before the first layout frame.
+      if (root.isConnected && "moveBefore" in stage && typeof stage.moveBefore === "function") {
+        stage.moveBefore(root, null);
+      } else {
+        const doc = root.ownerDocument;
+        const focused = doc.activeElement;
+        const hadFocus = focused instanceof HTMLElement && root.contains(focused);
+        stage.append(root);
+        if (hadFocus && doc.activeElement === doc.body) focused.focus({ preventScroll: true });
+      }
     }
     if (Math.abs(fontSize - layout.fontSize) > 0.01) terminal.options.fontSize = layout.fontSize;
     // Use measured cell metrics after font changes; glyph metrics are rounded
     // by the renderer, so multiplying the old size alone can clip a final row.
-    const gridWidth = dimension(screen, "width") + gutter;
-    const gridHeight = dimension(screen, "height");
+    const screenWidth = dimension(screen, "width");
+    const screenHeight = dimension(screen, "height");
+    const gridWidth = screenWidth + gutter + padX;
+    const gridHeight = screenHeight + padY;
     settledLayout = {
-      metrics: [viewportWidth, viewportHeight, gridWidth - gutter, gridHeight, layout.fontSize, configured, gutter, window.devicePixelRatio, Number(allowScaling)],
+      metrics: [viewportWidth, viewportHeight, screenWidth, screenHeight, layout.fontSize, configured, gutter, window.devicePixelRatio, Number(allowScaling), padX, padY],
       layout,
     };
     const scale = Math.min(layout.scale, Math.max(
       Math.min(1, viewportWidth / gridWidth, viewportHeight / gridHeight),
       Math.min(configured, 10) / layout.fontSize,
     ));
-    visualCellHeight = gridHeight * scale / terminal.rows;
+    visualCellHeight = screenHeight * scale / terminal.rows;
     contentGrid = content;
-    liveContentHeight = visualCellHeight * (buffer && buffer.viewportY !== buffer.baseY
+    liveContentHeight = padY * scale + visualCellHeight * (buffer && buffer.viewportY !== buffer.baseY
       ? terminalContentExtent(terminal, buffer.baseY).rows : content.rows);
-    const visualWidth = ((gridWidth - gutter) * content.cols / terminal.cols + gutter) * scale;
-    const visualHeight = visualCellHeight * content.rows;
+    const visualWidth = (screenWidth * content.cols / terminal.cols + gutter + padX) * scale;
+    const visualHeight = padY * scale + visualCellHeight * content.rows;
     Object.assign(root.style, {
-      position: "absolute", top: "0", left: "0", width: `${gridWidth}px`, height: `${gridHeight}px`,
+      // border-box: the padded root is exactly the box the stage sizes and clips.
+      position: "absolute", top: "0", left: "0", boxSizing: "border-box", width: `${gridWidth}px`, height: `${gridHeight}px`,
       transformOrigin: "top left", transform: `scale(${scale})`,
     });
     stage.style.width = `${visualWidth}px`;
@@ -300,7 +318,8 @@ export function createTerminalGridPresentation(options: GridPresentationOptions)
       Math.max(0, Math.min(max, end > position + viewport ? end - viewport : start < position ? start : position));
     if (followY && buffer) {
       const cell = visualCellHeight;
-      host.scrollTop = panToCell(host.scrollTop, buffer.cursorY * cell, (buffer.cursorY + 1) * cell,
+      const top = padTop * scale;
+      host.scrollTop = panToCell(host.scrollTop, top + buffer.cursorY * cell, top + (buffer.cursorY + 1) * cell,
         visibleHeight, Math.max(0, visualHeight - visibleHeight));
     } else if (visualHeight <= visibleHeight) host.scrollTop = 0;
     if (visualWidth <= visibleWidth) host.scrollLeft = 0;

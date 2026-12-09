@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { PushApprovalPayloadSchema } from "@matrix-os/contracts/mobile";
 import {
   CanonicalChatIdSchema, NotificationDismissDataSchema, NotificationRuntimeIdentitySchema, ThreadIdSchema,
 } from "@matrix-os/contracts";
@@ -9,10 +10,21 @@ export const NotificationTargetSchema = z.discriminatedUnion("type", [
 ]);
 export type NotificationTarget = z.infer<typeof NotificationTargetSchema>;
 
+/** WS-4 agents pushes (coordinator D24): an inbox item, optionally an approval. */
+export const AgentItemTargetSchema = z.object({
+  type: z.literal("agent_item"),
+  itemId: z.string().min(1).max(128),
+  approvalId: z.string().min(1).max(64).optional(),
+});
+export type AgentItemTarget = z.infer<typeof AgentItemTargetSchema>;
+
 const NotificationAlertDataSchema = NotificationRuntimeIdentitySchema.extend({
   v: z.literal(1),
   notificationId: z.uuid(),
-  target: NotificationTargetSchema,
+  // An unknown target type fails the parse and the tap opens the chat list, never a crash.
+  target: z.union([NotificationTargetSchema, AgentItemTargetSchema]),
+  /** Approval action block for actions_v1 devices (spec 2794); read by lib/notifications/mobile-actions.ts. */
+  mobileAction: PushApprovalPayloadSchema.optional(),
 });
 
 export function parseNotificationAlert(data: unknown) {

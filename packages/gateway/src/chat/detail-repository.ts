@@ -1,6 +1,7 @@
 import {
   CanonicalChatIdSchema,
   CanonicalOwnerScopeSchema,
+  type CanonicalChatApprovalOutcomeResponse,
   type CanonicalChatMessage,
   type CanonicalChatRun,
   type CanonicalChatRunActivity,
@@ -40,6 +41,22 @@ export class ChatDetailRepository {
     private readonly kysely: Kysely<ChatDatabase>,
     private readonly getRecord: (owner: ChatOwner, chatId: string) => Promise<ChatRecord | null>,
   ) {}
+
+  async getApprovalOutcome(owner: ChatOwner, chatId: string, runId: string, approvalId: string): Promise<CanonicalChatApprovalOutcomeResponse | null> {
+    const outcome = await this.kysely.selectFrom("chat_approval_outcomes as outcome")
+      .innerJoin("chats as chat", "chat.id", "outcome.chat_id")
+      .innerJoin("chat_runs as run", (join) => join.onRef("run.id", "=", "outcome.run_id").onRef("run.chat_id", "=", "chat.id"))
+      .leftJoin("chat_run_events as activity", (join) => join.onRef("activity.id", "=", "outcome.activity_id")
+        .onRef("activity.run_id", "=", "run.id").onRef("activity.chat_id", "=", "chat.id"))
+      .select(["outcome.decision", sql<string | null>`activity.event ->> 'reason'`.as("reason")])
+      .where("chat.id", "=", chatId)
+      .where("chat.owner_type", "=", owner.type)
+      .where("chat.owner_id", "=", owner.ownerId)
+      .where("outcome.run_id", "=", runId)
+      .where("outcome.approval_id", "=", approvalId)
+      .executeTakeFirst();
+    return outcome ? { decision: outcome.decision, ...(outcome.reason === "expired" ? { reason: "expired" } : {}) } : null;
+  }
 
   async getDetailPage(ownerInput: ChatOwner, chatId: string, input: {
     beforeSeq?: number;

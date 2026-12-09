@@ -3,6 +3,9 @@ import { Image, LoaderCircle, X } from "@renderer/lib/hugeicons";
 import { Button, ContextMenu, Dialog } from "../../design/primitives";
 import { toUserMessage } from "../../lib/errors";
 import type { ApiClient } from "../../lib/api";
+import { DesktopBackgroundContextMenu, type DesktopExtrasHandle } from "@matrix-os/ui/desktop";
+import type { DesktopSortEntry, OsViewDesktopBounds } from "@matrix-os/contracts";
+import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
 import { useUi } from "../../stores/ui";
 
@@ -60,7 +63,32 @@ function WallpaperPreview({
   return <img src={resolvedUrl} alt={wallpaperLabel(name)} className="block h-24 w-full object-cover" />;
 }
 
-export default function DesktopBackgroundMenu({ children, onTidy }: { children: ReactElement; onTidy: () => void }) {
+const NO_ENTRIES: readonly DesktopSortEntry[] = [];
+
+export default function DesktopBackgroundMenu({
+  children,
+  onTidy,
+  extras,
+  entries = NO_ENTRIES,
+  bounds,
+  onOpenInFiles,
+  onDisplaySettings,
+  onNewFolder,
+  onNewApp,
+  onMenuOpenChange,
+}: {
+  children: ReactElement;
+  onTidy: () => void;
+  /** WS-9 Desktop preferences; when they load the shared D-3 menu replaces this one. */
+  extras?: DesktopExtrasHandle;
+  entries?: readonly DesktopSortEntry[];
+  bounds?: OsViewDesktopBounds;
+  onOpenInFiles?: () => void;
+  onDisplaySettings?: () => void;
+  onNewFolder?: () => void;
+  onNewApp?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
+}) {
   const api = useConnection((state) => state.api);
   const requestRefresh = useUi((state) => state.requestDesktopBackgroundRefresh);
   const acquireRendererOverlay = useUi((state) => state.acquireRendererOverlay);
@@ -154,15 +182,39 @@ export default function DesktopBackgroundMenu({ children, onTidy }: { children: 
     }
   }, [api, requestRefresh, saving]);
 
+  const sharedMenu = extras?.status === "ready" && bounds;
   return (
     <>
-      <ContextMenu onOpenChange={(open) => {
-        if (open) void loadWallpapers();
-      }} items={[
-        { label: "Tidy up", disabled: !api, onSelect: onTidy },
-        { label: "Change background…", onSelect: () => setChooserOpen(true) },
-        { label: "Use Matrix gradient", disabled: !api, onSelect: () => void save({ type: "pattern" }) },
-      ]}>{children}</ContextMenu>
+      {sharedMenu ? (
+        <DesktopBackgroundContextMenu
+          extras={extras}
+          entries={entries}
+          bounds={bounds}
+          zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}
+          onOpenChange={onMenuOpenChange}
+          handlers={{
+            newFolder: onNewFolder,
+            newApp: onNewApp,
+            ...(api ? { tidy: onTidy } : {}),
+            changeBackground: () => {
+              setChooserOpen(true);
+              void loadWallpapers();
+            },
+            openInFiles: onOpenInFiles,
+            displaySettings: onDisplaySettings,
+          }}
+        >
+          {children}
+        </DesktopBackgroundContextMenu>
+      ) : (
+        <ContextMenu onOpenChange={(open) => {
+          if (open) void loadWallpapers();
+        }} items={[
+          { label: "Tidy up", disabled: !api, onSelect: onTidy },
+          { label: "Change background…", onSelect: () => setChooserOpen(true) },
+          { label: "Use Matrix gradient", disabled: !api, onSelect: () => void save({ type: "pattern" }) },
+        ]}>{children}</ContextMenu>
+      )}
       <Dialog open={chooserOpen} onClose={() => setChooserOpen(false)} title="Desktop background" width={560} placement="center">
         <div className="flex items-center justify-between border-b px-5 py-4" style={{ borderColor: "var(--border-subtle)" }}>
           <div>

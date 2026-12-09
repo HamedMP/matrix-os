@@ -222,7 +222,7 @@ fi
 header "5. Resource Management — writeFileSync/appendFileSync in handlers"
 
 MATCHES=$(rg_scan '(writeFileSync|appendFileSync)' --glob '*.ts' --glob '!**/*.test.ts' --glob '!**/*.spec.ts' --glob '!**/node_modules/**' --glob '!**/dist/**')
-SYNC_IO_ALLOWLIST='packages/kernel/src/(audit|boot|build-pipeline|identity|memory|onboarding|usage)\.ts|packages/gateway/src/(app-fork|app-ops|app-upload|conversation-summary|conversations|cron/store|logger|postgres-manager|security/outbound-queue|session-store|social-connectors/index|storage-tracker|voice/call-store|voice/usage)\.ts'
+SYNC_IO_ALLOWLIST='packages/kernel/src/(audit|boot|build-pipeline|identity|memory|onboarding|usage)\.ts|packages/gateway/src/(app-fork|app-ops|app-upload|conversation-summary|conversations|cron/store|logger|postgres-manager|security/outbound-queue|session-store|social-connectors/index|storage-tracker)\.ts'
 if [[ -n "$MATCHES" ]]; then
   MATCHES=$(printf '%s\n' "$MATCHES" | grep -Ev "$SYNC_IO_ALLOWLIST" || true)
 fi
@@ -287,6 +287,20 @@ ADDED_SUMMARY=$(printf '%s\n' "$ADDED_OUTPUT" | sed -n 's/^added-line summary: \
 if [[ -n "$ADDED_SUMMARY" ]]; then
   VIOLATIONS=$((VIOLATIONS + ${ADDED_SUMMARY% *}))
   WARNINGS=$((WARNINGS + ${ADDED_SUMMARY#* }))
+fi
+
+header "10. View import boundary — views use @matrix-os/client (spec 2773 L1-L3)"
+VIEW_STATUS=0
+VIEW_OUTPUT=$(node "$(dirname "${BASH_SOURCE[0]}")/check-view-imports.mjs") || VIEW_STATUS=$?
+if [[ $VIEW_STATUS -gt 1 ]]; then
+  echo "Error: view import check failed to run (exit $VIEW_STATUS)" >&2
+  exit 2
+fi
+printf '%s\n' "$VIEW_OUTPUT" | grep -v '^view-import summary:' || true
+VIEW_SUMMARY=$(printf '%s\n' "$VIEW_OUTPUT" | sed -n 's/^view-import summary: \([0-9]*\) violation(s), \([0-9]*\) warning(s)$/\1 \2/p')
+if [[ -n "$VIEW_SUMMARY" ]]; then
+  VIOLATIONS=$((VIOLATIONS + ${VIEW_SUMMARY% *}))
+  WARNINGS=$((WARNINGS + ${VIEW_SUMMARY#* }))
 fi
 
 # ═══════════════════════════════════════════════════════════════

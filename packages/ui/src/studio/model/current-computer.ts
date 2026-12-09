@@ -5,7 +5,10 @@ import type { TreeComputer, TreeProject, TreeSession } from "./session-tree.js";
 
 /** The fields both hosts' terminal-session summaries share (Electron `ShellSessionSummary`, Web shell). */
 export interface SessionSummaryLike {
+  /** Stable key used to open the session (Electron: the terminal address). */
   name: string;
+  /** What the user calls it (Electron: `subtitle`); falls back to `name`. */
+  title?: string;
   projectId?: string;
   project?: string;
   status?: "active" | "exited" | "degraded";
@@ -52,7 +55,8 @@ function sessionMeta(session: SessionSummaryLike, status: StudioStatusKind, now:
 }
 
 function sessionTitle(session: SessionSummaryLike): string {
-  return session.agent ? `${session.name} · ${session.agent}` : session.name;
+  const label = session.title?.trim() || session.name;
+  return session.agent ? `${label} · ${session.agent}` : label;
 }
 
 export interface CurrentComputerInput {
@@ -88,6 +92,6 @@ export function buildCurrentComputer(input: CurrentComputerInput): TreeComputer 
   const projects: TreeProject[] = input.projects
     .filter((project) => !project.archivedAt)
     .map((project) => ({ id: project.slug, name: project.name, meta: project.defaultBranch, sessions: byProject.get(project.slug) ?? [] }));
-  if (loose.length > 0) projects.push({ id: "__loose__", name: input.looseLabel ?? "Terminals", sessions: loose });
+  if (loose.length > 0) projects.push({ id: "__loose__", name: input.looseLabel ?? "Terminals", loose: true, sessions: loose });
   return { id: input.id, label: input.label, kind: input.kind, connection: input.connection, projects };
 }

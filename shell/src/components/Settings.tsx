@@ -1,7 +1,8 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
-import { useEffect, useEffectEvent, useState } from "react";
+import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
@@ -26,7 +27,7 @@ import { AppearanceSection } from "./settings/sections/AppearanceSection";
 import { AgentSection } from "./settings/sections/AgentSection";
 import { IdentityPersonalitySection } from "./settings/sections/IdentityPersonalitySection";
 import { ChannelsSection } from "./settings/sections/ChannelsSection";
-import { IntegrationsSection } from "./settings/sections/IntegrationsSection";
+import { ConnectAppsSection } from "./settings/sections/ConnectAppsSection";
 import { SkillsSection } from "./settings/sections/SkillsSection";
 import { CronSection } from "./settings/sections/CronSection";
 import { SecuritySection } from "./settings/sections/SecuritySection";
@@ -54,6 +55,18 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
+import { SettingsFrame as StudioSettingsFrame, useSettingsFlagReader } from "@matrix-os/ui/settings";
+import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
+import { ensureShellUsageSegment } from "./settings/studio-status-usage";
+import { shellSettingsFlagSource, useStudioLifecycleEnabled } from "@/lib/billing";
+
+// Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
+ensureShellSettingsPages();
+ensureShellUsageSegment();
+import { ViewsPluginsSection } from "./settings/sections/ViewsPluginsSection";
+import { ConnectAgentSettingsSection } from "./settings/sections/ConnectAgentSettingsSection";
+import { CliSettings, ConnectAgentDisabled } from "@matrix-os/ui/connect-agent";
+import { useStudioFlag } from "@/lib/matrix-client";
 
 
 const sections = [
@@ -67,6 +80,9 @@ const sections = [
   { id: "plugins", label: "Plugins", icon: PuzzleIcon },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
+  { id: "views-plugins", label: "Views & plugins", icon: PuzzleIcon },
+  { id: "connect-agent", label: "Connect your agent", icon: CableIcon },
+  { id: "cli", label: "CLI", icon: MonitorIcon },
   { id: "organization", label: "Organization", icon: UsersIcon },
   { id: "identity-personality", label: "Identity & personality", icon: UserIcon },
   { id: "security", label: "Security", icon: ShieldIcon },
@@ -172,7 +188,7 @@ interface SettingsProps {
     freePlan?: boolean;
   };
   onOpenAgentTerminal?: (action: TerminalLaunchAction) => void;
-  onOpenProviderTerminalSession?: (sessionId: string) => void;
+  onOpenProviderTerminalSession?: OpenSettingsTerminal;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   onOpenImportedChat?: (chatId: string) => void;
 }
@@ -220,6 +236,7 @@ function SettingsFrame({
   billingActive,
   showBillingSection,
 }: SettingsFrameProps) {
+  const studioLifecycle = useStudioLifecycleEnabled();
   const onboardingMode = onboardingDefaultInstalls !== undefined;
   const mobile=useMobileViewport();
   const canonicalDefaultSection = normalizeSettingsSectionId(defaultSection);
@@ -251,9 +268,14 @@ function SettingsFrame({
   const [mobileDetail, setMobileDetail] = useState(openingSection !== "appearance");
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
+  const viewsPluginsEnabled = useStudioFlag("studio_v2_api");
+  // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
+  const studioEnabled = useStudioFlag("studio_v2");
+  const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) =>
+    section.id !== "views-plugins" && section.id !== "cli" && (section.id !== "connect-agent" || studioEnabled));
   const standardFrameSections: SettingsSection[] = showBillingSection
-    ? visibleSections
-    : visibleSections.filter((section) => section.id !== "billing" && section.id !== "organization");
+    ? flaggedSections
+    : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization");
   const frameVisibleSections: SettingsSection[] = onboardingMode
     ? standardFrameSections.reduce<SettingsSection[]>((result, section) => {
         result.push(section);
@@ -264,6 +286,12 @@ function SettingsFrame({
       }, [])
     : standardFrameSections;
   const [activeSection, setActiveSection] = useState<SectionId>(openingSection);
+  // Studio v2 frame: registered pages only. Onboarding and locked billing keep today's frame.
+  const studioFrame = studioLifecycle && !onboardingMode && !resolvedLockedSection;
+  // Fail closed (WS-7): hosted-only pages follow this runtime; every other page flag needs capability AND PostHog.
+  const hostFlags = useMemo(() => ({ [HOSTED_ONLY_FLAG]: showBillingSection }), [showBillingSection]);
+  const settingsFlagOn = useSettingsFlagReader({ source: shellSettingsFlagSource(), raw: process.env.NEXT_PUBLIC_MATRIX_FLAGS, local: hostFlags });
+  const [studioSection, setStudioSection] = useState<string>(openingSection);
   // Tracks prior open/link state so section adjustment below can detect an
   // explicit navigation request. Uses the React-documented "store previous
   // prop in state" pattern (state, not a ref): reading/writing a ref during
@@ -321,6 +349,7 @@ function SettingsFrame({
   } else if (open && (justOpened || sectionRequested)) {
     setMobileDetail(openingSection !== "appearance");
     if (activeSection !== openingSection) setActiveSection(openingSection);
+    if (studioSection !== openingSection) setStudioSection(openingSection);
   } else if (!open) {
     if (activeSection !== resolvedDefaultSection) setActiveSection(resolvedDefaultSection);
   }
@@ -375,7 +404,11 @@ function SettingsFrame({
             className="flex items-center gap-3 px-4 py-3 border-b border-border/40 select-none"
             style={designTitleBarContainerStyle(titleBarVariant)}
           >
-            {mobile ? <>
+            {mobile && studioFrame ? <>
+              {/* The shared frame owns page navigation on Web Mobile; the header only closes. */}
+              <h1 className="flex-1 text-base font-semibold">Settings</h1>
+              <button type="button" className="min-h-11 min-w-11 text-sm" disabled={closeDisabled} aria-label="Done with settings" onClick={()=>onOpenChange(false)}>Done</button>
+            </> : mobile ? <>
               <button type="button" className="min-h-11 min-w-11 text-sm" aria-label={mobileDetail && !resolvedLockedSection && !onboardingMode ? 'Back to settings' : 'Close settings'} disabled={closeDisabled}
                 onClick={()=>{if(mobileDetail && !resolvedLockedSection && !onboardingMode)setMobileDetail(false);else onOpenChange(false);}}>{mobileDetail && !resolvedLockedSection && !onboardingMode ? '← Back' : 'Close'}</button>
               <h1 className="flex-1 text-center text-base font-semibold">{mobileDetail ? frameVisibleSections.find(section=>section.id===activeSection)?.label ?? 'Settings' : 'Settings'}</h1>
@@ -398,6 +431,21 @@ function SettingsFrame({
             )}
           </header>
 
+          {studioFrame ? (
+            <div className="min-h-0 flex-1">
+              <StudioSettingsFrame
+                activeId={studioSection}
+                onNavigate={setStudioSection}
+                flagOn={settingsFlagOn}
+                navFooter={<SettingsAccountFooter />}
+                context={{
+                  open, mobile, billingActive, billingMode,
+                  onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
+                  onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
+                }}
+              />
+            </div>
+          ) : (
           <div className={`flex min-h-0 flex-1 ${mobile ? "flex-col" : "flex-row"}`}>
             <aside hidden={mobile && mobileDetail} className={mobile ? 'min-h-0 flex-1 overflow-y-auto bg-card' : 'flex w-full shrink-0 flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground p-2 sm:w-52 sm:border-b-0 sm:border-r'}>
               <SettingsNavigation sections={frameVisibleSections} activeSection={activeSection} mobile={mobile} onboarding={onboardingMode} freePlan={onboardingDefaultInstalls?.freePlan === true} lockedSection={resolvedLockedSection}
@@ -407,7 +455,10 @@ function SettingsFrame({
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
-              {activeSection === "appearance" && <AppearanceSection />}
+              {activeSection === "appearance" && <div className="mx-auto max-w-2xl p-6"><AppearanceSection /></div>}
+              {activeSection === "views-plugins" && <ViewsPluginsSection />}
+              {activeSection === "connect-agent" && (viewsPluginsEnabled ? <ConnectAgentSettingsSection /> : <ConnectAgentDisabled />)}
+              {activeSection === "cli" && <div className="mx-auto max-w-2xl p-6"><CliSettings /></div>}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}
               {activeSection === "agents-providers" && (
                 <AgentSection automaticCreditRefreshEnabled={open} onOpenTerminal={onOpenProviderTerminalSession} />
@@ -416,7 +467,7 @@ function SettingsFrame({
               {activeSection === "messaging" && <MessagingSection />}
               {activeSection === "channels" && <ChannelsSection />}
               {activeSection === "integrations" && (
-                <IntegrationsSection active={open} onOpenGithubDisconnectTerminal={onOpenGithubDisconnectTerminal} />
+                <ConnectAppsSection active={open} onOpenGithubDisconnectTerminal={onOpenGithubDisconnectTerminal} />
               )}
               {activeSection === "skills" && <SkillsSection />}
               {activeSection === "ai-usage" && <AiUsageSection />}
@@ -441,6 +492,7 @@ function SettingsFrame({
             </main>
             {showMobileAccountFooter && <SettingsAccountFooter />}
           </div>
+          )}
         </div>
       </div>
     </div>

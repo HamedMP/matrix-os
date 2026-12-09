@@ -2,7 +2,7 @@
 
 import { useState, type RefObject } from "react";
 import { createChatDictationFixture, STUDIO_V2_VOICE_FLAG, useChatDictation, useTextareaDictationPort, type ChatDictationController } from "@matrix-os/ui/chat/dictation";
-import { shellFlagLookup } from "../studio/use-shell-studio-flags";
+import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
 import { useWebStudioV2Chat } from "./use-web-studio-v2-chat";
 
 /**
@@ -16,7 +16,8 @@ export function useWebChatDictation({ studio, disabled, textareaRef, write }: {
   write: (text: string, caret: number) => void;
 }): ChatDictationController | null {
   const studioChat = useWebStudioV2Chat() === true;
+  const isFlagOn = useShellFlagLookup();
   const [source] = useState(() => createChatDictationFixture());
   const draft = useTextareaDictationPort(textareaRef, write);
-  return useChatDictation({ enabled: studio && studioChat && shellFlagLookup(STUDIO_V2_VOICE_FLAG), disabled, source, draft });
+  return useChatDictation({ enabled: studio && studioChat && isFlagOn(STUDIO_V2_VOICE_FLAG), disabled, source, draft });
 }

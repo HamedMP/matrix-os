@@ -1,3 +1,5 @@
+@import "./studio-routes.css";
+
 .matrix-agents-providers {
   --matrix-ap-surface: var(--ap-surface, var(--bg-surface, var(--card)));
   --matrix-ap-sunken: var(--ap-sunken, var(--bg-sunken, var(--muted)));

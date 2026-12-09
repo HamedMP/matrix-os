@@ -80,6 +80,21 @@ describe("shared terminal grid presentation", () => {
     } finally { presentation.dispose(); history.dispose(); vi.useRealTimers(); }
   });
 
+  it.each(["terminal", "other control"])("keeps focus on the %s through the first grid layout", (target) => {
+    const { host, root, layout } = setup();
+    const input = document.createElement("textarea");
+    const other = document.createElement("button");
+    root.append(input);
+    document.body.append(other);
+    const focused = target === "terminal" ? input : other;
+    focused.focus();
+
+    layout(1600, 900);
+
+    expect(root.parentElement).toBe(host.querySelector("[data-terminal-grid-stage]"));
+    expect(document.activeElement).toBe(focused);
+  });
+
   it("focuses on blank viewport clicks without intercepting text selection or context clicks", () => {
     const { host, root, terminal, presentation, layout } = setup();
     const focus = vi.fn();
@@ -193,6 +208,27 @@ describe("shared terminal grid presentation", () => {
     expect(terminal.options.fontSize).toBe(13);
     expect(host.scrollTop).toBe(0);
     expect({ cols: terminal.cols, rows: terminal.rows }).toEqual({ cols: 120, rows: 36 });
+  });
+
+  it("keeps the xterm element's own padding inside the clipped stage, the fit, and the follow bounds", () => {
+    // The account look pads the xterm element (spec 2772 T5); the default look adds 10px.
+    const { host, root, layout } = setup();
+    root.style.padding = "10px";
+    const screen = root.querySelector<HTMLElement>(".xterm-screen")!;
+    const stage = () => host.querySelector<HTMLElement>("[data-terminal-grid-stage]")!;
+    const scale = () => Number(root.style.transform.match(/^scale\(([\d.]+)\)$/)?.[1] ?? 1);
+    const screenBottom = () => (10 + Number.parseFloat(screen.style.height)) * scale();
+    const screenRight = () => (10 + Number.parseFloat(screen.style.width)) * scale();
+
+    layout(1_600, 600);
+    expect(Number.parseFloat(stage().style.height), "the bottom row is not clipped by the stage").toBeGreaterThanOrEqual(screenBottom() - 0.01);
+    expect(Number.parseFloat(stage().style.width), "the last column is not clipped by the stage").toBeGreaterThanOrEqual(screenRight() - 0.01);
+    expect(Number.parseFloat(stage().style.height), "the padded grid still fits a scaled viewport").toBeLessThanOrEqual(600.5);
+    expect(root.style.boxSizing, "the root's padded box is the box the stage clips").toBe("border-box");
+    expect(Number.parseFloat(root.style.height)).toBeCloseTo(Number.parseFloat(screen.style.height) + 20);
+
+    layout(1_600, 300);
+    expect(screenBottom() - host.scrollTop, "following keeps the final row above the viewport bottom").toBeLessThanOrEqual(300.5);
   });
 
   it("follows later output in a short live viewport and disposes the subscription", () => {

@@ -1,7 +1,7 @@
 // Outcome: every workstream can mount into Studio with one line, and Studio stays stable when they do.
 // Faults detected: two workstreams silently claiming one id, unbounded registration, rail order drifting
 // with registration order, flag-off items rendered disabled instead of hidden.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Bot, Settings, SquareTerminal, Users } from "lucide-react";
 import { createRegistry, railItems, registerRailItem, STUDIO_REGISTRY_CAP, visibleEntries } from "@matrix-os/ui/studio";
 
@@ -47,6 +47,25 @@ describe("studio registries", () => {
     const visible = visibleEntries(railItems.list(), (flag) => flag !== "studio_v2_agents");
     expect(visible.map((item) => item.id)).toEqual(["studio"]);
   });
+
+  // Fault: listeners grew without bound (only entries were capped).
+  it("caps listeners and refuses extra subscribers without throwing", async () => {
+    const { createRegistry, MAX_REGISTRY_LISTENERS } = await import("@matrix-os/ui/studio");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const reg = createRegistry<{ id: string }>("listener-cap");
+    const unsubs = Array.from({ length: MAX_REGISTRY_LISTENERS }, () => reg.subscribe(() => undefined));
+    const late = vi.fn();
+    reg.subscribe(late);
+    reg.register({ id: "a" });
+    expect(late).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+    unsubs[0]!();
+    const now = vi.fn();
+    reg.subscribe(now);
+    reg.register({ id: "b" });
+    expect(now).toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });
 
 describe("tab surface registration", () => {
@@ -85,6 +104,20 @@ describe("studio host", () => {
     expect(opened.at(-1)).toBe("settings:shortcuts");
     handle.host.openTab({ kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: "acme" } });
     expect(opened.at(-1)).toBe("builtin");
+    unbind();
+  });
+
+  // WS-14 (Web dock on e500): the Dock command hid the overlay but nothing could show its right-panel tab.
+  it("openRightPanel opens a registered right-panel tab, queued until the shell binds; invalid ids are refused", async () => {
+    const { createStudioHost } = await import("@matrix-os/ui/studio");
+    const handle = createStudioHost();
+    handle.host.openRightPanel?.("voice-dock");
+    handle.host.openRightPanel?.("../bad");
+    const opened: string[] = [];
+    const unbind = handle.bind({ openTab: () => undefined, openSettings: () => undefined, openRightPanel: (tab) => opened.push(tab) });
+    expect(opened).toEqual(["voice-dock"]);
+    handle.host.openRightPanel?.("files");
+    expect(opened).toEqual(["voice-dock", "files"]);
     unbind();
   });
 

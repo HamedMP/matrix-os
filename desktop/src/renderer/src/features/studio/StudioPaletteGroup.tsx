@@ -1,12 +1,14 @@
 import { Command } from "cmdk";
 import { formatShortcut, studioCommands, useRegistry, visibleEntries } from "@matrix-os/ui/studio";
-import { useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import { useDesktopFlagLookup, useDesktopStudioGate } from "./use-desktop-studio-flags";
 
 /** Lists every `registerStudioCommand` entry in Electron's ⌘K palette, grouped by the command's group. */
 export function StudioPaletteGroup({ run }: { run: (fn: () => void) => void }) {
   const isFlagOn = useDesktopFlagLookup();
+  const shell = useDesktopStudioGate((s) => s.shell);
   const commands = visibleEntries(useRegistry(studioCommands), isFlagOn);
-  if (commands.length === 0) return null;
+  // Studio's registries are part of Studio: with studio_v2_shell off nothing registered shows.
+  if (shell !== true || commands.length === 0) return null;
   const groups = [...new Set(commands.map((command) => command.group))];
   return (
     <>

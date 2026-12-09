@@ -19,6 +19,7 @@ import { openProviderSettings } from "@/lib/canonical-provider-setup";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import type { useChatProviderState } from "../chat-app-provider-setup";
 import { AssistantBubble, type EmptyState } from "./ChatAppContentViews";
+import { ChatBrowserRunsMount } from "@/components/browser-runs/ChatBrowserRunsMount"; // WS-9 agent browser use (additive)
 import { ChatBusyIndicator } from "./ChatBusyIndicator";
 import { loadChatFile } from "./ChatFilePanel";
 import { ChatInput } from "./ChatInput";
@@ -294,6 +295,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
             </p>
           ) : null)}
           <BotTranscriptFallback placement={botTranscript}/>
+          <ChatBrowserRunsMount chatId={sessionId} />
           {busy && <ChatBusyIndicator />}
           <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.currentChanges} notices={false} label="Pending schedule changes" />
           <RoutineOriginApprovals state={routineOrigin} items={[]} />

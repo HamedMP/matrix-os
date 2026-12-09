@@ -1,6 +1,6 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { EffectiveShortcuts, ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
-import { isCarriedByMatcher } from "../shortcuts/input-matcher";
+import { isCarriedByMatcher, isHoldShortcut } from "../shortcuts/input-matcher";
 import { isShortcutActionAvailable } from "../shortcuts/shortcut-availability";
 import type { ZoomAction } from "./zoom";
 import { terminalWindowKeys, type TerminalWindowCommand } from "../../shared/terminal-window";
@@ -12,9 +12,8 @@ type ShortcutItemFactory = (id: ShortcutActionId, label: string) => MenuItemCons
 const SWITCH_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 /**
- * The visible item carries the first binding. Bindings 2-4 that the
- * before-input-event matcher does not carry (every one outside the Apps group,
- * and terminal control chords) get hidden items so their accelerators work.
+ * For press-only actions the visible item carries the first binding. Extra
+ * bindings the before-input-event matcher leaves to the menu get hidden items.
  */
 function createShortcutItems(
   shortcuts: EffectiveShortcuts,
@@ -22,6 +21,8 @@ function createShortcutItems(
   id: ShortcutActionId,
   label: string,
 ): MenuItemConstructorOptions[] {
+  // Only the matcher can send both phases and defer to a Terminal claim.
+  if (isHoldShortcut(id)) return [{ label, click }];
   const [first, ...rest] = shortcuts[id] ?? [];
   const hidden = rest
     .filter((binding) => !isCarriedByMatcher(id, binding))
@@ -79,7 +80,7 @@ interface AppMenuTemplateOptions {
   openMacVerification?(): void;
   /** Opens the licence texts of bundled third-party components, when this build ships any. */
   openThirdPartyNotices?(): void;
-  /** Each registry action shows its first binding as its accelerator. */
+  /** Press-only menu items show their first binding as their accelerator. */
   shortcuts: EffectiveShortcuts;
   runShortcut(id: ShortcutActionId): void;
   /**
@@ -179,6 +180,12 @@ export function createAppMenuTemplate({
     ...item("tabs.new-context", "New"),
     ...item("chat.new-thread", "New Agent Thread"),
     ...item("chat.open", "Open Chat"),
+    // Studio v2 (Q41/D9). The menu accelerator is how Ctrl+J reaches agent.toggle off macOS,
+    // where the input matcher leaves terminal control chords to the page.
+    ...item("agent.toggle", "Matrix Agent"),
+    ...item("agent.side-panel", "Matrix Agent Side Panel"),
+    ...item("brain.capture", "Quick Capture"),
+    ...item("voice.talk", "Talk to Matrix"),
     { type: "separator" },
     ...item("tabs.new", "New Tab"),
     ...item("tabs.close", "Close Tab"),

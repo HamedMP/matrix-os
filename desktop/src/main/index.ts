@@ -4,7 +4,8 @@ import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack"
 import { acknowledgeReopenedPreview } from "./preview-pair-reopen";
 import { createPreviewWindowReopener } from "./preview-pair-window";
 import { initializeDesktopPreview } from "./preview-pair-startup";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeTheme, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { applyWindowAppearance } from "./platform/window-appearance";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { createDesktopNotificationRuntime } from "./notification-runtime";
@@ -41,6 +42,7 @@ import {
   createNativeAppGatewayRequester,
 } from "./embeds/native-app-bridge";
 import { createNativeAppOwnerRequesters } from "./embeds/native-app-owner-requesters";
+import { activeComputerOnly, registerWs9Main, resetRoutedBrowser, routedBrowserTools } from "./ws9-main";
 import {
   abortCodingAgentThread,
   createCodingAgentSourcePullRequest,
@@ -82,7 +84,7 @@ import { createMacActivityQuit } from "./mac-activity/quit";
 import { fetchDesktopSupportIdentity } from "./support/support-identity-client";
 import { createLocalStore } from "./persistence/local-store";
 import { installShortcuts } from "./shortcuts/install-shortcuts";
-import { installAppMenu, runShortcut } from "./platform/menu";
+import { installAppMenu, releaseShortcut, runShortcut } from "./platform/menu";
 import { registerWindowsProtocolClients } from "./platform/protocol-registration";
 import { installMainRendererMediaPermissions } from "./media-permissions";
 import {
@@ -116,7 +118,7 @@ import { createComputerCredentialBroker } from "./terminal-window/credential-bro
 import { installTerminalWindowAuth } from "./terminal-window/gateway-auth";
 import { createLocalTerminalHost, type LocalTerminalHost } from "./local-terminals/host";
 import { registerLocalTerminalIpc } from "./local-terminals/ipc";
-import { createLocalTerminalStreams, liveContents, type LocalTerminalStreams } from "./local-terminals/streams";
+import { createLocalTerminalStreams, type LocalTerminalStreams } from "./local-terminals/streams";
 import { localLoginShell, resolveLocalTerminalRuntime, startLocalTerminalCore } from "./local-terminals/runtime";
 import { LOCAL_TERMINAL_VERSION } from "../shared/local-terminals";
 import { connect as connectSocket } from "node:net";
@@ -167,6 +169,7 @@ let computerCredentials: { clear(): void } | null = null;
 let localTerminals: LocalTerminalHost | null = null;
 let shortcutWiring: Awaited<ReturnType<typeof installShortcuts>> | null = null;
 let localTerminalStreams: LocalTerminalStreams | null = null;
+let releaseWindowLocalTerminals: ((contents: unknown) => void) | null = null;
 let reopenPreviewWindow: (() => Promise<void>) | undefined;
 let navigationCache: ReturnType<typeof createNavigationCache> | null = null;
 let chatgptPlan: ReturnType<typeof createNativeChatgptPlanService> | null = null;
@@ -256,6 +259,14 @@ function sendEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>)
     computerCredentials?.clear();
     sendTerminalWindowEvent(channel, payload);
   }
+}
+
+/** Local terminal events reach both windows that host local terminals (Studio v2 uses the main window). */
+function sendLocalTerminalEvent<C extends EventChannel>(channel: C, payload: EventPayload<C>): void {
+  sendTerminalWindowEvent(channel, payload);
+  const parsed = EVENT_CHANNELS[channel].safeParse(payload);
+  if (!parsed.success) return;
+  if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send(channel, parsed.data);
 }
 
 /** Events are addressed to a named window; the Terminal window gets only its allowlist. */
@@ -385,7 +396,7 @@ if (!gotLock) {
 
       const userData = app.getPath("userData");
       const store = createLocalStore({ dir: userData });
-      const shortcuts = await installShortcuts({ app, store, platform: process.platform, run: runShortcut,
+      const shortcuts = await installShortcuts({ app, store, platform: process.platform, run: runShortcut, release: releaseShortcut,
         mainWindow: () => mainWindow, terminalWindow: () => terminalWindows?.current() ?? null });
       shortcutWiring = shortcuts;
       const credentialStore = createCredentialStore({ dir: userData, safeStorage });
@@ -403,6 +414,7 @@ if (!gotLock) {
       let cancelChatMacTerminal: (() => Promise<void>) | undefined;
       let refreshMacActivity: (() => void) | undefined;
       let notifications: Awaited<ReturnType<typeof createDesktopNotificationRuntime>> | undefined;
+      let ws9Router: ReturnType<typeof registerWs9Main> | undefined;
       const auth = new AuthService({
         ...(previewContext ? { previewContext } : {}),
         authRedirectUri: channelIdentity.authRedirectUri,
@@ -414,6 +426,7 @@ if (!gotLock) {
         clearProfile: () => store.delete("profile"),
         onAuthChanged: (status) => {
           installedApps?.authChanged(status);
+          resetRoutedBrowser(ws9Router);
           notificationLinks.authChanged();
           notifications?.refreshConnection();
           void cancelChatElectronPreview?.();
@@ -549,6 +562,10 @@ if (!gotLock) {
           if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App launch is unavailable");
           sendEvent("app:open", { ...app, ...authority });
         },
+        openSettings: async (link, isCurrent) => {
+          const authority = await mainWindowActions.ensure("Settings navigation is unavailable", isCurrent);
+          sendEvent("app:open-settings", { ...link, ...authority });
+        },
         openChat: async (request, signal, isCurrent) => {
           const authority = await mainWindowActions.ensure("Chat navigation is unavailable", isCurrent);
           if (!mainWindow || mainWindow.isDestroyed() || !nativeAppChatNavigation) {
@@ -598,6 +615,7 @@ if (!gotLock) {
           getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
         },
+        routedBrowser: activeComputerOnly((ws9Router = registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), getAccount: () => { const status = auth.getStatus(); return status.signedIn ? status.handle : null; } })), () => { const status = auth.getStatus(); return status.signedIn ? status.runtimeSlot : null; }),
         renewBrowserProductSession: () => createNativeAppGatewayRequester({
           getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
@@ -728,7 +746,9 @@ if (!gotLock) {
           win.on("closed", () => terminalMenu?.terminalWindowFocused(false));
           // A window that closes, reloads or crashes cannot detach for itself;
           // without this its local terminal attachments would stay held.
-          const releaseLocalTerminals = () => { localTerminalStreams?.releaseAll(); localTerminals?.detachAll(); localTerminals?.unwatch(); };
+          // Only this window's attachments: Studio v2 may hold others in the main window.
+          const terminalContents = win.webContents;
+          const releaseLocalTerminals = () => releaseWindowLocalTerminals?.(terminalContents);
           win.on("closed", releaseLocalTerminals);
           win.webContents.on("did-start-loading", releaseLocalTerminals);
           win.webContents.on("render-process-gone", releaseLocalTerminals);
@@ -792,7 +812,7 @@ if (!gotLock) {
       const localRuntime = resolveLocalTerminalRuntime({
         isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, userData, home: homedir(), env: process.env,
       });
-      const streams = localTerminalStreams = createLocalTerminalStreams({ target: () => liveContents(terminalWindowController.current()), createChannel: () => new MessageChannelMain() });
+      const streams = localTerminalStreams = createLocalTerminalStreams({ createChannel: () => new MessageChannelMain() });
       const localTerminalHost = createLocalTerminalHost({
         ...localRuntime,
         expectedVersion: LOCAL_TERMINAL_VERSION,
@@ -802,10 +822,10 @@ if (!gotLock) {
         uid: userInfo().uid,
         startCore: startLocalTerminalCore,
         openSocket: (path) => connectSocket(path),
-      }, { ...streams.sink, facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }) });
+      }, { ...streams.sink, facts: (terminals) => sendLocalTerminalEvent("local-terminal:facts", { terminals }) });
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
-      registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
+      releaseWindowLocalTerminals = registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
         auth,
         transport: chatDeviceTransport,
@@ -857,7 +877,7 @@ if (!gotLock) {
         take: notificationLinks.take,
       });
       registerIpcHandlers(ipcMain, {
-        authorizeSender,
+        authorizeSender, routedBrowserTools: routedBrowserTools(ws9Router),
         // Windows is out of scope for the Terminal window (spec 651).
         openTerminalWindow: () => process.platform === "win32"
           ? Promise.reject(new Error("invalid request"))
@@ -911,6 +931,7 @@ if (!gotLock) {
           if (mainWindow.isMaximized()) mainWindow.unmaximize();
           else mainWindow.maximize();
         },
+        setWindowAppearance: (appearance) => applyWindowAppearance(appearance, { nativeTheme, windows: () => BrowserWindow.getAllWindows() }),
         setTitlebarOverlay: (colors) => {
           if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed()) return;
           mainWindow.setTitleBarOverlay({ ...colors, height: WINDOWS_TITLEBAR_HEIGHT });
@@ -1011,6 +1032,12 @@ if (!gotLock) {
           chatElectronPreview.clearFullAccessSelection();
         };
         mainWindow.webContents.on("did-start-loading", resetRendererLinks);
+        // Studio v2 local terminals in the main window: release its own attachments when it reloads, crashes or closes.
+        const mainContents = mainWindow.webContents;
+        const releaseMainLocalTerminals = () => releaseWindowLocalTerminals?.(mainContents);
+        mainContents.on("did-start-loading", releaseMainLocalTerminals);
+        mainContents.on("render-process-gone", releaseMainLocalTerminals);
+        mainWindow.on("closed", releaseMainLocalTerminals);
         mainWindowActions.followRenderer(mainWindow.webContents);
         const reportNotificationPresence = () => desktopNotifications.reportPresence();
         mainWindow.on("show", reportNotificationPresence);
@@ -1196,6 +1223,7 @@ if (!gotLock) {
     computerCredentials = null;
     // Detach only: the local core and its terminals outlive the app.
     localTerminalStreams?.releaseAll(); localTerminalStreams = null;
+    releaseWindowLocalTerminals = null;
     localTerminals?.dispose();
     localTerminals = null;
   });

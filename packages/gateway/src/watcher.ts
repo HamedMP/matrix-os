@@ -10,7 +10,7 @@ export interface FileChangeEvent {
 }
 
 export interface Watcher {
-  on(listener: (event: FileChangeEvent) => void): void;
+  on(listener: (event: FileChangeEvent) => void): () => void;
   close(): Promise<void>;
 }
 
@@ -112,7 +112,7 @@ export function createWatcher(homePath: string): Watcher {
       ? path.slice(homePath.length + 1)
       : path;
     const change: FileChangeEvent = { type: "file:change", path: relative, event };
-    for (const listener of listeners) {
+    for (const listener of [...listeners]) {
       listener(change);
     }
   };
@@ -124,6 +124,10 @@ export function createWatcher(homePath: string): Watcher {
   return {
     on(listener) {
       listeners.push(listener);
+      return () => {
+        const index = listeners.indexOf(listener);
+        if (index >= 0) listeners.splice(index, 1);
+      };
     },
     async close() {
       await fsWatcher.close();

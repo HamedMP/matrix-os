@@ -8,6 +8,26 @@ import AppearanceSection from "../../desktop/src/renderer/src/features/settings/
 import { DEFAULT_THEME_ID, unifiedThemes } from "../../desktop/src/renderer/src/design/themes";
 import { useAppearance } from "../../desktop/src/renderer/src/stores/appearance";
 import { desktopShortcutLabel } from "../../desktop/src/renderer/src/lib/platform-labels";
+import { useDesktopStudioFlag } from "../../desktop/src/renderer/src/lib/matrix-client";
+import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
+
+vi.mock("../../desktop/src/renderer/src/lib/matrix-client", () => ({
+  useDesktopStudioFlag: vi.fn(() => false),
+  matrixClientFor: () => ({
+    themes: {
+      list: async () => ({ items: [], skipped: 0 }),
+      active: async () => ({ themeId: "matrix", mode: "light", revision: 1, accent: null, fellBack: false }),
+    },
+    subscribe: () => ({ close: vi.fn() }),
+  }),
+}));
+
+/** The swatch `steps` after `id` in display order; the order itself is the theme list's, not this test's. */
+function after(id: string, steps: number) {
+  const index = unifiedThemes.findIndex((theme) => theme.id === id);
+  return unifiedThemes[(index + steps) % unifiedThemes.length]!;
+}
 
 const ZOOM_IN_LABEL = `Zoom in (${desktopShortcutLabel("=")})`;
 const ZOOM_OUT_LABEL = `Zoom out (${desktopShortcutLabel("-")})`;
@@ -26,6 +46,8 @@ describe("AppearanceSection", () => {
   const invoke = vi.fn();
 
   beforeEach(() => {
+    vi.mocked(useDesktopStudioFlag).mockReturnValue(false);
+    useConnection.setState({ api: null });
     invoke.mockClear();
     useAppearance.setState({ mode: "light", themeId: DEFAULT_THEME_ID, zoom: 1, hydrated: true, pending: false, error: null, fontId: "geist", monoFontId: "jetbrains", customTheme: null });
     vi.stubGlobal("operator", {
@@ -56,6 +78,26 @@ describe("AppearanceSection", () => {
     expect(screen.getByRole("radio", { name: "Use Matrix Neon theme" })).not.toBeNull();
   });
 
+  it("shows a single set of theme and mode choices when the Studio gallery is ready", async () => {
+    useConnection.setState({ api: createApiClient({ baseUrl: "https://test.invalid", getRuntimeSlot: () => "default" }) });
+    vi.mocked(useDesktopStudioFlag).mockReturnValue(true);
+    renderSection();
+    expect(await screen.findByRole("radio", { name: "dark", checked: false })).toHaveProperty("disabled", false);
+    expect(screen.queryByRole("region", { name: "Color mode" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Theme" })).toBeNull();
+    expect(screen.getByLabelText("Interface font")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create custom theme" })).toBeNull();
+    expect(screen.getByRole("button", { name: ZOOM_IN_LABEL })).toBeTruthy();
+  });
+
+  it("can change local mode when the gallery flag is cached and the computer is offline", async () => {
+    vi.mocked(useDesktopStudioFlag).mockReturnValue(true);
+    renderSection();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dark" })); });
+    expect(useAppearance.getState().mode).toBe("dark");
+    expect(screen.queryByRole("radiogroup", { name: "Mode" })).toBeNull();
+  });
+
   it("selects the neon Matrix theme for the whole Desktop app", async () => {
     renderSection();
 
@@ -83,15 +125,15 @@ describe("AppearanceSection", () => {
 
     const selected = screen.getByRole("radio", { name: "Use Matrix theme" });
     expect(selected.getAttribute("tabindex")).toBe("0");
-    expect(screen.getByRole("radio", { name: "Use Operator theme" }).getAttribute("tabindex")).toBe("-1");
+    expect(screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` }).getAttribute("tabindex")).toBe("-1");
 
     // ArrowRight selects and focuses the next swatch (WAI-ARIA radio group).
     await act(async () => { fireEvent.keyDown(selected, { key: "ArrowRight" }); });
-    expect(useAppearance.getState().themeId).toBe("operator");
-    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Use Operator theme" }));
+    expect(useAppearance.getState().themeId).toBe(after("matrix", 1).id);
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` }));
 
     // ArrowLeft wraps backwards from the first entry.
-    await act(async () => { fireEvent.keyDown(screen.getByRole("radio", { name: "Use Operator theme" }), { key: "ArrowLeft" }); });
+    await act(async () => { fireEvent.keyDown(screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` }), { key: "ArrowLeft" }); });
     expect(useAppearance.getState().themeId).toBe("matrix");
     await act(async () => { fireEvent.keyDown(screen.getByRole("radio", { name: "Use Matrix theme" }), { key: "ArrowUp" }); });
     expect(useAppearance.getState().themeId).toBe(unifiedThemes.at(-1)?.id);
@@ -106,13 +148,13 @@ describe("AppearanceSection", () => {
     matrix.focus();
     await act(async () => { fireEvent.keyDown(matrix, { key: "ArrowRight" }); });
 
-    const operator = screen.getByRole("radio", { name: "Use Operator theme" });
+    const operator = screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` });
     expect(useAppearance.getState().pending).toBe(true);
     expect(operator).toHaveProperty("disabled", false);
     expect(operator.getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(operator);
     fireEvent.keyDown(operator, { key: "ArrowRight" });
-    fireEvent.click(screen.getByRole("radio", { name: "Use Dracula theme" }));
+    fireEvent.click(screen.getByRole("radio", { name: `Use ${after("matrix", 3).name} theme` }));
     expect(document.activeElement).toBe(operator);
     expect(invoke).toHaveBeenCalledTimes(1);
 
@@ -121,7 +163,7 @@ describe("AppearanceSection", () => {
     expect(operator.getAttribute("aria-disabled")).toBe("false");
     await act(async () => { fireEvent.keyDown(operator, { key: "ArrowRight" }); });
     await act(async () => { finishSave({ ok: true }); });
-    expect(useAppearance.getState().themeId).toBe("matrix-neon");
+    expect(useAppearance.getState().themeId).toBe(after("matrix", 2).id);
   });
 
   it("switches the mode through the store", async () => {
@@ -131,6 +173,55 @@ describe("AppearanceSection", () => {
 
     expect(useAppearance.getState().mode).toBe("dark");
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+  });
+
+  it("publishes the painted light and dark scheme to appearance consumers", async () => {
+    useAppearance.setState({ resolvedMode: "light", serverTheme: null });
+    renderSection();
+    const root = document.documentElement;
+    const observed: string[][] = [];
+    const unsubscribe = useAppearance.subscribe((state, previous) => {
+      if (state.resolvedMode !== previous.resolvedMode) {
+        observed.push([state.resolvedMode, root.dataset.theme ?? "", root.style.colorScheme]);
+      }
+    });
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dark" })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Light" })); });
+      expect(observed).toEqual([["dark", "dark", "dark"], ["light", "light", "light"]]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("publishes a new hosted-app palette when the theme changes within Light", async () => {
+    renderSection();
+    const root = document.documentElement;
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Use Dracula theme" })); });
+    const old = useAppearance.getState().appliedTheme;
+    expect(old).toMatchObject({ mode: "light", variables: { "--matrix-color-scheme": "light", "--matrix-accent": root.style.getPropertyValue("--accent") } });
+
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Use Nord theme" })); });
+    const next = useAppearance.getState().appliedTheme;
+    expect(next?.mode).toBe("light");
+    expect(next?.variables["--matrix-accent"]).toBe(root.style.getPropertyValue("--accent"));
+    expect(next?.variables["--matrix-bg"]).toBe(root.style.getPropertyValue("--bg-app"));
+    expect(next?.variables["--matrix-accent"]).not.toBe(old?.variables["--matrix-accent"]);
+  });
+
+  it("paints the shared Settings cards and labels in the selected appearance", async () => {
+    renderSection();
+    const palette = document.documentElement.style;
+    const readSettingsTokens = () => ["--card", "--border", "--muted-foreground"].map(name => palette.getPropertyValue(name));
+    const readDesktopTokens = () => ["--bg-surface", "--border-default", "--text-secondary"].map(name => palette.getPropertyValue(name));
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dark" })); });
+    const dark = readSettingsTokens();
+    expect(dark).toEqual(readDesktopTokens());
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Light" })); });
+    expect(readSettingsTokens()).toEqual(readDesktopTokens());
+    expect(readSettingsTokens()).not.toEqual(dark);
   });
 
   it("saves independent custom light and dark colors with the selected font", async () => {

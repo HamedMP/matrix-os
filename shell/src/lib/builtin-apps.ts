@@ -1,6 +1,7 @@
 import type { LayoutWindow } from "@/hooks/useWindowManager";
-import { canonicalOsViewCatalogPath } from "@matrix-os/contracts";
+import { canonicalOsViewCatalogPath, isSettingsDeepLink, parseSettingsConnectLink } from "@matrix-os/contracts";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useSettingsLinkRequests } from "@/stores/settings-link-requests";
 import { getCodeEditorUrl } from "./feature-flags";
 import { openWebAppBridgeWindow, resolveWebDesktopBuiltInLaunch } from "./web-desktop-app-launch";
 
@@ -12,6 +13,14 @@ const BUILT_IN_APP_VALUES = [
   "__activity-monitor__",
   "__browser__",
   "__cloud-desktop__",
+  "__brain__",
+  "__matrix-store__",
+  "__discover__",
+  "__browser-runs__",
+  "__mission-control__",
+  "__academy__",
+  "__add-computer__",
+  "__setup-import__",
 ] as const;
 
 const RETIRED_BUILT_IN_APP_PATHS = new Set(["__workspace__"]);
@@ -42,6 +51,8 @@ const BUILT_IN_APP_ALIASES = new Map<string, string>([
   ["system-activity", "__activity-monitor__"],
   ["apps/activity-monitor/index.html", "__activity-monitor__"],
   ["/files/apps/activity-monitor/index.html", "__activity-monitor__"],
+  ["brain", "__brain__"],
+  ["matrix-store", "__matrix-store__"],
 ]);
 
 const BUILT_IN_APP_TITLES = new Map<string, string>([
@@ -53,6 +64,14 @@ const BUILT_IN_APP_TITLES = new Map<string, string>([
   ["__editor__", "Editor"],
   ["__chat__", "Chat"],
   ["__activity-monitor__", "Activity Monitor"],
+  ["__brain__", "Brain"],
+  ["__matrix-store__", "Matrix Store"],
+  ["__discover__", "Discover"],
+  ["__browser-runs__", "Browser runs"],
+  ["__mission-control__", "Board"],
+  ["__academy__", "Academy"],
+  ["__add-computer__", "Add a computer"],
+  ["__setup-import__", "Bring your setup"],
 ]);
 
 export function normalizeBuiltInAppPath(path: string): string {
@@ -75,6 +94,12 @@ export function routeAppBridgeLaunch(
   requestedPath: string,
   openWindow: (name: string, path: string) => void,
 ): void {
+  // D29: the only Settings link an app may open is Connect Apps with one service; the shell opens it.
+  if (isSettingsDeepLink(requestedPath)) {
+    const link = parseSettingsConnectLink(requestedPath);
+    if (link) useSettingsLinkRequests.getState().open(link);
+    return;
+  }
   const path = normalizeAppBridgeLaunchPath(requestedPath);
   if (isRetiredBuiltInAppPath(path)) return;
   const destination = resolveWebDesktopBuiltInLaunch(path);

@@ -1,5 +1,6 @@
 import {
   DEFAULT_ONBOARDING_PREFS,
+  OnboardingChatContent,
   OnboardingWidget,
   onboardingPrefsKey,
   readOnboardingPrefs,
@@ -15,10 +16,13 @@ import { DESKTOP_Z_INDEX } from "../../design/layering";
 import type { ApiClient } from "../../lib/api";
 import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
 import { useConnection } from "../../stores/connection";
+import { useStudioShell } from "../../stores/studio/studio-shell";
 import { useUi } from "../../stores/ui";
 import { createLegacyGlobalProviderCatalog } from "../chat/canonical-composer-adapter";
 import { useChatProviderCatalog } from "../chat/chat-provider-catalog";
 import { useIntegrations } from "../integrations/integrations-store";
+import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { closeDesktopSupport } from "../support/DesktopSupportWidget";
 import { showOnboardingTab as showTab } from "./onboarding-widget-navigation";
 import { createDesktopOnboardingChatPort, createDesktopOnboardingRepoSource } from "./onboarding-widget-runner";
@@ -35,19 +39,22 @@ export default function OnboardingWidgetHost() {
   const api = useConnection((state) => state.api);
   const handle = useConnection((state) => state.handle);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const studioAvailable = useDesktopStudioGate((state) => state.shell === true);
+  const studioActive = useStudioShell((state) => state.hydrated && state.active);
+  const inline = useDesktopMatrixAgentEnabled();
   const signedIn = status === "signed-in" && !!api && !!handle;
   useGettingStartedAutoOpenSuppression(signedIn);
-  if (!signedIn) return null;
+  if (!signedIn || (!inline && studioAvailable && studioActive)) return null;
   const prefsKey = onboardingPrefsKey(handle, runtimeSlot);
-  return <OnboardingWidgetLoader key={prefsKey} api={api} prefsKey={prefsKey} />;
+  return <OnboardingWidgetLoader key={prefsKey} inline={inline} api={api} prefsKey={prefsKey} />;
 }
 
-function OnboardingWidgetLoader({ api, prefsKey }: { api: ApiClient; prefsKey: string }) {
+function OnboardingWidgetLoader({ api, prefsKey, inline }: { api: ApiClient; prefsKey: string; inline: boolean }) {
   const [prefs] = useState<OnboardingStoredPrefs>(() => readOnboardingPrefs(prefsKey) ?? DEFAULT_ONBOARDING_PREFS);
-  return <OnboardingWidgetSession api={api} prefsKey={prefsKey} initialPrefs={prefs} />;
+  return <OnboardingWidgetSession inline={inline} api={api} prefsKey={prefsKey} initialPrefs={prefs} />;
 }
 
-function OnboardingWidgetSession({ api, prefsKey, initialPrefs }: { api: ApiClient; prefsKey: string; initialPrefs: OnboardingStoredPrefs }) {
+function OnboardingWidgetSession({ api, prefsKey, inline, initialPrefs }: { inline: boolean; api: ApiClient; prefsKey: string; initialPrefs: OnboardingStoredPrefs }) {
   const { state, dispatch, prefs, setPrefs } = useOnboardingWidgetState(initialPrefs);
   const displayName = useConnection((s) => s.displayName);
   const requestSettingsSection = useUi((s) => s.requestSettingsSection);
@@ -77,8 +84,9 @@ function OnboardingWidgetSession({ api, prefsKey, initialPrefs }: { api: ApiClie
 
   const chatMaximized = useChatMaximized();
   const [widgetSize, setWidgetSize] = useState<OnboardingWidgetBox | null>(null);
-  useOnboardingSupportDock({ size: state.size, position: prefs.position, widgetSize, visible: !chatMaximized, dispatch, closeSupport: closeDesktopSupport });
-  useOnboardingOverlayLease(state.size !== "bubble" && !chatMaximized);
+  useOnboardingSupportDock({ size: state.size, position: prefs.position, widgetSize, visible: !inline && !chatMaximized, dispatch, closeSupport: closeDesktopSupport });
+  useOnboardingOverlayLease(!inline && state.size !== "bubble" && !chatMaximized);
+  if (inline) return <OnboardingChatContent {...widget} />;
   if (chatMaximized) return null;
   return <OnboardingWidget {...widget} zIndex={DESKTOP_Z_INDEX.nativeDesktopTaskbar} onSizeChange={setWidgetSize} />;
 }

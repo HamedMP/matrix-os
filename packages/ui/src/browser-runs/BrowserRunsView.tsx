@@ -1,0 +1,96 @@
+import { useState } from "react";
+import { Globe } from "lucide-react";
+import type { BrowserRunsClient } from "@matrix-os/client";
+import type { BrowserAgentAccess, BrowserRun } from "@matrix-os/contracts/browser-runs";
+
+import { EmptyState } from "../studio/shell/EmptyState.js";
+import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from "../studio-section/SectionStates.js";
+import { useSectionResource } from "../studio-section/use-section-resource.js";
+import { ApprovalCard } from "./ApprovalCard.js";
+import { LiveTile } from "./LiveTile.js";
+import { RunCard } from "./RunCard.js";
+import { groupRunsByComputer, hasActiveRun, type ComputerRunGroup } from "./run-copy.js";
+import { groupCapacityLine } from "./format.js";
+import { useFocusedBrowserRun } from "./run-focus.js";
+import { StepList } from "./StepList.js";
+import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh } from "./use-live-refresh.js";
+import { useRunActions, type RunActions } from "./use-run-actions.js";
+
+function ComputerGroup({ group, access, onOpen }: { group: ComputerRunGroup; access?: BrowserAgentAccess; onOpen: (run: BrowserRun) => void }) {
+  return (
+    <section aria-label={group.computerName} className="bu-group">
+      <header className="bu-group-head">
+        <h2>{group.computerName}</h2>
+        <span className="bu-caption">{groupCapacityLine(group, access)}</span>
+      </header>
+      <div className="bu-grid">
+        {[...group.live, ...group.queued].map((run) => <LiveTile key={run.runId} run={run} onOpen={onOpen} />)}
+      </div>
+    </section>
+  );
+}
+
+function SelectedRun({ client, run, actions }: { client: BrowserRunsClient; run: BrowserRun; actions: RunActions }) {
+  const steps = useSectionResource((signal) => client.steps({ runId: run.runId }, { signal }), `steps:${run.runId}:${run.stepCount}`);
+  const busy = actions.busyRunId === run.runId;
+  return (
+    <>
+      <RunCard run={run} busy={busy} onAction={actions.run} omit={["watch", "review", "open", "retry", "steps", "wake"]} />
+      {run.state === "waiting_approval" && run.approval ? (
+        <ApprovalCard approval={run.approval} computerName={run.computerName} busy={busy}
+          onDecide={(decision) => actions.decide(run, decision)} onTakeControl={() => actions.run("take_control", run)} />
+      ) : null}
+      <h3 className="bu-overline">Steps</h3>
+      <StepList steps={steps.data?.steps ?? []} />
+    </>
+  );
+}
+
+/**
+ * Browser runs (Figma 84.15): agents browsing in parallel, as live tiles grouped by computer with the
+ * queue after the live windows. Selecting a tile shows its card, any approval and the step trail. WS-4's
+ * Running view mounts the same tiles under its "Browsers" filter.
+ */
+export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }: { client: BrowserRunsClient; refreshMs?: number }) {
+  const runs = useSectionResource((signal) => client.list({ limit: 100 }, { signal }), "runs:all");
+  const access = useSectionResource((signal) => client.agentAccess.list({ signal }), "access:all");
+  // A Watch or Steps from Chat selects its run, here or in an already-open tab.
+  const focused = useFocusedBrowserRun();
+  const [selected, setSelected] = useState<string | null>(focused);
+  const [seenFocus, setSeenFocus] = useState(focused);
+  if (focused !== seenFocus) {
+    setSeenFocus(focused);
+    setSelected(focused);
+  }
+  const actions = useRunActions(client, runs.reload, (_action, run) => setSelected(run.runId));
+  const list = runs.data?.runs ?? [];
+  useLiveRefresh(hasActiveRun(list), runs.reload, refreshMs);
+  const selectedRun = list.find((run) => run.runId === selected) ?? null;
+  const accessById = new Map((access.data?.computers ?? []).map((row) => [row.computerId, row]));
+  const subtitle = runs.data
+    ? `${list.filter((run) => run.state === "browsing").length} browsing · ${list.filter((run) => run.state === "queued").length} queued`
+    : undefined;
+
+  let body;
+  if (!runs.data) body = runs.status === "error" ? <SectionError title="Browser runs unavailable" onRetry={runs.reload} /> : <SectionLoading slow={runs.slow} label="Loading browser runs" />;
+  else if (list.length === 0) body = <EmptyState icon={Globe} title="No agent is browsing" description="Agents open pages here when a task needs the web" />;
+  else {
+    body = (
+      <>
+        {groupRunsByComputer(list).map((group) => (
+          <ComputerGroup key={group.computerId} group={group} access={accessById.get(group.computerId)} onOpen={(run) => setSelected(run.runId)} />
+        ))}
+        <p className="bu-caption">Isolated windows per agent · click to watch.</p>
+      </>
+    );
+  }
+
+  return (
+    <SectionPage icon={Globe} title="Browser runs" subtitle={subtitle} info="Agents browse in their own windows on each computer. Risky steps wait for you."
+      testId="browser-runs-view" aside={selectedRun ? <SelectedRun key={selectedRun.runId} client={client} run={selectedRun} actions={actions} /> : undefined}>
+      {runs.status === "error" && runs.data ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
+      {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
+      {body}
+    </SectionPage>
+  );
+}

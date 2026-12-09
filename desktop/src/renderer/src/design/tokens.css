@@ -157,6 +157,18 @@
   --text-on-danger: #fafafa;
   --info-text: #254d6a;
   --text-on-info: #0d0c0c;
+
+  /* ── shadcn names shared @matrix-os/ui components use ──────────
+     Web gets these from shell/src/app/theme-defaults.css. Electron aliases them to its own theme tokens, which
+     applyUnifiedTheme and [data-theme="dark"] set, so Light, Dark and custom themes carry over (same values as Web). */
+  --border: var(--border-default);
+  --input: var(--border-default);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-overlay);
+  --popover-foreground: var(--text-primary);
+  --muted-foreground: var(--text-secondary);
+  --ring: #e0aa52;
   color-scheme: light;
 }
 

@@ -9,6 +9,20 @@ export function createBotRoutineScheduler(deps: {
   repository: Pick<BotRoutinesRepository, "due" | "claim" | "pending" | "get" | "dispatch" | "finish" | "defer" | "recover">;
   authorize(routine: BotRoutine): Promise<boolean>;
   run(routine: BotRoutine, fire: BotRoutineFire, signal: AbortSignal): Promise<RoutineRunResult>;
+  /**
+   * Whether the routine's bot is paused by its owner (a paused rabbit, FR-35). The broker refuses every model and
+   * tool call of a paused bot, so starting its run would only spend the occurrence on a failed run. A held routine
+   * is not claimed and a held fire is not dispatched or settled: the occurrence stays as it is and runs once after
+   * resume, at the first pass that finds the bot unpaused. Only that one occurrence is caught up, because claiming
+   * moves the routine to its next future time. It is read before the claim, before authorization, and right before
+   * the fire leaves `claimed`.
+   *
+   * These reads keep a held routine from being claimed or authorized for nothing; they do not decide. The repository
+   * decides inside its own statements: `due` and `pending` leave a paused bot's rows out before their page limit, so
+   * held rows never crowd another owner's work out of a pass, and `dispatch` reads the pause again under a lock
+   * inside its transaction, so a pause that commits after the last read here still holds the occurrence.
+   */
+  paused?(ownerId: string, botId: string): Promise<boolean>;
   now?: () => Date;
 }) {
   const now = () => (deps.now?.() ?? new Date()).toISOString();
@@ -17,6 +31,16 @@ export function createBotRoutineScheduler(deps: {
     timer: ReturnType<typeof setInterval> | undefined,
     stopped = false;
   const lifetime = new AbortController();
+  /** Pause state that cannot be read holds the routine: nothing is lost, and the next pass reads it again. */
+  async function held(ownerId: string, botId: string): Promise<boolean> {
+    if (!deps.paused) return false;
+    try {
+      return await deps.paused(ownerId, botId);
+    } catch (error: unknown) {
+      console.warn("[bots] routine pause state unavailable", error instanceof Error ? error.name : "UnknownError");
+      return true;
+    }
+  }
   async function pass() {
     const at = now();
     // A previous process can leave a still-live lease at startup; reconcile it after expiry too.
@@ -26,6 +50,9 @@ export function createBotRoutineScheduler(deps: {
     });
     if (stopped) return;
     for (const r of await deps.repository.due(now())) {
+      if (stopped) break;
+      // Left due, not skipped: the occurrence is still there after resume.
+      if (await held(r.ownerId, r.botId)) continue;
       if (stopped) break;
       const claimAt = now();
       try {
@@ -55,12 +82,21 @@ export function createBotRoutineScheduler(deps: {
         });
         continue;
       }
+      // Paused after this occurrence was claimed: the fire stays claimed and is dispatched after resume. Read here
+      // so a held fire is not authorized again on every pass.
+      if (await held(r.ownerId, r.botId)) continue;
+      if (stopped) return;
       let authorized = false;
       try {
         authorized = await deps.authorize(r);
       } catch (error: unknown) {
         console.warn("[bots] routine authorization unavailable", error instanceof Error ? error.name : "UnknownError");
       }
+      if (stopped) return;
+      // Authorization can take a while and the owner may pause meanwhile, so the pause is read again before the
+      // refusal below is recorded. A fire held here is authorized again after resume. The dispatch does not rely on
+      // this read: it reads the pause once more inside its own transaction and returns nothing for a paused bot.
+      if (await held(r.ownerId, r.botId)) continue;
       if (stopped) return;
       if (!authorized) {
         await deps.repository.finish({

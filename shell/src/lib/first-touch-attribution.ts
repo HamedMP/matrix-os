@@ -16,6 +16,7 @@ const CAMPAIGN_KEYS = [
   "utm_content",
   "utm_term",
   "rdt_cid",
+  "ref", // ws16 referral code (spec 2793 R-ATT-1); validated by the platform
 ] as const;
 
 export type FirstTouch = Partial<Record<(typeof CAMPAIGN_KEYS)[number], string>> & {

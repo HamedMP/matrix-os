@@ -24,7 +24,8 @@ describe("API key validation and storage", () => {
     vi.stubEnv("CLAUDE_CODE_AUTH", "");
     root = resolve(mkdtempSync(join(tmpdir(), "api-key-test-")));
     homePath = join(root, "home");
-    mkdirSync(join(homePath, "system"), { recursive: true });
+    // The real writer lease rejects group-writable home ancestors, even with umask 0002.
+    mkdirSync(join(homePath, "system"), { recursive: true, mode: 0o700 });
   });
 
   afterEach(() => {

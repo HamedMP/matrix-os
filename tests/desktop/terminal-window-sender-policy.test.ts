@@ -51,6 +51,17 @@ describe("IPC sender policy", () => {
     expect(allChannels.filter((channel) => authorize(from(terminal), channel)).sort()).toEqual(expected);
   });
 
+  // P0: Studio v2 runs local terminals in the main window. Only focus-main stays
+  // Terminal-window-only; the main window passes the same local-terminal checks.
+  it("lets the main window use every local terminal channel, and keeps focus-main for the Terminal window", () => {
+    const { main, authorize, from } = setup();
+    const localTerminalChannels = allChannels.filter((channel) => channel.startsWith("local-terminal:"));
+    expect(localTerminalChannels.length).toBeGreaterThan(10);
+    for (const channel of localTerminalChannels) expect(authorize(from(main), channel), channel).toBe(true);
+    expect(authorize(from(main), "terminal-window:focus-main")).toBe(false);
+    expect([...terminalOnly]).toEqual(["terminal-window:focus-main"]);
+  });
+
   it("lets only the main window recolour the native title bar overlay", () => {
     const { main, terminal, authorize, from } = setup();
     const colors = { color: "#fafafa", symbolColor: "#242323" };

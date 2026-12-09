@@ -26,6 +26,18 @@ describe("SidebarTree", () => {
     expect(screen.getAllByRole("treeitem").length).toBeGreaterThan(10);
   });
 
+  // Copy audit row 8 (visual-copy-studio-shell.md): the unscoped Terminals group showed a letter "t" tile.
+  it("the loose Terminals group leads with the terminal glyph, projects keep their letter", () => {
+    const rows = buildSessionTree({ computers: [{ ...computer(1), projects: [
+      { id: "p", name: "matrix-os", sessions: [] },
+      { id: "__loose__", name: "Terminals", loose: true, sessions: [] },
+    ] }], selection: "all" });
+    const { container } = render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} />);
+    const tiles = [...container.querySelectorAll(".st-row-tile")];
+    expect(tiles.map((tile) => tile.textContent)).toEqual(["m", ""]);
+    expect(tiles[1]!.querySelector("svg")).not.toBeNull();
+  });
+
   it("shows the cap message past 10,000 rows", () => {
     const rows = buildSessionTree({ computers: [computer(10_001)], selection: "all" });
     const { container } = render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} />);
@@ -57,5 +69,81 @@ describe("SidebarTree", () => {
     render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} />);
     const tabbable = screen.getAllByRole("treeitem").filter((el) => el.getAttribute("tabindex") === "0");
     expect(tabbable).toHaveLength(1);
+  });
+});
+
+describe("keyboard review fixes", () => {
+  it("never focuses a heading: with only chats, the first chat is in the tab order and ↓/End skip headings", () => {
+    const rows = buildSessionTree({ computers: [], selection: "all", chats: [{ id: "c1", title: "Plan my week", status: "idle" }, { id: "c2", title: "Research", status: "idle" }] });
+    render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    const tabbable = screen.getAllByRole("treeitem").filter((el) => el.getAttribute("tabindex") === "0");
+    expect(tabbable.map((el) => el.textContent)).toEqual([expect.stringContaining("Plan my week")]);
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "End" });
+    expect(document.activeElement).toHaveAccessibleName("Research");
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "Home" });
+    expect(document.activeElement).toHaveAccessibleName("Plan my week");
+  });
+
+  it("arrow keys move between computers in the top pane", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    const onSelect = vi.fn();
+    render(<StudioSidebar computers={FIXTURE_COMPUTERS.slice(0, 3)} rows={[]} selection="all" onSelect={onSelect} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenCalledWith("computer:main");
+    fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "End" });
+    expect(onSelect).toHaveBeenLastCalledWith("ssh:build-server");
+  });
+
+  // Integration lead P2 (Figma 3b.13): the lower header's "+" truncated "All computers · grouped by computer";
+  // "+" lives on each computer row (and Add a computer in the Computers header).
+  it("the lower header has only Filter; each computer row offers New, falling back to the sidebar's New", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    const onNew = vi.fn();
+    const computers = FIXTURE_COMPUTERS.slice(0, 2);
+    const rows = buildSessionTree({ computers, selection: "all" });
+    render(<StudioSidebar computers={computers} rows={rows} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} onNew={onNew} />);
+    expect(screen.queryByRole("button", { name: "New…" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: `New in ${computers[0]!.label}` }));
+    expect(onNew).toHaveBeenCalledTimes(1);
+  });
+
+  // Integration row 16 (Figma 3b.2): the Computers header lacked its filter action, and the existing Filter
+  // button did nothing. Both filter the sidebar through its search field.
+  it("both section headers offer Filter, and Filter focuses the sidebar search", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    render(<StudioSidebar computers={FIXTURE_COMPUTERS.slice(0, 3)} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} onAddComputer={vi.fn()} />);
+    const filters = screen.getAllByRole("button", { name: /^Filter/ });
+    expect(filters).toHaveLength(2);
+    for (const filter of filters) {
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.click(filter);
+      expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search" }));
+    }
+  });
+
+  // Fault: ids differing only in punctuation shared a DOM id, so focus (and Enter) went to the wrong computer.
+  it("computers whose ids differ only in punctuation get distinct DOM ids, and focus follows the selection", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
+    const base = FIXTURE_COMPUTERS[2]!;
+    const computers = [{ ...base, id: "ssh:host.one", label: "host.one" }, { ...base, id: "ssh:host-one", label: "host-one" }];
+    render(<StudioSidebar computers={computers} rows={[]} selection="ssh:host.one" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    const options = screen.getAllByRole("option");
+    expect(new Set(options.map((o) => o.id)).size).toBe(options.length);
+    fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "End" });
+    expect(document.activeElement).toHaveTextContent("host-one");
+    vi.unstubAllGlobals();
+  });
+
+  // Fault: after scrolling the focused row out of the window every row had tabIndex -1, so Tab skipped the tree.
+  it("the tree stays a Tab stop when the focused row scrolls out and unmounts", () => {
+    const chats = Array.from({ length: 400 }, (_, i) => ({ id: `c${i}`, title: `Chat ${i}`, status: "idle" as const }));
+    const rows = buildSessionTree({ computers: [], selection: "all", chats });
+    render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    const tree = screen.getByRole("tree");
+    expect(tree).toHaveAttribute("tabindex", "-1");
+    fireEvent.scroll(tree, { target: { scrollTop: 5000 } });
+    expect(screen.queryAllByRole("treeitem").some((el) => el.getAttribute("tabindex") === "0")).toBe(false);
+    expect(tree).toHaveAttribute("tabindex", "0");
   });
 });

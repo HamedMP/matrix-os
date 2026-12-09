@@ -498,6 +498,7 @@ function WorkInspectorContent({
       <aside
         ref={asideRef}
         aria-label="Chat inspector"
+        data-work-files-inspector=""
         className={`flex min-h-0 flex-col overflow-hidden border-l ${className}`}
         style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
       >
@@ -520,6 +521,7 @@ function WorkInspectorContent({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content
+                data-work-files-inspector-menu=""
                 align="end"
                 sideOffset={6}
                 className="z-[100] min-w-52 rounded-lg border p-1"
@@ -589,7 +591,7 @@ function WorkInspectorContent({
                 background: "var(--bg-surface)",
               }}
             >
-              <InspectorFilesPanel rootLabel={selectedFile?.kind !== "home" && scope.kind === "project" ? scope.projectId : "Matrix Home"} scope={selectedFile?.kind === "home" ? { kind: "home", chatId: scope.chatId } : scope} selectedFile={selectedFile} browserOnly forceList allowTrash={allowTrash} onFileMovedToTrash={removeTrashedPreview} onOpenFile={openFile} />
+              <InspectorFilesPanel rootLabel={selectedFile?.kind !== "home" && scope.kind === "project" ? scope.projectId : "Matrix home"} scope={selectedFile?.kind === "home" ? { kind: "home", chatId: scope.chatId } : scope} selectedFile={selectedFile} browserOnly forceList allowTrash={allowTrash} onFileMovedToTrash={removeTrashedPreview} onOpenFile={openFile} />
             </section>
           ) : null}
           {selected.kind === "files" && selectedFile && fileTreeVisible ? (

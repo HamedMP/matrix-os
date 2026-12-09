@@ -1,18 +1,24 @@
 import { useEffect } from "react";
+import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
-import { useStudioShell } from "../../stores/studio/studio-shell";
+import { useClientViewMode, useStudioShell } from "../../stores/studio/studio-shell";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
-import { useDesktopStudioFlags } from "./use-desktop-studio-flags";
+import { useDesktopStudioGate } from "./use-desktop-studio-flags";
+
+const openStudio = () => useStudioShell.getState().setView("studio");
 
 /**
  * Chooses Desktop/Canvas or Studio (R14). Studio shows only while studio_v2 AND studio_v2_shell are
  * on; turning a flag off mid-session falls back to Desktop and keeps the prefs for re-enable.
  */
 export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean }) {
-  const flags = useDesktopStudioFlags();
-  const active = useStudioShell((s) => s.active);
-  const hydrated = useStudioShell((s) => s.hydrated);
+  // The shared gate (one subscription for the renderer, published by DesktopStudioFlagsBridge).
+  const studioAvailable = useDesktopStudioGate((s) => s.shell === true);
+  const currentView = useClientViewMode(studioAvailable);
   const setView = useStudioShell((s) => s.setView);
+  useStudioRootAttributes(studioAvailable);
+  // The Desktop view menu renders in NavigationHeader, outside this tree.
+  usePublishStudioViewMenu(studioAvailable ? openStudio : null);
 
   useEffect(() => {
     void useStudioShell.getState().load();
@@ -26,7 +32,7 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
   }, []);
 
   useEffect(() => {
-    if (flags.shell !== true || active) return;
+    if (!studioAvailable || currentView === "studio") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.metaKey && event.code === "Digit3") {
         event.preventDefault();
@@ -35,8 +41,12 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [flags.shell, active, setView]);
+  }, [studioAvailable, currentView, setView]);
 
-  if (flags.shell === true && hydrated && active) return <DesktopStudioRoot onViewChange={setView} />;
-  return <NativeDesktopShell overlayOpen={overlayOpen} />;
+  if (currentView === "studio") return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
+  return (
+    <StudioViewMenuContext.Provider value={studioAvailable ? openStudio : null}>
+      <NativeDesktopShell overlayOpen={overlayOpen} />
+    </StudioViewMenuContext.Provider>
+  );
 }

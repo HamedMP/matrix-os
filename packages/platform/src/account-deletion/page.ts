@@ -1,12 +1,15 @@
 import { palette as c, fonts, radii, cardShadow } from '@matrix-os/brand/tokens';
 import { escapeHtmlAttr, CLERK_SCRIPT_ORIGIN } from '../auth-pages.js';
+import { accountDeletionGraceWords } from '@matrix-os/contracts/lifecycle';
+
+const GRACE = accountDeletionGraceWords();
 export function getAccountDeletionPage(options:{nonce:string;publishableKey?:string}):string {
  const key=escapeHtmlAttr(options.publishableKey??'');
  const nonce=escapeHtmlAttr(options.nonce);
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delete your account | Matrix OS</title><meta name="robots" content="noindex, follow"><link rel="canonical" href="https://app.matrix-os.com/account/delete"><style>
  *{box-sizing:border-box}body{margin:0;background:${c.pageBg};color:${c.deep};font-family:${fonts.sans};line-height:1.6}main{max-width:42rem;margin:4rem auto;padding:2rem;background:${c.card};border:1px solid ${c.border};border-radius:${radii.card};box-shadow:${cardShadow}}h1{font-family:${fonts.display};font-weight:400;font-size:2.5rem;line-height:1.2}h2{font-size:1.15rem}a{color:${c.forest}}button{font:inherit;padding:.7rem 1rem;border:1px solid ${c.border};border-radius:${radii.control};background:${c.forest};color:${c.card};cursor:pointer}button:disabled{opacity:.5;cursor:wait}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid ${c.ember};outline-offset:3px}.danger{background:${c.ember}}#error{color:${c.ember}}#downloads a{display:block;padding:.5rem 0}label{display:block;margin:1rem 0}.actions{display:flex;gap:.75rem;flex-wrap:wrap}[hidden]{display:none!important}@media(max-width:48rem){main{margin:1rem;padding:1.5rem}}
  </style></head><body><main><a href="/runtime">Matrix OS</a><h1>Delete your account</h1>
- <p>Your account and personal data will be permanently removed. Deletion starts after <strong>five days</strong>. Final backup cleanup can take an additional day while existing upload links expire. You can cancel during the five-day grace period.</p>
+ <p>Your account and personal data will be permanently removed. Deletion starts after <strong>${GRACE.days}</strong>. Final backup cleanup can take an additional day while existing upload links expire. You can cancel during the ${GRACE.adjective} grace period.</p>
  <p>Future subscription billing stops when the request is accepted. There is no automatic refund. Cancelling deletion does not restart your subscription.</p>
  <p>Download your data or finish migration before the deadline. Existing computers remain accessible during the grace period. Transfer ownership of organizations and shared projects first; other members’ data stays with them.</p>
  <p id="status" role="status" aria-live="polite">Sign in to manage your account.</p><p id="error" role="alert"></p>
@@ -54,7 +57,18 @@ export function getAccountDeletionPage(options:{nonce:string;publishableKey?:str
  el('export').addEventListener('click',()=>action(()=>files(null)));
  el('more').addEventListener('click',()=>action(()=>files(cursor)));
  el('platform-export').addEventListener('click',()=>action(async()=>{
-   const data=await api('/api/account/delete/export/platform');const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+   const path='/api/account/delete/export/platform';
+   const data=await api(path);
+   if(data.growth){
+     let next=data.growth.waitlistNextCursor;
+     while(next){
+       const page=await api(path+'?cursor='+encodeURIComponent(next));
+       data.growth.waitlist.push(...page.waitlist);
+       next=page.waitlistNextCursor;
+     }
+     delete data.growth.waitlistNextCursor;
+   }
+   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
    try{const a=document.createElement('a');a.href=url;a.download='matrix-account.json';a.click();}finally{URL.revokeObjectURL(url);}
  }));
  el('signin').addEventListener('click',()=>location.assign('/sign-in?redirect_url='+encodeURIComponent('/account/delete')));

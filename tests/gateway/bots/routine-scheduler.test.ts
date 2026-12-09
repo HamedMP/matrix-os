@@ -200,6 +200,45 @@ describe("routine clock and failure policy", () => {
       failureCode: "background_not_authorized"
     }));
   });
+  it("holds a routine without claiming, dispatching or failing it when its pause state cannot be read", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const { store, run, authorize } = fixture();
+      const paused = vi.fn().mockRejectedValue(new Error("connection lost"));
+      const scheduler = createBotRoutineScheduler({ repository: store, authorize, run, paused, now: () => new Date(NOW) });
+      await scheduler.tick();
+      expect(paused).toHaveBeenCalledWith(r.ownerId, r.botId);
+      expect(store.claim).not.toHaveBeenCalled();
+      expect(store.dispatch).not.toHaveBeenCalled();
+      expect(store.finish).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+  it.each([
+    ["granted", true],
+    ["refused", false],
+  ])("holds a claimed fire, not dispatched or settled, when its bot is paused while authorization is pending (%s)", async (_label, granted) => {
+    const { store, run, authorize } = fixture();
+    let pausedNow = false;
+    const paused = vi.fn(async () => pausedNow);
+    authorize.mockImplementation(async () => { pausedNow = true; return granted; });
+    const scheduler = createBotRoutineScheduler({ repository: store, authorize, run, paused, now: () => new Date(NOW) });
+    await scheduler.tick();
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(store.dispatch).not.toHaveBeenCalled();
+    expect(store.finish).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    // After resume the same fire is authorized again and takes its normal path.
+    pausedNow = false;
+    authorize.mockImplementation(async () => granted);
+    store.due.mockResolvedValue([]);
+    await scheduler.tick();
+    expect(store.dispatch).toHaveBeenCalledTimes(granted ? 1 : 0);
+    expect(run).toHaveBeenCalledTimes(granted ? 1 : 0);
+    expect(store.finish).toHaveBeenCalledWith(expect.objectContaining(granted ? { status: "completed" } : { status: "failed", failureCode: "background_not_authorized" }));
+  });
   it("bounds only explicit no-effect capacity retries; thrown/unknown outcomes never replay", async () => {
     const safe = fixture({
       status: "capacity_before_dispatch"

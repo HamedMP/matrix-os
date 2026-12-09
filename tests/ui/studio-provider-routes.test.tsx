@@ -1,0 +1,308 @@
+// @vitest-environment jsdom
+import React from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
+import { StudioAddAccount } from "../../packages/ui/src/agents-providers/StudioAddAccount";
+import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector";
+import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence";
+import { providerSettingsCanonicalFixture, providerSettingsFundingSummaryFixture, PROVIDER_SETTINGS_NOW } from "../gateway/provider-settings-test-support";
+import { snapshot } from "./provider-managed-credit-fixture";
+
+it("opens the selected route from the Studio table while keeping account management reachable", () => {
+  const data = snapshot();
+  data.accessSources[0]!.readiness.staleAfter = new Date(Date.now() + 60_000).toISOString();
+  data.supportedActions = [];
+  const pi = {...data.harnesses[0]!, id: "pi_default", harness: "pi" as const, displayName: "Pi", enabled: true,
+    route: {kind: "configurable" as const, modelId: "sonnet", providerId: "anthropic"}, accessSourceId: data.accessSources[0]!.id};
+  data.harnesses.push(pi);
+  const select = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={select}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const table = within(screen.getByRole("table", { name: "Harnesses and model routes" }));
+  expect(table.getAllByRole("columnheader").map(th => th.textContent)).toEqual(["Harness", "Paid through", "Default model", "Status"]);
+  const row = table.getByRole("row", { name: /^Pi / });
+  expect(within(row).getByText("Matrix AI")).toBeTruthy();
+  expect(within(row).getByText("Sonnet")).toBeTruthy();
+  expect(within(row).getByText("Anthropic")).toBeTruthy();
+  const trigger = within(row).getByRole("button", { name: "Pi" });
+  fireEvent.click(trigger);
+  expect(select).toHaveBeenCalledWith(pi.id);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(within(table.getByRole("row", { name: /OpenClaw/i })).getByText("Unsupported")).toBeTruthy();
+  const accounts = screen.getByText("Accounts and credit").closest("details");
+  expect(accounts?.open).toBe(false);
+  expect((screen.getByRole("button", { name: /Add account/ }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText("Accounts and credit"));
+  expect(accounts?.open).toBe(true);
+  fireEvent.click(screen.getByText("Accounts and credit"));
+  const buy = screen.getByRole("button", { name: "Buy credit" });
+  expect(buy.closest("details")).toBeNull();
+  fireEvent.click(buy);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+it("shows a saved funding source separately from the unavailable execution route and installation state", () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  harness.configuredAccessSourceId = "matrix_included";
+  harness.authState = "authenticated";
+  harness.enabled = true;
+  harness.accessSourceId = null;
+  const props = { studioRoutes: true, snapshot: data, selectedHarnessId: null, onSelectHarness: vi.fn(),
+    onRefresh: vi.fn(), onMutate: vi.fn(), onOpenTerminal: vi.fn(), onOpenBrowser: vi.fn(), onAddCredit: vi.fn() };
+  const view = render(<AgentsProvidersView {...props} />);
+  const row = within(screen.getByRole("row", {name: /Claude Code/}));
+  expect(row.getByText("Matrix AI · saved")).toBeTruthy();
+  expect(row.getByText("Route unavailable")).toBeTruthy();
+  expect(row.queryByText("Connected")).toBeNull();
+  view.rerender(<AgentsProvidersView {...props} snapshot={{...data, harnesses: [{...harness,
+    installState: "installing", routeAvailability: "catalog_unavailable"}]}} />);
+  expect(row.getByText("Installing")).toBeTruthy();
+});
+
+it("opens the advertised harness connection flow without starting sign-in automatically", async () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  const option = {id:"claude:anthropic:browser", providerId:"anthropic", authKind:"subscription", method:"browser",
+    billingKind:"subscription", executionKind:"native", availability:"available"};
+  const client = { capabilities: vi.fn().mockResolvedValue([{harnessInstanceId: harness.id, harness: harness.harness, displayName: harness.displayName,
+    installState: "installed", loginMethods: ["browser"], apiKeyProviders: [], install:false, uninstall:false, logs:false, connectionOptions:[option]}]),
+    start:vi.fn(), startConnection:vi.fn().mockResolvedValue({id:"login-test", harnessInstanceId: harness.id, kind:"login",
+      state:"running", expiresAt:new Date(Date.now()+60_000).toISOString(), terminalSessionId:null, deviceCode:null,
+      authorizationUrl:null, safeFailure:null, connectionOption:option}), submitCode:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
+  render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const add = screen.getByRole("button", {name: "Add account"});
+  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  const signIn = await screen.findByRole("button", {name: /Claude account · Sign in in browser/});
+  await waitFor(() => expect(document.activeElement).toBe(signIn));
+  expect(client.startConnection).not.toHaveBeenCalled();
+  fireEvent.click(signIn);
+  expect(client.startConnection).toHaveBeenCalledWith(expect.objectContaining({harnessInstanceId: harness.id, optionId: option.id}), expect.any(AbortSignal));
+  await screen.findByText("Finish signing in to Claude");
+});
+
+it("does not label an expired observation Ready in a retained provider snapshot", () => {
+  const data = snapshot();
+  const source = data.accessSources[0]!;
+  source.readiness.staleAfter = new Date(Date.now() - 10_000).toISOString();
+  const harness = data.harnesses[0]!;
+  Object.assign(harness, {id: "pi_default", harness: "pi", displayName: "Pi", enabled: true, authState: "authenticated", accessSourceId: source.id,
+    route: {kind: "configurable", providerId: "anthropic", modelId: "sonnet"}});
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const row = within(screen.getByRole("row", { name: /^Pi / }));
+  expect(row.getByText("Status out of date")).toBeTruthy();
+  expect(row.queryByText("Ready")).toBeNull();
+});
+
+it("keeps an unavailable saved route visible without borrowing another funding source", () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  harness.routeAvailability = "catalog_unavailable";
+  harness.route.modelId = "retired-model";
+  data.access = { mode: "read_only", reason: "insufficient_permission" };
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const row = within(screen.getByRole("row", { name: /Claude Code/ }));
+  expect(row.getByText("retired-model")).toBeTruthy();
+  expect(row.getByText("Route unavailable")).toBeTruthy();
+  expect(row.queryByText("Matrix AI")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Add account/ })).toBeNull();
+});
+
+it("lets a read-only viewer retry unavailable chat credit without opening checkout", () => {
+  const data = snapshot();
+  data.access = { mode: "read_only", reason: "insufficient_permission" };
+  data.accessSources = [];
+  const refresh = vi.fn();
+  const buy = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={refresh} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={buy} />);
+  const region = within(screen.getByRole("region", {name: "Matrix AI"}));
+  expect(region.getByText("Credit unavailable")).toBeTruthy();
+  fireEvent.click(region.getByRole("button", {name: "Retry credit check"}));
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(buy).not.toHaveBeenCalled();
+});
+
+it("keeps a funded Pi route unavailable when a quiet policy update revokes its selected model", () => {
+  const data = snapshot();
+  const source = data.accessSources[0]!;
+  source.eligibleModelIds.push("opus");
+  source.readiness.staleAfter = new Date(Date.now() + 60_000).toISOString();
+  const harness = data.harnesses[0]!;
+  Object.assign(harness, { harness: "pi", displayName: "Pi", enabled: true, configuredEnabled: true,
+    authState: "authenticated", accessSourceId: source.id, configuredAccessSourceId: source.id,
+    route: {kind: "configurable", providerId: "anthropic", modelId: "opus"} });
+  data.gatewayPolicy!.allowedModelIds = ["opus", "sonnet"];
+  data.gatewayPolicy!.effectiveAllowedModelIds = ["sonnet"];
+  data.modelProviders.find(p => p.id === "anthropic")!.models.push({id: "opus", displayName: "Opus", enabled: true});
+  const props = { studioRoutes: true, snapshot: data, selectedHarnessId: null, onSelectHarness: vi.fn(),
+    onRefresh: vi.fn(), onMutate: vi.fn(), onOpenTerminal: vi.fn(), onOpenBrowser: vi.fn(), onAddCredit: vi.fn() };
+  render(<AgentsProvidersView {...props} />);
+  const row = within(screen.getByRole("row", {name: /^Pi /}));
+  expect(row.getByText("Route unavailable")).toBeTruthy();
+  expect(row.getByText("Opus")).toBeTruthy();
+  expect(row.queryByText("Ready")).toBeNull();
+});
+
+it("uses catalog setup status when Hermes is also discovered by the workflow inventory", async () => {
+  const data = snapshot();
+  const entry = data.harnessCatalog!.find(item => item.harness === "hermes")!;
+  Object.assign(entry, {displayName: "Hermes", available: true, runnable: false, installState: "installed", safeReason: "setup_required"});
+  entry.setupAction = "open_terminal";
+  const setup = vi.fn().mockResolvedValue(true);
+  const item = {harnessInstanceId: "hermes_default", harness: "hermes", displayName: "Hermes", installState: "installed",
+    loginMethods: [], apiKeyProviders: [], install: false, uninstall: false, logs: false};
+  const client = { capabilities: vi.fn().mockResolvedValue([item]), start:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
+  render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} onSetupHarness={setup} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  await waitFor(() => expect(document.getElementById("matrix-ap-details-hermes_default-trigger")).toBeTruthy());
+  const row = within(screen.getByRole("row", {name: /^Hermes /}));
+  expect(row.getByText("Setup required")).toBeTruthy();
+  fireEvent.click(row.getByRole("button", {name:"Hermes"}));
+  fireEvent.click(screen.getByRole("button", {name:"Open setup in Terminal"}));
+  expect(setup).toHaveBeenCalledWith("hermes");
+});
+
+it("opens Terminal setup from an installed, configured OpenClaw row when its runtime is stopped", async () => {
+  const data = snapshot();
+  const entry = data.harnessCatalog!.find(item => item.harness === "openclaw")!;
+  Object.assign(entry, {available: true, runnable: false, installState: "installed", setupAction: "open_terminal", safeReason: "setup_required"});
+  const harness = {...data.harnesses[0]!, id: "openclaw_default", harness: "openclaw" as const, displayName: "OpenClaw",
+    configuredEnabled:false, routeAvailability:"catalog_unavailable" as const, installState: "installed" as const};
+  data.harnesses.push(harness);
+  const item = {harnessInstanceId: harness.id, harness: harness.harness, displayName: harness.displayName, installState: harness.installState,
+    loginMethods: [], apiKeyProviders: [], install: false, uninstall: false, logs: false};
+  const client = { capabilities: vi.fn().mockResolvedValue([item]), start:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
+  const setup = vi.fn().mockResolvedValue(true);
+  render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} onSetupHarness={setup} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const row = within(screen.getByRole("row", {name: /^OpenClaw /}));
+  fireEvent.click(row.getByRole("button", {name: "OpenClaw"}));
+  fireEvent.click(await screen.findByRole("button", {name: "Open setup in Terminal"}));
+  expect(setup).toHaveBeenCalledWith("openclaw");
+  expect(row.getByText("Setup required")).toBeTruthy();
+  expect(row.getByText("Disabled")).toBeTruthy();
+  expect(row.getByText("Route unavailable")).toBeTruthy();
+});
+
+it.each(["hermes", "openclaw"] as const)("does not offer credit recovery for a saved Matrix source on %s", kind => {
+  const data = snapshot();
+  const source = data.accessSources[0]!;
+  Object.assign(source.readiness, {safeReason: "credit_required", checkedAt: new Date().toISOString(), staleAfter: new Date(Date.now() + 60_000).toISOString()});
+  Object.assign(data.harnesses[0]!, {harness: kind, displayName: "Saved system agent", accessSourceId: null, configuredAccessSourceId: source.id,
+    route: {kind: "configurable", providerId: "anthropic", modelId: "sonnet"}});
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  expect(within(screen.getByRole("row", {name: /^Saved system agent /})).queryByText("Credit needed")).toBeNull();
+});
+
+it("opens the actual ChatGPT connection action without a harness workflow or starting sign-in", async () => {
+  const local = {status: vi.fn().mockResolvedValue({state:"disconnected", scope:"this_device", models:[],
+    grant:{revision:0,enabled:false,background:false}, bridgeConnected:false, revocation:"none"}),
+    connect:vi.fn(), cancel:vi.fn(), disconnect:vi.fn(), refreshModels:vi.fn(), setGrant:vi.fn()};
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} localChatgptClient={local} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  await waitFor(() => expect(screen.getByRole("button", {name:"Add account"}).getAttribute("aria-haspopup")).toBe("menu"));
+  fireEvent.keyDown(screen.getByRole("button", {name:"Add account"}), {key:"ArrowDown"});
+  fireEvent.click(await screen.findByRole("menuitem", {name:"Connect ChatGPT"}));
+  const connect = screen.getByRole("button", {name: "Continue with ChatGPT"});
+  await waitFor(() => expect(document.activeElement).toBe(connect));
+  expect(local.connect).not.toHaveBeenCalled();
+});
+
+it("renders an effective Pi route and a rejected native Claude binding from the V3 projector", async () => {
+  const now = PROVIDER_SETTINGS_NOW;
+  const canonical = providerSettingsCanonicalFixture();
+  canonical.drivers.push({...canonical.drivers[1]!, id: "pi", displayName: "Pi"});
+  const config = initialProviderSettingsConfiguration(canonical);
+  const claude = config.harnesses.find(item => item.harness === "claude")!;
+  claude.accessSourceId = "matrix_included";
+  claude.route = {kind: "configurable", providerId: "anthropic", modelId: "claude-sonnet-5"};
+  const pi = {...claude, id: "pi_account", driverId: "pi", harness: "pi" as const, displayName: "Pi", enabled: true};
+  config.harnesses = [claude, pi];
+  const {funding, policy} = providerSettingsFundingSummaryFixture();
+  const data = await projectProviderSettings({canonical, config, supportedActions: [], now, fundingSummary: funding,
+    fundedPolicy: policy, fundedPolicyAuthoritative: true, chatAvailability: {contractVersion: 1, asOf: now.toISOString(),
+      eligibleBalanceMicrousd: funding.remainingBalanceMicrousd, availableBalanceMicrousd: funding.remainingBalanceMicrousd}});
+  expect(data.harnesses.find(row => row.id === pi.id)?.accessSourceId).toBe("matrix_included");
+  expect(data.harnesses.find(row => row.id === claude.id)?.accessSourceId).toBeNull();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now.getTime());
+  try {
+    render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+      onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+    expect(within(screen.getByRole("row", {name:/^Pi /})).getByText("Ready")).toBeTruthy();
+    expect(within(screen.getByRole("row", {name:/Claude Code/})).getByText("Route unavailable")).toBeTruthy();
+  } finally { clock.mockRestore(); }
+});
+
+it("opens the Web API-key form from the advertised Matrix connection independently of native workflows", async () => {
+  const data = snapshot();
+  data.supportedActions = [];
+  data.matrixAnthropicConnection = {connectionId:"matrix_anthropic_api",providerId:"anthropic",executionKind:"direct_pi",
+    billingKind:"api_key",revision:0,enabled:false,credentialGeneration:null,sourceCredentialGeneration:null,
+    state:"disconnected",models:[],actions:["connect"],checkedAt:null,staleAfter:null,supports:{rootChat:true,recipeBots:true}};
+  const api = {status:vi.fn(),connect:vi.fn(),refresh:vi.fn(),disconnect:vi.fn()};
+  render(<AgentsProvidersView studioRoutes snapshot={data} matrixAnthropicClient={api} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", {name: "Add account"}));
+  const open = screen.getByRole("button", {name: "Connect Claude"});
+  expect(document.activeElement).toBe(open);
+  fireEvent.click(open);
+  expect(screen.getByLabelText("Anthropic API key")).toBeTruthy();
+  expect(api.connect).not.toHaveBeenCalled();
+});
+
+it("focuses the retained native sign-in when only the Settings start_login action is available", async () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  harness.installState = "installed";
+  harness.loginMethods = ["terminal"];
+  harness.accountIds = [];
+  data.supportedActions = ["start_login"];
+  const mutate = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", {name: "Add account"}));
+  const login = await screen.findByRole("button", {name: "Sign in"});
+  expect(login.closest("details")?.open).toBe(true);
+  expect(document.activeElement).toBe(login);
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+it("identifies which of two identically named harnesses Add account will open", async () => {
+  const first = snapshot().harnesses[0]!;
+  const instances = ["sonnet","opus"].map(modelId => ({...first, displayName:"Claude Code", id:modelId,
+    loginMethods:["terminal" as const], accountIds:[], route:{...first.route, modelId}}));
+  const open = vi.fn();
+  render(<StudioAddAccount capabilities={[]} personal={[]} harnesses={instances} accounts={[]} legacyLogin disabled={false} open={open}/>);
+  fireEvent.keyDown(screen.getByRole("button", {name:"Add account"}), {key:"ArrowDown"});
+  fireEvent.click(await screen.findByRole("menuitem", {name:/Connect Claude Code.*opus/}));
+  await waitFor(() => expect(open).toHaveBeenCalledWith("opus", "claude"));
+});
+
+it("opens the account pool from the Studio route table and returns to Defaults", async () => {
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioAccounts={<h2>Account pool</h2>} studioDefaults={<h2>Defaults</h2>} />);
+  expect(screen.getByRole("heading", { name: "Defaults" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Account pool" })).toBeNull();
+  const add = screen.getByRole("button", { name: "Add account" });
+  if (add.hasAttribute("aria-haspopup")) {
+    fireEvent.keyDown(add, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage accounts and fallback" }));
+  } else {
+    fireEvent.click(add);
+  }
+  expect(await screen.findByRole("heading", { name: "Account pool" })).toBeTruthy();
+  expect(screen.queryByRole("table", { name: "Harnesses and model routes" })).toBeNull();
+  const back = screen.getByRole("button", { name: "Back to agents and providers" });
+  expect(document.activeElement).toBe(back);
+  fireEvent.keyDown(back, { key: "Escape" });
+  expect(document.activeElement).toBe(add);
+  expect(screen.getByRole("table", { name: "Harnesses and model routes" })).toBeTruthy();
+});

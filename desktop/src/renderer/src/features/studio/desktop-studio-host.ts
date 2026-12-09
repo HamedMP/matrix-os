@@ -10,11 +10,15 @@ import { isSettingsSectionId } from "../settings/SettingsView";
  * tab rendered from the registered surface; `openSettings` opens Settings at that section when it
  * exists there, else Settings' default page.
  */
-export function bindDesktopStudioHost(): () => void {
+export function bindDesktopStudioHost(options: { openRightPanel?: (tabId: string) => void } = {}): () => void {
   return studioHost.bind({
+    ...(options.openRightPanel ? { openRightPanel: options.openRightPanel } : {}),
     openTab(ref, options) {
       const surface = resolveTabSurface(ref, tabSurfaces.list());
+      const previous = useTabs.getState().activeTabId;
       useTabs.getState().openTab({ kind: "studio", title: options?.title ?? surface?.title ?? "Studio", studioRef: ref });
+      // focus:false opens in the background. Electron has no split view yet: split placements open a tab.
+      if (options?.focus === false && previous) useTabs.getState().focusTab(previous);
     },
     openFile(computerId, path) {
       // Files opens on the current computer; another computer's files arrive with WS-9's per-computer provider.

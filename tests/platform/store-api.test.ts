@@ -94,88 +94,9 @@ describe('platform/store-api', () => {
     });
   });
 
-  describe('POST /apps', () => {
-    it('creates a new app entry', async () => {
-      const res = await req('/apps', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'New App',
-          slug: 'new-app',
-          authorId: '@hamed',
-          category: 'utility',
-          description: 'A new app',
-          version: '1.0.0',
-        }),
-      });
-      expect(res.status).toBe(201);
-      const body = await res.json() as { id: string; slug: string };
-      expect(body.id).toBeTruthy();
-      expect(body.slug).toBe('new-app');
-    });
-
-    it('rejects missing name', async () => {
-      const res = await req('/apps', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug: 'test', authorId: '@hamed' }),
-      });
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects missing authorId', async () => {
-      const res = await req('/apps', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Test', slug: 'test' }),
-      });
-      expect(res.status).toBe(400);
-    });
-  });
-
-  describe('POST /apps/:id/rate', () => {
-    beforeEach(async () => {
-      await insertApp(db, { id: 'app_001', name: 'Chess', slug: 'chess', authorId: '@hamed', category: 'game', version: '1.0.0', isPublic: true });
-    });
-
-    it('submits a rating', async () => {
-      const res = await req('/apps/app_001/rate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: 'user_1', rating: 5 }),
-      });
-      expect(res.status).toBe(200);
-      const body = await res.json() as { rating: number; ratingsCount: number };
-      expect(body.rating).toBe(5);
-      expect(body.ratingsCount).toBe(1);
-    });
-
-    it('rejects invalid rating value', async () => {
-      const res = await req('/apps/app_001/rate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: 'user_1', rating: 6 }),
-      });
-      expect(res.status).toBe(400);
-    });
-  });
-
-  describe('POST /apps/:id/install', () => {
-    beforeEach(async () => {
-      await insertApp(db, { id: 'app_001', name: 'Chess', slug: 'chess', authorId: '@hamed', category: 'game', version: '1.0.0', isPublic: true });
-    });
-
-    it('increments install count', async () => {
-      const res = await req('/apps/app_001/install', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: 'user_1' }),
-      });
-      expect(res.status).toBe(200);
-      const body = await res.json() as { installs: number };
-      expect(body.installs).toBe(1);
-    });
-  });
+  // The POST /apps, /apps/:id/rate and /apps/:id/install cases were removed with those handlers
+  // (spec 2786 S-A1: they trusted author and user ids from the body). tests/platform/store/catalog-routes.test.ts
+  // asserts the routes now answer 404.
 
   describe('GET /categories', () => {
     beforeEach(async () => {

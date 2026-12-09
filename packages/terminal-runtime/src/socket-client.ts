@@ -12,6 +12,10 @@ import {
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { TerminalEngineStatusSchema, type TerminalEngineStatus } from "@matrix-os/contracts/terminal-engine";
+import { TerminalDirectoryEntrySchema, TerminalSearchResultSchema, type TerminalDirectoryEntry, type TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
+import type { TerminalSearchRequest } from "./terminal-search.js";
+import { TERMINAL_DIRECTORY_MAX_ENTRIES } from "./terminal-directory.js";
 import { terminalRuntimeErrorFromDetails } from "./errors.js";
 import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type TerminalCommandState } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
@@ -51,8 +55,30 @@ export class TerminalRuntimeSocketClient {
     this.timeoutMs = options.timeoutMs ?? TERMINAL_RUNTIME_CLIENT_REQUEST_TIMEOUT_MS;
   }
 
-  async listWorkspaces(): Promise<TerminalWorkspace[]> {
-    return z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}));
+  async listWorkspaces({ timeoutMs }: { timeoutMs?: number } = {}): Promise<TerminalWorkspace[]> {
+    return z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}, timeoutMs));
+  }
+
+  /** Null from a runtime that predates herdr-core (spec 2772 A1). */
+  async engineStatus(): Promise<TerminalEngineStatus | null> {
+    return TerminalEngineStatusSchema.nullable().parse(await this.call("EngineStatus", {}));
+  }
+
+  async requestMigration(): Promise<boolean> {
+    return this.engineMigration("request");
+  }
+
+  async engineMigration(action: "request" | "migrate" | "rollback"): Promise<boolean> {
+    return z.boolean().parse(await this.call("EngineMigration", { action }));
+  }
+
+  async directory(): Promise<TerminalDirectoryEntry[]> {
+    return z.array(TerminalDirectoryEntrySchema).max(TERMINAL_DIRECTORY_MAX_ENTRIES).parse(await this.call("Directory", {}));
+  }
+
+  /** Null from a runtime without search. */
+  async search(input: TerminalSearchRequest): Promise<TerminalSearchResult | null> {
+    return TerminalSearchResultSchema.nullable().parse(await this.call("Search", input));
   }
 
   async listAgentStatuses(): Promise<TerminalAgentStatusEntry[]> {
@@ -218,6 +244,7 @@ export class TerminalRuntimeSocketClient {
   private call(
     operation: TerminalRuntimeRequest["operation"],
     input: Record<string, unknown>,
+    timeoutMs = this.timeoutMs,
   ): Promise<unknown> {
     const requestId = `req_${randomBytes(16).toString("hex")}`;
     const request = { version: 1, requestId, operation, input };
@@ -227,7 +254,7 @@ export class TerminalRuntimeSocketClient {
       const timer = setTimeout(() => {
         socket.destroy();
         reject(new Error("Terminal runtime unavailable"));
-      }, this.timeoutMs);
+      }, timeoutMs);
       timer.unref();
       const finish = () => clearTimeout(timer);
       socket.once("connect", () => socket.write(encodeSocketFrame(request)));

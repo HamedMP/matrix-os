@@ -10,9 +10,10 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "../../design/primitives";
+import { useAppearance } from "../../stores/appearance";
 import { useConnection } from "../../stores/connection";
 import { useTerminalAppearance } from "../../stores/terminal-appearance";
 import { buildTerminalFontStack } from "../../lib/terminal/terminal-fonts";
@@ -38,7 +39,7 @@ import {
   readTerminalClipboardFiles,
   terminalPasteFiles,
 } from "./terminal-rich-paste";
-import { getDesktopTerminalXtermTheme } from "./terminal-appearance";
+import { applyDesktopTerminalLook, DESKTOP_TERMINAL_DEFAULTS, getDesktopTerminalXtermTheme } from "./terminal-appearance";
 import { terminalDisplayFacts } from "./terminal-display-facts";
 import { installMouseTrackingSelection } from "./terminal-mouse-selection";
 import { decodeOsc52Clipboard } from "./terminal-osc52";
@@ -135,6 +136,8 @@ interface TerminalViewProps {
   snapshotKey?: string;
   /** Takes keyboard focus when it attaches or becomes focused. Defaults to `active`. */
   focused?: boolean;
+  /** Uses the app's color mode when the pane has no account look. */
+  followAppTheme?: boolean;
   /**
    * Keys the surrounding window's menu owns: the terminal neither sends them
    * to its program nor cancels them, so the menu accelerator still fires.
@@ -187,6 +190,7 @@ export default function TerminalView({
   attachManager: attachManagerProp,
   snapshotKey: snapshotKeyProp,
   focused,
+  followAppTheme,
   reservedKeys,
 }: TerminalViewProps) {
   const snapshotKey = snapshotKeyProp ?? sessionName;
@@ -207,9 +211,22 @@ export default function TerminalView({
   const api = useConnection((state) => state.api);
   const pasteApi = sessionName.startsWith("local:") ? null : api;
   const terminalThemeId = useTerminalAppearance((state) => state.themeId);
-  const terminalTheme = getDesktopTerminalXtermTheme(terminalThemeId);
-  const latestTerminalThemeIdRef = useRef(terminalThemeId);
-  latestTerminalThemeIdRef.current = terminalThemeId;
+  const accountXtermTheme = useTerminalAppearance((state) => state.account?.xtermTheme ?? null);
+  const accountFont = useTerminalAppearance((state) => state.account?.font ?? null);
+  const accountCursor = useTerminalAppearance((state) => state.account?.cursor ?? null);
+  const accountScrollback = useTerminalAppearance((state) => state.account?.scrollback ?? null);
+  const accountOptionAsMeta = useTerminalAppearance((state) => state.account?.optionAsMeta ?? null);
+  const appMode = useAppearance((state) => followAppTheme ? state.resolvedMode : undefined);
+  const terminalTheme = useMemo(() => getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme, appMode),
+    [terminalThemeId, accountXtermTheme, appMode]);
+  const terminalThemeRef = useRef(terminalTheme);
+  useLayoutEffect(() => { terminalThemeRef.current = terminalTheme; }, [terminalTheme]);
+  // Read by a terminal created later (session switch) and by the grid's configured font size.
+  // A layout effect: it runs before the passive effect that creates the terminal.
+  const latestAccountLookRef = useRef({ font: accountFont, cursor: accountCursor, scrollback: accountScrollback, optionAsMeta: accountOptionAsMeta });
+  useLayoutEffect(() => {
+    latestAccountLookRef.current = { font: accountFont, cursor: accountCursor, scrollback: accountScrollback, optionAsMeta: accountOptionAsMeta };
+  }, [accountFont, accountCursor, accountScrollback, accountOptionAsMeta]);
   const hostRef = useRef<HTMLDivElement>(null);
   const [stateSessionName, setStateSessionName] = useState(sessionName);
   const termRef = useRef<Terminal | null>(null);
@@ -231,7 +248,7 @@ export default function TerminalView({
     const terminal = termRef.current;
     const attachment = attachmentRef.current;
     if (!terminal || !attachment) return;
-    const facts = terminalDisplayFacts(terminal, getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current));
+    const facts = terminalDisplayFacts(terminal, terminalThemeRef.current);
     const key = JSON.stringify(facts);
     if (key === sentFactsRef.current) return;
     sentFactsRef.current = key;
@@ -316,17 +333,17 @@ export default function TerminalView({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const theme = getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current);
+    const theme = terminalThemeRef.current;
     const screenReaderMode = navigator.webdriver === true;
     const terminal = new Terminal({
       allowProposedApi: true,
-      cursorBlink: true,
+      cursorBlink: DESKTOP_TERMINAL_DEFAULTS.cursorBlink,
       // Playwright needs readable terminal text while WebGL is active.
       screenReaderMode,
-      fontSize: 13,
-      fontFamily: buildTerminalFontStack("JetBrains Mono", undefined),
-      lineHeight: 1.25,
-      scrollback: 5000,
+      fontSize: DESKTOP_TERMINAL_DEFAULTS.fontSize,
+      fontFamily: buildTerminalFontStack(DESKTOP_TERMINAL_DEFAULTS.fontFamily, undefined),
+      lineHeight: DESKTOP_TERMINAL_DEFAULTS.lineHeight,
+      scrollback: DESKTOP_TERMINAL_DEFAULTS.scrollback,
       macOptionClickForcesSelection: true,
       rightClickSelectsWord: false,
       theme,
@@ -348,6 +365,8 @@ export default function TerminalView({
     terminal.loadAddon(searchAddon);
     setSearch(searchAddon);
     terminal.open(host);
+    // A terminal created after the account look loaded (a session switch) takes it now.
+    applyDesktopTerminalLook(terminal, latestAccountLookRef.current);
     confirmedSelectionRef.current = "";
     confirmedDomSelectionRef.current = "";
     extendedSelectionRef.current = "";
@@ -551,7 +570,8 @@ export default function TerminalView({
     nativeHistoryRef.current = nativeHistory;
     gridWriterRef.current = false;
     const presentation = createTerminalGridPresentation({
-      host, nativeHistory, getTerminal: () => terminal, getConfiguredFontSize: () => 13,
+      host, nativeHistory, getTerminal: () => terminal,
+      getConfiguredFontSize: () => latestAccountLookRef.current.font?.size ?? DESKTOP_TERMINAL_DEFAULTS.fontSize,
       allowScaling: () => !gridWriterRef.current,
       onScale: (scale) => { gridScaleRef.current = scale; },
       getParentScale: () => visualScaleRef.current,
@@ -618,12 +638,20 @@ export default function TerminalView({
   useEffect(() => {
     const terminal = termRef.current;
     if (!terminal) return;
-    const theme = getDesktopTerminalXtermTheme(terminalThemeId);
-    terminal.options.theme = theme;
-    applyTerminalSurfaceTheme(terminal.element, theme.background);
+    terminal.options.theme = terminalTheme;
+    applyTerminalSurfaceTheme(terminal.element, terminalTheme.background);
     gridPresentationRef.current?.schedule();
     sendDisplayFacts();
-  }, [sendDisplayFacts, terminalThemeId]);
+  }, [sendDisplayFacts, terminalTheme]);
+
+  // The account font, cursor and behavior (spec 2772 T5), applied live; when the
+  // account look goes away the terminal returns to the desktop values.
+  useEffect(() => {
+    const terminal = termRef.current;
+    if (!terminal) return;
+    applyDesktopTerminalLook(terminal, { font: accountFont, cursor: accountCursor, scrollback: accountScrollback, optionAsMeta: accountOptionAsMeta });
+    gridPresentationRef.current?.schedule();
+  }, [accountFont, accountCursor, accountScrollback, accountOptionAsMeta]);
 
   // Attach lifecycle — only the active tab holds the live socket (L4).
   useEffect(() => {

@@ -26,6 +26,12 @@ describe("current computer model", () => {
     expect(computer.projects[0]!.sessions[0]).toMatchObject({ title: "fix-ci · claude", status: "working", meta: "2m" });
   });
 
+  it("shows the user's terminal name, not the terminal address", () => {
+    const computer = buildCurrentComputer({ id: "computer:primary", label: "Main", kind: "matrix", connection: "connected", now: NOW, projects: [],
+      sessions: [{ name: "tws_0123:tt_4567", title: "fix-ci", agent: "claude" }] });
+    expect(computer.projects[0]!.sessions[0]).toMatchObject({ id: "tws_0123:tt_4567", title: "fix-ci · claude" });
+  });
+
   it("formats ages", () => {
     expect(relativeAge("2026-12-08T01:00:00Z", NOW)).toBe("1h");
     expect(relativeAge("2026-12-05T02:00:00Z", NOW)).toBe("3d");

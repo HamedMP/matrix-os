@@ -6,7 +6,7 @@ import SurfaceIcon from "./SurfaceIcon";
 import { taskbarOrder } from "./app-switching";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 
-function DockAppButton({
+export function DockAppButton({
   label,
   title,
   icon,
@@ -16,6 +16,7 @@ function DockAppButton({
   pressed,
   onClick,
   testId,
+  studio,
 }: {
   label: string;
   title: string;
@@ -26,9 +27,11 @@ function DockAppButton({
   pressed?: boolean;
   onClick: () => void;
   testId?: string;
+  /** Studio dock (Figma 8.3): 3 px gap and a primary-text running dot. */
+  studio?: boolean;
 }) {
   return (
-    <div className="flex shrink-0 flex-col items-center gap-0.5">
+    <div className={`flex shrink-0 flex-col items-center ${studio ? "gap-[3px]" : "gap-0.5"}`}>
       <button
         data-testid={testId}
         type="button"
@@ -48,7 +51,10 @@ function DockAppButton({
         </span>
       </button>
       <span aria-hidden="true" className="flex h-1 items-center justify-center">
-        {running ? <span data-taskbar-running-indicator className="size-1 rounded-full bg-[var(--accent)]" /> : null}
+        {running ? <span
+          data-taskbar-running-indicator
+          className={`size-1 rounded-full ${studio ? "bg-[var(--studio-text-primary,var(--text-primary))]" : "bg-[var(--accent)]"}`}
+        /> : null}
       </span>
     </div>
   );

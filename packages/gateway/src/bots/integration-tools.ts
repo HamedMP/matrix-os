@@ -85,6 +85,11 @@ export function createBotIntegrationTools(deps: {
   /** Live source check at the last local checkpoint before service invocation. */
   assertSource?: (binding: BotRuntimeBinding, signal?: AbortSignal, executor?: BotExecutor) => Promise<void>;
   assertSharedAttachmentSource?: (binding: BotRuntimeBinding, signal: AbortSignal) => Promise<void>;
+  /**
+   * Final effect guard (rabbit deny and pause), read last: after the approval claim and the grant revalidation,
+   * with only the provider call after it. It refuses with a BotBrokerActionError.
+   */
+  assertEffect?: (binding: BotRuntimeBinding, args: CallArgs, signal?: AbortSignal) => Promise<void>;
   now?: () => Date;
 }) {
   const now = () => deps.now?.() ?? new Date();
@@ -345,9 +350,14 @@ export function createBotIntegrationTools(deps: {
         });
       };
       await revalidateAccess();
+      // The owner may have denied this action or paused the rabbit while the approval was claimed and the grant
+      // re-read. Outside the try below: a refusal here is decided before any provider call.
+      await deps.assertEffect?.(binding, args, signal);
+      const { assertEffect } = deps;
       try {
         const result = await deps.client.call(binding.ownerId, {
           service: args.service, action: args.action, label: grant.accountLabel, connectionId: grant.connectionId, params: attachment?.params ?? args.params, read: effect === "read",
+          ...(assertEffect ? { beforeSend: (bounded: AbortSignal) => assertEffect(binding, args, bounded) } : {}),
         }, signal);
         if (attachment) {
           // A read may finish after grant, canonical root or source revocation. Expose no bytes until refreshed.

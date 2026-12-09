@@ -4,6 +4,17 @@ import { isWhatsAppSenderAllowed, WhatsAppPhoneSchema, type WhatsAppConfig } fro
 import { canAdmitWhatsAppMessage, isWhatsAppSenderEligible, isWhatsAppReplyWindowOpen, sendWhatsAppText, sendWhatsAppReaction, WhatsAppSendError, type WhatsAppMessage, type WhatsAppProcessingReaction } from './cloud-api.js';
 import type { createWhatsAppRepository } from './repository.js';
 import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAppAgentCheckpoint } from './agent-client.js';
+import type { WhatsAppMatrixCodeLinks } from './matrix-code-link.js';
+
+export const WHATSAPP_LINKED_TEXT = 'Linked to your Matrix. You can text Matrix here any time. Reply STOP to unlink.';
+/** R-W7: the chat carries the approval title and single-use link. */
+export function approvalText(title: string, url: string): string {
+  return `Matrix needs your OK: ${title.slice(0, 300)}\nApprove or decline here (the link works once):\n${url}`;
+}
+export function approvalHandoffText(chatUrl: string): string {
+  return `Open Matrix to review this approval.\n${chatUrl}`;
+}
+export const WHATSAPP_CODE_REJECTED_TEXT = "That code didn't work. Get a new code in Matrix Settings > Messaging and send it from the number you entered.";
 
 const checkpointSchema = z.object({ machineId: z.string().min(1).max(160), chatId: z.string().min(1).max(160), runId: z.string().min(1).max(160) });
 const inputSchema = z.object({
@@ -13,12 +24,19 @@ const inputSchema = z.object({
   phone: WhatsAppPhoneSchema.optional(),
   preparedAdmission: WhatsAppPreparedAdmissionSchema.optional(),
 });
-const runSchema = z.object({ kind: z.literal('run'), owner: z.string().max(160), connectionId: z.string().max(160), checkpoint: checkpointSchema, phone: WhatsAppPhoneSchema.optional() });
+const runSchema = z.object({ kind: z.literal('run'), owner: z.string().max(160), connectionId: z.string().max(160), checkpoint: checkpointSchema, phone: WhatsAppPhoneSchema.optional(),
+  /** Approvals already sent as links, so a continued poll does not send them again. */
+  notified: z.array(z.string().max(160)).max(20).optional() });
 const replySchema = z.object({ kind: z.literal('reply'), text: z.string().min(1).max(4096), owner: z.string().max(160).optional(), connectionId: z.string().max(160).optional(), phone: WhatsAppPhoneSchema.optional(), reaction: z.enum(['✅', '❌']).optional() });
 const verificationSchema = z.object({ kind: z.literal('verification'), text: z.string().min(1).max(4096), owner: z.string().max(160), tokenHash: z.string().regex(/^[a-f0-9]{64}$/), phone: WhatsAppPhoneSchema.optional() });
 const payloadSchema = z.discriminatedUnion('kind', [inputSchema, runSchema, replySchema, verificationSchema]);
 type Repository = ReturnType<typeof createWhatsAppRepository>;
 type Job = NonNullable<Awaited<ReturnType<Repository['lease']>>>;
+
+function isStop(text?: string): boolean {
+  const command = text?.trim().toLowerCase();
+  return command === 'stop' || command === '/disconnect';
+}
 
 class WhatsAppCheckpointOutcomeUnknown extends Error {
   constructor(cause: unknown) {
@@ -28,9 +46,19 @@ class WhatsAppCheckpointOutcomeUnknown extends Error {
 
 export function createWhatsAppService(deps: {
   config: WhatsAppConfig; repository: Repository; agent: WhatsAppAgentClient;
+  /** R-U1 "Ask before acting on messages": true only when the owner turned asking off. */
+  allowFullAccess?: (owner: string) => Promise<boolean>;
   now?: () => number; send?: (sender: string, text: string) => Promise<string>;
   react?: (sender: string, messageId: string, emoji: WhatsAppProcessingReaction) => Promise<void>;
   logError?: (error: unknown) => void;
+  /** R-W1 kill switch. Paused intake honors STOP without sending a confirmation. */
+  enabled?: () => Promise<boolean>;
+  /** R-W3 Matrix-code linking. */
+  codes?: WhatsAppMatrixCodeLinks;
+  /** R-W7: a run waiting on an approval gets a single-use approval link instead of a bare Chat link. */
+  analytics?: import('../messaging-rabbit/analytics.js').MessagingAnalytics;
+  /** Null sends the owner to the Matrix Chat to review the approval. */
+  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('./agent-client.js').WhatsAppAgentApproval }) => Promise<string | null>;
 }) {
   const { config, repository: repo, agent } = deps;
   const now = deps.now ?? Date.now;
@@ -46,9 +74,13 @@ export function createWhatsAppService(deps: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastCleanup = 0;
 
+  const enabled = deps.enabled ?? (async () => true);
   async function ingest(messages: WhatsAppMessage[]): Promise<void> {
+    const on = await enabled();
     for (const message of messages) {
       if (message.type === 'reaction') continue;
+      const stop = isStop(message.text);
+      if (!on && !stop) continue;
       const connection = await repo.getConnectionBySender(message.sender);
       const admitted = canAdmitWhatsAppMessage(config, message, now()) || (connection?.consentVersion === 'whatsapp-general-agent-v1'
         && isWhatsAppSenderEligible(message.sender) && isWhatsAppReplyWindowOpen(message.timestamp, now()));
@@ -56,8 +88,8 @@ export function createWhatsAppService(deps: {
       // Only signed phone/account pairs admitted by the configured policy may route replies.
       const phone = message.phone && isWhatsAppSenderAllowed(config, message.phone) ? message.phone : undefined;
       const expiresAt = Math.min(now() + 86_400_000, message.timestamp * 1000 + 86_400_000);
-      if (message.text?.trim().toUpperCase() === 'STOP' || message.text?.trim().toLowerCase() === '/disconnect') {
-        await repo.stop(message.sender, message.id, expiresAt, message.timestamp * 1000, ...(phone ? [phone] : []));
+      if (stop) {
+        await repo.stop(message.sender, message.id, expiresAt, message.timestamp * 1000, phone, on);
         continue;
       }
       // Snapshot association at admission: linking later must not execute an old greeting.
@@ -89,7 +121,7 @@ export function createWhatsAppService(deps: {
     try {
       const { owner, connectionId, phone } = job.payload;
       if (job.expiresAt <= now() || typeof owner !== 'string' || typeof connectionId !== 'string'
-        || !await associationValid(job.sender, owner, connectionId)) return;
+        || !await enabled() || !await associationValid(job.sender, owner, connectionId)) return;
       const recipient = deliveryRecipient(job.sender, typeof phone === 'string' ? phone : undefined, true);
       if (recipient) await react(recipient, job.id, emoji);
     } catch (error) { log(error); }
@@ -116,6 +148,7 @@ export function createWhatsAppService(deps: {
       && !await associationValid(job.sender, payload.owner, payload.connectionId)) {
       await repo.finish(job.id, job.fence, 'failed'); return;
     }
+    if (!await enabled()) { await repo.finish(job.id, job.fence, 'failed'); return; }
     // Record uncertainty BEFORE the external side effect. Expired sends are never replayed.
     if (!await repo.markSending(job.id, job.fence)) return;
     try {
@@ -140,6 +173,7 @@ export function createWhatsAppService(deps: {
     if (!parsed.success || job.expiresAt <= now()) { await repo.finish(job.id, job.fence, 'failed'); return; }
     const payload = parsed.data;
     if (payload.kind === 'reply' || payload.kind === 'verification') { await deliver(job, payload); return; }
+    if (!await enabled()) { await repo.finish(job.id, job.fence, 'failed'); return; }
     if (payload.kind === 'run') {
       if (!await associationValid(job.sender, payload.owner, payload.connectionId)) { await repo.finish(job.id, job.fence, 'failed'); return; }
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
@@ -147,10 +181,25 @@ export function createWhatsAppService(deps: {
         if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 2000);
         return;
       }
+      if (result.state === 'approval' && result.approval.risk !== 'high' && deps.approvalLink) {
+        // Already sent: keep waiting for the decision and the answer.
+        if (payload.notified?.includes(result.approval.approvalId)) {
+          if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
+          return;
+        }
+        const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
+        if (url) {
+          // A continuation keeps polling after the link goes out, so the owner still gets the result.
+          await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 512), sender: job.sender, expiresAt: job.expiresAt,
+            payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
+          await reply(job, approvalText(result.approval.title, url), payload.owner, payload.connectionId);
+          return;
+        }
+      }
       const chatUrl = matrixChatHandoffUrl(config.publicUrl, payload.checkpoint.chatId);
-      const text = result.state === 'attention'
-        ? `Your Matrix agent needs your attention. Open this Chat to continue:\n${chatUrl}`
-        : (result.state === 'complete' && result.text || 'Your Matrix agent finished. Open Matrix to view the Chat.');
+      const text = result.state === 'approval' ? approvalHandoffText(chatUrl)
+        : result.state === 'attention' ? `Your Matrix agent needs your attention. Open this Chat to continue:\n${chatUrl}`
+          : (result.state === 'complete' && result.text || 'Your Matrix agent finished. Open Matrix to view the Chat.');
       const fullReplySuffix = '\n\nOpen Matrix for the full reply.';
       const handoff = fullReplySuffix + '\n' + chatUrl;
       const deliveryText = result.state === 'complete' && text.endsWith(fullReplySuffix)
@@ -159,7 +208,7 @@ export function createWhatsAppService(deps: {
       await reply(job, deliveryText, payload.owner, payload.connectionId, result.state === 'complete' ? '✅' : '❌');
       return;
     }
-    if (payload.text?.trim().toUpperCase() === 'STOP' || payload.text?.trim().toLowerCase() === '/disconnect') {
+    if (isStop(payload.text)) {
       await repo.stop(job.sender, job.id, job.expiresAt, payload.timestamp * 1000, ...(payload.phone ? [payload.phone] : []));
       return;
     }
@@ -167,6 +216,14 @@ export function createWhatsAppService(deps: {
     if (payload.type !== 'text') { await reply(job, 'Matrix on WhatsApp currently accepts text messages. Send your request as text.'); return; }
     if (payload.text?.trim().toUpperCase() === 'HELP') {
       await reply(job, `Chat with your Matrix agent here. Send STOP to disconnect. For human help, reach our team: https://discord.gg/cSBBQWtPwV`); return;
+    }
+    if ((!payload.owner || !payload.connectionId) && deps.codes) {
+      const redeemed = await deps.codes.redeem(job.sender, payload.text, payload.phone);
+      if (redeemed.status === 'linked') {
+        deps.analytics?.capture(redeemed.owner, { event: 'messaging_rabbit_linked', channel: 'whatsapp', method: 'matrix_code' });
+        await reply(job, WHATSAPP_LINKED_TEXT, redeemed.owner, redeemed.connectionId); return;
+      }
+      if (redeemed.status === 'rejected') { await reply(job, WHATSAPP_CODE_REJECTED_TEXT); return; }
     }
     if (!payload.owner || !payload.connectionId) {
       const link = await repo.startLink(job.sender, job.id, job.expiresAt, ...(payload.phone ? [payload.phone] : []));
@@ -179,12 +236,14 @@ export function createWhatsAppService(deps: {
     if (job.expiresAt <= now() || !await associationValid(job.sender, payload.owner, payload.connectionId)) { await repo.finish(job.id, job.fence, 'failed'); return; }
     const connection = await repo.getConnection(payload.owner);
     if (!await saveCheckpoint(job, job.payload)) return;
+    const fullAccess = deps.allowFullAccess ? await deps.allowFullAccess(payload.owner) : true;
     const checkpoint = await agent.start({ owner: payload.owner, sender: job.sender, messageId: job.id, text: payload.text ?? '',
       ...(payload.preparedAdmission ? { preparedAdmission: payload.preparedAdmission } : {}),
-      ...(connection?.chatId ? { chatId: connection.chatId } : {}), ...(connection?.machineId ? { machineId: connection.machineId } : {}), allowFullAccess: true },
-      async () => await associationValid(job.sender, payload.owner!, payload.connectionId!)
+      ...(connection?.chatId ? { chatId: connection.chatId } : {}), ...(connection?.machineId ? { machineId: connection.machineId } : {}), allowFullAccess: fullAccess },
+      // Switching WhatsApp off stops a turn that is still being prepared.
+      async () => await enabled() && await associationValid(job.sender, payload.owner!, payload.connectionId!)
         && await saveCheckpoint(job, job.payload),
-      async (preparedAdmission) => await associationValid(job.sender, payload.owner!, payload.connectionId!)
+      async (preparedAdmission) => await enabled() && await associationValid(job.sender, payload.owner!, payload.connectionId!)
         && await saveCheckpoint(job, { ...job.payload, preparedAdmission }));
     if (!await associationValid(job.sender, payload.owner, payload.connectionId)) { await repo.finish(job.id, job.fence, 'failed'); return; }
     const binding = [payload.owner, job.sender, checkpoint.machineId, checkpoint.chatId, payload.connectionId] as const;

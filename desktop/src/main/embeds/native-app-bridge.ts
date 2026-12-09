@@ -2,6 +2,7 @@ import { APP_GENERATE_CHANNEL, AppGenerateContextSchema, APP_AI_CHANNEL, Collabo
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { registerNativeAppCapabilityIpc } from "./native-app-capabilities";
 import { registerNativeAppFilesIpc, type NativeAppFilesRequester } from "./native-app-files";
+import { registerNativeAppOfficeHomeIpc, type NativeAppOfficeHomeRequester } from "./native-app-office-home";
 import { registerNativeAppDataIpc, type NativeAppDataRequester } from "./native-app-data";
 import type { NativeAppDataChangeStream } from "./native-app-data-changes";
 import { APP_DATA_CHANGE_CHANNEL, AppDataChangeSchema, isAppDataChangeForIdentity } from "@matrix-os/contracts/app-data";
@@ -20,7 +21,7 @@ import {
   NATIVE_APP_COLLABORATION_CHANNEL, NATIVE_COLLABORATION_ERROR_KEY, NativeAppCollaborationError, NativeAppCollaborationRequestSchema,
   NativeAppCollaborationStateSchema, type NativeAppCollaborationRequest,
 } from "../../shared/native-app-collaboration";
-import { CollaborationAppActionResponseSchema, CollaborativeAppQueryResponseSchema } from "@matrix-os/contracts";
+import { CollaborationAppActionResponseSchema, CollaborativeAppQueryResponseSchema, parseSettingsConnectLink, type SettingsConnectLink } from "@matrix-os/contracts";
 
 import {
   NATIVE_APP_GATEWAY_CHANNEL,
@@ -80,6 +81,7 @@ interface NativeAppBridgeOptions {
   capabilityRequest?: (app: string, input: AppCapabilityInput, signal?: AbortSignal) => Promise<unknown>;
   aiRoutesRequest?: (app: string, signal?: AbortSignal) => Promise<unknown>;
   filesRequest?: NativeAppFilesRequester;
+  officeHomeRequest?: NativeAppOfficeHomeRequester;
   dataRequest?: NativeAppDataRequester;
   /** The gateway `data:change` subscription, held open while any app view is registered. */
   dataChanges?: NativeAppDataChangeStream;
@@ -89,6 +91,8 @@ interface NativeAppBridgeOptions {
   gatewayOrigin: () => string;
   resolveApp?: (request: NativeAppOpenRequest) => Promise<NativeAppOpenTarget>;
   openApp?: (app: NativeAppOpenTarget, isCurrent: () => boolean) => void | Promise<void>;
+  /** D29: Settings › Connect Apps with a service, the only Settings link an app may open. */
+  openSettings?: (link: SettingsConnectLink, isCurrent: () => boolean) => void | Promise<void>;
   openChat?: (request: NativeAppOpenChatRequest, signal: AbortSignal, isCurrent: () => boolean) => Promise<void>;
   maxSenders?: number;
   getSenderLifecycle?: (senderId: number) => NativeAppDocumentLifecycle | undefined;
@@ -518,6 +522,12 @@ export class NativeAppBridge {
     identity.openCount++;
     this.pendingOpens++;
     try {
+      const settings = parseSettingsConnectLink(request.path);
+      if (settings) {
+        if (!this.options.openSettings) throw new Error("Settings navigation is unavailable");
+        await this.options.openSettings(settings, authorized);
+        return;
+      }
       const productIdentity = request.path === "matrix-app:matrix-browser" ? "matrix-browser"
         : request.path === "matrix-app:matrix-cloud-desktop" ? "matrix-cloud-desktop" : null;
       const product = productIdentity && nativeBrowserProduct(identity.appIdentity, identity.routeSlug)
@@ -574,6 +584,7 @@ export class NativeAppBridge {
       });
     }
     if (this.options.filesRequest) registerNativeAppFilesIpc(ipcMain, this.options.filesRequest, (sender) => this.authorizeCapability(sender));
+    if (this.options.officeHomeRequest) registerNativeAppOfficeHomeIpc(ipcMain, this.options.officeHomeRequest, (sender) => this.authorizeCapability(sender));
     if (this.options.dataRequest) registerNativeAppDataIpc(ipcMain, this.options.dataRequest, (sender) => this.authorizeCapability(sender));
     if (this.options.resolveApp || this.options.openApp) {
       if (!this.options.resolveApp || !this.options.openApp) throw new Error("App launch dependencies are required");

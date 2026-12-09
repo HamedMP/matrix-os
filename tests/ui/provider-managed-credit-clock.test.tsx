@@ -26,7 +26,7 @@ it.each(boundaries)("derives credit at signed age $age ms (accepted: $accepted)"
   const asOf = source.usage.asOf;
   vi.setSystemTime(Date.parse(start) + age);
   expect(gatewayChatAvailableMicrousd(source)).toBe(accepted ? 4_000_000 : null);
-  expect(gatewayCreditLines(source)).toEqual({ primary: accepted ? "$4.00" : "Chat credit unavailable", secondary: null, stale: !accepted });
+  expect(gatewayCreditLines(source)).toEqual({ available: accepted, primary: accepted ? "$4.00" : "Credit unavailable", secondary: null, stale: !accepted });
   expect(source.usage.asOf).toBe(asOf);
   expect(gatewayCreditStaleAfter(source)).toBe(new Date(Date.parse(start) + 300_000).toISOString());
 });
@@ -73,7 +73,7 @@ it.each(["invalid", "mismatched", "stale"] as const)("keeps %s usage unavailable
   if (kind === "stale") source.usage.state = "stale";
   vi.setSystemTime(Date.parse(start) - 2_650);
   expect(gatewayChatAvailableMicrousd(source)).toBeNull();
-  expect(gatewayCreditLines(source).primary).toBe("Chat credit unavailable");
+  expect(gatewayCreditLines(source).primary).toBe("Credit unavailable");
 });
 
 it("retains the independent policy expiry fence for otherwise current credit", async () => {
@@ -104,7 +104,7 @@ it("expires the mounted skew-tolerant amount at the original server deadline wit
   await act(async () => { await vi.advanceTimersByTimeAsync(302_650); });
   expect(screen.getByText("$4.00")).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(onRefresh).not.toHaveBeenCalled();
   expect(onMutate).not.toHaveBeenCalled();
   expect(original.accessSources[0]!.usage.asOf).toBe(start);
@@ -132,7 +132,7 @@ it("renews the mounted skewed view with one quiet read and no full discovery", a
   expect(screen.getByText("$4.00")).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
   expect(screen.getByText("$3.00")).toBeVisible();
-  expect(screen.queryByText("Chat credit unavailable")).not.toBeInTheDocument();
+  expect(screen.queryByText("Credit unavailable")).not.toBeInTheDocument();
   expect(getManagedCredit).toHaveBeenCalledOnce();
   expect(getSnapshot).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal), { refresh: false });
   expect(transport.mutate).not.toHaveBeenCalled();

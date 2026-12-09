@@ -138,6 +138,28 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
       return c.json({ error: 'Invalid webhook' }, 400);
     }
 
+    // WS-11 org billing (D7, WS-15 review R1/R3): an org event re-reads Stripe outside any transaction,
+    // so it is safe to repeat; it never reaches the per-user branches below. A failure answers 500 so
+    // Stripe retries; the event id is recorded in the shared store only after it succeeds.
+    if (options.orgBillingWebhook) {
+      let orgEvent: Awaited<ReturnType<typeof options.orgBillingWebhook.match>>;
+      try {
+        orgEvent = await options.orgBillingWebhook.match(event);
+        if (orgEvent) await options.orgBillingWebhook.handle(orgEvent);
+      } catch (error: unknown) {
+        console.warn('[billing] org billing webhook failed:', error instanceof Error ? error.name : typeof error);
+        return c.json({ error: 'Webhook processing failed' }, 500);
+      }
+      if (orgEvent) {
+        const processedAt = now().toISOString();
+        const recorded = await runBillingWebhookTransaction(options.db, (trx) => insertBillingWebhookEvent(trx, {
+          stripeEventId: event.id, eventType: event.type, createdAtFromStripe: epochSecondsToIso(event.created),
+          processedAt, status: 'processed', errorCode: null,
+        }));
+        return c.json(recorded.inserted ? { received: true, processed: true } : { received: true, duplicate: true }, 200);
+      }
+    }
+
     // Queue the signed invoice immediately; payment-detail lookup belongs to
     // delivery after billing commits, so analytics cannot delay access recovery.
     const googlePurchase = event.type === 'invoice.paid' ? invoiceTrackingEvent(event.data.object) : null;
@@ -194,7 +216,7 @@ export function createStripeWebhookHandler(options: Parameters<typeof createBill
 
         // Checkout session lifecycle drives the settling-attempt status: a
         // confirmed payment marks the attempt `paid` (sticky), an expiry marks
-        // it `expired`. Both only transition `open` rows.
+        // it `expired` while open. Confirmed completion supersedes expiry.
         if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.expired') {
           const sessionId = readStripeObjectId(event.data.object);
           const sessionOwner = event.type === 'checkout.session.completed'

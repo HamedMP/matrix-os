@@ -5,7 +5,9 @@ export interface SitesWorkerEnv {
 const reference = '(?:[a-z][a-z0-9-]{1,62}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 const read = new RegExp(`^/${reference}(?:/frame|/assets/[0-9a-f-]{36}/[A-Za-z0-9_./-]{1,240})?$`);
 const write = new RegExp(`^/${reference}/(?:forms/[a-z][a-z0-9_]{0,63}|access/claim|data)$`);
-const blocked = new Set(['api', 'public', 'assets', 'frame', 'forms', 'preview', 'admin', 'auth', 'health', 'robots', 'favicon', 'index', 'sites', 'www']);
+const blocked = new Set(['api', 'public', 'assets', 'frame', 'forms', 'preview', 'admin', 'auth', 'health', 'robots', 'favicon', 'index', 'sites', 'www', 's']);
+// Run share pages (spec 2793 R-SHR-5): GET only, the id alone is forwarded (no query, cookies or body).
+const runShare = /^\/s\/([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[A-Za-z0-9]{10})$/;
 const siteIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const emailExchange = new RegExp(`^/${siteIdPattern}/access/email$`, 'i');
 const emailSignOut = new RegExp(`^/${siteIdPattern}/access/email/sign-out$`, 'i');
@@ -36,10 +38,42 @@ function forwardedViewerCookies(raw: string | null, targetSiteId: string | null)
     if (matching.length > 1) return { value: null, invalid: true };
     return { value: matching.length ? matching.join('; ') : null, invalid: false };
 }
+async function handleRunShare(request: Request, url: URL, id: string, env: SitesWorkerEnv): Promise<Response> {
+        if (request.method !== 'GET' || url.origin !== 'https://matrix.page')
+            return new Response('Not found', { status: 404 });
+        let origin: URL;
+        try {
+            origin = new URL(env.SITES_PLATFORM_ORIGIN);
+            if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash || env.SITES_EDGE_SECRET.length < 32)
+                throw Error();
+        }
+        catch (error) {
+            console.warn('[sites] Run share unavailable', error instanceof Error ? error.name : 'UnknownError');
+            return new Response('Unavailable', { status: 503 });
+        }
+        try {
+            const response = await fetch(`${origin.origin}/public/run-shares/${id}`, {
+                method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(10000),
+                headers: { 'x-matrix-sites-edge': env.SITES_EDGE_SECRET, 'x-matrix-sites-source': request.headers.get('cf-connecting-ip') ?? 'unknown' },
+            });
+            if (response.status >= 300 && response.status < 400) throw new TypeError('Upstream redirect rejected');
+            const result = new Response(response.body, { status: response.status, headers: response.headers });
+            result.headers.delete('set-cookie');
+            result.headers.set('Cache-Control', 'no-store');
+            result.headers.set('CDN-Cache-Control', 'no-store');
+            return result;
+        }
+        catch (error) {
+            console.warn('[sites] Run share unavailable', error instanceof Error ? error.name : 'UnknownError');
+            return new Response('Unavailable', { status: 503 });
+        }
+}
 async function handleSiteRequest(request: Request, env: SitesWorkerEnv): Promise<Response> {
         const url = new URL(request.url);
         if (url.pathname === '/' && (request.method === 'GET' || request.method === 'HEAD'))
             return new Response(null, { status: 302, headers: { Location: 'https://matrix-os.com', 'Cache-Control': 'no-store' } });
+        const share = runShare.exec(url.pathname);
+        if (share) return handleRunShare(request, url, share[1]!, env);
         const edgeHealth = request.method === 'GET' && url.pathname === '/_edge-health';
         const emailAuth = request.method === 'POST' && (emailExchange.test(url.pathname) || emailSignOut.test(url.pathname));
         const valid = edgeHealth || (request.method === 'GET' ? read.test(url.pathname) : request.method === 'POST' && (write.test(url.pathname) || emailAuth));

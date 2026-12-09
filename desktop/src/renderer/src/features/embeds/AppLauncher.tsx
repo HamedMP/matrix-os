@@ -14,10 +14,12 @@ import { appIconUrl, useAppsQuery, type MatrixApp } from "../apps/apps.api";
 import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
 import { useStudioShell } from "../../stores/studio/studio-shell";
-import { useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { StudioLauncherIcon } from "../studio/StudioLauncherIcon";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import { FIXED_DESKTOP_APPS, type DesktopAppConfig } from "../desktop-shell/desktop-apps";
+import { MATRIX_STORE_DESKTOP_APP, openMatrixStoreFromLauncher, withMatrixStoreApp, withoutLegacyGallery } from "../store/store-desktop-app";
+import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
 import { useInstallAppFlow } from "../installed-apps/use-install-app-flow";
 import { countGridColumns, isLauncherGridKey, launcherGridKeyNavigates, nextLauncherGridIndex } from "./launcher-grid-navigation";
 import {
@@ -120,7 +122,9 @@ export default function AppLauncher({
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const openTab = useTabs((s) => s.openTab);
-  const studioAvailable = useDesktopStudioFlags().shell === true && presentation === "launchpad";
+  const storeEnabled = useElectronStoreEnabled();
+  // The shared gate (one subscription for the renderer), not a new PostHog subscription per launcher.
+  const studioAvailable = useDesktopStudioGate((s) => s.shell) === true && presentation === "launchpad";
   const shared = useSharedLauncherApps(launcherActive);
   // Re-read memberships each time the launcher opens so a newly joined org gets its badge and chip.
   const organizationListing = useDesktopOrganizations(useOpenCount(launcherActive));
@@ -177,8 +181,10 @@ export default function AppLauncher({
   }, [contextMenu, launcherActive, onCloseLauncher, presentation]);
 
   const entries = useMemo<LauncherEntry[]>(() => {
+    const shownApps = withoutLegacyGallery(apps, storeEnabled);
     if (presentation !== "launchpad") {
-      return apps.map((app) => ({ type: "installed", key: `installed:${app.slug}`, name: app.name, app }));
+      const installed = shownApps.map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app }));
+      return storeEnabled ? [{ type: "fixed", key: MATRIX_STORE_DESKTOP_APP.path, name: MATRIX_STORE_DESKTOP_APP.name, app: MATRIX_STORE_DESKTOP_APP }, ...installed] : installed;
     }
     const fixedNames = new Set(FIXED_DESKTOP_APPS.map((app) => app.name.toLowerCase()));
     const destinationMode = osViewMode ? OS_VIEW_MODES.find((mode) => mode !== osViewMode) ?? null : null;
@@ -191,7 +197,7 @@ export default function AppLauncher({
         mode: destinationMode,
       }] : []),
       ...(studioAvailable ? [{ type: "studio-view" as const, key: "__studio__" as const, name: "Studio" as const }] : []),
-      ...FIXED_DESKTOP_APPS.map((app) => {
+      ...withMatrixStoreApp(FIXED_DESKTOP_APPS, storeEnabled).map((app) => {
         const installed = apps.find((candidate) => candidate.name.toLowerCase() === app.name.toLowerCase());
         const appearance = osViewFixedAppAppearanceForPath(app.path);
         return {
@@ -203,11 +209,11 @@ export default function AppLauncher({
             : app,
         };
       }),
-      ...apps
+      ...shownApps
         .filter((app) => !fixedNames.has(app.name.toLowerCase()))
         .map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app })),
     ];
-  }, [apps, osViewMode, platformHost, presentation, runtimeSlot, studioAvailable]);
+  }, [apps, osViewMode, platformHost, presentation, runtimeSlot, storeEnabled, studioAvailable]);
 
   const allEntries = useMemo<LauncherEntry[]>(() => [...entries, ...shared.items.map((target) => ({
     type: "shared" as const, key: `shared:${target.scopeId}`, name: sharedAppTargetName(target), target,
@@ -268,6 +274,7 @@ export default function AppLauncher({
       return;
     }
     if (entry.type === "fixed") {
+      if (presentation === "surface" && entry.app === MATRIX_STORE_DESKTOP_APP) return openMatrixStoreFromLauncher();
       onOpenDesktopApp?.(entry.app);
       return;
     }
@@ -437,7 +444,8 @@ export default function AppLauncher({
                     <AppIcon url={appIconUrl(platformHost, entry.app, runtimeSlot)} name={entry.name} large={presentation === "launchpad"} />
                   )}
                   <span
-                    className="w-full truncate text-center text-sm font-medium"
+                    title={entry.name}
+                    className="w-full line-clamp-2 break-words text-center text-sm font-medium leading-tight"
                     style={{ color: "var(--text-primary)", textShadow: presentation === "launchpad" ? "0 1px 2px var(--bg-app)" : undefined }}
                   >
                     {entry.type === "shared" && seen.isNew(entry.target.scopeId) ? <NewAppDot /> : null}{entry.name}

@@ -18,17 +18,9 @@ export async function fetchRuntimeProxy(
   timeoutMs: number,
   releaseTimeoutAfterHeaders: boolean,
 ): Promise<Response> {
-  // Sync commits include bounded staged-object validation/publication. Keep the
-  // proxy alive beyond the gateway's four-minute budget, but below the CLI's six.
   const path = new URL(targetUrl).pathname;
-  const operationTimeoutMs = init.method === "POST" && path === "/api/sync/commit"
-    ? 300_000 : init.method === "POST" && /^\/api\/apps\/[a-z0-9][a-z0-9-]{0,63}\/site$/.test(path)
-      ? SITE_PUBLISH_PROXY_TIMEOUT_MS
-      // A long dictation transcribes for longer than the default proxy budget.
-      : init.method === "POST" && path === "/api/speech/transcriptions"
-        ? SPEECH_TRANSCRIPTION_PROXY_TIMEOUT_MS : timeoutMs;
   if (!releaseTimeoutAfterHeaders) {
-    const deadline = AbortSignal.timeout(operationTimeoutMs);
+    const deadline = AbortSignal.timeout(runtimeProxyRequestTimeoutMs(init.method, path, timeoutMs));
     const upstreamSignal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
     return fetchWithStaleConnectionRetry(fetch, targetUrl, { ...init, signal: upstreamSignal });
   }
@@ -43,7 +35,20 @@ export async function fetchRuntimeProxy(
 }
 
 export function shouldReleaseRuntimeProxyTimeout(method: string, path: string): boolean {
-  return method === "GET" && (path === "/api/files/media" || path === "/api/chats/events");
+  return method === "GET" && (
+    path === "/api/files/media" || path === "/api/chats/events" || path.startsWith("/api/v1/stream/")
+  );
+}
+
+function runtimeProxyRequestTimeoutMs(method: string | undefined, path: string, defaultMs: number): number {
+  if (method !== "POST") return defaultMs;
+  // Keep sync commits within the CLI's six-minute budget and beyond the gateway's four minutes.
+  if (path === "/api/sync/commit") return 300_000;
+  if (/^\/api\/apps\/[a-z0-9][a-z0-9-]{0,63}\/site$/.test(path)) return SITE_PUBLISH_PROXY_TIMEOUT_MS;
+  if (path === "/api/speech/transcriptions") return SPEECH_TRANSCRIPTION_PROXY_TIMEOUT_MS;
+  // Give the gateway's 55-second Git preview deadline time to return its result.
+  if (path === "/api/v1/views.install.preview") return 57_000;
+  return defaultMs;
 }
 
 // Bare, `/vm/<handle>`, and `/vm/<handle>/~runtime/<slot>` forms of the same upload.

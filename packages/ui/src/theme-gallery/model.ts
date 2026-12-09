@@ -1,0 +1,32 @@
+import { ACCENT_SWATCHES, HEX_COLOR, themeContrastRatio, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
+
+export interface ThemeGallerySections { primary: ThemeSummary[]; more: ThemeSummary[]; files: ThemeSummary[]; rejected: ThemeSummary[] }
+
+/** 3g.13: Studio built-ins, then file and app themes; older built-ins under "More themes"; rejected files listed apart. */
+export function themeGallerySections(list: ThemeList | null): ThemeGallerySections {
+  const items = list?.items ?? [];
+  return {
+    primary: items.filter((theme) => theme.source === "builtin" && !theme.more),
+    more: items.filter((theme) => theme.source === "builtin" && theme.more),
+    files: items.filter((theme) => theme.source !== "builtin" && theme.status === "ok"),
+    rejected: items.filter((theme) => theme.status === "rejected"),
+  };
+}
+
+export const ACCENT_NAMES: Readonly<Record<(typeof ACCENT_SWATCHES)[number], string>> = Object.freeze({
+  "#2563eb": "blue", "#7c3aed": "violet", "#db2777": "pink", "#dc2626": "red", "#d97706": "amber", "#16a34a": "green", "#0d9488": "teal",
+});
+
+export const ACCENT_MIN_CONTRAST = 3;
+/**
+ * A custom accent must be hex and stand out from the page: at least 3:1
+ * against the background (WCAG non-text contrast). Text on the accent is
+ * picked black or white by the palette derivation (spec 2773 T5).
+ */
+export function checkCustomAccent(value: string, background: string): { ok: true; hex: string } | { ok: false; message: string } {
+  const hex = value.trim().startsWith("#") ? value.trim() : `#${value.trim()}`;
+  if (!HEX_COLOR.test(hex)) return { ok: false, message: "Use a hex colour like #2563eb" };
+  const ratio = themeContrastRatio(hex, background);
+  if (ratio < ACCENT_MIN_CONTRAST) return { ok: false, message: `This colour is too faint on the page (${Math.floor(ratio * 100) / 100}:1, needs 3:1)` };
+  return { ok: true, hex: hex.toLowerCase() };
+}

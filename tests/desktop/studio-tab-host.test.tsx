@@ -5,15 +5,18 @@
 // falling through to nothing, flag-off surfaces rendering, registered commands missing from the palette.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Command } from "cmdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => { vi.stubEnv("VITE_MATRIX_FLAGS", "studio_v2,studio_v2_shell"); });
 import { Brain } from "lucide-react";
 import { registerStudioCommand, registerTabSurface, studioCommands, studioHost, tabSurfaces, type TabSurfaceProps } from "@matrix-os/ui/studio";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { bindDesktopStudioHost } from "@desktop/renderer/src/features/studio/desktop-studio-host";
 import { StudioSurfacePane } from "@desktop/renderer/src/features/studio/StudioSurfacePane";
 import { StudioPaletteGroup } from "@desktop/renderer/src/features/studio/StudioPaletteGroup";
+import { useDesktopStudioGate } from "@desktop/renderer/src/features/studio/use-desktop-studio-flags";
 import SurfaceIcon from "@desktop/renderer/src/features/desktop-shell/SurfaceIcon";
 
 function BrainPage({ tabRef, active }: TabSurfaceProps) {
@@ -25,6 +28,7 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();
   useTabs.setState({ tabs: [], activeTabId: null });
+  useDesktopStudioGate.setState({ shell: true });
   unbind = bindDesktopStudioHost();
 });
 afterEach(() => {
@@ -45,6 +49,18 @@ describe("Electron Studio tab host", () => {
     expect(tabs[0]).toMatchObject({ kind: "studio", title: "Brain", studioRef: ref });
     render(<StudioSurfacePane tabId={activeTabId!} studioRef={tabs[0]!.studioRef!} active />);
     expect(screen.getByText("brain __brain__ active")).toBeInTheDocument();
+  });
+
+  // Fault: each pane subscribed to PostHog itself; with several tabs the oldest lost its subscription and
+  // kept showing after the flag went off (Greptile #4103). Panes now read one shared gate.
+  it("every mounted pane follows the shared gate when the flag turns off", () => {
+    registerTabSurface({ id: "brain", kind: "builtin", path: "__brain__", title: "Brain", icon: Brain, component: BrainPage });
+    const ref = { kind: "builtin" as const, computerId: "local", path: "__brain__" };
+    render(<>{[1, 2, 3, 4].map((n) => <StudioSurfacePane key={n} tabId={`t${n}`} studioRef={ref} active={false} />)}</>);
+    expect(screen.getAllByText("brain __brain__ idle")).toHaveLength(4);
+    act(() => { useDesktopStudioGate.setState({ shell: false }); });
+    expect(screen.queryAllByText("brain __brain__ idle")).toHaveLength(0);
+    expect(screen.getAllByText("This page isn't available")).toHaveLength(4);
   });
 
   it("shows a designed state, not a blank pane, for a surface nobody registered", () => {

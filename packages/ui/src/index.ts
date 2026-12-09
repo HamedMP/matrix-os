@@ -31,6 +31,7 @@ export type { TooltipProps } from "./Tooltip.js";
 export { cn } from "./cn.js";
 
 export { AgentsProvidersView } from "./agents-providers/AgentsProvidersView.js";
+export { StudioChatDefaults } from "./agents-providers/StudioChatDefaults.js";
 export {
   GITHUB_DEVELOPER_SERVICE_ID,
   GithubDeveloperAccess,
@@ -348,6 +349,7 @@ export {
   type ConnectPollOptions,
 } from "./integrations/connect-poll.js";
 export { WhatsAppSettingsPanel } from './messaging/WhatsAppSettingsPanel.js';
+export { SlackStorageNotice, useMessagingV2, SlackWorkspacePanel, MessagingOverviewList, RabbitChannelPanel, createMessagingClient, createFetchMessagingTransport, MessagingRequestError, type MessagingClient, type MessagingTransport } from './messaging/index.js';
 export type { LocalChatgptPlanClient, LocalChatgptPlanStatus } from "./agents-providers/local-chatgpt-plan-client.js";
 export { createMatrixAnthropicConnectionClient, type MatrixAnthropicConnectionClient } from "./agents-providers/matrix-anthropic-connection-client.js";
 

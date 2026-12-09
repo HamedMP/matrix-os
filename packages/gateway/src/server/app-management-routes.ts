@@ -5,7 +5,11 @@ import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { createImageClient, loadIconStyle, buildIconPrompt, generateIconBatch } from "@matrix-os/kernel";
+import { withoutApprovals, type AppRemoval } from "../app-os/grant-store.js";
 import { registerAppGalleryRoutes } from "../app-gallery/routes.js";
+import { registerStoreRoutes } from "../store/routes.js";
+import { createAppGalleryService } from "../app-gallery/service.js";
+import { getVersion } from "../system-info.js";
 import { listApps } from "../apps.js";
 import { renameApp, deleteApp } from "../app-ops.js";
 import { buildShellBootstrap } from "../shell-bootstrap.js";
@@ -21,9 +25,11 @@ function isSafeIconStem(value: unknown): value is string {
   return typeof value === "string" && SAFE_ICON_STEM.test(value);
 }
 
-export function registerAppManagementRoutes(app: Hono, options: { homePath: string }): void {
+export function registerAppManagementRoutes(app: Hono, options: { homePath: string; appRemoval?: AppRemoval }): void {
   const { homePath } = options;
+  const removal = options.appRemoval ?? withoutApprovals;
   registerAppGalleryRoutes(app, { homePath });
+  registerStoreRoutes(app, { homePath, gallery: createAppGalleryService({ homePath }), computer: () => ({ name: process.env.MATRIX_HANDLE || "This computer", version: getVersion() }) });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const appIconBodyLimit = bodyLimit({ maxSize: 4096 });
@@ -57,7 +63,10 @@ export function registerAppManagementRoutes(app: Hono, options: { homePath: stri
     if (!parsedBody.success) {
       return c.json({ error: "Invalid request body" }, 400);
     }
-    const result = renameApp(homePath, slug, parsedBody.data.name);
+    const { name } = parsedBody.data;
+    // A new display name alone leaves the app where it is.
+    const result = await removal(join(homePath, "apps", slug), async () => renameApp(homePath, slug, name),
+      renamed => renamed.success && renamed.newSlug !== slug);
     if (!result.success) {
       const status = result.error?.includes("not found") ? 404 : 400;
       return c.json({ error: result.error }, status);
@@ -70,7 +79,7 @@ export function registerAppManagementRoutes(app: Hono, options: { homePath: stri
     if (!SAFE_APP_SLUG.test(slug)) {
       return c.json({ error: "Invalid slug" }, 400);
     }
-    const result = deleteApp(homePath, slug);
+    const result = await removal(join(homePath, "apps", slug), async () => deleteApp(homePath, slug), deleted => deleted.success);
     if (!result.success) {
       const status = result.error?.includes("not found") ? 404 : 400;
       return c.json({ error: result.error }, status);

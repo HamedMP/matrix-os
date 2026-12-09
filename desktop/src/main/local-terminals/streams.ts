@@ -41,30 +41,24 @@ function forward(host: LocalTerminalStreamHost, attachId: number, request: Local
   }
 }
 
-/** A window's webContents while it can still take a port, else null. */
-export function liveContents<Contents extends { isDestroyed(): boolean }>(
-  win: { isDestroyed(): boolean; webContents: Contents } | null | undefined,
-): Contents | null {
-  return win && !win.isDestroyed() && !win.webContents.isDestroyed() ? win.webContents : null;
-}
-
 // Ports exist only for live attachments, which the attachment slots bound;
 // this is a backstop that closes the oldest if that ever fails.
 const MAX_PORTS = 32;
 
 export function createLocalTerminalStreams<WindowPort>(options: {
-  /** The Terminal window, or null while it is closed. */
-  target(): LocalTerminalPortTarget<WindowPort> | null;
   createChannel(): { port1: LocalTerminalMainPort; port2: WindowPort };
 }) {
   // Insertion-ordered, so the first entry is the oldest.
   const ports = new Map<number, LocalTerminalMainPort>();
+  // The window each port went to (main window for Studio v2, or the Terminal window).
+  const owners = new Map<number, LocalTerminalPortTarget<WindowPort>>();
   let host: LocalTerminalStreamHost | null = null;
 
   function close(attachId: number, tellWindow: boolean): void {
     const port = ports.get(attachId);
     if (!port) return;
     ports.delete(attachId);
+    owners.delete(attachId);
     if (tellWindow) port.postMessage(LOCAL_TERMINAL_STREAM_CLOSED);
     port.close();
   }
@@ -81,12 +75,10 @@ export function createLocalTerminalStreams<WindowPort>(options: {
     }
   }
 
-  /** The attachment's port, created and handed to the window the first time it is needed. */
-  function open(attachId: number): LocalTerminalMainPort | null {
+  /** Hand over the port when the attaching window reserves its attachment. */
+  function open(attachId: number, requester: LocalTerminalPortTarget<WindowPort>): boolean {
     const existing = ports.get(attachId);
-    if (existing) return existing;
-    const target = options.target();
-    if (!target) return null;
+    if (existing) return owners.get(attachId) === requester;
     if (ports.size >= MAX_PORTS) {
       const oldest = ports.keys().next().value;
       if (oldest !== undefined) close(oldest, true);
@@ -95,13 +87,14 @@ export function createLocalTerminalStreams<WindowPort>(options: {
     port1.on("message", (event) => receive(attachId, event.data));
     port1.start();
     ports.set(attachId, port1);
-    target.postMessage(LOCAL_TERMINAL_PORT_CHANNEL, { attachId }, [port2]);
-    return port1;
+    owners.set(attachId, requester);
+    requester.postMessage(LOCAL_TERMINAL_PORT_CHANNEL, { attachId }, [port2]);
+    return true;
   }
 
   const sink: HcSessionSink = {
     outputBytes(attachId, data) {
-      const port = open(attachId);
+      const port = ports.get(attachId);
       // No window to show it: it still counts as taken, so the program is not stalled.
       if (!port) { host?.acknowledge(attachId, 1); return; }
       // Structured clone copies a view's whole backing buffer, which for a
@@ -109,18 +102,21 @@ export function createLocalTerminalStreams<WindowPort>(options: {
       // An explicit copy, because a Node Buffer's slice() is another view.
       port.postMessage(data.byteOffset === 0 && data.byteLength === data.buffer.byteLength ? data : Uint8Array.from(data));
     },
-    closed(attachId) {
-      if (!ports.has(attachId)) open(attachId);
-      close(attachId, true);
-    },
+    closed: (attachId) => close(attachId, true),
   };
 
   return {
     sink,
     /** The host whose attachments these ports carry; set once it exists. */
     bind(next: LocalTerminalStreamHost): void { host = next; },
-    /** Makes sure the window has the attachment's port before it learns the id. */
-    open: (attachId: number): boolean => open(attachId) !== null,
+    /** Makes sure the window that attached has the attachment's port before it learns the id. */
+    open,
+    /** A window closed, reloaded or crashed: its ports go, and their attachments are returned to detach. */
+    releaseFor(window: unknown): number[] {
+      const gone = [...owners].filter(([, owner]) => owner === window).map(([attachId]) => attachId);
+      for (const attachId of gone) close(attachId, false);
+      return gone;
+    },
     /** The window detached: its port goes too. */
     release: (attachId: number): void => close(attachId, false),
     /** The window closed, reloaded or crashed. */

@@ -46,4 +46,18 @@ describe("applyTerminalAppearance", () => {
     expect(fitAddon.fit).toHaveBeenCalledOnce();
     expect(term.refresh).toHaveBeenCalledWith(0, 11);
   });
+
+  it("pads the xterm element itself, so fit subtracts the account padding", () => {
+    const element = document.createElement("div");
+    const term: TerminalAppearanceTarget = {
+      element, rows: 0, refresh: vi.fn(),
+      options: { theme: {}, minimumContrastRatio: 1, fontFamily: "", fontSize: 13, cursorBlink: true, cursorStyle: "block", smoothScrollDuration: 0 },
+    };
+    const fitAddon = { fit: vi.fn(() => expect(element.style.padding).toBe("6px")) };
+    applyTerminalAppearance(term, fitAddon, {
+      theme: {}, minimumContrastRatio: 1, fontFamily: "", fontSize: 13, cursorBlink: true, cursorStyle: "block",
+      smoothScrollDuration: 0, ligatures: true, padding: 6,
+    });
+    expect(fitAddon.fit).toHaveBeenCalledOnce();
+  });
 });

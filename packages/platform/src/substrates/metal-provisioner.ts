@@ -23,16 +23,18 @@ import { enqueueMetalVmDeletion } from './metal-vm-deletions.js';
 import { admitMetalPreview } from './metal-preview-admission.js';
 import { isMetalRegistrationExpired, neverRegistered } from './metal-registration-window.js';
 import {
-  HOSTD_TIER, METAL_DEVELOPER_TOOLS, METAL_PREVIEW_HEADROOM_RESERVE_MIB, METAL_PREVIEW_MAX_ACTIVE, METAL_VM_SHAPES,
+  HOSTD_TIER, isWaitingForBuilderCapacity, METAL_DEVELOPER_TOOLS, METAL_PREVIEW_HEADROOM_RESERVE_MIB, METAL_PREVIEW_MAX_ACTIVE, METAL_VM_SHAPES,
   PreviewInputSchema, ProvisionInputSchema,
-  type MetalPreviewProvisionResult, type MetalProvisionResult, type MetalTier,
+  type MetalCapacityPeek, type MetalPlanShape, type MetalPreviewProvisionResult, type MetalProvisionResult, type MetalTier,
 } from './metal-build-contract.js';
 import { errorCode, mapBounded, withMetalServerEnv } from './metal-build-helpers.js';
 
 export {
   METAL_DEVELOPER_TOOLS, METAL_PREVIEW_HEADROOM_RESERVE_MIB, METAL_PREVIEW_MAX_ACTIVE, METAL_VM_SHAPES,
 } from './metal-build-contract.js';
-export type { MetalPreviewProvisionResult, MetalProvisionResult, MetalTier } from './metal-build-contract.js';
+export type {
+  MetalCapacityPeek, MetalPlanShape, MetalPreviewProvisionResult, MetalProvisionResult, MetalTier,
+} from './metal-build-contract.js';
 export { withMetalServerEnv } from './metal-build-helpers.js';
 
 /**
@@ -320,6 +322,12 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   /** A preview's extra admission, run in the claim transaction before a new row is written. */
   type Admit = (trx: PlatformDB, host: MetalHost) => Promise<AdmitRefusal | null>;
 
+  class ClaimInsertConflict extends Error {
+    constructor(readonly existingMachineId?: string) {
+      super('Machine claim conflicted');
+    }
+  }
+
   /** Inserts the provisioning row under the owner's provisioning lock, or reports the runtime already in the slot. */
   async function claimSlot(row: {
     machineId: string;
@@ -335,6 +343,7 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     provisioningClass: 'customer' | 'preview';
     accessClerkUserIds: readonly string[];
     disposable: boolean;
+    takesWaitingPlace: boolean;
     admit?: Admit;
   }): Promise<Claim> {
     try {
@@ -344,7 +353,8 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
         // A rebuild after a failure counts toward the owner's attempt ceiling.
         let attempt = 1;
         if (current) {
-          if (current.substrate !== 'metal') return { error: 'unavailable' };
+          // A place in line for a plan VM holds the slot without a VM: only that plan's build takes it over.
+          if (current.substrate !== 'metal' && !(row.takesWaitingPlace && isWaitingForBuilderCapacity(current))) return { error: 'unavailable' };
           if (current.status !== 'failed') return { existing: current.machineId };
           const refusal = rebuildRefusal(current, row.disposable);
           if (refusal) return { error: refusal };
@@ -401,11 +411,13 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
           .executeTakeFirst();
         if (inserted) return { created: true, attempt };
         const winner = await getActiveUserMachineByClerkId(trx, row.clerkUserId, row.runtimeSlot);
-        return winner?.substrate === 'metal' && winner.status !== 'failed'
-          ? { existing: winner.machineId }
-          : { error: 'unavailable' };
+        // Roll back reservation redemption and any retired retry row when this insert loses.
+        throw new ClaimInsertConflict(winner?.substrate === 'metal' && winner.status !== 'failed' ? winner.machineId : undefined);
       });
     } catch (error: unknown) {
+      if (error instanceof ClaimInsertConflict) {
+        return error.existingMachineId ? { existing: error.existingMachineId } : { error: 'unavailable' };
+      }
       if (!(error instanceof AccountDeletionAdmissionError)) {
         log('provision_claim_failed', { machineId: row.machineId, code: errorCode(error) });
       }
@@ -677,6 +689,8 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     handle: string;
     runtimeSlot: string;
     shape: { bootMiB: number; maxMiB: number; diskGiB: number };
+    /** Set for a paid plan's VM (Builder): it may take over the owner's place in line. */
+    planShape?: MetalPlanShape;
     hostdTier: 'free' | 'paid';
     developerTools: readonly DeveloperToolId[];
     provisioningClass: 'customer' | 'preview';
@@ -712,7 +726,9 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       if (await failExpired(existing) === 'error') return { error: 'unavailable' };
       existing = await getActiveUserMachineByClerkId(db, clerkUserId, runtimeSlot);
     }
-    if (existing && (existing.substrate !== 'metal' || existing.status !== 'failed')) {
+    const takesWaitingPlace = profile.planShape !== undefined;
+    if (existing && (existing.substrate !== 'metal' || existing.status !== 'failed')
+      && !(takesWaitingPlace && isWaitingForBuilderCapacity(existing))) {
       return existing.substrate === 'metal' ? existingRuntime(existing.machineId) : { error: 'unavailable' };
     }
     // Checked here for every route (claimSlot re-checks under the lock).
@@ -750,7 +766,8 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
       claim = await claimSlot({
         machineId, clerkUserId, handle, runtimeSlot, host, imageVersion: rendered.imageVersion, bundleSha256: rendered.bundleSha256,
         registration, developerTools, at, provisioningClass: profile.provisioningClass,
-        accessClerkUserIds: profile.accessClerkUserIds, disposable: profile.disposable, ...(profile.admit ? { admit: profile.admit } : {}),
+        accessClerkUserIds: profile.accessClerkUserIds, disposable: profile.disposable, takesWaitingPlace,
+        ...(profile.admit ? { admit: profile.admit } : {}),
       });
       if (!('error' in claim) || claim.error !== 'host_full') break;
     }
@@ -803,6 +820,10 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
     }
   }
 
+  /** A plan VM never sleeps and hostd reserves its whole ceiling: placement needs all of it. */
+  const planHeadroomMiB = (shape: MetalPlanShape | undefined): number | undefined =>
+    (shape ? METAL_VM_SHAPES[shape].maxMiB : undefined);
+
   const previewMaxActive = deps.previewMaxActive ?? METAL_PREVIEW_MAX_ACTIVE;
   const previewReserveMiB = deps.previewHeadroomReserveMiB ?? METAL_PREVIEW_HEADROOM_RESERVE_MIB;
 
@@ -823,23 +844,38 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
      */
     async provision(input: {
       clerkUserId: string; handle: string; tier: MetalTier; runtimeSlot?: string; developerTools?: readonly DeveloperToolId[];
+      /** A paid plan's shape (Builder); omitted keeps the tier's own shape. */
+      shape?: MetalPlanShape;
     }, options: { admit?: (trx: PlatformDB) => Promise<'busy' | null> } = {}): Promise<MetalProvisionResult> {
       const parsed = ProvisionInputSchema.safeParse(input);
       if (!parsed.success) return { error: 'unavailable' };
       const { clerkUserId, handle, tier, runtimeSlot } = parsed.data;
-      const shape = METAL_VM_SHAPES[tier];
+      const shapeName = parsed.data.shape ?? tier;
+      const shape = METAL_VM_SHAPES[shapeName];
       const result = await build({
-        tier, clerkUserId, handle, runtimeSlot, shape, hostdTier: HOSTD_TIER[tier],
+        tier, clerkUserId, handle, runtimeSlot, shape, hostdTier: HOSTD_TIER[shapeName],
         developerTools: tier === 'free'
           ? METAL_DEVELOPER_TOOLS.free
           : parsed.data.developerTools ?? METAL_DEVELOPER_TOOLS.paid,
-        provisioningClass: 'customer', accessClerkUserIds: [], disposable: false, requiredHeadroomMiB: shape.bootMiB,
+        provisioningClass: 'customer', accessClerkUserIds: [], disposable: false,
+        requiredHeadroomMiB: planHeadroomMiB(parsed.data.shape) ?? shape.bootMiB,
+        ...(parsed.data.shape ? { planShape: parsed.data.shape } : {}),
         retargetOnCapacity: true, ...(options.admit ? { admit: options.admit } : {}),
       });
       if (!('error' in result)) return result;
       // Owner builds pass no admission, so they never answer its refusals.
       const { error } = result;
       return error === 'free_owner' || error === 'owner_limit' ? { error: 'unavailable' } : { error };
+    },
+
+    /**
+     * Whether a host could take one more VM of a plan shape right now, by the
+     * same placement a build uses. Read-only: no lock, no row, no reservation,
+     * so a build may still find the room gone.
+     */
+    async peekCapacity(shape: MetalPlanShape): Promise<MetalCapacityPeek> {
+      const placement = await place(METAL_VM_SHAPES[shape].bootMiB, new Set(), planHeadroomMiB(shape));
+      return 'error' in placement ? placement.error : 'available';
     },
 
     /**

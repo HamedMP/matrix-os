@@ -26,6 +26,14 @@ describe("durable private Slack personal transport",()=>{
   expect(text.isWellFormed()).toBe(true);
   expect(text).toBe("a".repeat(prefix)+(prefix===7998?"😀":"")+"\n(Slack message truncated.)");
  });
+ it("ends a DM reply with the live-session line when the Matrix origin is known (Codex P2)",async()=>{
+  await service.close();
+  service=new SlackPersonalService({db,ownerId:envelope.ownerId,now:()=>now,resolvePersonalChat,submitPersonal,sendReply,teleportOrigin:"https://app.matrix-os.com",
+   readResult:async()=>({status:"completed",requestingActorId:envelope.ownerId,runId:"run_private",text:"Done."})});
+  await service.receive(envelope);await service.drain();await service.drain();
+  expect(sendReply).toHaveBeenCalledTimes(1);
+  expect(sendReply.mock.calls[0][0].text).toMatch(/^Done\.\n\nOpen the live session in Matrix: https:\/\/app\.matrix-os\.com\/open\?chat=chat_private/);
+ });
  it("durably deduplicates before ACK and keeps one personal Chat across restart",async()=>{
   expect(await service.receive(envelope)).toMatchObject({accepted:true,duplicate:false});expect(await service.receive(envelope)).toMatchObject({accepted:true,duplicate:true});expect(submitPersonal).not.toHaveBeenCalled();
   await service.drain();expect(submitPersonal).toHaveBeenCalledTimes(1);await service.close();service=create();completed=true;await service.drain();await service.drain();
@@ -141,6 +149,17 @@ describe("durable private Slack personal transport",()=>{
    submitPersonal.mockResolvedValueOnce(accepted);const next={...envelope,event:{...envelope.event,eventId:`EvBad${Object.keys(accepted)[0]??"Empty"}`}};
    const row=await service.receive(next);await service.drain();expect(await db.selectFrom("slack_personal_inbox").select("state").where("id","=",row.eventId).executeTakeFirstOrThrow()).toEqual({state:"failed"});
   }
+ });
+ it("asks the requester to approve in the DM while the run waits, and keeps waiting for the answer",async()=>{
+  const prompt=vi.fn(async()=>undefined);
+  const readResult=vi.fn(async()=>({status:"pending" as const,requestingActorId:envelope.ownerId,runId:"run_private",approval:{approvalId:"approval_1",summary:"Book a table"}}));
+  service=new SlackPersonalService({db,ownerId:envelope.ownerId,now:()=>now,resolvePersonalChat,submitPersonal,readResult,sendReply,prompt});
+  await service.receive(envelope);await service.drain();await service.drain();
+  expect(prompt).toHaveBeenCalledWith(expect.objectContaining({chatId:"chat_private"}),{chatId:"chat_private",runId:"run_private",approvalId:"approval_1",summary:"Book a table"});
+  // The platform contract accepts exactly this prompt shape.
+  const { SlackPromptRequestSchema } = await import("@matrix-os/contracts");
+  expect(SlackPromptRequestSchema.safeParse({kind:"approval",...(prompt.mock.calls[0] as unknown as [unknown,object])[1]}).success).toBe(true);
+  expect(sendReply).not.toHaveBeenCalled();
  });
  it("retries unavailable admission but fails revoked admission without reacting",async()=>{
   const onAdmitted=vi.fn(),readResult=vi.fn(async()=>({status:"pending" as const,requestingActorId:envelope.ownerId}));

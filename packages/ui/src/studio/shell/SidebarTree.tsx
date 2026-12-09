@@ -40,33 +40,48 @@ function parentIndex(rows: readonly SidebarRow[], index: number): number {
  * Virtualized (≤ 60 rows in the DOM for 10,000), roving tabindex, ↑↓ move, ← collapses or goes to the
  * parent, → expands, Enter opens.
  */
+function isFocusable(row: SidebarRow | undefined): boolean {
+  return row !== undefined && row.type !== "section" && row.type !== "cap";
+}
+
+/** Nearest focusable row at or after `from` in `direction`; -1 when none. */
+function nearestFocusable(rows: readonly SidebarRow[], from: number, direction: 1 | -1): number {
+  for (let i = from; i >= 0 && i < rows.length; i += direction) if (isFocusable(rows[i])) return i;
+  return -1;
+}
+
 export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
   const [focusIndex, setFocusIndex] = useState(0);
-  const focus = Math.min(focusIndex, Math.max(0, rows.length - 1));
+  const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
+  // Headings and the cap message are never focus targets (they have no row id or action).
+  const focus = isFocusable(rows[clampedIndex]) ? clampedIndex : Math.max(nearestFocusable(rows, clampedIndex, 1), nearestFocusable(rows, clampedIndex, -1));
 
-  const move = (next: number) => {
+  const move = (next: number, direction: 1 | -1) => {
     const clamped = Math.max(0, Math.min(rows.length - 1, next));
-    setFocusIndex(clamped);
-    requestAnimationFrame(() => document.getElementById(`st-row-${rows[clamped]?.key}`)?.focus());
+    let target = nearestFocusable(rows, clamped, direction);
+    if (target < 0) target = nearestFocusable(rows, clamped, direction === 1 ? -1 : 1);
+    if (target < 0) return;
+    setFocusIndex(target);
+    requestAnimationFrame(() => document.getElementById(`st-row-${rows[target]?.key}`)?.focus());
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const row = rows[focus];
     if (!row) return;
     switch (event.key) {
-      case "ArrowDown": event.preventDefault(); move(focus + 1); break;
-      case "ArrowUp": event.preventDefault(); move(focus - 1); break;
-      case "Home": event.preventDefault(); move(0); break;
-      case "End": event.preventDefault(); move(rows.length - 1); break;
+      case "ArrowDown": event.preventDefault(); move(focus + 1, 1); break;
+      case "ArrowUp": event.preventDefault(); move(focus - 1, -1); break;
+      case "Home": event.preventDefault(); move(0, 1); break;
+      case "End": event.preventDefault(); move(rows.length - 1, -1); break;
       case "ArrowRight":
         event.preventDefault();
         if (isExpandable(row) && !row.expanded) onToggle(row.key);
-        else move(focus + 1);
+        else move(focus + 1, 1);
         break;
       case "ArrowLeft":
         event.preventDefault();
         if (isExpandable(row) && row.expanded) onToggle(row.key);
-        else { const parent = parentIndex(rows, focus); if (parent >= 0) move(parent); }
+        else { const parent = parentIndex(rows, focus); if (parent >= 0) move(parent, -1); }
         break;
       case "Enter":
         event.preventDefault();
@@ -97,7 +112,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} />;
         break;
       case "project":
-        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} />;
+        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} />;
         break;
       case "workspace":
         element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={26} />;
@@ -130,6 +145,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
       label={label}
       onKeyDown={onKeyDown}
       scrollToIndex={focus}
+      focusIndex={focus}
       initialHeight={initialHeight}
     />
   );

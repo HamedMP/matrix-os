@@ -494,7 +494,7 @@ describe("local terminal socket", () => {
   const text = (data: unknown) => (typeof data === "string" ? data : new TextDecoder().decode(data as Uint8Array));
   const shown = (handlers: { onOutput: { mock: { calls: unknown[][] } } }) => handlers.onOutput.mock.calls.map(([data, seq]) => [text(data), seq]);
   // The trusted core hands the window the attachment's port before it replies with the id.
-  const attached = (attachId: number) => () => { ports.streams.open(attachId); return { ok: true, attachId }; };
+  const attached = (attachId: number) => () => { ports.open(attachId); return { ok: true, attachId }; };
   const operatorWithPorts = (local: Record<string, (payload: never) => unknown>) => {
     const operator = installOperator(local);
     window.operator.localTerminalStream = ports.bridge as typeof window.operator.localTerminalStream;
@@ -515,6 +515,7 @@ describe("local terminal socket", () => {
     // The core repaints the whole terminal on attach, so the view starts empty.
     expect(handlers.onRepaint).toHaveBeenCalledTimes(1);
 
+    ports.open(9);
     ports.output(9, "someone else");
     ports.output(5, "one");
     ports.output(5, "two");
@@ -573,6 +574,8 @@ describe("local terminal socket", () => {
     operatorWithPorts({ "local-terminal:attach": () => new Promise((resolve) => { resolveAttach = resolve; }) });
     const handlers = events();
     createLocalTerminalSocket("local:t1", handlers).connect();
+    ports.open(4);
+    ports.open(6);
     ports.output(4, "another terminal");
     ports.output(6, "history ");
     for (let index = 0; index < 299; index += 1) ports.output(6, "h");
@@ -668,6 +671,7 @@ describe("local terminal socket", () => {
     const operator = operatorWithPorts({ "local-terminal:attach": () => new Promise((resolve) => { resolveAttach = resolve; }) });
     const handlers = events();
     createLocalTerminalSocket("local:t1", handlers).connect();
+    ports.open(6);
     ports.output(6, "exit\r\n");
     ports.closed(6);
     ports.closed(9);
@@ -688,7 +692,7 @@ describe("local terminal socket", () => {
     socket.connect();
     socket.resize(140, 50);
     expect(operator.invoke).not.toHaveBeenCalledWith("local-terminal:resize", expect.anything());
-    ports.streams.open(4);
+    ports.open(4);
     resolveAttach({ ok: true, attachId: 4 });
     await waitFor(() => expect(operator.invoke).toHaveBeenCalledWith("local-terminal:resize", { attachId: 4, cols: 140, rows: 50 }));
     expect(operator.invoke).toHaveBeenCalledWith("local-terminal:attach", { id: "t1", cols: 100, rows: 30 });

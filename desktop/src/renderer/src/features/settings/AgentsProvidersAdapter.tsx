@@ -9,7 +9,7 @@ import {
   useProviderSettingsController,
 } from "@matrix-os/ui";
 import "@matrix-os/ui/agents-providers.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
 import { CreditDiagnosticDisclosure } from "./CreditDiagnosticDisclosure";
@@ -73,14 +73,22 @@ function ProviderSettingsUnavailable({
   );
 }
 
+const DesktopChatDefaults = lazy(() => import("./DesktopChatDefaults"));
+
 function ConnectedAgentsProvidersAdapter({
   api,
+  authGeneration,
+  studioRoutes,
+  studioAccounts,
   identityKey,
   platformHost,
   runtimeSlot,
   automaticCreditRefreshEnabled,
 }: {
   api: ApiClient;
+  authGeneration: number;
+  studioRoutes?: boolean;
+  studioAccounts?: React.ReactNode;
   identityKey: string;
   platformHost: string;
   runtimeSlot: string;
@@ -121,7 +129,6 @@ function ConnectedAgentsProvidersAdapter({
   const workflowClient = useMemo(() => createDesktopProviderWorkflowClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
   const chatUsageClient = useMemo(() => createDesktopChatUsageClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
   const matrixAnthropicClient = useMemo(() => createDesktopMatrixAnthropicClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
-  const authGeneration = useConnection((state) => state.authGeneration);
   const localChatgptClient = useMemo(() => createDesktopChatgptPlanClient({ runtimeSlot, authGeneration }, isIdentityCurrent,
     undefined, () => invalidateDesktopChatgptPlanCatalog(identityKey)),
     [runtimeSlot, authGeneration, isIdentityCurrent, identityKey]);
@@ -179,9 +186,15 @@ function ConnectedAgentsProvidersAdapter({
     />;
   }
 
+  const creditDiagnostics = <CreditDiagnosticDisclosure api={runtimeApi} snapshot={controller.snapshot}
+      selectedHarnessId={controller.selectedHarnessId} identityKey={identityKey} />;
   return (
     <>
     <AgentsProvidersView
+      studioRoutes={studioRoutes}
+      studioAccounts={studioAccounts && <>{studioAccounts}{creditDiagnostics}</>}
+      studioDefaults={studioRoutes && <Suspense fallback={null}><DesktopChatDefaults key={controller.capabilityRefreshRevision}
+        api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
       snapshot={controller.snapshot}
       capabilityRefreshRevision={controller.capabilityRefreshRevision}
       selectedHarnessId={controller.selectedHarnessId}
@@ -226,14 +239,13 @@ function ConnectedAgentsProvidersAdapter({
       speechClient={speechClient}
       onAddCredit={addCredit}
     />
-    <CreditDiagnosticDisclosure api={runtimeApi} snapshot={controller.snapshot}
-      selectedHarnessId={controller.selectedHarnessId} identityKey={identityKey} />
-    <ChatUsagePanel client={chatUsageClient} identityKey={identityKey} />
+    {!studioAccounts && creditDiagnostics}
+    {!studioRoutes && <ChatUsagePanel client={chatUsageClient} identityKey={identityKey} />}
     </>
   );
 }
 
-export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled = false }: { automaticCreditRefreshEnabled?: boolean }) {
+export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled = false, studioRoutes, studioAccounts }: { automaticCreditRefreshEnabled?: boolean; studioRoutes?: boolean; studioAccounts?: React.ReactNode }) {
   const status = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const userId = useConnection((state) => state.userId);
@@ -256,8 +268,11 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
 
   return (
     <ConnectedAgentsProvidersAdapter
+      studioRoutes={studioRoutes}
+      studioAccounts={studioAccounts}
       key={identityKey}
       api={api}
+      authGeneration={authGeneration}
       identityKey={identityKey}
       platformHost={platformHost}
       runtimeSlot={runtimeSlot}

@@ -1,5 +1,16 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { expect, it, vi, afterEach } from "vitest";
 import { BotToolRequestSchema } from "@matrix-os/contracts";
+import { BotBrokerActionError } from "../../../packages/gateway/src/bots/broker-actions.js";
+import { createGithubDeveloperService, type GithubDeveloperCommand } from "../../../packages/gateway/src/bots/github-developer-service.js";
+import { ensureBotWorkspace } from "../../../packages/gateway/src/bots/instantiation.js";
+import { createBotToolDispatcher } from "../../../packages/gateway/src/bots/tool-dispatcher.js";
+import { resolveBotWorkspaceRoot } from "../../../packages/gateway/src/chat/bot-workspace-root.js";
+import { createRabbitActionGate } from "../../../packages/gateway/src/rabbits/action-gate.js";
 import { createManagedPiOwnerTools } from "../../../packages/gateway/src/chat/managed-pi-owner-tools.js";
 import { createBotGithubDeveloperTools } from "../../../packages/gateway/src/bots/github-developer-tools.js";
 import type { BotRuntimeBinding, ManagedPiRuntimeBinding } from "../../../packages/gateway/src/bots/runtime-registry.js";
@@ -87,4 +98,96 @@ it("recipe Bot persists exact action approval and requires a fresh approval when
   host.inspect.mockResolvedValue({ account: "different" });
   await expect(tools.prepare(next, "/owned", clone(), signal())).rejects.toMatchObject({ code: "approval_required" });
   expect(host.execute).toHaveBeenCalledOnce();
+});
+
+// The owner's Deny or Pause can be saved after the broker's last check, while the approved action re-reads the
+// repository. Real dispatcher, tools, service and Git; only the network commands (push, ls-remote, gh) are recorded.
+it.each([
+  ["push", "deny", "denied"], ["push", "pause", "not_granted"], ["pull_request", "deny", "denied"],
+  // The pull request path reads the remote branch after the re-read; a Deny landing during that read still stops it.
+  ["pull_request", "deny_during_remote_read", "denied"],
+] as const)("never runs an approved %s when the owner's %s lands while the repository is re-read", async (action, change, code) => {
+  const exec = promisify(execFile);
+  const { db, destroy } = await createBotStateDatabase(); cleanup.push(destroy);
+  const home = await mkdtemp(join(tmpdir(), "github-rabbit-effect-")); cleanup.push(() => rm(home, { recursive: true, force: true }));
+  await ensureBotWorkspace(home, BOT);
+  const root = await resolveBotWorkspaceRoot({ homePath: home, owner: { type: "personal", ownerId: OWNER }, ref: { kind: "bot_workspace", botId: BOT } });
+  const repo = join(root.primaryWorkspaceRoot, "repo"); await mkdir(repo);
+  await exec("git", ["init", "-b", "main"], { cwd: repo });
+  await exec("git", ["config", "remote.origin.url", "git@github.com:owner/private-test.git"], { cwd: repo });
+  await writeFile(join(repo, "first.txt"), "first\n");
+  await exec("git", ["add", "first.txt"], { cwd: repo });
+  await exec("git", ["-c", "user.name=Seed", "-c", "user.email=seed@example.com", "commit", "-m", "seed"], { cwd: repo });
+  await exec("git", ["switch", "-c", "matrix/guard"], { cwd: repo });
+  const head = (await exec("git", ["rev-parse", "HEAD"], { cwd: repo })).stdout.trim();
+
+  await insertChat(db, managed.chatId);
+  await createBotBindingsRepository(db).bindDirect({ ownerId: OWNER, botId: BOT, chatId: managed.chatId, now: new Date().toISOString() });
+  const task = await createBotTasksRepository(db).create({ ownerId: OWNER, botId: BOT, chatId: managed.chatId, now: new Date().toISOString() });
+  const binding = { ...managed, botId: BOT, taskId: task.taskId, rootFingerprint: root.fingerprint } as unknown as BotRuntimeBinding;
+  delete (binding as unknown as Record<string, unknown>).kind;
+
+  const state = { rule: "allow" as "allow" | "deny", paused: false };
+  const gate = createRabbitActionGate({ decide: async () => ({ rule: state.rule, profiled: true }) },
+    { enabled: async () => true, paused: async () => state.paused });
+  let dispatching = false, snapshots = 0;
+  let entered!: () => void, release!: () => void;
+  const reread = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+  const effects: string[] = [];
+  const run: GithubDeveloperCommand = async (command, args, options) => {
+    if (command === "gh") {
+      if (args[1] === "create") effects.push("pull request");
+      return { stdout: args[1] === "create" ? "" : "[]", stderr: "" };
+    }
+    if (args.includes("push")) { effects.push("push"); return { stdout: "", stderr: "" }; }
+    if (args.includes("ls-remote")) {
+      if (dispatching && change === "deny_during_remote_read") state.rule = "deny";
+      return { stdout: `${head}\trefs/heads/matrix/guard\n`, stderr: "" };
+    }
+    const result = await exec(command, args, options);
+    // The branch name is the last read of a repository snapshot. In a dispatch the first snapshot checks the approved
+    // plan and the second is the re-read just before the effect: hold the real service once that one is complete.
+    if (dispatching && args.includes("--show-current") && ++snapshots === 2) { entered(); await held; }
+    return result;
+  };
+  const service = createGithubDeveloperService({ homePath: home, status: async () => ({ ready: true, user: "owner" }), run });
+  cleanup.push(() => service.close());
+  const transact = createBotStateTransactions(new ChatRepository(db as never));
+  const github = createBotGithubDeveloperTools({ service, transact, authorizeManaged: async () => { throw new Error("Not Chat"); },
+    assertEffect: (bound, call) => gate.assertEffect(bound, call) });
+  const dispatcher = createBotToolDispatcher({ homePath: home, githubDeveloper: github });
+  const args = action === "push" ? { action, path: "repo", expectedHead: head }
+    : { action, path: "repo", expectedHead: head, base: "main", title: "Demo", body: "Proof" };
+
+  await expect(dispatcher.prepare!(binding, request(args), signal())).rejects.toMatchObject({ code: "approval_required" });
+  const [approval] = await db.selectFrom("bot_approvals").selectAll().execute();
+  const interaction = await createBotInteractionsRepository(db).get({ ownerId: OWNER, interactionId: approval!.approval_id });
+  await transact(OWNER, tx => createBotAccessHandlers({ tools: { declaredEffects: async () => [] } }).decideApproval(tx, interaction!, "approve"));
+  const next = { ...binding, runId: "run_github_continued" }; const approved = request(args);
+  await dispatcher.prepare!(next, approved, signal());
+  expect((await createBotApprovalsRepository(db).get({ ownerId: OWNER, approvalId: approval!.approval_id }))?.claimedAt).not.toBeNull();
+
+  dispatching = true;
+  const pending = dispatcher.dispatch(next, approved, signal());
+  await reread;
+  try {
+    expect(effects).toEqual([]);
+    if (change === "pause") state.paused = true; else if (change === "deny") state.rule = "deny";
+  } finally { release(); }
+  await expect(pending).rejects.toEqual(new BotBrokerActionError(code));
+  expect(effects).toEqual([]);
+}, 30_000);
+
+it("runs an approved push when nothing changed, with the rabbit guard read after the repository re-read", async () => {
+  const order: string[] = [];
+  const host = { inspect: vi.fn(async () => ({ account: "owner" })),
+    execute: vi.fn(async (_root: string, _args: unknown, _signal: AbortSignal, guard?: { assertCurrent(): Promise<void> }) => {
+      order.push("reread"); await guard!.assertCurrent(); order.push("push"); return { pushed: true };
+    }) };
+  const tools = createBotGithubDeveloperTools({ service: host as never, transact: vi.fn(), authorizeManaged: async () => undefined,
+    assertEffect: async (_bound, call) => { order.push(`guard:${call.args.action}`); } });
+  const call = request({ action: "push", path: "repo", expectedHead: "a".repeat(40) });
+  await tools.prepare(managed, "/owned", call, signal());
+  await tools.dispatch(managed, "/owned", call, signal(), async () => { order.push("current"); });
+  expect(order).toEqual(["current", "reread", "current", "guard:push", "push"]);
 });

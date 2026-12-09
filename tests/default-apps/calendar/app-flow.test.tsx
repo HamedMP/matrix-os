@@ -10,7 +10,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../../home/apps/calendar/src/App";
-import { FakeMatrixOS, HOLIDAYS, OWNER, PRIMARY } from "./app-flow-bridge";
+import { CalendarApp } from "../../../home/apps/calendar/src/ui/CalendarApp";
+import { createAppRuntime } from "../../../home/apps/calendar/src/ui/connect";
+import { CalendarAgentPanel } from "../../../home/apps/calendar/src/ui/agent";
+import { CalendarHome, DECLINE_UNDO_MS } from "../../../home/apps/calendar/src/ui/home/CalendarHome";
+import { DeclineFeedback } from "../../../home/apps/calendar/src/ui/home/DeclineFeedback";
+import { usePendingDeclines } from "../../../home/apps/calendar/src/ui/home/pending-declines";
+import { useCalendarState } from "../../../home/apps/calendar/src/ui/hooks";
+import { MAX_PROPOSALS } from "../../../home/apps/calendar/src/model/proposals";
+import { CALENDAR_LIST, FakeMatrixOS, HOLIDAYS, OWNER, PRIMARY } from "./app-flow-bridge";
 
 /** Monday 23 November 2026, 10:00 in New York. */
 const NOW = Date.parse("2026-11-23T15:00:00Z");
@@ -102,6 +110,229 @@ async function mount(): Promise<void> {
   await screen.findByRole("button", { name: /^Standup,/ });
   await settle();
 }
+
+describe("Calendar office home recovery", () => {
+  const flag = { features: { office_v2: true } };
+
+  it("waits for the newly connected calendar's events before showing free time", async () => {
+    const second = "second@example.com";
+    const runtime = createAppRuntime(bridge);
+    render(<CalendarApp store={runtime.store} officeBridge={flag} />);
+    await act(() => runtime.store.init());
+    expect(await screen.findByText("Free · 8 h")).toBeTruthy();
+
+    const originalService = bridge.service.bind(bridge);
+    const originalIntegrations = await bridge.integrations();
+    bridge.integrations = async () => [...originalIntegrations, { service: "google_calendar", account_label: "New Google", account_email: second, status: "active" }];
+    const reads = Promise.withResolvers<void>();
+    let waiting = 0;
+    vi.spyOn(bridge, "service").mockImplementation(async (service, action, params, label) => {
+      if (label === "New Google" && action === "list_calendars") {
+        return { data: { items: [{ ...CALENDAR_LIST.items[0], id: second }] }, service, action };
+      }
+      if (label === "New Google" && action === "list_events") {
+        waiting += 1;
+        await reads.promise;
+      }
+      return originalService(service, action, params, label);
+    });
+    bridge.events[second] = [{
+      id: "new-busy", status: "confirmed", summary: "New calendar meeting",
+      start: { dateTime: "2026-11-23T12:00:00-05:00" }, end: { dateTime: "2026-11-23T13:00:00-05:00" },
+    }];
+
+    let refreshing: Promise<void>;
+    await act(async () => { refreshing = runtime.store.loadAccounts(); });
+    expect(waiting).toBeGreaterThan(0);
+    const availability = screen.getByRole("region", { name: /Free-busy across accounts/ });
+    expect.soft(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
+    expect.soft(within(availability).queryByRole("img", { name: /New Google:/ })).toBeNull();
+    await act(async () => { reads.resolve(); await refreshing; });
+    expect(await screen.findByText("New calendar meeting")).toBeTruthy();
+    expect(within(availability).getByRole("img", { name: "New Google: 1 busy block today" })).toBeTruthy();
+  });
+
+  it("expires availability from the provider read even after a later focus cache hit", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(NOW);
+    Object.assign(bridge, flag);
+    render(<App />);
+    expect(await screen.findByText("Free · 8 h")).toBeTruthy();
+    await settle();
+    const beforeFocus = bridge.callsTo("list_events").length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4 * 60_000);
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(bridge.callsTo("list_events")).toHaveLength(beforeFocus);
+    const originalService = bridge.service.bind(bridge);
+    const reads = Promise.withResolvers<void>();
+    let waiting = 0;
+    vi.spyOn(bridge, "service").mockImplementation(async (service, action, params, label) => {
+      if (action === "list_events") {
+        waiting += 1;
+        await reads.promise;
+      }
+      return originalService(service, action, params, label);
+    });
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(7 * 60_000));
+      expect(waiting).toBeGreaterThan(0);
+      expect(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
+    } finally {
+      await act(async () => { reads.resolve(); });
+    }
+  });
+
+  it("deletes the declined stored proposal even after a new answer replaces it during Undo", async () => {
+    Object.assign(bridge, flag);
+    render(<App />);
+    const original = await screen.findByText("Kickoff with Ana", { selector: ".cal-home__approval-title" });
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    fireEvent.click(within(original.closest("li")!).getByRole("button", { name: "Decline" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    fireEvent.click(toolbarButton("Agent"));
+    bridge.aiReply = () => JSON.stringify({
+      intent: "propose_times", title: "Budget review", attendees: ["ana@example.com"], durationMinutes: 30, count: 1,
+      window: { type: "day", date: { type: "tomorrow" } },
+    });
+    const box = within(screen.getByRole("complementary", { name: "Agent" })).getByRole("textbox", { name: "Ask the agent" });
+    await act(async () => {
+      fireEvent.change(box, { target: { value: "propose a time for a budget review with Ana" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole("button", { name: /Suggested time .*Budget review/ })).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
+    cleanup();
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW + DECLINE_UNDO_MS);
+    render(<App />);
+    await screen.findByRole("heading", { name: /Free-busy across accounts/ });
+    await settle();
+    expect.soft(bridge.tables.calendar_proposals.some((row) => row.id === "p1")).toBe(false);
+    expect(screen.queryByText("Kickoff with Ana", { selector: ".cal-home__approval-title" })).toBeNull();
+  });
+
+  it("disables Open draft in an existing answer during decline and after dismissal", async () => {
+    const { store, getFreeBusy } = createAppRuntime(bridge);
+    await store.init();
+    function ReviewSurfaces() {
+      const state = useCalendarState(store);
+      const declines = usePendingDeclines(store);
+      return <>
+        <CalendarHome state={state} now={NOW} canCreate onView={store.setView} onNew={store.openNewDraft}
+          onProposal={store.openDraftFromProposal} onDecline={store.dismissProposal} declines={declines} readEvents={store.readEventRange} />
+        <CalendarAgentPanel store={store} getFreeBusy={getFreeBusy} isDeclined={(id) => declines.declining.includes(id)} />
+      </>;
+    }
+    render(<ReviewSurfaces />);
+    bridge.aiReply = () => JSON.stringify({
+      intent: "propose_times", title: "Budget review", durationMinutes: 30, count: 1,
+      window: { type: "day", date: { type: "tomorrow" } },
+    });
+    const box = screen.getByRole("textbox", { name: "Ask the agent" });
+    fireEvent.change(box, { target: { value: "propose a time for a budget review with Ana" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const card = await screen.findByRole("article", { name: "Suggested times" });
+    const open = within(card).getByRole<HTMLButtonElement>("button", { name: /^Open draft for / });
+    const decline = () => within(screen.getByText("Budget review", { selector: ".cal-home__approval-title" }).closest("li")!)
+      .getByRole("button", { name: "Decline" });
+    expect(open.disabled).toBe(false);
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    fireEvent.click(decline());
+    expect.soft(open.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(open.disabled).toBe(false);
+    fireEvent.click(decline());
+    await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
+    expect(open.disabled).toBe(true);
+  });
+
+  it("keeps new proposals actionable when undoable and saving declines fill the queue", async () => {
+    const finished = Promise.withResolvers<void>();
+    const remove = vi.spyOn(bridge.db, "delete").mockImplementation(() => finished.promise);
+    const { store } = createAppRuntime(bridge);
+    await store.init();
+    const source = bridge.tables.calendar_proposals[0]!;
+    const proposals = (count: number, offset = 0) => store.receiveProposals(Array.from({ length: count }, (_, index) => ({
+      ...source, id: `proposal-${index + offset}`, title: `Proposal ${index + offset}`,
+      start_at: new Date(NOW + 86_400_000 + (index + offset) * 300_000).toISOString(),
+      end_at: new Date(NOW + 86_400_000 + (index + offset + 1) * 300_000).toISOString(),
+    })));
+    const first = proposals(MAX_PROPOSALS - 1);
+    let start!: ReturnType<typeof usePendingDeclines>["start"];
+    function Review() {
+      const state = useCalendarState(store);
+      const pending = usePendingDeclines(store);
+      start = pending.start;
+      return <>
+        {state.proposals.filter(({ id }) => !pending.declining.includes(id)).map((proposal) =>
+          <button key={proposal.id} type="button" onClick={() => pending.start(proposal)}>Decline {proposal.title}</button>)}
+        <DeclineFeedback pending={pending} attempts={state.proposalDeclines} onRetry={store.dismissProposal} />
+      </>;
+    }
+    render(<Review />);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    try {
+      act(() => { for (const proposal of first) start(proposal); });
+      await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
+      expect(remove).toHaveBeenCalledTimes(MAX_PROPOSALS - 1);
+
+      act(() => { proposals(2, MAX_PROPOSALS); });
+      fireEvent.click(screen.getByRole("button", { name: `Decline Proposal ${MAX_PROPOSALS}` }));
+      const blocked = `Decline Proposal ${MAX_PROPOSALS + 1}`;
+      fireEvent.click(screen.getByRole("button", { name: blocked }));
+      expect.soft(screen.queryByRole("button", { name: blocked })).not.toBeNull();
+      expect.soft(screen.queryByText(/wait for a decline to finish/i)).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
+      expect(remove).toHaveBeenCalledTimes(MAX_PROPOSALS);
+    } finally {
+      await act(async () => finished.resolve());
+    }
+  });
+
+  it("disables the empty home's rabbit action while AI access is checked", async () => {
+    Object.assign(bridge, flag);
+    bridge.integrations = async () => [];
+    const check = Promise.withResolvers<{ version: 1; integrations: boolean; ai: boolean }>();
+    bridge.capabilities = () => check.promise;
+    render(<App />);
+    const card = await screen.findByRole("region", { name: "Connect a calendar" });
+    const rabbit = () => screen.getByRole<HTMLButtonElement>("button", { name: /ask a rabbit|What's my week like\?/ });
+    expect.soft(rabbit().disabled).toBe(true);
+    expect(within(card).getByRole<HTMLButtonElement>("button", { name: "Connect a calendar" }).disabled).toBe(false);
+    await act(async () => { check.resolve({ version: 1, integrations: true, ai: true }); });
+    expect(rabbit().disabled).toBe(false);
+  });
+
+  it("shows why AI is unavailable on the empty home after the check", async () => {
+    Object.assign(bridge, flag);
+    bridge.integrations = async () => [];
+    bridge.capabilities = async () => ({ version: 1, integrations: true, ai: false });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Connect a calendar" });
+    expect(screen.queryByRole("button", { name: /ask a rabbit/ })).toBeNull();
+    expect(screen.getByText(/^AI access is not turned on for Calendar/)).toBeTruthy();
+  });
+
+  it("caps the Home rabbit input at the length the Assistant reads", async () => {
+    Object.assign(bridge, flag);
+    render(<App />);
+    const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "Ask a rabbit" });
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect.soft(input.maxLength).toBe(1_000);
+    const constraint = " Keep Friday clear.";
+    fireEvent.change(input, { target: { value: "x".repeat(1_000 - constraint.length) + constraint } });
+    fireEvent.click(screen.getByRole("button", { name: "Draft it" }));
+    await waitFor(() => expect(bridge.prompts[0]).toContain(constraint));
+  });
+});
 
 describe("Calendar app journey", () => {
   it("loads the owner's Google calendars into the week view with agent proposals highlighted", async () => {

@@ -9,10 +9,10 @@ import { fetchAuthenticatedJson } from "@/lib/requests/http";
 
 const COMPUTERS_UNAVAILABLE_ERROR = "Computers unavailable. Try again.";
 
-/** Includes the owner's connected servers (spec 2707), listed by the names the owner gave them. */
-export function fetchComputers(clerkToken: string): Promise<MatrixComputerList> {
+/** `includeOwned`: paired computers (a Mac) too; Studio v2 lists every computer of the account. */
+export function fetchComputers(clerkToken: string, options: { includeOwned?: boolean } = {}): Promise<MatrixComputerList> {
   return fetchAuthenticatedJson({
-    url: `${HOSTED_GATEWAY_URL}/api/auth/computers?include=owned`,
+    url: `${HOSTED_GATEWAY_URL}/api/auth/computers${options.includeOwned ? "?include=owned" : ""}`,
     token: clerkToken,
     schema: MatrixComputerListSchema,
     errorMessage: COMPUTERS_UNAVAILABLE_ERROR,

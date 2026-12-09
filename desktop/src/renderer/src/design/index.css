@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @source "../../../../../packages/ui/src/desktop-top-bar.tsx";
 @source "../../../../../packages/ui/src/desktop-agent-inbox.tsx";
+@source "../../../../../packages/ui/src/agents";
 @source "../../../../../packages/ui/src/getting-started-pill.tsx";
 @source "../../../../../packages/ui/src/integrations";
 @source "../../../../../packages/ui/src/chat-import";
@@ -22,9 +23,12 @@
 @import "@fontsource/jetbrains-mono/500.css";
 @import "./tokens.css";
 @import "@matrix-os/ui/onboarding-widget.css";
+@import "@matrix-os/ui/matrix-agent.css";
+@import "@matrix-os/ui/voice-settings.css";
 @import "@matrix-os/ui/get-started.css";
 @import "./brand-fonts.css";
 @import "@matrix-os/ui/chat-agents.css";
+@import "@matrix-os/ui/rabbits.css";
 @import "@matrix-os/ui/styles.css";
 @import "@matrix-os/ui/chat-composer.css";
 @import "@matrix-os/ui/chat-import.css";

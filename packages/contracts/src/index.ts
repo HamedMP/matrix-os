@@ -90,6 +90,8 @@ export * from "#collaboration-resources";
 export * from "#organization-billing";
 export * from "#organization-drive";
 export * from "#organization-management";
+export * from "#team-org";
+export * from "#fleet";
 export * from "#organization-mcp";
 export * from "#core-repo";
 export * from "#custom-mcp-policy";
@@ -1485,10 +1487,17 @@ export type {
 
 export { resolveChatMessageLink, resolveChatAppReference } from "#chat-links";
 export * from "#messaging-settings";
+export * from "#messaging-v2";
 export { ShareSnapshotSchema, ShareTokenSchema, shareHtml, isPublicShareLink, type ShareSnapshot } from "#chat-sharing";
 export * from "#terminal-keyboard";
 
 export * from "#file-download";
+export * from "#desktop-extras";
+export * from "#files-api";
+export * from "#file-jobs";
+export * from "#settings-deep-link";
+export * from "#routed-browser";
+export * from "#desktop-events";
 
 export * from "#custom-mcp-availability";
 

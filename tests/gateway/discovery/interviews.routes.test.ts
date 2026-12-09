@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Hono } from "hono";
+import { randomBytes } from "node:crypto";
+import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationListSchema, ProgrammeInvitationListSchema } from "../../../packages/contracts/src/discovery/index.js";
+import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
+import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
+import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
+import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
+
+const ready = { ...defaultInterviewDraft(["Finance"]), title: "How we pay suppliers", goals: ["Map every step from invoice received to paid"], topics: [{ id: "receiving", title: "Receiving invoices", required: true, questions: [] }] };
+const person = (i: number) => ({ kind: "external" as const, email: `person${i}@acme.example`, displayName: `Person ${i}`, roleLabel: "AP clerk", teamLabel: "Finance" });
+
+describe("/api/discovery interviews and invitations", () => {
+  let handle: Awaited<ReturnType<typeof createTestDb>>;
+  let runtime: DiscoveryRuntime;
+  let app: Hono;
+  let clock: Date;
+  let sent: Array<{ to: string; reminder: boolean }>;
+  let inbox: Array<{ actorId: string; reminder: boolean }>;
+  let pid: string;
+
+  beforeEach(async () => {
+    handle = await createTestDb();
+    clock = new Date("2026-12-08T09:00:00.000Z");
+    sent = [];
+    inbox = [];
+    runtime = await startDiscovery({
+      kysely: handle.db, ownerId: "owner_1", hostLabel: "this computer", gate: staticGate("all"), resolveActor: headerActor,
+      hostKey: hostKeyFromBytes(randomBytes(32)), now: () => clock,
+      mailer: { sendInvite: async ({ to, reminder }) => { sent.push({ to, reminder }); } },
+      inbox: { push: async ({ actorId, reminder }) => { inbox.push({ actorId, reminder }); } },
+    });
+    app = new Hono().route("/api/discovery", runtime.routes);
+    pid = (await (await app.request(req("/api/discovery/programmes", { method: "POST", body: programmeBody }))).json()).programme.id;
+  });
+  afterEach(async () => { await runtime.close(); await handle.destroy(); });
+
+  const base = () => `/api/discovery/programmes/${pid}/interviews`;
+  async function published() {
+    const created = InterviewSchema.parse(await (await app.request(req(base(), { method: "POST", body: { draft: ready } }))).json());
+    const res = await app.request(req(`${base()}/${created.id}/publish`, { method: "POST", body: { baseRevision: created.revision } }));
+    return InterviewSchema.parse(await res.json());
+  }
+
+  it("saves an incomplete draft but refuses to publish it", async () => {
+    const res = await app.request(req(base(), { method: "POST", body: { draft: defaultInterviewDraft(["Finance"]) } }));
+    expect(res.status).toBe(201);
+    const draft = InterviewSchema.parse(await res.json());
+    expect(draft.status).toBe("draft");
+    const publish = await app.request(req(`${base()}/${draft.id}/publish`, { method: "POST", body: { baseRevision: 1 } }));
+    expect(publish.status).toBe(400);
+  });
+
+  it("revision-checks saves and publish: a stale base gets 409 with the current interview", async () => {
+    const draft = InterviewSchema.parse(await (await app.request(req(base(), { method: "POST", body: { draft: ready } }))).json());
+    const saved = await app.request(req(`${base()}/${draft.id}`, { method: "PUT", body: { baseRevision: 1, draft: { ...ready, purpose: "Mine" } } }));
+    expect(saved.status).toBe(200);
+    const stale = await app.request(req(`${base()}/${draft.id}`, { method: "PUT", body: { baseRevision: 1, draft: { ...ready, purpose: "Theirs" } } }));
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).current.draft.purpose).toBe("Mine");
+    const publishStale = await app.request(req(`${base()}/${draft.id}/publish`, { method: "POST", body: { baseRevision: 1 } }));
+    expect(publishStale.status).toBe(409);
+  });
+
+  it("makes member writes forbidden", async () => {
+    expect((await app.request(req(base(), { method: "POST", actor: "member", body: { draft: ready } }))).status).toBe(403);
+  });
+
+  it("invites idempotently, even for two concurrent identical batches", async () => {
+    const interview = await published();
+    const batch = { people: [person(1), person(2), { ...person(1), email: "PERSON1@acme.example" }] };
+    const results = await Promise.all([0, 1].map(() => app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: batch }))));
+    const bodies = await Promise.all(results.map((r) => r.json()));
+    expect(bodies.reduce((sum, b) => sum + b.added, 0)).toBe(2);
+    const list = InvitationListSchema.parse(await (await app.request(req(`${base()}/${interview.id}/invitations`))).json());
+    expect(list.items).toHaveLength(2);
+    expect(list.counts.invited).toBe(2);
+    expect(sent.map((s) => s.to).sort()).toEqual(["person1@acme.example", "person2@acme.example"]);
+  });
+
+  it("stores outside emails as an HMAC and ciphertext, never in plain text", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(7)] } }));
+    const rows = await handle.db.selectFrom("discovery_participants").selectAll().execute();
+    expect(JSON.stringify(rows)).not.toContain("person7@acme.example");
+    expect(rows[0].email_hmac).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("only invites to a published interview", async () => {
+    const draft = InterviewSchema.parse(await (await app.request(req(base(), { method: "POST", body: { draft: ready } }))).json());
+    expect((await app.request(req(`${base()}/${draft.id}/invitations`, { method: "POST", body: { people: [person(1)] } }))).status).toBe(400);
+  });
+
+  it("sends members an inbox item instead of an email", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [{ kind: "member", actorId: "user_9", displayName: "Maya Lind", roleLabel: "Finance lead", teamLabel: "Finance" }] } }));
+    expect(inbox).toEqual([{ actorId: "user_9", reminder: false }]);
+    expect(sent).toEqual([]);
+  });
+
+  it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)] } }));
+    const [row] = InvitationListSchema.parse(await (await app.request(req(`${base()}/${interview.id}/invitations`))).json()).items;
+    const remind = () => app.request(req(`${base()}/${interview.id}/invitations/remind`, { method: "POST", body: { invitationIds: [row!.id] } }));
+
+    expect((await (await remind()).json()).skipped).toEqual([{ id: row!.id, reason: "too_soon" }]);
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    const double = await Promise.all([remind(), remind()]);
+    const reminded = (await Promise.all(double.map((r) => r.json()))).flatMap((b) => b.reminded);
+    expect(reminded).toEqual([row!.id]);
+    clock = new Date("2026-12-10T09:00:01.000Z");
+    expect((await (await remind()).json()).reminded).toEqual([row!.id]);
+    clock = new Date("2026-12-12T09:00:00.000Z");
+    expect((await (await remind()).json()).skipped).toEqual([{ id: row!.id, reason: "limit" }]);
+    expect(sent.filter((s) => s.reminder)).toHaveLength(2);
+  });
+
+  it("shows the organiser status by name with no content fields, and feeds home coverage", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1), person(2)] } }));
+    const list = await (await app.request(req(`${base()}/${interview.id}/invitations`))).json();
+    expect(Object.keys(list.items[0]).sort()).toEqual(["dueAt", "id", "invitedAt", "lastRemindedAt", "participant", "progress", "remindCount", "status"]);
+    expect(JSON.stringify(list)).not.toContain("@acme.example");
+    const overview = await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json();
+    expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 2 invited" });
+    expect(overview.coverage.find((row: { team: string }) => row.team === "Finance")).toMatchObject({ invited: 2, done: 0, status: "in_progress" });
+    const status = await (await app.request(req("/api/discovery/status"))).json();
+    expect(status.counts.interviews).toBe(1);
+  });
+
+  it("keeps a retried batch idempotent at the invitation cap, and counts only new rows against it", async () => {
+    const limits = INTERVIEW_LIMITS as { invitesPerProgrammeMax: number };
+    const saved = limits.invitesPerProgrammeMax;
+    limits.invitesPerProgrammeMax = 2;
+    try {
+      const interview = await published();
+      const send = (people: unknown[]) => app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people } }));
+      expect((await send([person(1), person(2)])).ok).toBe(true);
+      const retry = await send([person(1), person(2)]);
+      expect(retry.ok).toBe(true);
+      expect(await retry.json()).toEqual({ added: 0, alreadyInvited: 2 });
+      expect((await send([person(1), person(3)])).status).toBe(429);
+    } finally {
+      limits.invitesPerProgrammeMax = saved;
+    }
+  });
+
+  it("keeps publishedAt empty when a never-published draft is archived", async () => {
+    const draft = InterviewSchema.parse(await (await app.request(req(base(), { method: "POST", body: { draft: ready } }))).json());
+    const res = await app.request(req(`${base()}/${draft.id}/archive`, { method: "POST", body: { baseRevision: draft.revision } }));
+    const json = await res.json();
+    expect([res.status, json]).toEqual([200, expect.anything()]);
+    const archived = InterviewSchema.parse(json);
+    expect(archived).toMatchObject({ status: "archived", publishedAt: null });
+  });
+
+  it("counts a team called __proto__ as a team, without touching shared objects", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [{ ...person(1), teamLabel: "__proto__" }] } }));
+    const coverage = await runtime.interviews!.coverage(pid);
+    expect(Object.keys(coverage.byTeam)).toEqual(["__proto__"]);
+    expect(coverage.byTeam["__proto__"]).toEqual({ invited: 1, done: 0 });
+    expect(({} as Record<string, unknown>).invited).toBeUndefined();
+  });
+
+  it("caps interviews per programme so one page lists them all", async () => {
+    const limits = INTERVIEW_LIMITS as { interviewsPerProgrammeMax: number };
+    const saved = limits.interviewsPerProgrammeMax;
+    limits.interviewsPerProgrammeMax = 2;
+    try {
+      for (let i = 0; i < 2; i++) expect((await app.request(req(base(), { method: "POST", body: { draft: ready } }))).status).toBe(201);
+      const third = await app.request(req(base(), { method: "POST", body: { draft: ready } }));
+      expect(third.status).toBe(429);
+    } finally {
+      limits.interviewsPerProgrammeMax = saved;
+    }
+  });
+
+  it("spends no reminder when the email key cannot load", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)] } }));
+    clock = new Date("2026-12-09T10:00:00.000Z");
+    const broken = new InterviewService({ db: handle.db as never, hostKey: async () => { throw new Error("key unavailable"); }, now: () => clock });
+    const [row] = await handle.db.selectFrom("discovery_invitations").select(["id"]).execute();
+    await expect(broken.remind(pid, interview.id, [row.id])).rejects.toThrow();
+    const after = await handle.db.selectFrom("discovery_invitations").select(["remind_count", "last_reminded_at"]).where("id", "=", row.id).executeTakeFirstOrThrow();
+    expect(after).toEqual({ remind_count: 0, last_reminded_at: null });
+  });
+
+  it("returns the due date that was saved, also east of UTC", async () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      const interview = await published();
+      await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)], dueAt: "2026-12-20" } }));
+      const list = InvitationListSchema.parse(await (await app.request(req(`${base()}/${interview.id}/invitations`))).json());
+      expect(list.items[0]!.dueAt).toBe("2026-12-20");
+    } finally {
+      process.env.TZ = tz;
+    }
+  });
+
+  it("lists the programme's invitations by status and team for home count links", async () => {
+    const first = await published();
+    const second = await published();
+    await app.request(req(`${base()}/${first.id}/invitations`, { method: "POST", body: { people: [person(1), { ...person(2), teamLabel: "Operations" }] } }));
+    await app.request(req(`${base()}/${second.id}/invitations`, { method: "POST", body: { people: [person(3)] } }));
+    const [done] = await handle.db.selectFrom("discovery_invitations").select("id").where("interview_id", "=", second.id).execute();
+    await handle.db.updateTable("discovery_invitations").set({ status: "done" }).where("id", "=", done.id).execute();
+    const list = (query: string, actor?: "member") => app.request(req(`/api/discovery/programmes/${pid}/invitations${query}`, actor ? { actor } : {}));
+    const byStatus = ProgrammeInvitationListSchema.parse(await (await list("?status=done")).json());
+    expect(byStatus).toMatchObject({ total: 1, items: [{ interviewId: second.id, status: "done", participant: { teamLabel: "Finance" } }] });
+    const byTeam = ProgrammeInvitationListSchema.parse(await (await list("?team=Operations")).json());
+    expect(byTeam.items.map((i) => i.participant.displayName)).toEqual(["Person 2"]);
+    expect(ProgrammeInvitationListSchema.parse(await (await list("")).json()).total).toBe(3);
+    expect((await list("?status=bogus")).status).toBe(400);
+    expect((await list("?status=done", "member")).status).toBe(403);
+    expect(JSON.stringify(byStatus)).not.toContain("@acme.example");
+  });
+
+  it("lists voice personas without provider names", async () => {
+    const res = await (await app.request(req("/api/discovery/voice/personas"))).json();
+    expect(res.items).toEqual(["Juniper", "Sage", "Ember", "Atlas"]);
+  });
+});

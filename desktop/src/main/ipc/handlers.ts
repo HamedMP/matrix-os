@@ -28,6 +28,8 @@ export interface HandlerContext {
   store: LocalStore;
   shortcuts: Pick<ShortcutService, "snapshot" | "set" | "setRecording" | "setTerminalClaims">;
   embeds: EmbedService;
+  /** WS-9 C3: the routed browser's network log and DevTools, resolved before registration; the channels exist only with it. */
+  routedBrowserTools?: { networkLog(slot: string): Array<{ at: number; method: string; url: string; status: number | null; error?: string; resourceType?: string; via: string }>; openDevTools(slot: string, url: string): boolean } | null;
   openExternal: (url: string) => Promise<void>;
   setBadgeCount: (count: number, session: InvokeRequest<"badge:set">["session"]) => void;
   notify: (input: InvokeRequest<"notify">) => void;
@@ -44,6 +46,8 @@ export interface HandlerContext {
   /** Brings the main window forward, opening Settings there when asked. */
   focusMainWindow: (to?: "settings") => void;
   setTitlebarOverlay: (colors: InvokeRequest<"window:set-titlebar-overlay">) => void;
+  /** Native window theme from the applied Appearance (nativeTheme + window backgrounds). */
+  setWindowAppearance?: (appearance: InvokeRequest<"window:set-appearance">) => void;
   getWhatsNew: () => Promise<{
     release: DesktopReleaseNotes | null;
     shouldOpen: boolean;
@@ -354,6 +358,11 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
     ctx.setTitlebarOverlay(colors);
     return { ok: true };
   });
+  handle("window:set-appearance", (appearance) => {
+    if (!ctx.setWindowAppearance) return { ok: false };
+    ctx.setWindowAppearance(appearance);
+    return { ok: true };
+  });
   handle("state:get", async ({ key }) => ({
     value: await ctx.store.get(key as LocalStoreKey),
   }));
@@ -464,7 +473,13 @@ export function registerIpcHandlers(ipcMain: IpcMainLike, ctx: HandlerContext): 
   handle("embed:deactivate", ({ embedId }) => ctx.embeds.deactivate(embedId));
   handle("embed:suspend-all", () => ({ ok: ctx.embeds.suspendAll() }));
   handle("embed:reload", async ({ embedId }) => ({ ok: await ctx.embeds.reload(embedId) }));
+  const routedTools = ctx.routedBrowserTools;
+  if (routedTools) {
+    handle("browser:network-log", ({ slot }) => ({ entries: routedTools.networkLog(slot) }));
+    handle("browser:open-devtools", ({ slot, url }) => ({ ok: routedTools.openDevTools(slot, url) }));
+  }
   handle("embed:close", ({ embedId }) => ({ ok: ctx.embeds.close(embedId) }));
+  handle("embed:set-presentation", ({ embedId, presentation }) => ({ ok: ctx.embeds.setPresentation(embedId, presentation) }));
   handle("embed:retry-auth", async ({ embedId }) => {
     try {
       return { ok: await ctx.embeds.retryAuth(embedId) };

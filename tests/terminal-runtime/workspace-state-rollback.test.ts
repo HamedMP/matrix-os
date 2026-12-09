@@ -1,16 +1,17 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TerminalRuntime,
   type ZellijAttachment,
   type ZellijObserver,
   type ZellijRuntimeAdapter,
 } from "../../packages/terminal-runtime/src/runtime.js";
-import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
+import { TerminalStateCorruptError, TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
 import { TerminalExitRecorder } from "../../packages/terminal-runtime/src/exit-recorder.js";
 import { TerminalWorkspaceStore as PreStackStore } from "./fixtures/pre-2706-workspace-store.js";
+import { createTerminalDirectory } from "../../packages/terminal-runtime/src/terminal-directory.js";
 
 // Fault detected (review of #3540 and #3542): spec 2706's launch facts were
 // saved in the strict schemaVersion 2 workspace file, so after a host-bundle
@@ -105,6 +106,104 @@ describe("terminal workspace state across a rollback", () => {
     expect(await readFile(statePath(homePath), "utf8")).not.toMatch(/heldOnExit/);
     await expect(new PreStackStore({ homePath }).listWorkspaces()).resolves.toBeTruthy();
     expect((await store.getRuntimeWorkspace(workspace.id))!.tabs[shell.id]!.heldOnExit).toBe(false);
+  });
+
+  // Fault detected (Codex review of stack #4094, P0-1): a herdr workspace in the
+  // shared state file made the previous release reject every Zellij workspace.
+  it("keeps Zellij workspaces readable by the previous release once a herdr workspace exists", async () => {
+    const homePath = await home();
+    const { workspace } = await writeWithCurrentRuntime(homePath);
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const onHerdr = await store.ensureWorkspace({ projectId: "next" });
+    const ref = { workspaceId: onHerdr.id, tabId: (await store.createTab(onHerdr.id, { name: "shell", cwd: "" })).id };
+    await store.activateTab(ref, { tabId: 7, paneId: "terminal_7" });
+    expect(await readFile(statePath(homePath), "utf8")).not.toMatch(/matrix-h-|"engine"/);
+
+    // The rolled-back release reads and rewrites the state; it never sees the herdr workspace.
+    const previous = new PreStackStore({ homePath });
+    expect((await previous.listWorkspaces()).map((entry) => entry.id)).toEqual([workspace.id]);
+    await previous.ensureWorkspace({ projectId: "other" });
+
+    const current = new TerminalWorkspaceStore({ homePath });
+    expect(await current.listWorkspaces()).toHaveLength(3);
+    const restored = await current.getRuntimeWorkspace(onHerdr.id);
+    expect(restored).toMatchObject({ engine: "herdr", zellijSessionName: expect.stringMatching(/^matrix-h-/) });
+    expect(restored!.tabs[ref.tabId]).toMatchObject({ zellijPaneId: "terminal_7", heldOnExit: false });
+  });
+
+  // Fault detected (Greptile on #4086): the rolled-back release made a workspace
+  // for the same project, and the next save dropped the hidden herdr workspace.
+  it("keeps a herdr workspace on disk while a rolled-back release's workspace hides it", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const onHerdr = await store.ensureWorkspace({ projectId: "next" });
+    const tab = await store.createTab(onHerdr.id, { name: "shell", cwd: "" });
+    const onZellij = await new PreStackStore({ homePath }).ensureWorkspace({ projectId: "next" });
+
+    const current = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    await current.ensureWorkspace({ projectId: "other" });
+    expect((await current.listWorkspaces()).map((entry) => entry.id)).not.toContain(onHerdr.id);
+    await current.removeWorkspace(onZellij.id);
+    expect((await current.getRuntimeWorkspace(onHerdr.id))?.tabs[tab.id]).toMatchObject({ name: "shell" });
+  });
+
+  // Fault detected (Codex review of stack #4094, round 2, P0-1): downgrade, a workspace
+  // made for the same project by the old release, then upgrade. Both records must survive
+  // every later save with their live tabs, and the hidden one must be reported, not silent.
+  it("keeps both workspaces of a project and their live tabs across downgrade and upgrade, and reports the hidden one", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const onHerdr = await store.ensureWorkspace({ projectId: "next" });
+    const herdrTab = await store.createTab(onHerdr.id, { name: "agent", cwd: "" });
+    await store.activateTab({ workspaceId: onHerdr.id, tabId: herdrTab.id }, { tabId: 7, paneId: "terminal_7" });
+
+    const previous = new PreStackStore({ homePath });
+    const onZellij = await previous.ensureWorkspace({ projectId: "next" });
+    const zellijTab = await previous.createTab(onZellij.id, { name: "shell", cwd: "" });
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const current = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+      await current.renameTab({ workspaceId: onZellij.id, tabId: zellijTab.id }, { name: "renamed", baseRevision: zellijTab.revision });
+      await current.ensureWorkspace({ projectId: "other" });
+      expect(warn.mock.calls.filter(([message]) => String(message).includes("hidden behind a zellij workspace"))).toEqual([[expect.any(String), 1]]);
+      const sidecar = JSON.parse(await readFile(join(homePath, "system", "terminal-workspaces", "herdr-workspaces.json"), "utf8"));
+      expect(sidecar.workspaces[onHerdr.id].tabs[herdrTab.id]).toMatchObject({ zellijPaneId: "terminal_7", status: "running" });
+      expect((await current.getRuntimeWorkspace(onZellij.id))!.tabs[zellijTab.id]).toMatchObject({ name: "renamed" });
+
+      await current.removeWorkspace(onZellij.id);
+      expect((await current.getRuntimeWorkspace(onHerdr.id))!.tabs[herdrTab.id]).toMatchObject({ zellijPaneId: "terminal_7", status: "running" });
+    } finally { warn.mockRestore(); }
+  });
+
+  it("fails closed on an unreadable herdr workspace file instead of forgetting herdr workspaces", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    await store.ensureWorkspace({ projectId: "next" });
+    const sidecar = join(homePath, "system", "terminal-workspaces", "herdr-workspaces.json");
+    await rm(sidecar);
+    await symlink(statePath(homePath), sidecar);
+    await expect(new TerminalWorkspaceStore({ homePath }).listWorkspaces()).rejects.toThrow(TerminalStateCorruptError);
+  });
+
+  // Fault detected (review of #4088): spec 2772's address numbers and spaces
+  // were saved in the strict state file, which the previous runtime rejects.
+  it("keeps address facts out of the state file the previous runtime reads, and keeps them across its writes", async () => {
+    const homePath = await home();
+    const { store, workspace, shell, command } = await writeWithCurrentRuntime(homePath);
+    const directory = createTerminalDirectory({ store, projectFolder: async () => "/home/m/site" });
+    const addresses = Object.fromEntries((await directory.list()).map((entry) => [entry.ref.tabId, entry.localAddress]));
+    expect(addresses).toEqual({ [shell.id]: "site/1", [command.id]: "site/2" });
+    expect(await readFile(statePath(homePath), "utf8")).not.toMatch(/addressNumber|nextAddressNumber|addressSpace|retiredAddressSpaces/);
+
+    const previous = new PreStackStore({ homePath });
+    await previous.renameTab({ workspaceId: workspace.id, tabId: shell.id }, { name: "renamed", baseRevision: (await previous.getTab({ workspaceId: workspace.id, tabId: shell.id }))!.revision });
+    const third = await previous.createTab(workspace.id, { name: "made after rollback", cwd: "" });
+
+    const current = new TerminalWorkspaceStore({ homePath });
+    const after = Object.fromEntries((await createTerminalDirectory({ store: current, projectFolder: async () => "/elsewhere/renamed" }).list())
+      .map((entry) => [entry.ref.tabId, entry.localAddress]));
+    expect(after).toEqual({ [shell.id]: "site/1", [command.id]: "site/2", [third.id]: "site/3" });
   });
 
   it("treats an unreadable launch facts file as older state instead of failing", async () => {

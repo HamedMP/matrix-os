@@ -1,13 +1,31 @@
-import { getThemeVariant, FONT_OPTIONS, MONO_FONT_OPTIONS, RETIRED_THEME_IDS } from './index.js';
+import { getThemeVariant, FONT_OPTIONS, MONO_FONT_OPTIONS, RETIRED_THEME_IDS, isDataThemeId } from './index.js';
+import { deriveThemeVariant, type ThemeDerivationInput } from './derive.js';
 import { legacyThemeMode } from './customization.js';
 import { themeSemantics } from './semantics.js';
 import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearancePreferences } from './preferences.js';
 
+type DataTheme = ThemeDerivationInput & { base: 'light' | 'dark' };
+
+/** Resolve the same colours for Web, theme previews and gateway contrast checks. */
+export function deriveEffectiveThemeVariant(
+  appearance: Pick<AppearancePreferences, 'themeId' | 'accent' | 'customTheme'>,
+  mode: 'light' | 'dark',
+  dataTheme?: DataTheme | null,
+) {
+  const file = isDataThemeId(appearance.themeId) ? dataTheme : null;
+  let variant = getThemeVariant(file ? 'matrix' : appearance.themeId, mode, appearance.customTheme);
+  if (file) {
+    // The file is designed for one mode. The other mode uses Matrix with its accent.
+    variant = deriveThemeVariant(variant, file.base === mode ? file : file.accent ? { accent: file.accent } : {});
+  }
+  return appearance.accent ? deriveThemeVariant(variant, { accent: appearance.accent }) : variant;
+}
+
 /** Compatibility projection for the file-backed Web Canvas/Web Desktop theme. */
-export function buildWebTheme(input: AppearancePreferences = DEFAULT_APPEARANCE, systemDark = false) {
+export function buildWebTheme(input: AppearancePreferences = DEFAULT_APPEARANCE, systemDark = false, dataTheme?: DataTheme) {
   const appearance = normalizeAppearance(input);
   const mode = appearance.mode === 'system' ? systemDark ? 'dark' : 'light' : appearance.mode;
-  const { chrome: c } = getThemeVariant(appearance.themeId, mode, appearance.customTheme);
+  const { chrome: c } = deriveEffectiveThemeVariant(appearance, mode, dataTheme);
   const semantic = themeSemantics(c, appearance.themeId);
   return {
     name: appearance.themeId, mode, appearance,

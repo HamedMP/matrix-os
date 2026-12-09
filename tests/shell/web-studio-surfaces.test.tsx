@@ -6,7 +6,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/components/AppViewer", () => ({ AppViewer: ({ path }: { path: string }) => <div>{`appviewer:${path}`}</div> }));
+vi.mock("@/components/AppViewer", () => ({ AppViewer: ({ path, onOpenApp }: { path: string; onOpenApp?: (name: string, path: string) => void }) => <div>{`appviewer:${path}`}<button type="button" onClick={() => onOpenApp?.("Desktop", "__os-view-desktop__")}>open desktop</button></div> }));
 vi.mock("@/components/terminal/TerminalApp", () => ({ TerminalApp: () => <div>terminal</div> }));
 vi.mock("@/components/file-browser/FileBrowser", () => ({ FileBrowser: () => <div>files</div> }));
 vi.mock("@/components/preview-window/PreviewWindow", () => ({ PreviewWindow: () => <div>preview</div> }));
@@ -40,5 +40,17 @@ describe("Web Studio tab surfaces", () => {
   it("an installed app still uses AppViewer", () => {
     render(<WebTabSurface win={win("apps/notes/index.html")} active />);
     expect(screen.getByText("appviewer:apps/notes/index.html")).toBeInTheDocument();
+  });
+
+  // Fault: an app asking for Web Desktop from inside Studio only changed the Desktop mode, so the user stayed in Studio.
+  it("an app's request for a Desktop/Canvas destination leaves Studio", async () => {
+    const { OS_VIEW_DESTINATION_PATHS } = await import("@matrix-os/contracts");
+    const { useWebStudioShell } = await import("../../shell/src/stores/studio/studio-shell");
+    const { fireEvent } = await import("@testing-library/react");
+    expect(OS_VIEW_DESTINATION_PATHS.desktop).toBe("__os-view-desktop__");
+    useWebStudioShell.setState({ active: true });
+    render(<WebTabSurface win={win("apps/notes/index.html")} active />);
+    fireEvent.click(screen.getByRole("button", { name: "open desktop" }));
+    expect(useWebStudioShell.getState().active).toBe(false);
   });
 });

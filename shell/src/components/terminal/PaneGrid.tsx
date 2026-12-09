@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { TerminalPane } from "./TerminalPane";
 import { isHerdrRefKey } from "./herdr-shell-session";
+import type { TerminalPaneOwnership } from "./terminal-pane-types";
 import type { PaneNode } from "@/stores/terminal-store";
 import type { Theme } from "@/hooks/useTheme";
 
@@ -17,13 +18,14 @@ interface PaneGridProps {
   shouldDestroyPane?: (paneId: string) => boolean | string;
   allowRemoteResize?: boolean;
   suppressNativeKeyboard?: boolean;
+  ownership?: TerminalPaneOwnership;
   canvasZoom?: number;
   unavailableSessionIds?: string[];
   onRecoverSession?: (sessionId: string, cwd: string) => Promise<boolean>;
   onSessionEnded?: (sessionId: string) => void;
 }
 
-export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, canvasZoom = 1, unavailableSessionIds = [], onRecoverSession, onSessionEnded }: PaneGridProps) {
+export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds = [], onRecoverSession, onSessionEnded }: PaneGridProps) {
   return (
     <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
       <PaneNodeRenderer
@@ -37,6 +39,7 @@ export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, o
         shouldDestroyPane={shouldDestroyPane}
         allowRemoteResize={allowRemoteResize}
         suppressNativeKeyboard={suppressNativeKeyboard}
+        ownership={ownership}
         canvasZoom={canvasZoom}
         unavailableSessionIds={unavailableSessionIds}
         onRecoverSession={onRecoverSession}
@@ -57,13 +60,14 @@ interface PaneNodeRendererProps {
   shouldDestroyPane?: (paneId: string) => boolean | string;
   allowRemoteResize?: boolean;
   suppressNativeKeyboard?: boolean;
+  ownership?: TerminalPaneOwnership;
   canvasZoom?: number;
   unavailableSessionIds: string[];
   onRecoverSession?: (sessionId: string, cwd: string) => Promise<boolean>;
   onSessionEnded?: (sessionId: string) => void;
 }
 
-function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: PaneNodeRendererProps) {
+function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: PaneNodeRendererProps) {
   if (node.type === "pane") {
     const focused = focusedPaneId === node.id;
     return (
@@ -105,6 +109,7 @@ function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFo
             shouldDestroyOnUnmount={shouldDestroyPane}
             allowRemoteResize={allowRemoteResize}
             suppressNativeKeyboard={suppressNativeKeyboard}
+            ownership={ownership}
             canvasZoom={canvasZoom}
           />
         )}
@@ -127,6 +132,7 @@ function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFo
       shouldDestroyPane={shouldDestroyPane}
       allowRemoteResize={allowRemoteResize}
       suppressNativeKeyboard={suppressNativeKeyboard}
+      ownership={ownership}
       canvasZoom={canvasZoom}
       unavailableSessionIds={unavailableSessionIds}
       onRecoverSession={onRecoverSession}
@@ -149,13 +155,14 @@ interface SplitContainerProps {
   shouldDestroyPane?: (paneId: string) => boolean | string;
   allowRemoteResize?: boolean;
   suppressNativeKeyboard?: boolean;
+  ownership?: TerminalPaneOwnership;
   canvasZoom?: number;
   unavailableSessionIds: string[];
   onRecoverSession?: (sessionId: string, cwd: string) => Promise<boolean>;
   onSessionEnded?: (sessionId: string) => void;
 }
 
-function SplitContainer({ direction, ratio, left, right, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: SplitContainerProps) {
+function SplitContainer({ direction, ratio, left, right, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: SplitContainerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   // react-doctor-disable-next-line react-doctor/no-derived-useState -- local drag buffer, not a mirror of `ratio`: it is seeded from the prop, then diverges live as the user drags the split divider (setCurrentRatio in onMouseMove). It must NOT stay in sync with `ratio` or the divider would snap back mid-drag; it holds uncommitted pointer-driven layout state.
   const [currentRatio, setCurrentRatio] = useState(ratio);
@@ -210,6 +217,7 @@ function SplitContainer({ direction, ratio, left, right, theme, focusedPaneId, f
           shouldDestroyPane={shouldDestroyPane}
           allowRemoteResize={allowRemoteResize}
           suppressNativeKeyboard={suppressNativeKeyboard}
+          ownership={ownership}
           canvasZoom={canvasZoom}
           unavailableSessionIds={unavailableSessionIds}
           onRecoverSession={onRecoverSession}
@@ -234,6 +242,7 @@ function SplitContainer({ direction, ratio, left, right, theme, focusedPaneId, f
           shouldDestroyPane={shouldDestroyPane}
           allowRemoteResize={allowRemoteResize}
           suppressNativeKeyboard={suppressNativeKeyboard}
+          ownership={ownership}
           canvasZoom={canvasZoom}
           unavailableSessionIds={unavailableSessionIds}
           onRecoverSession={onRecoverSession}

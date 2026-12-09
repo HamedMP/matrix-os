@@ -105,7 +105,7 @@ it("retains a real view's budget draft/disclosure and fresh display through comm
   });
   for (let index = 0; index < 8; index++) await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
   expect(screen.getByText("$3.00")).toBeVisible();
-  expect.soft(frames.some(text => text.includes("Chat credit unavailable"))).toBe(false);
+  expect.soft(frames.some(text => text.includes("Credit unavailable"))).toBe(false);
   expect(screen.getByRole("textbox", { name: "Monthly budget in USD" })).toBe(input);
   expect(input).toHaveValue("17"); expect(row).toHaveAttribute("aria-expanded", "true");
   expect(workflow.capabilities).toHaveBeenCalledOnce();

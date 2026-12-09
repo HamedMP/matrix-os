@@ -1,9 +1,10 @@
 "use client";
-import { WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { createFetchMessagingTransport, createMessagingClient, MessagingOverviewList, SlackStorageNotice, useMessagingV2, WhatsAppSettingsPanel } from "@matrix-os/ui";
+import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { useAuth } from "@clerk/nextjs";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
-import { useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
 const platformOrigin = process.env.NEXT_PUBLIC_MATRIX_APP_URL;
@@ -35,26 +36,36 @@ function MessagingContent({ children }: { children: React.ReactNode }) {
 }
 function ManagedMessaging() {
   const { userId, sessionId, getToken } = useAuth();
+  const [flagSource] = useState(getShellFeatureFlagSource);
+  const messagingV2 = useMessagingV2(flagSource);
+  const messagingClient = useMemo(() => createMessagingClient(createFetchMessagingTransport(() => getToken())), [getToken]);
   return (
     <MessagingContent>
-      <WhatsAppSettingsPanel
-        platformOrigin={platformOrigin}
-        allowDevelopmentOrigin={allowDevelopmentOrigin}
-        scope={JSON.stringify([userId, sessionId])}
-        load={async () => {
-          if (!userId) throw new Error("Sign in required");
-          const token = await getToken();
-          if (!token) throw new Error("Sign in required");
-          const res = await fetch(WHATSAPP_SETTINGS_PATH, {
-            headers: { authorization: `Bearer ${token}` },
-            signal: AbortSignal.timeout(10000),
-            redirect: "error",
-            cache: "no-store",
-          });
-          if (!res.ok) throw new Error("Connection unavailable");
-          return res.json();
-        }}
-      />
+      {messagingV2 === null ? <p>Checking connection…</p> : messagingV2 ? (
+        <>
+          <MessagingOverviewList key={JSON.stringify([userId, sessionId])} client={messagingClient} />
+          <SlackStorageNotice />
+        </>
+      ) : (
+        <WhatsAppSettingsPanel
+          platformOrigin={platformOrigin}
+          allowDevelopmentOrigin={allowDevelopmentOrigin}
+          scope={JSON.stringify([userId, sessionId])}
+          load={async () => {
+            if (!userId) throw new Error("Sign in required");
+            const token = await getToken();
+            if (!token) throw new Error("Sign in required");
+            const res = await fetch(WHATSAPP_SETTINGS_PATH, {
+              headers: { authorization: `Bearer ${token}` },
+              signal: AbortSignal.timeout(10000),
+              redirect: "error",
+              cache: "no-store",
+            });
+            if (!res.ok) throw new Error("Connection unavailable");
+            return res.json();
+          }}
+        />
+      )}
     </MessagingContent>
   );
 }

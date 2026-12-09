@@ -41,6 +41,8 @@ export interface CustomerHostConfig {
   /** Server-authoritative runtime marker for shared and owner-only PR Preview machines. */
   previewRuntimeEnv?: string;
   supportPublicKey?: string;
+  /** Single-line base64 SPKI DER public verification key. */
+  apiPublicKey?: string;
 }
 
 const SECRET_KEYS = [
@@ -80,7 +82,11 @@ export function renderCloudInitTemplate(template: string, input: CustomerHostCon
   const supportPublicKey = template.includes('{{supportPublicKey}}')
     ? validateSupportPublicKey(input.supportPublicKey ?? '')
     : undefined;
+  if (input.apiPublicKey && !/^[A-Za-z0-9+/]{1,800}={0,2}$/.test(input.apiPublicKey)) {
+    throw new Error('Invalid API verification key encoding');
+  }
   const optionalDefaults: Partial<Record<keyof CustomerHostConfig, string>> = {
+    apiPublicKey: '',
     imageSource: 'clean_image',
     targetBundleSha256: '',
     snapshotSourceVersion: '',

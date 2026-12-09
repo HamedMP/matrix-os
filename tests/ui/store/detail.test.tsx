@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { firstPartyListingFromGalleryApp, type StoreHome, type StoreListingView } from "../../../packages/contracts/src/store/index.js";
+import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
+import { StoreRequestError, createStoreClient, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+import { StoreDiscover } from "../../../packages/ui/src/store/StoreDiscover.js";
+
+afterEach(cleanup);
+
+const base = firstPartyListingFromGalleryApp({ id: "folio", name: "Folio", category: "Money", description: "Receipts, organized.", tagline: "Calmer money", icon: "folio", accent: "forest", services: [], highlights: ["Totals"] }, "2026-12-01T00:00:00.000Z");
+const installed: StoreListingView = { ...base, installed: true, launchPath: "apps/folio" };
+const notInstalled: StoreListingView = { ...base, id: "matrix:notes", slug: "notes", name: "Notes", installed: false };
+const home = (items: StoreListingView[]): StoreHome => ({ featured: null, sections: { topApps: { status: "ok", items }, newThisWeek: { status: "hidden" }, madeByMatrix: { status: "ok", items } }, forYouCandidates: [], asOf: "2026-12-08T01:00:00.000Z", stale: false });
+
+function port(overrides: Partial<StorePort> = {}): StorePort & { ratings: unknown[] } {
+  const ratings: unknown[] = [];
+  return {
+    ratings,
+    flags: async () => ({ enabled: true }),
+    home: async () => home([installed, notInstalled]),
+    catalog: async () => ({ items: [], nextCursor: null, asOf: "2026-12-08T01:00:00.000Z", stale: false }),
+    search: async () => ({ items: [], nextCursor: null, asOf: "2026-12-08T01:00:00.000Z", stale: false, match: "all" }),
+    listing: async id => (id === installed.id ? installed : notInstalled),
+    reviews: async () => ({ rating: { average: 0, count: 0 }, items: [], nextCursor: null }),
+    installed: async () => ({ items: [], nextCursor: null, computer: { name: "Maya's Matrix" } }),
+    publishApps: async () => ({ items: [] }),
+    publisherListings: async () => ({ items: [], available: false }),
+    updates: async () => ({ items: [] }),
+    orgs: async () => ({ items: [] }),
+    orgStore: async () => { throw new Error("unused"); },
+    orgAction: async () => { throw new Error("unused"); },
+    updateApp: async () => { throw new Error("unused"); },
+    draftCreate: async () => { throw new Error("unused"); },
+    draftGet: async () => { throw new Error("unused"); },
+    draftPatch: async () => { throw new Error("unused"); },
+    draftAction: async () => { throw new Error("unused"); },
+    uninstall: async () => { throw new StoreRequestError("unavailable"); },
+    restore: async () => undefined,
+    setRating: async (_id, body) => { ratings.push(body); return { average: 4, count: 1 }; },
+    connections: async () => [],
+    iconUrl: () => "",
+    openApp: () => undefined,
+    buildWithMatrix: () => undefined,
+    installPlan: async () => { throw new StoreRequestError("unavailable"); },
+    installStart: async () => { throw new StoreRequestError("unavailable"); },
+    installJob: async () => { throw new StoreRequestError("unavailable"); },
+    connect: async () => "unavailable",
+    ...overrides,
+  };
+}
+
+describe("Store app detail (79.4) and offline (79.27)", () => {
+  it("shows 'No ratings yet' instead of a zero rating, and lets an installer rate once with an optional review", async () => {
+    const p = port();
+    render(<StoreView port={p} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Folio details" }))[0]!);
+    expect(await screen.findByText("No ratings yet.")).toBeTruthy();
+    expect(screen.queryByText(/★ 0/)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "4 stars" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Your review" }), { target: { value: "Works with my receipts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save rating" }));
+    await screen.findByText("Thanks, your rating is saved.");
+    expect(p.ratings).toEqual([{ type: "rate", rating: 4, review: "Works with my receipts" }]);
+  });
+
+  it("someone who has not installed the app gets no rating control", async () => {
+    render(<StoreView port={port()} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Notes details" }))[0]!);
+    await screen.findByText("No ratings yet.");
+    expect(screen.queryByRole("radiogroup", { name: "Your rating" })).toBeNull();
+  });
+
+  it("Share copies the public listing URL", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<StoreView port={port()} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Folio details" }))[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: "Share Folio" }));
+    await screen.findByText("Link copied");
+    expect(writeText).toHaveBeenCalledWith("https://app.matrix-os.com/store/matrix/folio");
+  });
+
+  it("going offline serves this computer's last home marked offline; a fresh client has nothing to fake", async () => {
+    let online = true;
+    const p = port({ home: async () => { if (!online) throw new StoreRequestError("offline"); return home([installed, notInstalled]); } });
+    const client = createStoreClient(p);
+    const signal = new AbortController().signal;
+    expect((await client.home(signal)).offline).toBeUndefined();
+    online = false;
+    const cached = await client.home(signal);
+    expect(cached).toMatchObject({ offline: true, stale: true, asOf: "2026-12-08T01:00:00.000Z" });
+    await expect(createStoreClient(p).home(signal)).rejects.toMatchObject({ code: "offline" });
+  });
+
+  it("the offline banner says installed apps still work and offers Try again; installed apps keep Open", async () => {
+    const onRetry = vi.fn();
+    render(<StoreDiscover home={{ ...home([installed, notInstalled]), stale: true, offline: true }} onRetry={onRetry} inventory={undefined} iconUrl={() => ""} onSelect={() => undefined} onCategory={() => undefined} onGet={() => undefined} onOpen={() => undefined} />);
+    // Figma 79.27 (live copy pass): "You’re offline · Cached from 10:40 · installs require connection."
+    expect(screen.getByText(/^You’re offline · Cached from .+ · installs require connection\. Your apps work offline\.$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("button", { name: "Open Folio" }).length).toBeGreaterThan(0);
+  });
+
+  it("names every connected integration Made for you uses, Oxford-comma style (79.1 live copy)", () => {
+    const service = (id: string, name: string) => ({ id, name, actions: ["read"] });
+    const planner: StoreListingView = { ...notInstalled, id: "matrix:planner", slug: "planner", name: "Planner",
+      worksWith: [service("gmail", "Gmail"), service("google_calendar", "Calendar"), service("github", "GitHub")] };
+    const inventory = ["gmail", "google_calendar", "github"].map(id => ({ service: id, status: "active" as const }));
+    render(<StoreDiscover home={{ ...home([]), forYouCandidates: [planner] }} inventory={inventory} iconUrl={() => ""} onSelect={() => undefined} onCategory={() => undefined} onGet={() => undefined} onOpen={() => undefined} />);
+    expect(screen.getByText("Ready with Gmail, Calendar, and GitHub")).toBeTruthy();
+  });
+
+  it("opens on the view a launch asks for (⌘K My apps, Publish an app, Search the Store)", async () => {
+    const { unmount } = render(<StoreView port={port()} initialView="my-apps" />);
+    expect(await screen.findByRole("heading", { name: "My apps" })).toBeTruthy();
+    unmount();
+    render(<StoreView port={port()} initialView="search" />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search the Matrix Store" }));
+  });
+});

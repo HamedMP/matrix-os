@@ -19,6 +19,8 @@ export function PageTabs({ items, value, onChange, label }: PageTabsProps) {
     if (next) {
       event.preventDefault();
       onChange(next.id);
+      const list = event.currentTarget;
+      requestAnimationFrame(() => list.querySelector<HTMLButtonElement>(`[data-tab-id="${CSS.escape(next.id)}"]`)?.focus());
     }
   };
   return (
@@ -28,6 +30,7 @@ export function PageTabs({ items, value, onChange, label }: PageTabsProps) {
           key={item.id}
           type="button"
           role="tab"
+          data-tab-id={item.id}
           className="st-page-tab"
           aria-selected={item.id === value}
           tabIndex={item.id === value ? 0 : -1}

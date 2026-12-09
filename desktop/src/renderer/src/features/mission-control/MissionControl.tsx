@@ -20,11 +20,14 @@ import { codingAgentRuntimeScope } from "../../../../shared/coding-agent-project
 import { useShellSessionSync } from "../../lib/shell-session-sync";
 import { preloadAppIcons, useAppsQuery } from "../apps/apps.api";
 import DesktopViewHost from "../studio/DesktopViewHost";
+import { useDesktopAccountTerminalAppearance } from "../terminal/desktop-account-appearance";
 import { moveChatToCreatedProject, projectMoveAuthorityKey } from "../work/work-rail/new-project-chat-move";
 import { useNativeDesktopMode } from "../../stores/native-desktop-mode";
 
 export default function MissionControl() {
   const api = useConnection((s) => s.api);
+  // D42: the account terminal look, once for the signed-in window (Desktop, Canvas and Studio terminals).
+  useDesktopAccountTerminalAppearance(api);
   const platformHost = useConnection((s) => s.platformHost);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
   const runtimeScope = useConnection(codingAgentRuntimeScope);

@@ -1,0 +1,83 @@
+import { useState } from "react";
+import { storeErrorCopy } from "@matrix-os/contracts/store";
+import { StoreRequestError, type StoreClient, type StoreUpdate } from "./store-port.js";
+import { Button } from "../Button.js";
+
+function readable(access: string): string {
+  const [service = "", action = ""] = access.split(".");
+  return `${service.replace(/_/g, " ")}: ${action.replace(/_/g, " ")}`;
+}
+
+/**
+ * R-MY-1/R-MY-5: shown only when updates exist (never "0 updates" as a success). Updates that add
+ * access ask first; an app edited on this computer is never overwritten.
+ */
+export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client: StoreClient; updates: StoreUpdate[]; onUpdated(): void; onRefresh(): void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  // `staleList` is the list the server just refused: Allow appears only once a refreshed list (with
+  // the access and version the server will actually install) is on screen.
+  const [confirming, setConfirming] = useState<{ slug: string; staleList: StoreUpdate[] | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (updates.length === 0) return null;
+  const run = async (update: StoreUpdate, allow: boolean) => {
+    setBusy(update.slug); setError(null);
+    // Allow approves exactly the access listed on this row; anything else the server asks for again.
+    try { await client.updateApp(update.slug, allow, update.toVersion, allow ? update.newAccess : undefined); setConfirming(null); onUpdated(); }
+    catch (failure) {
+      const code = failure instanceof StoreRequestError ? failure.code : "unknown";
+      if (code === "approval_required") { setConfirming({ slug: update.slug, staleList: updates }); onRefresh(); }
+      else setError(code === "conflict" ? `${update.name} was edited on this computer. Update it manually.` : storeErrorCopy(code));
+    } finally { setBusy(null); }
+  };
+  const refreshing = confirming !== null && confirming.staleList === updates;
+  // 79.11 "Update all": only updates that need nothing from the owner (no new access, not edited
+  // here). The rest keep their own button, which asks first.
+  const unattended = updates.filter(update => !update.edited && update.newAccess.length === 0);
+  const updateAll = async () => {
+    setBusy("__all__"); setError(null);
+    const failed: string[] = [];
+    let updated = 0;
+    for (const update of unattended) {
+      try { await client.updateApp(update.slug, false, update.toVersion); updated += 1; }
+      catch (failure) {
+        console.warn("[store] update failed", failure instanceof StoreRequestError ? failure.code : "unknown");
+        failed.push(update.name);
+      }
+    }
+    setBusy(null);
+    if (failed.length > 0) setError(`Couldn't update ${failed.join(", ")}. Try each one again.`);
+    if (updated > 0) onUpdated(); else onRefresh();
+  };
+  return (
+    <section aria-labelledby="mxst-updates" className="mxst-updates">
+      <div className="mxst-section-head">
+        <h3 id="mxst-updates" className="mxst-section-title">Updates available</h3>
+        {unattended.length > 0 ? (
+          <Button variant="secondary" size="sm" disabled={busy !== null} aria-busy={busy === "__all__"} onClick={() => void updateAll()}>Update all ({unattended.length})</Button>
+        ) : null}
+      </div>
+      <ul className="mxst-rows">
+        {updates.map(update => (
+          <li key={update.slug} className="mxst-row">
+            <span className="mxst-row__text">
+              <strong>{update.name}</strong>
+              <span className="mxst-meta">v{update.fromVersion} → v{update.toVersion}</span>
+              {update.newAccess.length > 0 ? <span className="mxst-muted">Adds access to {update.newAccess.map(readable).join(", ")}</span> : null}
+              {update.edited ? <span className="mxst-muted">Edited on this computer · Update manually</span> : null}
+            </span>
+            {update.edited ? null : confirming?.slug === update.slug ? (
+              <span className="mxst-installed__confirm">
+                <Button variant="primary" size="sm" disabled={busy !== null || refreshing} aria-busy={refreshing || undefined} onClick={() => run(update, true)}>{refreshing ? "Checking the latest version…" : "Allow and update"}</Button>
+                <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>Not now</Button>
+              </span>
+            ) : (
+              <Button variant="secondary" size="sm" disabled={busy !== null} aria-busy={busy === update.slug}
+                onClick={() => (update.newAccess.length > 0 ? setConfirming({ slug: update.slug, staleList: null }) : run(update, false))}>Update</Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
+    </section>
+  );
+}

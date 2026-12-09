@@ -4,6 +4,7 @@ import { CanonicalChatIdSchema } from "@matrix-os/contracts";
 import { GetStartedAnswersProvider, GettingStartedVisibilityProvider, resolveRecipeHandoff, type ChatCollaborationView } from "@matrix-os/ui";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useAuth, useUser } from "@clerk/nextjs";
+import { HostedChatDefaultsSession } from "./settings/sections/chat-defaults-session";
 import { useTheme } from "@/hooks/useTheme";
 import { useDesktopConfig } from "@/hooks/useDesktopConfig";
 import { useSourceChatBrowserEntry } from "@/hooks/useSourceChatBrowserEntry";
@@ -18,11 +19,12 @@ import { capturePostHogEvent } from "@/lib/posthog-client";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 
 import { WebViewHost } from "@/components/studio/WebViewHost";
-import { MobileShell } from "@/components/mobile/MobileShell";
+import { MobileShellSwitch } from "@/components/mobile/studio/MobileShellSwitch";
 import { CommandPalette } from "@/components/CommandPalette";
 import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
 import { ShellOwnerNotifications } from "@/components/notifications/WebNotifications";
 import { ApprovalDialog } from "@/components/ApprovalDialog";
+import { AgentNotificationHost } from "@/components/agents/AgentNotificationHost";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { createShellSnapshotScope } from "@/lib/shell-snapshot-cache";
 import { createShellChatNavigationScope } from "@/lib/chat-navigation-scope";
@@ -31,6 +33,7 @@ import { isSelfHostedRuntime, SELF_HOSTED_SHELL_USER_ID } from "@/lib/self-host-
 import { AppSiteOwnerIdentityProvider } from "@/components/app-sites/AppSiteOwnerIdentity";
 import { NativeCollaborationActorProvider } from "@/lib/native-collaboration-identity";
 import { OwnerCollaborationParticipantProvider } from "@/lib/owner-collaboration-participant";
+import { ShellTalkHost } from "./voice/ShellTalkHost";
 
 const LAUNCHABLE_BUILT_IN_PATHS = new Set([
   "__terminal__",
@@ -107,7 +110,9 @@ function ClerkShellHome(props: ShellHomeProps) {
   const { userId, sessionId } = useAuth();
   const { user } = useUser();
   const ownerIdentity = user?.primaryEmailAddress?.emailAddress ?? userId ?? "signed-in-user";
-  return <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />;
+  return <HostedChatDefaultsSession userId={userId} sessionId={sessionId}>
+    <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
+  </HostedChatDefaultsSession>;
 }
 
 function ShellHomeContent({
@@ -231,7 +236,7 @@ function ShellHomeBody({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
             {isMobile ? (
-              <MobileShell
+              <MobileShellSwitch
                 launchAppPath={launchAppPath}
                 sharedTerminalScopeId={sharedTerminalScopeId}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
@@ -251,7 +256,10 @@ function ShellHomeBody({
         </div>
 
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        <ShellTalkHost isMobile={isMobile} />
         <ApprovalDialog />
+        {/* WS-4 agent toasts, above the Desktop/Studio switch so Web Studio gets them too. */}
+        {!isMobile && <AgentNotificationHost />}
       </div>
     </NotificationChatPresenceContext>
     </ChatProvider>

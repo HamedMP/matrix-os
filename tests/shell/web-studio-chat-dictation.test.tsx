@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const flags = vi.hoisted(() => ({ chat: true as boolean | null, voice: true, script: "happy" as "happy" | "denied" | "unavailable" | "error", disposed: 0 }));
 vi.mock("../../shell/src/components/chat/use-web-studio-v2-chat", () => ({ useWebStudioV2Chat: () => flags.chat }));
-vi.mock("../../shell/src/components/studio/use-shell-studio-flags", () => ({ shellFlagLookup: (flag: string) => flag === "studio_v2_voice" && flags.voice }));
+vi.mock("../../shell/src/components/studio/use-shell-studio-flags", () => ({ useShellFlagLookup: () => (flag: string) => flag === "studio_v2_voice" && flags.voice }));
 vi.mock("../../packages/ui/src/speech/chat-dictation-fixture", async (original) => {
   const actual = await original<typeof import("../../packages/ui/src/speech/chat-dictation-fixture")>();
   return { ...actual, createChatDictationFixture: () => {

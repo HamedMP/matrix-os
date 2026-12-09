@@ -84,6 +84,20 @@ describe("funded AI add-on checkout", () => {
     await destroyTestPlatformDb(db);
   });
 
+  it("only starts hosted checkout for the displayed owner and machine", async () => {
+    const checkout = (expectedTarget: {ownerId: string; machineId: string}) => app().request("/billing/ai-credit/checkout", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ packageId: "usd_5", runtimeSlot: identity.runtimeSlot, requestId: crypto.randomUUID(), expectedTarget }),
+    });
+    for (const mismatch of [{ ownerId: "user_b", machineId: identity.machineId }, { ownerId: identity.ownerId, machineId: "replacement" }]) {
+      expect((await checkout(mismatch)).status).toBe(409);
+    }
+    expect(stripe.createAiCreditCheckoutSession).not.toHaveBeenCalled();
+    expect(relayHealthFetch).not.toHaveBeenCalled();
+    expect((await checkout({ ownerId: identity.ownerId, machineId: identity.machineId })).status).toBe(200);
+    expect(stripe.createAiCreditCheckoutSession).toHaveBeenCalledOnce();
+  });
+
   function app(userId: string | null = identity.ownerId, env: NodeJS.ProcessEnv = checkoutEnv) {
     const hono = new Hono();
     hono.route("/billing", createBillingRoutes({

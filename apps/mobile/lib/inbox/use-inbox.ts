@@ -1,0 +1,51 @@
+import { useAuth } from "@clerk/clerk-expo";
+import { useQueries } from "@tanstack/react-query";
+import { useCallback } from "react";
+
+import { FeatureUnsupportedError, useMobileClient } from "@/lib/client";
+import { mergeInbox, type ComputerInboxState, type MergedInbox } from "@/lib/inbox/model";
+import type { StudioComputer } from "@/lib/studio/model";
+
+/** Keyed by the computer's address too: every self-hosted gateway is "self:primary", and one must never show another's items. */
+export const inboxQueryKey = (owner: string, computer: Pick<StudioComputer, "id" | "baseUrl">) => ["agents-inbox", owner, computer.id, computer.baseUrl] as const;
+const INBOX_REFRESH_MS = 10_000;
+
+export interface InboxState {
+  merged: MergedInbox;
+  states: Record<string, ComputerInboxState>;
+  loading: boolean;
+  refresh: () => Promise<void>;
+}
+
+/** The inbox of every reachable computer, each loading and failing on its own (INB-5, MB-I1). */
+export function useInbox(computers: readonly StudioComputer[], now: number): InboxState {
+  const client = useMobileClient();
+  const { userId } = useAuth();
+  const owner = userId ?? "self-hosted";
+  const reachable = computers.filter((computer) => computer.availability !== "unavailable");
+  const queries = useQueries({
+    queries: reachable.map((computer) => ({
+      queryKey: inboxQueryKey(owner, computer),
+      queryFn: async () => ({ ...(await client.computer(computer.id).agents.inbox.list()), asOf: Date.now() }),
+      refetchInterval: INBOX_REFRESH_MS,
+      retry: (failures: number, error: unknown) => !(error instanceof FeatureUnsupportedError) && failures < 1,
+    })),
+  });
+  const states: Record<string, ComputerInboxState> = {};
+  reachable.forEach((computer, index) => {
+    const query = queries[index];
+    if (query?.data) states[computer.id] = { kind: "ok", items: query.data.items, asOf: query.data.asOf, complete: query.data.nextCursor === null };
+    else if (query?.error instanceof FeatureUnsupportedError) states[computer.id] = { kind: "unsupported" };
+    else if (query?.isError) states[computer.id] = { kind: "error" };
+    else states[computer.id] = { kind: "loading" };
+  });
+  const refresh = useCallback(async () => {
+    await Promise.all(queries.map((query) => query.refetch()));
+  }, [queries]);
+  return {
+    merged: mergeInbox(computers.map((c) => ({ id: c.id, label: c.label })), states, now),
+    states,
+    loading: queries.length > 0 && queries.every((query) => query.isPending),
+    refresh,
+  };
+}

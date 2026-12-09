@@ -331,7 +331,7 @@ export function createAppSessionRoutes(opts: {
         handle: identity.handle,
         displayName: identity.displayName,
         email: identity.email,
-        runtimeId: `vps:${provisioned.machineId}`,
+        runtimeId: `${provisioned.substrate === 'metal' ? 'metal' : 'vps'}:${provisioned.machineId}`,
       });
       if (opts.matrixProvisioner) {
         try {

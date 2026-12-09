@@ -1,15 +1,16 @@
 import { useGettingStartedBlocker } from "@matrix-os/ui";
 import { Command } from "cmdk";
 import { Notebook } from "@renderer/lib/hugeicons";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { openNewStudioTerminal, useStudioTabsView } from "../studio/studio-actions";
 import type { AgentThreadSummary, ReviewSummary, RuntimeSummary, TerminalSessionSummary } from "@matrix-os/contracts";
-import { ClipboardCheck, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
+import { ClipboardCheck, FolderOpen, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
 import { useBoard } from "../../stores/board";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
-import { useTabs } from "../../stores/tabs";
+import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useThreads } from "../../stores/threads";
 import { useUi } from "../../stores/ui";
 import { CODING_AGENTS_DESKTOP_WORKSPACE } from "../../lib/feature-flags";
@@ -21,6 +22,7 @@ import { useShortcutLabel } from "../../stores/shortcuts";
 import { openProviderSetupTerminal, providerSetupCommands, type ProviderSetupCommand } from "../coding-agents/provider-setup-terminal";
 import { runtimeTerminalTabs, type RuntimeTerminalTab } from "../../lib/terminal-workspaces";
 import { StudioPaletteGroup } from "../studio/StudioPaletteGroup";
+import { paletteMatchScore } from "@matrix-os/ui/studio/model";
 
 const EMPTY_REVIEWS: ReviewSummary[] = [];
 const MAX_PALETTE_REVIEWS = 10;
@@ -130,6 +132,37 @@ function paletteTerminalCommands(
   return commands;
 }
 
+/**
+ * Closing the palette without moving focus elsewhere (Escape) returns focus to what had it before ⌘K, so the
+ * terminal or composer keeps receiving keys. A command that focuses something else keeps that focus.
+ */
+function useReturnFocusOnClose(open: boolean): void {
+  // The last element focused outside the palette; the palette input autofocuses during the commit that opens
+  // it, before any effect could read what had focus.
+  const returnTo = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const remember = (target: EventTarget | null) => {
+      if (target instanceof HTMLElement && target !== document.body && !target.closest("dialog[aria-label='Command palette'], [cmdk-root]")) returnTo.current = target;
+    };
+    remember(document.activeElement);
+    const onFocusIn = (event: FocusEvent) => remember(event.target);
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
+  useLayoutEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    const target = returnTo.current;
+    const current = document.activeElement;
+    if (target?.isConnected && (!current || current === document.body || !current.isConnected)) target.focus({ preventScroll: true });
+  }, [open]);
+}
+
 export default function CommandPalette() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -141,6 +174,7 @@ export default function CommandPalette() {
   const newThreadLabel = useShortcutLabel("chat.new-thread");
   const settingsLabel = useShortcutLabel("nav.settings");
   useGettingStartedBlocker(open);
+  useReturnFocusOnClose(open);
   const setOpen = useUi((s) => s.setPaletteOpen);
   const openTab = useTabs((s) => s.openTab);
   const focusTab = useTabs((s) => s.focusTab);
@@ -244,6 +278,7 @@ export default function CommandPalette() {
       />
       <Command
         label="Search commands"
+        filter={paletteMatchScore}
         className="fade-in relative z-10 w-[min(760px,calc(100vw-32px))] overflow-hidden rounded-2xl border"
         style={{
           background: "var(--bg-overlay)",
@@ -346,7 +381,12 @@ export default function CommandPalette() {
               />
             ))}
             <PaletteItem icon={<Globe2 size={14} />} label="Open Browser" onSelect={() => run(() => openTab(HOSTED_SHELL_TAB_SPEC))} />
-            <PaletteItem icon={<SquareTerminal size={14} />} label="Open Terminal" onSelect={() => run(() => openTab({ kind: "terminals", title: "Terminal" }))} />
+            <PaletteItem icon={<SquareTerminal size={14} />} label="Open Terminal" onSelect={() => run(() => {
+              // In Studio, the same New terminal as ⌘T: one pane on the selected computer (item 15).
+              if (useStudioTabsView.getState().mounted) void openNewStudioTerminal();
+              else openTab({ kind: "terminals", title: "Terminal" });
+            })} />
+            <PaletteItem icon={<FolderOpen size={14} />} label="Open Files" onSelect={() => run(() => openTab(FILES_WORKSPACE_TAB_SPEC))} />
             <PaletteItem icon={<Notebook size={14} />} label="Open Notes" onSelect={() => run(() => openTab({ kind: "notes", title: "Notes" }))} />
             <PaletteItem
               icon={<LayoutGrid size={14} />}

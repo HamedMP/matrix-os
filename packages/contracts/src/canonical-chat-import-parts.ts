@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { canonicalSafeLabel, canonicalReferenceId } from "#canonical-chat-primitives";
 /** Historical source metadata is read-only; live user input cannot submit these parts. */
 export const ImportedChatProvenancePartSchema = z.object({
-  type: z.literal("import_provenance"), harness: z.enum(["codex", "claude"]), sourceId: z.uuid(),
+  type: z.literal("import_provenance"), harness: z.enum(["codex", "claude", "chatgpt", "claude_ai", "gemini"]), sourceId: z.uuid(),
   sourceKey: z.string().regex(/^[a-f0-9]{64}$/), phase: z.enum(["unknown", "human", "commentary", "final", "tool", "notice", "agent_task"]),
   origin: z.enum(["human", "assistant", "agent_task", "tool", "system"]),
   offset: z.number().int().min(0).max(20 * 1024 ** 3), end: z.number().int().min(1).max(20 * 1024 ** 3),

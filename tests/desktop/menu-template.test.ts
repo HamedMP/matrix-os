@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MenuItemConstructorOptions } from "electron";
-import { resolveShortcuts, type EffectiveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
+import { isMainShortcutAction, resolveShortcuts, SHORTCUT_ACTION_IDS, type EffectiveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
+import { isCarriedByMatcher } from "../../desktop/src/main/shortcuts/input-matcher";
 import { isTerminalWindowKey, terminalWindowKeys } from "@desktop/shared/terminal-window";
 import { createAppMenuTemplate } from "../../desktop/src/main/platform/menu-template";
 import { terminalWindowMenuItems } from "../../desktop/src/main/platform/terminal-menu-items";
@@ -170,8 +171,11 @@ describe("createAppMenuTemplate", () => {
       ["File", "New", "Cmd+N"],
       ["File", "New Tab", "Cmd+T"],
       ["File", "Close Tab", "Cmd+W"],
-      ["File", "New Agent Thread", "Cmd+J"],
+      ["File", "New Agent Thread", "Cmd+Shift+J"],
       ["File", "Open Chat", "Cmd+Shift+O"],
+      ["File", "Matrix Agent", "Cmd+J"],
+      ["File", "Matrix Agent Side Panel", "Cmd+Alt+J"],
+      ["File", "Quick Capture", "Cmd+Shift+C"],
       ["View", "Command Palette", "Cmd+K"],
       ["View", "Go to File", "Cmd+P"],
       ["View", "Terminal", "Cmd+Alt+T"],
@@ -285,6 +289,9 @@ describe("createAppMenuTemplate", () => {
       ["Matrix OS", "Close Selected App", "app.close"],
       ["Matrix OS", "Settings…", "nav.settings"],
       ["File", "New Agent Thread", "chat.new-thread"],
+      ["File", "Matrix Agent", "agent.toggle"],
+      ["File", "Matrix Agent Side Panel", "agent.side-panel"],
+      ["File", "Quick Capture", "brain.capture"],
       ["File", "Close Tab", "tabs.close"],
       ["View", "Terminal", "terminal.focus"],
     ];
@@ -357,7 +364,11 @@ describe("createAppMenuTemplate", () => {
     const fileItems = submenu(template, "File");
     const expectations = [
       ["New", "Ctrl+N"],
-      ["New Agent Thread", "Ctrl+J"],
+      ["New Agent Thread", "Ctrl+Shift+J"],
+      // Ctrl+J is a terminal control chord, so only the menu accelerator carries it here.
+      ["Matrix Agent", "Ctrl+J"],
+      ["Matrix Agent Side Panel", "Ctrl+Alt+J"],
+      ["Quick Capture", "Ctrl+Shift+C"],
       ["New Tab", "Ctrl+T"],
       ["Close Tab", "Ctrl+W"],
       ["Settings…", "Ctrl+,"],
@@ -521,4 +532,43 @@ describe("Terminal window menu", () => {
     expect(items.find((item) => item.label === "Overview")?.accelerator).toBeUndefined();
     expect(items.some((item) => item.accelerator === "Cmd+D")).toBe(false);
   });
+
+  // A native accelerator can fire a press even when the matcher yields the key to a Terminal.
+  it.each(["darwin", "linux", "win32"] as const)("keeps Talk to Matrix clickable without a press-only accelerator on %s", (platform) => {
+    const defaults = options({ platform });
+    const rebound = options({ platform, shortcuts: { ...defaults.shortcuts, "voice.talk": ["Ctrl+G", "Ctrl+H"] } });
+    for (const opts of [defaults, rebound]) {
+      const template = createAppMenuTemplate(opts);
+      const file = submenu(template, "File");
+      const talkItems = file.filter((item) => item.label === "Talk to Matrix");
+      expect(talkItems).toHaveLength(1);
+      for (const binding of opts.shortcuts["voice.talk"]) {
+        expect(accelerators(template, platform)).not.toContain(binding);
+      }
+      click(talkItems[0]);
+      expect(opts.runShortcut).toHaveBeenCalledExactlyOnceWith("voice.talk");
+    }
+  });
+
+  // Fault detected: a shortcut shown in Settings that neither the input matcher nor any
+  // menu accelerator carries can never fire (agent.side-panel, brain.capture, and
+  // agent.toggle's Ctrl+J off macOS were all unreachable).
+  it.each(["darwin", "linux", "win32"] as const)("reaches every main-window binding from the keyboard on %s", (platform) => {
+    const openTerminalWindow = vi.fn();
+    const opts = options({ platform, openTerminalWindow });
+    const items = walk(createAppMenuTemplate(opts));
+    for (const id of SHORTCUT_ACTION_IDS) {
+      if (!isMainShortcutAction(id) || !isShortcutActionAvailable(id, platform)) continue;
+      for (const binding of opts.shortcuts[id] ?? []) {
+        if (isCarriedByMatcher(id, binding)) continue;
+        const item = items.find((candidate) => candidate.accelerator === binding);
+        expect(item, `${id} ${binding}`).toBeTruthy();
+        click(item);
+        // The Terminal window item opens the window directly; every other item runs its action.
+        if (id === "terminal.window") expect(openTerminalWindow).toHaveBeenCalled();
+        else expect(opts.runShortcut, `${id} ${binding}`).toHaveBeenLastCalledWith(id);
+      }
+    }
+  });
 });
+

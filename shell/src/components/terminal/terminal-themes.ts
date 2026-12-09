@@ -493,7 +493,9 @@ export function getTerminalThemePreset(
   };
 }
 
-export function buildXtermTheme(theme: Theme, terminalThemeId: TerminalThemeId): XtermTheme {
+export function buildXtermTheme(theme: Theme, terminalThemeId: TerminalThemeId, account?: XtermTheme | null): XtermTheme {
+  // The account look (studio_v2_terminals) wins over the local picker (spec 2772 B1).
+  if (account) return account;
   if (terminalThemeId !== "system") {
     return getTerminalThemePreset(terminalThemeId);
   }

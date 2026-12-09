@@ -37,6 +37,19 @@ describe("FirstRunGate", () => {
   it("flags off → today's SignIn", async () => {
     await loadGate("");
     expect(screen.getByText("today's sign in")).toBeInTheDocument();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
+  });
+
+  // P1 (Hamed, bugs/electron-welcome-unstyled.md): Studio tokens are scoped to [data-studio-v2], which only
+  // the Studio root set, so Welcome / SSH / Sign in later rendered with every var(--studio-*) undefined.
+  it("Welcome and Sign in later get the Studio tokens (data-studio-v2 on the document root)", async () => {
+    await loadGate("all");
+    expect(screen.getByRole("heading", { name: "Welcome to Matrix" })).toBeInTheDocument();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Get a Matrix computer/ }));
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
+    cleanup();
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
   });
 
   it("first_run kill switch off → SignIn even with the Studio flags on", async () => {
@@ -62,11 +75,23 @@ describe("FirstRunGate", () => {
     expect(stored.firstRun).toMatchObject({ completed: true, choice: "ssh" });
   });
 
-  it("Get a Matrix computer asks for sign-in; Back returns to Welcome", async () => {
+  // P1 (bugs/visual-electron-signin-lands-in-desktop.md): approval flips the app to signed-in and unmounts this
+  // gate before SignInLater's onSignedIn runs, so Studio was never chosen and sign-in landed in the legacy
+  // Desktop. Studio is chosen when the user starts signing in from first run.
+  it("starting sign-in from signed-out Studio already chooses Studio for after sign-in", async () => {
+    await loadGate("all");
+    fireEvent.click(screen.getByRole("button", { name: /Use this (Mac|computer)/ }));
+    const { useStudioShell } = await import("@desktop/renderer/src/stores/studio/studio-shell");
+    useStudioShell.setState({ active: false });
+    fireEvent.click(screen.getByText("signed-out studio"));
+    expect(useStudioShell.getState().active).toBe(true);
+  });
+
+  it("Get a Matrix computer asks for an account; Not now returns to Welcome", async () => {
     await loadGate("all");
     fireEvent.click(screen.getByRole("button", { name: /Get a Matrix computer/ }));
-    expect(screen.getByText("today's sign in")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Create an account in the browser" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.getByRole("heading", { name: "Welcome to Matrix" })).toBeInTheDocument();
   });
 });

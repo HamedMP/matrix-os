@@ -1,3 +1,7 @@
+import { registerGrowthWorkers } from './growth/register.js';
+import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
+import { registerMcpServerOperations, type McpBrokerServer } from './public-api/mcp-servers.js';
+import { startStudioRail } from './studio-rail/startup.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -33,6 +37,7 @@ import {
   getContainer,
   getRunningUserMachineByHandle,
   listContainers,
+  listPlatformUsersByClerkIds,
   updateContainerStatus,
   type PlatformDB,
 } from './db.js';
@@ -63,6 +68,7 @@ import { shutdownPlatformApp } from './shutdown-platform-app.js';
 import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
+import { builderRetryThroughService } from './substrates/metal-paid-builder.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
 import { createServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
@@ -137,6 +143,10 @@ import {
   type R2CapabilityGate,
 } from './r2-capability.js';
 import { bootstrapPlatformCollaboration } from './collaboration/bootstrap.js';
+import { createTeamOrg } from './team/wiring.js';
+import { createOrgAcademy, registerOrgAcademyOperations } from './academy/org-academy.js';
+import { createClerkStepUpResolver } from './team/step-up.js';
+import { orgBillingStripeOption } from './org-billing/stripe-mode.js';
 import { bootstrapPlatformSlack } from './slack-startup.js';
 import type { PlatformCollaborationComposition } from './collaboration/wiring.js';
 import { createOwnerCustomMcpRouteOptions, getCustomMcpProjectionMachine, resolveCustomMcpUserIdForMachine } from './custom-mcp-route-registration.js';
@@ -203,6 +213,8 @@ interface GatewayCustomMcpModules {
     CustomMcpBroker: new (options: Record<string, unknown>) => {
       sweepPending(): Promise<number>;
       shutdown(): Promise<void>;
+      list(userId: string): Promise<McpBrokerServer[]>;
+      discover(userId: string, serverId: string): Promise<McpBrokerServer>;
       getPreset(userId: string, presetId: string): Promise<any>;
       ensurePreset(input: { userId: string; presetId: string; name: string; url: string }): Promise<any>;
       activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools?: readonly string[]; expectedRevision?: number }): Promise<any>;
@@ -287,7 +299,10 @@ interface GatewayR2ClientModule {
 }
 
 type CreatePlatformApp = (deps: {
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
+  studioFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  startApiTokenRevocationWorker?: boolean;
   db: PlatformDB;
   atsDb?: AtsDB;
   docker?: Dockerode;
@@ -303,6 +318,8 @@ type CreatePlatformApp = (deps: {
   internalCustomMcpApprovalRoutes?: Hono<any>;
   externalCoreMcp?: ExternalCoreMcp;
   orgMcpRoutes?: Hono<any>;
+  teamOrgRoutes?: Hono<any>;
+  orgBillingWebhook?: Parameters<typeof import('./billing-routes.js').createBillingRoutes>[0]['orgBillingWebhook'];
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -327,8 +344,12 @@ type CreatePlatformApp = (deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  builderAvailability?: import('./lifecycle/builder-availability.js').BuilderAvailabilityReader;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   ownedMachineRoutes?: Hono;
+  growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  featureFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
   env?: NodeJS.ProcessEnv;
 }) => PlatformApp;
 
@@ -433,6 +454,7 @@ async function startPlatformServerWithCleanup(
   const closePrimaryDb = () => primaryDbClosing ??= db.destroy();
   registerCustomMcpStartupCleanup(closePrimaryDb);
   await db.ready;
+  startStudioRail(db);
   const fundedAiConfig = loadAiFundedControlPlaneConfig({
     ...process.env,
     PLATFORM_SECRET: platformSecret,
@@ -638,10 +660,17 @@ async function startPlatformServerWithCleanup(
     organizations: platformOrganizations,
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
     resolveActor: resolveSessionActor });
+  const teamOrg = await createTeamOrg({ env: process.env, flags: serverFlags, db: db.kysely as never, startTimers: backgroundWorkersEnabled, organizations: platformOrganizations, resolveActor: resolveSessionActor, ...(clerkAuth ? { resolveStepUp: createClerkStepUpResolver(clerkAuth) } : {}), ...orgBillingStripeOption(process.env), resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
+  // WS-18 Academy for teams (academy.org.* operations, behind studio_v2_academy_teams).
+  registerOrgAcademyOperations(createOrgAcademy(db.kysely as never));
+  if (teamOrg.orgBilling && platformOrganizations) {
+    const billing = teamOrg.orgBilling;
+    platformOrganizations.setDeletionBlocker((organizationId) => billing.deletionBlocker(organizationId));
+  }
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
     clerkAuth, collaboration, customerVpsProxyDispatcher,
-    startCleanup: backgroundWorkersEnabled,
+    startCleanup: backgroundWorkersEnabled, featureFlags: serverFlags,
   });
 
   let matrixProvisioner: MatrixProvisioner | undefined;
@@ -909,6 +938,12 @@ async function startPlatformServerWithCleanup(
       }
     };
     registerCustomMcpStartupCleanup(customMcpShutdown);
+    // Spec 2773 A5: connected MCP servers' status and retry on the public API.
+    registerMcpServerOperations({
+      resolveUserId: async (clerkUserId) => (await customDb.getUserByClerkId(clerkUserId))?.id ?? null,
+      list: (userId) => broker.list(userId),
+      discover: (userId, serverId) => broker.discover(userId, serverId),
+    });
     deletionCustomMcp = { remove: (userId,serverId) => broker.removeForAccountDeletion(userId,serverId) };
     // Spec 2691: org policy also governs preset calls made through Integrations, which bypass the Core tool service.
     const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
@@ -1328,9 +1363,11 @@ async function startPlatformServerWithCleanup(
     await customMcpShutdown?.();
   });
 
+  const stopExternalActionSweep = backgroundWorkersEnabled ? startPlatformExternalActionSweep(db) : undefined;
+  if (stopExternalActionSweep) registerCustomMcpStartupCleanup(stopExternalActionSweep);
   const stopGooglePurchaseWorker = startGooglePurchaseWorker(db, appEnv, backgroundWorkersEnabled);
   registerCustomMcpStartupCleanup(stopGooglePurchaseWorker);
-  const whatsappRuntime = createConfiguredWhatsAppRuntime({ db, env: appEnv, clerkAuth });
+  const whatsappRuntime = createConfiguredWhatsAppRuntime({ db, env: appEnv, clerkAuth, featureFlags: serverFlags });
   registerCustomMcpStartupCleanup(async () => { await whatsappRuntime?.shutdown(); });
   const legacyContainerRoutingEnabled =
     appEnv.MATRIX_LEGACY_CONTAINER_ROUTING_ENABLED === 'true' && !customerVpsService;
@@ -1354,17 +1391,21 @@ async function startPlatformServerWithCleanup(
     customerVps: customerVpsDependencies
       ? { config: customerVpsDependencies.config, cloudInitTemplate: customerVpsDependencies.cloudInitTemplate }
       : undefined,
+    // Waiting Builders are built through the paid path, which checks the owner's entitlement again.
+    ...(customerVpsDependencies && customerVpsService ? { buildWaitingBuilder: builderRetryThroughService(customerVpsService) } : {}),
   });
   registerCustomMcpStartupCleanup(async () => { await metalRuntime?.shutdown(); });
   // `preview-vps` previews on metal (spec 2712); without metal they answer metal_unavailable.
   customerVpsService?.setMetalPreviewProvisioner?.(metalRuntime?.provisioner);
+  // A Studio v2 Builder is a VM on metal (spec 2792 LC-3); without metal it answers unavailable, never Hetzner.
+  customerVpsService?.setPaidMetalBuilder?.(metalRuntime?.paidBuilder);
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
   // The metal build attempt ceiling decides when a failed free build stops holding a free place (ENG-735).
   const freeTierRuntimeConfig = freeTierConfig && customerVpsDependencies
     ? { ...freeTierConfig, maxProvisionAttempts: customerVpsDependencies.config.maxProvisionAttempts } : freeTierConfig;
-  const freeTier = createFreeTierRuntime({ db, config: freeTierRuntimeConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
+  const freeTier = createFreeTierRuntime({ db, env: appEnv, config: freeTierRuntimeConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     telemetry: ownerTelemetry.telemetry, planSync: ownerTelemetry.planSync,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   ownedMachines = createOwnedMachinesRuntime({
@@ -1378,7 +1419,10 @@ async function startPlatformServerWithCleanup(
   });
   registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
   const app = createPlatformApp({
+    flags: serverFlags,
     accountDeletion,
+    studioFlags: serverFlags,
+    startApiTokenRevocationWorker: backgroundWorkersEnabled,
     db,
     atsDb,
     docker,
@@ -1394,6 +1438,8 @@ async function startPlatformServerWithCleanup(
     internalCustomMcpApprovalRoutes,
     externalCoreMcp,
     orgMcpRoutes: orgMcp.routes,
+    teamOrgRoutes: teamOrg.routes,
+    orgBillingWebhook: teamOrg.orgBillingWebhook,
     coreRepoRoutes: coreRepo.routes,
     internalSyncRoutes,
     internalFundedAiRuntimeRoutes,
@@ -1418,10 +1464,20 @@ async function startPlatformServerWithCleanup(
     assertSitesStorageReady: sitesStorageGate?.assertReady,
     substrateRegistry,
     freeTier,
+    builderAvailability: metalRuntime?.paidBuilder.availability,
     ownerPlanSync: ownerTelemetry.planSync,
     ownedMachineRoutes: ownedMachines?.routes,
+    growthFlags: serverFlags,
+    featureFlags: serverFlags,
+    growthLegacyPromotion: fundedAiConfig.enabled ? fundedAiConfig.promotionalGrant : undefined,
     env: appEnv,
   });
+  const growthWorkers = registerGrowthWorkers({
+    db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled,
+    fundedRepository: fundedAiRepository, capture: app.capturePlatformEvent,
+  });
+  if (growthWorkers) registerCustomMcpStartupCleanup(() => growthWorkers.stop());
+  if (app.shutdownApiTokenRevocations) registerCustomMcpStartupCleanup(app.shutdownApiTokenRevocations);
   const processPosthogErrorTracker = createPostHogErrorTracker({
     service: 'matrix-platform',
   });
@@ -1453,6 +1509,7 @@ async function startPlatformServerWithCleanup(
     previewPairRuntime?.stop();
     // Stop and drain owned-machine tunnel work before the database closes.
     const ownedMachinesDrained = ownedMachines?.shutdown();
+    const growthWorkersDrained = growthWorkers?.stop();
     managedFeatureReconciliationWorker?.stop();
     activateResumedRuntime?.stop();
     metalRuntime?.stop();
@@ -1486,11 +1543,14 @@ async function startPlatformServerWithCleanup(
         await managedFeatureReconciliationWorker?.drain();
         await activateResumedRuntime?.drain();
         await ownedMachinesDrained;
+        await growthWorkersDrained;
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
         // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
         await metalShutdown;
+        await app.shutdownApiTokenRevocations?.();
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
+          stopExternalActionSweep?.(),
           freeOwnerBilling.stop(),
           collaboration?.shutdown(),
           slack.close(),
@@ -1503,6 +1563,7 @@ async function startPlatformServerWithCleanup(
           closeUpstreamDispatchers(),
           customMcpShutdown?.(),
           coreRepo.shutdown(),
+          teamOrg.shutdown(),
           serverFlags.shutdown(),
         ]);
         await integrationShutdown?.();

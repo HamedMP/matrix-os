@@ -56,6 +56,7 @@ import { createCollaborationUploadStager } from "./upload-stages.js";
 import { createCollaborationRoutes } from "./routes.js";
 import type { ChatExecutionRootResolver } from "../chat/execution-root.js";
 import { createSharedAiRuntime, type SharedChatSandboxManifestSource, type SharedMatrixBotExtension } from "./shared-ai-runtime.js";
+import { sanitizeSlackSharedRetryParts } from "../slack/stored-request.js";
 import type { ReadinessSubject } from "./readiness-evaluator.js";
 import { sandboxRequiredForResourceKind } from "./sandbox-readiness.js";
 import type { CanonicalProviderSnapshotReader } from "../ai-providers/provider-settings-coordinators.js";
@@ -644,6 +645,7 @@ async function createPreparedGatewayCollaboration(options: {
       }
       sharedAiRuntime = await createSharedAiRuntime({
         db: options.db,
+        sanitizeRetryParts: sanitizeSlackSharedRetryParts,
         repository: options.chatRepository,
         chatScope,
         authority,

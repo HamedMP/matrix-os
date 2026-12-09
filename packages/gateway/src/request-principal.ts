@@ -6,8 +6,10 @@ export const AUTH_CONTEXT_READY_CONTEXT_KEY = "authContextReady";
 export const VERIFIED_RUNTIME_BEARER_CONTEXT_KEY = "verifiedRuntimeBearer";
 export const DELEGATED_RUN_PRINCIPAL_CONTEXT_KEY = "delegatedRunPrincipal";
 export const SAFE_PRINCIPAL_USER_ID = /^[A-Za-z0-9_-]{1,256}$/;
+const VERIFIED_HUMAN_DEVICE_CONTEXT_KEY = "verifiedHumanDevice";
 
-export type PrincipalSource = "jwt" | "platform-verified" | "configured-container" | "dev-default";
+/** `api-token` is set only by the public API's token path (spec 2773 K3); no other route accepts it. */
+export type PrincipalSource = "jwt" | "platform-verified" | "configured-container" | "dev-default" | "api-token";
 
 export interface RequestPrincipal {
   userId: string;
@@ -67,6 +69,15 @@ export function markVerifiedRuntimeBearer(c: PrincipalContextWriter): void {
 
 export function hasVerifiedRuntimeBearer(c: PrincipalContextReader): boolean {
   return typeof c.get === "function" && c.get(VERIFIED_RUNTIME_BEARER_CONTEXT_KEY as never) === true;
+}
+
+/** Set by authMiddleware after verifying the platform's device proof for the authenticated user. */
+export function markVerifiedHumanDevice(c: PrincipalContextWriter): void {
+  c.set(VERIFIED_HUMAN_DEVICE_CONTEXT_KEY as never, true);
+}
+
+export function hasVerifiedHumanDevice(c: PrincipalContextReader): boolean {
+  return typeof c.get === "function" && c.get(VERIFIED_HUMAN_DEVICE_CONTEXT_KEY as never) === true;
 }
 
 /** Only the authentication middleware may set this, for run-scoped agent bearers

@@ -27,7 +27,7 @@ vi.mock("@xterm/xterm", async (importActual) => {
 vi.mock("@xterm/addon-webgl", () => ({ WebglAddon: class { dispose() {} } }));
 
 import TerminalView from "@desktop/renderer/src/features/terminal/TerminalView";
-import { resetAttachManager, setAlternateTerminalSockets } from "@desktop/renderer/src/features/terminal/terminal-runtime";
+import { createPaneAttachManager, resetAttachManager, setAlternateTerminalSockets } from "@desktop/renderer/src/features/terminal/terminal-runtime";
 import { LOCAL_TERMINAL_SOCKETS } from "@desktop/renderer/src/features/terminal-window/local-terminal-socket";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 
@@ -39,8 +39,8 @@ function installOperator(options: { attachReply?: Promise<void> } = {}) {
   const invoke = vi.fn(async (channel: string) => {
     if (channel === "local-terminal:attach") {
       const attachId = nextAttach++;
+      ports.open(attachId);
       await options.attachReply;
-      ports.streams.open(attachId);
       return { ok: true, attachId };
     }
     if (channel.startsWith("local-terminal:")) return { ok: true };
@@ -122,6 +122,48 @@ describe("herdr-core attach repaint", () => {
     const lines = bufferLines(reopened);
     expect(lines.filter((line) => line === "history line 7")).toHaveLength(1);
     expect(lines.filter((line) => line === "README.md")).toHaveLength(1);
+  });
+
+  // P0 (Studio v2 signed-out, dev build): Studio's panes use their own pane attach
+  // manager, which ignored herdr-core's repaint on attach, so a fresh local shell's
+  // prompt never showed and a reopened pane drew the old screen under the new paint.
+  it("a pane attach manager shows a local terminal's prompt, and its history once when reopened", async () => {
+    const operator = installOperator();
+    const history = Array.from({ length: 30 }, (_, index) => `pane history ${index}`);
+    const paint = (rows: number) => corePaint({ history, screen: ["user@host:~$ "], rows });
+
+    const first = render(<TerminalView sessionName="local:t7" active attachManager={createPaneAttachManager()} />);
+    await flush();
+    const firstTerminal = terminals.at(-1)!;
+    ports.output(operator.lastAttachId(), paint(firstTerminal.rows));
+    await drawn(firstTerminal);
+    expect(bufferLines(firstTerminal).map((line) => line.trim())).toContain("user@host:~$");
+    first.unmount();
+
+    render(<TerminalView sessionName="local:t7" active attachManager={createPaneAttachManager()} />);
+    await flush();
+    const reopened = terminals.at(-1)!;
+    await drawn(reopened);
+    expect(bufferLines(reopened).some((line) => line.startsWith("pane history"))).toBe(false);
+    ports.output(operator.lastAttachId(), paint(reopened.rows));
+    await drawn(reopened);
+    const lines = bufferLines(reopened);
+    expect(lines.filter((line) => line === "pane history 5")).toHaveLength(1);
+    expect(lines.filter((line) => line.trim() === "user@host:~$")).toHaveLength(1);
+  });
+
+  // Two consumers (Studio's terminals and the Terminal window) register local sockets;
+  // one unmounting must not unregister them while the other still uses them.
+  it("keeps local sockets registered until the last consumer unregisters", async () => {
+    setAlternateTerminalSockets(LOCAL_TERMINAL_SOCKETS); // a second consumer (beforeEach registered the first)
+    setAlternateTerminalSockets(null); // the second unmounts
+    const operator = installOperator();
+    render(<TerminalView sessionName="local:t8" active />);
+    await flush();
+    const terminal = terminals.at(-1)!;
+    ports.output(operator.lastAttachId(), corePaint({ history: [], screen: ["still-local$ "], rows: terminal.rows }));
+    await drawn(terminal);
+    expect(bufferLines(terminal).map((line) => line.trim())).toContain("still-local$");
   });
 
   it("keeps a first paint that reached the window before the attach reply", async () => {

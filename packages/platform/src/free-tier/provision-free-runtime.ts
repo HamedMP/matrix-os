@@ -18,7 +18,9 @@ import {
   writeFreeEntitlement,
 } from './former-paid-owner.js';
 import { recordFreeAdmissionRefusal } from './admission-refusals.js';
-import { countFreeOwners, countsAsFreeOwner, getFreeTierInvite, redeemFreeTierInvite } from './invites.js';
+import { countFreeOwners, countsAsFreeOwner } from './invites.js';
+import { consumeAdmissionInvite, readAdmissionInvite } from './admission-invite.js';
+import { configuredGrowthCapacity } from './growth-capacity.js';
 import { createFreeTierSwitches, type FreeTierSwitches } from './switches.js';
 import type { FreeAdmissionRefusalReason, FreeRequestSource, FreeTierTelemetry } from './telemetry.js';
 import type { OwnerPlanSync } from '../owner-plan-identity.js';
@@ -89,6 +91,26 @@ export interface FreeRuntimeProvisionerDeps {
   telemetry?: FreeTierTelemetry;
   /** Writes the owner's plan to Clerk metadata after a new admission commits (ENG-520). */
   planSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /**
+   * WS-16's capacity gate (2793 R-WL, decision D6), structural so this file
+   * imports no WS-16 code. Asked right after the capacity lock is taken, in
+   * the same transaction; `busy` refuses as the global ceiling does. Absent
+   * keeps today's behaviour.
+   */
+  capacity?: FreeCapacityPort;
+}
+
+export interface FreeCapacityPort {
+  releaseInviteHolds(trx: PlatformDB, clerkUserId: string, growthInviteId: string | null, at: Date): Promise<void>;
+  reservation(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'live' | 'none' | 'invalid'>;
+  redeemReservation(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'redeemed' | 'none' | 'invalid'>;
+  admit(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
+  /**
+   * The same decision for the Free offer (`GET /billing/offers`), asked
+   * outside any transaction: it must take no lock and write nothing. Advisory;
+   * `admit` still decides under the capacity lock.
+   */
+  peek(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
 
 const CAPACITY_LOCK_KEY = 'matrix:free-tier:runtime-capacity';
@@ -187,19 +209,19 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       if (free) return { kind: 'admitted' };
       // `free-tier-enabled` off: no new admissions; the caller answers as it does for any non-free owner.
       if (!admissionOpen) return { kind: 'plan_unavailable', reason: 'admission_closed' };
-      if (inviteRequired) {
-        const invite = await getFreeTierInvite(trx, clerkUserId);
-        if (!invite || invite.consumedAt) return { kind: 'waitlisted' };
-      }
       await takeCapacityLock(trx);
-      if (await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes) return { kind: 'busy' };
+      const admissionAt = now();
+      const invite = await readAdmissionInvite(trx, clerkUserId, admissionAt, deps.capacity);
+      if (invite === 'invalid' || (inviteRequired && invite === 'none')) return { kind: 'waitlisted' };
+      if (invite !== 'reserved' && deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at: admissionAt }) === 'busy') return { kind: 'busy' };
+      if (await countFreeOwners(trx, admissionAt, config.maxProvisionAttempts) >= config.maxRuntimes) return { kind: 'busy' };
       // Redemption is the last check: every return above leaves the invite unconsumed.
-      if (inviteRequired && await redeemFreeTierInvite(trx, clerkUserId) !== 'redeemed') {
+      if (!await consumeAdmissionInvite(trx, clerkUserId, admissionAt, invite, inviteRequired, deps.capacity)) {
         return { kind: 'waitlisted' };
       }
       // Inserts, or replaces an ended paid row; a row that stopped being replaceable throws and rolls back.
-      await writeFreeEntitlement(trx, buildFreeEntitlement(clerkUserId, at));
-      return { kind: 'admitted', newly: { at, inviteRequired } };
+      await writeFreeEntitlement(trx, buildFreeEntitlement(clerkUserId, admissionAt));
+      return { kind: 'admitted', newly: { at: admissionAt, inviteRequired } };
     }, deps.env);
   }
 
@@ -212,10 +234,13 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
    * overfill it.
    */
   async function claimFreeSlot(trx: PlatformDB, clerkUserId: string): Promise<'busy' | null> {
-    const at = now();
     await takeCapacityLock(trx);
+    const at = now();
     if (await countsAsFreeOwner(trx, clerkUserId, at, config.maxProvisionAttempts)) return null;
-    return await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'busy' : null;
+    const invite = await readAdmissionInvite(trx, clerkUserId, at, deps.capacity);
+    if (invite !== 'reserved' && deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
+    if (await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes) return 'busy';
+    return await consumeAdmissionInvite(trx, clerkUserId, at, invite, false, deps.capacity) ? null : 'busy';
   }
 
   async function reconcileExpired(clerkUserId: string): Promise<void> {
@@ -274,6 +299,45 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
 
   return {
     /**
+     * Read-only state of the Free card for this owner (spec 2792 LC-5,
+     * `GET /billing/offers`), from admission's own checks in admission's order:
+     * `unavailable` where it would refuse the owner for a paid plan, another
+     * computer or a pending checkout; `closed` while admission is off or an
+     * invite is needed (new owners only); `full` where the WS-16 capacity port
+     * or the global ceiling would answer busy, which includes a returning free
+     * owner who no longer holds a place; otherwise `open`. An owner whose free
+     * computer is live always sees `open`. Advisory: admission re-checks
+     * everything under its locks. Writes nothing and takes no locks.
+     */
+    async offerState(clerkUserId: string): Promise<'open' | 'full' | 'closed' | 'unavailable'> {
+      const current = await getActiveUserMachineByClerkId(db, clerkUserId, FREE_RUNTIME_SLOT);
+      if (current && current.substrate !== 'metal') return 'unavailable';
+      const entitlement = await db.executor.selectFrom('billing_entitlements').select('source')
+        .where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
+      const free = entitlement?.source === 'free';
+      const at = now();
+      const atIso = at.toISOString();
+      if (entitlement && !free && !await storedEntitlementEnded(db, clerkUserId, atIso)) return 'unavailable';
+      // Admission answers `existing` here for a free owner, before any capacity check.
+      if (current && current.status !== 'failed') return free ? 'open' : 'unavailable';
+      if (await hasOtherLiveRuntime(db, clerkUserId)) return 'unavailable';
+      if (!await paidRightsEnded(db, clerkUserId, atIso)) return 'unavailable';
+      if (await paidCheckoutPending(db, clerkUserId, at)) return 'unavailable';
+      if (!free) {
+        const [admissionOpen, inviteRequired] = await Promise.all([
+          switches.admissionOpen(clerkUserId), switches.inviteRequired(clerkUserId),
+        ]);
+        if (!admissionOpen) return 'closed';
+        const invite = await readAdmissionInvite(db, clerkUserId, at, deps.capacity);
+        if (invite === 'invalid' || (inviteRequired && invite === 'none')) return 'closed';
+      }
+      // The build claim's decision (claimFreeSlot), read without its lock.
+      if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
+      if (free && await readAdmissionInvite(db, clerkUserId, at, deps.capacity) === 'invalid') return 'closed';
+      if (deps.capacity && await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
+      return await countFreeOwners(db, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'full' : 'open';
+    },
+    /**
      * Read-only: whether provisioning would admit or continue this owner on the
      * free plan (ignoring the global ceiling, which `provision` answers as
      * busy). The onboarding journey uses it to offer the free plan instead of
@@ -298,9 +362,8 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       if (free) return true;
       // The Free offer is shown only while new admissions are open.
       if (!await switches.admissionOpen(clerkUserId)) return false;
-      if (!await switches.inviteRequired(clerkUserId)) return true;
-      const invite = await getFreeTierInvite(db, clerkUserId);
-      return Boolean(invite && !invite.consumedAt);
+      const invite = await readAdmissionInvite(db, clerkUserId, at, deps.capacity);
+      return invite !== 'invalid' && (invite !== 'none' || !await switches.inviteRequired(clerkUserId));
     },
 
     /**
@@ -366,6 +429,7 @@ export type FreeRuntimeProvisioner = ReturnType<typeof createFreeRuntimeProvisio
 
 export interface FreeTierRuntime {
   config: FreeTierConfig;
+  capacity?: FreeCapacityPort;
   provisioner?: FreeRuntimeProvisioner;
 }
 
@@ -382,15 +446,18 @@ export function createFreeTierRuntime(input: {
   afterAdmitted?: FreeRuntimeProvisionerDeps['afterAdmitted'];
   telemetry?: FreeTierTelemetry;
   planSync?: FreeRuntimeProvisionerDeps['planSync'];
+  capacity?: FreeCapacityPort;
 }): FreeTierRuntime | undefined {
   if (!input.config) return undefined;
+  const capacity = input.capacity ?? configuredGrowthCapacity(input.env ?? process.env, input.flags, input.config);
+  const runtime = { config: input.config, ...(capacity ? { capacity } : {}) };
   if (!input.metal) {
     (input.log ?? ((message: string) => console.warn(message)))(
       '[platform] free tier enabled without a configured metal substrate; free signup is unavailable');
-    return { config: input.config };
+    return runtime;
   }
   return {
-    config: input.config,
+    ...runtime,
     provisioner: createFreeRuntimeProvisioner({
       db: input.db, config: input.config, metal: input.metal,
       switches: createFreeTierSwitches(input.flags, input.config), ...(input.env ? { env: input.env } : {}),
@@ -398,6 +465,7 @@ export function createFreeTierRuntime(input: {
       ...(input.afterAdmitted ? { afterAdmitted: input.afterAdmitted } : {}),
       ...(input.telemetry ? { telemetry: input.telemetry } : {}),
       ...(input.planSync ? { planSync: input.planSync } : {}),
+      ...(capacity ? { capacity } : {}),
     }),
   };
 }

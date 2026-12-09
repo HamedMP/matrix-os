@@ -36,6 +36,7 @@ vi.mock("@clerk/nextjs", () => ({
 vi.mock("@/lib/posthog-client", () => ({
   capturePostHogEvent: vi.fn(),
   capturePostHogLog: vi.fn(),
+  getShellFeatureFlagSource: () => undefined,
 }));
 
 const inventory = {
@@ -263,7 +264,7 @@ describe("RuntimeManager", () => {
     expect(screen.getByText("Current")).toBeTruthy();
     expect(screen.getByText("🐇")).toBeTruthy();
     expect(screen.getByText("🧪")).toBeTruthy();
-    expect(screen.getByText(/Preview Computer/)).toBeTruthy();
+    expect(screen.getByText(/Preview computer/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Get another computer" })).toBeTruthy();
     expect(screen.getByText("Studio").className).toContain("font-medium");
     const manageAccount = screen.getByRole("button", { name: "Manage account" });
@@ -375,7 +376,7 @@ describe("RuntimeManager", () => {
     expect(screen.getByRole("heading", { name: "Billing" })).toBeTruthy();
     expect(screen.getByText("New subscription")).toBeTruthy();
     expect(screen.queryByText("Active")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Max\b/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Builder\b/i })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Starter\b/i }));
     fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Change server location" }));

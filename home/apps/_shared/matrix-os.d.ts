@@ -147,6 +147,49 @@ export interface MatrixOSFiles {
   onOpenRequest(callback: (request: OpenRequest) => void): () => void;
 }
 
+// ---------------------------------------------------------------- office home (spec 2788, WS-10)
+
+export type OfficeHomeView = "recent" | "pinned" | "shared" | "org" | "trash";
+export type OfficeHomeSource = "this_computer" | "matrix_home" | "drive" | "org_drive" | "shared";
+export type OfficeHomeAnchor =
+  | { kind: "paragraph"; index: number; label: string }
+  | { kind: "cell"; sheet: string; ref: string; label: string };
+export interface OfficeHomeItem {
+  id: string; app: "docs" | "sheets"; path: string; name: string;
+  source: OfficeHomeSource; sourceLabel: string;
+  lastOpenedAt: string; lastEditedAt: string | null;
+  lastEditedBy: { kind: "owner" | "agent" | "member"; label: string } | null;
+  pinnedAt: string | null; anchor: OfficeHomeAnchor | null;
+  revisionCount: number | null; trackChanges: boolean | null;
+  state: "ok" | "missing"; revision: number;
+}
+/** A count the server could not establish is null: render no number, never 0. */
+export interface OfficeHomeCounts { pinned: number | null; shared: number | null; org: number | null; trash: number | null }
+/** `pinsVersion`: changes exactly when the set of pinned rows (or a pin time) changes; compare for equality only. */
+export interface OfficeHomeListReply { items: OfficeHomeItem[]; nextCursor: string | null; counts: OfficeHomeCounts; asOf: string; pinsVersion?: string }
+/** A card skeleton: shape only, never text. */
+export type OfficeHomeThumbnail =
+  | { kind: "document"; lines: Array<{ role: "title" | "heading" | "body"; width: number }>; revisionCount: number | null; trackChanges: boolean | null }
+  | { kind: "sheet"; cols: number; rows: number; filled: string; headerRow: boolean };
+/** Rejections carry `name: "OfficeHomeBridgeError"` and a `code` (`conflict`, `not_found`, `unavailable`, ...). */
+export interface MatrixOSOfficeHome {
+  /** Whether the office home is on for this host; `false` is the gateway's decision, a rejection is a failure to ask. Docs, Sheets, Calendar and Mail. */
+  enabled(): Promise<{ enabled: boolean }>;
+  list(options: { view: OfficeHomeView; source?: OfficeHomeSource; cursor?: string; limit?: number }): Promise<OfficeHomeListReply>;
+  /**
+   * `intent`: "open" (default) moves the file to the top of Recent; "anchor" only
+   * records where the owner left an existing row; "save" records an edit without reordering.
+   * `edited` is read only with "open".
+   */
+  touch(options: { path: string; source?: OfficeHomeSource; anchor?: OfficeHomeAnchor; intent?: "open" | "anchor" | "save"; edited?: boolean; editedAt?: string }): Promise<{ item: OfficeHomeItem }>;
+  pin(options: { id: string; pinned: boolean; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
+  remove(options: { id: string; baseRevision: number }): Promise<{ removed: true; revision: number }>;
+  /** Undoes a remove at the revision `remove` answered; the row returns with its pin and place. */
+  restore(options: { id: string; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
+  import(entries: Array<{ path: string; openedAt: string; source?: OfficeHomeSource }>): Promise<{ imported: number }>;
+  thumbnail(path: string): Promise<{ thumbnail: OfficeHomeThumbnail }>;
+}
+
 // ---------------------------------------------------------------- database
 
 export type MatrixOSDbComparable = string | number | boolean | null;
@@ -279,6 +322,11 @@ export interface MatrixOSBridge {
   app: { name: string };
   /** Current theme as CSS custom properties; replaced when the theme changes. */
   theme: Record<string, string>;
+  /**
+   * Read-only Studio v2 feature flags of the owner (`studio_v2`, `studio_v2_office`, …),
+   * a snapshot taken when the app loaded. Unknown and unloaded flags are `false`.
+   */
+  readonly features: Readonly<Record<string, boolean>>;
   /** Active design id, also set as `data-matrix-design` on the root element. */
   design: string;
 
@@ -298,6 +346,8 @@ export interface MatrixOSBridge {
 
   db: MatrixOSDb;
   files: MatrixOSFiles;
+  /** Office apps only (WS-10 office homes): Docs and Sheets get every method, Calendar and Mail only `enabled`. */
+  officeHome?: MatrixOSOfficeHome;
   ai: MatrixOSAi;
   collaboration: MatrixOSCollaboration;
 

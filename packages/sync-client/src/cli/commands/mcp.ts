@@ -5,6 +5,9 @@ import { runRemoteMcpBridge } from "../../mcp/remote-bridge.js";
 import { clearRemoteMcpTokens, loginRemoteMcp, trustedUrl } from "../../mcp/remote-oauth.js";
 import { openBrowser } from "../../auth/oauth.js";
 import { resolveCliProfile } from "../profiles.js";
+import { cliApiClient, cliApiConnection } from "../api-client.js";
+import { formatCliSuccess } from "../output.js";
+import { reportApiFailure } from "./api.js";
 
 const profileArg = {
   type: "string" as const,
@@ -73,9 +76,22 @@ const serveCommand = defineCommand({
     },
   },
   run: async ({ args }) => {
+    const scoped = process.env.MATRIX_TOKEN !== undefined;
+    let registry: Awaited<ReturnType<typeof cliApiConnection>> | null = null;
+    try { registry = await cliApiConnection(args, { transport: "mcp" }); }
+    catch (error: unknown) {
+      if (!scoped) console.error("Matrix registry tools unavailable; serving the core tools only.", error instanceof Error ? error.name : "UnknownError");
+    }
+    const scopes = registry?.scopes() ?? null;
+    if (scoped && scopes === null) {
+      console.error("Matrix MCP token authentication failed.");
+      process.exitCode = 1;
+      return;
+    }
     const server = createMatrixMcpServer({
       profileName: typeof args.profile === "string" ? args.profile : undefined,
       apiOrigin: process.env.MATRIXOS_API_URL,
+      ...(registry ? { registry: { client: registry.client, scopes } } : {}),
     });
     try {
       await server.connect(new StdioServerTransport());
@@ -86,10 +102,51 @@ const serveCommand = defineCommand({
   },
 });
 
+const statusArgs = {
+  profile: profileArg,
+  json: { type: "boolean", required: false, default: false },
+} as const;
+
+/** `matrix mcp status`: your connected MCP servers and whether they work (spec 2773 A5). */
+const statusCommand = defineCommand({
+  meta: { name: "status", description: "Show your connected MCP servers and their status" },
+  args: statusArgs,
+  run: async ({ args }) => {
+    const json = args.json === true;
+    try {
+      const list = await (await cliApiClient(args)).mcp.servers.list({});
+      if (json) { console.log(formatCliSuccess(list)); return; }
+      if (list.items.length === 0) { console.log("No MCP servers connected."); return; }
+      for (const server of list.items) {
+        const state = server.status === "ready" && server.toolCount !== null ? `${server.toolCount} tools` : server.status;
+        console.log(`${server.id.padEnd(24)} ${server.name.slice(0, 32).padEnd(32)} ${state}${server.reason ? ` (${server.reason})` : ""}`);
+      }
+    } catch (error: unknown) {
+      reportApiFailure(error, json);
+    }
+  },
+});
+
+const retryCommand = defineCommand({
+  meta: { name: "retry", description: "Retry connecting an MCP server (up to 3 tries)" },
+  args: { ...statusArgs, server: { type: "positional", required: true, description: "Server id from matrix mcp status" } },
+  run: async ({ args }) => {
+    const json = args.json === true;
+    try {
+      const result = await (await cliApiClient(args)).mcp.servers.retry({ serverId: String(args.server) });
+      console.log(json ? formatCliSuccess(result) : `${result.server.name}: ${result.server.status === "ready" ? `connected, ${result.server.toolCount ?? 0} tools` : `still ${result.server.status}${result.server.reason ? ` (${result.server.reason})` : ""}`} after ${result.attempts} ${result.attempts === 1 ? "try" : "tries"}`);
+    } catch (error: unknown) {
+      reportApiFailure(error, json);
+    }
+  },
+});
+
 export const mcpCommand = defineCommand({
   meta: {
     name: "mcp",
     description: "Expose Matrix computers (serve) or the hosted Matrix Core MCP (login, bridge) to coding agents",
   },
-  subCommands: { serve: serveCommand, login: loginCommand, logout: logoutCommand, bridge: bridgeCommand },
+  subCommands: { serve: serveCommand, login: loginCommand, logout: logoutCommand, bridge: bridgeCommand, status: statusCommand, retry: retryCommand },
+  // `matrix mcp` alone serves, as agent configs write it (`claude mcp add matrix -- matrix mcp`).
+  default: "serve",
 });

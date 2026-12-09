@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft } from "lucide-react";
-import { Button } from "@matrix-os/ui";
 import { MatrixBootScreen } from "@matrix-os/brand";
 import SignIn from "../signin/SignIn";
 import { AddSshServer } from "./AddSshServer";
-import { useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
+import { useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { desktopStudioMaterial, useDesktopStudioFlags } from "../studio/use-desktop-studio-flags";
 import { useFirstRun } from "./first-run-store";
 import { SignedOutStudio } from "./SignedOutStudio";
 import { Welcome } from "./Welcome";
+import { SignInLater } from "./SignInLater";
+import { useStudioShell } from "../../stores/studio/studio-shell";
 
 /**
  * Electron's signed-out entry (R31, R32). With `studio_v2_first_run` (and the Studio flags) on, a new
@@ -19,22 +20,25 @@ export default function FirstRunGate() {
   const hydrated = useFirstRun((s) => s.hydrated);
   const firstRun = useFirstRun((s) => s.state);
   const choose = useFirstRun((s) => s.choose);
-  const [view, setView] = useState<"auto" | "sign-in">("auto");
+  const [view, setView] = useState<"auto" | "sign-in" | "sign-up">("auto");
   const [sshOpen, setSshOpen] = useState(false);
 
   useEffect(() => { void useFirstRun.getState().load(); }, []);
+  // Welcome, Add SSH and Sign in later use the Studio tokens, which are scoped to [data-studio-v2].
+  useStudioRootAttributes(flags.firstRun === true, undefined, desktopStudioMaterial());
+
+  // Approval flips the app to signed-in and unmounts this gate before SignInLater can call onSignedIn, so
+  // Studio is chosen when sign-in starts; the signed-in shell's prefs load keeps that choice.
+  const startSignIn = (intent: "sign-in" | "sign-up") => {
+    useStudioShell.getState().setView("studio");
+    setView(intent);
+  };
 
   if (flags.firstRun === null || (flags.firstRun === true && !hydrated)) return <MatrixBootScreen label="Starting Matrix" />;
   if (flags.firstRun !== true) return <SignIn />;
-  if (view === "sign-in") {
-    return (
-      <div className="relative flex flex-1 flex-col">
-        <div className="st-root" style={{ position: "absolute", left: 12, top: 44, zIndex: 50 }}>
-          <Button tone="studio" variant="ghost" size="sm" onClick={() => setView("auto")}><ChevronLeft aria-hidden />Back</Button>
-        </div>
-        <SignIn />
-      </div>
-    );
+  if (view === "sign-in" || view === "sign-up") {
+    // After approval the app renders the signed-in shell; open it in Studio so the user stays where they were.
+    return <SignInLater intent={view} onCancel={() => setView("auto")} onSignedIn={() => useStudioShell.getState().setView("studio")} />;
   }
   const ssh = sshOpen ? <AddSshServer onClose={() => setSshOpen(false)} onAdded={() => choose("ssh")} /> : null;
   if (!firstRun.completed) {
@@ -44,8 +48,8 @@ export default function FirstRunGate() {
           platform={typeof navigator === "undefined" ? "" : navigator.platform}
           onUseThisMac={() => choose("this-mac")}
           onAddSsh={() => setSshOpen(true)}
-          onGetMatrixComputer={() => { choose("matrix"); setView("sign-in"); }}
-          onSignIn={() => setView("sign-in")}
+          onGetMatrixComputer={() => { choose("matrix"); startSignIn("sign-up"); }}
+          onSignIn={() => startSignIn("sign-in")}
         />
         {ssh}
       </>
@@ -53,7 +57,7 @@ export default function FirstRunGate() {
   }
   return (
     <>
-      <SignedOutStudio onSignIn={() => setView("sign-in")} onAddSsh={() => setSshOpen(true)} />
+      <SignedOutStudio onSignIn={() => startSignIn("sign-in")} onAddSsh={() => setSshOpen(true)} />
       {ssh}
     </>
   );

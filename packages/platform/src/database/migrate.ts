@@ -19,6 +19,10 @@ import { migrateFreeOwnerCompensations, migrateFreeTier, migrateFreeTierAdmissio
 import { migrateMetalSleep } from './migrations/metal-sleep.js';
 import { migrateFreeFunding } from './migrations/free-funding.js';
 import { migrateOnboardingGuardian } from './migrations/onboarding-guardian.js';
+import { migrateMatrixStore } from './migrations/matrix-store.js';
+import { migrateGrowth } from './migrations/growth.js';
+import { migrateAcademy } from './migrations/academy.js';
+import { migrateLifecycle } from './migrations/lifecycle.js';
 
 export interface PlatformMigrationStep {
   readonly name: string;
@@ -54,6 +58,10 @@ export const PLATFORM_MIGRATION_STEPS: readonly PlatformMigrationStep[] = [
   { name: 'free-owner-compensations', run: migrateFreeOwnerCompensations },
   { name: 'free-tier-admission-refusals', run: migrateFreeTierAdmissionRefusals },
   { name: 'onboarding-guardian', run: migrateOnboardingGuardian },
+  { name: 'matrix-store', run: migrateMatrixStore },
+  { name: 'growth', run: migrateGrowth },
+  { name: 'lifecycle', run: migrateLifecycle },
+  { name: 'academy', run: migrateAcademy },
 ];
 
 export async function migratePlatformSchema(db: PlatformMigrationExecutor): Promise<void> {

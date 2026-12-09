@@ -65,7 +65,7 @@ describe('WhatsApp delivery boundaries', () => {
     compose({ config: { ...config, admissionMode: 'allowlist', allowedSenders: ['46709999999'] } });
     await service.ingest([{ id: 'rollback-phone', sender, type: 'text', timestamp: now / 1000, text }]);
     if (text === 'STOP') {
-      expect(repo.stop).toHaveBeenCalledWith(sender, 'rollback-phone', now + 86_400_000, now);
+      expect(repo.stop).toHaveBeenCalledWith(sender, 'rollback-phone', now + 86_400_000, now, undefined, true);
       expect(repo.enqueue).not.toHaveBeenCalled();
     } else {
       expect(repo.enqueue).toHaveBeenCalledWith(expect.objectContaining({ sender,
@@ -103,7 +103,7 @@ describe('WhatsApp delivery boundaries', () => {
   });
   it.each(['STOP', ' /disconnect '])('revokes immediately for %s without queueing agent work', async (text) => {
     await service.ingest([{ id: 'stop', sender, text, type: 'text', timestamp: now / 1000 }]);
-    expect(repo.stop).toHaveBeenCalledWith(sender, 'stop', now + 86_400_000, now);
+    expect(repo.stop).toHaveBeenCalledWith(sender, 'stop', now + 86_400_000, now, undefined, true);
     expect(repo.enqueue).not.toHaveBeenCalled();
     await process(incoming(text)); expect(repo.stop).toHaveBeenCalledTimes(2); expect(agent.start).not.toHaveBeenCalled();
   });
@@ -189,7 +189,7 @@ describe('WhatsApp delivery boundaries', () => {
   });
   it('forwards the signed phone on immediate STOP admission', async () => {
     await service.ingest([{ id: 'paired-stop', sender: 'SE.opaque', phone: sender, type: 'text', timestamp: now / 1000, text: 'STOP' }]);
-    expect(repo.stop).toHaveBeenCalledWith('SE.opaque', 'paired-stop', now + 86_400_000, now, sender);
+    expect(repo.stop).toHaveBeenCalledWith('SE.opaque', 'paired-stop', now + 86_400_000, now, sender, true);
     expect(repo.enqueue).not.toHaveBeenCalled();
   });
   it('does not route replies to an unallowlisted phone', async () => {

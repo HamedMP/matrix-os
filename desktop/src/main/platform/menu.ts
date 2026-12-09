@@ -7,10 +7,12 @@ import { isShortcutActionAvailable } from "../shortcuts/shortcut-availability";
 import type { ShortcutService } from "../shortcuts/shortcut-service";
 import { createMenuRouter, type FocusedAppWindow } from "./menu-routing";
 import { createAppMenuTemplate, RECENT_MAC_ACTIVITY_MENU_ID, STOP_BACKGROUND_MAC_CHECKS_MENU_ID } from "./menu-template";
+import { SHORTCUT_EVENTS } from "../../shared/shortcuts-ipc";
 import type { TerminalWindowCommand } from "../../shared/terminal-window";
 
 // The application menu is process-wide, and so is its shortcut runner.
 let installedRunner: ((id: ShortcutActionId) => void) | null = null;
+let installedReleaser: ((id: ShortcutActionId) => void) | null = null;
 let stopFollowingShortcuts: (() => void) | null = null;
 
 /**
@@ -24,6 +26,14 @@ export function runShortcut(id: ShortcutActionId): void {
     return;
   }
   installedRunner(id);
+}
+
+/**
+ * Tells the main window that a hold action's key (push-to-talk) was released:
+ * the same event as the press, with phase "up". The matcher calls this.
+ */
+export function releaseShortcut(id: ShortcutActionId): void {
+  installedReleaser?.(id);
 }
 
 export function installAppMenu(options: {
@@ -56,6 +66,14 @@ export function installAppMenu(options: {
     router.send("shortcut:action", { id });
   };
   installedRunner = run;
+  installedReleaser = (id) => {
+    const parsed = SHORTCUT_EVENTS["shortcut:action"].safeParse({ id, phase: "up" });
+    if (!parsed.success) {
+      console.warn("[ipc] refusing to send invalid event on shortcut:action");
+      return;
+    }
+    router.sendToMain("shortcut:action", parsed.data);
+  };
 
   // Two menus per set of bindings: the Terminal window's shortcuts exist only while it has focus.
   let terminalFocused = false;
