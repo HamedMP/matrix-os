@@ -20,7 +20,7 @@ export function registerBrowserRunOperations(deps: {
   kysely: () => Kysely<any> | null;
   now?: () => Date;
   /** The live view relay's ticket issuer, bound to the computer's owner; absent until the view is wired. */
-  viewTicket?: (runId: string) => { ticket: string; expiresAt: string };
+  viewTicket?: (run: { runId: string; windowId: string | null; state: string; phase: string }) => { ticket: string; expiresAt: string };
 }): {
   close(): Promise<void>;
   store(): Promise<BrowserRunsStore | null>;
@@ -71,7 +71,7 @@ export function registerBrowserRunOperations(deps: {
     const issue = deps.viewTicket;
     if (!issue) return appOsFailure("unavailable");
     // The run must exist and be the owner's before a ticket is minted for it.
-    return serve(ctx, async (runs) => { await runs.get(input.runId); return issue(input.runId); }, true);
+    return serve(ctx, async (runs) => issue(await runs.get(input.runId)), true);
   });
   registerOperationHandler("browser.agentAccess.get", (_p, input, ctx) => serve(ctx, (runs) => runs.access(input.computerId)));
   registerOperationHandler("browser.agentAccess.list", (_p, _input, ctx) => serve(ctx, (runs) => runs.listAccess()));

@@ -62,6 +62,7 @@ import type { ChatExecutionRootResolver } from "./chat/execution-root.js";
 import type { createGatewayChatEventStream } from "./chat/gateway-event-stream.js";
 import { createSharedBrowserRuntime } from "./shared-browser/runtime.js";
 import { browserRunLedger } from "./shared-browser/run-ledger.js";
+import { createBrowserViewWiring } from "./browser-runs/view-wiring.js";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { withCanonicalIdleChat } from "./chat/idle-runtime-admission.js";
 import { createGatewayMatrixMcpCapabilities } from "./startup/matrix-mcp-capabilities.js";
@@ -456,6 +457,8 @@ export async function createGateway(config: GatewayConfig) {
       ? undefined : supervisedBrowserRuntime?.supervisedRunExpiresAt ?? (() => 0),
     enabled: isBrowserRuntimeEnabled(process.env), ownerId: terminalRuntimeOwnerId,
     clerkOwnerId: process.env.MATRIX_CLERK_USER_ID });
+  // Live view of agent browser runs (spec 2787 browser-use): relay, ticket issuer and socket.
+  const browserView = createBrowserViewWiring({ ownerId: terminalRuntimeOwnerId ?? "owner", screencastFor: (id) => sharedBrowserRuntime?.broker.screencastFor(id) ?? null });
   const terminalRuntimeOwnerIds = terminalRuntimeOwnerId
     ? [terminalRuntimeOwnerId]
     : process.env.NODE_ENV === "production" ? [] : ["default"];
@@ -1283,6 +1286,8 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   app.get("/ws/forward", upgradeWebSocket(() => forwardTunnelHub.createHandler()));
+  // After the access middleware: the view socket needs the authenticated owner principal.
+  browserView.register({ app, upgradeWebSocket, getPrincipal: getOptionalRequestPrincipal, ...(terminalRuntimeOwnerId ? { ownerUserId: terminalRuntimeOwnerId } : {}) });
 
   registerCodingAgentThreadWebSocketRoutes({
     app, upgradeWebSocket, codingAgentThreadStream,
@@ -1307,7 +1312,7 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, dispatcher, logBestEffortFailure, logUnexpectedJsonParseFailure,
   });
 
-  const publicApi = registerPublicApi(app, { env: process.env, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  const publicApi = registerPublicApi(app, { env: process.env, browserViewTicket: browserView.viewTicket, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
   browserRunLifecycle = publicApi.browserRunLifecycle;
   const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler, publicTerminal: publicApi.handle.publicTerminal });
   registerBridgeDataRoutes(app, {
@@ -1921,6 +1926,7 @@ export async function createGateway(config: GatewayConfig) {
       workspaceSessionRuntimeBridge.close();
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
+      browserView.close();
       await publicApi.close();
       await appOs.close();
       await terminalAgentServices?.close();

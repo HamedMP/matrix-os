@@ -18,7 +18,7 @@ const TICKET = "A".repeat(43);
 
 let kysely: Kysely<any>;
 let registration: ReturnType<typeof registerBrowserRunOperations>;
-const viewTicket = vi.fn((_runId: string) => ({ ticket: TICKET, expiresAt: "2026-12-09T12:01:00.000Z" }));
+const viewTicket = vi.fn((_run: { runId: string }) => ({ ticket: TICKET, expiresAt: "2026-12-09T12:01:00.000Z" }));
 const lookup = createOperationHandlerLookup({ isEnabled: async (flag) => flag === "browser_agent_runs" });
 
 beforeEach(async () => {
@@ -47,7 +47,7 @@ describe("browser.stream.open", () => {
     const reply = await lookup("browser.stream.open")!(principal, { runId: run.runId }, owner);
     expect(reply).toEqual({ ok: true, result: { ticket: TICKET, expiresAt: "2026-12-09T12:01:00.000Z" } });
     expect(BrowserStreamOpenResponseSchema.parse((reply as { result: unknown }).result)).toBeTruthy();
-    expect(viewTicket).toHaveBeenCalledWith(run.runId);
+    expect(viewTicket).toHaveBeenCalledWith(expect.objectContaining({ runId: run.runId, state: run.state }));
   });
 
   it("refuses apps, and no token can ever be granted it", async () => {

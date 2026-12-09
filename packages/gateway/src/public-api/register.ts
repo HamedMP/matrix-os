@@ -63,6 +63,8 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   homePath?: string;
   watcher?: Watcher;
   terminalEvents?: TerminalEventHub;
+  /** The live view's ticket issuer (`browser.stream.open`); absent until the view is wired. */
+  browserViewTicket?: Parameters<typeof registerBrowserRunOperations>[0]["viewTicket"];
 }): PublicApiRegistration {
   const gate = deps.gate ?? createGatewayHostFeatureGate(deps.env, deps.fetch);
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
@@ -109,7 +111,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   });
   const closeTerminalEvents = deps.terminalEvents ? registerTerminalEventsSource(deps.terminalEvents, deps.terminalOwnerIds) : undefined;
   const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
-  const browserRuns = registerBrowserRunOperations({ kysely: ownerDb });
+  const browserRuns = registerBrowserRunOperations({ kysely: ownerDb, ...(deps.browserViewTicket ? { viewTicket: deps.browserViewTicket } : {}) });
   // 90 days or 100k rows, and crash-left `pending` rows become `unknown` (spec 2773 K5).
   const sweep = setInterval(() => {
     void auditLog().then((log) => log?.sweep()).catch((error: unknown) => {
