@@ -1212,17 +1212,16 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
-  const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
-    && (codingAgentThreadStore?.idleForRestart ?? true)
-    && (canonicalChatOrchestrator?.idleForRestart ?? true);
   const managedFeatureRestart = createManagedFeatureRestartCoordinator({
-    fence: executionAdmissionFence, isIdle: isManagedFeatureRestartIdle,
+    fence: executionAdmissionFence, hasBoundScopeWorker: () => botServices?.hasBoundScopeWorker ?? false,
+    isIdle: () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
+      && (codingAgentThreadStore?.idleForRestart ?? true) && (canonicalChatOrchestrator?.idleForRestart ?? true),
   });
   app.route("/api/internal/platform-speech", createPlatformSpeechHostConfigRoutes({
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   app.route("/api/internal/platform-funded-ai", createPlatformFundedAiHostConfigRoutes({
-    isIdle: isManagedFeatureRestartIdle,
+    isIdle: managedFeatureRestart.isIdle,
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   const fundedOwnerIds = new Set([

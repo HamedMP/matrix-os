@@ -690,7 +690,10 @@ update staged. A restart always goes through the existing provider drain.
   stopping their owner. Keep independent terminal keepers running.
 - A planned gateway restart waits for admitted turns and queued work to finish,
   then closes admission atomically when idle.
-  Preserve the caller connection and terminal holder through the drain.
+  Preserve the caller connection and terminal holder through the drain. A
+  stopped Pi or recipe bot can still be saving its final session through the
+  gateway broker after Chat reports the turn complete. Keep the broker and
+  scope supervisor available until that worker releases its runtime binding.
 - A matrix-node update or rollback can restart the node manager while its
   separately supervised gateway, database and terminal programs continue.
 - Compatible herdr-core handover must reattach the same PTY program. Keep an
