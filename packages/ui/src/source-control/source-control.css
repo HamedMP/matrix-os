@@ -30,7 +30,7 @@
 
 /* 3h.1 layout: diff column + 320px source-control panel */
 .st-sc-tab { height: 100%; min-height: 0; overflow: hidden; }
-.st-sc-view { display: flex; height: 100%; min-height: 0; background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.st-sc-view { position: relative; display: flex; height: 100%; min-height: 0; background: var(--studio-surface-base); color: var(--studio-text-primary); }
 .st-sc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .st-sc-toolbar {
   display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; flex: none;
@@ -116,3 +116,22 @@
 .st-sc-panel-commit { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px; }
 .st-sc-panel .st-sc-hint { padding: 0 12px; }
 .st-sc-panel .st-empty { margin: 24px auto; }
+
+/* 3h.4 review comments: a gutter button on hover or keyboard focus, an inline composer, and the batch card bottom-right. */
+.st-sc-line { position: relative; }
+.st-sc-line-comment {
+  position: absolute; z-index: 1; left: 2px; top: 2px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  padding: 0; border: 0; border-radius: var(--studio-radius-sm); background: var(--studio-status-info); color: var(--studio-brand-on-accent);
+  cursor: pointer; opacity: 0;
+}
+.st-sc-line-comment svg { width: 12px; height: 12px; }
+.st-sc-line:hover .st-sc-line-comment, .st-sc-line-comment:focus-visible { opacity: 1; }
+.st-sc-line-comment:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: 1px; }
+.st-sc-comment {
+  display: flex; flex-direction: column; gap: 8px; margin: 6px 12px 8px 107px; padding: 10px; font-family: var(--studio-font-sans);
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-raised);
+}
+.st-input.st-sc-comment-input { box-sizing: border-box; width: 100%; height: auto; min-height: 52px; padding: 6px 8px; resize: none; font: var(--studio-text-body); }
+.st-sc-comment .st-sc-alert { padding: 0; }
+.st-sc-comment-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.st-sc-review-float { position: absolute; right: 16px; bottom: 16px; z-index: 5; width: min(418px, calc(100% - 32px)); }

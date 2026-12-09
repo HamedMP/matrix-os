@@ -7,15 +7,20 @@ import { SourceControlDiffCard, SourceControlDiffToolbar, type SourceControlDiff
 import { SourceControlLoadError } from "./SourceControlParts.js";
 import { SourceControlSidebar } from "./SourceControlSidebar.js";
 import { useSourceControl } from "./use-source-control.js";
+import { useReviewBatch, type SourceControlReview } from "./use-review-batch.js";
+import { ReviewBatchPanel } from "../agents/ReviewBatchPanel.js";
 
 export interface SourceControlViewProps {
   port: SourceControlPort;
   onOpenFile?: (path: string) => void;
+  /** 3h.4 line comments batched to agents; without it diff lines offer no Comment action. */
+  review?: SourceControlReview;
 }
 
 /** 3h.1 "Source control · changes + diff" `3052:14429`: every changed file's diff, with the commit panel beside it. */
-export function SourceControlView({ port, onOpenFile }: SourceControlViewProps) {
+export function SourceControlView({ port, onOpenFile, review }: SourceControlViewProps) {
   const view = useSourceControl(port);
+  const batch = useReviewBatch(review, `Review · ${view.status?.branch ?? "changes"}`);
   const [layout, setLayout] = useState<SourceControlDiffLayout>("unified");
   const [expandedState, setExpanded] = useState<string[] | null>(null);
   const [viewed, setViewed] = useState<string[]>([]);
@@ -56,13 +61,20 @@ export function SourceControlView({ port, onOpenFile }: SourceControlViewProps) 
               {files.map((file) => (
                 <SourceControlDiffCard key={file.path} file={file} entry={view.diffs[file.path]} expanded={expandedSet.has(file.path)}
                   viewed={viewedSet.has(file.path)} layout={layout} onToggle={() => toggle(file.path)} onToggleViewed={() => toggleViewed(file.path)}
-                  loadDiff={view.loadDiff} onOpenFile={onOpenFile} />
+                  loadDiff={view.loadDiff} onOpenFile={onOpenFile}
+                  onComment={batch.addComment ? (line, body) => batch.addComment!({ path: file.path, line, body }) : undefined} />
               ))}
             </div>
           </>
         ) : null}
       </div>
       <SourceControlSidebar view={view} port={port} activePath={activePath} onSelect={reveal} />
+      {review && batch.batchId ? (
+        <div className="st-sc-review-float">
+          {/* Remounts per revision so a new comment shows; fid-journeys may add a revision prop instead. */}
+          <ReviewBatchPanel key={`${batch.batchId}:${batch.revision}`} client={review.client as Parameters<typeof ReviewBatchPanel>[0]["client"]} batchId={batch.batchId} agents={review.agents} onClose={batch.close} />
+        </div>
+      ) : null}
     </div>
   );
 }
