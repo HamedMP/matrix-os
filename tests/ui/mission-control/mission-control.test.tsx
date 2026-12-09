@@ -30,6 +30,10 @@ describe("board model", () => {
     expect(program).toMatchObject({ name: "My goals", goalCount: 1, agentCount: 0, computerCount: 1 });
     expect(goals).toEqual([goal]);
     expect(await client.goals.get({ goalId: goal.id })).toMatchObject({ plan: { ...input, programId: program!.id } });
+    const populated = createMissionFixtureClient({ now });
+    const targets = (await populated.fleet.get()).computers.slice(0, 2).map(computer => computer.computerId);
+    await populated.goals.create({ ...input, computerIds: targets });
+    expect((await populated.goals.list()).program).toMatchObject({ name: "My goals", computerCount: 2, goalCount: 1 });
   });
 
   it("sorts failed > needs you > stalled > done > on track and never prints unknown as 0", async () => {

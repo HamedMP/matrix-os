@@ -79,7 +79,7 @@ export function createMissionFixtureClient(options: MissionFixtureOptions = {}):
           if (!members.length) return [];
           const summary = fixtureProgram(members, story);
           if (id === seededProgramId) return [summary];
-          const computers = new Set(members.map(goal => createdGoals.get(goal.id)!.computerIds[0]));
+          const computers = new Set(members.flatMap(goal => createdGoals.get(goal.id)!.computerIds));
           return [{ ...summary, id, name: "My goals", agentCount: 0, computerCount: computers.size, githubConnected: false }];
         });
         const program = input.programId ? programs.find(item => item.id === input.programId) ?? null : programs[0] ?? null;
