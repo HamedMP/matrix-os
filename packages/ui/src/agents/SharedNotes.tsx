@@ -1,14 +1,22 @@
 import { useEffect, useState } from "react";
+import { BookOpen } from "lucide-react";
 import type { SpaceNote } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
-import { muted, border } from "./agent-styles.js";
+import { formatAge } from "./inbox-model.js";
+import { Button } from "../Button.js";
+import { Input } from "../Input.js";
+import "./shared-notes.css";
 
-/** 80.6 shared notes: append-only per space, readable by every child; text renders as text only. */
-export function SharedNotes({ client, nodeId }: { client: AgentsClient; nodeId: string }) {
+/**
+ * 80.6 shared notes (Figma 3191:170523): append-only per space, readable by every child; each note shows its author
+ * and age, and text renders as text only.
+ */
+export function SharedNotes({ client, nodeId, now }: { client: AgentsClient; nodeId: string; now?: number }) {
   const [notes, setNotes] = useState<SpaceNote[] | null>(null);
   const [older, setOlder] = useState(0);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const at = now ?? Date.now();
 
   useEffect(() => {
     let live = true;
@@ -34,22 +42,36 @@ export function SharedNotes({ client, nodeId }: { client: AgentsClient; nodeId: 
     }
   }
 
-  return <section aria-label="Shared notes" className="flex flex-col gap-1.5 rounded-lg border p-2 text-xs" style={border}>
-    <h3 className="font-medium">Shared notes</h3>
-    {older > 0 ? <p style={muted}>{older} older notes</p> : null}
-    {notes === null && !error ? <p style={muted}>Loading…</p> : null}
-    {notes?.length === 0 ? <p style={muted}>No notes yet. Children read these with matrix read.</p> : null}
-    <ol className="flex max-h-48 flex-col gap-1 overflow-y-auto">
-      {notes?.map((note) => <li key={note.id}><span className="font-medium">{note.author}</span> <span className="whitespace-pre-wrap">{note.text}</span></li>)}
-    </ol>
-    <form className="flex gap-1" onSubmit={(event) => {
-      event.preventDefault();
-      void append();
-    }}>
-      <input value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={2_048} aria-label="Add a note" placeholder="Add a note for every child"
-        className="min-w-0 flex-1 rounded border px-1.5 py-0.5" style={border} />
-      <button type="submit" className="rounded border px-1.5" style={border}>Add</button>
-    </form>
-    {error ? <p role="alert" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>{error}</p> : null}
-  </section>;
+  return (
+    <section aria-label="Shared notes" className="st-notes ph-no-capture">
+      <header className="st-notes-head">
+        <BookOpen aria-hidden size={14} />
+        <h3>Shared notes</h3>
+        <span className="sx-spacer" />
+        <span className="st-notes-meta">notes.md</span>
+      </header>
+      {older > 0 ? <p className="st-notes-meta st-notes-pad">{older} older notes</p> : null}
+      {notes === null && !error ? <p className="st-notes-meta st-notes-pad">Loading…</p> : null}
+      {notes?.length === 0 ? <p className="st-notes-meta st-notes-pad">No notes yet. Children read these with matrix read.</p> : null}
+      {notes && notes.length > 0 ? (
+        <ol className="st-notes-list">
+          {notes.map((note) => (
+            <li key={note.id}>
+              <div className="st-notes-line"><span className="st-notes-author">{note.author}</span><span className="sx-spacer" /><span className="st-notes-meta">{formatAge(note.createdAt, at)}</span></div>
+              <p className="st-notes-text">{note.text}</p>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      <p className="st-notes-meta st-notes-pad">Shared with all child agents.</p>
+      <form className="st-notes-form" onSubmit={(event) => {
+        event.preventDefault();
+        void append();
+      }}>
+        <Input tone="studio" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={2_048} aria-label="Add a note" placeholder="Add a note for every child" className="st-notes-input" />
+        <Button tone="studio" variant="secondary" size="sm" type="submit" disabled={!draft.trim()}>Add</Button>
+      </form>
+      {error ? <p role="alert" className="st-notes-error">{error}</p> : null}
+    </section>
+  );
 }
