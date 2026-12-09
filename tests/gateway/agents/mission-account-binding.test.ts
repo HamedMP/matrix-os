@@ -1,17 +1,24 @@
 import { randomUUID } from "node:crypto";
+import { Kysely } from "kysely";
+import { KyselyPGlite } from "kysely-pglite";
+import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { expect, it, vi } from "vitest";
 import type { FleetAccount } from "@matrix-os/contracts/agents-mission";
-import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import { bootstrapAgentsDatabase, type AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { createSpawnService } from "../../../packages/gateway/src/agents/spawn-service.js";
 import { checkpointMoveReplacement } from "../../../packages/gateway/src/agents/mission/move-replacement.js";
 import { createBoardService } from "../../../packages/gateway/src/agents/mission/board-service.js";
 import { bootstrapMissionDatabase, type MissionDatabase } from "../../../packages/gateway/src/agents/mission/database.js";
 import { localFleetSource } from "../../../packages/gateway/src/agents/mission/operations.js";
-import { createAgentsTestDb, OWNER } from "./support.js";
+import { OWNER } from "./support.js";
 
 it("reopens the launched member after restart, distinguishes two same-harness accounts, and retains explicit policy consent", async () => {
-  const fixture = await createAgentsTestDb();
-  const db = fixture.db.withTables<MissionDatabase>();
+  const initial = await createTestPGlite();
+  const agents = new Kysely<AgentsDatabase>({ dialect: initial.dialect });
+  const db = agents.withTables<MissionDatabase>();
+  let snapshot: Blob;
+  let persistedMoveId: string;
+  let persistedNodeId: string;
   const accounts: FleetAccount[] = ["seat-a", "seat-b"].map(accountId => ({
     accountId, harness: "claude", label: accountId, level: "ok", fiveHourPct: null, weeklyPct: null,
     resetsAt: null, weeklyResetsAt: null, agentCount: null, runOutEstimate: null, observedAt: new Date().toISOString(), stale: false,
@@ -20,7 +27,7 @@ it("reopens the launched member after restart, distinguishes two same-harness ac
   const runner = { start: vi.fn(async () => {}), cancel: vi.fn(async () => {}) };
   const reopen = () => createBoardService({ db, fleet, localComputerId: "primary", moveRunner: runner });
   let member: string | null = "seat-b";
-  const spawn = createSpawnService({ db: fixture.db, homePath: "/home/matrix", computerId: "primary", runner: {
+  const spawn = createSpawnService({ db: agents, homePath: "/home/matrix", computerId: "primary", runner: {
     async run(input) {
       const ref = { workspaceId: "ws", tabId: input.name };
       input.onStarted?.({ ref, tab: { name: input.name, incarnation: "1" }, poolMemberId: member });
@@ -30,7 +37,7 @@ it("reopens the launched member after restart, distinguishes two same-harness ac
   const launch = (name: string) => spawn.spawn(OWNER, { name, harness: "claude", target: "tab", clientRequestId: randomUUID(),
     labels: { pool_member_id: "seat-a" }, background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" });
   try {
-    await bootstrapAgentsDatabase(fixture.db);
+    await bootstrapAgentsDatabase(agents);
     await bootstrapMissionDatabase(db);
     const { node } = await launch("bound");
     const board = reopen();
@@ -78,8 +85,31 @@ it("reopens the launched member after restart, distinguishes two same-harness ac
     const remote = createBoardService({ db, fleet: remoteFleet, localComputerId: "primary" });
     expect((await remote.fleet("another-owner")).accounts.map(account => account.agentCount)).toEqual([null, null]);
     expect((await reopen().fleet("another-owner")).accounts.map(account => account.agentCount)).toEqual([0, 0]);
+    await db.updateTable("agent_nodes").set({ state: "finished" }).where("id", "=", legacy.node.id).execute();
+    persistedMoveId = move!.id;
+    persistedNodeId = replacement.node.id;
+    snapshot = await initial.client.dumpDataDir("none");
   } finally {
     await spawn.close();
-    await fixture.close();
+    await agents.destroy();
+  }
+
+  const restarted = await KyselyPGlite.create({ loadDataDir: snapshot });
+  const recoveredAgents = new Kysely<AgentsDatabase>({ dialect: restarted.dialect });
+  const restored = recoveredAgents.withTables<MissionDatabase>();
+  try {
+    expect((await bootstrapAgentsDatabase(recoveredAgents)).applied).toEqual([]);
+    expect(await bootstrapMissionDatabase(restored)).toEqual([]);
+    const recovered = createBoardService({ db: restored, fleet, localComputerId: "primary" });
+    expect((await recovered.fleet(OWNER)).accounts.map(account => account.agentCount)).toEqual([1, 0]);
+    expect(await recovered.getMove(OWNER, persistedMoveId)).toMatchObject({
+      newNodeId: persistedNodeId, state: "verifying", from: { accountId: "seat-b" }, to: { accountId: "seat-a" },
+    });
+    const row = await restored.selectFrom("mission_moves").select(["set_pool_policy_hand_off", "handoff_summary"])
+      .where("owner_id", "=", OWNER).where("id", "=", persistedMoveId).executeTakeFirstOrThrow();
+    expect(row.set_pool_policy_hand_off).toBe(true);
+    expect(row.handoff_summary).toContain("[x]");
+  } finally {
+    await recoveredAgents.destroy();
   }
 });
