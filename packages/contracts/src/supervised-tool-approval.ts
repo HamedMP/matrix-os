@@ -1,4 +1,5 @@
 import type { CanonicalChatApprovalDecision } from "#canonical-chat";
+import type { CanonicalProviderDriverKind } from "#canonical-chat-primitives";
 
 export const SUPERVISED_TOOL_APPROVAL_TTL_MS = 10 * 60_000;
 
@@ -6,6 +7,8 @@ type Risk = "low" | "medium" | "high";
 
 interface ToolCopy {
   title: string;
+  /** Studio's verb phrase after the agent's name (Figma 4.2): "claude wants to run a command". */
+  ask: string;
   noun: string;
   summary: string;
   expired: string;
@@ -14,6 +17,7 @@ interface ToolCopy {
 
 const WEB_SEARCH: ToolCopy = {
   title: "Search the web",
+  ask: "search the web",
   noun: "Web search",
   summary: "Matrix wants to search the web and read a few pages to write your brief. Nothing is sent or changed.",
   expired: "No answer within 10 minutes, so nothing was searched.",
@@ -21,6 +25,7 @@ const WEB_SEARCH: ToolCopy = {
 };
 const WEB_PAGE: ToolCopy = {
   title: "Open a web page",
+  ask: "open a web page",
   noun: "Web page",
   summary: "Matrix wants to open a web page and read it. Nothing is sent or changed.",
   expired: "No answer within 10 minutes, so the page was not opened.",
@@ -28,6 +33,7 @@ const WEB_PAGE: ToolCopy = {
 };
 const COMMAND: ToolCopy = {
   title: "Run a command",
+  ask: "run a command",
   noun: "Command",
   summary: "Matrix wants to run a command on your computer. Nothing runs until you allow it.",
   expired: "No answer within 10 minutes, so the command was not run.",
@@ -35,6 +41,7 @@ const COMMAND: ToolCopy = {
 };
 const READ_FILE: ToolCopy = {
   title: "Read a file",
+  ask: "read a file",
   noun: "File read",
   summary: "Matrix wants to read a file. Nothing is changed.",
   expired: "No answer within 10 minutes, so the file was not read.",
@@ -42,6 +49,7 @@ const READ_FILE: ToolCopy = {
 };
 const UPDATE_FILE: ToolCopy = {
   title: "Update a file",
+  ask: "update a file",
   noun: "File update",
   summary: "Matrix wants to update a file. Nothing is changed until you allow it.",
   expired: "No answer within 10 minutes, so the file was not changed.",
@@ -49,6 +57,7 @@ const UPDATE_FILE: ToolCopy = {
 };
 const SEARCH_FILES: ToolCopy = {
   title: "Search files",
+  ask: "search files",
   noun: "File search",
   summary: "Matrix wants to search files. Nothing is sent or changed.",
   expired: "No answer within 10 minutes, so files were not searched.",
@@ -56,6 +65,7 @@ const SEARCH_FILES: ToolCopy = {
 };
 const DELEGATED: ToolCopy = {
   title: "Delegated task",
+  ask: "start a delegated task",
   noun: "Delegated task",
   summary: "Matrix wants to start a delegated task. Nothing starts until you allow it.",
   expired: "No answer within 10 minutes, so the task was not started.",
@@ -63,6 +73,7 @@ const DELEGATED: ToolCopy = {
 };
 const REVIEW: ToolCopy = {
   title: "Review this tool request",
+  ask: "use a tool",
   noun: "Tool",
   summary: "Matrix wants to use a tool. Nothing is sent or changed until you allow it.",
   expired: "No answer within 10 minutes, so the tool was not used.",
@@ -108,6 +119,10 @@ export type SupervisedToolApproval =
     summary: string;
     details?: string;
     bar: string;
+    /** The tool's verb phrase for Studio's "<agent> wants to …" title. */
+    ask: string;
+    /** The request's subject (command, path, query, URL) as the gateway bounded and sanitized it for the title. */
+    subject?: string;
     allowOnce: boolean;
     /** "Approve for this chat": only when the request lists `approve_for_session` (Claude built-ins and integrations don't). */
     allowForChat: boolean;
@@ -120,6 +135,29 @@ export type SupervisedToolApproval =
 
 function matchTool(title: string): ToolCopy | undefined {
   return TOOLS.find((tool) => title === tool.title || title.startsWith(`${tool.title} · `));
+}
+
+/**
+ * The subject the gateway put in the title as `<tool title> · “<subject>”`. The gateway already bounded it (80
+ * characters, one line) and dropped secret-looking text, so this only takes it back out; nothing new is shown.
+ */
+function subjectFor(tool: ToolCopy, title: string): string | undefined {
+  const prefix = `${tool.title} · “`;
+  if (!title.startsWith(prefix) || !title.endsWith("”")) return undefined;
+  const subject = title.slice(prefix.length, -1).trim();
+  return subject.length > 0 ? subject : undefined;
+}
+
+const HARNESS_NAMES: Partial<Record<CanonicalProviderDriverKind, string>> = {
+  claude_code: "claude", codex: "codex", opencode: "opencode", pi: "pi", hermes: "hermes", openclaw: "openclaw",
+};
+
+/**
+ * The agent named in Studio's approval title, lower-case as Studio lists harnesses ("claude wants to run a command").
+ * Matrix-run routes and an unknown harness say "Matrix".
+ */
+export function supervisedToolHarnessName(driverKind: CanonicalProviderDriverKind | null | undefined): string {
+  return (driverKind ? HARNESS_NAMES[driverKind] : undefined) ?? "Matrix";
 }
 
 function detailsFor(tool: ToolCopy, description: string | undefined): string | undefined {
@@ -147,10 +185,15 @@ export function supervisedToolRetryDraft(current: string, prompt: string): strin
   return `${kept}\n\n${prompt}`;
 }
 
-/** The approval card's "in <project> · <computer>" caption (Figma 4.2); unknown parts are dropped, none gives no caption. */
+/**
+ * The approval card's "in <project> · <computer>" caption (Figma 4.2). Without a project the run is "on <computer>";
+ * unknown parts are dropped, none gives no caption.
+ */
 export function supervisedToolApprovalContext(project: string | null | undefined, computer: string | null | undefined): string | undefined {
-  const parts = [project, computer].map((part) => part?.trim()).filter((part): part is string => Boolean(part));
-  return parts.length > 0 ? `in ${parts.join(" · ")}` : undefined;
+  const where = project?.trim();
+  const on = computer?.trim();
+  if (where) return on ? `in ${where} · ${on}` : `in ${where}`;
+  return on ? `on ${on}` : undefined;
 }
 
 /** The Desktop tool-approval card, or null when this approval is some other request. */
@@ -159,12 +202,15 @@ export function supervisedToolApproval(source: SupervisedToolApprovalSource): Su
   if (!tool) return null;
   if (source.pending) {
     const details = detailsFor(tool, source.description);
+    const subject = subjectFor(tool, source.title);
     return {
       kind: "waiting",
       title: source.title,
       summary: tool.summary,
       ...(details ? { details } : {}),
       bar: tool.title,
+      ask: tool.ask,
+      ...(subject ? { subject } : {}),
       allowOnce: source.allowedDecisions.includes("approve"),
       allowForChat: source.allowedDecisions.includes("approve_for_session"),
       decline: source.allowedDecisions.includes("decline"),

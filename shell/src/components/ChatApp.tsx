@@ -219,7 +219,7 @@ interface ChatAppProps {
   ) => void;
   mobile?: boolean;
   /** A Web Studio Chat tab (Figma 3b.2): Studio's sidebar owns navigation, so no rail, and the Studio composer. */
-  studioTab?: { computerLabel?: string };
+  studioTab?: { computerLabel?: string; /** The Chat's harness for the approval title ("claude wants to …"). */ agent?: string };
 }
 
 export function ChatApp(props: ChatAppProps) {
@@ -856,7 +856,7 @@ function ChatAppContent({
             onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
             onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
             approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode}
-            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} planReply={planReply} />
+            approvalContext={studioTab ? supervisedToolApprovalContext(chatProject?.name ?? focusedProject?.name, studioTab.computerLabel) : undefined} approvalAgent={studioTab?.agent} planReply={planReply} />
         )}</BotTranscriptLayout>
         </BotChatPanel>
         </>}

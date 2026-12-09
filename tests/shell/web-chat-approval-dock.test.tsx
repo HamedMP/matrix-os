@@ -16,10 +16,11 @@ vi.mock("../../shell/src/components/chat/web-projects", async (original) => ({
   useWebProjects: () => ({ identity: "owner", projects: [{ id: "proj_demo", slug: "demo", name: "Demo" }], loading: false, error: false, retry: () => {} }),
 }));
 const { WebChatTabSurface } = await import("../../shell/src/components/chat/WebChatTabSurface");
+const { WebTabSurface } = await import("../../shell/src/components/studio/WebTabSurfaces");
 
 function approvalMessage() {
   return { id: "msg_approval", role: "system" as const, content: "Run a command", timestamp: 2000, metadata: {
-    canonicalApproval: { runId: "run_test", approvalId: "approval_cmd", title: "Run a command", description: "bun run test",
+    canonicalApproval: { runId: "run_test", approvalId: "approval_cmd", title: "Run a command · “bun run test”", description: "bun run test",
       risk: "high", allowedDecisions: ["approve", "decline", "cancel"], pending: true },
   } };
 }
@@ -27,7 +28,7 @@ function approvalMessage() {
 function chatState(submitApproval = vi.fn(async () => true)): ChatState {
   return {
     messages: [{ id: "msg_user", role: "user", content: "Run the reconnect suite", timestamp: 1000 }, approvalMessage()],
-    conversations: [], busy: false, connected: true, sessionId: "chat_demo", chatProjectId: "proj_demo",
+    conversations: [], busy: false, connected: true, sessionId: "chat_demo", chatProjectId: "proj_demo", boundProviderDriverKind: "claude_code",
     newChat: vi.fn(), switchConversation: vi.fn(), submitMessage: vi.fn(async () => true), setChatProject: vi.fn(), submitApproval,
   } as unknown as ChatState;
 }
@@ -56,6 +57,23 @@ describe("Web Studio Chat docked approval (Figma 4.2)", () => {
     expect(screen.queryByText("Waiting for you · Run a command")).toBeNull();
   });
 
+  // Fault (QA :3890): Studio's Chat tab never passed the computer to the Chat, so the card had no caption, and the
+  // card named no agent. Rendered through the tab surface Web Studio mounts, not the Chat alone.
+  it("captions the card with the project and computer and names the chat's agent from the Studio tab", async () => {
+    const win = { id: "win_chat", title: "Chat", path: "__chat__" } as Parameters<typeof WebTabSurface>[0]["win"];
+    const { container } = render(<WebTabSurface win={win} chat={chatState()} active computerLabel="Main computer" />);
+    const dock = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>("[data-chat-approval-dock]");
+      expect(element?.querySelector("#tool-approval-approval_cmd") ?? null).not.toBeNull();
+      return element!;
+    });
+    expect(within(dock).getByText("in Demo · Main computer")).toBeInTheDocument();
+    expect(within(dock).getByText("claude wants to run a command")).toBeInTheDocument();
+    expect(within(dock).getByText("bun run test").tagName).toBe("CODE");
+    expect(within(dock).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(within(dock).getByRole("button", { name: "Deny" })).toBeInTheDocument();
+  });
+
   // Fault: the composer selector missed the real Web composer, so ⌘↵ sent the draft instead of approving.
   it("approves from the real composer with Ctrl+Enter", async () => {
     const submitApproval = vi.fn(async () => true);
@@ -78,5 +96,7 @@ describe("Web Studio Chat docked approval (Figma 4.2)", () => {
     expect(screen.queryByRole("button", { name: "Waiting for your approval below" })).toBeNull();
     expect(within(card).queryByText(/in Demo/)).toBeNull();
     expect(screen.getByText("Waiting for you · Run a command")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Allow once" })).toBeInTheDocument();
+    expect(within(card).queryByText("claude wants to run a command")).toBeNull();
   });
 });

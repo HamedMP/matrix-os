@@ -75,6 +75,8 @@
   background: var(--studio-surface-sunken); color: var(--studio-text-primary); font: var(--studio-text-body);
 }
 [data-studio-active] .st-approval-pre { font: var(--studio-text-mono); color: var(--studio-text-muted); }
+/* The bare command (Figma 4.2 Code `3034:755`): mono, primary ink, wrapped rather than cut so all of it stays readable. */
+[data-studio-active] .st-approval-command { display: block; font: var(--studio-text-mono); color: var(--studio-text-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
 [data-studio-active] .st-approval-actions { gap: 6px; }
 [data-studio-active] .st-approval-btn { height: 24px; padding: 0 8px; border-radius: var(--studio-radius-md, 8px); font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); }
 [data-studio-active] .st-approval-btn[data-variant="primary"] { background: var(--studio-action-primary); color: var(--studio-action-primary-fg); }

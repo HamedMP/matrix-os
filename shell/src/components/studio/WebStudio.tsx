@@ -414,7 +414,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 } }} />
               ) : windows.map((win) => (
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
-                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} />
+                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} computerLabel={COMPUTER_LABEL} />
                 </div>
               ))}
             </div>

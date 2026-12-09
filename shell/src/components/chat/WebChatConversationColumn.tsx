@@ -86,6 +86,8 @@ export interface WebChatConversationColumnProps {
   onApprovalPermissionMode?: (mode: string) => void;
   /** Studio's "in <project> · <computer>" caption on the approval card (Figma 4.2). */
   approvalContext?: string;
+  /** Studio's approval title agent ("claude wants to run a command", Figma 4.2). */
+  approvalAgent?: string;
   /** Studio's Plan card (Figma 83.5) in place of the waiting Plan reply. */
   planReply?: WebPlanReply;
 }
@@ -266,7 +268,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
   const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
   return (
     // Studio docks the oldest waiting approval above the composer (Figma 4.2); the classic Chat keeps it inline.
-    <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext}>
+    <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext} agent={props.approvalAgent}>
     <div className="relative flex flex-1 flex-col min-h-0">
       {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
           The scope wraps the menu: the menu trigger's asChild child must stay the DOM-forwarding Conversation. */}

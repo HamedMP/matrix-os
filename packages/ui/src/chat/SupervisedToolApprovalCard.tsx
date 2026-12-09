@@ -236,6 +236,7 @@ function ApprovalCardBody({
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const groupRef = useRef<HTMLDivElement>(null);
+  const agent = useChatApprovalDock()?.agent;
   // Also after a remount into the dock: the request stays until focus leaves the card.
   useEffect(() => {
     if (focusSeq === null) return;
@@ -250,6 +251,11 @@ function ApprovalCardBody({
     event.preventDefault();
     event.stopPropagation();
   };
+  // Studio's waiting card (Figma 4.2): "<agent> wants to <verb>" over the bare subject in a mono box. The subject is the
+  // one the gateway already bounded for the title; without one the box keeps the explanation.
+  const figma = studio && approval.kind === "waiting";
+  const title = figma ? `${agent ?? "Matrix"} wants to ${approval.ask}` : approval.title;
+  const command = figma ? approval.subject : undefined;
   // One DOM, two layouts (chat-transcript.css): classic "Needs your approval" kicker over the title, or
   // Studio's Figma 4.2 head (dot · title · pill) with the kicker hidden.
   return (
@@ -263,10 +269,10 @@ function ApprovalCardBody({
           See details
         </button>
       ) : null}
-      <p className="st-approval-title">{approval.title}</p>
+      <p className="st-approval-title">{title}</p>
       <span className="st-approval-pill" data-tone={expired ? "neutral" : "needs-you"}>{expired ? "Expired" : "Needs you"}</span>
-      <div className="st-approval-summary">
-        {approval.summary}
+      <div className="st-approval-summary" data-command={command ? "" : undefined}>
+        {command ? <code className="st-approval-command">{command}</code> : approval.summary}
         {detailsOpen && approval.kind === "waiting" && approval.details ? <pre className="st-approval-pre">{approval.details}</pre> : null}
       </div>
       {approval.kind === "waiting" ? (
@@ -307,10 +313,10 @@ function ApprovalActions({
     <div className="st-approval-actions">
       {approval.allowOnce ? (
         <button type="button" className="st-approval-btn" data-variant="primary" data-approval-primary="" disabled={disabled}
-          aria-keyshortcuts={studio ? approveShortcutAria() : undefined} onClick={() => onDecision?.("approve")}>Allow once</button>
+          aria-keyshortcuts={studio ? approveShortcutAria() : undefined} onClick={() => onDecision?.("approve")}>{studio ? "Approve" : "Allow once"}</button>
       ) : null}
       {approval.allowForChat ? <button type="button" className="st-approval-btn" data-variant="secondary" disabled={disabled} onClick={() => onDecision?.("approve_for_session")}>Approve for this chat</button> : null}
-      {approval.decline ? <button type="button" className="st-approval-btn" data-variant="ghost" disabled={disabled} onClick={() => onDecision?.("decline")}>Not now</button> : null}
+      {approval.decline ? <button type="button" className="st-approval-btn" data-variant="ghost" disabled={disabled} onClick={() => onDecision?.("decline")}>{studio ? "Deny" : "Not now"}</button> : null}
       <span className="flex-1" />
       {context ? <span className="st-approval-context">{context}</span> : null}
       {studio && approval.allowOnce ? <Kbd shortcut="Mod+Enter" /> : null}
