@@ -1,13 +1,14 @@
 // @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createAgentsFixtureStore } from "../../../packages/ui/src/agents/agents-fixture";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { countsAsNeedsYou } from "../../../packages/ui/src/agents/inbox-model";
 
 HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+afterEach(cleanup);
 
 // Outcome (Figma 85.11): a signed-out harness, an exhausted plan and a guessed "maybe waiting" agent show in
 // Activity with their own filters and actions. Faults detected: a guessed item counting toward badges (MC-7.2
@@ -17,6 +18,21 @@ describe("Activity blocked kinds (85.11)", () => {
     expect(countsAsNeedsYou("agents.maybe_input")).toBe(false);
     expect(countsAsNeedsYou("agents.auth")).toBe(true);
     expect(countsAsNeedsYou("question")).toBe(true);
+  });
+
+  it("uses the guessed item's computer and revision when Not blocked is advertised", async () => {
+    const store = createAgentsFixtureStore(Date.now, "watchdog");
+    try {
+      await waitFor(() => expect(store.getSnapshot()[0]!.status).toBe("ready"));
+      const act = vi.spyOn(store, "act");
+      render(<AgentsPage store={store} device="test" onOpen={vi.fn()} />);
+      const card = await screen.findByRole("article", { name: "Might be waiting for input" });
+      fireEvent.click(within(card).getByRole("button", { name: "Not blocked" }));
+      expect(act).toHaveBeenCalledWith("primary", expect.objectContaining({ kind: "agents.maybe_input" }), { type: "not_blocked", baseRevision: 1 });
+      await waitFor(() => expect(screen.queryByRole("article", { name: "Might be waiting for input" })).toBeNull());
+    } finally {
+      store.stop();
+    }
   });
 
   it("filters and acts on sign-in, usage and maybe items; only handled actions show", async () => {

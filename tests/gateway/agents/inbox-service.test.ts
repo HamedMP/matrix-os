@@ -3,6 +3,7 @@ import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/da
 import { AgentsError } from "../../../packages/gateway/src/agents/errors.js";
 import { createInboxService, type InboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
 import { createAgentsTestDb, OWNER, terminalItem } from "./support.js";
+import { maybeInputSourceRef } from "../../../packages/gateway/src/agents/maybe-input.js";
 
 describe("agents inbox service", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
@@ -20,6 +21,35 @@ describe("agents inbox service", () => {
   afterEach(async () => { await fixture.close(); });
 
   const tick = () => { clock += 1_000; };
+
+  it("dismisses a guessed prompt across restarts for thirty minutes, scoped to its owner and node", async () => {
+    const guess = (nodeId: string, preview: string) => ({
+      source: "watchdog", sourceRef: maybeInputSourceRef(nodeId), kind: "agents.maybe_input",
+      title: "Might need input", preview, target: { kind: "node" as const, nodeId },
+    });
+    const report = guess("worker-a", "Continue?");
+    const first = (await inbox.upsert(OWNER, report))!;
+    expect(await inbox.counts(OWNER)).toMatchObject({ open: 1, needsYou: 0 });
+    await expect(inbox.act("someone_else", first.id, { type: "not_blocked", baseRevision: first.revision })).rejects.toMatchObject({ code: "not_found" });
+    const dismissed = await inbox.act(OWNER, first.id, { type: "not_blocked", baseRevision: first.revision });
+    expect(dismissed.state).toBe("dismissed");
+    await expect(inbox.act(OWNER, first.id, { type: "not_blocked", baseRevision: first.revision })).rejects.toMatchObject({ code: "stale_revision" });
+    const restarted = createInboxService({ db: fixture.db, now: () => new Date(clock) });
+    clock += 30 * 60_000 - 1;
+    await expect(restarted.act(OWNER, first.id, { type: "reopen", baseRevision: dismissed.revision })).rejects.toBeInstanceOf(AgentsError);
+    await expect(restarted.upsert(OWNER, { ...report, sourceRef: "different-poll" })).rejects.toMatchObject({ code: "invalid_request" });
+    expect(await restarted.upsert(OWNER, guess("worker-a", "Changed prompt?"))).toBeNull();
+    expect(await restarted.resolveBySource(OWNER, report.source, report.sourceRef)).toBeNull();
+    expect((await restarted.list(OWNER, { filter: "all", limit: 50 })).items).toEqual([]);
+    expect((await restarted.upsert("another_owner", report))?.state).toBe("open");
+    expect((await restarted.upsert(OWNER, guess("worker-b", "Continue?")))?.state).toBe("open");
+    clock += 1;
+    expect((await restarted.get(OWNER, first.id)).state).toBe("dismissed");
+    expect(await restarted.upsert(OWNER, report)).toMatchObject({ id: first.id, state: "open", snoozedUntil: null });
+    const question = (await restarted.upsert(OWNER, terminalItem("w1:blocked")))!;
+    await expect(restarted.act(OWNER, question.id, { type: "not_blocked", baseRevision: question.revision })).rejects.toMatchObject({ code: "invalid_request" });
+    expect((await restarted.get(OWNER, question.id)).state).toBe("open");
+  });
 
   it("upserts by (source, sourceRef) without duplicating, and a repeat writes nothing", async () => {
     const first = await inbox.upsert(OWNER, terminalItem("w1:t1"));
