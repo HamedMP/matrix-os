@@ -20,6 +20,12 @@ export type PoolLimitPolicy = (typeof POOL_LIMIT_POLICIES)[number];
 
 export const MAX_POOL_MEMBERS_PER_HARNESS = 8;
 export const MAX_POOL_MEMBERS = 16;
+/** Older hosts strictly validate the original JSON representation. */
+export const RUN_POLICY_MEDIA_TYPE = "application/vnd.matrix.account-pool-policy.v2+json";
+const runPreferences = {
+  offerResumeOnAnotherAccount: z.boolean().optional(),
+  askBeforePayAsYouGo: z.boolean().optional(),
+};
 
 const Ref = z.string().min(1).max(64).regex(/^[A-Za-z0-9._:-]+$/);
 const Label = z.string().trim().min(1).max(64);
@@ -40,6 +46,7 @@ export const PoolMemberSchema = z.object({
 export type PoolMember = z.infer<typeof PoolMemberSchema>;
 
 export const AccountPoolSchema = z.object({
+  ...runPreferences,
   harness: PoolHarnessSchema,
   members: z.array(PoolMemberSchema).max(MAX_POOL_MEMBERS_PER_HARNESS),
   onLimit: z.enum(POOL_LIMIT_POLICIES),
@@ -50,6 +57,7 @@ export const AccountPoolSchema = z.object({
 export type AccountPool = z.infer<typeof AccountPoolSchema>;
 
 export const AccountPoolUpdateSchema = z.object({
+  ...runPreferences,
   harness: PoolHarnessSchema,
   members: z.array(z.object({
     accountRef: Ref, label: Label, provider: Provider, kind: z.enum(POOL_ACCOUNT_KINDS), enabled: z.boolean(),
