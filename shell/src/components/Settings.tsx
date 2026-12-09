@@ -256,10 +256,14 @@ function SettingsFrame({
   // BillingGate uses lockedSection for setup admission. Inactive billing only
   // redirects a generic opening; an explicit Settings link such as the owner
   // write-approval pill must keep its destination.
-  const redirectToBilling = showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers"
-    && (!studioLifecycle || defaultSection === undefined);
-  const openingSection = resolvedLockedSection ?? (redirectToBilling ? "billing" : resolvedDefaultSection);
-  const [mobileDetail, setMobileDetail] = useState(openingSection !== "appearance");
+  const inactiveBilling = showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers";
+  const studioOpeningSection = resolvedLockedSection ?? (
+    inactiveBilling && defaultSection === undefined ? "billing" : resolvedDefaultSection
+  );
+  const legacyOpeningSection = resolvedLockedSection ?? (
+    inactiveBilling ? "billing" : legacySectionId(resolvedDefaultSection)
+  );
+  const [mobileDetail, setMobileDetail] = useState(legacyOpeningSection !== "appearance");
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
   const standardFrameSections: SettingsSection[] = showBillingSection
@@ -274,14 +278,13 @@ function SettingsFrame({
         return result;
       }, [])
     : standardFrameSections;
-  const legacyOpeningSection = legacySectionId(openingSection);
   const [activeSection, setActiveSection] = useState<SectionId>(legacyOpeningSection);
   // Studio v2 frame: registered pages only. Onboarding and locked billing keep today's frame.
   const studioFrame = studioLifecycle && !onboardingMode && !resolvedLockedSection;
   // Fail closed (WS-7): hosted-only pages follow this runtime; every other page flag needs capability AND PostHog.
   const hostFlags = useMemo(() => ({ [HOSTED_ONLY_FLAG]: showBillingSection }), [showBillingSection]);
   const settingsFlagOn = useSettingsFlagReader({ source: shellSettingsFlagSource(), raw: process.env.NEXT_PUBLIC_MATRIX_FLAGS, local: hostFlags });
-  const [studioSection, setStudioSection] = useState<string>(openingSection);
+  const [studioSection, setStudioSection] = useState<string>(studioOpeningSection);
   // Tracks prior open/link state so section adjustment below can detect an
   // explicit navigation request. Uses the React-documented "store previous
   // prop in state" pattern (state, not a ref): reading/writing a ref during
@@ -340,12 +343,13 @@ function SettingsFrame({
     if (activeSection !== resolvedLockedSection) setActiveSection(resolvedLockedSection);
     if (!mobileDetail) setMobileDetail(true);
   } else if (open && (justOpened || sectionRequested || (defaultChanged && defaultSection !== undefined))) {
-    if (studioFrame) {
-      if ((defaultSection !== undefined || (justOpened && redirectToBilling)) && studioSection !== openingSection) {
-        setStudioSection(openingSection);
-      }
-    } else {
-      setMobileDetail(openingSection !== "appearance");
+    // A link can arrive before PostHog selects the frame. Retain its Studio
+    // destination even when the legacy frame displays a different section.
+    if ((defaultSection !== undefined || (justOpened && inactiveBilling)) && studioSection !== studioOpeningSection) {
+      setStudioSection(studioOpeningSection);
+    }
+    if (!studioFrame) {
+      setMobileDetail(legacyOpeningSection !== "appearance");
       if (activeSection !== legacyOpeningSection) setActiveSection(legacyOpeningSection);
     }
   } else if (!open) {

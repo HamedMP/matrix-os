@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const billingState = vi.hoisted(() => ({
@@ -91,6 +91,7 @@ describe("Settings panel with the Studio v2 frame", () => {
     vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "all");
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     cleanup();
   });
@@ -195,6 +196,33 @@ describe("Settings panel with the Studio v2 frame", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open provider link" }));
     expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
+  });
+
+  it.each([
+    { target: "mcp", legacy: "Integration settings with MCP", studio: "MCP servers panel" },
+    { target: "agents-providers", legacy: "Billing settings settings", studio: "Agents and providers settings" },
+  ] as const)("keeps the explicit $target link when PostHog enables Studio after opening", async ({ target, legacy, studio }) => {
+    billingState.active = false;
+    const posthog = await import("@/lib/posthog-client");
+    let publishLifecycle: ((enabled: boolean) => void) | undefined;
+    vi.spyOn(posthog, "getShellFeatureFlagSource").mockReturnValue({
+      subscribe(key, listener) {
+        if (key === "studio-v2-lifecycle") publishLifecycle = listener;
+        return () => undefined;
+      },
+    });
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const onOpenChange = vi.fn();
+    const { rerender } = render(<Settings open defaultSection="appearance" onOpenChange={onOpenChange} />);
+    await screen.findByText("Appearance settings");
+
+    rerender(<Settings open defaultSection={target} navigationRequestId={1} onOpenChange={onOpenChange} />);
+    expect(await screen.findByText(legacy)).toBeTruthy();
+    if (!publishLifecycle) throw new Error("Missing lifecycle flag subscription");
+    const publish = publishLifecycle;
+    act(() => publish(true));
+    expect(await screen.findByText(studio)).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Settings", exact: true })).toBeTruthy();
   });
 
   it("survives the pages module running twice (hot reload)", async () => {

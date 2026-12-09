@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SHELL_Z_INDEX } from "../../shell/src/lib/shell-layering.js";
@@ -253,15 +254,18 @@ describe("Settings panel", () => {
 
   it("labels the onboarding sections for a free computer, not a VPS or a completed payment (ENG-520)", async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
 
     render(
-      <Settings
-        open
-        onOpenChange={() => {}}
-        closeDisabled
-        billingActiveOverride
-        onboardingDefaultInstalls={{ onBuild: vi.fn(), loading: false, error: null, freePlan: true }}
-      />,
+      <QueryClientProvider client={client}>
+        <Settings
+          open
+          onOpenChange={() => {}}
+          closeDisabled
+          billingActiveOverride
+          onboardingDefaultInstalls={{ onBuild: vi.fn(), loading: false, error: null, freePlan: true }}
+        />
+      </QueryClientProvider>,
     );
 
     expect((screen.getByRole("button", { name: "Billing Free plan" }) as HTMLButtonElement).disabled).toBe(true);
