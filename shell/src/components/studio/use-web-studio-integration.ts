@@ -48,7 +48,7 @@ function onThisComputer(target: TerminalComputerTarget | undefined): boolean {
  * provider-terminal events from Chat, terminal-open events from notifications, the setup Terminal
  * handoff, and app entries in the command palette.
  */
-export function useWebStudioIntegration({ openSettings, openApp }: { openSettings: (section?: "integrations") => void; openApp: (name: string, path: string) => void }): WebStudioIntegration {
+export function useWebStudioIntegration({ openSettings, openApp }: { openSettings: (section?: "integrations" | "agents-providers") => void; openApp: (name: string, path: string) => void }): WebStudioIntegration {
   useOpenTerminalSession(0);
   const openSetupTerminal = useCallback((action: TerminalLaunchAction, target?: TerminalComputerTarget) => {
     if (!onThisComputer(target)) return;
@@ -60,7 +60,8 @@ export function useWebStudioIntegration({ openSettings, openApp }: { openSetting
   }, []);
 
   useEffect(() => {
-    const onSettings = () => openSettings();
+    // Agents & providers by name, so inactive billing does not turn it into Billing (own-account and free routes).
+    const onSettings = () => openSettings("agents-providers");
     const onTerminal = (event: Event) => {
       const sessionId = providerTerminalSessionFromEvent(event);
       if (sessionId) openExistingProviderTerminal(sessionId);

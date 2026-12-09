@@ -173,6 +173,8 @@ interface SettingsProps {
   defaultSection?: SettingsSectionInputId;
   /** A new explicit link is actionable even while the same panel is open. */
   navigationRequestId?: number;
+  /** The opener named defaultSection (a deep link such as Chat's Agents & providers gear), so inactive billing keeps it. */
+  explicitSection?: boolean;
   lockedSection?: SettingsSectionInputId;
   billingActiveOverride?: boolean | null;
   closeDisabled?: boolean;
@@ -229,6 +231,7 @@ function SettingsFrame({
   onOpenChange,
   defaultSection = "agents-providers",
   navigationRequestId = 0,
+  explicitSection = false,
   lockedSection,
   closeDisabled = false,
   billingMode = "settings",
@@ -269,7 +272,7 @@ function SettingsFrame({
   // redirects a generic opening; an explicit Settings link such as the owner
   // write-approval pill must keep its destination.
   const openingSection = resolvedLockedSection ?? (
-    showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers"
+    showBillingSection && billingActive === false && !explicitSection && resolvedDefaultSection === "agents-providers"
       ? "billing"
       : resolvedDefaultSection
   );

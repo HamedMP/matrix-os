@@ -169,6 +169,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   const [view, setView] = useState<"launcher" | "app" | "switcher">("launcher");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsDefaultSection, setSettingsDefaultSection] = useState<"appearance" | "agents-providers">("agents-providers");
+  const [settingsSectionExplicit, setSettingsSectionExplicit] = useState(false);
   const [time, setTime] = useState("--:--");
   const [terminalInputActiveId, setTerminalInputActiveId] = useState<string | null>(null);
   const stackRef = useRef(openStack);
@@ -195,6 +196,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   useEffect(() => {
     const openProviderSettings = () => {
       setSettingsDefaultSection("agents-providers");
+      setSettingsSectionExplicit(true);
       setSettingsOpen(true);
     };
     window.addEventListener(OPEN_PROVIDER_SETTINGS_EVENT, openProviderSettings);
@@ -536,6 +538,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
                 onOpen={(app) => app.sharedAppTarget ? openSharedApp(app.sharedAppTarget) : openApp(app)}
                 onOpenSettings={() => {
                   setSettingsDefaultSection("agents-providers");
+                  setSettingsSectionExplicit(false);
                   setSettingsOpen(true);
                 }}
                 openStackCount={openStack.length}
@@ -605,6 +608,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
+        explicitSection={settingsSectionExplicit}
         onOpenAgentTerminal={openAgentSetupTerminal}
         onOpenProviderTerminalSession={openExistingProviderTerminal}
         onOpenImportedChat={(chatId) => {

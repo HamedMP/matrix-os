@@ -159,7 +159,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   const [interacting, setInteracting] = useState(false);
   const [taskBoardOpen, setTaskBoardOpen] = useState(false);
-  const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings, toggleSettings } = useSettingsNavigation();
+  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId, setSettingsOpen, openSettings, toggleSettings } = useSettingsNavigation();
   // D29: an app asked for Settings › Connect Apps (its service stays in the store for that section).
   const settingsLinkRequest = useSettingsLinkRequests((state) => state.request);
   useEffect(() => {
@@ -489,7 +489,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   useEffect(() => {
     const openProviderSettings = () => {
-      openSettings();
+      openSettings("agents-providers");
       setTaskBoardOpen(false);
     };
     const openProviderTerminal = (event: Event) => {
@@ -1352,6 +1352,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
+        explicitSection={settingsSectionExplicit}
         navigationRequestId={settingsNavigationRequestId}
         onOpenAgentTerminal={(action) => {
           setSettingsOpen(false);
