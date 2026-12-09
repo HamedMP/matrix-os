@@ -2,7 +2,7 @@ import { FUNDED_AI_READINESS_TIMEOUTS, ProviderManagedCreditObservationSchema, P
   ProviderSettingsMutationSchema, ProviderSettingsSnapshotSchema, type ProviderManagedCreditObservation,
   type ProviderSettingsMutation, type ProviderSettingsMutationResponse, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import type { ComputerBinding } from "../computers/computer-binding.js";
-import { providerSettingsSnapshotPath, providerSettingsManagedCreditPath, providerSettingsActionsPath } from "../provider-projection-paths.js";
+import { managedCreditReadPath, providerSettingsSnapshotPath, providerSettingsManagedCreditPath, providerSettingsActionsPath } from "../provider-projection-paths.js";
 import { ProviderSettingsTransportError } from "./provider-settings-controller.js";
 export { ProviderSettingsTransportError } from "./provider-settings-controller.js";
 
@@ -11,7 +11,7 @@ const MAX_MUTATION_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ValidatedSettingsTransport {
-  getManagedCredit(signal?: AbortSignal): Promise<ProviderManagedCreditObservation>;
+  getManagedCredit(signal?: AbortSignal, includeDailyCreditSpend?: boolean): Promise<ProviderManagedCreditObservation>;
   getSnapshot(signal?: AbortSignal, options?: { refresh?: boolean }): Promise<ProviderSettingsSnapshot>;
   mutate(mutation: ProviderSettingsMutation, signal?: AbortSignal): Promise<ProviderSettingsMutationResponse>;
 }
@@ -60,7 +60,7 @@ export async function boundedProviderSettingsJson(response: Response, maxBytes =
 
 export async function readProviderSettingsResponse(response: Response, path: string): Promise<unknown> {
   if (!response.ok) {
-    if (path === providerSettingsManagedCreditPath) {
+    if (path.split("?", 1)[0] === providerSettingsManagedCreditPath) {
       const code = response.status === 404 || response.status === 405 ? "managed_credit_unsupported"
         : response.status === 401 || response.status === 403 ? "managed_credit_unauthorized" : null;
       if (code) {
@@ -88,13 +88,13 @@ export async function readProviderSettingsResponse(response: Response, path: str
     }
     throw new ProviderSettingsTransportError("unavailable");
   }
-  return await boundedProviderSettingsJson(response, path === providerSettingsManagedCreditPath ? 16 * 1024 : MAX_RESPONSE_BYTES);
+  return await boundedProviderSettingsJson(response, path.split("?", 1)[0] === providerSettingsManagedCreditPath ? 16 * 1024 : MAX_RESPONSE_BYTES);
 }
 
 export function validatedSettingsTransport(read: (path: string, init: RequestInit) => Promise<unknown>, onMutation?: () => void): ValidatedSettingsTransport {
   return {
-    async getManagedCredit(signal) {
-      const value = await read(providerSettingsManagedCreditPath, {
+    async getManagedCredit(signal, includeDailyCreditSpend = false) {
+      const value = await read(managedCreditReadPath(includeDailyCreditSpend), {
         cache: "no-store", headers: { Accept: "application/json" }, signal: requestSignal(signal),
       });
       const parsed = ProviderManagedCreditObservationSchema.safeParse(value);

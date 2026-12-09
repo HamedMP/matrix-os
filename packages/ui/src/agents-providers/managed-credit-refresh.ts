@@ -96,7 +96,7 @@ export class ManagedCreditRefresh {
   private accepted: { observation: ProviderManagedCreditObservation; baseAuthority: string; appliedAuthority: string } | null = null;
 
   constructor(private readonly options: {
-    read?: (signal: AbortSignal) => Promise<unknown>;
+    read?: (signal: AbortSignal, includeDailyCreditSpend?: boolean) => Promise<unknown>;
     snapshot: () => ProviderSettingsSnapshot | null;
     blocked: () => boolean;
     apply: (snapshot: ProviderSettingsSnapshot) => void;
@@ -132,7 +132,9 @@ export class ManagedCreditRefresh {
     this.pending = Promise.resolve().then(async (): Promise<ManagedCreditRefreshResult> => {
       try {
         if (request.signal.aborted || generation !== this.generation) return "aborted";
-        const raw = await this.options.read!(request.signal);
+        const includeDailyCreditSpend = snapshot.accessSources.some(source =>
+          source.usage.kind === "managed_credit" && source.usage.spentTodayMicrousd !== undefined);
+        const raw = await this.options.read!(request.signal, includeDailyCreditSpend);
         if (request.signal.aborted || generation !== this.generation) return "aborted";
         const parsed = ProviderManagedCreditObservationSchema.safeParse(raw);
         const current = this.options.snapshot();

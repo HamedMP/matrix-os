@@ -166,7 +166,7 @@ describe("desktop provider settings transport", () => {
     const abort = new AbortController();
 
     await expect(transport.getSnapshot(abort.signal)).resolves.toEqual(snapshot());
-    expect(get).toHaveBeenCalledWith("/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true", {
+    expect(get).toHaveBeenCalledWith("/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true&includeDailyCreditSpend=true", {
       maxBytes: 1024 * 1024,
       headers: { Accept: "application/json" },
       signal: abort.signal,
@@ -634,5 +634,8 @@ describe("quiet managed credit desktop transport", () => {
     const transport = createDesktopProviderSettingsTransport(api({ get })); const abort = new AbortController();
     await expect(transport.getManagedCredit!(abort.signal)).resolves.toEqual(response);
     expect(get).toHaveBeenCalledWith("/api/ai/provider-settings/managed-credit", { maxBytes: 16 * 1024, signal: abort.signal, timeoutMs: 10_000, cache: "no-store", omitErrorBody: true });
+    await transport.getManagedCredit!(abort.signal, true);
+    expect(get).toHaveBeenLastCalledWith("/api/ai/provider-settings/managed-credit?includeDailyCreditSpend=true",
+      expect.objectContaining({ maxBytes: 16 * 1024, cache: "no-store" }));
   });
 });
