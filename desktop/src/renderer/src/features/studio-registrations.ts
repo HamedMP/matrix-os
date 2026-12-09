@@ -32,6 +32,7 @@ import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
+import "@matrix-os/ui/browser-runs.css";
 
 const host = studioHost.host;
 registerStudioBuiltins();

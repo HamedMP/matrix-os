@@ -1,16 +1,25 @@
-import { ACTIVE_BROWSER_RUN_STATES, type BrowserRun, type BrowserRunState } from "@matrix-os/contracts/browser-runs";
+import {
+  ACTIVE_BROWSER_RUN_STATES, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
+} from "@matrix-os/contracts/browser-runs";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
 
 /** Actions a run card can offer; the card renders them in this order. */
 export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake";
 
+/** Figma `Browser/Run card` button weights: one dark primary, one outlined, the rest quiet. */
+export type RunActionWeight = "primary" | "outline" | "ghost";
+
 export interface RunCardCopy {
   /** Status pill text. Status is never colour alone. */
   pill: string;
   tone: PillTone;
-  /** One line under the title. */
+  /** The foot line under the live view. */
   line: string | null;
   actions: RunCardAction[];
+  /** The card asks for the owner (orange border): waiting approval and hand-offs. */
+  attention: boolean;
+  /** Whether the card shows the live view (queued and first-use cards don't). */
+  live: boolean;
 }
 
 export const RUN_ACTION_LABELS: Record<RunCardAction, string> = {
@@ -18,45 +27,145 @@ export const RUN_ACTION_LABELS: Record<RunCardAction, string> = {
   open: "Open in Browser", steps: "Steps", retry: "Retry", wake: "Wake",
 };
 
-function duration(run: BrowserRun): string | null {
-  if (!run.endedAt) return null;
-  const seconds = Math.max(0, Math.round((Date.parse(run.endedAt) - Date.parse(run.startedAt)) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.round(seconds / 60)} min`;
+const PRIMARY_ACTIONS: ReadonlySet<RunCardAction> = new Set(["allow", "review", "hand_back"]);
+const OUTLINE_ACTIONS: ReadonlySet<RunCardAction> = new Set(["watch", "retry", "open"]);
+
+/** The weight of `action` on a card in `state` (84.0): Take control is primary only on a hand-off. */
+export function runActionWeight(state: BrowserRunState, action: RunCardAction, index: number): RunActionWeight {
+  if (index !== 0) return "ghost";
+  if (PRIMARY_ACTIONS.has(action) || (action === "take_control" && state === "handoff")) return "primary";
+  return OUTLINE_ACTIONS.has(action) ? "outline" : "ghost";
 }
 
-/** The state table of spec 2787 browser-use §3: one source for card, live view, Activity and mobile. */
+/** "2m 10s", "41s", "1h 5m". */
+export function formatRunDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return seconds % 60 === 0 ? `${minutes}m` : `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function runDuration(run: BrowserRun): string | null {
+  if (!run.endedAt) return null;
+  return formatRunDuration(Date.parse(run.endedAt) - Date.parse(run.startedAt));
+}
+
+/** "codex · Main computer · Agents profile". */
+export function runWhere(run: BrowserRun): string {
+  return `${run.actorLabel} · ${run.computerName} · Agents profile`;
+}
+
+/** "$412.30", or null when the approval carries no amount. */
+export function approvalAmount(approval: BrowserApproval): string | null {
+  if (approval.amountMinor === undefined || !approval.currency) return null;
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: approval.currency }).format(approval.amountMinor / 100);
+}
+
+/** What the owner is asked to do on a hand-off: "2FA", "CAPTCHA", "Sign-in" or "Verification". */
+export function handoffNoun(approval: BrowserApproval | null): string {
+  const title = approval?.title ?? "";
+  if (/\b2fa\b|two-factor|one-time code/i.test(title)) return "2FA";
+  if (/captcha/i.test(title)) return "CAPTCHA";
+  if (approval?.riskClass === "sign_in") return "Sign-in";
+  return "Verification";
+}
+
+function firstClause(text: string | null): string | null {
+  if (!text) return null;
+  const head = text.split(" · ")[0]!.trim();
+  return head ? head.charAt(0).toLowerCase() + head.slice(1) : null;
+}
+
+/** The state table of spec 2787 browser-use §States: one source for card, live view, Activity and mobile. */
 export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean } = {}): RunCardCopy {
   const state: BrowserRunState = run.state;
   switch (state) {
     case "first_use":
-      return { pill: "First browser task", tone: "info", line: `Let agents use the browser on ${run.computerName}?`, actions: ["allow", "not_now"] };
+      return { pill: "First browser task", tone: "brand", line: "Uses your Agents profile. Risky steps ask first.", actions: ["allow", "not_now"], attention: false, live: false };
     case "queued": {
-      if (options.computerOnline === false) return { pill: "Queued", tone: "neutral", line: `${run.computerName} is offline`, actions: ["wake", "stop"] };
+      if (options.computerOnline === false) {
+        return { pill: "Queued", tone: "neutral", line: `${run.computerName} is offline`, actions: ["wake", "stop"], attention: false, live: false };
+      }
       const q = run.queue;
-      return { pill: "Waiting for a browser", tone: "neutral", line: q ? `${q.busyWindows} of ${q.totalWindows} windows busy on ${run.computerName}` : null, actions: ["stop"] };
+      const line = q ? `${q.busyWindows}/${q.totalWindows} windows busy · ${q.position === 1 ? "queued next" : `#${q.position} in queue`}` : null;
+      return { pill: "Waiting for a browser", tone: "neutral", line, actions: ["stop"], attention: false, live: false };
     }
     case "browsing":
-      return { pill: "Browsing", tone: "working", line: run.lastStep, actions: ["watch", "take_control", "stop"] };
+      return { pill: "Browsing", tone: "working", line: run.lastStep, actions: ["watch", "take_control", "stop"], attention: false, live: true };
     case "waiting_approval":
-      return { pill: "Needs your approval", tone: "needs-you", line: run.approval?.title ?? null, actions: ["review", "take_control", "stop"] };
+      return { pill: "Needs your approval", tone: "needs-you", line: run.lastStep ?? run.approval?.title ?? null, actions: ["review", "stop"], attention: true, live: true };
     case "handoff": {
-      const verification = run.approval?.riskClass !== "sign_in" && run.approval?.riskClass !== "credentials";
-      return { pill: verification ? "Verification needed" : "Sign-in needed", tone: "needs-you", line: `Sign in on ${run.computerName}`, actions: ["take_control", "stop"] };
+      const noun = handoffNoun(run.approval);
+      const pill = noun === "Sign-in" ? "Sign-in needed" : "Verification needed";
+      return { pill, tone: "needs-you", line: run.lastStep ?? `${noun} required · hidden from agent`, actions: ["take_control", "stop"], attention: true, live: true };
     }
     case "owner_control":
-      return { pill: "You have control", tone: "info", line: "The agent waits until you hand back", actions: ["hand_back", "stop"] };
+      return { pill: "You have control", tone: "info", line: `${run.actorLabel} waits until you hand back`, actions: ["hand_back", "stop"], attention: false, live: true };
     case "done": {
-      const time = duration(run);
-      return { pill: "Done", tone: "done", line: `Done · ${run.stepCount} steps${time ? ` · ${time}` : ""}`, actions: ["open", "steps"] };
+      const time = runDuration(run);
+      return {
+        pill: `Done · ${run.stepCount} steps${time ? ` · ${time}` : ""}`, tone: "done", line: run.result?.summary ?? null,
+        actions: ["open", "steps"], attention: false, live: true,
+      };
     }
     case "failed":
-      return { pill: "Stopped", tone: "failed", line: run.reason, actions: ["retry", "steps"] };
+      return { pill: "Stopped", tone: "failed", line: run.reason, actions: ["retry", "open"], attention: false, live: true };
     case "stopped":
-      return { pill: "Stopped", tone: "neutral", line: run.reason ?? "Stopped by you", actions: ["steps"] };
+      return { pill: "Stopped", tone: "neutral", line: run.reason ?? "Stopped by you", actions: ["steps"], attention: false, live: false };
     case "expired":
-      return { pill: "Expired", tone: "neutral", line: run.reason ?? "Waited 5 min for you", actions: ["retry"] };
+      return { pill: "Expired", tone: "neutral", line: run.reason ?? "Waited 5 min for you", actions: ["retry"], attention: false, live: false };
     default: {
       const never: never = state;
+      return never;
+    }
+  }
+}
+
+export type ControlBarMode = "agent" | "you" | "waiting" | "handoff" | "ended" | "queued";
+
+export interface ControlBarCopy {
+  mode: ControlBarMode;
+  text: string;
+  actions: RunCardAction[];
+  /** The dark button; in a control bar Take control is primary while the agent browses. */
+  primary: RunCardAction | null;
+}
+
+/**
+ * Figma `Browser/Control bar` (84.0): the strip above a watched window. `wide` is the Browser tab form
+ * ("codex is browsing in this window on Main computer · Agents profile"); the right panel uses the short one.
+ */
+export function controlBarCopy(run: BrowserRun, wide = false): ControlBarCopy {
+  switch (run.state) {
+    case "browsing":
+      return {
+        mode: "agent", actions: ["watch", "take_control", "stop"], primary: "take_control",
+        text: wide ? `${run.actorLabel} is browsing in this window on ${run.computerName} · Agents profile` : `${run.actorLabel} browsing · ${run.computerName}`,
+      };
+    case "waiting_approval":
+      return { mode: "waiting", actions: ["review", "take_control", "stop"], primary: "review", text: `Waiting for you · ${firstClause(run.lastStep) ?? "a risky step"}` };
+    case "handoff":
+      return { mode: "handoff", actions: ["take_control", "stop"], primary: "take_control", text: `${handoffNoun(run.approval)} needed · you only` };
+    case "owner_control":
+      return { mode: "you", actions: ["hand_back", "stop"], primary: "hand_back", text: `You have control · ${run.actorLabel} paused` };
+    case "first_use":
+    case "queued":
+      return { mode: "queued", actions: ["stop"], primary: null, text: `Waiting for a browser on ${run.computerName}` };
+    default:
+      return { mode: "ended", actions: ["steps"], primary: null, text: runCardCopy(run).pill };
+  }
+}
+
+/** Approval buttons in Figma order (84.0 `Browser/Approval`). Purchases and deletes read "Approve once". */
+export function approvalDecisionLabel(decision: BrowserDecision, offersChatGrant: boolean): string {
+  switch (decision) {
+    case "allow_once": return offersChatGrant ? "Approve" : "Approve once";
+    case "allow_in_chat": return "Approve for this chat";
+    case "not_now": return "Not now";
+    case "cancel": return "Cancel";
+    default: {
+      const never: never = decision;
       return never;
     }
   }
@@ -72,7 +181,7 @@ export function followedRun(runs: readonly BrowserRun[], pinned: string | null):
 
 export interface ComputerRunGroup { computerId: string; computerName: string; live: BrowserRun[]; queued: BrowserRun[] }
 
-/** Runs grouped by computer, in first-seen order; the queue is listed apart (84.15). */
+/** Runs grouped by computer, in first-seen order; queued runs come after the live ones (84.15). */
 export function groupRunsByComputer(runs: readonly BrowserRun[]): ComputerRunGroup[] {
   const groups = new Map<string, ComputerRunGroup>();
   for (const run of runs) {
@@ -86,4 +195,9 @@ export function groupRunsByComputer(runs: readonly BrowserRun[]): ComputerRunGro
 /** Whether the live view should show input affordances (only while the owner has control). */
 export function acceptsOwnerInput(run: BrowserRun): boolean {
   return run.state === "owner_control";
+}
+
+/** Whether the live view should poll for changes: any run that can still move. */
+export function hasActiveRun(runs: readonly BrowserRun[]): boolean {
+  return runs.some((run) => ACTIVE_BROWSER_RUN_STATES.includes(run.state));
 }
