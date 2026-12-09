@@ -665,6 +665,12 @@ a signed `POST /api/compute-nodes/host/grant` and an empty JSON object. The
 reply contains only status, machineId (the paired node UUID), runtimeSlot and
 hostEpoch. Neither a request nor profile approval elects a workspace writer.
 
+After collecting a grant, a signed node may acknowledge its issued slot with
+`host: {runtimeSlot, hostEpoch, state: "granted"}` before a gateway exists.
+This records receipt only. Once a gateway connection has reported a state for
+that grant, a subsequent grant-only acknowledgement cannot overwrite or refresh
+that observation. Gateway states still require a positive connection epoch.
+
 A signed heartbeat may report `host: {runtimeSlot, hostEpoch, connectionEpoch, state}`.
 The platform accepts readiness only against its issued slot, pairing revision
 and epoch. A heartbeat without the optional field cannot renew a previous

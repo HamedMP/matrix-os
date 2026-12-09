@@ -171,6 +171,15 @@ it("delivers a single-use key only after human approval and node signature, then
   expect((await post(path, {}, proof)).status).toBe(403);
   const beatPath = "/api/compute-nodes/heartbeat";
   const fixture = JSON.parse(await readFile(new URL("../../../crates/matrix-node/tests/fixtures/heartbeat-request.json", import.meta.url), "utf8"));
+  // The actual node acknowledges the grant before it has a gateway connection.
+  const grantReport = { runtimeSlot: grant.runtimeSlot, hostEpoch: grant.hostEpoch, state: "granted" };
+  const ack = { ...fixture, host: grantReport };
+  const acknowledge = () => post(beatPath, ack, headers(beatPath, JSON.stringify(ack)));
+  const unfencedReady = { ...fixture, host: { ...grantReport, state: "ready" } };
+  expect((await post(beatPath, unfencedReady, headers(beatPath, JSON.stringify(unfencedReady)))).status).toBe(400);
+  expect((await acknowledge()).status).toBe(200);
+  expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "granted", connectionEpoch: null });
+  await sql`UPDATE compute_nodes SET last_seen_at=NULL WHERE id=${ready.nodeId}`.execute(db.executor);
   fixture.host = { runtimeSlot: grant.runtimeSlot, hostEpoch: grant.hostEpoch, connectionEpoch: 2, state: "ready" };
   const encoded = JSON.stringify(fixture);
   const at = Date.now();
@@ -221,6 +230,9 @@ it("delivers a single-use key only after human approval and node signature, then
     return post(beatPath, body, headers(beatPath, JSON.stringify(body)));
   };
   expect(await (await heartbeat(1, "off")).json()).toEqual({ status: "ok", displayName: "test-node" });
+  expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "ready", connectionEpoch: 2 });
+  await sql`UPDATE compute_nodes SET last_seen_at=NULL WHERE id=${ready.nodeId}`.execute(db.executor);
+  expect((await acknowledge()).status).toBe(200);
   expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "ready", connectionEpoch: 2 });
   const decline = (fields: object) => app.request(hostApproval, {
     method: "DELETE", headers: { ...human, "content-type": "application/json" },
