@@ -153,6 +153,9 @@ export function Composites({ notify }: { notify(message: string): void }) {
         <MessageAssistant meta="Opus 5 · 14s" onCopy={() => notify("copied")}>
           The test races the socket close against the 2s reconnect timer. When CI is slow, the timer fires first and the assertion sees a stale state. I’ll make the timer injectable and wait for the close event instead.
         </MessageAssistant>
+        <MessageAssistant meta="Opus 5 · 14s · metaVisible" metaVisible onCopy={() => notify("copied")}>
+          With metaVisible the copy and model · time row stays shown, as the chat screens draw it.
+        </MessageAssistant>
       </Board>
       <Board title="Diff card" node="3034:745" note="Inline change summary in chat and review. Header: path (mono) +adds −dels. Body shows the hunk with tinted lines.">
         <DiffCard

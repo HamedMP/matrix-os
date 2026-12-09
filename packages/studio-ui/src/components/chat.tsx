@@ -15,13 +15,16 @@ export function MessageUser({ children, className }: { children: ReactNode; clas
   );
 }
 
-/** Studio/Message assistant (3034:651): plain text on the canvas, 14/22, meta (copy, model · time) on hover. */
-export function MessageAssistant({ children, meta, onCopy, className }: { children: ReactNode; meta?: string; onCopy?(): void; className?: string }) {
+/**
+ * Studio/Message assistant (3034:651): plain text on the canvas, 14/22, meta (copy, model · time)
+ * on hover. `metaVisible` keeps the meta row shown, as the chat screens draw it (3b.3, 3b.4).
+ */
+export function MessageAssistant({ children, meta, onCopy, metaVisible = false, className }: { children: ReactNode; meta?: string; onCopy?(): void; metaVisible?: boolean; className?: string }) {
   return (
     <div className={cx("group flex flex-col gap-1.5", className)}>
       <div className="type-chat text-text-primary">{children}</div>
       {meta || onCopy ? (
-        <div className="flex items-center gap-1.5 opacity-0 transition-opacity duration-100 group-focus-within:opacity-100 group-hover:opacity-100">
+        <div className={cx("flex items-center gap-1.5 transition-opacity duration-100", metaVisible ? "" : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100")}>
           {onCopy ? <IconButton icon={Copy} label="Copy" onClick={onCopy} /> : null}
           {meta ? <span className="type-caption text-text-faint">{meta}</span> : null}
         </div>
@@ -30,7 +33,10 @@ export function MessageAssistant({ children, meta, onCopy, className }: { childr
   );
 }
 
-/** Studio/Work header (3034:660): "Worked for 1m 12s · 6 steps", toggles the work log. */
+/**
+ * Studio/Work header (3034:660): "Worked for 1m 12s · 6 steps", toggles the work log.
+ * Tool calls sit 14px apart in the thread rhythm (3b.3 Thread: 24 header, 14 gap, 26 rows).
+ */
 export function WorkLog({ label, count, defaultOpen = true, children }: { label: string; count?: string; defaultOpen?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -40,7 +46,7 @@ export function WorkLog({ label, count, defaultOpen = true, children }: { label:
         <span className="type-small-medium">{label}</span>
         {count ? <span className="type-small text-text-faint">{count}</span> : null}
       </button>
-      {open ? <div className="flex flex-col">{children}</div> : null}
+      {open ? <div className="flex flex-col gap-3.5 pt-3.5">{children}</div> : null}
     </div>
   );
 }
