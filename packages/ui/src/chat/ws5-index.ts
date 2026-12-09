@@ -13,6 +13,7 @@ export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
 export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";
 export { ChatReplyMeta, type ChatReplyMetaProps } from "./ChatReplyMeta.js";
+export { chatReplyMetaFor, chatReplyRuns, type ChatReplyRun } from "./chat-reply-runs.js";
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
 export { useStudioV2Chat, parseStudioFlagList, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";

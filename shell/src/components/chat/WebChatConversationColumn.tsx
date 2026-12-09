@@ -3,7 +3,7 @@ import { useState, type ComponentProps } from "react";
 import type { BrowserPermissionChoice, CanonicalChatApprovalDecision, CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
 import { ChatRunContextSchema, supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 import {
-  BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanReply, PROJECT_SETUP_COLUMN_CLASS,
+  BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, ChatPlanReply, ChatReplyMeta, PROJECT_SETUP_COLUMN_CLASS,
   PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, ScheduledMessageMeta, SupervisedToolApprovalBar,
   BotModelFailureNotice, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
 } from "@matrix-os/ui";
@@ -88,6 +88,8 @@ export interface WebChatConversationColumnProps {
   approvalContext?: string;
   /** Studio's approval title agent ("claude wants to run a command", Figma 4.2). */
   approvalAgent?: string;
+  /** Studio's reply meta row (Figma 34.12): the model and run time of a settled reply, null for any other message. */
+  replyMeta?: (messageId: string) => Pick<ComponentProps<typeof ChatReplyMeta>, "model" | "durationMs"> | null;
   /** Studio's Plan card (Figma 83.5) in place of the waiting Plan reply. */
   planReply?: WebPlanReply;
 }
@@ -176,6 +178,15 @@ function WebChatMessageBody({ column, msg, scheduled, setupReply, ...approval }:
   if (!plan) return reply;
   return <ChatPlanReply markdown={msg.content} body={reply} onApprove={plan.onApprove} approveDisabledReason={plan.approveDisabledReason}
     onEdit={() => plan.onEdit(msg.content)} onKeepPlanning={plan.onKeepPlanning} />;
+}
+
+/** Copy and "<model> · <run time>" under a settled reply (Figma 34.12); nothing for a reply without a settled run. */
+function WebReplyMeta({ meta, text }: { meta: ReturnType<NonNullable<WebChatConversationColumnProps["replyMeta"]>> | undefined; text: string }) {
+  if (!meta) return null;
+  const copy = text ? () => {
+    navigator.clipboard.writeText(text).catch((error: unknown) => console.warn("[chat] Copy failed:", error instanceof Error ? error.name : "UnknownError"));
+  } : undefined;
+  return <ChatReplyMeta {...meta} onCopy={copy} />;
 }
 
 /** The first supervised tool call waiting for the owner, for the bar above the composer. */
@@ -295,6 +306,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
                 <WebChatMessageBody column={props} msg={msg} scheduled={scheduled} setupReply={Boolean(setupReply)}
                   submittingApprovalId={submittingApprovalId} onApprovalSubmitting={setSubmittingApprovalId} />
                 {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
+                {!setupControls && msg.role === "assistant" ? <WebReplyMeta meta={props.replyMeta?.(msg.id)} text={msg.content} /> : null}
                 {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} onOpenChat={onOpenChat} /> : null}
                 <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                 <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
