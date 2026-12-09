@@ -70,7 +70,9 @@ it("dates provider-observed steps by the provider's clock, bounded to the run", 
   expect(skewed.startedAt).toBe(iso(runStart));
   expect(skewed.endedAt).toBe(iso(clock));
 
-  expect(steps.get("tool_command")!.startedAt).toBe(iso(runStart + 5_000));
+  // The typed step is one row updated in place; its settle time is recorded, so it has a duration too.
+  const command = steps.get("tool_command")!;
+  expect([command.startedAt, command.endedAt]).toEqual([iso(runStart + 5_000), iso(runStart + 9_000)]);
   expect(steps.get("tool_live")!.startedAt).toBe(iso(clock));
   // observedAt is an ingestion hint only; it is never stored on the activity.
   expect(JSON.stringify(snapshot.activities)).not.toContain("observedAt");

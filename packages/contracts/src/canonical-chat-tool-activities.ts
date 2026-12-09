@@ -104,7 +104,8 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
         kind: activity.kind,
         state,
         label: activity.label,
-        ...timing(`agent:${id}`, activity, state),
+        // A typed step is one row updated in place: its end is the recorded settle time.
+        ...timing(`agent:${id}`, { id: activity.settledAt ? `${activity.id}:settled` : activity.id, occurredAt: activity.settledAt ?? activity.occurredAt }, state),
         ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
         ...(preview ? { preview, previewKind: activity.previewKind ?? "text" } : {}),
         ...(detail ? { detail } : {}),

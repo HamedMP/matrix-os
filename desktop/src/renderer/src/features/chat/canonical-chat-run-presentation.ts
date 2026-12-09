@@ -263,7 +263,8 @@ export function runPresentation(
           kind: activity.kind,
           state,
           label: activity.label,
-          ...stepTiming(entry, activity, state),
+          // A typed step is one row updated in place: its end is the recorded settle time.
+          ...stepTiming(entry, { id: activity.settledAt ? `${activity.id}:settled` : activity.id, occurredAt: activity.settledAt ?? activity.occurredAt }, state),
           ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
           ...(activity.preview ? {
             preview: activity.preview,
