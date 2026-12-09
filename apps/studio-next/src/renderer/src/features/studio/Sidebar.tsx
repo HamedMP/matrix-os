@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Cloud, HardDrive, Laptop, Layers, ListFilter, Monitor, Plus, Search, Server } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Cloud, FolderPlus, HardDrive, Laptop, Layers, ListFilter, Plus, Search, Server } from "lucide-react";
+import { useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { useClient } from "@/platform/client";
 import type { ComputerKind, StudioComputer } from "@/platform/computers";
@@ -8,21 +8,33 @@ import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { useComputerFilter } from "@/shell/computer-filter";
-import { NewTabPicker } from "@/shell/NewTabPicker";
 import { useRunCommand } from "@/shell/commands";
-import { Dot, GlyphIcon, Icon, IconButton, Kbd, Spinner, StatusGlyph } from "@matrix-os/studio-ui";
+import { canReorder, reorderRow, rowTarget } from "@/features/terminals/row-actions";
+import { TerminalRowMenu } from "@/features/terminals/RowMenu";
+import { cx, Dot, GlyphIcon, Icon, IconButton, Kbd, LetterTile, Spinner, StatusGlyph } from "@matrix-os/studio-ui";
 import { fixtureActive } from "@/platform/launch";
+import { openAddProject } from "./AddProject";
+import { useGroupOpen } from "./collapse";
 import { FIXTURE_STATUS } from "./fixtures";
-import { buildSessionTree, countStatuses } from "./tree";
-import { useAllSessionRows } from "./use-sessions";
+import { computerIcon, launch, LaunchPicker, type LaunchKind } from "./LaunchPicker";
+import { useFollowProjects, useProjectsStore } from "./projects";
+import { buildSessionTree, countStatuses, KIND_LABEL, rowCount, type ComputerGroup, type KindGroup, type ProjectGroup, type SessionKind } from "./tree";
+import { useKindedRows } from "./use-sessions";
 
-/** Studio/Sidebar "all computers" (3088:39760): search, Computers pane, sessions grouped by computer, Chats. */
+/**
+ * Studio/Sidebar "all computers" (3088:39760, 3b.13): search, the Computers pane, then every session
+ * grouped computer › project › kind (Terminals, Chats, Agents). Every group collapses with its chevron
+ * and remembers it; each computer's and project's "+" opens the New… launch picker (3b.16).
+ */
 export function StudioSidebar() {
   const { computers, status } = useComputers();
-  const rows = useAllSessionRows();
+  const kinded = useKindedRows();
+  const rows = kinded.map((entry) => entry.row);
   const only = useComputerFilter((state) => state.slot);
   const setOnly = useComputerFilter((state) => state.set);
-  const tree = buildSessionTree(computers, rows, only);
+  const byComputer = useProjectsStore((state) => state.byComputer);
+  useFollowProjects(computers.filter((computer) => computer.health !== "offline" && computer.kind !== "this-mac").map((computer) => computer.slot));
+  const tree = buildSessionTree(computers, kinded, only, byComputer);
   const totals = countStatuses(rows.filter((row) => row.computer !== null));
   const running = fixtureActive("figma") ? FIXTURE_STATUS.running : totals.running;
   const run = useRunCommand();
@@ -47,7 +59,7 @@ export function StudioSidebar() {
             lead={<Icon icon={leadIcon(computer.kind, computer.health)} size={16} className="text-text-muted" />}
             label={computer.label}
             badge={<HealthDot computer={computer} />}
-            meta={computer.meta}
+            meta={computerMeta(computer, rows)}
           />
         ))}
       </div>
@@ -63,17 +75,19 @@ export function StudioSidebar() {
           <div className="min-w-px flex-1" />
           <IconButton icon={ListFilter} label="Filter sessions" onClick={() => run("sessions.filter")} />
         </div>
-        {tree.computers.map((group) => <ComputerSection key={group.computer.slot} group={group} />)}
+        {tree.computers.map((group) => <ComputerSection key={group.computer.slot} group={group} rows={rows} />)}
       </div>
 
-      {tree.chats.length > 0 ? (
-        <div className="flex shrink-0 flex-col gap-px border-t border-border-default pt-1.5">
-          <SectionHeader label="Chats" count={String(tree.chats.length)} onFilter={() => run("chat.filter")} onAdd={() => run("chat.new")} addLabel="New chat" />
-          {tree.chats.map((row) => <SessionItem key={row.id} row={row} />)}
-        </div>
-      ) : null}
+      {tree.chats.length > 0 ? <ChatsSection chats={tree.chats} /> : null}
     </div>
   );
+}
+
+/** Figma: "7 running" for a computer with work, else its kind ("local", "ssh") or health. */
+function computerMeta(computer: StudioComputer, rows: readonly SessionRow[]): string {
+  if (computer.meta) return computer.meta;
+  const running = rows.filter((row) => row.computer === computer.slot && row.status !== "offline" && row.status !== "failed").length;
+  return running ? `${running} running` : computer.kind === "this-mac" ? "local" : computer.kind === "ssh" ? "ssh" : "";
 }
 
 function leadIcon(kind: ComputerKind, health: StudioComputer["health"]): LucideIcon {
@@ -81,10 +95,6 @@ function leadIcon(kind: ComputerKind, health: StudioComputer["health"]): LucideI
   if (kind === "this-mac") return Laptop;
   if (kind === "offline-laptop" || health === "offline") return HardDrive;
   return Server;
-}
-
-function treeIcon(kind: ComputerKind): LucideIcon {
-  return kind === "cloud" ? Monitor : kind === "this-mac" ? Laptop : Server;
 }
 
 function HealthDot({ computer }: { computer: StudioComputer }) {
@@ -101,11 +111,18 @@ function SearchField({ onOpen }: { onOpen(): void }) {
   );
 }
 
-function SectionHeader({ label, count, onFilter, onAdd, addLabel }: { label: string; count: string; onFilter(): void; onAdd(): void; addLabel: string }) {
-  return (
-    <div className="flex h-7 shrink-0 items-center gap-1.5 pr-1 pl-2">
+function SectionHeader({ label, count, onFilter, onAdd, addLabel, open, onToggle }: {
+  label: string; count: string; onFilter(): void; onAdd(): void; addLabel: string; open?: boolean; onToggle?(): void;
+}) {
+  const title = (
+    <>
       <span className="type-small-medium text-text-muted">{label}</span>
       <span className="type-caption text-text-faint">{count}</span>
+    </>
+  );
+  return (
+    <div className="flex h-7 shrink-0 items-center gap-1.5 pr-1 pl-2">
+      {onToggle ? <button type="button" aria-expanded={open} onClick={onToggle} className="flex items-center gap-1.5 rounded-sm">{title}</button> : title}
       <div className="min-w-px flex-1" />
       <IconButton icon={ListFilter} label={`Filter ${label.toLowerCase()}`} onClick={onFilter} />
       <IconButton icon={Plus} label={addLabel} onClick={onAdd} />
@@ -121,11 +138,11 @@ function Row({ lead, label, badge, meta, selected, dim, strong, onClick }: {
       type="button"
       aria-pressed={selected}
       onClick={onClick}
-      className={`flex h-7 w-full shrink-0 items-center gap-2 rounded-md px-2 py-[5px] text-left transition-colors duration-100 ${selected ? "bg-sidebar-selected" : "hover:bg-sidebar-hover"} ${dim ? "opacity-60" : ""}`}
+      className={cx("flex h-7 w-full shrink-0 items-center gap-2 rounded-md px-2 py-[5px] text-left transition-colors duration-100", selected ? "bg-sidebar-selected" : "hover:bg-sidebar-hover", dim && "opacity-60")}
     >
       <span className="flex size-4 shrink-0 items-center justify-center">{lead}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className={`${strong ? "type-body-medium" : "type-body"} truncate text-text-primary`}>{label}</span>
+        <span className={cx(strong ? "type-body-medium" : "type-body", "truncate text-text-primary")}>{label}</span>
         {badge}
       </span>
       {meta ? <span className="type-caption shrink-0 whitespace-nowrap text-text-faint">{meta}</span> : null}
@@ -133,70 +150,194 @@ function Row({ lead, label, badge, meta, selected, dim, strong, onClick }: {
   );
 }
 
-function ComputerSection({ group }: { group: ReturnType<typeof buildSessionTree>["computers"][number] }) {
-  const { computer } = group;
-  const [open, setOpen] = useState(computer.health !== "offline");
-  const plus = useRef<HTMLButtonElement>(null);
-  const [picker, setPicker] = useState(false);
-  const reconnecting = computer.health === "reconnecting";
+/** A "+" that opens the New… launch picker, anchored to itself. */
+function NewButton({ label, computer, project, className }: { label: string; computer: string; project?: string; className?: string }) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <div className={`group flex h-7 shrink-0 items-center gap-[7px] rounded-md pr-1 pl-1.5 hover:bg-sidebar-hover ${computer.health === "offline" ? "opacity-60" : ""}`}>
-        <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="flex min-w-0 shrink-0 items-center gap-[7px] text-left">
+      <IconButton ref={anchor} icon={Plus} label={label} onClick={() => setOpen((value) => !value)} className={className} />
+      <LaunchPicker anchor={anchor} open={open} onClose={() => setOpen(false)} computer={computer} {...(project ? { project } : {})} />
+    </>
+  );
+}
+
+function ComputerSection({ group, rows }: { group: ComputerGroup; rows: readonly SessionRow[] }) {
+  const { computer } = group;
+  const [open, toggle] = useGroupOpen(`computer:${computer.slot}`, computer.health !== "offline");
+  const reconnecting = computer.health === "reconnecting";
+  const offline = computer.health === "offline";
+  const meta = computerMeta(computer, rows);
+  return (
+    <>
+      <div className={cx("group flex h-7 shrink-0 items-center gap-[7px] rounded-md pr-1 pl-1.5 hover:bg-sidebar-hover", offline && "opacity-60")}>
+        <button type="button" aria-expanded={open} onClick={toggle} className="flex min-w-0 shrink items-center gap-[7px] rounded-sm text-left">
           <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
-          <Icon icon={treeIcon(computer.kind)} size={14} className="shrink-0 text-text-primary" />
+          <Icon icon={computerIcon(computer.kind)} size={14} className="shrink-0 text-text-primary" />
           <span className="type-body-medium truncate text-text-primary">{computer.label}</span>
         </button>
-        {reconnecting ? <Spinner size={12} /> : computer.health === "offline" ? <StatusGlyph status="offline" /> : <Dot tone="done" />}
-        {computer.meta ? <span className={`type-caption shrink-0 whitespace-nowrap ${reconnecting ? "text-tint-text-working" : "text-text-faint"}`}>{computer.meta}</span> : null}
-        <div className="min-w-px flex-1" />
-        <IconButton ref={plus} icon={Plus} label={`New tab on ${computer.label}`} onClick={() => setPicker((value) => !value)} />
-        <NewTabPicker anchor={plus} open={picker} onClose={() => setPicker(false)} computer={computer.slot} />
+        {reconnecting ? <Spinner size={12} /> : offline ? <StatusGlyph status="offline" /> : <Dot tone="done" />}
+        {meta ? <span className={cx("type-caption shrink-0 whitespace-nowrap", reconnecting ? "text-tint-text-working" : "text-text-faint")}>{meta}</span> : null}
+        <NewButton label={`New on ${computer.label}`} computer={computer.slot} className="ml-auto" />
       </div>
       {open ? (
         <>
-          {group.projects.map((project) => (
-            <ProjectSection key={project.id} name={project.name} letter={project.letter} meta={project.meta} rows={project.rows} />
-          ))}
-          {group.loose.map((row) => <SessionItem key={row.id} row={row} />)}
+          {group.loose.map((kinds) => <KindSection key={kinds.kind} parent={`computer:${computer.slot}`} group={kinds} computer={computer.slot} level={0} />)}
+          {group.projects.map((project) => <ProjectSection key={project.id} computer={computer.slot} project={project} />)}
+          {computer.kind === "this-mac" && group.projects.length === 0 && group.loose.length === 0 ? (
+            <div className="type-caption flex h-7 items-center pl-[22px] text-text-faint">This Mac's terminals open in the desktop app.</div>
+          ) : null}
+          {!offline && computer.kind !== "this-mac" ? <AddProjectRow computer={computer.slot} /> : null}
         </>
       ) : null}
     </>
   );
 }
 
-function ProjectSection({ name, letter, meta, rows }: { name: string; letter: string; meta: string; rows: SessionRow[] }) {
-  const [open, setOpen] = useState(true);
+function ProjectSection({ computer, project }: { computer: string; project: ProjectGroup }) {
+  const [stored, toggle] = useGroupOpen(`project:${project.id}`);
+  const count = rowCount(project.kinds);
+  // A project with nothing running has nothing to open: no chevron, its "+" starts something.
+  const empty = count === 0;
+  const open = stored && !empty;
   return (
     <>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="flex h-7 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left hover:bg-sidebar-hover">
-        <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
-        <span className="type-caption-medium flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-border-default bg-surface-base text-text-primary">{letter}</span>
-        <span className="type-body-medium min-w-0 flex-1 truncate text-text-primary">{name}</span>
-        <span className="type-caption shrink-0 text-text-faint">{meta}</span>
-      </button>
-      {open ? rows.map((row) => <SessionItem key={row.id} row={row} />) : null}
+      <div className="group flex h-7 w-full shrink-0 items-center rounded-md pr-1 hover:bg-sidebar-hover">
+        <ToggleArea empty={empty} open={open} onToggle={toggle}>
+          {empty ? <span className="size-3 shrink-0" aria-hidden /> : <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />}
+          <LetterTile letter={project.letter} />
+          <span className="type-body-medium min-w-0 flex-1 truncate text-text-primary">{project.name}</span>
+          <span className="type-caption shrink-0 pr-1 text-text-faint group-focus-within:hidden group-hover:hidden">{project.meta || (!open && count ? String(count) : "")}</span>
+        </ToggleArea>
+        {project.project ? (
+          <NewButton label={`New in ${project.name}`} computer={computer} project={project.project.id} className="hidden! group-focus-within:flex! group-hover:flex!" />
+        ) : null}
+      </div>
+      {open ? project.kinds.map((kinds) => (
+        <KindSection key={kinds.kind} parent={`project:${project.id}`} group={kinds} computer={computer} level={1} {...(project.project ? { project: project.project } : {})} />
+      )) : null}
     </>
+  );
+}
+
+/** The chevron + label part of a group row: a toggle button, or plain text when there is nothing to show. */
+function ToggleArea({ empty, open, onToggle, children }: { empty: boolean; open: boolean; onToggle(): void; children: ReactNode }) {
+  const className = "flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pl-2 text-left";
+  if (empty) return <div className={className}>{children}</div>;
+  return <button type="button" aria-expanded={open} onClick={onToggle} className={className}>{children}</button>;
+}
+
+const KIND_LAUNCH: Record<SessionKind, LaunchKind> = { terminals: "terminal", chats: "chat", agents: "agent" };
+const KIND_NEW: Record<SessionKind, string> = { terminals: "New terminal", chats: "New chat", agents: "New agent" };
+
+/** Terminals / Chats / Agents under a project (level 1) or straight under a computer (level 0). */
+function KindSection({ parent, group, computer, level, project }: {
+  parent: string; group: KindGroup; computer: string; level: 0 | 1; project?: { id: string; cwd: string };
+}) {
+  const client = useClient();
+  const [open, toggle] = useGroupOpen(`kind:${parent}:${group.kind}`);
+  const pad = level === 0 ? 8 : 22;
+  return (
+    <>
+      <div className="group flex h-6 w-full shrink-0 items-center rounded-md pr-1 hover:bg-sidebar-hover" style={{ paddingLeft: pad }}>
+        <button type="button" aria-expanded={open} onClick={toggle} className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left">
+          <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-faint" />
+          <span className="type-caption-medium text-text-muted">{KIND_LABEL[group.kind]}</span>
+          <span className="type-caption text-text-faint">{group.rows.length}</span>
+        </button>
+        <IconButton
+          icon={Plus}
+          label={KIND_NEW[group.kind]}
+          className="hidden! group-focus-within:flex! group-hover:flex!"
+          onClick={() => launch(client, { kind: KIND_LAUNCH[group.kind], computer, project: project ? { id: project.id, cwd: project.cwd } : null, split: false })}
+        />
+      </div>
+      {open ? group.rows.map((row) => <SessionItem key={row.id} row={row} indent={pad + 14} terminal={group.kind === "terminals"} />) : null}
+    </>
+  );
+}
+
+function AddProjectRow({ computer }: { computer: string }) {
+  return (
+    <button type="button" onClick={() => openAddProject(computer)} className="flex h-7 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-text-faint hover:bg-sidebar-hover hover:text-text-muted">
+      <span className="size-3 shrink-0" aria-hidden />
+      <Icon icon={FolderPlus} size={14} className="shrink-0" />
+      <span className="type-body">Add project</span>
+    </button>
+  );
+}
+
+function ChatsSection({ chats }: { chats: readonly SessionRow[] }) {
+  const run = useRunCommand();
+  const [open, toggle] = useGroupOpen("chats");
+  return (
+    <div className="flex max-h-[40%] shrink-0 flex-col gap-px border-t border-border-default pt-1.5">
+      <SectionHeader label="Chats" count={String(chats.length)} onFilter={() => run("chat.filter")} onAdd={() => run("chat.new")} addLabel="New chat" open={open} onToggle={toggle} />
+      {open ? <div className="flex min-h-0 flex-col gap-px overflow-y-auto">{chats.map((row) => <SessionItem key={row.id} row={row} indent={22} terminal={false} />)}</div> : null}
+    </div>
   );
 }
 
 const META_TONE = { faint: "type-caption text-text-faint", "needs-you": "type-caption-medium text-tint-text-needs-you", failed: "type-caption text-tint-text-failed", working: "type-caption text-tint-text-working" } as const;
 
-function SessionItem({ row }: { row: SessionRow }) {
+/** The row being dragged (dataTransfer can't be read during dragover). */
+let dragging: string | null = null;
+
+function SessionItem({ row, indent, terminal }: { row: SessionRow; indent: number; terminal: boolean }) {
   const client = useClient();
   const activeTitle = useWorkspace((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.title);
   const selected = row.selected ?? activeTitle === row.title;
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const live = terminal && rowTarget(row.id) !== null;
+
+  const onContextMenu = (event: MouseEvent) => {
+    if (!live) return;
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY });
+  };
+  const dnd = live ? {
+    draggable: true,
+    onDragStart: (event: DragEvent) => { dragging = row.id; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", row.title); },
+    onDragEnd: () => { dragging = null; setDropping(false); },
+    onDragOver: (event: DragEvent) => {
+      if (!dragging || !canReorder(dragging, row.id)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDropping(true);
+    },
+    onDragLeave: () => setDropping(false),
+    onDrop: (event: DragEvent) => {
+      event.preventDefault();
+      setDropping(false);
+      const from = dragging;
+      dragging = null;
+      if (from && canReorder(from, row.id)) void reorderRow(shellContext(client), from, row.id);
+    },
+  } : {};
+
   return (
-    <button
-      type="button"
-      aria-current={selected || undefined}
-      onClick={() => row.open(shellContext(client))}
-      className={`flex h-7 w-full shrink-0 items-center gap-2 rounded-md pr-2 pl-[22px] text-left transition-colors duration-100 ${selected ? "bg-sidebar-selected" : "hover:bg-sidebar-hover"}`}
-    >
-      <StatusGlyph status={row.status} />
-      <GlyphIcon glyph={row.icon} size={14} className="shrink-0 text-text-muted" />
-      <span className="type-body min-w-0 flex-1 truncate text-text-primary">{row.title}</span>
-      {row.meta ? <span className={`shrink-0 whitespace-nowrap ${META_TONE[row.metaTone ?? "faint"]}`}>{row.meta}</span> : null}
-    </button>
+    <>
+      <button
+        type="button"
+        aria-current={selected || undefined}
+        onClick={() => row.open(shellContext(client))}
+        onContextMenu={onContextMenu}
+        {...dnd}
+        className={cx(
+          "flex h-7 w-full shrink-0 items-center gap-2 rounded-md pr-2 text-left transition-colors duration-100",
+          selected ? "bg-sidebar-selected" : "hover:bg-sidebar-hover",
+          row.status === "offline" && "opacity-60",
+          dropping && "shadow-[inset_0_2px_0_var(--border-strong)]",
+        )}
+        style={{ paddingLeft: indent }}
+      >
+        <StatusGlyph status={row.status} />
+        <GlyphIcon glyph={row.icon} size={14} className="shrink-0 text-text-muted" />
+        <span className="type-body min-w-0 flex-1 truncate text-text-primary">{row.title}</span>
+        {row.meta ? <span className={cx("shrink-0 whitespace-nowrap", META_TONE[row.metaTone ?? "faint"])}>{row.meta}</span> : null}
+      </button>
+      {menu ? <TerminalRowMenu rowId={row.id} at={menu} onClose={() => setMenu(null)} /> : null}
+    </>
   );
 }

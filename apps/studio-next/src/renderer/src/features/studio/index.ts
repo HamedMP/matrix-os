@@ -1,13 +1,15 @@
-import { Bell, Gauge, GitBranch, Layers, Plug } from "lucide-react";
+import { Bell, FolderPlus, Gauge, GitBranch, Layers, Plug } from "lucide-react";
 import { createElement } from "react";
 import { defineFeature } from "@/platform/feature";
 import { fixtureActive } from "@/platform/launch";
 import { Icon, Spinner } from "@matrix-os/studio-ui";
 import { FIXTURE_STATUS, useFixtureRows } from "./fixtures";
 import { StudioHome } from "./Home";
+import { AddProjectDialog, openAddProject } from "./AddProject";
 import { StudioSidebar } from "./Sidebar";
 import { countStatuses } from "./tree";
 import { useAllSessionRows } from "./use-sessions";
+import { useComputerFilter } from "@/shell/computer-filter";
 
 /**
  * Studio: the home destination. Owns the "all computers" sidebar tree that the
@@ -21,6 +23,14 @@ export default defineFeature({
   sidebar: StudioSidebar,
   home: StudioHome,
   sessions: { id: "studio-figma-fixture", useRows: useFixtureRows },
+  overlays: [AddProjectDialog],
+  commands: [
+    {
+      id: "project.add", title: "Add project…", group: "Projects",
+      run: (ctx) => openAddProject(ctx.activeTab?.computer ?? useComputerFilter.getState().slot),
+    },
+  ],
+  newTab: [{ id: "studio.add-project", label: "Add project…", icon: FolderPlus, order: 80, run: (_ctx, computer) => openAddProject(computer) }],
   statusItems: [
     {
       id: "studio.branch", side: "left", order: 10,

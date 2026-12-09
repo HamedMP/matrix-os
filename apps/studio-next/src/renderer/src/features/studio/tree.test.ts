@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { toStudioComputers } from "@/platform/computers";
 import type { SessionRow } from "@/platform/feature";
-import { buildSessionTree, countStatuses } from "./tree";
+import { withGroup, MAX_ENTRIES } from "./collapse";
+import { projectCwd } from "./projects";
+import { buildSessionTree, countStatuses, rowCount, type SessionKind, type TreeRow } from "./tree";
 
 const Glyph = () => null;
 const row = (id: string, computer: string | null, project?: string, status: SessionRow["status"] = "idle"): SessionRow => ({
   id, computer, icon: Glyph, title: id, status, open: () => undefined, ...(project ? { project: { id: project, name: project } } : {}),
 });
+const kinded = (entry: SessionRow, kind: SessionKind = "terminals"): TreeRow => ({ row: entry, kind });
 
 const computers = toStudioComputers([
   { runtimeSlot: "primary", label: "Main Computer", availability: "available", kind: "customer" },
@@ -23,22 +26,63 @@ describe("toStudioComputers", () => {
 });
 
 describe("buildSessionTree", () => {
-  it("groups rows by computer then project and sends computer-less rows to Chats", () => {
-    const tree = buildSessionTree(computers, [row("a", "primary", "p"), row("b", "primary"), row("c", null), row("d", "primary", "p"), row("x", "gone")], null);
+  it("groups rows computer › project › kind and sends computer-less rows to Chats", () => {
+    const tree = buildSessionTree(computers, [
+      kinded(row("a", "primary", "p")), kinded(row("b", "primary")), kinded(row("c", null), "chats"),
+      kinded(row("d", "primary", "p"), "chats"), kinded(row("e", "primary", "p")), kinded(row("x", "gone")),
+    ], null);
     expect(tree.computers.map((group) => group.computer.slot)).toEqual(["primary", "build"]);
-    expect(tree.computers[0]?.projects[0]?.rows.map((r) => r.id)).toEqual(["a", "d"]);
-    expect(tree.computers[0]?.projects[0]?.letter).toBe("p");
-    expect(tree.computers[0]?.loose.map((r) => r.id)).toEqual(["b"]);
+    const project = tree.computers[0]?.projects[0];
+    expect(project?.id).toBe("primary:p");
+    expect(project?.kinds.map((group) => [group.kind, group.rows.map((r) => r.id)])).toEqual([["terminals", ["a", "e"]], ["chats", ["d"]]]);
+    expect(project && rowCount(project.kinds)).toBe(3);
+    expect(tree.computers[0]?.loose.map((group) => group.rows.map((r) => r.id))).toEqual([["b"]]);
     expect(tree.chats.map((r) => r.id)).toEqual(["c"]);
   });
 
+  it("keeps kinds in Terminals, Chats, Agents order whatever order rows arrive", () => {
+    const tree = buildSessionTree(computers, [kinded(row("g", "primary"), "agents"), kinded(row("c", "primary"), "chats"), kinded(row("t", "primary"))], null);
+    expect(tree.computers[0]?.loose.map((group) => group.kind)).toEqual(["terminals", "chats", "agents"]);
+  });
+
+  it("lists a computer's projects even before they have sessions, and files rows into them by gateway id", () => {
+    const projects = { primary: [{ id: "proj_kiki", name: "kiki", slug: "kiki", cwd: "projects/kiki/repo" }] };
+    const empty = buildSessionTree(computers, [], null, projects);
+    expect(empty.computers[0]?.projects.map((project) => [project.name, project.project?.cwd])).toEqual([["kiki", "projects/kiki/repo"]]);
+    const terminal = row("t", "primary");
+    terminal.project = { id: "primary:proj_kiki", name: "proj_kiki" };
+    const filed = buildSessionTree(computers, [kinded(terminal)], null, projects);
+    expect(filed.computers[0]?.projects).toHaveLength(1);
+    expect(filed.computers[0]?.projects[0]?.name).toBe("kiki");
+    expect(filed.computers[0]?.projects[0]?.kinds[0]?.rows.map((r) => r.id)).toEqual(["t"]);
+  });
+
   it("shows only the chosen computer", () => {
-    const tree = buildSessionTree(computers, [row("a", "primary"), row("b", "build")], "build");
+    const tree = buildSessionTree(computers, [kinded(row("a", "primary")), kinded(row("b", "build"))], "build");
     expect(tree.computers.map((group) => group.computer.slot)).toEqual(["build"]);
   });
 
   it("counts work in flight", () => {
     expect(countStatuses([row("a", "p", undefined, "working"), row("b", "p", undefined, "needs-you"), row("c", "p", undefined, "failed")]))
       .toEqual({ working: 1, needsYou: 1, running: 2 });
+  });
+});
+
+describe("sidebar groups memory", () => {
+  it("moves a toggled group to the newest end and drops the oldest past the cap", () => {
+    let groups: Record<string, boolean> = {};
+    for (let index = 0; index < MAX_ENTRIES + 5; index += 1) groups = withGroup(groups, `g${index}`, false);
+    expect(Object.keys(groups)).toHaveLength(MAX_ENTRIES);
+    expect(groups.g0).toBeUndefined();
+    groups = withGroup(groups, "g10", true);
+    expect(Object.keys(groups).at(-1)).toBe("g10");
+    expect(groups.g10).toBe(true);
+  });
+});
+
+describe("projectCwd", () => {
+  it("starts project terminals in the project folder under home", () => {
+    expect(projectCwd("/home/matrix/home/projects/kiki/repo", "kiki")).toBe("projects/kiki/repo");
+    expect(projectCwd(undefined, "kiki")).toBe("projects/kiki");
   });
 });

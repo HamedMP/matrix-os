@@ -20,6 +20,8 @@ interface TerminalsState {
   pickerOpen: boolean;
   /** The 25.1 "+" menu: which computer it starts a terminal on, or null when closed. */
   agentMenu: string | null;
+  /** The project the 25.1 menu starts in (from a project's "+"), else the focused terminal's folder. */
+  agentProject: { id: string; cwd: string } | null;
   /** Shell tab ids of the most recently shown terminal tabs, newest first (kept warm). */
   recent: string[];
   setFacts(update: (facts: Record<string, TerminalFacts>) => Record<string, TerminalFacts>): void;
@@ -40,6 +42,7 @@ export const useTerminals = create<TerminalsState>((set, get) => ({
   findTab: null,
   pickerOpen: false,
   agentMenu: null,
+  agentProject: null,
   recent: [],
   setFacts(update) {
     const next = update(get().facts);

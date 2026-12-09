@@ -1,36 +1,78 @@
 import type { SessionRow } from "@/platform/feature";
 import type { StudioComputer } from "@/platform/computers";
 
-export interface ProjectGroup { id: string; name: string; letter: string; meta: string; rows: SessionRow[] }
-export interface ComputerGroup { computer: StudioComputer; projects: ProjectGroup[]; loose: SessionRow[] }
+/** Kind groups under a computer or project, in this order (Hamed 23:1x: Terminals, Chats, Agents). */
+export type SessionKind = "terminals" | "chats" | "agents";
+export const KIND_ORDER: readonly SessionKind[] = ["terminals", "chats", "agents"];
+export const KIND_LABEL: Record<SessionKind, string> = { terminals: "Terminals", chats: "Chats", agents: "Agents" };
+
+export interface KindGroup { kind: SessionKind; rows: SessionRow[] }
+export interface ProjectGroup {
+  /** `${computer}:${projectId}`: the same id terminal rows carry. */
+  id: string;
+  name: string;
+  letter: string;
+  meta: string;
+  /** The computer's project, when it is in the gateway list (Add-project, new terminal in it). */
+  project?: { id: string; slug: string; cwd: string };
+  kinds: KindGroup[];
+}
+export interface ComputerGroup { computer: StudioComputer; projects: ProjectGroup[]; loose: KindGroup[] }
 export interface SessionTree { computers: ComputerGroup[]; chats: SessionRow[] }
 
+export interface TreeRow { row: SessionRow; kind: SessionKind }
+export interface TreeProject { id: string; name: string; slug: string; cwd: string }
+
+function addToKinds(kinds: KindGroup[], kind: SessionKind, row: SessionRow): void {
+  let group = kinds.find((candidate) => candidate.kind === kind);
+  if (!group) {
+    group = { kind, rows: [] };
+    kinds.push(group);
+    kinds.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+  }
+  group.rows.push(row);
+}
+
 /**
- * Merges every feature's rows into All computers -> computer -> project -> rows (Herdr model).
- * Computers keep inventory order; projects and rows keep first-seen order. Rows on a
- * computer that is not in the inventory are dropped (they cannot be opened).
+ * Merges every feature's rows into All computers -> computer -> project -> kind -> rows (Herdr model).
+ * Computers keep inventory order. Each computer lists its known projects first (gateway order, even
+ * with no sessions yet), then projects only rows name. Rows on a computer that is not in the
+ * inventory are dropped (they cannot be opened); computer-less rows go to Chats.
  */
-export function buildSessionTree(computers: readonly StudioComputer[], rows: readonly SessionRow[], only: string | null): SessionTree {
+export function buildSessionTree(
+  computers: readonly StudioComputer[],
+  rows: readonly TreeRow[],
+  only: string | null,
+  projects: Readonly<Record<string, readonly TreeProject[]>> = {},
+): SessionTree {
   const groups = new Map<string, ComputerGroup>();
   for (const computer of computers) {
     if (only && computer.slot !== only) continue;
-    groups.set(computer.slot, { computer, projects: [], loose: [] });
+    const known = (projects[computer.slot] ?? []).map((project): ProjectGroup => ({
+      id: `${computer.slot}:${project.id}`, name: project.name, letter: project.name.charAt(0).toLowerCase(), meta: "",
+      project: { id: project.id, slug: project.slug, cwd: project.cwd }, kinds: [],
+    }));
+    groups.set(computer.slot, { computer, projects: known, loose: [] });
   }
   const chats: SessionRow[] = [];
-  for (const row of rows) {
+  for (const { row, kind } of rows) {
     if (row.computer === null) { chats.push(row); continue; }
     const group = groups.get(row.computer);
     if (!group) continue;
-    if (!row.project) { group.loose.push(row); continue; }
-    let project = group.projects.find((candidate) => candidate.id === row.project!.id);
+    if (!row.project) { addToKinds(group.loose, kind, row); continue; }
+    const id = row.project.id.startsWith(`${row.computer}:`) ? row.project.id : `${row.computer}:${row.project.id}`;
+    let project = group.projects.find((candidate) => candidate.id === id);
     if (!project) {
-      project = { id: row.project.id, name: row.project.name, letter: (row.project.letter ?? row.project.name.charAt(0)).toLowerCase(), meta: row.project.meta ?? "", rows: [] };
+      project = { id, name: row.project.name, letter: (row.project.letter ?? row.project.name.charAt(0)).toLowerCase(), meta: row.project.meta ?? "", kinds: [] };
       group.projects.push(project);
-    }
-    project.rows.push(row);
+    } else if (!project.meta && row.project.meta) project.meta = row.project.meta;
+    addToKinds(project.kinds, kind, row);
   }
   return { computers: [...groups.values()], chats };
 }
+
+/** Row count of a project or computer (the collapsed group's meta). */
+export const rowCount = (kinds: readonly KindGroup[]): number => kinds.reduce((sum, group) => sum + group.rows.length, 0);
 
 /** Counts for the status bar and the "N running" metas. */
 export function countStatuses(rows: readonly SessionRow[]): { working: number; needsYou: number; running: number } {

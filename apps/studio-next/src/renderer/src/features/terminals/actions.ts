@@ -83,7 +83,7 @@ export function openTerminal(ctx: Pick<ShellContext, "openTab">, target: PaneTar
   markSeen(target.computer, target.workspaceId, target.tabId);
 }
 
-function failed(ctx: Pick<ShellContext, "notify">, title: string, error: unknown): void {
+export function failed(ctx: Pick<ShellContext, "notify">, title: string, error: unknown): void {
   console.warn(`[studio] ${title}`, error instanceof Error ? error.message : "unknown");
   const body = error instanceof TerminalApiError && error.code === "rate_limited" ? "Too many at once. Try again in a moment."
     : error instanceof TerminalApiError && error.code === "unavailable" ? "This computer's terminals aren't ready yet."
@@ -91,23 +91,46 @@ function failed(ctx: Pick<ShellContext, "notify">, title: string, error: unknown
   ctx.notify({ id: "terminal-failed", tone: "error", title, body });
 }
 
-/** Starts a terminal on a computer: beside the focused one (same workspace and folder) when it runs there. */
-export async function startTerminal(client: MatrixClient, computer: string, near?: PaneTarget): Promise<PaneTarget> {
+/** A project to start a terminal in: its gateway id (the project workspace) and its folder under home. */
+export interface ProjectRef { id: string; cwd: string }
+
+/**
+ * Starts a terminal on a computer: in the project's workspace and folder when one is given,
+ * else beside the focused one (same workspace and folder) when it runs there.
+ */
+export async function startTerminal(client: MatrixClient, computer: string, near?: PaneTarget, project?: ProjectRef, command?: string[], name = generatedName()): Promise<PaneTarget> {
   const base = await computerBase(client, computer);
-  const nearFacts = near && near.computer === computer ? factsOf(near) : undefined;
-  const workspaceId = nearFacts?.workspaceId ?? (await ensureWorkspace(base)).id;
-  const tab = await createTab(base, workspaceId, { name: generatedName(), cwd: nearFacts?.cwd || DEFAULT_CWD });
+  const nearFacts = !project && near && near.computer === computer ? factsOf(near) : undefined;
+  const workspaceId = project ? (await ensureWorkspace(base, project.id)).id : nearFacts?.workspaceId ?? (await ensureWorkspace(base)).id;
+  const cwd = project?.cwd ?? (nearFacts?.cwd || DEFAULT_CWD);
+  const tab = await createTab(base, workspaceId, { name, cwd, ...(command ? { command } : {}) });
   return { computer, workspaceId, tabId: tab.id };
 }
 
-export async function newTerminal(ctx: ShellContext, computer: string): Promise<void> {
+/** New terminal on a computer (and project). `split` puts it beside the focused pane instead of a new tab. */
+export async function newTerminal(ctx: ShellContext, computer: string, options: { project?: ProjectRef; split?: boolean } = {}): Promise<void> {
   const active = isTerminalTab(ctx.activeTab) ? layoutOf(ctx.activeTab) : null;
   try {
-    const target = await startTerminal(ctx.client, computer, active ? focusedLeaf(active).target : undefined);
-    openTerminal(ctx, target);
+    const target = await startTerminal(ctx.client, computer, active ? focusedLeaf(active).target : undefined, options.project);
+    if (options.split && active && ctx.activeTab) showBeside(ctx.activeTab.id, target, "right");
+    else openTerminal(ctx, target);
   } catch (error: unknown) {
     failed(ctx, "Couldn't start a terminal", error);
   }
+}
+
+/** Shows a terminal in a new pane beside the focused one of a tab (sidebar "Split right", picker ⌘↵). */
+export function showBeside(tabId: string, target: PaneTarget, direction: "right" | "down"): boolean {
+  const layout = useTerminals.getState().layouts[tabId];
+  if (!layout) return false;
+  const existing = leaves(layout.root).find((leaf) => sameTarget(leaf.target, target));
+  if (existing) { update(tabId, (current) => focus(current, existing.id)); return true; }
+  const next = split(layout, layout.focused, direction, target);
+  if (!next) return false;
+  useTerminals.getState().setLayout(tabId, next);
+  markSeen(target.computer, target.workspaceId, target.tabId);
+  syncTab(tabId);
+  return true;
 }
 
 /** The computer a new terminal goes to: the active terminal's, the sidebar's, or the first online one. */

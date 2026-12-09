@@ -1,0 +1,117 @@
+import type { MatrixClient } from "@matrix-os/client";
+import { useEffect } from "react";
+import { z } from "zod/v4";
+import { create } from "zustand";
+import { currentBearer, useClient } from "@/platform/client";
+import { fixtureActive } from "@/platform/launch";
+import { computerBase } from "@/features/terminals/events";
+
+/**
+ * Each computer's projects (gateway `GET /api/workspace/projects`), for the sidebar's
+ * computer › project groups and the launch picker; and "Add project" (`POST /api/projects`).
+ * Errors never carry server text to the UI.
+ */
+
+const TIMEOUT_MS = 10_000;
+const REFRESH_MS = 60_000;
+const MAX_PROJECTS = 500;
+
+const ProjectSchema = z.object({
+  id: z.string().regex(/^proj_[A-Za-z0-9_-]{1,128}$/),
+  name: z.string().max(128),
+  slug: z.string().max(63),
+  localPath: z.string().max(4096).optional(),
+});
+const ListSchema = z.object({ projects: z.array(ProjectSchema.passthrough()).max(MAX_PROJECTS) });
+
+export interface StudioProject {
+  /** Gateway project id (`proj_…`): the terminal workspace's projectId. */
+  id: string;
+  name: string;
+  slug: string;
+  /** Folder under the computer's home, for new terminals ("projects/kiki/repo"). */
+  cwd: string;
+}
+
+/** "projects/kiki/repo" from the gateway's absolute path; falls back to projects/<slug>. */
+export function projectCwd(localPath: string | undefined, slug: string): string {
+  const at = localPath?.lastIndexOf("/projects/") ?? -1;
+  if (localPath && at >= 0) return localPath.slice(at + 1);
+  return `projects/${slug}`;
+}
+
+async function call(base: string, path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${await currentBearer()}`);
+  if (init.body) headers.set("content-type", "application/json");
+  const response = await fetch(`${base}${path}`, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!response.ok) {
+    console.warn("[studio] projects", init.method ?? "GET", path.split("?")[0], response.status);
+    throw new ProjectError(response.status === 409 ? "exists" : response.status === 400 ? "invalid" : response.status === 429 ? "busy" : "failed");
+  }
+  return response;
+}
+
+export class ProjectError extends Error {
+  constructor(readonly code: "exists" | "invalid" | "busy" | "failed") { super(code); }
+}
+
+export async function listProjects(base: string): Promise<StudioProject[]> {
+  const response = await call(base, "/api/workspace/projects");
+  return ListSchema.parse(await response.json()).projects.map((project) => ({
+    id: project.id, name: project.name || project.slug, slug: project.slug, cwd: projectCwd(project.localPath, project.slug),
+  }));
+}
+
+export type NewProject = { mode: "github"; url: string } | { mode: "scratch"; name: string };
+
+/** Creates (or clones) a project on a computer. Idempotent per request id. */
+export async function createProject(client: MatrixClient, computer: string, input: NewProject, requestId: string): Promise<StudioProject> {
+  const base = await computerBase(client, computer);
+  const body = input.mode === "github" ? { mode: "github", url: input.url, clientRequestId: requestId } : { mode: "scratch", name: input.name, clientRequestId: requestId };
+  const response = await call(base, "/api/projects", { method: "POST", body: JSON.stringify(body) });
+  const project = z.object({ project: ProjectSchema.passthrough() }).parse(await response.json()).project;
+  return { id: project.id, name: project.name || project.slug, slug: project.slug, cwd: projectCwd(project.localPath, project.slug) };
+}
+
+interface ProjectsState {
+  byComputer: Record<string, StudioProject[]>;
+  refresh(client: MatrixClient, computer: string): Promise<void>;
+}
+
+const inflight = new Map<string, Promise<void>>();
+
+export const useProjectsStore = create<ProjectsState>((set, get) => ({
+  byComputer: {},
+  refresh(client, computer) {
+    let pending = inflight.get(computer);
+    if (pending) return pending;
+    pending = (async () => {
+      try {
+        const projects = await listProjects(await computerBase(client, computer));
+        const before = get().byComputer[computer];
+        if (JSON.stringify(before) !== JSON.stringify(projects)) set({ byComputer: { ...get().byComputer, [computer]: projects } });
+      } catch (error: unknown) {
+        console.warn("[studio] projects unavailable", computer, error instanceof Error ? error.message : "unknown");
+      } finally {
+        inflight.delete(computer);
+      }
+    })();
+    inflight.set(computer, pending);
+    return pending;
+  },
+}));
+
+/** Keeps the projects of these computers fresh (mount, focus, every minute). */
+export function useFollowProjects(slots: readonly string[]): void {
+  const client = useClient();
+  const key = fixtureActive("figma") ? "" : slots.join(",");
+  useEffect(() => {
+    if (!key) return;
+    const refresh = () => { for (const slot of key.split(",")) void useProjectsStore.getState().refresh(client, slot); };
+    refresh();
+    const timer = setInterval(refresh, REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    return () => { clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [client, key]);
+}

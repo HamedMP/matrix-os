@@ -84,6 +84,12 @@ export async function renameTab(base: string, workspaceId: string, tabId: string
   return TabReplySchema.parse(await response.json()).tab;
 }
 
+/** Herdr drag-to-reorder: the workspace's full tab order, guarded by the workspace revision. */
+export async function reorderTabs(base: string, workspaceId: string, tabIds: readonly string[], baseRevision: number): Promise<Workspace> {
+  const response = await request(base, `/workspaces/${workspaceId}/tabs/order`, { method: "PUT", body: JSON.stringify({ tabIds, baseRevision }) });
+  return z.object({ workspace: WorkspaceSchema }).parse(await response.json()).workspace;
+}
+
 /** Ends the terminal (its program stops). */
 export async function deleteTab(base: string, workspaceId: string, tabId: string): Promise<void> {
   await request(base, `/workspaces/${workspaceId}/tabs/${tabId}`, { method: "DELETE" });

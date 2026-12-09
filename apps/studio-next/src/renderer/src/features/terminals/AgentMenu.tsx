@@ -33,7 +33,7 @@ const KIND_ICON = { cloud: Monitor, "this-mac": Laptop, ssh: Server, "offline-la
 export function AgentMenu() {
   const computer = useTerminals((state) => state.agentMenu);
   if (!computer) return null;
-  return <Menu computer={computer} onClose={() => useTerminals.setState({ agentMenu: null })} />;
+  return <Menu computer={computer} onClose={() => useTerminals.setState({ agentMenu: null, agentProject: null })} />;
 }
 
 type Row = { kind: "shell" } | { kind: "harness"; harness: HarnessState } | { kind: "manage" };
@@ -66,10 +66,11 @@ function Menu({ computer, onClose }: { computer: string; onClose(): void }) {
     try {
       const ctx = shellContext(client);
       const base = await computerBase(client, computer);
-      const active = isTerminalTab(ctx.activeTab) && ctx.activeTab.computer === computer ? layoutOf(ctx.activeTab) : null;
+      const project = useTerminals.getState().agentProject;
+      const active = !project && isTerminalTab(ctx.activeTab) && ctx.activeTab.computer === computer ? layoutOf(ctx.activeTab) : null;
       const near = active ? useTerminals.getState().facts[factsKey(computer, focusedLeaf(active).target.workspaceId, focusedLeaf(active).target.tabId)] : undefined;
-      const workspaceId = near?.workspaceId ?? (await ensureWorkspace(base)).id;
-      const tab = await createTab(base, workspaceId, { name, cwd: near?.cwd || "projects", ...(command ? { command } : {}) });
+      const workspaceId = project ? (await ensureWorkspace(base, project.id)).id : near?.workspaceId ?? (await ensureWorkspace(base)).id;
+      const tab = await createTab(base, workspaceId, { name, cwd: project?.cwd ?? (near?.cwd || "projects"), ...(command ? { command } : {}) });
       onClose();
       openTerminal(ctx, { computer, workspaceId, tabId: tab.id });
       if (agent) {
