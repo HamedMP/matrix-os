@@ -3,7 +3,7 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
-import { ContextMenu, presenceActivity, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, isMacPlatform, presenceActivity, StudioPaneHeader, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
 import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
@@ -111,7 +111,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
     rename: canRename ? () => setRenameRequest((n) => n + 1) : undefined,
     clearScrollback: () => window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "clear" } })),
     close: () => dispatchTerminalPaneAction(paneId, { type: "close" }),
-  });
+  }, webTerminalPaneMenuKeys(isMacPlatform()));
   // Herdr Cmd+F: a new request opens the focused pane's find bar (the pane listens for its own input events).
   const findRequest = chrome.findRequest ?? 0;
   const seenFind = useRef(findRequest);
