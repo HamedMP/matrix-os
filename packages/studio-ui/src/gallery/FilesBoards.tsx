@@ -30,7 +30,7 @@ export function FilesBoards({ notify }: { notify(message: string): void }) {
         </div>
       </Board>
       <Board title="Files list · View switcher" node="3151:102624" note="Overline header, 28px rows, 16px icon. Selected = soft fill. View switcher: sunken track, selected segment on the base surface." className="col-span-2">
-        <Row><IconSegmented label="View" value={view} onChange={setView} options={[{ value: "icons", label: "Icons", icon: LayoutGrid }, { value: "list", label: "List", icon: List }, { value: "columns", label: "Columns", icon: Columns3 }, { value: "gallery", label: "Gallery", icon: GalleryVertical }]} /></Row>
+        <Row><IconSegmented<typeof view> label="View" value={view} onChange={setView} options={[{ value: "icons", label: "Icons", icon: LayoutGrid }, { value: "list", label: "List", icon: List }, { value: "columns", label: "Columns", icon: Columns3 }, { value: "gallery", label: "Gallery", icon: GalleryVertical }]} /></Row>
         <div role="grid" aria-label="Files" className="flex flex-col">
           <FileListHeader columns={COLUMNS} />
           {[

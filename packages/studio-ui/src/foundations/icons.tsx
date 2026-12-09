@@ -1,5 +1,5 @@
 import type { LucideIcon, LucideProps } from "lucide-react";
-import type { ComponentType, SVGProps } from "react";
+import type { ComponentType, CSSProperties, SVGProps } from "react";
 
 /**
  * Iconography (Foundations): Lucide outline only, 1.33px stroke at every size.
@@ -13,7 +13,8 @@ export type GlyphProps = { size?: number; strokeWidth?: number; absoluteStrokeWi
 /** A lucide icon or a custom glyph drawn on the same grid. */
 export type Glyph = LucideIcon | ComponentType<GlyphProps>;
 
-export function Icon({ icon: Glyph, size = 14, ...rest }: { icon: LucideIcon; size?: number } & Omit<LucideProps, "ref">) {
+// className/style are named here because LucideProps' element attributes do not resolve under every tsconfig.
+export function Icon({ icon: Glyph, size = 14, ...rest }: { icon: LucideIcon; size?: number; className?: string; style?: CSSProperties } & Omit<LucideProps, "ref">) {
   return <Glyph size={size} strokeWidth={STROKE} absoluteStrokeWidth aria-hidden {...rest} />;
 }
 
