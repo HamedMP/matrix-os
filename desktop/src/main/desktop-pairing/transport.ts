@@ -2,6 +2,7 @@ import {
   type DesktopPairingActionProofSchema,
   DesktopPairingChallengeSchema,
   DesktopPairingStateSchema,
+  OwnedMachineRuntimeSlotSchema,
   desktopPairingRevisionTag,
 } from "@matrix-os/contracts";
 import type { z } from "zod/v4";
@@ -12,10 +13,15 @@ const TIMEOUT_MS = 10_000;
 const MAX_REPLY_BYTES = 4096;
 const MAX_REPLY_CHUNKS = 256;
 
-export type PairingAuth = Pick<AuthService, "getStatus" | "getToken" | "getGatewayOrigin">;
+export type PairingAuth = Pick<AuthService, "getStatus" | "getToken" | "getGatewayOrigin">
+  & Partial<Pick<AuthService, "issueRuntimeToken">>;
 export type PairingState = z.infer<typeof DesktopPairingStateSchema>;
 
 export class PairingBadGatewayError extends Error {}
+
+export function isDesktopPairingRuntimeSlot(slot: string): boolean {
+  return slot === "primary" || OwnedMachineRuntimeSlotSchema.safeParse(slot).success;
+}
 
 export function matchingPairingState(a: PairingState, b: PairingState): boolean {
   return a.machineId === b.machineId && a.deviceId === b.deviceId && a.revision === b.revision;
@@ -25,6 +31,7 @@ interface Authority {
   origin: string;
   ownerId: string;
   handle: string;
+  runtimeSlot: string;
   generation: number;
   token: string;
 }
@@ -32,11 +39,14 @@ interface Authority {
 function currentAuthority(auth: PairingAuth): Authority | null {
   const status = auth.getStatus();
   const token = auth.getToken();
-  if (!status.signedIn || status.runtimeSlot !== "primary" || !token) return null;
+  if (!status.signedIn || !token) return null;
   const origin = URL.parse(auth.getGatewayOrigin());
   if (!origin || origin.protocol !== "https:" || origin.pathname !== "/" || origin.search || origin.hash
       || origin.username || origin.password || origin.origin !== status.platformHost.replace(/\/$/, "")) return null;
-  return { origin: origin.origin, ownerId: status.userId, handle: status.handle, generation: status.authGeneration, token };
+  return {
+    origin: origin.origin, ownerId: status.userId, handle: status.handle, runtimeSlot: status.runtimeSlot,
+    generation: status.authGeneration, token,
+  };
 }
 
 async function readPairingReply(response: Response, signal: AbortSignal) {
@@ -75,13 +85,32 @@ async function readPairingReply(response: Response, signal: AbortSignal) {
 
 export function createPairingTransport(auth: PairingAuth, fetchFn: typeof fetch, signal: AbortSignal) {
   const authority = currentAuthority(auth);
+  if (!authority || !isDesktopPairingRuntimeSlot(authority.runtimeSlot)) return null;
+  return runtimePairingTransport(auth, fetchFn, signal, authority, authority.runtimeSlot, authority.token);
+}
+
+/** Reconnect previously enabled links using the runtime-token broker, without switching the selected computer. */
+export async function createLinkPairingTransport(auth: PairingAuth, fetchFn: typeof fetch, signal: AbortSignal, slot?: string) {
+  const authority = currentAuthority(auth);
   if (!authority) return null;
-  const { origin, ownerId, handle, generation, token } = authority;
+  const runtimeSlot = slot ?? authority.runtimeSlot;
+  if (!isDesktopPairingRuntimeSlot(runtimeSlot)) return null;
+  signal.throwIfAborted();
+  const token = runtimeSlot === authority.runtimeSlot ? authority.token : (await auth.issueRuntimeToken?.(runtimeSlot))?.accessToken;
+  if (!token) return null;
+  const transport = runtimePairingTransport(auth, fetchFn, signal, authority, runtimeSlot, token);
+  transport.assertCurrent();
+  return transport;
+}
+
+function runtimePairingTransport(auth: PairingAuth, fetchFn: typeof fetch, signal: AbortSignal,
+  authority: Authority, runtimeSlot: string, token: string) {
+  const { origin, ownerId, handle, generation } = authority;
   function assertCurrent() {
     signal.throwIfAborted();
     const active = currentAuthority(auth);
     if (!active || active.origin !== origin || active.handle !== handle || active.ownerId !== ownerId
-        || active.generation !== generation || active.token !== token) {
+        || active.runtimeSlot !== authority.runtimeSlot || active.generation !== generation || active.token !== authority.token) {
       throw new Error("Pairing session changed");
     }
   }
@@ -95,7 +124,9 @@ export function createPairingTransport(auth: PairingAuth, fetchFn: typeof fetch,
     if (options.signal) signals.push(options.signal);
     const requestSignal = AbortSignal.any(signals);
     requestSignal.throwIfAborted();
-    const response = await fetchFn(new URL(path, origin), {
+    const url = new URL(path, origin);
+    if (runtimeSlot !== "primary") url.searchParams.set("runtime", runtimeSlot);
+    const response = await fetchFn(url, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
@@ -126,6 +157,7 @@ export function createPairingTransport(auth: PairingAuth, fetchFn: typeof fetch,
   return {
     origin,
     ownerId,
+    runtimeSlot,
     assertCurrent,
     async read(signal?: AbortSignal) {
       return DesktopPairingStateSchema.parse(await request(PAIRING_PATH, "GET", { signal }));

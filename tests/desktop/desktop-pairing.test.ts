@@ -15,9 +15,13 @@ const ownerId = "user_owner";
 const dirs: string[] = [];
 const pairings: ReturnType<typeof createDesktopPairing>[] = [];
 
-function createPairing(options: Parameters<typeof createDesktopPairing>[0]) {
+type PairingTestOptions = Omit<Parameters<typeof createDesktopPairing>[0], "desktopLinkAvailable"> & {
+  desktopLinkAvailable?: boolean;
+};
+
+function createPairing(options: PairingTestOptions) {
   // These cases are the macOS dialogs; other platforms are covered below.
-  const pairing = createDesktopPairing({ platform: "darwin", ...options });
+  const pairing = createDesktopPairing({ platform: "darwin", desktopLinkAvailable: true, ...options });
   pairings.push(pairing);
   return pairing;
 }
@@ -35,7 +39,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
 });
 
-async function setup(scope: { ownerId?: string; origin?: string; userData?: string } = {}) {
+async function setup(scope: { ownerId?: string; origin?: string; userData?: string; runtimeSlot?: string } = {}) {
   const userData = scope.userData ?? await mkdtemp(join(tmpdir(), "matrix-test-pair-"));
   if (!scope.userData) dirs.push(userData);
   const testOwner = scope.ownerId ?? ownerId;
@@ -43,7 +47,7 @@ async function setup(scope: { ownerId?: string; origin?: string; userData?: stri
 
   const authStatus = vi.fn<() => AuthStatus>(() => ({
     signedIn: true, userId: testOwner, platformHost: testOrigin, handle: "primary",
-    runtimeSlot: "primary", authGeneration: 0,
+    runtimeSlot: scope.runtimeSlot ?? "primary", authGeneration: 0,
   }));
   const auth = { getStatus: authStatus, getToken: () => "test-bearer", getGatewayOrigin: () => testOrigin };
   const state = { machineId, revision: 0, deviceId: null as string | null };
@@ -54,6 +58,7 @@ async function setup(scope: { ownerId?: string; origin?: string; userData?: stri
   const fetchFn = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(input.toString());
     expect(url.origin).toBe(testOrigin);
+    expect(url.searchParams.get("runtime")).toBe(scope.runtimeSlot ?? null);
     const headers = new Headers(init?.headers);
     expect(headers.get("authorization")).toBe("Bearer test-bearer");
     expect(init?.redirect).toBe("error");
@@ -728,6 +733,68 @@ it("keeps Full Access blocked after a disk error and offers a durable revocation
 
 // Spec 2716: pairing is the desktop link's identity, on macOS, Windows and Linux.
 describe("pairing for the desktop link", () => {
+  it("pairs with the selected owned runtime and keeps legacy Mac actions Primary-only", async () => {
+    const slot = "owned-0a1b2c3d";
+    const { enroll, fetchFn, state } = await setup({ runtimeSlot: slot });
+    const pairing = await enroll();
+    expect((await pairing.linkIdentity(AbortSignal.timeout(500), slot))?.machineId).toBe(state.machineId);
+    expect(prompt.mock.calls).toHaveLength(0);
+    const operation = new AbortController();
+    await expect(pairing.acquireActionPairing(operation)).resolves.toBeNull();
+    expect(fetchFn.mock.calls).toHaveLength(1);
+  });
+
+  it("does not offer pairing on Windows without a terminal backend", async () => {
+    const { deps, state, fetchFn } = await setup();
+    const onPaired = vi.fn();
+    const pairing = createPairing({ ...deps, platform: "win32", desktopLinkAvailable: false, onPaired });
+    prompt.mockResolvedValueOnce({ response: 1 });
+    await pairing.open();
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(prompt.mock.calls[0]?.[1]).toMatchObject({
+      message: "Desktop Link is unavailable in this build.",
+      buttons: ["OK"],
+    });
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(state.revision).toBe(0);
+    expect(onPaired).not.toHaveBeenCalled();
+  });
+
+  it("still offers to disconnect a previously paired Windows device without granting access", async () => {
+    const { deps, state } = await setup();
+    const previous = createPairing({ ...deps, platform: "win32", desktopLinkAvailable: true });
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await previous.open();
+    expect(state.revision).toBe(1);
+    previous.dispose();
+
+    const blocked = createPairing({ ...deps, platform: "win32", desktopLinkAvailable: false });
+    prompt.mockClear();
+    prompt.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });
+    await blocked.open();
+    expect(prompt.mock.calls[0]?.[1]).toMatchObject({
+      message: "This PC is paired.",
+      buttons: ["Done", "Disconnect This PC"],
+    });
+    expect(state.deviceId).toBeNull();
+    expect(state.revision).toBe(2);
+  });
+
+  it("keeps Mac Verification pairing available independently of Desktop Link", async () => {
+    const { deps, state } = await setup();
+    const onPaired = vi.fn();
+    const pairing = createPairing({ ...deps, desktopLinkAvailable: false, onPaired });
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls[0]?.[1].buttons).toContain("Pair and Allow Chat Full Access");
+    expect(prompt.mock.calls[0]?.[1].detail).not.toContain("While Desktop Link is on");
+    expect(state.revision).toBe(1);
+    expect(onPaired).not.toHaveBeenCalled();
+    prompt.mockResolvedValueOnce({ response: 0 });
+    await pairing.open();
+    expect(prompt.mock.calls.at(-1)?.[1].buttons).toEqual(["Done", "Disconnect This Mac", "Revoke Chat Full Access"]);
+  });
+
   it("pairs a Windows PC in its own words, without Mac Verification's Full Access choice", async () => {
     const { deps, state } = await setup();
     const pairing = createPairing({ ...deps, platform: "win32" });
@@ -782,6 +849,28 @@ describe("pairing for the desktop link", () => {
 });
 
 describe("desktop link Full Access (spec 2716, D2)", () => {
+  it("keeps same-account Main and owned Desktop Link grants independently revocable", async () => {
+    const main = await setup();
+    const owned = await setup({ userData: main.userData, runtimeSlot: "owned-0a1b2c3d" });
+    const mainPairing = await main.enroll();
+    const ownedPairing = await owned.enroll();
+    const signal = AbortSignal.timeout(3_000);
+    const mainIdentity = (await mainPairing.linkIdentity(signal))!;
+    const ownedIdentity = (await ownedPairing.linkIdentity(signal))!;
+    // The same physical device and pairing revision are not enough to inherit a grant.
+    expect(ownedIdentity.deviceId).toBe(mainIdentity.deviceId);
+    prompt.mockResolvedValueOnce({ response: 3 }).mockResolvedValueOnce({ response: 0 });
+    await mainPairing.open();
+    expect(await mainPairing.linkFullAccess(mainIdentity)).toBe(true);
+    expect(await ownedPairing.linkFullAccess(ownedIdentity)).toBe(false);
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await ownedPairing.open();
+    expect(await ownedPairing.linkFullAccess(ownedIdentity)).toBe(true);
+    prompt.mockResolvedValueOnce({ response: 2 }).mockResolvedValueOnce({ response: 0 });
+    await ownedPairing.open();
+    expect(await ownedPairing.linkFullAccess(ownedIdentity)).toBe(false);
+    expect(await mainPairing.linkFullAccess(mainIdentity)).toBe(true);
+  });
   it("is allowed and revoked in the pairing dialog, and holds only for the pairing it was given under", async () => {
     const { deps, state } = await setup();
     const revoke = vi.fn();
@@ -802,7 +891,7 @@ describe("desktop link Full Access (spec 2716, D2)", () => {
     await pairing.open();
     expect(prompt.mock.calls.at(-2)?.[1].buttons).toContain("Revoke Desktop Link Full Access");
     expect(revoke).toHaveBeenCalledOnce();
-    expect(revoke).toHaveBeenCalledWith({ origin: identity.origin, ownerId: identity.ownerId });
+    expect(revoke).toHaveBeenCalledWith({ origin: identity.origin, ownerId: identity.ownerId, runtimeSlot: identity.runtimeSlot });
     expect(await pairing.linkFullAccess(identity)).toBe(false);
     expect(state.revision).toBe(1);
   });

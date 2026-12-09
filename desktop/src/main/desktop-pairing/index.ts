@@ -4,7 +4,7 @@ import type { BaseWindow } from "electron";
 import { showMacActivityDialog } from "../mac-activity/dialog";
 import { createMacActionPairing, type MacActionPairing } from "./action";
 import { createPairingKeyStore, type KeyScope, type PairingSafeStorage } from "./key-store";
-import { createPairingTransport, matchingPairingState, type PairingAuth, type PairingState } from "./transport";
+import { createLinkPairingTransport, createPairingTransport, matchingPairingState, type PairingAuth, type PairingState } from "./transport";
 
 interface DesktopPairingOptions {
   auth: PairingAuth;
@@ -14,10 +14,12 @@ interface DesktopPairingOptions {
   fetchFn?: typeof fetch;
   /** Which device this is; macOS also offers Chat Full Access for Mac Verification. */
   platform?: NodeJS.Platform;
+  /** Whether this build has a local terminal backend it can share through Desktop Link. */
+  desktopLinkAvailable: boolean;
   /** After a pairing commits: the desktop link (spec 2716) connects. */
-  onPaired?(): void;
+  onPaired?(runtimeSlot: string): void;
   /** As the owner confirms Disconnect, before the request: the desktop link closes first. */
-  onDisconnecting?(): void;
+  onDisconnecting?(runtimeSlot: string): void;
   /** As the owner confirms Full Access revocation, before the record is removed. */
   onLinkFullAccessRevoking?(scope: DesktopLinkGrantScope): void;
 }
@@ -26,14 +28,15 @@ interface DesktopPairingOptions {
 export interface PairedLinkIdentity {
   origin: string;
   ownerId: string;
+  runtimeSlot: string;
   machineId: string;
   deviceId: string;
   revision: number;
   privateKey: KeyObject;
 }
 
-/** The saved Desktop Link Full Access grant is keyed by owner and origin. */
-export type DesktopLinkGrantScope = Pick<PairedLinkIdentity, "origin" | "ownerId">;
+/** The saved Desktop Link Full Access grant is scoped to the paired runtime. */
+export type DesktopLinkGrantScope = Pick<PairedLinkIdentity, "origin" | "ownerId" | "runtimeSlot">;
 
 /** What the dialogs call this device. */
 export function pairingDeviceNoun(platform: NodeJS.Platform): string {
@@ -45,8 +48,8 @@ const REVOKE_LINK_FULL_ACCESS = "Revoke Desktop Link Full Access";
 const MAX_PENDING_LINK_REVOCATIONS = 64;
 const MAX_LINK_CONSENT_READS = 64;
 
-function linkConsentScope({ ownerId, origin }: KeyScope): string {
-  return JSON.stringify([ownerId, origin]);
+function linkConsentScope({ ownerId, origin, runtimeSlot }: DesktopLinkGrantScope): string {
+  return JSON.stringify([ownerId, origin, runtimeSlot]);
 }
 
 export function createDesktopPairing(options: DesktopPairingOptions) {
@@ -54,7 +57,6 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
   const platform = options.platform ?? process.platform;
   const noun = pairingDeviceNoun(platform);
   // Chat Full Access is for Mac Verification, which only macOS runs.
-  const offersFullAccess = platform === "darwin";
   const fetchFn = options.fetchFn ?? fetch;
   let pendingRevocation: KeyScope | undefined;
   let consentGeneration = 0;
@@ -73,11 +75,11 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
   }
   const actions = createMacActionPairing({ auth: options.auth, keys, fetchFn, hasChatFullAccess });
   let active: AbortController | undefined;
-  let disconnecting = false;
+  let disconnectingSlot: string | undefined;
   const acquireActionPairing: MacActionPairing = async (operation, signal) =>
-    disconnecting ? null : actions.acquire(operation, signal);
+    disconnectingSlot === "primary" ? null : actions.acquire(operation, signal);
   const acquireFullAccessPairing: MacActionPairing = async (operation, signal) =>
-    disconnecting || pendingRevocation ? null : actions.acquireFullAccess(operation, signal);
+    disconnectingSlot === "primary" || pendingRevocation ? null : actions.acquireFullAccess(operation, signal);
 
   function show(message: string, signal: AbortSignal, detail?: string) {
     return showMacActivityDialog(options.window(), {
@@ -86,16 +88,34 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
   }
 
   async function run(signal: AbortSignal) {
+    const unavailable = () => show("Desktop Link is unavailable in this build.", signal);
     const transport = createPairingTransport(options.auth, fetchFn, signal);
     if (!transport) {
-      await show(`Sign in to your primary Computer to manage ${noun} pairing.`, signal);
+      if (platform === "darwin" || options.desktopLinkAvailable) {
+        await show(`Select your Main or an enrolled owned Computer to manage ${noun} pairing.`, signal);
+      } else {
+        await unavailable();
+      }
       return;
     }
-    const { origin, ownerId } = transport;
-    const scope = { origin, ownerId };
-    const state = await transport.read();
+    const { origin, ownerId, runtimeSlot } = transport;
+    const scope = { origin, ownerId, runtimeSlot };
+    const offersFullAccess = platform === "darwin" && runtimeSlot === "primary";
+    const canPair = offersFullAccess || options.desktopLinkAvailable;
+    const computer = runtimeSlot === "primary" ? origin : `${runtimeSlot} at ${origin}`;
+    const initialState = canPair ? await transport.read() : null;
     const existing = await keys.load(scope);
     transport.assertCurrent();
+    if (!canPair && !existing) {
+      await unavailable();
+      return;
+    }
+    const state = initialState ?? await transport.read();
+    transport.assertCurrent();
+    if (!canPair && !state.deviceId) {
+      await unavailable();
+      return;
+    }
     if (state.deviceId && state.deviceId !== existing?.deviceId) {
       await show(`Another ${noun} is paired to this Computer.`, signal);
       return;
@@ -104,9 +124,11 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
     const paired = state.deviceId !== null;
     const fullAccess = paired && await hasChatFullAccess(scope, state);
     transport.assertCurrent();
-    const retryRevocation = pendingRevocation?.origin === origin && pendingRevocation.ownerId === ownerId;
+    const retryRevocation = offersFullAccess && pendingRevocation?.origin === origin && pendingRevocation.ownerId === ownerId;
     const fullAccessDetail = !offersFullAccess
-      ? `Your Matrix computer can then reach this ${noun} over its desktop link. You can disconnect at any time.`
+      ? options.desktopLinkAvailable
+        ? `Your Matrix computer can then reach this ${noun} over its desktop link. You can disconnect at any time.`
+        : "Desktop Link is unavailable in this build. You can disconnect this pairing."
       : pendingRevocation
         ? "Chat Full Access is blocked on this Mac while a previous revocation needs attention."
         : "Chats set to Full Access can run Mac Verification on this Mac without asking each time. You can revoke this permission in Mac Pairing.";
@@ -119,27 +141,30 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
       : "Pair and Allow Chat Full Access");
     // Desktop link Full Access (spec 2716, D2): starts, screenshots and other terminals without asking each time.
     const linkScope = linkConsentScope(scope);
-    const linkFullAccess = paired && await hasLinkFullAccess(scope, state);
+    const linkFullAccess = paired && options.desktopLinkAvailable && await hasLinkFullAccess(scope, state);
     transport.assertCurrent();
     const retryLinkRevocation = pendingLinkRevocations.has(linkScope);
     const canManageLinkGrant = retryLinkRevocation || pendingLinkRevocations.size < MAX_PENDING_LINK_REVOCATIONS;
-    if (paired && canManageLinkGrant) buttons.push(linkFullAccess || retryLinkRevocation ? REVOKE_LINK_FULL_ACCESS : ALLOW_LINK_FULL_ACCESS);
-    let linkDetail = " Your computer asks here before it starts a terminal, opens one you started, or takes a screenshot."
-      + " Full Access would let anything running on your computer, its agents included, do that without asking.";
-    if (linkFullAccess) {
-      linkDetail = " Desktop Link Full Access is allowed: your computer starts terminals, opens your other terminals and takes screenshots here without asking.";
-    } else if (retryLinkRevocation) {
-      linkDetail = " Desktop Link Full Access remains blocked here while its previous revocation needs attention.";
-    } else if (!canManageLinkGrant) {
-      linkDetail = " Desktop Link Full Access is unavailable while previous revocations need attention.";
+    let linkDetail = "";
+    if (options.desktopLinkAvailable) {
+      if (paired && canManageLinkGrant) buttons.push(linkFullAccess || retryLinkRevocation ? REVOKE_LINK_FULL_ACCESS : ALLOW_LINK_FULL_ACCESS);
+      linkDetail = " Your computer asks here before it starts a terminal, opens one you started, or takes a screenshot."
+        + " Full Access would let anything running on your computer, its agents included, do that without asking.";
+      if (linkFullAccess) {
+        linkDetail = " Desktop Link Full Access is allowed: your computer starts terminals, opens your other terminals and takes screenshots here without asking.";
+      } else if (retryLinkRevocation) {
+        linkDetail = " Desktop Link Full Access remains blocked here while its previous revocation needs attention.";
+      } else if (!canManageLinkGrant) {
+        linkDetail = " Desktop Link Full Access is unavailable while previous revocations need attention.";
+      }
     }
     const { response } = await showMacActivityDialog(options.window(), {
       title: "Matrix",
       type: "question",
       message: paired ? `This ${noun} is paired.` : `Pair this ${noun}?`,
       detail: paired
-        ? `Paired with ${origin}. ${fullAccess ? "Chat Full Access is allowed. " : ""}${fullAccessDetail}${linkDetail}`
-        : `Pair this ${noun} with ${origin}. ${fullAccessDetail}`,
+        ? `Paired with ${computer}. ${fullAccess ? "Chat Full Access is allowed. " : ""}${fullAccessDetail}${linkDetail}`
+        : `Pair this ${noun} with ${computer}. ${fullAccessDetail}`,
       buttons,
       defaultId: 0,
       cancelId: 0,
@@ -183,7 +208,7 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
       await show("Chat Full Access is revoked.", signal);
       return;
     }
-    if (paired && response === 2) {
+    if (offersFullAccess && paired && response === 2) {
       if (!matchingPairingState(await transport.read(), state)) throw new Error("Pairing changed during approval");
       await keys.allowChatFullAccess(scope, state, signal, transport.assertCurrent);
       await show("Chat Full Access is allowed for Mac Verification.", signal);
@@ -206,15 +231,15 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
 
     const deviceId = state.deviceId;
     if (deviceId !== null) {
-      disconnecting = true;
-      actions.revokeAll();
-      notify(options.onDisconnecting);
+      disconnectingSlot = runtimeSlot;
+      if (runtimeSlot === "primary") actions.revokeAll();
+      notify(() => options.onDisconnecting?.(runtimeSlot));
       try {
         if (!matchingPairingState(await transport.read(), state)) throw new Error("Pairing changed during approval");
         await verifyMutation(() => transport.revoke({ ...state, deviceId }), null);
         if (retryRevocation) pendingRevocation = undefined;
       } finally {
-        disconnecting = false;
+        disconnectingSlot = undefined;
       }
       await show(`This ${noun} is disconnected.`, signal);
       return;
@@ -233,8 +258,8 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
       () => transport.pair({ nonce: challenge.nonce, publicKey: key.publicKey, signature }),
       key.deviceId,
     );
-    notify(options.onPaired);
-    if (response === 2) {
+    if (options.desktopLinkAvailable) notify(() => options.onPaired?.(runtimeSlot));
+    if (offersFullAccess && response === 2) {
       try {
         await keys.allowChatFullAccess(scope, enrolled, signal, transport.assertCurrent);
       } catch (error: unknown) {
@@ -249,7 +274,7 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
   }
 
   /** Desktop link Full Access for exactly this pairing; an unreadable record is no consent. */
-  async function hasLinkFullAccess(scope: KeyScope, state: PairingState): Promise<boolean> {
+  async function hasLinkFullAccess(scope: DesktopLinkGrantScope, state: PairingState): Promise<boolean> {
     const read = { scope: linkConsentScope(scope), revoked: false };
     if (pendingLinkRevocations.has(read.scope) || pendingLinkRevocations.size >= MAX_PENDING_LINK_REVOCATIONS
       || linkConsentReads.size >= MAX_LINK_CONSENT_READS) return false;
@@ -273,21 +298,21 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
   }
 
   /**
-   * This device's pairing key, when the primary computer has it paired at the
+   * This device's pairing key, when the requested computer has it paired at the
    * current revision (spec 2716): what the desktop link signs its admission with.
    * Null when signed out, unpaired, paired to another device, or disconnecting.
    */
-  async function linkIdentity(signal: AbortSignal): Promise<PairedLinkIdentity | null> {
-    if (disconnecting) return null;
-    const transport = createPairingTransport(options.auth, fetchFn, signal);
-    if (!transport) return null;
+  async function linkIdentity(signal: AbortSignal, slot?: string): Promise<PairedLinkIdentity | null> {
+    if (!options.desktopLinkAvailable || (slot && slot === disconnectingSlot)) return null;
+    const transport = await createLinkPairingTransport(options.auth, fetchFn, signal, slot);
+    if (!transport || transport.runtimeSlot === disconnectingSlot) return null;
     const state = await transport.read(signal);
     if (!state.deviceId) return null;
     const key = await keys.load({ origin: transport.origin, ownerId: transport.ownerId });
     transport.assertCurrent();
-    if (!key || key.deviceId !== state.deviceId || disconnecting) return null;
+    if (!key || key.deviceId !== state.deviceId || transport.runtimeSlot === disconnectingSlot) return null;
     return {
-      origin: transport.origin, ownerId: transport.ownerId, machineId: state.machineId,
+      origin: transport.origin, ownerId: transport.ownerId, runtimeSlot: transport.runtimeSlot, machineId: state.machineId,
       deviceId: key.deviceId, revision: state.revision, privateKey: key.privateKey,
     };
   }
@@ -323,8 +348,8 @@ export function createDesktopPairing(options: DesktopPairingOptions) {
     acquireFullAccessPairing,
     linkIdentity,
     /** Whether the owner allowed desktop link Full Access at the pairing the link proves. */
-    linkFullAccess: (identity: PairedLinkIdentity) => hasLinkFullAccess(
-      { origin: identity.origin, ownerId: identity.ownerId },
+    linkFullAccess: async (identity: PairedLinkIdentity) => options.desktopLinkAvailable && hasLinkFullAccess(
+      { origin: identity.origin, ownerId: identity.ownerId, runtimeSlot: identity.runtimeSlot },
       { machineId: identity.machineId, deviceId: identity.deviceId, revision: identity.revision },
     ),
     cancel,

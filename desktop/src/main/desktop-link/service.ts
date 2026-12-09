@@ -1,5 +1,5 @@
 // The desktop side of the desktop link (spec 2716). While this device is paired
-// with the primary computer (2698), keep one outbound WebSocket to that
+// with a supported computer (2698), keep one outbound WebSocket to that
 // computer's gateway, prove the pairing key at the current pairing revision on
 // every connect, and pipe core streams the computer opens to this app's private
 // herdr-core through the guard. Nothing listens on the desktop. Stop closes the
@@ -12,6 +12,7 @@ import {
 } from "@matrix-os/contracts/desktop-link";
 import type { HcSocket } from "@matrix-os/herdr-core-client/client";
 import type { DesktopLinkGrantScope, PairedLinkIdentity } from "../desktop-pairing";
+import { isDesktopPairingRuntimeSlot } from "../desktop-pairing/transport";
 import { createDesktopLinkConsent, type DesktopLinkConsent, type DesktopLinkConsentRequest } from "./consent";
 import { createDesktopLinkGuard, DesktopLinkGuardError, type DesktopLinkGuard } from "./guard";
 import type { DesktopLinkPreferences, DesktopLinkPreferenceStore } from "./preferences";
@@ -43,10 +44,10 @@ export interface DesktopLinkSocket {
 
 export interface DesktopLinkServiceOptions {
   /**
-   * This device's 2698 pairing with the primary computer: its key, owner, origin
+   * This device's 2698 pairing with the requested computer: its key, owner, origin
    * and current revision. Null when unpaired; throws when it cannot be read.
    */
-  pairing: { linkIdentity(signal: AbortSignal): Promise<PairedLinkIdentity | null> };
+  pairing: { linkIdentity(signal: AbortSignal, slot?: string): Promise<PairedLinkIdentity | null> };
   /** A computer-scoped bearer for `slot`, or null. Never leaves main. */
   credential(slot: string): Promise<string | null>;
   /**
@@ -114,9 +115,6 @@ interface Link {
   /** What the owner allowed at that pairing; starts over on Stop, disconnect or a new revision. */
   consent: DesktopLinkConsent;
 }
-
-/** Only the primary computer pairs with a desktop (2698). */
-const PRIMARY = "primary";
 
 function urlFor(origin: string, slot: string): string {
   const url = new URL(DESKTOP_LINK_PATH, origin);
@@ -364,7 +362,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     let identity: PairedLinkIdentity | null;
     let token: string | null;
     try {
-      identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS));
+      identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS), link.slot);
       if (!canDial(link, generation)) return;
       token = identity ? await options.credential(link.slot) : null;
     } catch (error: unknown) {
@@ -376,7 +374,12 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     }
     if (!canDial(link, generation)) return;
     // No longer paired (disconnected here or removed on the computer): stay off until paired again.
-    if (!identity) { link.identity = null; link.consent.reset(); setState(link, "removed"); return; }
+    if (!identity || identity.runtimeSlot !== link.slot) {
+      link.identity = null;
+      link.consent.reset();
+      setState(link, "removed");
+      return;
+    }
     if (!token) { setState(link, "offline"); scheduleRetry(link); return; }
     // A new pairing revision (or another device's key) starts consent over.
     if (link.identity && (link.identity.revision !== identity.revision || link.identity.deviceId !== identity.deviceId)) link.consent.reset();
@@ -418,7 +421,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       const generation = stops;
       let identity: PairedLinkIdentity | null | undefined;
       try {
-        identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS));
+        identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS), link.slot);
       } catch (error: unknown) {
         log(`pairing read failed: ${error instanceof Error ? error.name : "UnknownError"}`);
       }
@@ -480,6 +483,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       if (disposed || stops !== stopsAtStart) return;
       prefs = loadedPrefs;
       for (const [slot, saved] of Object.entries(prefs.computers)) {
+        if (!isDesktopPairingRuntimeSlot(slot)) continue;
         const link = linkFor(slot, saved.computerName);
         if (saved.enabled) void dial(link);
       }
@@ -487,17 +491,18 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     },
 
     /** Show an already paired device with no saved choice as off. */
-    async showPaired(computerName = "Matrix computer"): Promise<void> {
-      if (links.has(PRIMARY)) return;
+    async showPaired(computerName = "Matrix computer", runtimeSlot?: string): Promise<void> {
+      if (runtimeSlot && links.has(runtimeSlot)) return;
+      const generation = stops;
       let identity: PairedLinkIdentity | null;
       try {
-        identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS));
+        identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS), runtimeSlot);
       } catch (error: unknown) {
         log(`pairing read failed: ${error instanceof Error ? error.name : "UnknownError"}`);
         return;
       }
-      if (!identity || links.has(PRIMARY) || disposed) return;
-      changed(linkFor(PRIMARY, computerName.slice(0, 64)));
+      if (!identity || links.has(identity.runtimeSlot) || disposed || generation !== stops) return;
+      changed(linkFor(identity.runtimeSlot, computerName.slice(0, 64)));
     },
 
     statuses(): DesktopLinkStatus[] { return [...links.values()].map(status); },
@@ -506,19 +511,19 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       return () => { events.off("status", listener); };
     },
 
-    /** Turns on the paired primary after pairing or an explicit user action. */
+    /** Turns on the paired computer after pairing or an explicit user action. */
     async enable(slot: string, computerName: string): Promise<void> {
-      if (slot !== PRIMARY) throw new DesktopLinkEnableError("denied");
+      if (!isDesktopPairingRuntimeSlot(slot)) throw new DesktopLinkEnableError("denied");
       // A Stop (or sign-out) while the pairing is read wins: this enable then does nothing.
       const stopsAtStart = stops;
       let identity: PairedLinkIdentity | null;
       try {
-        identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS));
+        identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS), slot);
       } catch (error: unknown) {
         log(`pairing read failed: ${error instanceof Error ? error.name : "UnknownError"}`);
         throw new DesktopLinkEnableError("unavailable");
       }
-      if (!identity) throw new DesktopLinkEnableError("not_paired");
+      if (!identity || identity.runtimeSlot !== slot) throw new DesktopLinkEnableError("not_paired");
       if (stops !== stopsAtStart || disposed) return;
       const link = linkFor(slot, computerName.slice(0, 64));
       await savePrefs({ computers: { ...prefs.computers, [slot]: {
@@ -549,7 +554,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
 
     /** Closes viewers and pending operations that depended on the revoked grant, keeping the link and individual approvals. */
     revokeFullAccess(scope: DesktopLinkGrantScope): void {
-      const link = links.get(PRIMARY);
+      const link = links.get(scope.runtimeSlot);
       const identity = link?.identity;
       // Match the saved grant's storage scope even if pairing changed while the dialog was open.
       if (!link || !identity || identity.origin !== scope.origin || identity.ownerId !== scope.ownerId) return;
@@ -579,13 +584,17 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
       if (signedInAs === undefined) signedInAs = status.signedIn ? `${status.userId ?? ""}\u0000${status.handle ?? ""}` : null;
     },
 
-    authChanged(status: { signedIn: boolean; userId?: string; handle?: string }): void {
+    authChanged(status: { signedIn: boolean; userId?: string; handle?: string; runtimeSlot?: string }): void {
       const account = status.signedIn ? `${status.userId ?? ""}\u0000${status.handle ?? ""}` : null;
       const previous = signedInAs;
       signedInAs = account;
-      if (account !== null && (previous === undefined || previous === account)) return;
+      const computerName = status.runtimeSlot && status.runtimeSlot !== "primary" ? status.runtimeSlot : status.handle;
+      if (account !== null && (previous === undefined || previous === account)) {
+        if (status.runtimeSlot && isDesktopPairingRuntimeSlot(status.runtimeSlot)) void this.showPaired(computerName, status.runtimeSlot);
+        return;
+      }
       this.signedOut().then(
-        () => (account !== null ? this.showPaired(status.handle) : undefined),
+        () => (account !== null ? this.showPaired(computerName, status.runtimeSlot) : undefined),
         (error: unknown) => log(`sign-out cleanup failed: ${error instanceof Error ? error.name : "UnknownError"}`),
       );
     },
