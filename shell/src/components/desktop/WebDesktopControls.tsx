@@ -8,6 +8,7 @@ import { MatrixComputerListSchema, MatrixComputerRuntimeSlotSchema, matrixComput
 import { DesktopActivityInbox, DesktopTopBarActions } from "@matrix-os/ui";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, RefreshCwIcon } from "@/lib/hugeicons";
 import { getGatewayUrl } from "@/lib/gateway";
+import { useGatewayUrl } from "@/lib/use-gateway-url";
 import { openTerminalSession } from "@/lib/terminal-session-open";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -33,7 +34,8 @@ async function loadActivity(): Promise<unknown> {
 
 /** Shared action ordering and menus, with web-authenticated transports. */
 export function WebDesktopControls({ onOpenSettings, onOpenCommandPalette, onOpenSupport, onOpenFirstWork }: WebDesktopControlsProps) {
-  const gateway = getGatewayUrl();
+  // Re-read each render: a computer switch must remount the inbox and computer menu on the new gateway.
+  const gateway = useGatewayUrl();
   return <DesktopTopBarActions onSearch={onOpenCommandPalette} onSupport={onOpenSupport}
     agent={<ShellRabbitMark />} inbox={<WebAgentInbox gateway={gateway} />}
     setup={<GettingStartedPopover onOpenSettings={onOpenSettings} onOpenFirstWork={onOpenFirstWork} />}

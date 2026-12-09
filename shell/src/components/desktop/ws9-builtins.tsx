@@ -37,10 +37,8 @@ const RESERVED_PATHS = new Set(["__terminal__", "__file-browser__", "__preview-w
 
 const registry = new Map<string, BuiltinSurfaceComponent>();
 const listeners = new Set<() => void>();
-let version = 0;
 
 function changed(): void {
-  version += 1;
   for (const listener of listeners) {
     try {
       listener();
@@ -93,8 +91,9 @@ function subscribe(listener: () => void): () => void {
 
 /** Re-renders when a surface registers after the window mounted (lazy modules). */
 export function useBuiltinSurface(path: string): BuiltinSurfaceComponent | null {
-  useSyncExternalStore(subscribe, () => version, () => version);
-  return builtinSurfaceFor(path);
+  // The surface itself is the snapshot: a registry read outside the store hook is memoized on `path` by the
+  // React Compiler (Next build), so a surface registered after mount would never appear on the Web.
+  return useSyncExternalStore(subscribe, () => builtinSurfaceFor(path), () => builtinSurfaceFor(path));
 }
 
 /**
