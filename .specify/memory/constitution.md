@@ -1,20 +1,12 @@
 <!--
 Sync Impact Report
-- Version change: 2.4.0 → 2.5.0
+- Version change: 2.5.0 → 2.6.0
 - Modified principles:
-  - I. Data Belongs to Its Owner: added explicit revocable delegation without ownership transfer.
-  - VII. Multi-Tenancy: clarified creator-hosted live app sharing for every current org member.
-  - VIII. Defense in Depth: scoped org-admin control to org-owned apps and preserved live-share audit.
+  - VI. App Ecosystem: self-built apps need one owner approval per risky power.
+  - VIII. Defense in Depth: the same rule under app sandboxing.
 - Added sections: none.
 - Removed sections: none.
-- Templates reviewed:
-  - ✅ .specify/templates/plan-template.md
-  - ✅ .specify/templates/spec-template.md
-  - ✅ .specify/templates/tasks-template.md
-  - ✅ .specify/templates/constitution-template.md
-  - ✅ .specify/templates/agent-file-template.md
-  - ✅ .specify/templates/checklist-template.md
-- Runtime guidance reviewed: ✅ AGENTS.md, ✅ README.md, ✅ docs/ (no conflicting wording found).
+- Templates reviewed: no change needed.
 - Follow-up TODOs: none.
 -->
 # Matrix OS Constitution
@@ -101,7 +93,7 @@ Matrix OS is a platform for building, sharing, and running apps. Users create ap
 - **App packaging**: apps are self-contained projects (Vite + React) with a manifest (`matrix.json`) declaring permissions, dependencies, and data schemas
 - **App permissions**: installed apps declare what they need (file access, network, other apps' data, notifications). Users grant permissions explicitly. Untrusted apps are sandboxed -- they cannot access `~/system/`, `~/agents/`, or other apps' data without permission.
 - **App trust levels**:
-  - Self-built: full access (the user made it, they trust it)
+  - Self-built: full access (the user made it, they trust it), with one owner approval per app for each risky power it declares. A power is risky if it can run code, reveal secrets, approve on the owner's behalf, or destroy data. Approvals are remembered and revocable.
   - From a contact: permissions prompt on install
   - App store: reviewed, signed, permissions enforced
   - Org-mandated: admin-installed, org-level permissions
@@ -158,7 +150,7 @@ Every new endpoint, WebSocket, and webhook requires explicit auth design before 
 **App sandboxing**:
 - Installed apps run in restricted scope -- no access to system files, other apps' data, or kernel internals without explicit permission
 - App permissions are declared in `matrix.json` and granted by the user or org admin
-- Self-built apps get full access; app-store apps are sandboxed by default
+- Self-built apps get full access, with one remembered, revocable owner approval for each risky power; app-store apps are sandboxed by default
 
 **Org and access control**:
 - RBAC for org-owned resources: owner > admin > member > guest
@@ -215,9 +207,11 @@ This principle exists because PR review discipline plus an automated quality flo
 
 This constitution supersedes all other development practices for Matrix OS. Amendments require updating this file with rationale. If a principle conflicts with implementation reality (e.g., SDK limitation), document the deviation in SDK-VERIFICATION.md and propose the simplest workaround.
 
-**Version**: 2.5.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-11-05
+**Version**: 2.6.0 | **Ratified**: 2026-02-11 | **Last Amended**: 2026-12-02
 
 ### Amendment Log
+
+- **2.6.0** (2026-12-02): Self-built apps keep full access but need one owner approval per app for each risky power (Principles VI and VIII). The App OS API lets apps use shell capabilities such as terminal control, so the owner confirms each such power once and can revoke it. Ordinary declared powers stay automatic. Spec: `specs/2732-app-os-api/spec.md`.
 
 - **2.5.0** (2026-11-05): Added explicit owner-retained delegated access for creator-hosted live apps. Personal app data remains in the owner's PostgreSQL database and never becomes organization-owned or platform-owned. Any current organization member, including a guest, may share an app they own with the organization; every current member receives full app functionality through existing organization membership, with no per-app roles, grants, invitations, acceptance flow, or second permission system. Sharing never delegates owner credentials, connected providers, AI spending authority, export rights, or deletion rights.
 

@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { AppOsInstallationSchema } from "#app-os/protocol";
 import { AppIdentitySchema, MAX_APP_BRIDGE_REPLY_BYTES, MAX_APP_CAPABILITY_BYTES } from "#app-capabilities";
 
 /**
@@ -161,8 +162,14 @@ export const AppFileInputSchema = z.discriminatedUnion("kind", [
   AppFileMkdirInputSchema,
 ]);
 export type AppFileInput = z.infer<typeof AppFileInputSchema>;
-/** App identity is supplied by the trusted host, never by the app. */
-export const AppFileRequestSchema = z.strictObject({ app: AppIdentitySchema, input: AppFileInputSchema });
+/**
+ * App identity and installation are supplied by the trusted host, never by the
+ * app. A host adds `installation` only when `os.describe` named one, because
+ * older gateways refuse the field. A write under `apps/` needs it.
+ */
+export const AppFileRequestSchema = z.strictObject({
+  app: AppIdentitySchema, input: AppFileInputSchema, installation: AppOsInstallationSchema.optional(),
+});
 export type AppFileRequest = z.infer<typeof AppFileRequestSchema>;
 
 const Size = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
