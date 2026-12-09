@@ -2,7 +2,8 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod/v4';
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreVersionIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus, type StoreSwitchesAnswer } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreVersionIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, StoreAnalyticsDaysSchema, storeErrorStatus, type StoreSwitchesAnswer } from '@matrix-os/contracts/store';
+import { getListingAnalytics } from './listing-analytics.js';
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -325,8 +326,8 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       const a = action.data;
       switch (a.type) {
         case 'set_policy': return c.json({ revision: await setOrgPolicy(options.db!, machine.ownerId, id, a.policy, a.baseRevision) });
-        case 'request': return c.json(await requestOrgApproval(options.db!, { userId: machine.ownerId, userName: machine.handle, orgId: id, listingId: a.listingId, reason: a.reason }));
-        case 'decide': return c.json(await decideOrgRequest(options.db!, { userId: machine.ownerId, orgId: id, requestId: a.requestId, baseRevision: a.baseRevision, decision: a.decision }));
+        case 'request': return c.json(await requestOrgApproval(options.db!, { userId: machine.ownerId, userName: machine.handle, orgId: id, listingId: a.listingId, reason: a.reason, ...(a.versionId === undefined ? {} : { versionId: a.versionId }) }));
+        case 'decide': return c.json(await decideOrgRequest(options.db!, { userId: machine.ownerId, orgId: id, requestId: a.requestId, baseRevision: a.baseRevision, decision: a.decision, ...(a.versionId === undefined ? {} : { versionId: a.versionId }), ...(a.scopesDigest === undefined ? {} : { scopesDigest: a.scopesDigest }) }));
         case 'set_approval': await setOrgApproval(options.db!, machine.ownerId, id, a.listingId, a.enabled); return c.json({ ok: true });
         default: { const exhaustive: never = a; throw new StoreError('invalid_request', exhaustive); }
       }
@@ -337,6 +338,19 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
     try {
       const machine = c.get('machine');
       return c.json({ items: await listPublisherListings(options.db!, machine.ownerId) });
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  // R-PS-3: one listing's aggregates for its publisher (the machine's owner). A listing that is
+  // someone else's is `not_found`, like one that does not exist.
+  app.get('/publisher/listings/:id/analytics', async c => {
+    try {
+      const machine = c.get('machine');
+      const id = StoreListingIdSchema.safeParse(c.req.param('id'));
+      const asked = c.req.queries('days') ?? [];
+      const days = StoreAnalyticsDaysSchema.optional().safeParse(asked[0]);
+      if (!id.success || asked.length > 1 || !days.success) throw new StoreError('invalid_request');
+      return c.json(await getListingAnalytics(options.db!, { ownerId: machine.ownerId, listingId: id.data, ...(days.data === undefined ? {} : { days: days.data }) }));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

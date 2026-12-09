@@ -23,3 +23,10 @@ export const StoreListingAnalyticsSchema = z.strictObject({
   })).max(5),
 });
 export type StoreListingAnalytics = z.infer<typeof StoreListingAnalyticsSchema>;
+
+/** R-PS-3: analytics cover the last 30 days unless another window is asked for. */
+export const STORE_ANALYTICS_DEFAULT_DAYS = 30;
+/** R-PS-3: a source with fewer installs than this in the window is folded into "Other". */
+export const STORE_ANALYTICS_SOURCE_MIN = 5;
+/** The window as it arrives in a query string: whole days, 1 to 90. */
+export const StoreAnalyticsDaysSchema = z.string().regex(/^[1-9]\d?$/).transform(Number).pipe(z.int().min(1).max(90));

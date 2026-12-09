@@ -50,13 +50,14 @@ describe('org store (S-C1/S-C2, R-OR-1..5)', () => {
   it('a pending request is unique; the admin sees it with its scopes; a decision applies exactly once and approves the app for the org', async () => {
     const first = await requestOrgApproval(db, { userId: 'user_maya', userName: 'maya', orgId: 'org_acme', listingId: 'mail-zero', reason: 'Invoices go out from here' });
     const again = await requestOrgApproval(db, { userId: 'user_maya', userName: 'maya', orgId: 'org_acme', listingId: 'mail-zero', reason: 'again' });
-    expect(again).toEqual({ id: first.id, created: false });
+    expect(again).toMatchObject({ id: first.id, created: false });
     const member = await getOrgStore(db, 'user_ben', 'org_acme');
     expect(member).toMatchObject({ role: 'member', memberCount: 3, queue: [] });
     const admin = await getOrgStore(db, 'user_rosa', 'org_acme');
     expect(admin.queue).toEqual([expect.objectContaining({ id: first.id, listingName: 'mail-zero', requester: 'maya', reason: 'Invoices go out from here', scopes: ['gmail.send_email'] })]);
-    await expect(decideOrgRequest(db, { userId: 'user_maya', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved' })).rejects.toMatchObject({ code: 'forbidden' });
-    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved' })).toEqual({ status: 'approved' });
+    const shown = { versionId: admin.queue[0]!.versionId!, scopesDigest: admin.queue[0]!.scopesDigest };
+    await expect(decideOrgRequest(db, { userId: 'user_maya', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved', ...shown })).rejects.toMatchObject({ code: 'forbidden' });
+    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved', ...shown })).toEqual({ status: 'approved', versionId: 'mail-zero@1', coversLive: true });
     await expect(decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'declined' })).rejects.toMatchObject({ code: 'conflict' });
     expect((await orgInstallGate(db, 'user_ben', 'org_acme', 'mail-zero')).decision).toBe('instant');
     expect((await getOrgStore(db, 'user_rosa', 'org_acme')).approved).toEqual([expect.objectContaining({ listingId: 'mail-zero', enabled: true })]);
@@ -92,7 +93,11 @@ describe('an org approval covers the release the admin reviewed (R-OR-3, R-OR-5)
     const request = await requestOrgApproval(db, { userId: 'user_maya', userName: 'maya', orgId: 'org_beta', listingId, reason: '' });
     return request.id;
   };
-  const decide = (requestId: string) => decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_beta', requestId, baseRevision: 1, decision: 'approved' });
+  /** The admin approves what the queue shows them for this request. */
+  const decide = async (requestId: string) => {
+    const shown = (await getOrgStore(db, 'user_rosa', 'org_beta')).queue.find(r => r.id === requestId)!;
+    return decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_beta', requestId, baseRevision: 1, decision: 'approved', versionId: shown.versionId!, scopesDigest: shown.scopesDigest });
+  };
 
   beforeAll(async () => {
     await sql`INSERT INTO organizations (organization_id, name, slug, ai_submission, lifecycle, source_updated_at) VALUES ('org_beta', 'Beta Works', 'beta', 'members', 'active', now())`.execute(db.executor);
@@ -101,10 +106,10 @@ describe('an org approval covers the release the admin reviewed (R-OR-3, R-OR-5)
     }
   });
 
-  it('answers the gate with the release and scopes it judged', async () => {
+  it('answers the gate with the release it judged', async () => {
     await listing('inbox-helper', [{ id: 'gmail', actions: ['send_email'] }]);
     expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper')).toEqual({
-      decision: 'approval_required', risk: 'broad', reasons: ['gmail'], versionId: 'inbox-helper@1', scopes: ['gmail.send_email'],
+      decision: 'approval_required', risk: 'broad', reasons: ['gmail'], versionId: 'inbox-helper@1',
     });
   });
 
@@ -114,12 +119,10 @@ describe('an org approval covers the release the admin reviewed (R-OR-3, R-OR-5)
 
     // The publisher ships a release that also reads mail and reaches payments.
     await release('inbox-helper', 2, [{ id: 'gmail', actions: ['send_email', 'list_messages'] }, { id: 'stripe', actions: ['list_invoices'] }]);
-    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper')).toMatchObject({
-      decision: 'approval_required', versionId: 'inbox-helper@2', scopes: ['gmail.list_messages', 'gmail.send_email', 'stripe.list_invoices'],
-    });
-    // The reviewed release is still approved when the computer names it.
-    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper', 'inbox-helper@1')).toMatchObject({ decision: 'instant', versionId: 'inbox-helper@1' });
+    expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper')).toMatchObject({ decision: 'approval_required', versionId: 'inbox-helper@2' });
     expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper', 'inbox-helper@2')).toMatchObject({ decision: 'approval_required', versionId: 'inbox-helper@2' });
+    // The release before it is no longer the one a computer is served: it has no answer.
+    await expect(orgInstallGate(db, 'user_maya', 'org_beta', 'inbox-helper', 'inbox-helper@1')).rejects.toMatchObject({ code: 'not_found' });
 
     // A release that drops back to what was approved needs nothing new.
     await release('inbox-helper', 3, [{ id: 'gmail', actions: ['send_email'] }]);
@@ -132,14 +135,17 @@ describe('an org approval covers the release the admin reviewed (R-OR-3, R-OR-5)
     await release('ledger-sync', 2, [{ id: 'quickbooks', actions: ['list_invoices', 'create_payment'] }]);
     await decide(requestId);
     expect(await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).toMatchObject({ decision: 'approval_required', versionId: 'ledger-sync@2' });
-    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync', 'ledger-sync@1')).decision).toBe('instant');
+    // What was approved is the first release's access: a release that asks for no more is let in.
+    await release('ledger-sync', 3, [{ id: 'quickbooks', actions: ['list_invoices'] }]);
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).decision).toBe('instant');
   });
 
   it('turning an approval off and on again restores what was reviewed, never more', async () => {
     await setOrgApproval(db, 'user_rosa', 'org_beta', 'ledger-sync', false);
-    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync', 'ledger-sync@1')).decision).toBe('approval_required');
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).decision).toBe('approval_required');
     await setOrgApproval(db, 'user_rosa', 'org_beta', 'ledger-sync', true);
-    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync', 'ledger-sync@1')).decision).toBe('instant');
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).decision).toBe('instant');
+    await release('ledger-sync', 4, [{ id: 'quickbooks', actions: ['list_invoices', 'create_payment'] }]);
     expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).decision).toBe('approval_required');
   });
 

@@ -65,6 +65,7 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
       return post(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, { type: action === "scrub" ? "start" : action.replace("-", "_") });
     },
     publisherListings: signal => get("/api/store/publisher/listings", signal),
+    listingAnalytics: (listingId, signal) => get(`/api/store/publisher/listings/${encodeURIComponent(listingId)}/analytics`, signal),
     updates: signal => get("/api/store/updates", signal),
     orgs: signal => get("/api/store/orgs", signal),
     orgStore: (orgId, signal) => get(`/api/store/orgs/${encodeURIComponent(orgId)}`, signal),

@@ -13,6 +13,7 @@ import { storeIncompatibility } from "./compatibility.js";
 import { createStoreInstalled } from "./installed.js";
 import type { StoreDrafts } from "./drafts.js";
 import { registerStorePublishRoutes } from "./publish-routes.js";
+import { createListingAnalyticsReader, type ListingAnalyticsReader } from "./listing-analytics.js";
 import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
@@ -28,6 +29,11 @@ export interface StoreRouteOptions {
   gallery: AppGalleryService;
   /** null: no platform configured (local dev, self-host without a platform). */
   platform?: StorePlatformClient | null;
+  /**
+   * Reads a publisher listing's analytics from the platform. Absent: built from the environment
+   * when `platform` is too, and none when a platform was passed in (or null).
+   */
+  listingAnalytics?: ListingAnalyticsReader | null;
   catalog?: StoreCatalogService;
   /** The target computer's display name and Matrix version (R-DT-1, R-ER-4). */
   computer?: { name: string; version: string };
@@ -60,6 +66,19 @@ function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
   }
 }
 
+/** The same platform and machine credential as platformFromEnv; null without both. */
+function listingAnalyticsFromEnv(env: NodeJS.ProcessEnv): ListingAnalyticsReader | null {
+  const url = env.PLATFORM_INTERNAL_URL;
+  const token = env.MATRIX_SYNC_RUNTIME_TOKEN;
+  const handle = env.MATRIX_HANDLE;
+  if (!url || !token || !handle) return null;
+  try { return createListingAnalyticsReader({ url, machine: { token, handle, ...(env.MATRIX_RUNTIME_SLOT ? { runtimeSlot: env.MATRIX_RUNTIME_SLOT } : {}) } }); }
+  catch (error) {
+    console.warn("[store] Platform analytics misconfigured", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  }
+}
+
 /** One mapper: auth, validation and misconfiguration never look like a missing listing. */
 export function mapStoreError(c: Context, error: unknown): Response {
   if (error instanceof Error && error.name === "BodyLimitError") return c.json({ error: "too_large" }, 413);
@@ -86,7 +105,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const owners = options.ownerIds ?? [env.MATRIX_USER_ID, env.MATRIX_CLERK_USER_ID].filter((id): id is string => Boolean(id));
   const gallery = options.gallery;
   const platform = options.platform === undefined ? platformFromEnv(env) : options.platform;
-  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform, homePath: options.homePath });
+  const computer = options.computer ?? { name: storeComputerName(env), version: "unknown" };
+  const catalog = options.catalog ?? createStoreCatalogService({ gallery, platform, homePath: options.homePath, computer });
 
   const smallBody = bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "too_large" }, 413) });
   const UuidSchema = z.uuid();
@@ -157,8 +177,6 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       return c.json(await platform.setRating(id.data, body.data));
     } catch (error) { return mapStoreError(c, error); }
   });
-
-  const computer = options.computer ?? { name: storeComputerName(env), version: "unknown" };
 
   // Detail says whether this computer can run the live release (R-ER-4), from the same rule as
   // the install plan, so the page shows what the app needs instead of a Get that would be refused.
@@ -354,7 +372,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   });
 
   // Publishing (S-B1..S-B6): drafts, privacy check, findings, submit; see publish-routes.ts.
-  const drafts = registerStorePublishRoutes(app, { homePath: options.homePath, switches, platform, readBody, smallBody, mapStoreError });
+  const listingAnalytics = options.listingAnalytics !== undefined ? options.listingAnalytics : options.platform === undefined ? listingAnalyticsFromEnv(env) : null;
+  const drafts = registerStorePublishRoutes(app, { homePath: options.homePath, switches, platform, listingAnalytics, readBody, smallBody, mapStoreError });
 
   // Kill list (spec 2786): verified against the same pinned keyring as artifacts.
   const killList = platform?.killList ? createStoreKillListPoller({ homePath: options.homePath, fetchList: () => platform.killList!(), keyring }) : null;

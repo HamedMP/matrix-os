@@ -16,6 +16,7 @@ import {
 } from "@matrix-os/contracts/store";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { StoreCatalogCache } from "./catalog-cache.js";
+import { storeIncompatibility } from "./compatibility.js";
 import { isGalleryInstall } from "./gallery-provenance.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { InstallableListing, StorePlatformClient } from "./platform-client.js";
@@ -74,6 +75,8 @@ export function createStoreCatalogService(options: {
   platform: StorePlatformClient | null;
   /** When set, Store installs are verified from the local manifests. */
   homePath?: string;
+  /** The target computer's Matrix version: home, browse and search listings say when it is too old for a release. */
+  computer?: { version: string };
   cache?: StoreCatalogCache<StoreCatalogPage>;
   now?: () => number;
 }): StoreCatalogService {
@@ -121,8 +124,12 @@ export function createStoreCatalogService(options: {
   function view(listing: StoreListing, local: Map<string, StoreListingView>): StoreListingView {
     const mine = local.get(listing.id);
     if (mine) return { ...mine, rating: listing.rating, installCount: listing.installCount, ...(listing.permalink ? { permalink: listing.permalink } : {}) };
+    const { minMatrixVersion, ...shown } = listing;
     const path = installedCommunity.get(listing.id);
-    return path ? { ...listing, installed: true, launchPath: path } : { ...listing, installed: false };
+    if (path) return { ...shown, installed: true, launchPath: path };
+    // R-ER-4, from the same rule as detail and install: no Get for a release this computer cannot run.
+    const incompatible = options.computer ? storeIncompatibility(options.computer, minMatrixVersion) : null;
+    return { ...shown, installed: false, ...(incompatible ? { incompatible } : {}) };
   }
 
   function section(items: StoreListingView[] | null): StoreHomeSection {

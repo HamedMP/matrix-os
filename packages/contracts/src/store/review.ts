@@ -216,7 +216,11 @@ export type StoreCheckId = z.infer<typeof StoreCheckIdSchema>;
 export const StoreVersionStateSchema = z.enum(["checks", "in_review", "live", "rejected", "withdrawn"]);
 export type StoreVersionState = z.infer<typeof StoreVersionStateSchema>;
 
-/** R-PS-1 / R-RV-3: one listing as its publisher sees it, with the latest version's timeline. */
+/**
+ * R-PS-1 / R-RV-3: one listing as its publisher sees it. `live` is the release the Store serves
+ * now; `latest` is the newest submission with its timeline, which can be a pending or rejected
+ * version while an earlier one stays live. Anything that says "live" or "published" reads `live`.
+ */
 export const StorePublisherListingSchema = z.strictObject({
   listingId: StoreListingIdSchema,
   slug: StoreSlugSchema,
@@ -225,6 +229,8 @@ export const StorePublisherListingSchema = z.strictObject({
   status: z.enum(["draft", "live", "removed"]),
   installCount: z.number().int().min(0),
   rating: z.strictObject({ average: z.number().min(0).max(5), count: z.number().int().min(0) }),
+  /** The live release and when it went live; null when the listing has none. */
+  live: z.strictObject({ versionId: z.string().max(120), version: z.string().max(16), publishedAt: z.iso.datetime() }).nullable(),
   latest: z.strictObject({
     versionId: z.string().max(120),
     version: z.string().max(16),
