@@ -18,6 +18,7 @@ import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebTabSurface } from "./WebTabSurfaces";
+import { useWarmTerminalTabs } from "./use-warm-terminal-tabs";
 import { WebAppsPage } from "./WebAppsPage";
 import { Settings } from "@/components/Settings";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
@@ -322,6 +323,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     if (row.type === "session") { setPage(null); setOpenedTerminal(row.session.id); openWebTerminalRef(row.session.id); }
     else if (row.type === "chat") { chat?.switchConversation(row.chat.id); open("Chat", "__chat__"); }
   };
+  // 6.5: the last 3 active Terminal tabs stay attached so switching back is instant; the rest suspend.
+  const terminalTabIds = useMemo(() => windows.filter((win) => win.path.startsWith("__terminal__")).map((win) => win.id), [windows]);
+  const warmTerminals = useWarmTerminalTabs(activeId ?? null, terminalTabIds);
   const selectedTerminalKey = openedTerminal && activeWindow?.path === "__terminal__" ? `s:${COMPUTER_ID}:${openedTerminal}` : null;
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
@@ -428,7 +432,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 } }} />
               ) : windows.map((win) => (
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
-                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} />
+                  <WebTabSurface win={win} chat={chat} active={win.id === activeId} warm={warmTerminals.has(win.id)} />
                 </div>
               ))}
             </div>

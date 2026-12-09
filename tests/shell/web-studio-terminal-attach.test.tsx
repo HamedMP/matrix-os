@@ -110,4 +110,18 @@ describe("Web Studio Terminal tab attach", () => {
     await settle();
     expect(WebSocketCounter.open).toBe(0);
   });
+
+  // 6.5 (Hamed via t14m): a recent ("warm") Terminal tab stays attached while inactive, so switching back is instant.
+  it("a warm inactive Terminal tab keeps its socket; it lets go once it is no longer warm", async () => {
+    const view = render(<WebTabSurface win={terminalWindow} active />);
+    await settle();
+    expect(WebSocketCounter.open).toBe(1);
+    view.rerender(<WebTabSurface win={terminalWindow} active={false} warm />);
+    await settle();
+    expect(WebSocketCounter.opened).toBe(1);
+    expect(WebSocketCounter.open).toBe(1);
+    view.rerender(<WebTabSurface win={terminalWindow} active={false} warm={false} />);
+    await settle();
+    expect(WebSocketCounter.open).toBe(0);
+  });
 });
