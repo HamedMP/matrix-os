@@ -13,11 +13,11 @@
 .org-app-card { width: min(248px, 100%); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 10px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); }
 .org-app-cover { width: 100%; height: 96px; display: grid; place-items: center; border-radius: var(--studio-radius-lg); background: color-mix(in srgb, var(--cover-color) 20%, var(--studio-surface-base)); }
 .org-app-cover i { width: 44px; height: 44px; background: var(--cover-image) center / contain no-repeat; }
-.org-app-cover[data-app="expense"] { --cover-color: var(--studio-status-done); --cover-image: url("../../../../../home/system/icons/v3-expense-tracker.png"); }
-.org-app-cover[data-app="budget"] { --cover-color: var(--studio-avatar-purple, #6d28d9); --cover-image: url("../../../../../home/system/icons/v3-calculator.png"); }
-.org-app-cover[data-app="supplier"] { --cover-color: var(--studio-status-working); --cover-image: url("./supplier.png"); }
-.org-app-cover[data-app="bookings"] { --cover-color: var(--studio-status-needs-you); --cover-image: url("../../../../../home/system/icons/v3-calendar.png"); }
-.org-app-cover[data-app="onboarding"] { --cover-color: var(--studio-status-failed); --cover-image: url("../../../../../home/system/icons/v3-todo.png"); }
+.org-app-cover[data-app="expense"] { --cover-color: var(--studio-status-done); --cover-image: url("./covers/v3-expense-tracker.png"); }
+.org-app-cover[data-app="budget"] { --cover-color: var(--studio-avatar-purple, var(--studio-status-working)); --cover-image: url("./covers/v3-calculator.png"); }
+.org-app-cover[data-app="supplier"] { --cover-color: var(--studio-status-working); --cover-image: url("./covers/supplier.png"); }
+.org-app-cover[data-app="bookings"] { --cover-color: var(--studio-status-needs-you); --cover-image: url("./covers/v3-calendar.png"); }
+.org-app-cover[data-app="onboarding"] { --cover-color: var(--studio-status-failed); --cover-image: url("./covers/v3-todo.png"); }
 .org-app-pair { width: 100%; justify-content: space-between; }
 .org-app-pair strong { font: var(--studio-text-body-medium); }
 .org-app-pair > svg { color: var(--studio-text-muted); }

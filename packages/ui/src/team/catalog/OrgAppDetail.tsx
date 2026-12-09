@@ -19,7 +19,7 @@ export function OrgAppDetail({ app, sent, onSend, onBack }: { app: OrgAppPreview
     <header className="org-app-detail-header"><h1>{app.name}</h1><Pill>{app.release}</Pill>
       {sent ? <span role="status">Request sent</span> : <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild><Button tone="studio" size="sm">Request access</Button></Popover.Trigger>
-        <Popover.Content align="end" sideOffset={4} collisionPadding={12} className="org-app-request" aria-label={`Request access to ${app.name}`}>
+        <Popover.Portal><Popover.Content align="end" sideOffset={4} collisionPadding={12} className="st-root org-app-request" aria-label={`Request access to ${app.name}`}>
           <form onSubmit={event => { event.preventDefault(); setOpen(false); onSend(); }}>
             <h2>Request access to {app.name}</h2><p>Sent to Rosa Martin (owner).</p>
             <div className="org-app-pair"><label htmlFor="org-app-request-role">Role</label>
@@ -32,7 +32,7 @@ export function OrgAppDetail({ app, sent, onSend, onBack }: { app: OrgAppPreview
             <footer><Button tone="studio" size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
               <Button tone="studio" size="sm" type="submit">Send request</Button></footer>
           </form>
-        </Popover.Content>
+        </Popover.Content></Popover.Portal>
       </Popover.Root>}
     </header>
     <p>Plan and track department budgets with forecasts from the ledger. Owned by the Finance team.</p>
