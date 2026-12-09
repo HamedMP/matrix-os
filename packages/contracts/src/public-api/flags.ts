@@ -65,6 +65,8 @@ const flags = {
   ws9_file_transfer_kill: sub("studio_v2_ws9", 9),
   // WS-10 office
   studio_v2_office: ws(10, { killEnv: "MATRIX_OFFICE_HOME" }),
+  studio_v2_research: sub("studio_v2_office", 10),
+  studio_v2_research_fixture: sub("studio_v2_research", 10),
   // WS-11 team and org
   studio_v2_team_org: ws(11, { posthogKey: "studio-v2-team-org" }),
   team_invite_links: sub("studio_v2_team_org", 11, { posthogKey: "team-invite-links" }),
