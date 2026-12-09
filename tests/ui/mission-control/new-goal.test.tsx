@@ -52,4 +52,16 @@ describe("93.8 Agents › Board · create a goal", () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2));
     expect(onCreate.mock.calls[1]![0].clientRequestId).toBe(onCreate.mock.calls[0]![0].clientRequestId);
   });
+
+  it("uses a new request id when the goal was edited after a failed start", async () => {
+    const onCreate = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({});
+    render(<NewGoalDialog open programId="prog-1" computers={COMPUTERS} onClose={vi.fn()} onCreate={onCreate} onCreated={vi.fn()} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), { target: { value: "First try" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start goal" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), { target: { value: "Second try" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start goal" }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2));
+    expect(onCreate.mock.calls[1]![0].clientRequestId).not.toBe(onCreate.mock.calls[0]![0].clientRequestId);
+  });
 });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Minus, Plus, X } from "lucide-react";
 import type { FleetComputer } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -75,7 +75,8 @@ export function NewGoalDialog(props: NewGoalDialogProps) {
 
 function NewGoalForm({ programId, computers, onClose, onCreate, onCreated }: NewGoalDialogProps) {
   const ordered = useMemo(() => byHeadroom(computers), [computers]);
-  const [requestId] = useState(() => randomUUID());
+  // One clientRequestId per intent: an unchanged retry reuses it; an edited form is a new intent (WS-4 contract).
+  const attempt = useRef<{ id: string; key: string } | null>(null);
   const [title, setTitle] = useState("");
   const [specPath, setSpecPath] = useState("");
   const [specComputerId, setSpecComputerId] = useState<string>(() => ordered[0]?.computerId ?? "");
@@ -95,11 +96,14 @@ function NewGoalForm({ programId, computers, onClose, onCreate, onCreated }: New
   const start = () => {
     if (!valid || state === "saving") return;
     const stop = STOP_AT.find((entry) => entry.id === stopId)!;
-    setState("saving");
-    onCreate({
-      programId, title: title.trim().slice(0, 80), clientRequestId: requestId, computerIds, agentMix: mix, needsYouRouting: routing,
+    const plan = {
+      programId, title: title.trim().slice(0, 80), computerIds, agentMix: mix, needsYouRouting: routing,
       stopAt: { budgetMinor: stop.budgetMinor, maxHours: stop.maxHours }, ...(spec ? { specPath: spec.slice(0, 512), specComputerId } : {}),
-    }).then(
+    };
+    const key = JSON.stringify(plan);
+    if (attempt.current?.key !== key) attempt.current = { id: randomUUID(), key };
+    setState("saving");
+    onCreate({ ...plan, clientRequestId: attempt.current.id }).then(
       () => { setState("saved"); onCreated(); },
       (cause: unknown) => { console.warn("[mission-control] create goal failed", cause instanceof Error ? cause.name : "UnknownError"); setState("failed"); },
     );
