@@ -9,6 +9,7 @@ import { BRAND_LOGOS, BrandLogo, type BrandName } from "../components/brand-logo
 import { AVATAR_COLORS, MemberTile } from "../components/member-tile";
 import { FilterChip, InboxRow } from "../components/activity";
 import { Mascot3D, MASCOTS_3D, type Mascot3DName } from "../components/mascot";
+import { NeedMeter, RABBIT_HEADS, RabbitAvatar, type RabbitFur } from "../components/rabbit";
 import { Menu, MenuItem, MenuSeparator } from "../components/popover";
 import { StatusGlyph } from "../components/status";
 import { Board, Row } from "./Board";
@@ -111,6 +112,15 @@ export function Primitives({ notify }: { notify(message: string): void }) {
         <Row>
           <SegmentedControl label="Effort" value={effort} onChange={setEffort} options={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]} />
         </Row>
+        <Row>
+          <SegmentedControl
+            label="Open a"
+            size="lg"
+            value={launch}
+            onChange={setLaunch}
+            options={[{ value: "terminal", label: "Terminal", icon: SquareTerminal }, { value: "agent", label: "Agent", icon: SwarmIcon }, { value: "chat", label: "Chat", icon: MessageSquare }]}
+          />
+        </Row>
       </Board>
       <Board title="Agent mark" node="3030:251" note="16px identity tile for harnesses. Letter tiles for anything without a mark.">
         <Row>
@@ -150,6 +160,20 @@ export function Primitives({ notify }: { notify(message: string): void }) {
         </Row>
         <Row>
           {(Object.keys(MASCOTS_3D) as Mascot3DName[]).map((name) => <Mascot3D key={name} name={name} size={64} />)}
+        </Row>
+      </Board>
+      <Board title="Rabbit avatar · Need meter" node="3179:121547" note="One plush head per fur colour (76-H), 20-56px. Need meter from R.1: green, orange under half.">
+        <Row>
+          {(Object.keys(RABBIT_HEADS) as RabbitFur[]).map((fur) => <RabbitAvatar key={fur} fur={fur} size={40} label={fur} />)}
+        </Row>
+        <Row>
+          <RabbitAvatar fur="sky" size={56} />
+          <RabbitAvatar fur="cream" size={26} />
+          <RabbitAvatar fur="plum" size={26} dimmed />
+        </Row>
+        <Row>
+          <NeedMeter label="Needs" percent={90} />
+          <NeedMeter label="Needs" percent={20} />
         </Row>
       </Board>
       <Board title="Inbox row · Filter chip" node="3314:223965" note="One Activity row everywhere (34.4, 3c.3, 90.x): context + pill, 14 medium title, muted line, fixed actions. The selected row is outlined in its kind's colour." className="col-span-2">
