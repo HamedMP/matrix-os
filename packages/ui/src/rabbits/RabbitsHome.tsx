@@ -7,6 +7,7 @@ import { TemplateGallery } from "./templates/TemplateGallery.js";
 import { WarrenView } from "./warren/WarrenView.js";
 import { RelationshipsGraph } from "./relationships/RelationshipsGraph.js";
 import { DailyRoutine } from "./routine/DailyRoutine.js";
+import { WorldView } from "./world/WorldView.js";
 import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
@@ -35,7 +36,8 @@ type HomeView =
   | { kind: "profile"; computerId: string; rabbitId: string }
   | { kind: "warren"; warrenId: string }
   | { kind: "relationships" }
-  | { kind: "routine" };
+  | { kind: "routine" }
+  | { kind: "world" };
 
 /** Rabbit actions shared by the gallery menu and the profile: pause/resume and retire with Undo. */
 function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: () => void, shared?: RabbitRetireUndo) {
@@ -108,6 +110,9 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
     case "relationships":
       if (!client) break;
       return <RelationshipsGraph client={client} rabbits={local} onBack={back} />;
+    case "world":
+      // R.9 is read from every computer's rows, so it needs no record computer.
+      return <WorldView rabbits={visible} onOpen={onOpen} onBack={back} />;
     case "routine":
       if (!client) break;
       return <DailyRoutine client={client} rabbits={local} onBack={back} />;
@@ -132,6 +137,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
   }
   return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit} onTemplates={onTemplates}
     menu={{ onOpen, onPauseToggle: actions.onPauseToggle, onRetire }}
+    onWorld={() => setView({ kind: "world" })}
     {...(client ? { onRelationships: () => setView({ kind: "relationships" }), onRoutine: () => setView({ kind: "routine" }) } : {})} />;
 }
 

@@ -61,9 +61,10 @@ interface GalleryActions {
   onTemplates?: () => void;
   onRelationships?: () => void;
   onRoutine?: () => void;
+  onWorld?: () => void;
 }
 
-function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelationships, onRoutine }: {
+function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelationships, onRoutine, onWorld }: {
   personal: number; org: number; ready: boolean;
 } & GalleryActions) {
   const studio = useContext(RabbitStudioPresentation);
@@ -74,7 +75,7 @@ function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelat
         {personal} {personal === 1 ? "rabbit" : "rabbits"}{org ? ` · ${org} org rabbits` : ""}
       </span> : null}
       <span className="matrix-rabbits-header-spacer" />
-      {onRoutine || onRelationships ? <DropdownMenu.Root>
+      {onRoutine || onRelationships || onWorld ? <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <Button size="sm" variant="ghost" aria-label="Rabbit views"><Ellipsis size={15} aria-hidden="true" /></Button>
         </DropdownMenu.Trigger>
@@ -82,6 +83,7 @@ function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelat
           <DropdownMenu.Content className="matrix-rabbit-menu" data-rabbits-studio={studio || undefined} sideOffset={4} align="end">
             {onRoutine ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRoutine}>Daily routine</DropdownMenu.Item> : null}
             {onRelationships ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRelationships}>Relationships</DropdownMenu.Item> : null}
+            {onWorld ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onWorld}>World</DropdownMenu.Item> : null}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root> : null}
