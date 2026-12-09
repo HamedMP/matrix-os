@@ -16,7 +16,7 @@ import { createFileDownloadStream, parseByteRange, type FileDownloadStreamOption
 import { isDirectChatAttachmentPath } from "./chat/attachment-cleanup.js";
 import { lstatOrNull } from "./app-files/paths.js";
 import { OwnerFileLockBusyError, withOwnerFilePublishLock } from "./owner-file-mutations.js";
-import { storeQuarantinedFileResponse, storeServedFilePolicy } from "./store/served-content.js";
+import { ownerFileServedPolicy, storeQuarantinedFileResponse, storeServedFilePolicy } from "./store/served-content.js";
 
 const FILE_BLOB_BODY_LIMIT = 10 * 1024 * 1024;
 const FILE_BLOB_ETAG = /^"[0-9a-f]{64}"$/;
@@ -111,8 +111,8 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
     const resolved = resolveExistingFileApiPath(deps.homePath, parsed.path);
     if (!resolved) return c.json({ error: "not_found" }, 404);
 
-    // Matrix Store app code is returned inert, and refused when its listing is quarantined.
-    const store = await storeServedFilePolicy(deps.homePath, resolved, getMimeType(extname(basename(resolved))));
+    // Markup is returned inert; Matrix Store code is refused when its listing is quarantined.
+    const store = await ownerFileServedPolicy(deps.homePath, resolved, getMimeType(extname(basename(resolved))));
     if (store?.blocked) return storeQuarantinedFileResponse();
     const handle = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -151,7 +151,7 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
     if (!resolved) return c.json({ error: "not_found" }, 404);
     const info = await stat(resolved);
     if (!info.isFile()) return c.json({ error: "not_file" }, 400);
-    const store = await storeServedFilePolicy(deps.homePath, resolved, getMimeType(extname(basename(resolved))));
+    const store = await ownerFileServedPolicy(deps.homePath, resolved, getMimeType(extname(basename(resolved))));
     if (store?.blocked) return storeQuarantinedFileResponse();
     return new Response(null, { headers: { "Content-Length": String(info.size), "Content-Type": getMimeType(extname(basename(resolved))), "Cache-Control": "private, no-store", ...(store ? store.headers : {}) } });
   });
@@ -166,7 +166,7 @@ export function createFileBlobRoutes(deps: FileBlobRouteDeps): Hono {
 
     const stats = await stat(resolved);
     if (!stats.isFile()) return c.json({ error: "not_file" }, 400);
-    const store = await storeServedFilePolicy(deps.homePath, resolved, getMimeType(extname(basename(resolved))));
+    const store = await ownerFileServedPolicy(deps.homePath, resolved, getMimeType(extname(basename(resolved))));
     if (store?.blocked) return storeQuarantinedFileResponse();
 
     const rangeHeader = c.req.header("range");

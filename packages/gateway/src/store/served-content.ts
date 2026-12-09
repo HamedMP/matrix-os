@@ -146,6 +146,52 @@ export async function storeServedFilePolicy(homePath: string, absolutePath: stri
   }
 }
 
+/** Markup a browser runs as a document when it is opened: HTML, SVG and the XML family. */
+const MARKUP_EXTENSIONS = new Set([".html", ".htm", ".xhtml", ".xht", ".shtml", ".svg", ".svgz", ".xml", ".xsl", ".xslt"]);
+const MARKUP_TYPE = /^\s*(?:text\/html|(?:text|application)\/xml|[a-z]+\/[a-z0-9.-]+\+xml)\s*(?:;|$)/i;
+const PAGE_TYPE = /^\s*text\/html\s*(?:;|$)/i;
+/** What the browser says a frame asked for. A page cannot set or change it. */
+const FRAME_DESTINATIONS = new Set(["iframe", "frame"]);
+
+/** True when the browser is loading the answer into a frame (the shell's sandboxed app frame). */
+export function isFrameLoad(secFetchDest: string | undefined): boolean {
+  return secFetchDest !== undefined && FRAME_DESTINATIONS.has(secFetchDest.trim().toLowerCase());
+}
+
+/**
+ * The policy every owner-file route asks for before it returns a file's bytes.
+ *
+ * Provenance cannot follow every byte (one file copied out of a Store app carries no record), so
+ * markup is inert by default, whoever wrote it: plain text (an SVG stays an image) that the
+ * browser may not sniff, under a scriptless sandbox with nothing to load. Running a
+ * page is left to the app runtime (/apps/<slug>/) and to one deliberate path: a legacy file app
+ * that the shell loads from /files/ into its sandboxed app frame. Only that route passes
+ * `appFrame`, only for a frame load, and it never applies to SVG or XML, or to Store code.
+ */
+export async function ownerFileServedPolicy(
+  homePath: string,
+  absolutePath: string,
+  contentType?: string,
+  options: { appFrame?: boolean } = {},
+): Promise<StoreServedPolicy | null> {
+  const store = await storeServedFilePolicy(homePath, absolutePath, contentType);
+  if (store) return store;
+  const extension = extname(absolutePath).toLowerCase();
+  if (!MARKUP_EXTENSIONS.has(extension) && !(contentType !== undefined && MARKUP_TYPE.test(contentType))) return null;
+  if (options.appFrame && contentType !== undefined && PAGE_TYPE.test(contentType)) return null;
+  const svg = extension === ".svg" && (contentType === undefined || SVG_TYPE.test(contentType));
+  return {
+    blocked: false,
+    headers: {
+      // Not a download: the owner opening their own file sees its source (or the still SVG).
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": INERT_HEADERS["Content-Security-Policy"]!,
+      // An SVG keeps its type (an image tag still shows it, and cannot run it); the route keeps its cache policy.
+      "Content-Type": svg ? "image/svg+xml" : "text/plain; charset=utf-8",
+    },
+  };
+}
+
 /** The answer for code of a quarantined listing. The owner's data is untouched. */
 export function storeQuarantinedFileResponse(): Response {
   return new Response("Removed from the Matrix Store for safety. Your data is kept.", {
