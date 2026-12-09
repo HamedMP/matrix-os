@@ -1,3 +1,4 @@
+import { MatrixClientError } from "../../../packages/client/src/errors.js";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentsMissionClient, createMissionHumanTransport } from "../../../packages/client/src/agents/mission-client.js";
@@ -42,7 +43,10 @@ describe("agents mission App OS operations", () => {
   it("serves the owner, refuses everyone else, and is unavailable unless both flags are on", async () => {
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: true, result: { program: null, goals: [] } });
     // The primary gateway's fallback name matches the sidebar (3980ea34e0).
-    expect(await call("agents.fleet.get", {})).toMatchObject({ ok: true, result: { computers: [{ name: "Main computer" }], accounts: [], accountsSource: "unavailable" } });
+    const legacy = await call("agents.fleet.get", {});
+    expect(legacy).toMatchObject({ ok: true, result: { computers: [{ name: "Main computer" }], accounts: [] } });
+    expect(legacy).not.toHaveProperty("result.accountsSource");
+    expect(await call("agents.fleet.get", { includeAccountsSource: true })).toMatchObject({ ok: true, result: { accountsSource: "unavailable" } });
     expect(await call("agents.goals.list", {}, { userId: "someone_else", source: "jwt" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     flags.delete("agents_mission_control");
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: false, error: { code: "unavailable" } });
@@ -142,6 +146,18 @@ describe("createAgentsMissionClient", () => {
       get.mockResolvedValueOnce({ computers: [], ...wire });
       expect(await client.fleet.get()).toMatchObject({ ...wire, accountsSource: expected });
     }
+  });
+
+  it("requests the account status, retries the read on an older gateway, and propagates denials", async () => {
+    const get = vi.fn().mockRejectedValueOnce(new MatrixClientError("invalid_request"))
+      .mockResolvedValueOnce({ computers: [], accounts: [] });
+    const adapter = createAgentsMissionClient({ agents: { fleet: { get } } } as never);
+    const options = { signal: new AbortController().signal };
+    expect(await adapter.fleet.get(options)).toMatchObject({ accountsSource: "unavailable" });
+    expect(get.mock.calls).toEqual([[{ includeAccountsSource: true }, options], [{}, options]]);
+    get.mockClear().mockRejectedValueOnce(new MatrixClientError("denied"));
+    await expect(adapter.fleet.get(options)).rejects.toMatchObject({ code: "denied" });
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it("labels the local load sample from its bound inventory row without changing its goal target", async () => {

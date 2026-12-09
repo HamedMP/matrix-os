@@ -7,6 +7,7 @@ import { HeavyQueueItemSchema, JobComputerSchema, MoveSchema, PermissionRuleSche
 import { z } from "zod/v4";
 import type { GatewayNamespaces } from "../namespaces.js";
 import { displayComputerName } from "@matrix-os/contracts/studio";
+import { isMatrixClientError } from "../errors.js";
 import type { CallOptions } from "../transport.js";
 
 /**
@@ -143,7 +144,11 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
     fleet: {
       async get(o) {
         const bound = localComputer();
-        const snapshot = await a.fleet.get({}, o);
+        const snapshot = await a.fleet.get({ includeAccountsSource: true }, o).catch((error: unknown) => {
+          // Older gateways accept only {}. Retry this read only on a strict-input rejection.
+          if (!isMatrixClientError(error) || error.code !== "invalid_request" || o?.signal?.aborted) throw error;
+          return a.fleet.get({}, o);
+        });
         const fleet: FleetSnapshot = { ...snapshot,
           accountsSource: snapshot.accountsSource ?? (snapshot.accounts.length > 0 ? "ok" : "unavailable"),
         };

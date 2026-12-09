@@ -105,7 +105,13 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
   registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input)));
   registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId)));
   registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, (s) => s.board.createGoal(s.ownerId, input)));
-  registerOperationHandler("agents.fleet.get", (p, _input, ctx) => run(p, ctx, false, (s) => s.board.fleet(s.ownerId)));
+  registerOperationHandler("agents.fleet.get", (p, input, ctx) => run(p, ctx, false, async (s) => {
+    const snapshot = await s.board.fleet(s.ownerId);
+    if (input.includeAccountsSource) return snapshot;
+    // Previously shipped Studio clients reject additional response fields.
+    const { accountsSource: _accountsSource, ...legacy } = snapshot;
+    return legacy;
+  }));
   registerOperationHandler("agents.moves.list", (p, _input, ctx) => run(p, ctx, false, async (s) => ({ moves: await s.board.listMoves(s.ownerId) })));
   registerOperationHandler("agents.moves.options", (p, input, ctx) => run(p, ctx, false, (s) => s.board.moveOptions(s.ownerId, input.nodeId)));
   registerOperationHandler("agents.moves.start", (p, input, ctx) => run(p, ctx, true, async (s) => ({ moves: await s.board.startMoves(s.ownerId, input) })));
