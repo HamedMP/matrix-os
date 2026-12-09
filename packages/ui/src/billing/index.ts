@@ -1,5 +1,6 @@
 export * from "./plan-presentation.js";
 export * from "./FreeOfferSlot.js";
+export * from "./FreeComputerPlanFrames.js";
 export * from "./PlanCards.js";
 export * from "./RegionPicker.js";
 export * from "./lifecycle-flag.js";
