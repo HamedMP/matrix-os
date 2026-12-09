@@ -22,6 +22,7 @@ use crate::paths::NodePaths;
 use crate::reach::Reach;
 
 const REACH_REFRESH_MS: u64 = 5 * 60 * 1000;
+const CHORES_INTERVAL_MS: u64 = 60 * 1000;
 /// Rewrite the state file at least this often while healthy. Otherwise it
 /// is only written when something changes, to spare SD cards.
 const STATE_REFRESH_MS: u64 = 5 * 60 * 1000;
@@ -207,6 +208,9 @@ pub struct Daemon<'a, 'sink> {
     pub monitor: Monitor,
     /// Reads how this machine can be reached; called at most every 5 minutes.
     pub reach: Box<dyn FnMut() -> Reach + 'a>,
+    /// Housekeeping beside reporting (keeping herdr-core up), called with
+    /// the monotonic clock at start and then about once a minute.
+    pub chores: Option<Box<dyn FnMut(u64) + 'a>>,
     pub logger: &'a Logger<'sink>,
 }
 
@@ -238,6 +242,7 @@ impl Daemon<'_, '_> {
         let mut clock_offset_ms: i64 = 0;
         let mut reach = (self.reach)();
         let mut reach_at = started_ms;
+        let mut next_chores = started_ms;
         self.logger.info(
             "node_started",
             &[("nodeId", json!(self.node.node_id)), ("version", json!(crate::VERSION))],
@@ -253,6 +258,12 @@ impl Daemon<'_, '_> {
                 return Ok(Exit::Stopped);
             }
             let now = pacer.now_ms();
+            if now >= next_chores {
+                if let Some(chores) = &mut self.chores {
+                    chores(now);
+                }
+                next_chores = now + CHORES_INTERVAL_MS;
+            }
             if latest.is_none() || now >= next_sample || now >= next_send {
                 match self.monitor.tick(now, pacer.wall()) {
                     Ok(report) => {
@@ -457,6 +468,8 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         )
     })?;
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
+    let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
+    let logger = ctx.logger;
     let mut daemon = Daemon {
         paths: &ctx.paths,
         client: PlatformClient::new(&node.platform_url),
@@ -465,6 +478,11 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         monitor: Monitor::new(crate::capacity::system_sampler(&ctx.paths.config_dir), arch)
             .with_keep_awake(keep_awake(&ctx.paths)),
         reach: Box::new(move || crate::reach::collect(env)),
+        chores: Some(Box::new(move |now_ms| {
+            if let Some(state) = herdr_core.tick(now_ms) {
+                logger.info("herdr_core", &[("state", serde_json::json!(state))]);
+            }
+        })),
         logger: ctx.logger,
     };
     match daemon.run(&mut SystemPacer::install())? {
