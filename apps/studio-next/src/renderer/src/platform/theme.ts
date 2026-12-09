@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { useClient } from "./client";
 import { launchParams } from "./launch";
 import { notify } from "./notifications";
+import { readPersisted, writePersisted } from "./persist";
 
 /**
  * Light/Dark follows the computer's theme setting (`themes.active`, `themes.events`),
@@ -20,8 +21,22 @@ interface AppearanceState {
 
 const media = typeof matchMedia === "undefined" ? null : matchMedia("(prefers-color-scheme: dark)");
 
+const THEME_KEY = "theme.v1";
+const isPreference = (value: unknown): value is ThemePreference => value === "light" || value === "dark" || value === "system";
+/** The last preference this window saw, so the first paint is already in the right mode (no flash while themes.active loads). */
+function savedPreference(): ThemePreference | undefined {
+  const value = readPersisted(THEME_KEY);
+  return isPreference(value) ? value : undefined;
+}
+
+/** Light or dark for the very first paint: forced, last known, then the OS. Call before render. */
+export function bootTheme(): "light" | "dark" {
+  const preference = launchParams.theme ?? savedPreference() ?? "system";
+  return preference === "system" ? (media?.matches ? "dark" : "light") : preference;
+}
+
 export const useAppearance = create<AppearanceState>((set, get) => ({
-  preference: launchParams.theme ?? "system",
+  preference: launchParams.theme ?? savedPreference() ?? "system",
   revision: null,
   systemDark: media?.matches ?? false,
   async setPreference(client, preference) {
@@ -46,10 +61,16 @@ export const resolvedTheme = (state: AppearanceState): "light" | "dark" =>
 export function useThemeController(): void {
   const client = useClient();
   const theme = useAppearance(resolvedTheme);
+  const preference = useAppearance((state) => state.preference);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  // Remember the computer's choice for the next launch's first paint (forced captures don't count).
+  useEffect(() => {
+    if (!launchParams.theme) writePersisted(THEME_KEY, preference);
+  }, [preference]);
 
   useEffect(() => {
     if (!media) return;

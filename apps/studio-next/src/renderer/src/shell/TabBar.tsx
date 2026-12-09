@@ -5,6 +5,7 @@ import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
 import { useAppearance } from "@/platform/theme";
 import { useClient } from "@/platform/client";
+import { IS_MAC, formatKeys } from "@/platform/keys";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { ComputerMark, GlyphIcon, Icon, IconButton, MenuItem, MenuLabel, MenuSeparator, Popover, StatusGlyph } from "@matrix-os/studio-ui";
@@ -90,8 +91,11 @@ function MoreMenu() {
         <MenuItem selected={preference === "dark"} onSelect={() => choose("dark")} lead={<Icon icon={Moon} size={14} className="text-text-muted" />}>Dark</MenuItem>
         <MenuItem selected={preference === "system"} onSelect={() => choose("system")} lead={<Icon icon={Monitor} size={14} className="text-text-muted" />}>System</MenuItem>
         <MenuSeparator />
-        <MenuItem onSelect={() => { setOpen(false); shellContext(client).openPalette(); }} trail={<span className="type-caption text-text-faint">⌘K</span>}>
+        <MenuItem onSelect={() => { setOpen(false); shellContext(client).openPalette(); }} trail={<span className="type-caption text-text-faint">{formatKeys("mod+k", IS_MAC)}</span>}>
           All commands
+        </MenuItem>
+        <MenuItem onSelect={() => { setOpen(false); useWorkspace.getState().setShortcutsOpen(true); }} trail={<span className="type-caption text-text-faint">?</span>}>
+          Keyboard shortcuts
         </MenuItem>
       </Popover>
     </>

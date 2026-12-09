@@ -1,11 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { launchParams } from "./platform/launch";
+import { bootTheme } from "./platform/theme";
 import "./styles/index.css";
 
-// Apply a forced theme before first paint so captures never flash the other mode.
-if (launchParams.theme) document.documentElement.dataset.theme = launchParams.theme;
+// Light or Dark before the first paint (forced, last known, or the OS), so nothing flashes the
+// other mode while the computer's theme setting loads.
+document.documentElement.dataset.theme = bootTheme();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

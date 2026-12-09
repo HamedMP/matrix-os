@@ -1,0 +1,70 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { restoreTab, restoreWorkspace, useWorkspace } from "./workspace";
+
+const tab = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "terminal", title: id, computer: "primary", params: { workspaceId: "w1", tabId: id }, ...extra });
+
+describe("restoreWorkspace (session restore, 17.8)", () => {
+  it("brings back the tabs, the active one, the rail and the panels", () => {
+    const saved = { rail: "agents", tabs: [tab("a"), tab("b")], activeTabId: "b", sidebarOpen: false, rightPanel: "files", closed: [tab("c")], recent: [tab("b")] };
+    const restored = restoreWorkspace(saved);
+    expect(restored.rail).toBe("agents");
+    expect(restored.tabs?.map((entry) => entry.id)).toEqual(["a", "b"]);
+    expect(restored.activeTabId).toBe("b");
+    expect(restored.sidebarOpen).toBe(false);
+    expect(restored.rightPanel).toBe("files");
+    expect(restored.closed?.map((entry) => entry.id)).toEqual(["c"]);
+  });
+
+  it("drops tabs that the shell could not have written, and never throws on garbage", () => {
+    expect(restoreWorkspace("nope")).toEqual({});
+    expect(restoreWorkspace(null)).toEqual({});
+    const restored = restoreWorkspace({
+      tabs: [tab("ok"), { id: "../etc", kind: "terminal", title: "x", computer: null, params: {} }, tab("deep", { params: { nested: { a: 1 } } }), tab("ok")],
+      activeTabId: "missing",
+    });
+    expect(restored.tabs?.map((entry) => entry.id)).toEqual(["ok"]);
+    // An active id that no longer exists falls back to the first tab.
+    expect(restored.activeTabId).toBe("ok");
+  });
+
+  it("never restores design-fixture tabs into a real session", () => {
+    expect(restoreTab(tab("fx", { params: { fixture: true } }))).toBeNull();
+  });
+});
+
+describe("workspace tabs", () => {
+  beforeEach(() => useWorkspace.setState({ tabs: [], activeTabId: null, closed: [], recent: [] }));
+
+  it("reopens the last closed tab with the same id and params (⌘⇧T)", () => {
+    const { openTab, closeTab, reopenClosed } = useWorkspace.getState();
+    openTab(tab("one"));
+    openTab(tab("two"));
+    closeTab("two");
+    expect(useWorkspace.getState().tabs.map((entry) => entry.id)).toEqual(["one"]);
+    expect(reopenClosed()).toBe("two");
+    const state = useWorkspace.getState();
+    expect(state.tabs.map((entry) => entry.id)).toEqual(["one", "two"]);
+    expect(state.activeTabId).toBe("two");
+    expect(state.tabs[1]?.params).toEqual({ workspaceId: "w1", tabId: "two" });
+    expect(state.closed).toEqual([]);
+    expect(useWorkspace.getState().reopenClosed()).toBeNull();
+  });
+
+  it("keeps the most recently shown tabs first for the palette, even after they close", () => {
+    const { openTab, activateTab, closeTab } = useWorkspace.getState();
+    openTab(tab("a"));
+    openTab(tab("b"));
+    activateTab("a");
+    closeTab("a");
+    expect(useWorkspace.getState().recent.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+
+  it("ignores no-op tab patches so a surface reporting the same status doesn't re-render the shell", () => {
+    useWorkspace.getState().openTab({ ...tab("a"), status: "working" });
+    const before = useWorkspace.getState().tabs;
+    useWorkspace.getState().updateTab("a", { status: "working" });
+    expect(useWorkspace.getState().tabs).toBe(before);
+    useWorkspace.getState().updateTab("a", { status: "done" });
+    expect(useWorkspace.getState().tabs).not.toBe(before);
+  });
+});

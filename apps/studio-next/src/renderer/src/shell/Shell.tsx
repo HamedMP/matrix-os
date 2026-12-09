@@ -1,7 +1,10 @@
 import { X } from "lucide-react";
+import { Suspense, useRef } from "react";
 import { useClient } from "@/platform/client";
 import { registry } from "@/platform/registry";
+import { SessionRowsHost } from "@/platform/session-rows";
 import { useThemeController } from "@/platform/theme";
+import { useComputersRefresher } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { IconButton } from "@matrix-os/studio-ui";
 import { CommandPalette } from "./CommandPalette";
@@ -9,6 +12,7 @@ import { useCommandKeys } from "./commands";
 import { ConfirmHost } from "./confirm";
 import { NotificationStack } from "./NotificationStack";
 import { Rail } from "./Rail";
+import { ShortcutSheet } from "./ShortcutSheet";
 import { StatusBar } from "./StatusBar";
 import { TabBar } from "./TabBar";
 import { Titlebar } from "./Titlebar";
@@ -23,6 +27,7 @@ const LEFT_WIDTH = 300;
 export function Shell() {
   const client = useClient();
   useThemeController();
+  useComputersRefresher();
   useCommandKeys(client);
   const sidebarOpen = useWorkspace((state) => state.sidebarOpen);
 
@@ -51,7 +56,9 @@ export function Shell() {
       <StatusBar />
       <NotificationStack />
       <CommandPalette />
-      {registry.overlays.map((Overlay, index) => <Overlay key={index} />)}
+      <ShortcutSheet />
+      <SessionRowsHost />
+      {registry.overlays.map((Overlay, index) => <Suspense key={index} fallback={null}><Overlay /></Suspense>)}
       <ConfirmHost />
     </div>
   );
@@ -63,7 +70,8 @@ function SidebarHost() {
   const Sidebar = feature?.sidebar;
   return (
     <aside aria-label={`${feature?.rail?.label ?? "Studio"} sidebar`} className="flex h-full w-[260px] min-w-0 shrink-0 flex-col">
-      {Sidebar ? <Sidebar /> : null}
+      {/* No spinner while a code-split sidebar loads: the column stays calm and empty for a frame. */}
+      {Sidebar ? <Suspense fallback={null}><Sidebar /></Suspense> : null}
     </aside>
   );
 }
@@ -93,20 +101,27 @@ function Workspace() {
     ?? registry.features.find((feature) => feature.id === "studio")?.home;
   const Home = home;
   const takeover = useTakeover();
+  // A tab's surface mounts the first time it is shown, then stays mounted (terminals keep their
+  // sockets). Restored tabs that were never looked at cost nothing at start-up.
+  const shown = useRef(new Set<string>());
+  if (activeTabId && !takeover) shown.current.add(activeTabId);
+  for (const id of shown.current) if (!tabs.some((tab) => tab.id === id)) shown.current.delete(id);
   return (
     <div className="relative flex min-w-0 flex-1 flex-col bg-surface-base">
-      {/* Every open tab stays mounted (terminals keep their sockets); only the active one shows. */}
       {tabs.map((tab) => {
         const surface = registry.surfaces.get(tab.kind);
         const active = tab.id === activeTabId && !takeover;
         const Surface = surface?.component;
+        if (!active && !shown.current.has(tab.id)) return null;
         return (
           <section key={tab.id} role="tabpanel" aria-label={tab.title} hidden={!active} className="min-h-0 flex-1 flex-col data-[on=true]:flex" data-on={active}>
-            {Surface ? <Surface tab={tab} active={active} /> : <MissingSurface kind={tab.kind} />}
+            <Suspense fallback={null}>
+              {Surface ? <Surface tab={tab} active={active} /> : <MissingSurface kind={tab.kind} />}
+            </Suspense>
           </section>
         );
       })}
-      {(takeover || !activeTabId) && Home ? <Home /> : null}
+      {(takeover || !activeTabId) && Home ? <Suspense fallback={null}><Home /></Suspense> : null}
     </div>
   );
 }
@@ -132,7 +147,7 @@ function RightPanel() {
         <IconButton icon={X} label="Close panel" onClick={() => toggle()} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {Panel ? <Panel /> : <div className="type-small p-3 text-text-muted">Nothing to show here yet.</div>}
+        {Panel ? <Suspense fallback={null}><Panel /></Suspense> : <div className="type-small p-3 text-text-muted">Nothing to show here yet.</div>}
       </div>
     </aside>
   );

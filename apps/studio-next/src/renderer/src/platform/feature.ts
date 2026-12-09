@@ -57,8 +57,20 @@ export interface CommandDefinition {
   group?: string;
   /** Hidden from the palette (still runs from keys and code). */
   hidden?: boolean;
+  /** Palette row icon (16px, Figma 3b.9). Well-known ids get a default. */
+  icon?: Glyph;
+  /** Muted context after the title in the palette, e.g. "in matrix-os", "current tab". */
+  context?(ctx: ShellContext): string | null;
+  /** Offered in the palette's no-results state (3b.11) with what was typed, e.g. `Run "kubectl" in a new terminal`. `run` then gets `{ query }`. */
+  queryLabel?(query: string): string;
+  /** Column group in the shortcut sheet (3b.12): General, Tabs, Terminal panes, Attention, Chat, Computers. Defaults to `group`. */
+  sheetGroup?: string;
+  /** How the sheet shows a family of keys, e.g. "mod+1…9" for "Go to tab 1–9". */
+  sheetKeys?: string;
+  /** Title in the shortcut sheet when it differs from the palette title. */
+  sheetTitle?: string;
   enabled?(ctx: ShellContext): boolean;
-  run(ctx: ShellContext): void | Promise<void>;
+  run(ctx: ShellContext, input?: { query: string }): void | Promise<void>;
 }
 
 export interface RailEntry {

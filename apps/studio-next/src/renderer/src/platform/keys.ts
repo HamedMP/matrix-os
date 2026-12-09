@@ -25,12 +25,31 @@ export function matchesKeys(event: KeyLike, keys: string, isMac: boolean): boole
   return key === want.key || physical === want.key || (want.key === "enter" && key === "enter");
 }
 
-/** "mod+shift+d" -> "⌘⇧D" on macOS, "Ctrl+Shift+D" elsewhere. */
-export function formatKeys(keys: string, isMac: boolean): string {
+const ARROWS: Record<string, string> = { arrowleft: "←", arrowright: "→", arrowup: "↑", arrowdown: "↓" };
+
+function keyLabel(key: string, isMac: boolean): string {
+  if (key.length === 1) return key.toUpperCase();
+  if (key === "enter") return isMac ? "↵" : "Enter";
+  if (key === "tab") return isMac ? "⇥" : "Tab";
+  if (key === "escape") return "esc";
+  if (ARROWS[key]) return ARROWS[key]!;
+  return key.length > 1 && /^f\d{1,2}$/.test(key) ? key.toUpperCase() : key;
+}
+
+/**
+ * One label per key, as the shortcut sheet draws them (Figma 3b.12: separate Kbd chips).
+ * macOS follows the Figma order ⌃ ⌥ ⌘ ⇧ key ("⌘ ⇧ C"); elsewhere Ctrl, Alt, Shift, key.
+ */
+export function keyTokens(keys: string, isMac: boolean): string[] {
   const p = parseKeys(keys);
-  const key = p.key.length === 1 ? p.key.toUpperCase() : p.key === "enter" ? (isMac ? "↵" : "Enter") : p.key === "tab" ? "Tab" : p.key;
-  if (isMac) return `${p.ctrl ? "⌃" : ""}${p.alt ? "⌥" : ""}${p.shift ? "⇧" : ""}${p.mod ? "⌘" : ""}${key}`;
-  return [p.mod || p.ctrl ? "Ctrl" : "", p.alt ? "Alt" : "", p.shift ? "Shift" : "", key].filter(Boolean).join("+");
+  const key = keyLabel(p.key, isMac);
+  if (isMac) return [p.ctrl ? "⌃" : "", p.alt ? "⌥" : "", p.mod ? "⌘" : "", p.shift ? "⇧" : "", key].filter(Boolean);
+  return [p.mod || p.ctrl ? "Ctrl" : "", p.alt ? "Alt" : "", p.shift ? "Shift" : "", key].filter(Boolean);
+}
+
+/** "mod+shift+d" -> "⌘⇧D" on macOS (Figma 3b.9), "Ctrl+Shift+D" elsewhere. */
+export function formatKeys(keys: string, isMac: boolean): string {
+  return keyTokens(keys, isMac).join(isMac ? "" : "+");
 }
 
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

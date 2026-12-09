@@ -2,6 +2,7 @@ import { Command, Server } from "lucide-react";
 import type { ReactNode } from "react";
 import type { StatusItem, StatusItemDefinition } from "@/platform/feature";
 import { useClient } from "@/platform/client";
+import { IS_MAC, formatKeys } from "@/platform/keys";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
@@ -33,7 +34,7 @@ export function StatusBar() {
       {left.map((item) => <FeatureStatus key={item.id} definition={item} />)}
       <div className="min-w-px flex-1" />
       {right.map((item) => <FeatureStatus key={item.id} definition={item} />)}
-      <StatusButton icon={<Icon icon={Command} size={12} className="text-text-muted" />} label="⌘K" title="All commands" onClick={() => openPalette(true)} />
+      <StatusButton icon={<Icon icon={Command} size={12} className="text-text-muted" />} label={formatKeys("mod+k", IS_MAC)} title="All commands" onClick={() => openPalette(true)} />
     </footer>
   );
 }
