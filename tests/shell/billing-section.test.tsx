@@ -12,8 +12,8 @@ const clerkState = vi.hoisted(() => ({
   isSignedIn: true,
   userId: "user_123" as string | null,
   activePlan: null as string | null,
-  selectedPlan: null as string | null,
 }));
+const SelectedPlanContext = React.createContext<string | null>(null);
 const posthogClientMock = vi.hoisted(() => ({
   capturePostHogEvent: vi.fn(),
   capturePostHogLog: vi.fn(),
@@ -31,7 +31,7 @@ function installClerkMock() {
       userId: clerkState.userId,
       has: ({ plan }: { plan: string }) => plan === clerkState.activePlan,
     }),
-    useUser: () => ({ user: { publicMetadata: { selectedPlan: clerkState.selectedPlan } } }),
+    useUser: () => ({ user: { publicMetadata: { selectedPlan: React.useContext(SelectedPlanContext) } } }),
   }));
 }
 
@@ -67,7 +67,6 @@ describe("BillingSection", () => {
     clerkState.isSignedIn = true;
     clerkState.userId = "user_123";
     clerkState.activePlan = null;
-    clerkState.selectedPlan = null;
     posthogClientMock.capturePostHogEvent.mockReset();
     posthogClientMock.capturePostHogLog.mockReset();
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -425,14 +424,18 @@ describe("BillingSection", () => {
     const trialOffer = { eligible: true, durationDays: 3,
       eligiblePlanSlugs: ["matrix_starter", "matrix_builder", "matrix_max"] as Array<"matrix_starter" | "matrix_builder" | "matrix_max">,
       durationDaysByPlan: { matrix_starter: 14, matrix_builder: 3, matrix_max: 3 } };
-    const view = render(<BillingPanel active={false} trialOffer={trialOffer} />);
+    const panel = (selectedPlan: string | null, offer = trialOffer) => (
+      <SelectedPlanContext.Provider value={selectedPlan}>
+        <BillingPanel active={false} trialOffer={offer} />
+      </SelectedPlanContext.Provider>
+    );
+    const view = render(panel(null));
     expect(screen.getByRole("button", { name: "Start 14-day trial" })).toBeTruthy();
-    clerkState.selectedPlan = "matrix_builder";
-    view.rerender(<BillingPanel active={false} trialOffer={trialOffer} />);
+    view.rerender(panel("matrix_builder"));
     expect(screen.getByRole("button", { name: /Builder.*Recommended/ }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Start 3-day trial" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Starter\b/ }));
-    view.rerender(<BillingPanel active={false} trialOffer={{ ...trialOffer }} />);
+    view.rerender(panel("matrix_builder", { ...trialOffer }));
     // The account plan arriving again never replaces the owner's own choice.
     expect(screen.getByRole("button", { name: /^Starter\b/ }).getAttribute("aria-pressed")).toBe("true");
   });
