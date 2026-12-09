@@ -144,7 +144,7 @@ describe("AccountPoolCard", () => {
 
   // Figma 34.11 "Reset now" (WS-15 contract): shown only while the pool read carries a local observedLimit for the
   // member; it calls resetLimit(member.id, observedLimit.id) and re-reads the pool, on success or conflict.
-  it("offers Reset now for an observed local limit and re-reads the pool", async () => {
+  it("names the account after a failed reset and clears the error after a successful retry", async () => {
     const limited = () => {
       const value = pool(3, ["key-a", "key-b"]);
       (value.members[0] as typeof value.members[0] & { observedLimit?: unknown }).observedLimit =
@@ -152,11 +152,19 @@ describe("AccountPoolCard", () => {
       return value;
     };
     const resetLimit = vi.fn(async () => ({ memberId: id(1), observationId: "obs-1", resetAt: new Date().toISOString() }));
-    const api = Object.assign(client({ get: vi.fn().mockResolvedValueOnce(limited()).mockResolvedValue(pool(4, ["key-a", "key-b"])) }), { resetLimit });
+    resetLimit.mockRejectedValueOnce(new Error("pool unavailable"));
+    const api = Object.assign(client({ get: vi.fn().mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited())
+      .mockResolvedValue(pool(4, ["key-a", "key-b"])) }), { resetLimit });
     render(<AccountPoolCard client={api} />);
     fireEvent.click(await screen.findByRole("button", { name: "Reset now: key-a" }));
-    await vi.waitFor(() => expect(resetLimit).toHaveBeenCalledWith(id(1), "obs-1"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't reset key-a. Try again.");
+    const retry = screen.getByRole("button", { name: "Reset now: key-a" });
+    await vi.waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(resetLimit).toHaveBeenLastCalledWith(id(1), "obs-1"));
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Reset now: key-a" })).toBeNull());
+    expect(resetLimit).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: /Reset now: key-b/ })).toBeNull();
   });
 

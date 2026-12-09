@@ -1,6 +1,7 @@
 import { useId, useRef } from "react";
 import { GripVertical, X } from "lucide-react";
 import type { PoolMember } from "@matrix-os/contracts/ai-accounts";
+import { InfoTip } from "../studio/primitives/InfoTip.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Button } from "../Button.js";
@@ -96,8 +97,11 @@ export function PoolFallbackOrder({ members, observations, onReorder, onRemove, 
           : !automatic ? <Pill title="Used when you choose it; never switched to automatically.">Manual only</Pill>
           : member.id === nextId ? <Pill tone="info">Next</Pill> : <Pill>Standby</Pill>}
         {localLimit && onResetLimit ? (
-          <Button tone="studio" variant="outline" size="sm" aria-label={`Reset now: ${member.label}`}
-            disabled={resetting !== null} onClick={() => onResetLimit(member, localLimit)}>Reset now</Button>
+          <>
+            <Button tone="studio" variant="outline" size="sm" aria-label={`Reset now: ${member.label}`}
+              disabled={resetting !== null} onClick={() => onResetLimit(member, localLimit)}>Reset now</Button>
+            <InfoTip label={`About resetting ${member.label}`}>This clears the cooldown in Matrix. If the provider still limits this account, it will pause again.</InfoTip>
+          </>
         ) : null}
         <IconButton className="mx-pool__remove" icon={X} label={`Remove ${member.label}`} onClick={() => onRemove(member)} />
       </li>;
