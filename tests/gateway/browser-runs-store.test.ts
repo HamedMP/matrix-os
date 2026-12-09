@@ -1,4 +1,4 @@
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrowserActor } from "@matrix-os/contracts/browser-runs";
@@ -155,6 +155,15 @@ describe("BrowserRunsStore · revision-checked owner writes and steps", () => {
     expect(done).toMatchObject({ state: "done", phase: "idle", windowId: null });
     expect((await store.list({ chatId: "chat_1", limit: 10 })).runs.map((r) => r.runId)).toEqual([run.runId]);
     expect((await store.list({ chatId: "chat_other", limit: 10 })).runs).toEqual([]);
+  });
+
+  // Fault: the chat grant table collides with the existing supervised-approval `browser_chat_grants`.
+  it("keeps its grants apart from the existing chat approval tables", async () => {
+    await sql`CREATE TABLE browser_chat_grants (id UUID PRIMARY KEY, owner_id TEXT NOT NULL, chat_id TEXT NOT NULL UNIQUE)`.execute(db);
+    const run = await browsingRun();
+    await store.gateRiskyStep(run.runId, submit);
+    await store.decide(run.runId, (await store.get(run.runId)).approval!.approvalId, "allow_in_chat");
+    expect(await store.gateRiskyStep(run.runId, submit)).toBe("allow");
   });
 
   it("sets one approval mode on every computer", async () => {
