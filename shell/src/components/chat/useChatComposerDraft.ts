@@ -110,6 +110,18 @@ export function useChatComposerDraft(scope: string, identity: unknown, retryBind
       const { failure: _sent, ...remaining } = saved;
       return { identity, drafts: { ...current.drafts, [scope]: remaining } };
     }),
+    requireManagedTerminalSelection: (selection: ManagedTerminalChatScope, requestId: string) => setStore(current => {
+      const saved = current.drafts[scope];
+      if (current.identity !== identity || !saved || saved.requestId !== draft.requestId
+        || saved.attachments !== draft.attachments) return current;
+      return { identity, drafts: saveDraft(current.drafts, scope, {
+        ...saved,
+        managedTerminalRecovery: {
+          ...selection,
+          upload: { requestId, attachments: saved.attachments },
+        },
+      }) };
+    }),
     restoreFailedTerminalDraft: (failedRequestId: string) => {
       const requestId = `req_${randomUUID().replaceAll("-", "")}`;
       setStore(current => {

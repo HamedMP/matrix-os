@@ -71,6 +71,34 @@ function terminalInventory(path: string) {
   }
 }
 
+it("requires a fresh managed destination after rejection before the draft was shown", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn<Parameters<typeof ManagedTerminalChatInput>[0]["onSubmit"]>()
+    .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  render(<Harness submit={submit} />);
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  fireEvent.change(editor, { target: { value: "/terminal-control" } });
+  fireEvent.click(await screen.findByRole("option", { name: /\/terminal-control/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Build Preview" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Tests (t1)" }));
+  fireEvent.change(editor, { target: { value: "Run these checks" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(editor).toHaveProperty("value", "Run these checks");
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  expect(submit).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Choose terminal" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Build Preview" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Build (t2)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(submit).toHaveBeenLastCalledWith("Run these checks", undefined, expect.objectContaining({
+    managedTerminalControl: expect.objectContaining({
+      ...source, target: expect.objectContaining({ id: workspaceId + ":tt_" + "2".repeat(32), revision }),
+    }),
+  }));
+});
+
 async function startManagedAttachmentMessage() {
   const editor = screen.getByRole("textbox", { name: "Message chat" });
   fireEvent.change(editor, { target: { value: "/terminal-control" } });
