@@ -189,7 +189,7 @@ export function createAgentsInboxStore(options: {
       update(computer.computerId, (state) => {
         const next: ComputerInboxState = activity.status === "fulfilled"
           ? { ...applyInboxPage(state, activity.value.items, activity.value.counts, activity.value.answeredAt, true), latencyMs: activity.value.latencyMs }
-          : { ...state, status: "error", errorCode: errorCode(activity.reason), answeredAt: lastAnswer(state) };
+          : { ...state, status: "error", errorCode: errorCode(activity.reason), answeredAt: lastAnswer(state), unavailableSince: state.unavailableSince ?? now() };
         return nodes.status === "fulfilled" ? applyNodeList(next, nodes.value) : { ...next, nodesStatus: "error" };
       });
       const buffered = buffering;
