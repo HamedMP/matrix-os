@@ -15,6 +15,23 @@ const now = () => new Date("2026-12-09T10:00:00.000Z");
 afterEach(cleanup);
 
 describe("board model", () => {
+  it("creates a fresh owner's first goal from the computer actually shown in the fixture", async () => {
+    const client = createMissionFixtureClient({ now, story: "first-goal" });
+    expect(await client.goals.list()).toMatchObject({ program: null, goals: [] });
+    const fleet = await client.fleet.get();
+    const input = {
+      title: "Verify launch", clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596166",
+      computerIds: [fleet.computers[0]!.computerId], agentMix: [{ harness: "codex" as const, count: 1 }],
+      needsYouRouting: "inbox" as const, stopAt: { budgetMinor: null, maxHours: 1 },
+    };
+    const goal = await client.goals.create(input);
+    expect(await client.goals.create(input)).toEqual(goal);
+    const { program, goals } = await client.goals.list();
+    expect(program).toMatchObject({ name: "My goals", goalCount: 1, agentCount: 0, computerCount: 1 });
+    expect(goals).toEqual([goal]);
+    expect(await client.goals.get({ goalId: goal.id })).toMatchObject({ plan: { ...input, programId: program!.id } });
+  });
+
   it("sorts failed > needs you > stalled > done > on track and never prints unknown as 0", async () => {
     const { goals, program } = await createMissionFixtureClient({ now }).goals.list();
     const order = sortGoals(goals).map((goal) => goal.state);

@@ -155,6 +155,8 @@ export type GoalCreateRequest = z.input<typeof GoalCreateRequestSchema>;
 
 /** The Board records these settings before any agents start. Paths are relative to the spec computer. */
 export const BoardGoalCreateRequestSchema = GoalCreateRequestSchema.omit({ computerId: true }).extend({
+  /** Omit to file under the owner's default Board program. */
+  programId: MissionId.optional(),
   clientRequestId: z.string().uuid(),
   specPath: z.string().min(1).max(512).refine(path =>
     !/[\\:\x00-\x1f]/.test(path) && path.split("/").every(part => !!part && part !== "." && part !== "..")).optional(),
@@ -166,10 +168,11 @@ export const BoardGoalCreateRequestSchema = GoalCreateRequestSchema.omit({ compu
   stopAt: z.strictObject({ budgetMinor: z.number().int().positive().max(5000).nullable(), maxHours: z.number().int().positive().max(8).nullable() }),
 }).refine(input => Boolean(input.specPath) === Boolean(input.specComputerId));
 export type BoardGoalCreateRequest = z.input<typeof BoardGoalCreateRequestSchema>;
+export const BoardGoalPlanSchema = BoardGoalCreateRequestSchema.safeExtend({ programId: MissionId });
 
 export const GoalDetailSchema = z.strictObject({
   goal: GoalSummarySchema,
-  plan: BoardGoalCreateRequestSchema.optional(),
+  plan: BoardGoalPlanSchema.optional(),
   orchestration: z.strictObject({
     state: z.enum(["awaiting_approval", "approved", "paused", "expired"]),
     allPaused: z.boolean(),
