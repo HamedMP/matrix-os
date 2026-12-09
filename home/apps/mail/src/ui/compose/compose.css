@@ -54,7 +54,9 @@
 .mail-compose__toolbar .oui-toolbar__icon, .mail-compose__toolbar .oui-toolbar__icon svg { width: 14px; height: 14px; }
 .mail-compose__toolbar .oui-toolbar__button.is-pressed { background: transparent; color: var(--mail-ins-ink); }
 .mail-compose__review .oui-review { gap: 10px; padding: 0; }
-.mail-compose__review .oui-review__nav .oui-icon-button { display: none; }
+/* Previous/Next stay: they are the only way to reach a later change (M.2 shows one change, so they sit quietly). */
+.mail-compose__review .oui-review__nav .oui-icon-button { width: 20px; height: 20px; }
+.mail-compose__review .oui-review__nav .oui-icon-button:disabled { display: none; }
 .mail-compose__review .oui-review__counter { min-width: 0; font-size: 12px; font-weight: 500; text-align: left; }
 .mail-compose__review .oui-review__detail { font-size: 12px; }
 .mail-compose__review .oui-review__actions { gap: 10px; }

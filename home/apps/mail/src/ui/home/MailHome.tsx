@@ -24,8 +24,10 @@ export interface MailHomeProps {
   onOpenInbox: () => void;
   /** Ask a rabbit (MAIL-7): runs the request in the Mail agent; drafts stay drafts until the owner sends. */
   onAskRabbit?: (text: string) => void;
-  /** Only this mailbox's conversations (the header's account switcher); all mailboxes when absent. */
+  /** Only this mailbox's conversations and saved draft (the header's account switcher); all mailboxes when absent. */
   accountId?: string;
+  /** "Open all": leaves the home for the chosen mailbox's inbox. Defaults to `onOpenInbox`. */
+  onOpenAll?: () => void;
 }
 
 const RABBIT_SUGGESTIONS = ["Summarize newsletters", "Find receipts for November", "Who am I waiting on?"] as const;
@@ -50,7 +52,7 @@ function savedAgo(savedAt: number | null, now: number): string {
   return `Draft saved ${hours} ${hours === 1 ? "hour" : "hours"} ago`;
 }
 
-export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRabbit, accountId }: MailHomeProps) {
+export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRabbit, accountId, onOpenAll = onOpenInbox }: MailHomeProps) {
   const inbox = state.views[viewKeyOf(UNIFIED_INBOX)];
   const synced = inbox !== undefined && inbox.loadedAt !== null;
   const threads = useMemo(
@@ -61,7 +63,7 @@ export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRa
   );
   const summary = useMemo(() => triage(synced ? threads : [], ownAddresses, now), [synced, threads, ownAddresses, now]);
   const sentence = triageSentence(summary);
-  const draft = Object.values(state.drafts).find((entry) => !entry.open && entry.savedRevision > 0) ?? null;
+  const draft = Object.values(state.drafts).find((entry) => !entry.open && entry.savedRevision > 0 && (!accountId || entry.accountId === accountId)) ?? null;
   const basis = `Based on the last ${summary.basedOn} conversations.`;
   const own = useMemo(() => new Set(ownAddresses.map((address) => address.toLowerCase())), [ownAddresses]);
 
@@ -114,7 +116,7 @@ export function MailHome({ state, store, ownAddresses, now, onOpenInbox, onAskRa
                     ))}
                   </ul>
                 )}
-                {items.length > 0 && <button type="button" className="oui-button oui-button--ghost mail-home__all" onClick={onOpenInbox}>Open all</button>}
+                {items.length > 0 && <button type="button" className="oui-button oui-button--ghost mail-home__all" onClick={onOpenAll}>Open all</button>}
               </section>
             );
           })}

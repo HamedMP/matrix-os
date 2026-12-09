@@ -32,7 +32,8 @@
   display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0 12px 12px; padding: 10px 12px;
   border: 1px solid var(--app-border); border-radius: 10px; background: var(--app-card);
 }
-.mail-agent .oui-agent__input { flex: 1; width: auto; min-width: 0; min-height: 16px; height: 16px; padding: 0; border: 0; border-radius: 0; resize: none; background: transparent; font-size: 12px; line-height: 16px; overflow: hidden; }
+/* One line at rest (M.3); grows with a longer question up to five lines, then scrolls. */
+.mail-agent .oui-agent__input { flex: 1; width: auto; min-width: 0; min-height: 16px; height: auto; max-height: 80px; padding: 0; border: 0; border-radius: 0; resize: none; background: transparent; font-size: 12px; line-height: 16px; overflow-y: auto; field-sizing: content; }
 /* M.3 shows only the stacked actions before the first answer; the safety note moves to the header's info tip. */
 .mail-agent.has-agent .oui-agent__hint > p { display: none; }
 .mail-agent.has-agent:not(.has-context) .oui-agent__hint .oui-agent__suggestions { display: none; }

@@ -165,8 +165,16 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
     </div>
   ) : undefined;
 
+  // One mailbox drives the home: its conversations, its saved draft, Open all and New message.
+  const homeAccount = homeAccountId ?? entries[0]?.account.id;
+  const scopeHome = entries.length > 1 && homeAccount !== undefined;
+  const openHomeInbox = () => {
+    setHomeOpen(false);
+    const inbox = scopeHome ? state.folders[homeAccount]?.find((folder) => folder.role === "inbox") : undefined;
+    void store.openView(inbox ? { kind: "folder", accountId: homeAccount, folderId: inbox.id } : { kind: "unified", role: "inbox" });
+  };
   const newMessage = (
-    <button type="button" className="oui-button oui-button--primary" onClick={() => store.compose()}>
+    <button type="button" className="oui-button oui-button--primary" onClick={() => store.compose(homeOpen && scopeHome ? homeAccount : undefined)}>
       <PenLine size={12} aria-hidden="true" /> New message
     </button>
   );
@@ -175,7 +183,7 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
     <>
       <AccountSwitcher
         accounts={entries.map((entry) => entry.account)}
-        activeId={homeAccountId ?? entries[0]?.account.id ?? ""}
+        activeId={homeAccount ?? ""}
         unread={selectInboxUnread(state)}
         comingSoon={comingSoon}
         onSelect={setHomeAccountId}
@@ -238,8 +246,8 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
           second={homeOpen ? (
             <section className="mail-home-pane" aria-label="Mail home">
               <MailHome
-                state={state} store={store} ownAddresses={ui.ownAddresses} now={now()} onOpenInbox={() => setHomeOpen(false)}
-                {...(homeAccountId && entries.length > 1 ? { accountId: homeAccountId } : {})}
+                state={state} store={store} ownAddresses={ui.ownAddresses} now={now()} onOpenInbox={() => setHomeOpen(false)} onOpenAll={openHomeInbox}
+                {...(scopeHome ? { accountId: homeAccount } : {})}
                 {...(agent ? { onAskRabbit: (text: string) => { setAgentOpen(true); void agent.ask(text); } } : {})}
               />
             </section>

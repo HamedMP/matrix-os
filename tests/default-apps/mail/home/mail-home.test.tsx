@@ -4,7 +4,13 @@
  * buckets over the synced inbox only, counts from code, and the Home entry
  * above the mailboxes. Renderer tests over the real store with a fake provider.
  */
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import React from "react";
+import { ToastProvider } from "../../../../home/apps/_shared/office-ui";
+import { createMailStore, noMailCache } from "../../../../home/apps/mail/src/model";
+import { MailWorkspace } from "../../../../home/apps/mail/src/ui/MailWorkspace";
+import { FakeProvider } from "../model/fake-provider";
+import { fakeBridge } from "../ui/harness";
 import { afterEach, describe, expect, it } from "vitest";
 import { triage, triageSentence, bucketOf, waitingAge } from "../../../../home/apps/mail/src/ui/home/triage-buckets";
 import { GMAIL, GMAIL_FOLDERS, message, summary, thread } from "../model/fixtures";
@@ -104,6 +110,52 @@ describe("Mail home", () => {
     fireEvent.click(screen.getByRole("button", { name: /Invoice overdue/ }));
     expect(screen.queryByRole("region", { name: "Mail home" })).toBeNull();
     expect(screen.getByRole("region", { name: "Reading pane" })).toBeTruthy();
+  });
+});
+
+describe("Mail home with two mailboxes", () => {
+  const WORK = { id: "gmail:work@example.com", provider: "gmail" as const, address: "work@example.com", displayName: "Work" };
+
+  async function renderTwo() {
+    const personal = new FakeProvider(GMAIL_FOLDERS);
+    personal.pageSize = 50;
+    personal.lists.INBOX = threads;
+    const work = new FakeProvider(GMAIL_FOLDERS);
+    work.pageSize = 50;
+    work.lists.INBOX = [summary("w1", { accountId: WORK.id, subject: "Work invoice", lastFrom: ada, participants: [ada, { address: WORK.address }], lastMessageAt: hoursAgo(1) })];
+    const entries = [{ account: GMAIL, provider: personal }, { account: WORK, provider: work }];
+    const store = createMailStore({ accounts: entries, cache: noMailCache, now: () => NOW, timeZone: "UTC", pageSize: 50 });
+    render(<ToastProvider><MailWorkspace store={store} entries={entries} bridge={fakeBridge()} now={() => NOW} timeZone="UTC" ai={null} /></ToastProvider>);
+    await act(async () => {
+      await store.start();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    return store;
+  }
+
+  // Fault: home counts every mailbox while the switcher names one, or switching leaves the old mailbox's rows.
+  it("scopes the home to the mailbox the switcher shows", async () => {
+    await renderTwo();
+    const home = screen.getByRole("region", { name: "Mail home" });
+    expect(within(home).queryByText("Work invoice")).toBeNull();
+    expect(within(home).getByText("Invoice overdue")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Mailbox: Me" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Mailboxes" })).getByRole("button", { name: /^Work/ }));
+    expect(within(home).getByText("Work invoice")).toBeTruthy();
+    expect(within(home).queryByText("Invoice overdue")).toBeNull();
+  });
+
+  // Fault: New message and Open all ignore the chosen mailbox (wrong sender, another mailbox's list).
+  it("composes from and opens the chosen mailbox", async () => {
+    const store = await renderTwo();
+    fireEvent.click(screen.getByRole("button", { name: "Mailbox: Me" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Mailboxes" })).getByRole("button", { name: /^Work/ }));
+    fireEvent.click(screen.getByRole("button", { name: "New message" }));
+    expect(Object.values(store.getSnapshot().drafts).map((draft) => draft.accountId)).toEqual([WORK.id]);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("region", { name: /Needs reply/ })).getByRole("button", { name: "Open all" }));
+    });
+    expect(store.getSnapshot().activeView).toContain(WORK.id);
   });
 });
 
