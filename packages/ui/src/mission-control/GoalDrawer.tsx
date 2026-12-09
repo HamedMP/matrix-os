@@ -142,6 +142,8 @@ function sinceText(prefix: string, at: string | null, now: Date): string {
   return at ? `${prefix} · ${ago(at, now)}` : "—";
 }
 
+const NEEDS_OWNER: ReadonlySet<string> = new Set(["awaiting_approval", "paused", "expired"]);
+
 function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; computers?: readonly PlanComputer[]; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
   const { goal, stall, layers, findings, qa, children, sources, archive } = detail;
   // Nudge and Move only target the agent the stall names; no match hides them.
@@ -149,11 +151,12 @@ function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reloa
   const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
   return (
     <>
-      {detail.plan && !archive && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
+      {/* The plan block appears only while it needs the owner (approve, paused, time limit); 85.2 shows a running goal without it. */}
+      {detail.plan && !archive && (NEEDS_OWNER.has(detail.orchestration?.state ?? "") || detail.orchestration?.allPaused === true) && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
       {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
       {stall && stalledChild ? <StallCallout client={client} stall={stall} child={stalledChild} now={now} onOpenAgent={onOpenAgent} onMove={onMove} /> : null}
       <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${ago(goal.specChangedAt, now)}` : "—"}</span></div>
-      <div className="mc-row"><FileText aria-hidden /><span className="mc-truncate sx-mono">{goal.specPath ?? "No spec linked"}</span></div>
+      <div className="mc-row"><FileText aria-hidden />{goal.specPath ? <span className="mc-truncate sx-mono">{goal.specPath}</span> : <span className="mc-truncate">No spec linked</span>}</div>
       <div className="mc-block-head">
         <span>{goal.layersPlanned > 0 ? `Layers · ${goal.layersDone} of ${goal.layersPlanned} merged` : "Layers"}</span>
         <span>{sinceText(sources.layers.source === "github" ? "from GitHub" : "reported by agents", sources.layers.observedAt, now)}</span>

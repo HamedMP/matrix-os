@@ -303,6 +303,26 @@ it("reviews and approves the exact stored plan revision through the human client
   await waitFor(() => expect(pause).toHaveBeenCalledWith({ paused: true }));
 });
 
+// Referee (85.2): the plan block shows only when the owner has to act on it; otherwise the drawer is Figma's
+// header, spec, layers, findings, QA and agents. "No spec linked" is prose, not a path.
+it("shows the plan only while it needs the owner, and writes 'No spec linked' in body text", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Quiet plan", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    clientRequestId: "0f8d5a3e-2b7c-4c1e-9a6d-3e5f7a9b1c2d" });
+  for (const [state, shown] of [[undefined, false], ["approved", false], ["awaiting_approval", true], ["paused", true]] as const) {
+    const human = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+      ...await api.goals.get(...args), ...(state ? { orchestration: { state, allPaused: false } } : {}),
+    }) } };
+    render(<GoalDrawer client={human} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+    const spec = await screen.findByText("No spec linked");
+    expect(spec.className).not.toContain("sx-mono");
+    expect(screen.queryByRole("region", { name: "Orchestration plan" }) !== null).toBe(shown);
+    cleanup();
+  }
+});
+
 it("requires a human spend limit when unset and hides approval when conductor status is unavailable", async () => {
   const { GoalPlan } = await import("../../../packages/ui/src/mission-control/GoalPlan.js");
   const api = client();

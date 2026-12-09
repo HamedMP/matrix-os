@@ -288,3 +288,7 @@ p.mc-note svg { color: var(--studio-text-muted); }
 .mc-empty-title { margin: 0; font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); }
 .mc-empty-text { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .mc-empty-board .sx-row-actions { margin-top: var(--studio-space-2); }
+
+/* Referee 85.2: in Agents › Board the drawer is a full-height panel flush right. The Board stops being the sheet's
+   positioning box, so the sheet anchors to the Agents page (position: relative) instead of the inset board panel. */
+.mc-root[data-chrome="board"] { position: static; }
