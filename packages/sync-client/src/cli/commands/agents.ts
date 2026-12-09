@@ -1,3 +1,4 @@
+import { AGENTS_MANUAL } from "../agents-manual.js";
 import { randomUUID } from "node:crypto";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { defineCommand, type ArgsDef, type CommandDef } from "citty";
@@ -36,6 +37,7 @@ function commandFor(name: GatewayCallName, binding: PublicApiBinding): CommandDe
   for (const [field, info] of Object.entries(fields)) {
     options[dash(field)] = { type: info.type === "boolean" ? "boolean" : "string" };
   }
+  if (name === "agents.events") options.follow = { type: "boolean" };
   if (fields.labels) options.label = { type: "string", multiple: true };
   if (fields.options) options.option = { type: "string", multiple: true };
   if (fields.clientRequestId) options["request-id"] = { type: "string" };
@@ -61,10 +63,23 @@ function commandFor(name: GatewayCallName, binding: PublicApiBinding): CommandDe
           if (split < 1) throw invalid();
           return [String(label).slice(0, split), String(label).slice(split + 1)];
         }));
+        if (name === "agents.events" && values.follow) payload.timeoutMs = 8000;
         if (fields.clientRequestId) payload.clientRequestId ??= values["request-id"] ?? randomUUID();
         const parsed = operation.input.safeParse(payload);
         if (!parsed.success) throw invalid();
         client = await cliApiClient({ ...values, computer: values.on ?? values.computer }, { gateway: true });
+        if (name === "agents.events" && values.follow) {
+          let after = payload.after as number | undefined;
+          for (;;) {
+            const page = await client.call("agents.events", { after, timeoutMs: 8000 });
+            for (const entry of page.events) console.log(JSON.stringify(entry));
+            if (page.reason !== "events" && page.reason !== "timeout") {
+              console.log(JSON.stringify({ reason: page.reason, cursor: page.cursor }));
+              return;
+            }
+            after = page.cursor;
+          }
+        }
         const result = await client.call(name, parsed.data);
         console.log(values.json ? formatCliSuccess(result as Record<string, unknown>) : JSON.stringify(result, null, 2));
       } catch (error: unknown) {
@@ -86,5 +101,9 @@ for (const [name, binding] of Object.entries(PUBLIC_API_BINDINGS) as [GatewayCal
 
 export const agentsCommand = defineCommand({
   meta: { name: "agents", description: "Coordinate agents on a Matrix computer" },
+  args: { skill: { type: "boolean", description: "Print the orchestration manual" } },
   subCommands: verbs,
+  run: ({ args, rawArgs }) => {
+    if (args.skill || !rawArgs.length) console.log(AGENTS_MANUAL);
+  },
 });

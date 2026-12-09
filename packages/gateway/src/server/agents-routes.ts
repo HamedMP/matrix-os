@@ -164,6 +164,12 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const start = (): Promise<AgentOrchestrationServices | null> => ready ??= startable && options.db
     ? createAgentOrchestrationServices({
       db: options.db as Kysely<AgentsDatabase>, ownerId: owners[0]!, computerId,
+      ...(terminalAgents ? { readTerminal: async (ref: TabRef, incarnation: string, lines: number) => {
+        const matches = async () => (await terminalAgents.verbs.get(ref)).tab.incarnation === incarnation;
+        if (!await matches()) return null;
+        const read = await terminalAgents.verbs.read(ref, { lines });
+        return await matches() ? read : null;
+      } } : {}),
       ...(terminalEvents ? { terminalEvents } : {}),
       ...(runner ? { runner } : {}),
       ...(options.homePath ? { homePath: options.homePath } : {}),

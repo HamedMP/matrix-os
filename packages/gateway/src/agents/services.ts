@@ -1,3 +1,4 @@
+import { createAgentObservations, type ReadAgentTerminal } from "./observations.js";
 import type { Kysely } from "kysely";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
 import { bootstrapAgentsDatabase, type AgentsDatabase } from "./database.js";
@@ -34,6 +35,7 @@ export interface AgentOrchestrationServices {
   approvalDecisions: ApprovalDecisionPort;
   spawn: SpawnService;
   nodes: NodesService;
+  observations: ReturnType<typeof createAgentObservations>;
   waitGraph: WaitGraphService;
   watchdog: Watchdog;
   races: RaceService;
@@ -60,6 +62,7 @@ export async function createAgentOrchestrationServices(options: {
   terminalEvents?: TerminalEventHub;
   /** Starts agents in terminal tabs (terminal-agent `agents.run`); spawning is unavailable without it. */
   runner?: SpawnRunner;
+  readTerminal?: ReadAgentTerminal;
   homePath?: string;
   /** Terminal verbs for send/stop (terminal-agent verbs and the runtime). */
   sendText?: (ref: TabRef, text: string) => Promise<void>;
@@ -181,6 +184,7 @@ export async function createAgentOrchestrationServices(options: {
     computerId: options.computerId,
     inbox,
     approvals,
+    observations: createAgentObservations(db, stream, options.readTerminal),
     approvalDecisions: createApprovalDecisionPort(approvals, ownerId),
     spawn,
     nodes,

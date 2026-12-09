@@ -3,6 +3,7 @@ import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
+  AgentWaitInputSchema, AgentWaitResultSchema, AgentReadInputSchema, AgentReadResultSchema, AgentEventPageInputSchema, AgentEventPageSchema,
   AddReviewCommentsRequestSchema, AskDecisionRequestSchema, BroadcastRequestSchema, BroadcastResponseSchema, ChooseDecisionRequestSchema,
   CreateReviewBatchRequestSchema, ReviewBatchResponseSchema, SendReviewBatchRequestSchema, DecideApprovalRequestSchema, DecideApprovalResponseSchema,
   DecisionResponseSchema, InboxActRequestSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
@@ -32,6 +33,9 @@ export const SCOPES = {
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const OPERATIONS = {
+  "agents.nodes.read": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "terminal.observe", input: AgentReadInputSchema, output: AgentReadResultSchema },
+  "agents.events": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read", input: AgentEventPageInputSchema, output: AgentEventPageSchema },
+  "agents.wait": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read", input: AgentWaitInputSchema, output: AgentWaitResultSchema },
   "agents.inbox.list": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "agents.read",
     input: z.strictObject({
@@ -111,6 +115,9 @@ export const OPERATIONS = {
 
 const read = ["app", "view", "token"] as const;
 export const BINDINGS = {
+  "agents.nodes.read": { title: "Read an agent terminal", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "read", positional: ["nodeId"], aliases: ["tail"] }, mcp: { server: "agents", name: "agents_read" } },
+  "agents.events": { title: "Read the ordered agent event stream", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "events" }, mcp: { server: "agents", name: "agents_events" } },
+  "agents.wait": { title: "Wait for an observed agent condition", stability: "beta", grantableTo: ["token"], http: true, cli: { group: "agents", verb: "wait", positional: ["nodeId"] }, mcp: { server: "agents", name: "agents_wait" } },
   "agents.inbox.list": { title: "List Activity inbox items", stability: "beta", grantableTo: read, http: true, cli: { group: "inbox", verb: "list" }, mcp: { server: "agents", name: "inbox" } },
   "agents.inbox.counts": { title: "Count Activity inbox items", stability: "beta", grantableTo: read, http: true },
   "agents.inbox.act": { title: "Act on an Activity item", stability: "beta", grantableTo: ["token"], http: true },

@@ -45,3 +45,12 @@ it.each(["profile", "token"])("sends a structured request to the selected comput
   expect(log).toHaveBeenCalledWith(expect.stringContaining('"sent":true'));
   expect(process.exitCode).toBeUndefined();
 });
+
+it("prints the harness manual without authenticating or starting a session", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  await runCommand(subCommands.agents as CommandDef, { rawArgs: ["--skill"] });
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("matrix agents wait"));
+  expect(fetcher).not.toHaveBeenCalled();
+});
