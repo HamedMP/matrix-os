@@ -51,7 +51,21 @@ export function isStoreEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 export type StoreSwitchName = "install" | "publish";
-export interface StoreSwitches { enabled(name: StoreSwitchName): Promise<boolean> }
+/**
+ * "unknown": a platform is configured and has not answered since this gateway started. A mutation
+ * reads that as off (fail closed); work that is already saved waits for an answer instead.
+ */
+export type StoreSwitchState = "on" | "off" | "unknown";
+export interface StoreSwitches {
+  enabled(name: StoreSwitchName): Promise<boolean>;
+  state(name: StoreSwitchName): Promise<StoreSwitchState>;
+  /**
+   * The platform itself refused a call as `paused` while this computer still held an allow for
+   * `name`: that allow is out of date. The switch is off, and the platform is asked again at the
+   * next question instead of after the rest of the cache lifetime.
+   */
+  refused(name: StoreSwitchName): void;
+}
 
 /** How long an answer from the platform is used before it is asked again (2773 F1: 60 s). */
 export const STORE_SWITCH_TTL_MS = 60_000;
@@ -100,16 +114,37 @@ export function createStoreSwitches(options: {
     }
   }
 
+  async function state(name: StoreSwitchName): Promise<StoreSwitchState> {
+    if (!isStoreFlagEnabled(`matrix_store_${name}`, options.env)) return "off";
+    if (!platform) return "on";
+    if (!platform.storeSwitches) return "off";
+    if (!known || now() - known.at >= ttlMs) {
+      refreshing ??= refresh(() => platform.storeSwitches!()).finally(() => { refreshing = null; });
+      await refreshing;
+    }
+    if (!known) return "unknown";
+    return known.value[name] ? "on" : "off";
+  }
+
   return {
-    async enabled(name) {
-      if (!isStoreFlagEnabled(`matrix_store_${name}`, options.env)) return false;
-      if (!platform) return true;
-      if (!platform.storeSwitches) return false;
-      if (!known || now() - known.at >= ttlMs) {
-        refreshing ??= refresh(() => platform.storeSwitches!()).finally(() => { refreshing = null; });
-        await refreshing;
-      }
-      return known?.value[name] === true;
+    // "unknown" is off for a mutation (fail closed).
+    async enabled(name) { return await state(name) === "on"; },
+    state,
+    refused(name) {
+      // Off from now on, and due: the next question asks the platform, whose answer replaces this.
+      known = { at: Number.NEGATIVE_INFINITY, value: { install: known?.value.install === true, publish: known?.value.publish === true, [name]: false } };
     },
   };
+}
+
+/**
+ * Runs a call to the platform that `name` gates there too. The platform refusing it as `paused`
+ * means the switch went off after this computer's last read: the cached allow is dropped.
+ */
+export async function notingPause<T>(switches: StoreSwitches, name: StoreSwitchName, call: () => Promise<T>): Promise<T> {
+  try { return await call(); }
+  catch (error) {
+    if (error instanceof StoreError && error.code === "paused") switches.refused(name);
+    throw error;
+  }
 }

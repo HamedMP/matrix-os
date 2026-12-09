@@ -126,12 +126,29 @@ it("keeps raw app pages away from the owner's origin in a real browser", async (
   expect(framed).toMatchObject({ origin: "null", api: "blocked", bridge: "object" });
 
   const isolated = { origin: "null", api: "blocked", storage: "blocked", worker: "blocked" };
-  for (const path of ["/apps/fixture/", "/apps/fixture/inline.html", "/files/apps/fixture/inline.html", "/api/files/blob?path=apps/fixture/inline.html"]) {
+  for (const path of ["/apps/fixture/", "/apps/fixture/inline.html"]) {
     await page.goto(`${origin}${path}`);
     expect(await readReport(), path).toMatchObject(isolated);
     await page.reload();
     expect(await readReport(), `${path} reloaded`).toMatchObject(isolated);
   }
+  // An owner-file URL opened as a page is inert: plain text under a scriptless sandbox, never run.
+  for (const path of ["/files/apps/fixture/inline.html", "/api/files/blob?path=apps/fixture/inline.html"]) {
+    const opened = (await page.goto(`${origin}${path}`))!;
+    expect(opened.headers()["content-type"], path).toContain("text/plain");
+    expect(opened.headers()["content-security-policy"], path).toContain("sandbox;");
+    expect(await page.locator("html[data-report]").count(), path).toBe(0);
+  }
+  // A legacy file app in the shell's app frame still runs, with an opaque origin.
+  await page.goto(`${origin}/`);
+  const legacy = await page.evaluate(({ src, sandbox }) => new Promise((resolve) => {
+    addEventListener("message", (event) => { if (event.data?.type === "report") resolve(event.data); });
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", sandbox);
+    frame.src = src;
+    document.body.append(frame);
+  }), { src: "/files/apps/fixture/inline.html", sandbox: APP_IFRAME_SANDBOX });
+  expect(legacy).toMatchObject(isolated);
 
   // An earlier app worker retires on its next update, also when its scope is wider than the app.
   // Only a trusted page can register one here: every isolated page above reports `worker: "blocked"`.

@@ -40,6 +40,8 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
       return { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons };
     } catch (error) {
       if (!(error instanceof StoreError)) throw error;
+      // The platform's own "the Store is paused" is an answer for the owner, not an unreadable policy.
+      if (error.code === "paused") throw error;
       console.warn("[store] org install policy unavailable", error.code);
       return "unavailable";
     }

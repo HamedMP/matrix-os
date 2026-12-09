@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
 import { StoreDraftIdSchema, StoreDraftPatchSchema, StoreError, StoreSlugSchema } from "@matrix-os/contracts/store";
 import { createStoreDrafts, type StoreDrafts } from "./drafts.js";
-import type { StoreSwitches } from "./feature-gate.js";
+import { notingPause, type StoreSwitches } from "./feature-gate.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
 /**
@@ -72,7 +72,8 @@ export function registerStorePublishRoutes(app: Hono, deps: {
       if (!ActionSchema("submit").safeParse(await readBody(c)).success) throw new StoreError("invalid_request");
       const submit = platform?.submit;
       if (!submit) throw new StoreError("unavailable");
-      return c.json(await drafts.submit(id, submission => submit(submission)));
+      // The platform gates the submission too: its `paused` means this computer's allow is out of date.
+      return c.json(await drafts.submit(id, submission => notingPause(switches, "publish", () => submit(submission))));
     } catch (error) { return mapStoreError(c, error); }
   });
 

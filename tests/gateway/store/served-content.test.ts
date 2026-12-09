@@ -7,6 +7,7 @@ import { createFilePreviewService } from "../../../packages/gateway/src/file-pre
 import { registerFileRoutes } from "../../../packages/gateway/src/server/file-routes.js";
 import { installCommunityApp, installRecordPath, writeFirstPartyInstallRecord } from "../../../packages/gateway/src/store/community-installer.js";
 import { killListPath } from "../../../packages/gateway/src/store/kill-list.js";
+import { fileCopy } from "../../../packages/gateway/src/file-ops.js";
 import { fileDelete } from "../../../packages/gateway/src/trash.js";
 
 /**
@@ -78,6 +79,14 @@ function expectInert(res: Response, label: string): void {
   expect(res.headers.get("cache-control") ?? "", label).toMatch(/no-store/);
 }
 
+/** Markup the browser will not run as a document: unsniffable plain text (or a still SVG) under a scriptless sandbox. */
+function expectInertMarkup(res: Response, label: string): void {
+  const type = res.headers.get("content-type") ?? "";
+  if (type !== "image/svg+xml" || !/\.svg/.test(label)) expect(type, label).toMatch(/^text\/plain/);
+  expect(res.headers.get("x-content-type-options"), label).toBe("nosniff");
+  expect(res.headers.get("content-security-policy"), label).toBe(SANDBOX);
+}
+
 describe("Store app code served by the owner-file routes (ENG-764)", () => {
   it.each(["apps/garden/index.html", "apps/garden/nested/page.html", "apps/garden/app.js", "apps/garden/icon.svg"])("%s is served inert on every route", async path => {
     await installGarden();
@@ -108,8 +117,8 @@ describe("Store app code served by the owner-file routes (ENG-764)", () => {
     expect((await (await app.request("/api/files/blob?path=apps%2Fgarden%2Fdata.json")).json())).toEqual({ ok: true });
   });
 
-  it("the owner's own files keep their behaviour: an app they wrote, a project page, a Made by Matrix app", async () => {
-    await installGarden();
+  /** The owner's own pages: an app they wrote, a project page, a Made by Matrix app. */
+  async function writeOwnerPages(): Promise<string[]> {
     await mkdir(join(homePath, "apps/mine"), { recursive: true });
     await writeFile(join(homePath, "apps/mine/index.html"), "<html>mine</html>");
     await writeFile(join(homePath, "apps/mine/matrix.json"), JSON.stringify({ name: "Mine", slug: "mine" }));
@@ -120,20 +129,79 @@ describe("Store app code served by the owner-file routes (ENG-764)", () => {
     await writeFile(join(homePath, "apps/notes/index.html"), "<html>notes</html>");
     await writeFile(join(homePath, "apps/notes/matrix.json"), JSON.stringify({ name: "Notes", slug: "notes", listingTrust: "first_party" }));
     await writeFirstPartyInstallRecord(homePath, "notes", { id: "matrix:notes", version: "1.0.0", worksWith: [] }, []);
+    return ["apps/mine/index.html", "projects/site/index.html", "apps/notes/index.html"];
+  }
 
-    for (const path of ["apps/mine/index.html", "projects/site/index.html", "apps/notes/index.html"]) {
-      const res = await app.request(`/files/${path}`);
+  /**
+   * Outcome: a legacy file app (apps/todo.html, a page of the owner's) still opens in its app
+   * window. Fault guarded: making markup inert for every request would blank those windows.
+   * The shell loads them in its sandboxed app frame, which the browser marks as a frame load.
+   */
+  it("the owner's own pages still run in the shell's app frame, and their other files are unchanged", async () => {
+    await installGarden();
+    for (const path of await writeOwnerPages()) {
+      const res = await app.request(`/files/${path}`, { headers: { "sec-fetch-dest": "iframe" } });
       expect(res.headers.get("content-type"), path).toBe("text/html");
-      expect(res.headers.get("content-security-policy"), path).toBeNull();
       expect(res.headers.get("content-disposition"), path).toBeNull();
-      const blob = await app.request(`/api/files/blob?path=${encodeURIComponent(path)}`);
-      expect(blob.headers.get("content-type"), path).toBe("text/html");
-      expect(blob.headers.get("content-disposition"), path).toBeNull();
+      expect(await res.text(), path).toContain("<html>");
     }
-    const svg = await app.request("/files/projects/site/logo.svg");
+    // Store code stays inert in a frame as well: it runs only behind /apps/<slug>/.
+    expectInert(await app.request("/files/apps/garden/index.html", { headers: { "sec-fetch-dest": "iframe" } }), "Store code in a frame");
+    await writeFile(join(homePath, "projects/site/app.js"), "let a = 1;");
+    await writeFile(join(homePath, "projects/site/style.css"), "a{}");
+    for (const [path, type] of [["projects/site/app.js", "application/javascript"], ["projects/site/style.css", "text/css"]]) {
+      const res = await app.request(`/files/${path}`);
+      expect(res.headers.get("content-type"), path).toBe(type);
+      expect(res.headers.get("content-disposition"), path).toBeNull();
+    }
+  });
+
+  /**
+   * Outcome: opening a file URL never runs markup on the owner's signed-in origin, whoever wrote
+   * the bytes. Fault (ENG-764 Codex r7 new P0-1): provenance comes from the destination path, so
+   * one HTML file copied out of a Store app (no manifest, no install record) was served as an
+   * active document by the generic file routes, quarantined or not.
+   */
+  it("a single file copied out of a Store app is inert on every route, with or without a kill list", async () => {
+    await installGarden();
+    expect((await fileCopy(homePath, "apps/garden/index.html", "projects/inspect/page.html")).ok).toBe(true);
+    expect((await fileCopy(homePath, "apps/garden/icon.svg", "projects/inspect/icon.svg")).ok).toBe(true);
+    for (const round of ["listed", "quarantined"]) {
+      for (const [path, bytes] of [["projects/inspect/page.html", PAGE], ["projects/inspect/icon.svg", SVG]]) {
+        for (const [label, url] of routes(path!)) {
+          for (const dest of ["document", "empty", undefined]) {
+            const res = await app.request(url, { headers: dest ? { "sec-fetch-dest": dest, accept: "text/html" } : {} });
+            expect(res.status, `${round} ${label} ${path}`).toBe(200);
+            expectInertMarkup(res, `${round} ${label} ${path} ${dest}`);
+            // The owner can still read what they copied.
+            expect(await res.text(), label).toBe(bytes);
+          }
+        }
+      }
+      await quarantine(LISTING);
+    }
+  });
+
+  it("the owner's own markup is inert outside the app frame: HTML, SVG and XML documents", async () => {
+    const pages = await writeOwnerPages();
+    await writeFile(join(homePath, "projects/site/feed.xml"), "<?xml version=\"1.0\"?><?xml-stylesheet href=\"x.xsl\"?><a/>");
+    await writeFile(join(homePath, "projects/site/page.xhtml"), "<html xmlns=\"http://www.w3.org/1999/xhtml\"><script>1</script></html>");
+    for (const path of [...pages, "projects/site/logo.svg", "projects/site/feed.xml", "projects/site/page.xhtml"]) {
+      for (const [label, url] of routes(path)) expectInertMarkup(await app.request(url), `${label} ${path}`);
+    }
+    // An image tag still shows the owner's SVG, and it keeps its cache lifetime.
+    const svg = await app.request("/files/projects/site/logo.svg", { headers: { "sec-fetch-dest": "image" } });
     expect(svg.headers.get("content-type")).toBe("image/svg+xml");
     expect(svg.headers.get("cache-control")).toContain("max-age=86400");
-    expect(svg.headers.get("content-security-policy")).toBeNull();
+    expectInertMarkup(svg, "owner .svg");
+    // A frame runs only pages: an SVG or XML document asked for by a frame stays inert.
+    for (const path of ["projects/site/logo.svg", "projects/site/feed.xml"]) {
+      expectInertMarkup(await app.request(`/files/${path}`, { headers: { "sec-fetch-dest": "iframe" } }), `framed ${path}`);
+    }
+    // The other routes have no app frame: a frame load of them is inert too.
+    for (const [label, url] of routes("projects/site/index.html").slice(1)) {
+      expectInertMarkup(await app.request(url, { headers: { "sec-fetch-dest": "iframe" } }), `framed ${label}`);
+    }
   });
 
   it("a quarantined listing's code is refused on every route, and its data files are kept readable", async () => {

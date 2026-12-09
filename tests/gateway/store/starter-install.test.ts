@@ -18,6 +18,7 @@ import { createStoreInstallPlans } from "../../../packages/gateway/src/store/ins
 import { firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
 import { installCommunityApp, ownerDatabaseHasStoreNamespace, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { createStorePlatformClient, type StorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 
 const placeholder = "__MATRIX_APP_DEFINITION__";
 const folio = { id: "folio", name: "Folio", collection: "personal", category: "Finance", description: "A ledger", tagline: "Your spending", icon: "wallet", accent: "forest", view: "finance", entity: "Expense", fields: [{ key: "amount", label: "Amount", kind: "money" }], services: [{ id: "gmail", name: "Gmail", actions: ["list_messages"] }], importGoal: "Extract receipts", highlights: ["Currency totals"] };
@@ -41,7 +42,20 @@ afterEach(async () => {
 });
 
 type AppTables = { register(app: { slug: string; name: string; tables: Record<string, never> }, beforeCommit?: () => Promise<void>): Promise<void> };
-type BuildOptions = { gallery?: AppGalleryService; appRegistry?: AppTables | null; namespaceExists?: StoreNamespaceLookup; installJobTiming?: StoreInstallJobTiming; flags?: string };
+type BuildOptions = { gallery?: AppGalleryService; appRegistry?: AppTables | null; namespaceExists?: StoreNamespaceLookup; installJobTiming?: StoreInstallJobTiming; flags?: string; platform?: StorePlatformClient };
+
+/** A platform whose only moving part is its switches answer: an answer, or null for an outage. */
+function switchPlatform(answer: { current: { install: boolean; publish: boolean } | null }): StorePlatformClient {
+  return createStorePlatformClient({
+    url: "http://platform.test", machine: { token: "t", handle: "maya" },
+    fetchImpl: async url => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/store/switches")) return answer.current ? Response.json(answer.current) : Response.json({ error: "unavailable" }, { status: 503 });
+      if (path.endsWith("/store/orgs")) return Response.json({ items: [] });
+      return new Response(null, { status: 404 });
+    },
+  });
+}
 
 const realGallery = () => createAppGalleryService({ homePath, catalogPath, templatePath });
 function buildRuntime(options: BuildOptions = {}) {
@@ -49,7 +63,7 @@ function buildRuntime(options: BuildOptions = {}) {
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const runtime = registerStoreRoutes(app, {
     // A runtime these tests leave hanging is closed in afterEach: do not wait five seconds for it.
-    installJobTiming: { shutdownMs: 50, ...options.installJobTiming }, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null,
+    installJobTiming: { shutdownMs: 50, ...options.installJobTiming }, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: options.platform ?? null,
     gallery: options.gallery ?? realGallery(), namespaceExists: options.namespaceExists,
     appRegistry: options.appRegistry === undefined ? { register: async () => undefined } : options.appRegistry as never,
     computer: { name: "Maya's Matrix", version: "2026.12.1" },
@@ -413,6 +427,60 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       const paused = buildRuntime({ flags: "all,-matrix_store_install" });
       expect(await waitForState(paused.app, id, "failed")).toMatchObject({ errorCode: "stalled" });
       expect(await readdir(homePath)).not.toContain("apps");
+    });
+
+    /**
+     * Outcome: an install that was queued when the gateway restarted still installs, even when the
+     * platform was briefly unreachable at that start. Fault (ENG-764 Codex r7 new P1-5): with no
+     * switch answer yet the gateway fails closed, and recovery read that as "installs are paused"
+     * and saved the queued job as failed / stalled, so it never ran when the platform came back.
+     */
+    it("a switch outage at the start keeps saved installs queued, and they run once the platform answers", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const answer: { current: { install: boolean; publish: boolean } | null } = { current: { install: true, publish: true } };
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const stopped = buildRuntime({ platform: switchPlatform(answer), appRegistry: { register: async () => { reached.resolve(); await never; } } });
+      const { id } = await startJob(stopped.app, "notes");
+      await reached.promise;
+      await stopped.runtime.close();
+      expect(await savedJob(id)).toMatchObject({ state: "planned" });
+
+      // The platform is unreachable when the gateway comes back: nobody knows the switch.
+      answer.current = null;
+      const restarted = buildRuntime({ platform: switchPlatform(answer), installJobTiming: { retryMs: 20 } });
+      await restarted.runtime.ready;
+      await new Promise(r => setTimeout(r, 150));
+      // Not failed, in memory or on disk, and nothing ran while the switch was unknown.
+      expect(await readJob(restarted.app, id)).toMatchObject({ state: "planned", errorCode: null });
+      expect(await savedJob(id)).toMatchObject({ state: "planned", errorCode: null });
+      expect(await readdir(homePath)).not.toContain("apps");
+      // A new install is still refused as paused meanwhile (fail closed).
+      expect((await post(restarted.app, "/api/store/installs/plan", { listingId: "matrix:folio" })).status).toBe(503);
+
+      // The platform answers "on": the saved install runs without anyone asking again.
+      answer.current = { install: true, publish: true };
+      expect(await waitForState(restarted.app, id, "installed")).toMatchObject({ launchPath: "apps/notes", errorCode: null });
+      vi.restoreAllMocks();
+    });
+
+    it("after an outage at the start, a definite 'installs are off' still ends the saved install, as before", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const answer: { current: { install: boolean; publish: boolean } | null } = { current: { install: true, publish: true } };
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const stopped = buildRuntime({ platform: switchPlatform(answer), appRegistry: { register: async () => { reached.resolve(); await never; } } });
+      const { id } = await startJob(stopped.app, "notes");
+      await reached.promise;
+      await stopped.runtime.close();
+      answer.current = null;
+      const restarted = buildRuntime({ platform: switchPlatform(answer), installJobTiming: { retryMs: 20 } });
+      await restarted.runtime.ready;
+      expect(await readJob(restarted.app, id)).toMatchObject({ state: "planned" });
+      answer.current = { install: false, publish: true };
+      expect(await waitForState(restarted.app, id, "failed")).toMatchObject({ errorCode: "stalled" });
+      expect(await readdir(homePath)).not.toContain("apps");
+      vi.restoreAllMocks();
     });
   });
 });

@@ -3,7 +3,7 @@ import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod/v4";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
-import { trashList } from "../trash.js";
+import { trashOriginalPath } from "../trash.js";
 import { installRecordPath, MAX_INSTALL_RECORD_BYTES, pathExists } from "./community-installer.js";
 import { quarantinedListings } from "./kill-list.js";
 
@@ -95,10 +95,9 @@ async function originOf(homePath: string, absolutePath: string): Promise<Origin 
   if (segments[0] === "data" && segments[1] === "store-staging" && segments[2] === "installs") origin.store = true;
   if (segments[0] === "apps" && segments.length >= 3) await addRecord(home, segments[1]!, origin);
   if (segments[0] === ".trash" && segments.length >= 3) {
-    // Trash keeps where each entry came from: an app folder, or something inside one.
-    const trashPath = `.trash/${segments[1]}`;
-    const entry = (await trashList(home)).entries.find(candidate => candidate.trashPath === trashPath);
-    const from = entry?.originalPath.replace(/^\/+/, "").split("/");
+    // Trash keeps where each entry came from: an app folder, or something inside one. Asked for
+    // this one entry: listing Trash would stat every item in it, for every file read.
+    const from = (await trashOriginalPath(home, `.trash/${segments[1]}`))?.replace(/^\/+/, "").split("/");
     if (from && from[0] === "apps" && from[1]) await addRecord(home, from[1], origin);
   }
   // The manifest the installer stamped, in any folder above the file (inside the home).
@@ -144,6 +143,52 @@ export async function storeServedFilePolicy(homePath: string, absolutePath: stri
     console.warn("[store] served-file check failed", error instanceof Error ? error.name : "UnknownError");
     return inert;
   }
+}
+
+/** Markup a browser runs as a document when it is opened: HTML, SVG and the XML family. */
+const MARKUP_EXTENSIONS = new Set([".html", ".htm", ".xhtml", ".xht", ".shtml", ".svg", ".svgz", ".xml", ".xsl", ".xslt"]);
+const MARKUP_TYPE = /^\s*(?:text\/html|(?:text|application)\/xml|[a-z]+\/[a-z0-9.-]+\+xml)\s*(?:;|$)/i;
+const PAGE_TYPE = /^\s*text\/html\s*(?:;|$)/i;
+/** What the browser says a frame asked for. A page cannot set or change it. */
+const FRAME_DESTINATIONS = new Set(["iframe", "frame"]);
+
+/** True when the browser is loading the answer into a frame (the shell's sandboxed app frame). */
+export function isFrameLoad(secFetchDest: string | undefined): boolean {
+  return secFetchDest !== undefined && FRAME_DESTINATIONS.has(secFetchDest.trim().toLowerCase());
+}
+
+/**
+ * The policy every owner-file route asks for before it returns a file's bytes.
+ *
+ * Provenance cannot follow every byte (one file copied out of a Store app carries no record), so
+ * markup is inert by default, whoever wrote it: plain text (an SVG stays an image) that the
+ * browser may not sniff, under a scriptless sandbox with nothing to load. Running a
+ * page is left to the app runtime (/apps/<slug>/) and to one deliberate path: a legacy file app
+ * that the shell loads from /files/ into its sandboxed app frame. Only that route passes
+ * `appFrame`, only for a frame load, and it never applies to SVG or XML, or to Store code.
+ */
+export async function ownerFileServedPolicy(
+  homePath: string,
+  absolutePath: string,
+  contentType?: string,
+  options: { appFrame?: boolean } = {},
+): Promise<StoreServedPolicy | null> {
+  const store = await storeServedFilePolicy(homePath, absolutePath, contentType);
+  if (store) return store;
+  const extension = extname(absolutePath).toLowerCase();
+  if (!MARKUP_EXTENSIONS.has(extension) && !(contentType !== undefined && MARKUP_TYPE.test(contentType))) return null;
+  if (options.appFrame && contentType !== undefined && PAGE_TYPE.test(contentType)) return null;
+  const svg = extension === ".svg" && (contentType === undefined || SVG_TYPE.test(contentType));
+  return {
+    blocked: false,
+    headers: {
+      // Not a download: the owner opening their own file sees its source (or the still SVG).
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": INERT_HEADERS["Content-Security-Policy"]!,
+      // An SVG keeps its type (an image tag still shows it, and cannot run it); the route keeps its cache policy.
+      "Content-Type": svg ? "image/svg+xml" : "text/plain; charset=utf-8",
+    },
+  };
 }
 
 /** The answer for code of a quarantined listing. The owner's data is untouched. */

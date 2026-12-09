@@ -74,6 +74,12 @@ function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>,
 
 /** Platform answers that prove a submission was not accepted. */
 const DEFINITE_REJECTIONS: ReadonlySet<string> = new Set(["conflict", "forbidden", "invalid_request", "not_found", "too_large", "busy"]);
+/**
+ * A refusal the platform gives before it reads the submission (publishing is paused for this
+ * owner). It proves that this attempt was not accepted, and nothing about an earlier attempt with
+ * the same request ID whose reply was lost.
+ */
+const REFUSED_UNREAD: ReadonlySet<string> = new Set(["paused"]);
 
 export function shownFindings<T extends { kind: StoreFindingKind; state: string; file: string }>(
   findings: readonly T[], excluded: readonly string[], seenGroups: readonly StoreFindingKind[] = [],
@@ -525,6 +531,8 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
      * the platform's answer afterwards.
      */
     async submit(id: string, send: (submission: StoreSubmission) => Promise<{ listingId: string; versionId: string; version: string }>): Promise<StorePublishDraft> {
+      // Whether this call created the draft's request ID (false: it retries an earlier attempt's).
+      let firstAttempt = false;
       const prepared = await withLock(id, async () => {
         const current = await get(id);
         assertIdle(current);
@@ -570,7 +578,8 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           requestId: draft.pendingRequestId ?? randomUUID(),
         };
         // Persist the request ID before sending, then reserve the draft for this live attempt.
-        if (!draft.pendingRequestId) await persist({ ...draft, pendingRequestId: submission.requestId });
+        firstAttempt = !draft.pendingRequestId;
+        if (firstAttempt) await persist({ ...draft, pendingRequestId: submission.requestId });
         submitting.add(id);
         return submission;
       });
@@ -578,8 +587,11 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         let accepted: Awaited<ReturnType<typeof send>>;
         try { accepted = await send(prepared); }
         catch (error) {
-          // A definite rejection allows edits again. An uncertain result retains the same request ID.
-          if (error instanceof StoreError && DEFINITE_REJECTIONS.has(error.code)) {
+          // A definite rejection allows edits again. An uncertain result (a timeout, a 5xx, a lost
+          // reply) retains the same request ID. A refusal given before the submission was read
+          // clears only an ID this attempt created: an earlier attempt's outcome is still unknown.
+          const definite = error instanceof StoreError && (DEFINITE_REJECTIONS.has(error.code) || (firstAttempt && REFUSED_UNREAD.has(error.code)));
+          if (definite) {
             await withLock(id, async () => {
               const draft = await get(id);
               await persist({ ...draft, pendingRequestId: undefined });

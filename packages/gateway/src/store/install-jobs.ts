@@ -6,7 +6,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { StoreCommitPendingError, assertNoAppStorageAlias, assertSlugNotHeldByAnotherListing, claimFreeStoreNamespace, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
@@ -28,6 +28,9 @@ const JOB_SWEEP_MS = 60 * 60_000;
 const NO_PROGRESS_MS = 90_000;
 const DEADLINE_MS = 10 * 60_000;
 const SHUTDOWN_MS = 5_000;
+/** Saved work that waits for an answer (a commit's result, the install switch) asks again after this long, doubling up to the cap. */
+const RETRY_MS = 1_000;
+const MAX_RETRY_MS = 60_000;
 
 const JobEntrySchema = z.strictObject({
   job: StoreInstallJobSchema,
@@ -41,6 +44,12 @@ const JobEntrySchema = z.strictObject({
   artifactVersionId: z.string().max(120).optional(),
   /** How often this job was put back in the queue after a stop interrupted it while it ran. */
   resumes: z.number().int().min(0).max(MAX_RESUMES).optional(),
+  /**
+   * The app was published and the owner database did not say whether its tables committed. The
+   * job stays "publishing" (neither installed nor failed) until the installer's checkpoint for the
+   * app is decided; it is never run again, and never timed out, in between.
+   */
+  awaitingCommit: z.literal(true).optional(),
 });
 type JobEntry = z.infer<typeof JobEntrySchema>;
 const terminal = (job: StoreInstallJob) => job.state === "installed" || job.state === "failed";
@@ -65,7 +74,7 @@ interface ActiveJob {
   noProgress: ReturnType<typeof setTimeout>;
   task: Promise<void>;
 }
-export interface StoreInstallJobTiming { deadlineMs?: number; noProgressMs?: number; shutdownMs?: number }
+export interface StoreInstallJobTiming { deadlineMs?: number; noProgressMs?: number; shutdownMs?: number; /** First wait before saved work that needs an answer asks again. */ retryMs?: number }
 
 function actionSet(caps: readonly { id: string; actions: readonly string[] }[]): string {
   return caps.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).sort().join(",");
@@ -107,7 +116,19 @@ export interface CommunityInstallDeps {
 export function createStoreInstallJobs(options: {
   gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; tables?: StoreAppRegistry | null;
   namespaceExists?: StoreNamespaceLookup;
-  now?: () => number; timing?: StoreInstallJobTiming; recovered?: Promise<void>; canResumeQueued?: () => boolean | Promise<boolean>;
+  now?: () => number; timing?: StoreInstallJobTiming; recovered?: Promise<void>;
+  /**
+   * Whether saved installs may run now (the install switch). "unknown": nobody can say yet (the
+   * platform has not answered since this start). Saved jobs then stay as they are and the question
+   * is asked again, with a growing wait: an outage is not a reason to fail them.
+   */
+  canResumeQueued?: () => boolean | "unknown" | Promise<boolean | "unknown">;
+  /**
+   * Decides the installer's checkpoint of one app whose commit result was unknown
+   * (reconcileInterruptedInstalls for that app): the app is kept or taken back, or the checkpoint
+   * stays when the database still cannot answer. Absent: only a start decides.
+   */
+  decideCommit?: (slug: string) => Promise<void>;
   mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
   onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void | Promise<void>;
 }) {
@@ -199,11 +220,121 @@ export function createStoreInstallJobs(options: {
       const entry = entries.get(id);
       if (!entry || (terminal(entry.job) && entry.job.errorCode !== "stalled")) return undefined;
       const job: StoreInstallJob = { ...entry.job, ...result, state: "installed", errorCode: null, failedStep: null, revision: entry.job.revision + 1, updatedAt: new Date(now()).toISOString() };
-      entries.set(id, { ...entry, job });
+      const { awaitingCommit: _decided, ...rest } = entry;
+      entries.set(id, { ...rest, job });
       return job;
     });
     if (next) options.onChange?.(next);
     return next;
+  }
+
+  /**
+   * The app is published and nobody can say yet whether its tables committed (the installer kept
+   * its checkpoint). The job stays "publishing", saved as waiting for that answer.
+   */
+  async function awaitCommit(id: string): Promise<void> {
+    await save(entries => {
+      const entry = entries.get(id);
+      if (!entry || terminal(entry.job)) return undefined;
+      entries.set(id, { ...entry, awaitingCommit: true });
+      return true;
+    });
+    retryDelay = options.timing?.retryMs ?? RETRY_MS;
+    scheduleRetry();
+  }
+
+  /** The commit never happened and the installer took the app back: a definite "didn't install". */
+  async function settleNotCommitted(id: string): Promise<void> {
+    const next = await save(entries => {
+      const entry = entries.get(id);
+      if (!entry || terminal(entry.job)) return undefined;
+      const job: StoreInstallJob = { ...entry.job, state: "failed", errorCode: "publish_failed", failedStep: publishingStep(entry.job), launchPath: null, revision: entry.job.revision + 1, updatedAt: new Date(now()).toISOString() };
+      const { awaitingCommit: _decided, ...rest } = entry;
+      entries.set(id, { ...rest, job });
+      return job;
+    });
+    if (next) options.onChange?.(next);
+  }
+
+  /**
+   * Settles one job that waits for its commit result from what the installer's checkpoint became.
+   * Returns false while the checkpoint is still undecided (the database cannot answer). `decide`
+   * asks for the decision first; a start has already asked for every checkpoint.
+   */
+  async function settleAwaitingCommit(entry: JobEntry, decide: boolean): Promise<boolean> {
+    if (!home) return false;
+    try {
+      if (decide && options.decideCommit) {
+        // Nothing else changes this app while its checkpoint is decided.
+        const run = () => options.decideCommit!(entry.slug);
+        await (options.mutateApp ? options.mutateApp(entry.slug, run) : run());
+      }
+      if ((await readInstallCheckpoints(home)).some(saved => saved.slug === entry.slug)) return false;
+      if (await committed(entry)) {
+        const job = await settleInstalled(entry.job.id, { stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}` });
+        if (job) await reportInstalled(job);
+      } else {
+        await settleNotCommitted(entry.job.id);
+      }
+      return true;
+    } catch (error) {
+      // Busy with another change of this app, or the files could not be read: asked again later.
+      console.warn("[store] commit result not settled yet", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  }
+
+  // Saved jobs the start could not resume because nobody knew the install switch (bounded by the saved jobs).
+  const deferred = new Set<string>();
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = options.timing?.retryMs ?? RETRY_MS;
+  let retrying: Promise<void> | null = null;
+
+  function scheduleRetry(): void {
+    if (closed || retryTimer) return;
+    retryTimer = setTimeout(() => { retryTimer = undefined; void retryWaiting(); }, retryDelay);
+    retryTimer.unref();
+    retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
+  }
+
+  /** Asks again for everything saved work waits on. One pass at a time; it never rejects. */
+  function retryWaiting(): Promise<void> {
+    retrying ??= (async () => {
+      let waiting = false;
+      for (const entry of [...jobs.values()]) {
+        if (closed) return;
+        if (entry.awaitingCommit && !terminal(entry.job) && !await settleAwaitingCommit(entry, true)) waiting = true;
+      }
+      if (!closed && deferred.size > 0 && !await resumeSaved([...deferred])) waiting = true;
+      if (waiting) scheduleRetry();
+      else retryDelay = options.timing?.retryMs ?? RETRY_MS;
+    })().catch((error: unknown) => {
+      console.warn("[store] waiting installs could not be checked", error instanceof Error ? error.name : "UnknownError");
+      scheduleRetry();
+    }).finally(() => { retrying = null; });
+    return retrying;
+  }
+
+  /**
+   * Puts saved jobs (queued, or interrupted while they ran) back in the queue when the install
+   * switch allows it. Returns false when the switch is not known yet: the jobs are left exactly
+   * as saved, to be asked about again. A definite "off" ends them (`stalled`), as before.
+   */
+  async function resumeSaved(ids: readonly string[]): Promise<boolean> {
+    for (const id of ids) {
+      const entry = jobs.get(id);
+      if (!entry || terminal(entry.job) || entry.awaitingCommit) { deferred.delete(id); continue; }
+      const allowed = (await options.canResumeQueued?.()) ?? true;
+      if (closed) return true;
+      if (allowed === "unknown") { deferred.add(id); continue; }
+      deferred.delete(id);
+      const resumable = allowed && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
+      const job = resumable ? await interrupted(id) : await transition(id, stalled(entry.job));
+      const request = job?.state === "planned" ? queuedRequest(jobs.get(job.id)!) : undefined;
+      if (request) queue.push(request);
+    }
+    pump();
+    return deferred.size === 0;
   }
 
   /** After the result is saved. A report that fails is logged: the install itself succeeded. */
@@ -221,6 +352,8 @@ export function createStoreInstallJobs(options: {
     const next = await save(entries => {
       const entry = entries.get(id);
       if (!entry || terminal(entry.job)) return undefined;
+      // Published and waiting for its commit result: settled from its checkpoint, never run again.
+      if (entry.awaitingCommit) return undefined;
       if (entry.job.state === "planned" && entry.inputs) return entry.job;
       const resumes = (entry.resumes ?? 0) + 1;
       const patch = entry.inputs && resumes <= MAX_RESUMES
@@ -259,13 +392,18 @@ export function createStoreInstallJobs(options: {
           continue;
         }
         if (terminal(entry.job)) continue;
+        if (entry.awaitingCommit) {
+          // Its app was published and the commit result was unknown. `options.recovered` has asked
+          // the database: the checkpoint is gone (taken back: not installed), or still undecided.
+          if (!await settleAwaitingCommit(entry, false)) scheduleRetry();
+          continue;
+        }
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
-        // back, so it runs again from its saved inputs. Not while installs are paused.
-        const resumable = (await options.canResumeQueued?.()) !== false && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
-        const job = resumable ? await interrupted(entry.job.id) : await transition(entry.job.id, stalled(entry.job));
-        const request = job?.state === "planned" ? queuedRequest(jobs.get(job.id)!) : undefined;
-        if (request) queue.push(request);
+        // back, so it runs again from its saved inputs. Not while installs are paused; and while
+        // nobody can say whether they are (no switch answer yet), it stays saved as it is.
+        await resumeSaved([entry.job.id]);
       }
+      if (deferred.size > 0) scheduleRetry();
       pump();
     } catch (error) {
       console.warn("[store] install progress recovery failed", error instanceof Error ? error.name : "UnknownError");
@@ -424,6 +562,9 @@ export function createStoreInstallJobs(options: {
       });
       return { launchPath: result.path, stepsDone: 5 };
     } catch (error) {
+      // Published, and the commit's result is unknown: not a failure and not a timeout. The job
+      // waits (even when its deadline passed meanwhile) and is settled from the checkpoint.
+      if (error instanceof StoreCommitPendingError) { await awaitCommit(id); return; }
       if (signal.aborted) return;
       const codes: StoreInstallFailureCode[] = ["download_failed", "verify_failed", "tables_failed", "grants_failed", "publish_failed"];
       const code = codes[Math.min(step, 4)]!;
@@ -493,7 +634,7 @@ export function createStoreInstallJobs(options: {
         }).then(async () => {
           // The watchdog left a publication open (expire). Its outcome is known now: not published.
           const entry = jobs.get(id);
-          if (timedOut && !published && entry) await transition(id, stalled(entry.job));
+          if (timedOut && !published && entry && !entry.awaitingCommit) await transition(id, stalled(entry.job));
         }).catch((error: unknown) => {
           console.warn("[store] install failure could not be saved", error instanceof Error ? error.name : "UnknownError");
         }).finally(() => {
@@ -511,7 +652,10 @@ export function createStoreInstallJobs(options: {
 
   async function drain(): Promise<void> {
     queue.length = 0;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = undefined;
     await ready;
+    await retrying;
     await writes;
     const drained = Promise.all([...unsettled].map(work => work.task));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -533,6 +677,9 @@ export function createStoreInstallJobs(options: {
     async start(stored: StoredPlan, skipped: readonly string[]): Promise<StoreInstallJob> {
       await ready;
       if (closed) throw new StoreError("busy");
+      // A start is only accepted once the install switch answered "on": the saved installs that
+      // waited for that answer go first, now.
+      if (deferred.size > 0) await retryWaiting();
       if (stored.plan.incompatible) throw new StoreError("incompatible");
       if (!stored.listing.firstParty && !options.community) throw new StoreError("unavailable");
       const result = await save(entries => {

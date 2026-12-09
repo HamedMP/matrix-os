@@ -15,6 +15,7 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
   let slug: string;
   let db: AppDb;
   let reader: AppDb;
+  let readerKysely: ReturnType<typeof createAppDb>["kysely"];
   let registry: AppRegistry;
   /** Asked on another connection, as a gateway does after a restart. */
   let committedFor: (token: string) => Promise<boolean>;
@@ -32,7 +33,10 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
     db = created.db;
     const second = createAppDb(url!);
     reader = second.db;
-    committedFor = token => hasAppCommit(second.kysely, slug, token);
+    readerKysely = second.kysely;
+    // The registry's bounded lookup (its own transaction, a statement timeout), on the other pool.
+    const asked = createAppRegistry(second.db, second.kysely);
+    committedFor = token => asked.hasCommit(slug, token);
     await db.bootstrap();
     registry = createAppRegistry(db, created.kysely);
     await registry.register({ slug, name: "Todo", version: "1.0.0", tables: V1 });
@@ -65,18 +69,16 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
     const rolledBack = randomUUID();
     const kept = randomUUID();
     try {
-      let during: boolean | undefined;
       await expect(registry.register({ slug, name: "Todo", version: "2.0.0", tables: V2, commitToken: rolledBack }, async () => {
-        during = await committedFor(rolledBack);
         throw new Error("gateway stopped");
       })).rejects.toThrow("gateway stopped");
-      expect(during).toBe(false);
       expect(await committedFor(rolledBack)).toBe(false);
       // The registry answers the same question for the running gateway (a rejected COMMIT, Codex r6).
       expect(await registry.hasCommit(slug, rolledBack)).toBe(false);
+      // A marker that was never written is read without the table lock too.
+      expect(await hasAppCommit(readerKysely, slug, randomUUID())).toBe(false);
 
-      await registry.register({ slug, name: "Todo", version: "2.0.0", tables: V2, commitToken: kept }, async () => { during = await committedFor(kept); });
-      expect(during).toBe(false);
+      await registry.register({ slug, name: "Todo", version: "2.0.0", tables: V2, commitToken: kept });
       expect(await committedFor(kept)).toBe(true);
       expect(await registry.hasCommit(slug, kept)).toBe(true);
       expect(await committedFor(rolledBack)).toBe(false);
@@ -88,6 +90,50 @@ describe.skipIf(!url)("app registration is one transaction on the real PostgreSQ
       await db.raw("DELETE FROM public._app_commits WHERE slug = $1", [slug]); // bootstrap created the table
     }
   });
+
+  /**
+   * Outcome: an install whose commit acknowledgement was lost is never rolled back while
+   * PostgreSQL is still finishing that commit. Fault (Codex r7, r4 P1-3 partial): the marker lookup
+   * was a plain SELECT, so a second connection saw "no marker" during the original transaction and
+   * the installer took the new app back just before the commit became visible.
+   */
+  it("a lookup made while the registration is still open waits for its end, and never answers 'not committed' early", async () => {
+    const token = randomUUID();
+    try {
+      let early: Promise<boolean> | undefined;
+      let settledEarly = false;
+      await registry.register({ slug, name: "Todo", version: "2.0.0", tables: V2, commitToken: token }, async () => {
+        early = committedFor(token);
+        void early.then(() => { settledEarly = true; }, () => { settledEarly = true; });
+        await new Promise(resolve => setTimeout(resolve, 400));
+        expect(settledEarly).toBe(false);
+      });
+      // Asked before the commit, answered after it: the marker is there.
+      expect(await early).toBe(true);
+
+      // A transaction that outlasts the lookup's time limit gets no answer at all (not "no").
+      const slow = randomUUID();
+      let undecided: Promise<unknown> | undefined;
+      await registry.register({ slug, name: "Todo", version: "2.0.1", tables: V2, commitToken: slow }, async () => {
+        undecided = committedFor(slow).then(answer => ({ answer }), (error: unknown) => ({ error }));
+        await undecided;
+      });
+      expect(await undecided).toHaveProperty("error");
+      expect(await committedFor(slow)).toBe(true);
+
+      // A rolled-back registration releases the lookup with "not committed".
+      const lost = randomUUID();
+      let after: Promise<boolean> | undefined;
+      await expect(registry.register({ slug, name: "Todo", version: "2.0.2", tables: V2, commitToken: lost }, async () => {
+        after = committedFor(lost);
+        await new Promise(resolve => setTimeout(resolve, 200));
+        throw new Error("connection lost");
+      })).rejects.toThrow("connection lost");
+      expect(await after).toBe(false);
+    } finally {
+      await db.raw("DELETE FROM public._app_commits WHERE slug = $1", [slug]);
+    }
+  }, 20_000);
 
   it("nothing is visible to other connections until beforeCommit succeeded, and nothing is kept when it fails", async () => {
     const before = await state();
