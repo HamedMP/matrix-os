@@ -259,9 +259,33 @@ pub(crate) mod testing {
     /// A core that answers one connection with `hello_line`, then follows
     /// `after`. Returns the calls it received on channel 0.
     pub fn fake_core(socket: &Path, hello_line: &str, after: After) -> std::thread::JoinHandle<Vec<String>> {
+        fake_core_serving(socket, hello_line, after, 1)
+    }
+
+    /// The same, for `connections` connections one after another. The
+    /// socket file is removed when the core is done, as a real core does.
+    pub fn fake_core_serving(
+        socket: &Path,
+        hello_line: &str,
+        after: After,
+        connections: usize,
+    ) -> std::thread::JoinHandle<Vec<String>> {
         let listener = UnixListener::bind(socket).unwrap();
         let hello_line = hello_line.to_string();
+        let socket = socket.to_path_buf();
         std::thread::spawn(move || {
+            let mut calls = Vec::new();
+            for _ in 0..connections {
+                calls.extend(serve_one(&listener, &hello_line, after));
+            }
+            drop(listener);
+            let _ = std::fs::remove_file(socket);
+            calls
+        })
+    }
+
+    fn serve_one(listener: &UnixListener, hello_line: &str, after: After) -> Vec<String> {
+        {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut stream = stream;
@@ -292,7 +316,7 @@ pub(crate) mod testing {
                 }
             }
             calls
-        })
+        }
     }
 
     pub fn hello(version: &str) -> String {

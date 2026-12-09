@@ -215,6 +215,11 @@ impl<R: Read> Read for Capped<R> {
 /// (created new, `0755`). Every other entry is ignored and nothing is ever
 /// written to a path taken from the archive.
 pub fn extract_binary(archive: impl Read, dest: &Path) -> Result<()> {
+    extract_named(archive, "matrix-node", dest)
+}
+
+/// The same for a single file called `name` at the top of the archive.
+pub fn extract_named(archive: impl Read, name: &str, dest: &Path) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let unusable =
         || Error::remote("The update archive is not a valid matrix-node package. Nothing was installed.");
@@ -229,9 +234,8 @@ pub fn extract_binary(archive: impl Read, dest: &Path) -> Result<()> {
     let outcome = (|| -> Result<()> {
         for entry in tar.entries().map_err(|_| unusable())? {
             let mut entry = entry.map_err(|_| unusable())?;
-            let named_like_binary = entry
-                .path()
-                .is_ok_and(|path| path == Path::new("matrix-node") || path == Path::new("./matrix-node"));
+            let named_like_binary =
+                entry.path().is_ok_and(|path| path == Path::new(name) || path == Path::new(".").join(name));
             if !named_like_binary {
                 continue;
             }
