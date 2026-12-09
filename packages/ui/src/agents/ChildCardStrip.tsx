@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge } from "./inbox-model.js";
-import { childStrip, finishedChipText, nodeAttention, type NodeAttention } from "./nodes-model.js";
+import { childStrip, finishedChipText, isStaleProgress, nodeAttention, type NodeAttention } from "./nodes-model.js";
 import { muted, border, attentionDot } from "./agent-styles.js";
 
 const STATUS: Record<NodeAttention, string> = { needs_you: "needs you", working: "working", failed: "failed", done: "done", idle: "idle" };
 const UNDO_MS = 5_000;
-/** Status older than this is marked stale (LIV-1). */
-const STALE_MS = 60_000;
 
 /**
  * 80.3 child cards: a live strip under the parent (status dot with its age, name,
@@ -53,7 +51,7 @@ export function ChildCardStrip({ childNodes, now, computerName, onOpen, onSend }
 
 function ChildCard({ child, now, computerName, onOpen, onSend }: { child: AgentNode; now: number; computerName: string; onOpen(): void; onSend(text: string): Promise<void> }) {
   const attention = nodeAttention(child);
-  const stale = now - Date.parse(child.lastProgressAt) > STALE_MS && attention !== "done";
+  const stale = isStaleProgress(child.lastProgressAt, now) && attention !== "done";
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState("");
   const [note, setNote] = useState<string | null>(null);

@@ -5,14 +5,14 @@ import { AgentsError } from "../../../packages/gateway/src/agents/errors.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
 import { createAgentsApprovalRoutes } from "../../../packages/gateway/src/agents/routes/approvals.js";
-import { createAgentsTestDb, OWNER } from "./support.js";
+import { createAgentsTestDb, OWNER, withVerifiedApprovalHooks } from "./support.js";
 import { createAgentApprovalsPort } from "../../../packages/gateway/src/agents/approvals/push-port.js";
 
 const DIGEST = "a".repeat(64);
 const CALLER_A = { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" };
 const CALLER_B = { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "2" };
-const TAB_A = { workspaceId: "w1", tabId: "ta" };
-const TAB_B = { workspaceId: "w1", tabId: "tb" };
+const TAB_A = { workspaceId: "w1", tabId: "ta", incarnation: `ti_${"a".repeat(32)}` };
+const TAB_B = { workspaceId: "w1", tabId: "tb", incarnation: `ti_${"b".repeat(32)}` };
 
 function registration(overrides: Partial<RegisterApprovalRequest> = {}): RegisterApprovalRequest {
   return { caller: CALLER_A, harness: "claude", requestId: "req-1", sessionGeneration: "gen-1", actionSummary: "Bash: git push", actionDigest: DIGEST, ...overrides };
@@ -26,6 +26,7 @@ describe("agent approvals", () => {
 
   function app() {
     const hono = new Hono();
+    hono.use("/api/agents/approvals/*", withVerifiedApprovalHooks);
     hono.route("/api/agents", createAgentsApprovalRoutes(createAgentsRouteContext({
       enabled: true, services: async () => services, getPrincipal: () => ({ userId: OWNER, source: "jwt" }), ownerIds: [OWNER],
       resolveCaller: async (caller) => (caller.paneId === "1" ? TAB_A : caller.paneId === "2" ? TAB_B : undefined),
@@ -40,7 +41,7 @@ describe("agent approvals", () => {
 
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
-    clock = Date.parse("2026-12-08T02:00:00Z");
+    clock = Date.now();
     services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", now: () => new Date(clock) });
     human = true;
   });
@@ -125,7 +126,7 @@ describe("agent approvals", () => {
 
   it("resolves elsewhere when the pane answered first, clearing every surface (APR-5)", async () => {
     const { approval } = await (await post("/api/agents/approvals", registration())).json();
-    const moved = await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1" })).json();
+    const moved = await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1", requests: [approval.requestId] })).json();
     expect(moved.resolved).toBe(1);
     expect((await services.approvals.get(OWNER, approval.id)).state).toBe("resolved_elsewhere");
     expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(0);

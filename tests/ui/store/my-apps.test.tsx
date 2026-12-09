@@ -28,7 +28,7 @@ function setup(options: { uninstallFails?: boolean; updates?: { slug: string; na
     iconUrl: () => "",
     openApp: vi.fn(),
     updates: async () => ({ items: options.updates ?? [] }),
-    updateApp: async (slug: string, allow: boolean, _version?: string, newAccess?: string[]) => { calls.push(`update:${slug}:${allow}:${(newAccess ?? []).join("+")}`); if (!allow && options.updates?.some(u => u.newAccess.length)) throw new StoreRequestError("approval_required"); return { version: "1.1.0" }; },
+    updateApp: async (slug: string, allow: boolean, _version?: string, newAccess?: string[]) => { calls.push(`update:${slug}:${allow}:${(newAccess ?? []).join("+")}`); if (!allow && options.updates?.find(u => u.slug === slug)?.newAccess.length) throw new StoreRequestError("approval_required"); return { version: "1.1.0" }; },
   } as unknown as StorePort;
   const client = createStoreClient(port);
   return { port, client, calls, release: () => act(async () => { release?.(); }) };
@@ -52,7 +52,10 @@ describe("My apps (79.11)", () => {
     expect(screen.getByText("Folio")).toBeTruthy();
     await release();
     const toast = await screen.findByText("Folio moved to Trash.");
-    await screen.findByRole("button", { name: "Browse the Store" });
+    // Copy pass: "No apps yet" / "Apps you get show up here." / Browse (no computer handle, no explanation).
+    await screen.findByText("No apps yet");
+    expect(screen.getByText("Apps you get show up here.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Browse" })).toBeTruthy();
     fireEvent.click(within(toast.parentElement!).getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("1 app installed on Maya's Matrix")).toBeTruthy();
     expect(calls).toEqual(["uninstall:folio", "restore:folio"]);
@@ -95,6 +98,29 @@ describe("My apps (79.11)", () => {
     await screen.findByText("1 app installed on Maya's Matrix · 2 updates");
     // Allow names exactly the access the owner was shown (Codex P0).
     expect(calls).toEqual(["update:folio:true:gmail.send_email"]);
+  });
+
+  it("Update all updates only the apps that need nothing new; ones adding access or edited here still ask (79.11)", async () => {
+    const { client, port, calls } = setup({ updates: [
+      { slug: "ship-log", name: "Ship Log", fromVersion: "1.3.0", toVersion: "1.4.0", edited: false, newAccess: [] },
+      { slug: "team-wiki", name: "Team Wiki", fromVersion: "2.0.0", toVersion: "2.1.0", edited: false, newAccess: ["notion.read_databases"] },
+      { slug: "notes", name: "Notes", fromVersion: "1.0.0", toVersion: "2.0.0", edited: true, newAccess: [] },
+      { slug: "planner", name: "Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] },
+    ] });
+    render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Update all (2)" }));
+    await waitFor(() => expect(calls).toEqual(["update:ship-log:false:", "update:planner:false:"]));
+    // Team Wiki still offers its own Update, which asks before new access.
+    expect(screen.getAllByRole("button", { name: "Update" }).length).toBeGreaterThan(0);
+  });
+
+  it("Update all is not offered when no update can go without asking", async () => {
+    const { client, port } = setup({ updates: [
+      { slug: "team-wiki", name: "Team Wiki", fromVersion: "2.0.0", toVersion: "2.1.0", edited: false, newAccess: ["notion.read_databases"] },
+    ] });
+    render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    await screen.findByText("Adds access to notion: read databases");
+    expect(screen.queryByRole("button", { name: /^Update all/ })).toBeNull();
   });
 
   it("no updates means no panel, not a zero badge", async () => {

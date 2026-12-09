@@ -1,9 +1,11 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { RabbitSummary, WarrenSummary } from "@matrix-os/contracts/rabbits";
+import { LayoutGrid, Plus, Search } from "lucide-react";
+import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { RabbitStatusDot } from "./RabbitStatePill.js";
 import { RABBIT_STATE_LABEL, formatRabbitToday, rabbitRoleLine } from "./rabbit-format.js";
-import { avatarStatusFor } from "./rabbit-presentation.js";
 
 /** R.1 sidebar pane: Your rabbits, Org rabbits (Wave 3) and Templates. */
 function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
@@ -49,7 +51,9 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
         })}
       </ul>
       {onNewWarren ? (naming === null
-        ? <button type="button" className="matrix-rabbits-new-warren" onClick={() => setNaming("")}>New warren</button>
+        ? <Button variant="ghost" size="sm" className="matrix-rabbits-navigation-action" onClick={() => setNaming("")}>
+          <Plus aria-hidden="true" size={14} />New warren
+        </Button>
         : <form onSubmit={(event) => void submit(event)}>
           <input aria-label="Warren name" placeholder="Warren name" maxLength={60} value={naming} onChange={(event) => { setNaming(event.target.value); setFailure(null); }} />
           {failure ? <p role="alert" className="matrix-rabbits-sidebar-error">{failure}</p> : null}
@@ -59,7 +63,9 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   );
 }
 
-export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onHatchByChat, warrens = [], onOpenWarren, onNewWarren }: {
+export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount }: {
+  /** Size of the template catalog (R.1 "Rabbit templates · 24"); omitted until it loads. */
+  templateCount?: number;
   warrens?: readonly WarrenSummary[];
   onOpenWarren?: (warrenId: string) => void;
   /** Resolves to null once created, or to safe copy explaining the failure. */
@@ -68,15 +74,19 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onHatch
   currentId?: string;
   onOpen?: (rabbit: RabbitSummary) => void;
   onNewRabbit?: () => void;
+  onTemplates?: () => void;
   onHatchByChat?: () => void;
 }) {
-  const personal = rabbits.filter((rabbit) => rabbit.scope === "personal");
-  const org = rabbits.filter((rabbit) => rabbit.scope === "org");
+  const [query, setQuery] = useState("");
+  const search = query.trim().toLowerCase();
+  const matches = rabbits.filter((rabbit) => !search || [rabbit.name, rabbit.handle, rabbit.career].some((value) => value.toLowerCase().includes(search)));
+  const personal = matches.filter((rabbit) => rabbit.scope === "personal");
+  const org = matches.filter((rabbit) => rabbit.scope === "org");
   const row = (rabbit: RabbitSummary) => (
     <li key={rabbit.rabbitId}>
       <button type="button" className="matrix-rabbit-row" aria-current={rabbit.rabbitId === currentId ? "page" : undefined}
         aria-label={`${rabbit.name}, ${RABBIT_STATE_LABEL[rabbit.status.state]}`} onClick={() => onOpen?.(rabbit)} disabled={!onOpen}>
-        <RabbitAvatar look={rabbit.look} status={avatarStatusFor(rabbit.status.state)} size={26} />
+        <RabbitAvatar look={rabbit.look} size={26} />
         <span className="matrix-rabbit-row-copy">
           <span className="matrix-rabbit-row-name">{rabbit.name}<RabbitStatusDot status={rabbit.status} /></span>
           <span className="matrix-rabbit-row-role">{rabbit.isMatrixRabbit ? `${rabbit.career} · everywhere` : rabbitRoleLine(rabbit)}</span>
@@ -87,14 +97,28 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onHatch
   );
   return (
     <nav className="matrix-rabbits-sidebar" aria-label="Rabbits">
+      <div className="matrix-rabbits-search">
+        <Search aria-hidden="true" size={14} />
+        <Input type="search" aria-label="Search rabbits" placeholder="Search rabbits" value={query} onChange={(event) => setQuery(event.target.value)}
+          style={{ background: "var(--bg-hover, var(--secondary))", border: 0, borderRadius: 8, height: 28, padding: "0 8px 0 28px", fontSize: 13 }} />
+      </div>
       {onNewRabbit ? <div className="matrix-rabbits-new">
-        <button type="button" onClick={onNewRabbit}>New rabbit</button>
-        {onHatchByChat ? <button type="button" className="matrix-rabbits-new-chat" onClick={onHatchByChat}>hatch by chat</button> : null}
+        <Button variant="ghost" size="sm" className="matrix-rabbits-navigation-action" onClick={onNewRabbit}>
+          <Plus aria-hidden="true" size={14} />New rabbit
+        </Button>
+        {onHatchByChat ? <Button variant="ghost" size="sm" onClick={onHatchByChat}>hatch by chat</Button> : null}
       </div> : null}
       <h2 className="matrix-rabbits-sidebar-heading">Your rabbits</h2>
       <ul>{personal.map(row)}</ul>
+      {search && !matches.length ? <p className="matrix-rabbits-search-empty" role="status">No rabbits match.</p> : null}
       <WarrensSection warrens={warrens} rabbits={rabbits} onOpenWarren={onOpenWarren} onNewWarren={onNewWarren} />
       {org.length ? <><h2 className="matrix-rabbits-sidebar-heading">Org rabbits</h2><ul>{org.map(row)}</ul></> : null}
+      {onTemplates ? <>
+        <h2 className="matrix-rabbits-sidebar-heading">Templates</h2>
+        <Button variant="ghost" size="sm" className="matrix-rabbits-navigation-action" onClick={onTemplates}>
+          <LayoutGrid aria-hidden="true" size={14} />Rabbit templates{templateCount ? ` · ${templateCount}` : ""}
+        </Button>
+      </> : null}
     </nav>
   );
 }

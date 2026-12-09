@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RabbitNeedsYouItem } from "@matrix-os/contracts/rabbits";
+import { ApprovalReview } from "./ApprovalReview.js";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
 
 const FIX_LABEL: Record<RabbitNeedsYouItem["fix"]["kind"], string> = {
@@ -35,7 +36,7 @@ export function NeedsYouCard({ client, rabbitId, onFixed, onOpenChat }: {
   }, [client, rabbitId, generation]);
 
   const approve = async (item: RabbitNeedsYouItem) => {
-    if (!item.fix.interactionId || !item.fix.baseRevision) return;
+    if (!item.fix.interactionId || !item.fix.baseRevision || !item.fix.review) return;
     setBusy(item.itemId);
     setError(null);
     try {
@@ -59,18 +60,24 @@ export function NeedsYouCard({ client, rabbitId, onFixed, onOpenChat }: {
       <ul>
         {items.map((item) => (
           <li key={item.itemId}>
-            <div><strong>{item.title}</strong><p>{item.cause}</p></div>
-            {item.fix.kind === "approve" ? (
+            <div>
+              <strong>{item.title}</strong>
+              {item.fix.kind === "approve" && item.fix.review ? <ApprovalReview review={item.fix.review} /> : <p>{item.cause}</p>}
+            </div>
+            {item.fix.kind === "approve" && item.fix.review ? (
               <button type="button" className="matrix-rabbits-primary" disabled={busy === item.itemId} onClick={() => void approve(item)}>
                 {busy === item.itemId ? "Approving…" : FIX_LABEL.approve}
               </button>
+            ) : item.fix.kind === "approve" ? (
+              // Too large to show here: the owner sees the whole action in its chat before approving.
+              onOpenChat ? <button type="button" className="matrix-rabbits-primary" onClick={() => onOpenChat(item.fix.chatId)}>Review in its chat</button>
+                : <span className="matrix-rabbit-caption">Review it in its chat.</span>
             ) : onOpenChat ? (
               <button type="button" className="matrix-rabbits-primary" onClick={() => onOpenChat(item.fix.chatId)}>{FIX_LABEL[item.fix.kind]}</button>
             ) : <span className="matrix-rabbit-caption">Fix it in its chat.</span>}
           </li>
         ))}
       </ul>
-      <p className="matrix-rabbit-caption">Also in your inbox, Slack and phone.</p>
     </section>
   );
 }

@@ -7,8 +7,18 @@ import type { NodesService } from "./nodes-service.js";
 
 type RecipientRow = Selectable<AgentBroadcastRecipientsTable>;
 
+/**
+ * How long a claimed send counts as in flight. Until then a retry leaves the recipient
+ * `sending`; after it the attempt is taken for dead and the recipient becomes `uncertain`.
+ */
+export const BROADCAST_ATTEMPT_MS = 60_000;
+
 export interface BroadcastService {
-  /** BRD-1: idempotent on clientRequestId; a retry sends only to pending and failed recipients. */
+  /**
+   * BRD-1: idempotent on clientRequestId; a retry sends only to pending and failed recipients.
+   * A recipient another request is sending to stays `sending`; nothing is ever sent to it twice
+   * unless the owner chooses Send again.
+   */
   send(ownerId: string, input: BroadcastRequest): Promise<Broadcast>;
   /** A deliberate Send again for uncertain or failed recipients. */
   sendAgain(ownerId: string, broadcastId: string, nodeIds: readonly string[]): Promise<Broadcast>;
@@ -40,25 +50,48 @@ export function createBroadcastService(options: {
     };
   }
 
-  async function setState(broadcastId: string, nodeId: string, state: BroadcastRecipient["state"], failure: BroadcastRecipient["failure"], from?: readonly string[]): Promise<boolean> {
-    let update = db.updateTable("agent_broadcast_recipients").set({ state, failure, updated_at: now() })
-      .where("broadcast_id", "=", broadcastId).where("node_id", "=", nodeId);
-    if (from) update = update.where("state", "in", [...from]);
-    const rows = await update.returning("node_id").execute();
-    return rows.length > 0;
+  /**
+   * Claims one recipient for one send attempt (the WHERE decides, so one caller wins). The claim
+   * is committed before the send: a crash leaves a trace instead of a silent resend.
+   */
+  async function claim(broadcastId: string, nodeId: string, from: readonly BroadcastRecipient["state"][]): Promise<string | null> {
+    const attemptId = randomUUID();
+    const at = now();
+    const rows = await db.updateTable("agent_broadcast_recipients")
+      .set({ state: "sending", failure: null, attempt_id: attemptId, attempt_expires_at: new Date(at.getTime() + BROADCAST_ATTEMPT_MS), updated_at: at })
+      .where("broadcast_id", "=", broadcastId).where("node_id", "=", nodeId).where("state", "in", [...from]).returning("node_id").execute();
+    return rows.length > 0 ? attemptId : null;
   }
 
-  /** `sending` is committed before the send, so a crash leaves a trace instead of a silent resend. */
-  async function deliver(ownerId: string, broadcastId: string, text: string, recipients: readonly RecipientRow[]): Promise<void> {
+  /** Records an attempt's outcome, only while that attempt still holds the recipient. */
+  async function complete(broadcastId: string, nodeId: string, attemptId: string, state: "delivered" | "failed" | "uncertain", failure: BroadcastRecipient["failure"]): Promise<void> {
+    await db.updateTable("agent_broadcast_recipients").set({ state, failure, attempt_id: null, attempt_expires_at: null, updated_at: now() })
+      .where("broadcast_id", "=", broadcastId).where("node_id", "=", nodeId).where("state", "=", "sending").where("attempt_id", "=", attemptId).execute();
+  }
+
+  async function deliver(ownerId: string, broadcastId: string, text: string, recipients: readonly RecipientRow[], from: readonly BroadcastRecipient["state"][]): Promise<void> {
     for (const recipient of recipients) {
-      if (!(await setState(broadcastId, recipient.node_id, "sending", null, ["pending", "failed"]))) continue;
+      const attemptId = await claim(broadcastId, recipient.node_id, from);
+      if (!attemptId) continue;
       try {
         await nodes.send(ownerId, recipient.node_id, text, { name: "you", tabId: "owner" });
-        await setState(broadcastId, recipient.node_id, "delivered", null);
       } catch (error: unknown) {
         const failure = failureOf(error);
         if (failure === "send_failed") console.warn("[agents] broadcast send failed:", error instanceof Error ? error.name : "unknown_error");
-        await setState(broadcastId, recipient.node_id, "failed", failure);
+        await complete(broadcastId, recipient.node_id, attemptId, "failed", failure);
+        continue;
+      }
+      try {
+        await complete(broadcastId, recipient.node_id, attemptId, "delivered", null);
+      } catch (error: unknown) {
+        // It was sent but that is not on record: uncertain, never `failed` (a retry resends failed ones).
+        console.warn("[agents] broadcast delivery not recorded:", error instanceof Error ? error.name : "unknown_error");
+        try {
+          await complete(broadcastId, recipient.node_id, attemptId, "uncertain", null);
+        } catch (inner: unknown) {
+          // Still `sending`: a retry after the claim expires calls it uncertain.
+          console.warn("[agents] broadcast outcome not recorded:", inner instanceof Error ? inner.name : "unknown_error");
+        }
       }
     }
   }
@@ -81,16 +114,18 @@ export function createBroadcastService(options: {
             state: names.has(nodeId) ? "pending" : "failed", failure: names.has(nodeId) ? null : "not_found", updated_at: at,
           }))).execute();
         } else {
-          // A retry: anything still `sending` was interrupted mid-send and may have arrived.
-          await trx.updateTable("agent_broadcast_recipients").set({ state: "uncertain", updated_at: at })
-            .where("broadcast_id", "=", current.id).where("state", "=", "sending").execute();
+          // A retry: a `sending` recipient whose claim ran out was interrupted mid-send and may have
+          // arrived. One whose claim is live is still being sent by another request: left alone.
+          await trx.updateTable("agent_broadcast_recipients").set({ state: "uncertain", attempt_id: null, attempt_expires_at: null, updated_at: at })
+            .where("broadcast_id", "=", current.id).where("state", "=", "sending")
+            .where((eb) => eb.or([eb("attempt_expires_at", "is", null), eb("attempt_expires_at", "<=", at)])).execute();
         }
         return current.id;
       });
       const row = await db.selectFrom("agent_broadcasts").select(["text"]).where("id", "=", broadcastId).executeTakeFirstOrThrow();
       const due = await db.selectFrom("agent_broadcast_recipients").selectAll().where("broadcast_id", "=", broadcastId)
         .where("state", "in", ["pending", "failed"]).where((eb) => eb.or([eb("failure", "is", null), eb("failure", "!=", "not_found")])).orderBy("position").execute();
-      await deliver(ownerId, broadcastId, row.text, due);
+      await deliver(ownerId, broadcastId, row.text, due, ["pending", "failed"]);
       return load(ownerId, broadcastId);
     },
 
@@ -99,8 +134,8 @@ export function createBroadcastService(options: {
       if (!broadcast) throw new AgentsError("not_found");
       const chosen = await db.selectFrom("agent_broadcast_recipients").selectAll().where("broadcast_id", "=", broadcastId)
         .where("node_id", "in", [...nodeIds]).where("state", "in", ["uncertain", "failed"]).orderBy("position").execute();
-      for (const recipient of chosen) await setState(broadcastId, recipient.node_id, "pending", null, ["uncertain", "failed"]);
-      await deliver(ownerId, broadcastId, broadcast.text, chosen);
+      // Claimed straight from uncertain/failed: two Send again requests cannot both take a recipient.
+      await deliver(ownerId, broadcastId, broadcast.text, chosen, ["uncertain", "failed"]);
       return load(ownerId, broadcastId);
     },
 

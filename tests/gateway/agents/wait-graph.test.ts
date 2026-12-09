@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WaitCycleResponseSchema } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
@@ -46,13 +46,25 @@ describe("wait graph and watchdog (A6)", () => {
     await fixture.close();
   });
 
-  it("refuses a wait that would close a cycle with 409 wait_cycle naming it, and stores nothing", async () => {
+  it("refuses a cycle with 409 and reports the prevented wait without storing the rejected edge or requesting attention", async () => {
     expect((await wait("a", "b")).status).toBe(200);
     expect((await wait("b", "c")).status).toBe(200);
     const refused = await wait("c", "a");
     expect(refused.status).toBe(409);
     expect(WaitCycleResponseSchema.parse(await refused.json()).cycle).toEqual(["c", "a", "b", "c"]);
+    const activity = () => services.inbox.list(OWNER, { filter: "all", limit: 10 });
+    const rejected = (await activity()).items;
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).toMatchObject({ kind: "info", source: "watchdog", preview: "c → a rejected before the new wait began.", actions: [{ type: "dismiss", label: "Dismiss" }] });
+    expect((await activity()).counts.needsYou).toBe(0);
+    expect((await wait("c", "a")).status).toBe(409);
+    expect((await activity()).items[0]?.revision).toBe(rejected[0]!.revision);
     expect((await wait("a", "a")).status).toBe(409);
+    expect((await activity()).items).toHaveLength(1);
+    const report = vi.spyOn(services.inbox, "upsert").mockRejectedValueOnce(new Error("inbox unavailable"));
+    expect((await wait("c", "a")).status).toBe(409);
+    expect(report).toHaveBeenCalledOnce();
+    report.mockRestore();
     const graph = await (await app().request("/api/agents/wait-graph")).json();
     expect(graph.edges).toHaveLength(2);
   });

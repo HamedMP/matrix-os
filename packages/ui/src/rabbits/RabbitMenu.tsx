@@ -1,12 +1,15 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Ellipsis } from "lucide-react";
+import { useContext } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { rabbitMenuItems, type RabbitMenuActions } from "./rabbit-menu-model.js";
+import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 
 /** The ⋯ button; the same menu opens on right-click and ⇧F10 on the card (see RabbitCard). */
 export function RabbitMenu({ rabbit, actions, open, onOpenChange }: {
   rabbit: RabbitSummary; actions: RabbitMenuActions; open: boolean; onOpenChange: (open: boolean) => void;
 }) {
+  const studio = useContext(RabbitStudioPresentation);
   const items = rabbitMenuItems(rabbit, actions);
   if (items.length === 0) return null;
   return (
@@ -17,7 +20,7 @@ export function RabbitMenu({ rabbit, actions, open, onOpenChange }: {
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="matrix-rabbit-menu" sideOffset={4} align="end">
+        <DropdownMenu.Content className="matrix-rabbit-menu" data-rabbits-studio={studio || undefined} sideOffset={4} align="end">
           {items.map((item) => (
             <div key={item.id}>
               {item.separatorBefore ? <DropdownMenu.Separator className="matrix-rabbit-menu-separator" /> : null}

@@ -100,19 +100,19 @@ const PANE_MOVED_ON = new Set(["PostToolUse", "PostToolUseFailure", "UserPromptS
  * Blocking `PermissionRequest` (spec 2782 APR-1): prints the decision for the
  * harness on stdout, or nothing so the pane shows its own prompt.
  */
-async function approvalMain(agent: AgentKind, payload: Record<string, unknown>, sessionName: string, paneId: string): Promise<void> {
+async function approvalMain(agent: AgentKind, payload: Record<string, unknown>, sessionName: string, paneId: string, homePath: string): Promise<void> {
   if (agent !== "claude") return;
   // No token at all means no gateway for this home: the pane prompts as before.
   if (!await localBridgeConnection(process.env)) return;
   // Read again before every call: a gateway restart during the hold writes a new token.
-  const decision = await requestApproval({ connection: () => localBridgeConnection(process.env), caller: { sessionName, paneId }, harness: agent, payload });
+  const decision = await requestApproval({ connection: () => localBridgeConnection(process.env), caller: { sessionName, paneId }, harness: agent, payload, homePath });
   if (decision) process.stdout.write(claudePermissionOutput(decision, payload));
 }
 
-async function notePaneMovedOn(sessionName: string, paneId: string, payload: Record<string, unknown>): Promise<void> {
+async function notePaneMovedOn(sessionName: string, paneId: string, payload: Record<string, unknown>, homePath: string): Promise<void> {
   const connection = await localBridgeConnection(process.env);
   if (!connection) return;
-  await notifyPaneResolved({ connection, caller: { sessionName, paneId }, payload });
+  await notifyPaneResolved({ connection, caller: { sessionName, paneId }, payload, homePath });
 }
 
 async function main(): Promise<void> {
@@ -126,11 +126,11 @@ async function main(): Promise<void> {
     const payload = await readBoundedStdin();
     const paneId = process.env.ZELLIJ_PANE_ID;
     if (process.argv[4] === "approval") {
-      if (eventName === "PermissionRequest" && paneId && /^[0-9]{1,9}$/.test(paneId)) await approvalMain(agent, payload, sessionName, paneId);
+      if (eventName === "PermissionRequest" && paneId && /^[0-9]{1,9}$/.test(paneId)) await approvalMain(agent, payload, sessionName, paneId, homePath);
       return;
     }
     if (PANE_MOVED_ON.has(eventName) && paneId && /^[0-9]{1,9}$/.test(paneId)) {
-      await notePaneMovedOn(sessionName, paneId, payload).catch((error: unknown) => {
+      await notePaneMovedOn(sessionName, paneId, payload, homePath).catch((error: unknown) => {
         console.warn("[matrix-agent-bridge] pane note skipped:", error instanceof Error ? error.name : "unknown_error");
       });
     }

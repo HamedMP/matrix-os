@@ -5,9 +5,16 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { studioHost } from "@matrix-os/ui/studio";
 import type { StoreHome } from "@matrix-os/contracts/store";
 import { afterEach, expect, it, vi } from "vitest";
+
+// Registered Studio surfaces check their own flag through the desktop flag source (PostHog in the app).
+// The Store's launcher entry is gated separately by /api/store/flags, which each test answers itself.
+vi.mock("../../../desktop/src/renderer/src/features/support/desktop-feature-flags", () => ({
+  createDesktopFeatureFlagSource: () => ({ subscribe: (_key: string, listener: (value: boolean) => void) => { listener(true); return () => undefined; } }),
+}));
 import { TabPane } from "../../../desktop/src/renderer/src/features/mission-control/TabContent";
 import { registerStoreStudio } from "../../../desktop/src/renderer/src/features/store/store-studio-registrations";
 import { bindDesktopStudioHost } from "../../../desktop/src/renderer/src/features/studio/desktop-studio-host";
+import { useDesktopStudioGate } from "../../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags";
 import { createApiClient } from "../../../desktop/src/renderer/src/lib/api";
 import { useConnection } from "../../../desktop/src/renderer/src/stores/connection";
 import { useTabs } from "../../../desktop/src/renderer/src/stores/tabs";
@@ -32,7 +39,7 @@ function openApps(storeEnabled: boolean) {
       case "/api/store/catalog/home": return Response.json(home);
       case "/api/store/orgs": return Response.json({ items: [] });
       case "/api/integrations": return Response.json([]);
-      case "/api/apps": return Response.json([{ slug: "app-gallery", name: "App Gallery" }]);
+      case "/api/apps": return Response.json([{ slug: "app-gallery", name: "App Gallery" }, { slug: "notes", name: "Notes" }]);
       default: return Response.json({}, { status: 404 });
     }
   });
@@ -57,15 +64,20 @@ afterEach(() => {
   clearDesktopApps();
   useConnection.setState({ api: null });
   useTabs.setState({ tabs: [], activeTabId: null });
+  useDesktopStudioGate.setState({ shell: null });
 });
 
 it("opens the registered Matrix Store Home from Electron's hosted Apps tab", async () => {
   registerStoreStudio(studioHost.host);
   const unbind = bindDesktopStudioHost();
+  // Studio tab surfaces render only with the shell gate on (DesktopStudioFlagsBridge sets it in the app).
+  useDesktopStudioGate.setState({ shell: true });
   try {
     const fetchFn = openApps(true);
     render(<Workspace />);
-    await screen.findByRole("button", { name: "App Gallery" });
+    await screen.findByRole("button", { name: "Notes" });
+    // Copy pass P1: one name for one thing. The legacy App Gallery tile hides while the Store is on.
+    expect(screen.queryByRole("button", { name: "App Gallery" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Matrix Store" }));
     expect(await screen.findByRole("heading", { name: "Categories" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Matrix Store" })).toBeTruthy();

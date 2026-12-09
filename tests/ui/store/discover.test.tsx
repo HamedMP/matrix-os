@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
 import type { StoreCatalogPage } from "../../../packages/contracts/src/store/index.js";
@@ -82,8 +82,8 @@ describe("StoreView Discover (79.1)", () => {
     const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
     render(<StoreView port={port} />);
     const section = await screen.findByRole("heading", { name: "Made for you" });
-    expect(screen.getByText("Uses Gmail, which you've already connected")).toBeTruthy();
-    const tiles = section.parentElement!.querySelectorAll(".mxs-tile");
+    expect(screen.getByText("Ready with Gmail")).toBeTruthy();
+    const tiles = section.closest("section")!.querySelectorAll(".mxst-tile");
     expect(tiles.length).toBeGreaterThan(0);
     expect(tiles.length).toBeLessThanOrEqual(4);
   });
@@ -129,6 +129,28 @@ describe("StoreView Discover (79.1)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy());
   });
 
+  it("All categories opens every app across categories (79.1)", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    fireEvent.click(await screen.findByRole("button", { name: "All categories" }));
+    await screen.findByRole("heading", { name: "All apps" });
+    // Apps from more than one category, e.g. Folio (Money) and a Work starter.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: / details$/ }).length).toBeGreaterThan(4));
+    expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy();
+  });
+
+  it("See all opens the whole home section, beyond the four rows Discover shows (79.1)", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    const column = (await screen.findByRole("region", { name: "Made by Matrix" }));
+    expect(column.querySelectorAll(".mxst-rows > li").length).toBe(4);
+    fireEvent.click(within(column).getByRole("button", { name: "See all Made by Matrix" }));
+    const page = await screen.findByRole("region", { name: "Made by Matrix" });
+    expect(page.querySelectorAll(".mxst-rows > li").length).toBeGreaterThan(4);
+    fireEvent.click(screen.getByRole("button", { name: "← Back" }));
+    await screen.findByRole("heading", { name: "Categories" });
+  });
+
   it("the detail page hides 'N of M connected' when the inventory is unknown", async () => {
     const { port } = gatewayPort({ connectionsStatus: 503 });
     render(<StoreView port={port} />);
@@ -136,6 +158,46 @@ describe("StoreView Discover (79.1)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
     const heading = await screen.findByRole("heading", { name: /^Works with/ });
     expect(heading.textContent).toBe("Works with");
+  });
+});
+
+/** Opens a shared (Radix) Select by keyboard and picks an option: jsdom has no pointer capture. */
+async function choose(trigger: HTMLElement, option: string | RegExp) {
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+describe("StoreView Discover filter chips (79.1)", () => {
+  beforeAll(() => {
+    Element.prototype.scrollIntoView ??= () => undefined;
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => undefined;
+  });
+
+  it("Category opens that category's page", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    await choose(await screen.findByRole("combobox", { name: "Category" }), "Money");
+    await screen.findByRole("heading", { name: "Money" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy());
+  });
+
+  it("Works with lists the connected integrations and searches for apps that use the chosen one", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    // The chip names integrations the way the Store's listings do, so it fills in once Home has loaded.
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
+    expect(await screen.findByRole("button", { name: "Works with gmail", pressed: true })).toBeTruthy();
+    expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("Gmail");
+  });
+
+  // "Org only" is not offered until an org catalog filter exists (Codex r6 P1-4).
+  it("Works with is unavailable until an integration is connected, and there is no Org only chip", async () => {
+    const { port } = gatewayPort({ connections: [] });
+    render(<StoreView port={port} />);
+    expect((await screen.findByRole("combobox", { name: "Works with" })).hasAttribute("disabled") || (await screen.findByRole("combobox", { name: "Works with" })).getAttribute("data-disabled") !== null).toBe(true);
+    expect(screen.queryByRole("button", { name: "Org only" })).toBeNull();
   });
 });
 
@@ -161,9 +223,25 @@ describe("StoreView search (79.2, 79.26)", () => {
     fireEvent.change(box, { target: { value: "stripe chess" } });
     await screen.findByRole("heading", { name: /No exact matches for “stripe chess” · Close matches/ });
     fireEvent.change(box, { target: { value: "qqqzzz" } });
-    await screen.findByRole("heading", { name: "Nothing matches “qqqzzz”" });
+    await screen.findByRole("heading", { name: "No apps for “qqqzzz”" });
+    // Figma 79.26 copy; Clear filters only appears when a filter is on.
+    expect(screen.getByText("Try fewer words, clear filters, or build it.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Build it with Matrix" }));
     expect(built).toHaveLength(1);
     expect(built[0]).toContain("[BUILD] Build an app for my Matrix computer: qqqzzz.");
   });
+
+  it("an empty search with a filter on offers Clear filters, which turns the filter off (79.26)", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search the Matrix Store" }), { target: { value: "qqqzzz" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Works with gmail", pressed: false }));
+    await screen.findByRole("button", { name: "Works with gmail", pressed: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("button", { name: "Works with gmail", pressed: false })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  });
+
 });

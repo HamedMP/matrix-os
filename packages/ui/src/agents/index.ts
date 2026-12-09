@@ -1,4 +1,4 @@
-export { createAgentsClient, AgentsClientError, type AgentsClient, type AgentsTransport, type AgentsSocket } from "./agents-client.js";
+export { createAgentsClient, AgentsClientError, type AgentsClient, type AgentsTransport, type AgentsRunningOperations, type AgentsSocket } from "./agents-client.js";
 export { createAgentsInboxStore, type AgentsInboxStore, type AgentsInboxComputer, RECONNECTING_AFTER_MS, OFFLINE_AFTER_MS } from "./inbox-store.js";
 export * from "./inbox-model.js";
 export { ActivityInbox } from "./ActivityInbox.js";

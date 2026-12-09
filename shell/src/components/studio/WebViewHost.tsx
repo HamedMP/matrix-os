@@ -9,6 +9,7 @@ import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
 import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
 import { useWebStudioCommands } from "@/hooks/useWebStudioCommands";
+import { consumeAgentTerminalHandoff } from "@/lib/agent-terminal-open";
 
 const openStudio = () => useWebStudioShell.getState().setView("studio");
 
@@ -28,6 +29,10 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
   }, [flags.shell]);
+
+  // D63: a terminal handed off from another computer's Agents row opens once on arrival. Parent effects run
+  // after the view's own, so its open-terminal listener is already attached.
+  useEffect(() => { consumeAgentTerminalHandoff(); }, []);
 
   useEffect(() => {
     if (flags.shell !== true || active) return;

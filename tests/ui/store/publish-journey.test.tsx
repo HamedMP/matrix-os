@@ -115,6 +115,17 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(screen.queryByText("Live in the Matrix Store")).toBeNull();
   }, 20_000);
 
+  it("the picker explains publishing in Figma 79.12's words, without promising visibilities it can't deliver", async () => {
+    render(<Publishing client={client()} />);
+    const card = await screen.findByRole("complementary", { name: "How publishing works" });
+    expect([...card.querySelectorAll("li")].map(li => li.textContent)).toEqual([
+      "Local privacy scrub removes secrets before publish.",
+      "You review every removal before it publishes.",
+      "Automated checks · first public release human-reviewed.",
+    ]);
+    expect(card.textContent).not.toMatch(/org-only|link-only/i);
+  });
+
   it("a failed progress poll says so and keeps polling until the check finishes (Greptile #4111)", async () => {
     const real = client();
     let failures = 1;

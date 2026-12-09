@@ -34,6 +34,10 @@ export function agentsErrorResponse(c: Context, error: unknown, label: string): 
     const body: Record<string, unknown> = { error: error.code };
     // Typed detail (e.g. the current approval on stale_approval) is spread beside the code.
     if (error.detail && typeof error.detail === "object" && !Array.isArray(error.detail)) Object.assign(body, error.detail);
+    const retryAfter = (error.detail as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+    if (error.code === "rate_limited" && typeof retryAfter === "number" && Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 3_600) {
+      return c.json(body, 429, { "Retry-After": String(retryAfter) });
+    }
     return c.json(body, STATUS[error.code]);
   }
   console.error(`[agents] ${label} failed:`, error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");

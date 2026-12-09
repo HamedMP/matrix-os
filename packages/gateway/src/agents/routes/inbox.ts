@@ -5,6 +5,7 @@ import {
   InboxActRequestSchema, InboxListQuerySchema, InboxMarkReadRequestSchema,
 } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
+import { terminalAgentsError } from "../terminal-errors.js";
 import type { AgentsRouteContext } from "./context.js";
 
 const ItemIdSchema = z.string().uuid();
@@ -30,7 +31,7 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       if (!query.success) throw new AgentsError("invalid_request");
       return c.json(await services.inbox.list(services.ownerId, query.data));
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "inbox list");
+      return agentsErrorResponse(c, terminalAgentsError(error), "inbox list");
     }
   });
 
@@ -39,7 +40,21 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       const services = await context.authorize(c);
       return c.json(await services.inbox.counts(services.ownerId));
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "inbox counts");
+      return agentsErrorResponse(c, terminalAgentsError(error), "inbox counts");
+    }
+  });
+
+  app.get("/inbox/:itemId/stall", async (c) => {
+    try {
+      const services = await context.authorize(c);
+      if (!context.isHuman(c)) throw new AgentsError("forbidden");
+      const itemId = ItemIdSchema.safeParse(c.req.param("itemId"));
+      if (!itemId.success) throw new AgentsError("invalid_request");
+      const item = await services.inbox.get(services.ownerId, itemId.data);
+      c.header("Cache-Control", "no-store");
+      return c.json(await services.watchdog.detail(item));
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, terminalAgentsError(error), "watchdog detail");
     }
   });
 
@@ -50,7 +65,7 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       if (!request.success) throw new AgentsError("invalid_request");
       return c.json(await services.inbox.markRead(services.ownerId, request.data));
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "inbox read");
+      return agentsErrorResponse(c, terminalAgentsError(error), "inbox read");
     }
   });
 
@@ -71,7 +86,7 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
       }
       return c.json({ item: await services.inbox.act(services.ownerId, itemId.data, request.data) });
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "inbox action");
+      return agentsErrorResponse(c, terminalAgentsError(error), "inbox action");
     }
   });
 

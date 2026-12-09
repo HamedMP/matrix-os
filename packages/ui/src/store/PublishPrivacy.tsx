@@ -13,19 +13,19 @@ export function PrivacyProgress({ draft }: { draft: StorePublishDraft }) {
   const scrub = draft.scrub;
   const running = scrub.status === "running";
   return (
-    <section aria-labelledby="mxs-privacy" aria-live="polite">
-      <h3 id="mxs-privacy" className="mxs-section-title">Privacy check {running ? "running" : scrub.status === "done" ? "finished" : ""}</h3>
-      <p className="mxs-badge-line"><span className="mxs-badge">Runs on your computer</span> <span className="mxs-muted">Your app and its data stay on this computer.</span></p>
-      {running ? <p className="mxs-muted">Chunk {scrub.chunk} of {Math.max(scrub.chunks, scrub.chunk)}{scrub.currentDir ? ` · ${scrub.currentDir}` : ""} · {scrub.filesTotal} files in all</p> : null}
-      <ul className="mxs-check-rows">
+    <section aria-labelledby="mxst-privacy" aria-live="polite">
+      <h3 id="mxst-privacy" className="mxst-section-title">Privacy check {running ? "running" : scrub.status === "done" ? "finished" : ""}</h3>
+      <p className="mxst-badge-line"><span className="mxst-badge">Runs on your computer</span> <span className="mxst-muted">Your app and its data stay on this computer.</span></p>
+      {running ? <p className="mxst-muted">Chunk {scrub.chunk} of {Math.max(scrub.chunks, scrub.chunk)}{scrub.currentDir ? ` · ${scrub.currentDir}` : ""} · {scrub.filesTotal} files in all</p> : null}
+      <ul className="mxst-check-rows">
         {(Object.keys(ROW_LABEL) as (keyof typeof ROW_LABEL)[]).map(row => {
           const state = scrub.rows[row];
           const detail = state.status === "done" ? (row === "clean_copy" ? `${state.found} files` : row === "sample" ? "Your rows stay here; the app ships with empty tables" : state.found === 0 ? "Nothing found" : `${state.found} found`)
             : state.status === "skipped" ? (state.reason === "no_tables" ? "No tables in this app" : "Not available") : state.status === "running" ? "Checking…" : "Waiting";
-          return <li key={row} data-state={state.status}><span>{ROW_LABEL[row]}</span><span className="mxs-muted">{detail}</span></li>;
+          return <li key={row} data-state={state.status}><span>{ROW_LABEL[row]}</span><span className="mxst-muted">{detail}</span></li>;
         })}
       </ul>
-      {scrub.ai === "unavailable" ? <p className="mxs-muted mxs-note">The Matrix AI check for names and addresses in text isn't available on this computer yet. Matrix checked for emails, phone numbers, keys and private paths with its built-in detectors.</p> : null}
+      {scrub.ai === "unavailable" ? <p className="mxst-muted mxst-note">The Matrix AI check for names and addresses in text isn't available on this computer yet. Matrix checked for emails, phone numbers, keys and private paths with its built-in detectors.</p> : null}
     </section>
   );
 }
@@ -52,49 +52,49 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
   const seen = new Set(draft.seenGroups);
   const [shown, setShown] = useState<Partial<Record<StoreFindingKind, number>>>({});
   return (
-    <section aria-labelledby="mxs-review" className="mxs-review">
-      <h3 id="mxs-review" className="mxs-section-title">Review what the check found</h3>
-      <ul className="mxs-count-tiles">
+    <section aria-labelledby="mxst-review" className="mxst-review">
+      <h3 id="mxst-review" className="mxst-section-title">Review what the check found</h3>
+      <ul className="mxst-count-tiles">
         {groups.map(g => <li key={g.kind}><strong>{g.items.length}</strong><span>{KIND_LABEL[g.kind]}</span></li>)}
       </ul>
       {blocked.length > 0 ? (
-        <div className="mxs-banner" role="alert">
+        <div className="mxst-banner" role="alert">
           <strong>Blocks publish.</strong> {blocked.length === 1 ? "A key" : `${blocked.length} keys`} in built or vendor code can't be removed safely.
           {blocked.map(f => (
-            <p key={f.id} className="mxs-blocked-row">
-              <code>{f.file}:{f.line}</code> <span className="mxs-muted">{f.maskedBefore}</span>
+            <p key={f.id} className="mxst-blocked-row">
+              <code>{f.file}:{f.line}</code> <span className="mxst-muted">{f.maskedBefore}</span>
               <Button variant="secondary" size="sm" disabled={busy} onClick={() => onLeaveOut(f.file)}>Leave the file out</Button>
-              <span className="mxs-muted">or call the service through a Matrix integration instead of the key, rebuild, then</span>
+              <span className="mxst-muted">or call the service through a Matrix integration instead of the key, rebuild, then</span>
               <Button variant="ghost" size="sm" disabled={busy} onClick={onCheckAgain}>Check again</Button>
             </p>
           ))}
         </div>
       ) : null}
       {included.length === 0 ? (
-        <p className="mxs-muted" role="status">Nothing personal found in {checked} file{checked === 1 ? "" : "s"}.</p>
+        <p className="mxst-muted" role="status">Nothing personal found in {checked} file{checked === 1 ? "" : "s"}.</p>
       ) : groups.filter(g => g.items.length > 0).map(group => (
-        <section key={group.kind} className="mxs-finding-group" aria-label={KIND_LABEL[group.kind]}>
-          <header className="mxs-finding-group__head">
+        <section key={group.kind} className="mxst-finding-group" aria-label={KIND_LABEL[group.kind]}>
+          <header className="mxst-finding-group__head">
             <h4>{KIND_LABEL[group.kind]} · {group.items.length}</h4>
-            {seen.has(group.kind) ? <span className="mxs-muted">Reviewed</span>
+            {seen.has(group.kind) ? <span className="mxst-muted">Reviewed</span>
               : <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSeen(group.kind)}>Mark reviewed</Button>}
           </header>
-          <ul className="mxs-findings">
+          <ul className="mxst-findings">
             {group.items.slice(0, shown[group.kind] ?? 200).map(finding => {
               const action = findingAction(finding);
               const removable = isStoreFindingRemovable(finding);
               return (
-                <li key={finding.id} className="mxs-finding" data-state={finding.state}>
+                <li key={finding.id} className="mxst-finding" data-state={finding.state}>
                   <code>{finding.file}:{finding.line}</code>
-                  {removable ? <span><span className="mxs-strike">{finding.maskedBefore}</span> → {finding.after}</span> : <span>{finding.why}</span>}
-                  <span className="mxs-muted" title={finding.why}>{finding.state === "unseen" ? "Needs your choice" : finding.state === "blocked" ? "Blocks publish" : finding.state === "kept" ? "Kept" : "Removed"}</span>
+                  {removable ? <span><span className="mxst-strike">{finding.maskedBefore}</span> → {finding.after}</span> : <span>{finding.why}</span>}
+                  <span className="mxst-muted" title={finding.why}>{finding.state === "unseen" ? "Needs your choice" : finding.state === "blocked" ? "Blocks publish" : finding.state === "kept" ? "Kept" : "Removed"}</span>
                   {!removable ? (
-                    <span className="mxs-finding__actions">
+                    <span className="mxst-finding__actions">
                       {finding.state === "unseen" ? <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(finding, "kept")}>Keep</Button> : null}
                       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onLeaveOut(finding.file)}>Leave the file out</Button>
                     </span>
                   ) : finding.state === "unseen" ? (
-                    <span className="mxs-finding__actions">
+                    <span className="mxst-finding__actions">
                       <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(finding, "removed")}>Remove</Button>
                       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(finding, "kept")}>Keep</Button>
                     </span>
@@ -112,8 +112,8 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
           ) : null}
         </section>
       ))}
-      {draft.findingsHidden ? <p className="mxs-muted">{draft.findingsHidden} more findings were already decided and aren't listed.</p> : null}
-      <div className="mxs-dialog__actions">
+      {draft.findingsHidden ? <p className="mxst-muted">{draft.findingsHidden} more findings were already decided and aren't listed.</p> : null}
+      <div className="mxst-dialog__actions">
         {/* R-SC-8: enabled only after every group was seen and nothing is unresolved or blocked. */}
         <Button variant="primary" size="sm" disabled={!draft.canSubmit.ok || busy} onClick={onContinue}>Looks good · continue</Button>
       </div>

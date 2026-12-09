@@ -209,6 +209,12 @@ export function createBotToolDispatcher(deps: {
   managedWorkspace?: (binding: import("./runtime-registry.js").ManagedPiRuntimeBinding) => Promise<string>;
   /** Recheck live source after staging, immediately before artifact publication. */
   assertSource?: (binding: PiRuntimeBinding, signal: AbortSignal) => Promise<void>;
+  /**
+   * Final effect guard (rabbit deny and pause), read last: after staging and every other recheck, with only the
+   * publication after it. It refuses with a BotBrokerActionError, so the staged file is removed and nothing was
+   * published. The integration and GitHub tools are registered with the same guard for their own effects.
+   */
+  assertEffect?: (binding: PiRuntimeBinding, request: BotToolRequest, signal: AbortSignal) => Promise<void>;
   /** Trusted host admission only. Pilot file generation must refuse before staging,
    * not only before publication; this gate does not authorize owner uploads. */
   artifactWrites?: { assertAllowed(binding: PiRuntimeBinding, signal: AbortSignal): Promise<void> };
@@ -287,6 +293,7 @@ export function createBotToolDispatcher(deps: {
           expectedSha256: request.args.replace.expectedSha256, revalidate: async () => {
             if (signal.aborted || await workspace(binding) !== root || await directoryFor(root, parts, false) !== directory) throw new BotBrokerActionError("stale_generation");
             await deps.assertSource?.(binding, signal);
+            await deps.assertEffect?.(binding, request, signal);
             if (signal.aborted) throw new BotBrokerActionError("stale_generation");
           } });
       } else if (managed) {
@@ -299,6 +306,7 @@ export function createBotToolDispatcher(deps: {
         // lost acknowledgement. Its bytes are complete; the broker retains uncertainty.
         await deps.assertSource?.(binding, signal);
         await deps.artifactWrites?.assertAllowed(binding, signal);
+        await deps.assertEffect?.(binding, request, signal);
         if (signal.aborted) throw new BotBrokerActionError("timeout");
         try { await link(temp, target); }
         catch (error: unknown) {
@@ -311,6 +319,8 @@ export function createBotToolDispatcher(deps: {
         // Staging/close may finish after native credentials were removed or replaced.
         await deps.assertSource?.(binding, signal);
         await deps.artifactWrites?.assertAllowed(binding, signal);
+        // The owner may have denied this path or paused the rabbit while the file was staged.
+        await deps.assertEffect?.(binding, request, signal);
         if (signal.aborted) throw new BotBrokerActionError("timeout");
         await rename(temp, target);
       }

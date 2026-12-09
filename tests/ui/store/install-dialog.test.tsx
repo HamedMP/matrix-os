@@ -103,14 +103,24 @@ describe("Store install dialog (79.5-79.8)", () => {
     const { port, opened, installed } = setup();
     render(<StoreView port={port} />);
     const dialog = await openGet("Folio");
-    await within(dialog).findByText(/It works with 2 integrations\. 0 are already connected\./);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Connect Gmail" }));
+    // Live Figma 79.5–79.8 copy.
+    await within(dialog).findByText("0 of 2 integrations connected.");
+    expect(within(dialog).getByText(/Revoke any time in Settings › Integrations\./)).toBeTruthy();
+    const connect = within(dialog).getByRole("button", { name: "Connect Gmail" });
+    expect(connect.textContent).toBe("Connect");
+    fireEvent.click(connect);
     await within(dialog).findByLabelText("Gmail, connected");
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
     expect(within(dialog).getByRole("heading", { name: "Allow Folio to…" })).toBeTruthy();
+    expect(within(dialog).getByText("Review before it installs")).toBeTruthy();
     expect(within(dialog).getByText("List messages")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    await within(dialog).findByText("1 of 2 integrations connected.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
-    await within(dialog).findByRole("heading", { name: /Folio is installed · On Maya's Matrix · version 1\.0\.0/ }, { timeout: 4000 });
+    await within(dialog).findByRole("heading", { name: "Folio is installed" }, { timeout: 4000 });
+    expect(within(dialog).getByText("On Maya's Matrix · version 1.0.0")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Done" })).toBeTruthy();
     expect(installed.has("folio")).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Folio" }));
     expect(opened).toEqual(["apps/folio"]);

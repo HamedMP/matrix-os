@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  HatchCommitResponseSchema, HatchDraftResponseSchema, RABBIT_DEFAULT_BUDGET_MICRO_USD, RABBIT_DRAFT_CAP, RabbitListResponseSchema, RabbitProfileResponseSchema,
+  HatchCommitResponseSchema, HatchDraftListResponseSchema, HatchDraftResponseSchema, RABBIT_DEFAULT_BUDGET_MICRO_USD, RABBIT_DRAFT_CAP, RabbitListResponseSchema, RabbitProfileResponseSchema,
 } from "../../../packages/contracts/src/rabbits/index.js";
 import { createRabbitHarness, OTHER, OWNER } from "./support.js";
 
@@ -57,6 +57,69 @@ describe("hatch drafts (FR-6)", () => {
     expect((await harness.request(`/api/rabbits/drafts/${old.draft.draftId}`)).status).toBe(404);
   });
 
+  it("refuses a stale discard, so a draft saved since is never erased", async () => {
+    harness = await createRabbitHarness();
+    const { draft: created } = await draft(harness, "req_stale_discard");
+    const path = `/api/rabbits/drafts/${created.draftId}`;
+    const saved = HatchDraftResponseSchema.parse(await (await send(harness, "PATCH", path, { baseRevision: created.revision, payload: { purpose: "Watch CI" } })).json()).draft;
+    // Another window still holds revision 1 and starts over: the newer save survives.
+    const stale = await send(harness, "DELETE", path, { baseRevision: created.revision });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ code: "conflict", message: expect.any(String) });
+    expect((await send(harness, "DELETE", path, {})).status).toBe(400);
+    expect((await harness.request(path, { method: "DELETE" })).status).toBe(400);
+    expect(HatchDraftResponseSchema.parse(await (await harness.request(path)).json()).draft).toMatchObject({ revision: saved.revision, payload: { purpose: "Watch CI" } });
+    // A claimed draft stays put at the right revision until its claim is older than two minutes.
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = 'req_hatch_held' WHERE draft_id = ${created.draftId}`.execute(harness.db);
+    expect((await send(harness, "DELETE", path, { baseRevision: saved.revision })).status).toBe(409);
+    await sql`UPDATE rabbit_hatch_drafts SET updated_at = now() - interval '3 minutes' WHERE draft_id = ${created.draftId}`.execute(harness.db);
+    expect((await send(harness, "DELETE", path, { baseRevision: saved.revision - 1 })).status).toBe(409);
+    const discarded = await send(harness, "DELETE", path, { baseRevision: saved.revision });
+    expect([discarded.status, await discarded.json()]).toEqual([200, { discarded: true }]);
+    expect((await harness.request(path)).status).toBe(404);
+    expect((await send(harness, "DELETE", path, { baseRevision: saved.revision })).status).toBe(404);
+  });
+
+  it("records the template on a template draft, so its unfinished draft can be found again", async () => {
+    harness = await createRabbitHarness();
+    const fromTemplate = async (clientRequestId: string, templateId: string) => {
+      const response = await send(harness!, "POST", "/api/rabbits/drafts", { clientRequestId, source: "template", templateId });
+      return { status: response.status, draft: HatchDraftResponseSchema.parse(await response.json()).draft };
+    };
+    const list = async (query = "", user?: string) =>
+      HatchDraftListResponseSchema.parse(await (await harness!.request(`/api/rabbits/drafts${query}`, user ? { user } : {})).json()).drafts;
+    const { draft: reviewer } = await fromTemplate("req_tpl_reviewer", "pr-reviewer");
+    expect(reviewer).toMatchObject({ source: "template", templateId: "pr-reviewer", payload: { name: "PR Reviewer" } });
+    const { draft: brief } = await fromTemplate("req_tpl_brief", "daily-brief");
+    const { draft: blank } = await draft(harness, "req_tpl_blank");
+    const { draft: untitled } = await draft(harness, "req_tpl_untitled", {}, "template");
+    expect([blank.templateId, untitled.templateId]).toEqual([null, null]);
+    // The same create request answers with the same draft and template.
+    expect(await fromTemplate("req_tpl_reviewer", "pr-reviewer")).toMatchObject({ status: 200, draft: { draftId: reviewer.draftId, templateId: "pr-reviewer" } });
+    // Every unfinished draft says where it came from; the filter narrows to one template.
+    expect(Object.fromEntries((await list()).map((entry) => [entry.draftId, entry.templateId ?? null]))).toEqual({
+      [reviewer.draftId]: "pr-reviewer", [brief.draftId]: "daily-brief", [blank.draftId]: null, [untitled.draftId]: null });
+    expect((await list("?templateId=pr-reviewer")).map((entry) => entry.draftId)).toEqual([reviewer.draftId]);
+    expect(await list("?templateId=chores")).toEqual([]);
+    expect(await list("?templateId=pr-reviewer", OTHER)).toEqual([]);
+    expect((await harness.request("/api/rabbits/drafts?templateId=Not%20A%20Template")).status).toBe(400);
+    expect((await harness.request("/api/rabbits/drafts?templateId=")).status).toBe(400);
+    // The template stays through autosaves, and a client never sets or changes it.
+    const path = `/api/rabbits/drafts/${reviewer.draftId}`;
+    const saved = HatchDraftResponseSchema.parse(await (await send(harness, "PATCH", path, { baseRevision: reviewer.revision, step: "personality", payload: { purpose: "Review every PR" } })).json()).draft;
+    expect(saved).toMatchObject({ templateId: "pr-reviewer", revision: reviewer.revision + 1, payload: { name: "PR Reviewer", purpose: "Review every PR" } });
+    expect((await send(harness, "PATCH", path, { baseRevision: saved.revision, payload: { templateId: "chores" } })).status).toBe(400);
+    expect((await send(harness, "PATCH", path, { baseRevision: saved.revision, templateId: "chores" })).status).toBe(400);
+    expect(HatchDraftResponseSchema.parse(await (await harness.request(path)).json()).draft.templateId).toBe("pr-reviewer");
+    // A hatch that was interrupted (claimed, not hatched) is still found, with the request that holds it.
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = 'req_hatch_tpl' WHERE draft_id = ${reviewer.draftId}`.execute(harness.db);
+    expect(await list("?templateId=pr-reviewer")).toMatchObject([{ draftId: reviewer.draftId, hatchRequestId: "req_hatch_tpl", hatchedRabbitId: null, revision: saved.revision }]);
+    // Once hatched, it is no longer an unfinished draft for that template.
+    expect((await send(harness, "POST", `/api/rabbits/drafts/${brief.draftId}/hatch`, { baseRevision: brief.revision, clientRequestId: "req_hatch_brief" })).status).toBe(201);
+    expect(await list("?templateId=daily-brief")).toEqual([]);
+    expect(HatchDraftResponseSchema.parse(await (await harness.request(`/api/rabbits/drafts/${brief.draftId}`)).json()).draft.templateId).toBe("daily-brief");
+  });
+
   it("rejects payloads that set authority or break the budget step, without details", async () => {
     harness = await createRabbitHarness();
     const { draft: created } = await draft(harness);
@@ -71,7 +134,7 @@ describe("hatch commit (FR-11)", () => {
   it("hatches a rabbit with the draft's character and replays the same request", async () => {
     harness = await createRabbitHarness();
     const { draft: created } = await draft(harness, "req_d", fullPayload);
-    const response = await send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, { baseRevision: created.revision, clientRequestId: "req_hatch_1" });
+    const response = await send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, { baseRevision: created.revision, clientRequestId: "req_hatch_1", confirmSettings: true });
     expect(response.status).toBe(201);
     const result = HatchCommitResponseSchema.parse(await response.json());
     const profile = RabbitProfileResponseSchema.parse(await (await harness.request(`/api/rabbits/${result.rabbitId}/profile`)).json()).profile;
@@ -103,8 +166,8 @@ describe("hatch commit (FR-11)", () => {
     let crashes = 1;
     harness = await createRabbitHarness({
       wrapHatcher: (inner) => ({
-        async create(ownerId, input) {
-          const result = await inner.create(ownerId, input);
+        async create(ownerId, input, initialize) {
+          const result = await inner.create(ownerId, input, initialize);
           if (crashes-- > 0) throw new Error("gateway restarted");
           return result;
         },
@@ -119,6 +182,64 @@ describe("hatch commit (FR-11)", () => {
     expect(agents).toHaveLength(1);
     const profile = RabbitProfileResponseSchema.parse(await (await harness.request(`/api/rabbits/${agents[0]!.id}/profile`)).json()).profile;
     expect(profile.career).toBe("Frontend engineer");
+    // The hatch records its instructions as the system's own character block (no adoption needed later).
+    const { createHash } = await import("node:crypto");
+    const agent = await harness.agents.get({ type: "personal", ownerId: OWNER }, agents[0]!.id);
+    const row = await sql<{ hashes: string[] | null }>`SELECT character_block_hashes AS hashes FROM rabbit_profiles WHERE rabbit_id = ${agents[0]!.id}`.execute(harness.db);
+    expect(row.rows[0]?.hashes).toEqual([createHash("sha256").update(agent!.instructions).digest("hex")]);
+  });
+
+  it("completes Hatch before a simultaneous retire can observe its profile", async () => {
+    const owner = { type: "personal" as const, ownerId: OWNER };
+    let retire = true;
+    harness = await createRabbitHarness({
+      wrapHatcher: (inner) => ({
+        async create(ownerId, input, initialize) {
+          const result = await inner.create(ownerId, input, initialize);
+          if (!retire) return result;
+          retire = false;
+          // A concurrent window can retire the rabbit before the first response is delivered.
+          await harness!.rabbits.service.reconcile(ownerId, true);
+          const shown = RabbitProfileResponseSchema.parse(await (await harness!.request(`/api/rabbits/${result.agentId}/profile`)).json()).profile;
+          expect(shown).toMatchObject({ career: "Frontend engineer", purpose: "Keep the landing page polished", autonomy: "act_report" });
+          expect((await send(harness!, "POST", `/api/rabbits/${result.agentId}/archive`, { baseRevision: shown.revision })).status).toBe(200);
+          return result;
+        },
+      }),
+    });
+    const { draft: created } = await draft(harness, "req_retired", fullPayload);
+    const path = `/api/rabbits/drafts/${created.draftId}`;
+    const body = { baseRevision: created.revision, clientRequestId: "req_hatch_ret", confirmSettings: true };
+    const finished = await send(harness, "POST", `${path}/hatch`, body);
+    expect(finished.status).toBe(201);
+    const { rabbitId } = HatchCommitResponseSchema.parse(await finished.json());
+    const [agent] = await harness.agents.list(owner, true);
+    expect(agent?.archived).toBe(true);
+    const settings = async () => (await sql<{ career: string; purpose: string | null; autonomy: string; archived: boolean }>`
+      SELECT career, purpose, autonomy, archived_at IS NOT NULL AS archived FROM rabbit_profiles WHERE rabbit_id = ${agent!.id}`.execute(harness!.db)).rows[0];
+    expect(await settings()).toEqual({ career: "Frontend engineer", purpose: "Keep the landing page polished", autonomy: "act_report", archived: true });
+    expect(HatchDraftResponseSchema.parse(await (await harness.request(path)).json()).draft.hatchedRabbitId).toBe(rabbitId);
+    expect((await send(harness, "POST", `/api/rabbits/${agent!.id}/unarchive`, {})).status).toBe(200);
+    const replay = await send(harness, "POST", `${path}/hatch`, body);
+    expect([replay.status, HatchCommitResponseSchema.parse(await replay.json())]).toEqual([200, { rabbitId, draftId: created.draftId, operation: "replayed" }]);
+    expect(await settings()).toEqual({ career: "Frontend engineer", purpose: "Keep the landing page polished", autonomy: "act_report", archived: false });
+    expect(HatchDraftResponseSchema.parse(await (await harness.request(path)).json()).draft.hatchedRabbitId).toBe(agent!.id);
+    expect(await harness.agents.list(owner, true)).toHaveLength(1);
+  });
+
+  it("does not report a hatch whose bot was archived before it ever had a profile", async () => {
+    const owner = { type: "personal" as const, ownerId: OWNER };
+    harness = await createRabbitHarness({
+      async beforeBotWorkspace(botId) {
+        const agent = await harness!.agents.get(owner, botId);
+        if (agent && !agent.archived) await harness!.agents.update(owner, agent.id, { baseRevision: agent.revision, archived: true });
+      },
+    });
+    const { draft: created } = await draft(harness, "req_no_profile", fullPayload);
+    const refused = await send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, { baseRevision: created.revision, clientRequestId: "req_hatch_np" });
+    expect(refused.status).toBe(409);
+    expect(HatchDraftResponseSchema.parse(await (await harness.request(`/api/rabbits/drafts/${created.draftId}`)).json()).draft)
+      .toMatchObject({ hatchedRabbitId: null, hatchRequestId: "req_hatch_np" });
   });
 
   it("locks a draft while it hatches, and frees it again when the hatcher refuses", async () => {
@@ -127,10 +248,10 @@ describe("hatch commit (FR-11)", () => {
     let refuse = false;
     harness = await createRabbitHarness({
       wrapHatcher: (inner) => ({
-        async create(ownerId, input) {
+        async create(ownerId, input, initialize) {
           if (refuse) throw new RabbitHatchRefusedError("capacity");
           await new Promise<void>((resolve) => { release = resolve; });
-          return inner.create(ownerId, input);
+          return inner.create(ownerId, input, initialize);
         },
       }),
     });
@@ -138,7 +259,7 @@ describe("hatch commit (FR-11)", () => {
     const hatching = send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, { baseRevision: created.revision, clientRequestId: "req_hatch_l" });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await send(harness, "PATCH", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision, payload: { purpose: "Something else" } })).status).toBe(409);
-    expect((await harness.request(`/api/rabbits/drafts/${created.draftId}`, { method: "DELETE" })).status).toBe(409);
+    expect((await send(harness, "DELETE", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision })).status).toBe(409);
     release();
     expect((await hatching).status).toBe(201);
 
@@ -155,7 +276,7 @@ describe("hatch commit (FR-11)", () => {
       SELECT daily_budget_micro_usd FROM rabbit_profiles WHERE rabbit_id = ${rabbitId}`.execute(harness!.db)).rows[0]!.daily_budget_micro_usd);
     // The owner's own session keeps the budget it chose.
     const { draft: owned } = await draft(harness, "req_owner_budget", { ...fullPayload, name: "Owned", dailyBudgetMicroUsd: 50_000_000 });
-    const ownerHatch = await send(harness, "POST", `/api/rabbits/drafts/${owned.draftId}/hatch`, { baseRevision: owned.revision, clientRequestId: "req_hatch_o" });
+    const ownerHatch = await send(harness, "POST", `/api/rabbits/drafts/${owned.draftId}/hatch`, { baseRevision: owned.revision, clientRequestId: "req_hatch_o", confirmSettings: true });
     expect(ownerHatch.status).toBe(201);
     expect(await budgetOf(HatchCommitResponseSchema.parse(await ownerHatch.json()).rabbitId)).toBe(50_000_000);
     const longName = "R".repeat(80);
@@ -175,15 +296,15 @@ describe("hatch commit (FR-11)", () => {
   it("keeps the claim after an ambiguous failure, so the same request finishes one rabbit with its name", async () => {
     const { RabbitError } = await import("../../../packages/gateway/src/rabbits/errors.js");
     let fail = true;
-    harness = await createRabbitHarness({ wrapHatcher: (inner) => ({ async create(ownerId, input) {
-      const created = await inner.create(ownerId, input);
+    harness = await createRabbitHarness({ wrapHatcher: (inner) => ({ async create(ownerId, input, initialize) {
+      const created = await inner.create(ownerId, input, initialize);
       if (fail) { fail = false; throw new RabbitError("unavailable"); }
       return created;
     } }) });
     const { draft: created } = await draft(harness, "req_ambiguous", { purpose: "Watch CI" });
     const body = { baseRevision: created.revision, clientRequestId: "req_hatch_amb" };
     expect((await send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, body)).status).toBe(503);
-    expect((await send(harness, "PATCH", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision, payload: { purpose: "Other" } })).status).toBe(409);
+    expect((await send(harness, "PATCH", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision, payload: { purpose: "Other" } })).status).toBe(400);
     expect((await send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, body)).status).toBe(200);
     expect(await harness.agents.list({ type: "personal", ownerId: OWNER })).toHaveLength(1);
   });
@@ -191,7 +312,7 @@ describe("hatch commit (FR-11)", () => {
   it("gives two concurrent hatches different default names", async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    harness = await createRabbitHarness({ wrapHatcher: (inner) => ({ async create(ownerId, input) { await gate; return inner.create(ownerId, input); } }) });
+    harness = await createRabbitHarness({ wrapHatcher: (inner) => ({ async create(ownerId, input, initialize) { await gate; return inner.create(ownerId, input, initialize); } }) });
     const a = (await draft(harness, "req_conc_a", { purpose: "Watch CI" })).draft;
     const b = (await draft(harness, "req_conc_b", { purpose: "Watch deploys" })).draft;
     const hatches = [
