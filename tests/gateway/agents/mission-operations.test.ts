@@ -64,9 +64,42 @@ describe("agents mission App OS operations", () => {
     const [first, retry] = await Promise.all([create(input), create(input)]);
     expect(first).toMatchObject({ ok: true, result: { id: input.clientRequestId, agentCount: 0, layersPlanned: 2 } });
     expect(retry).toEqual(first);
+    expect(await call("agents.goals.create", { ...input, programId: undefined })).toMatchObject({ ok: false, error: { code: "conflict" } });
     expect(await create({ ...input, stopAt: { budgetMinor: 5000, maxHours: 8 } })).toMatchObject({ ok: false, error: { code: "conflict" } });
     expect(await call("agents.goals.list", { programId })).toMatchObject({ result: { program: { name: "Release", goalCount: 1 } } });
     expect(await call("agents.goals.get", { goalId: input.clientRequestId })).toMatchObject({ result: { plan: input, children: [] } });
+  });
+
+  it("files concurrent first goals under one private My goals program and replays a lost reply", async () => {
+    const input = {
+      clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596166", title: "Verify launch",
+      computerIds: ["primary"], agentMix: [{ harness: "codex" as const, count: 1 }],
+      needsYouRouting: "inbox" as const, stopAt: { budgetMinor: null, maxHours: 1 },
+    };
+    const create = (body: typeof input) => call("agents.goals.create", body);
+    expect(await create({ ...input, computerIds: ["missing"] })).toMatchObject({ ok: false });
+    expect(await fixture.db.selectFrom("agent_spaces").select("id").execute()).toHaveLength(0);
+    const second = { ...input, clientRequestId: "006303da-d869-4fec-ab0d-2ae504950c4c", title: "Check docs" };
+    const [first, retry, another] = await Promise.all([create(input), create(input), create(second)]);
+    expect(first).toMatchObject({ ok: true, result: { id: input.clientRequestId } });
+    expect(retry).toEqual(first);
+    expect(another).toMatchObject({ ok: true });
+    const [space] = await fixture.db.selectFrom("agent_spaces").selectAll().where("owner_id", "=", OWNER).execute();
+    expect(space).toMatchObject({ name: "My goals" });
+    expect(await call("agents.goals.list", {})).toMatchObject({ result: {
+      programs: [{ id: space!.id, name: "My goals", goalCount: 2 }], program: { id: space!.id },
+    } });
+    expect(await call("agents.goals.get", { goalId: input.clientRequestId })).toMatchObject({ result: { plan: { ...input, programId: space!.id } } });
+    expect(await create({ ...input, title: "Changed after submission" })).toMatchObject({ ok: false, error: { code: "conflict" } });
+
+    const reopened = createBoardService({ db: fixture.db as unknown as Kysely<MissionDatabase>, fleet: localFleetSource("primary") });
+    expect((await reopened.createGoal(OWNER, input)).id).toBe(input.clientRequestId);
+    await expect(reopened.createGoal("another_owner", { ...input, programId: space!.id })).rejects.toMatchObject({ code: "not_found" });
+    await reopened.createGoal("another_owner", input);
+    const other = await reopened.listGoals("another_owner", {});
+    expect(other.program).toMatchObject({ name: "My goals", goalCount: 1 });
+    expect(other.program!.id).not.toBe(space!.id);
+    expect(await fixture.db.selectFrom("agent_spaces").select("id").execute()).toHaveLength(2);
   });
 
   it("keeps approve-scoped operations to an interactive owner session and maps errors to App OS codes", async () => {

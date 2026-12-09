@@ -6,6 +6,12 @@ interactive owner can approve that exact revision. Editing the plan invalidates
 approval. The built-in matrix-orchestrator uses a Pi session and a reserved
 Matrix AI lane by default. Owners can select another connected model.
 
+WS-4 resolves an omitted program to the owner's default space in the same
+transaction that records the goal. The stored plan and Board detail always
+carry the resolved program ID. Goal creation starts zero agents. Only human
+approval of the stored revision creates the conductor row. Retrying goal
+creation preserves any subsequent approval, deadline and driver lease.
+
 Expose spawn, send, read/tail, wait, events, ask, report, heavy and move from
 the operation registry. Preserve WS-4 node, decision, Move and goal identities.
 Read observed terminal status from herdr-core. Waits end with the condition,

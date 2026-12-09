@@ -22,6 +22,29 @@ beforeEach(async () => {
 });
 afterEach(() => fixture.close());
 
+it("keeps the first Board goal inert until approval and preserves its driver when create is retried", async () => {
+  const { board, conductor } = (await services())!;
+  const request = {
+    clientRequestId: "611943b8-0008-4eb6-84d9-72e18d37be40", title: "Verify checkout",
+    computerIds: ["primary"], agentMix: [{ harness: "codex" as const, count: 1 }],
+    needsYouRouting: "inbox" as const, stopAt: { budgetMinor: 20, maxHours: 1 },
+  };
+  const created = await board.createGoal(OWNER, request);
+  const detail = await board.getGoal(OWNER, created.id);
+  const program = await db.selectFrom("agent_spaces").select("id").where("owner_id", "=", OWNER)
+    .where("board_default", "=", true).executeTakeFirstOrThrow();
+  expect(detail.plan).toMatchObject({ ...request, programId: program.id });
+  expect(created.agentCount).toBe(0);
+  expect(await db.selectFrom("mission_conductor").select("goal_id").where("owner_id", "=", OWNER)
+    .where("goal_id", "=", created.id).executeTakeFirst()).toBeUndefined();
+  await expect(conductor!.elect(created.id, identity, run)).rejects.toMatchObject({ code: "conflict" });
+  await conductor!.approve(OWNER, created.id, created.revision, 500, 20);
+  const lease = await conductor!.elect(created.id, identity, run);
+  const reopened = (await services())!;
+  await reopened.board.createGoal(OWNER, request);
+  expect(await reopened.conductor!.readDriver(identity, run)).toMatchObject({ goalId: created.id, driverEpoch: lease.epoch });
+});
+
 it("elects one live generation after approval, fences a takeover and invalidates funding liveness on Pause all", async () => {
   const conductor = (await services())!.conductor!;
   await expect(conductor.elect(goal, identity, run)).rejects.toMatchObject({ code: "conflict" });
