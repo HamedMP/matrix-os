@@ -98,6 +98,12 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
     openTemplates(client);
     fireEvent.click(await screen.findByRole("button", { name: "Start from scratch" }));
     fireEvent.click(await screen.findByRole("button", { name: /Discard Scout/ }));
+    // Discard is destructive: it asks once, and Keep backs out.
+    expect(client.drafts.discard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(screen.queryByRole("button", { name: "Yes, discard" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Discard Scout/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, discard" }));
     await vi.waitFor(() => expect(client.drafts.discard).toHaveBeenCalledWith(discoveryDraft.draftId, discoveryDraft.revision));
     // The start is retried once the slot is free.
     await vi.waitFor(() => expect(client.drafts.create).toHaveBeenCalledTimes(2));
