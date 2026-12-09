@@ -1,0 +1,44 @@
+import type { TerminalAgentStatus } from "@matrix-os/contracts/terminal-agent-status";
+import type { TerminalTabFacts } from "../../terminal-agents/attention.js";
+import { tabAgentStatus } from "../../terminal-agents/agent-status.js";
+import type { StudioStatusKind } from "../icon-map.js";
+
+/** What a terminal shows on its tab and pane header, Herdr-style (both hosts). */
+export interface StudioTerminalPresence {
+  agent: string | null;
+  status: StudioStatusKind;
+  activity: string | null;
+  children?: Array<{ id: string; title: string; status: StudioStatusKind; agent?: string | null }>;
+  program?: { name: string; pid?: number | null } | null;
+  cwd?: string | null;
+  kind?: "permission" | "question" | "auth" | null;
+  observedAt?: number | null;
+  stale?: boolean;
+  explain?: readonly string[];
+}
+
+/** herdr-parity's resolved status → the presence the header and tab render. */
+export function presenceFromAgentStatus(resolved: TerminalAgentStatus): StudioTerminalPresence {
+  return {
+    agent: resolved.agent, status: resolved.status, activity: resolved.activity, program: resolved.program, cwd: resolved.cwd,
+    kind: resolved.kind ?? null, observedAt: resolved.observedAt, stale: resolved.stale, explain: resolved.explain,
+  };
+}
+
+/**
+ * A computer terminal's presence from `/ws/terminal/events` (keyed `workspaceId:tabId`), with the terminals its
+ * agents started (`agentFacts.parentKey`). Null until the events stream knows the tab.
+ */
+export function gatewayTerminalPresence(sessionName: string, tabs: Readonly<Record<string, TerminalTabFacts>>, nowMs: number): StudioTerminalPresence | null {
+  const tab = tabs[sessionName];
+  if (!tab) return null;
+  const presence = presenceFromAgentStatus(tabAgentStatus(tab, { nowMs }));
+  const children = Object.entries(tabs)
+    .filter(([, candidate]) => candidate.agentFacts?.parentKey === sessionName)
+    .slice(0, 64)
+    .map(([key, child]) => {
+      const status = tabAgentStatus(child, { nowMs });
+      return { id: key, title: status.program?.name ?? status.agent ?? "Terminal", status: status.status, agent: status.agent };
+    });
+  return children.length > 0 ? { ...presence, children } : presence;
+}

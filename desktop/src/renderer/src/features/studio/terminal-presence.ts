@@ -2,29 +2,12 @@ import { sessionStatus, type StudioStatusKind, type TabBadge } from "@matrix-os/
 import type { ShellSessionSummary } from "../../stores/shell-sessions";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../../shared/local-terminals";
 import { childrenOf } from "@matrix-os/contracts/terminal-agent-status";
+import { gatewayTerminalPresence, type StudioTerminalPresence } from "@matrix-os/ui/studio/model";
+import type { TerminalTabFacts } from "@matrix-os/ui/terminal-agents";
 import { localFactAgentStatus } from "./terminal-agent-facts";
 
-/** What a terminal shows on its tab and pane header, Herdr-style: the agent, its status and what it is doing. */
-export interface TerminalPresence {
-  agent: string | null;
-  status: StudioStatusKind;
-  activity: string | null;
-  /** Terminals its agents started (Herdr children, `parent`), each with its own status. */
-  children?: Array<{ id: string; title: string; status: StudioStatusKind; agent?: string | null }>;
-  // Optional fields from herdr-parity's resolver (packages/contracts/src/terminal-agent-status.ts):
-  /** The foreground process; Cmd+W asks only while one runs. */
-  program?: { name: string; pid?: number } | null;
-  /** The foreground process's live folder. */
-  cwd?: string | null;
-  /** Why it needs you. */
-  kind?: "permission" | "question" | "auth" | null;
-  /** When the status was last observed (ms); older than 10 s reads as stale. */
-  observedAt?: number | null;
-  /** Why-lines for the status (shown on hover). */
-  explain?: readonly string[];
-  /** The resolver's own staleness verdict, when it gave one. */
-  stale?: boolean;
-}
+/** What a terminal shows on its tab and pane header, Herdr-style (shared with Web Studio). */
+export type TerminalPresence = StudioTerminalPresence;
 
 const STALE_AFTER_MS = 10_000;
 
@@ -47,7 +30,7 @@ export function presenceActivity(presence: TerminalPresence | null | undefined):
  * A Studio terminal's presence: This Mac / SSH terminals from herdr-core's facts (agent, status, status line,
  * program), the current computer's from its sessions (agent, live agent status, last action).
  */
-export function terminalPresence(sessionName: string | undefined, sessions: readonly ShellSessionSummary[], facts: readonly LocalTerminalFact[]): TerminalPresence | null {
+export function terminalPresence(sessionName: string | undefined, sessions: readonly ShellSessionSummary[], facts: readonly LocalTerminalFact[], eventTabs: Readonly<Record<string, TerminalTabFacts>> = {}): TerminalPresence | null {
   if (!sessionName) return null;
   if (sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) {
     const fact = facts.find((candidate) => candidate.id === sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length));
@@ -65,6 +48,9 @@ export function terminalPresence(sessionName: string | undefined, sessions: read
       ...(children.length > 0 ? { children } : {}),
     };
   }
+  // Main computer: herdr-parity's agent facts from /ws/terminal/events, when the stream knows the tab.
+  const live = gatewayTerminalPresence(sessionName, eventTabs, Date.now());
+  if (live) return live;
   const session = sessions.find((candidate) => candidate.name === sessionName);
   if (!session) return null;
   return { agent: session.agent ?? null, status: sessionStatus(session), activity: session.agent ? session.lastAction ?? null : null };

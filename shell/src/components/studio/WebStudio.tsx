@@ -31,6 +31,9 @@ import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./we
 import { webStudioComputer } from "./web-studio-terminals";
 import { openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
+import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
+import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
+import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
 import { toast } from "sonner";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
@@ -81,7 +84,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useWebChecklistObservation(connected, windows);
   // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
   const terminals = useWebStudioTerminals();
-  const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: terminals.sessions, projects: terminals.projects, now: Date.now() }), [connected, terminals.sessions, terminals.projects]);
+  // Live agent status per terminal from /ws/terminal/events (herdr-parity facts): sidebar rows and pane headers.
+  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
+  const retainEvents = useTerminalAgentEvents((state) => state.retain);
+  useEffect(() => retainEvents(), [retainEvents]);
+  const liveSessions = useMemo(() => mergeTerminalAgentStatus(terminals.sessions, eventTabs), [terminals.sessions, eventTabs]);
+  const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
   const computers = useMemo(() => [computer], [computer]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
@@ -96,7 +104,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
       presenceOf: (sessionId) => {
-        const session = sessionId ? byName.get(sessionId) : undefined;
+        if (!sessionId) return null;
+        const live = gatewayTerminalPresence(sessionId, eventTabs, Date.now());
+        if (live) return live;
+        const session = byName.get(sessionId);
         return session ? { agent: session.agent ?? null, status: sessionStatus(session), activity: null } : null;
       },
       renameRequest,
@@ -111,7 +122,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, chip.connection, renameRequest, findRequest, refreshTerminals]);
+  }, [terminals.sessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;

@@ -199,7 +199,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const identities = useMemo(() => assignComputerIdentities(computerIds.split("\n")), [computerIds]);
   const computerMarks = useMemo(() => [...identities.values()], [identities]);
   // Herdr presence per terminal tab: agent mark + status on the tab, and in its pane header.
-  const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts), [data.namedSessions, localFacts]);
+  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
+  const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
   const tabViews = useMemo(
     () => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
       const presence = presenceOf(tab.sessionName);

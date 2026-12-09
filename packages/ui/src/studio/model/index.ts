@@ -9,3 +9,4 @@ export * from "./checklist-facts.js";
 export * from "./optimistic.js";
 export * from "./palette-score.js";
 export * from "./rail-layout.js";
+export * from "./terminal-presence.js";
