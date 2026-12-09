@@ -318,9 +318,21 @@ it("shows the plan only while it needs the owner, and writes 'No spec linked' in
     render(<GoalDrawer client={human} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
     const spec = await screen.findByText("No spec linked");
     expect(spec.className).not.toContain("sx-mono");
+    // The job computer is chosen from the 85.19 capacity suggestion (CJ-4), not from every goal's drawer.
+    expect(screen.queryByRole("button", { name: "Review job computer…" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Orchestration plan" }) !== null).toBe(shown);
     cleanup();
   }
+  // Review P2: while a goal runs (approved), the plan details hide but Pause all goals stays, with its confirm.
+  const pauseAll = vi.fn().mockResolvedValue({ paused: true });
+  const running = { ...api, conductor: { approve: vi.fn(), pauseAll }, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+    ...await api.goals.get(...args), orchestration: { state: "approved" as const, allPaused: false },
+  }) } };
+  render(<GoalDrawer client={running} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Pause all goals" }));
+  expect(screen.queryByText("1 × Codex")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm pause" }));
+  await waitFor(() => expect(pauseAll).toHaveBeenCalledWith({ paused: true }));
 });
 
 it("requires a human spend limit when unset and hides approval when conductor status is unavailable", async () => {

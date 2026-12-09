@@ -142,8 +142,6 @@ function sinceText(prefix: string, at: string | null, now: Date): string {
   return at ? `${prefix} · ${ago(at, now)}` : "—";
 }
 
-const NEEDS_OWNER: ReadonlySet<string> = new Set(["awaiting_approval", "paused", "expired"]);
-
 function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; computers?: readonly PlanComputer[]; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
   const { goal, stall, layers, findings, qa, children, sources, archive } = detail;
   // Nudge and Move only target the agent the stall names; no match hides them.
@@ -151,8 +149,8 @@ function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reloa
   const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
   return (
     <>
-      {/* The plan block appears only while it needs the owner (approve, paused, time limit); 85.2 shows a running goal without it. */}
-      {detail.plan && !archive && (NEEDS_OWNER.has(detail.orchestration?.state ?? "") || detail.orchestration?.allPaused === true) && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
+      {/* GoalPlan shows its details only while they need the owner, and keeps Pause all goals reachable (85.2). */}
+      {detail.plan && !archive && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
       {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
       {stall && stalledChild ? <StallCallout client={client} stall={stall} child={stalledChild} now={now} onOpenAgent={onOpenAgent} onMove={onMove} /> : null}
       <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${ago(goal.specChangedAt, now)}` : "—"}</span></div>
@@ -180,7 +178,6 @@ const jobStatus = {
 export interface GoalDrawerProps {
   computers?: readonly PlanComputer[];
   jobs?: readonly import("@matrix-os/contracts/agents-mission").JobComputer[];
-  onReviewJob?(input: { goalId: string; jobLabel: string }): void;
   client: AgentsMissionClient;
   goalId: string;
   onClose: () => void;
@@ -190,7 +187,7 @@ export interface GoalDrawerProps {
 }
 
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
-export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAgent, onMove, onReviewJob, now = new Date() }: GoalDrawerProps) {
+export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAgent, onMove, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
   useLiveRefresh(detail.reload, { intervalMs: 10_000, failing: detail.status === "error", busy: detail.status === "loading" });
   const goal = detail.data?.goal;
@@ -208,7 +205,6 @@ export function GoalDrawer({ computers, jobs, client, goalId, onClose, onOpenAge
       {detail.data && detail.status === "error" ? <span className="sx-meta" role="status"><Check aria-hidden size={12} /> Showing the last good copy</span> : null}
       {/* Job computers (85.21) sit after the goal's own blocks so the 85.2 header stays: title, context, stall. */}
       {jobs && jobs.length > 0 && <div role="status">{jobs.map(job => <p key={job.id} className="mc-row"><strong>{job.label}</strong> · {jobStatus[job.state]}</p>)}</div>}
-      {goal && onReviewJob && <div><Button tone="studio" size="sm" variant="outline" onClick={() => onReviewJob({ goalId, jobLabel: goal.title.slice(0, 80) })}>Review job computer…</Button></div>}
     </div>
   );
 }
