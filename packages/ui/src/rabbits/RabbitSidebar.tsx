@@ -66,7 +66,9 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   );
 }
 
-export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount, currentAction }: {
+export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount, currentAction, search: controlledSearch }: {
+  /** Controlled search query; omitted, the sidebar keeps its own. */
+  search?: { query: string; onQueryChange: (query: string) => void };
   /** Which navigation row is the open page (R.5b New rabbit, 34.1 Rabbit templates). */
   currentAction?: "new" | "templates";
   /** Size of the template catalog (R.1 "Rabbit templates · 24"); omitted until it loads. */
@@ -82,7 +84,10 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
   onTemplates?: () => void;
   onHatchByChat?: () => void;
 }) {
-  const [query, setQuery] = useState("");
+  const [ownQuery, setOwnQuery] = useState("");
+  // The host may hold the query so it survives the sidebar moving between the inline panel and the Studio rail.
+  const query = controlledSearch?.query ?? ownQuery;
+  const setQuery = controlledSearch?.onQueryChange ?? setOwnQuery;
   const studio = useContext(RabbitStudioPresentation);
   const search = query.trim().toLowerCase();
   const matches = rabbits.filter((rabbit) => !search || [rabbit.name, rabbit.handle, rabbit.career].some((value) => value.toLowerCase().includes(search)));

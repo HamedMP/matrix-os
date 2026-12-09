@@ -188,6 +188,7 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
   const { slices, rabbits, refresh } = inventory;
   const recordComputer = computers[0];
   const warrens = useWarrens(recordComputer?.client);
+  const [sidebarQuery, setSidebarQuery] = useState("");
   const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer
     ? { kind: "hatch", computerId: recordComputer.id } : { kind: "gallery" });
   const actions = useRabbitActions(computers, refresh, source?.retire);
@@ -200,6 +201,7 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
   const onTemplates = recordComputer ? () => setView({ kind: "templates", computerId: recordComputer.id }) : undefined;
   const templateCount = useTemplateCount(navigation === "none" ? undefined : recordComputer?.client);
   const sidebar = <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen}
+    search={{ query: sidebarQuery, onQueryChange: setSidebarQuery }}
     {...(view.kind === "hatch" ? { currentAction: "new" as const } : view.kind === "templates" ? { currentAction: "templates" as const } : {})}
     onNewRabbit={onNewRabbit} onTemplates={onTemplates} {...(templateCount ? { templateCount } : {})}
     warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}

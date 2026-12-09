@@ -96,6 +96,18 @@ describe("Rabbits computer ownership", () => {
     expect(within(sidebar).getByRole("button", { name: /New rabbit/ }).getAttribute("aria-current")).toBeNull();
   });
 
+  it("keeps the sidebar search query when the sidebar moves into the Studio rail and back (UI review nit)", async () => {
+    const client = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    const computers = [{ id: "computer:main", label: "Main", client }];
+    const rail = document.createElement("div");
+    document.body.appendChild(rail);
+    const { rerender } = render(<RabbitsHome computers={computers} navigationTarget={null} />);
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search rabbits" }), { target: { value: "pix" } });
+    await act(async () => { rerender(<RabbitsHome computers={computers} navigationTarget={rail} />); });
+    expect(within(rail).getByRole("searchbox", { name: "Search rabbits" })).toHaveProperty("value", "pix");
+    rail.remove();
+  });
+
   it("passes the profile's owning computer and chat ID to the host", async () => {
     const onOpenChat = vi.fn();
     const client = profileClient(async () => [{
