@@ -1,4 +1,5 @@
 import type { ProviderSettingsSnapshot } from "./provider-settings.js";
+import { usageLines } from "./provider-usage-lines.js";
 
 /** M12.5 Agents and providers (`3233:10782`): one row per harness, shared by Native and Web Mobile. */
 export interface ProviderHarnessRow {
@@ -51,4 +52,35 @@ export function harnessRowsFromSnapshot(snapshot: ProviderSettingsSnapshot): Pro
 /** "ChatGPT Pro · Ready", or the status alone. */
 export function providerRowDetail(row: ProviderHarnessRow): string {
   return row.account ? `${row.account} · ${row.status}` : row.status;
+}
+
+export interface AccountUsageRow {
+  id: string;
+  account: string;
+  /** The harness this account serves, when one has it selected. */
+  harness: string | null;
+  primary: string;
+  secondary: string | null;
+  stale: boolean;
+  /** Share used, for the meter; null when the usage has no single share. */
+  usedPct: number | null;
+}
+
+/** Every account with its usage, worded exactly like the desktop Accounts page (`usageLines`). */
+export function accountUsageRows(snapshot: ProviderSettingsSnapshot): AccountUsageRow[] {
+  const sources = new Map(snapshot.accessSources.map((source) => [source.id, source]));
+  return snapshot.accounts.map((account) => {
+    const usage = sources.get(account.accessSourceId)?.usage;
+    const lines = usage ? usageLines(usage) : { primary: "Usage unavailable", secondary: null, stale: false };
+    const usedPct = usage?.kind === "subscription_allowance" ? Math.round(usage.usedBasisPoints / 100)
+      : usage?.kind === "managed_credit" && usage.limitMicrousd > 0 ? Math.min(100, Math.round((usage.usedMicrousd / usage.limitMicrousd) * 100))
+      : null;
+    return {
+      id: account.id,
+      account: account.displayName,
+      harness: snapshot.harnesses.find((harness) => harness.selectedAccountId === account.id)?.displayName ?? null,
+      ...lines,
+      usedPct,
+    };
+  });
 }
