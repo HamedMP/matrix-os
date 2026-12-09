@@ -1,5 +1,7 @@
 import { Command, Server } from "lucide-react";
-import type { ReactNode } from "react";
+import { forwardRef, useMemo, useRef, useState, type ReactNode } from "react";
+import { withThisMac } from "@/features/terminals/local";
+import { ComputersPopover } from "./ComputersPopover";
 import type { StatusItem, StatusItemDefinition } from "@/platform/feature";
 import { useClient } from "@/platform/client";
 import { IS_MAC, formatKeys } from "@/platform/keys";
@@ -14,23 +16,27 @@ import { Icon, Spinner } from "@matrix-os/studio-ui";
  * spend, palette. Shell owns computers/reconnecting/⌘K; features add the rest.
  */
 export function StatusBar() {
-  const { computers } = useComputers();
-  const setRail = useWorkspace((state) => state.setRail);
+  const { computers: inventory } = useComputers();
+  // The same list the sidebar shows: the desktop app adds This Mac when the inventory lacks it.
+  const computers = useMemo(() => withThisMac(inventory), [inventory]);
   const openPalette = useWorkspace((state) => state.setPaletteOpen);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const reachable = computers.filter((computer) => computer.health !== "offline").length;
   const reconnecting = computers.filter((computer) => computer.health === "reconnecting").length;
   const left = registry.statusItems.filter((item) => item.side === "left");
   const right = registry.statusItems.filter((item) => item.side === "right");
-  const manage = () => setRail(registry.features.some((feature) => feature.id === "computers") ? "computers" : "studio");
   return (
     <footer className="flex h-6 shrink-0 items-center gap-0.5 bg-surface-chrome px-2" aria-label="Status">
       <StatusButton
+        ref={anchor}
         icon={<Icon icon={Server} size={12} className={reachable > 0 ? "text-status-done" : "text-status-idle"} />}
-        label={`${reachable} ${reachable === 1 ? "computer" : "computers"}`}
-        title="Manage computers"
-        onClick={manage}
+        label={`${computers.length} ${computers.length === 1 ? "computer" : "computers"}`}
+        title="Computers"
+        onClick={() => setOpen((value) => !value)}
       />
-      {reconnecting > 0 ? <StatusButton icon={<Spinner size={12} />} label={`${reconnecting} reconnecting`} onClick={manage} /> : null}
+      <ComputersPopover anchor={anchor} open={open} onClose={() => setOpen(false)} computers={computers} />
+      {reconnecting > 0 ? <StatusButton icon={<Spinner size={12} />} label={`${reconnecting} reconnecting`} onClick={() => setOpen(true)} /> : null}
       {left.map((item) => <FeatureStatus key={item.id} definition={item} />)}
       <div className="min-w-px flex-1" />
       {right.map((item) => <FeatureStatus key={item.id} definition={item} />)}
@@ -46,7 +52,7 @@ function FeatureStatus({ definition }: { definition: StatusItemDefinition }) {
   return <StatusButton icon={item.icon} label={item.label} title={item.title} onClick={item.onClick ? () => item.onClick!(shellContext(client)) : undefined} />;
 }
 
-function StatusButton({ icon, label, title, onClick }: { icon?: ReactNode; label: string; title?: string | undefined; onClick?: (() => void) | undefined }) {
+const StatusButton = forwardRef<HTMLButtonElement, { icon?: ReactNode; label: string; title?: string | undefined; onClick?: (() => void) | undefined }>(function StatusButton({ icon, label, title, onClick }, ref) {
   const content = (
     <>
       {icon ? <span className="flex size-3 shrink-0 items-center justify-center">{icon}</span> : null}
@@ -55,5 +61,5 @@ function StatusButton({ icon, label, title, onClick }: { icon?: ReactNode; label
   );
   const box = "flex h-6 shrink-0 items-center gap-[5px] rounded-sm px-1.5";
   if (!onClick) return <div className={box} title={title}>{content}</div>;
-  return <button type="button" title={title ?? label} onClick={onClick} className={`${box} hover:bg-sidebar-hover`}>{content}</button>;
-}
+  return <button ref={ref} type="button" title={title ?? label} onClick={onClick} className={`${box} hover:bg-sidebar-hover`}>{content}</button>;
+});
