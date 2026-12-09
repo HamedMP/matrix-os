@@ -59,6 +59,20 @@ fn platform(owner: Arc<Owner>, granted_machine: &'static str, granted_slot: &'st
     platform
 }
 
+/// A home directory nobody else can write into, with a `.config` to match:
+/// a full-computer approval is only kept where no other account could
+/// swap the directory it is stored in.
+fn closed_home() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().expect("home");
+    let config = home.path().join(".config");
+    std::fs::create_dir(&config).expect("config");
+    for dir in [home.path(), config.as_path()] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+    home
+}
+
 fn host(home: &Path, platform: &FakePlatform, args: &[&str]) -> Output {
     node(home, &platform.url).env("PATH", "/usr/bin:/bin").args(args).output().expect("run matrix-node")
 }
@@ -127,7 +141,7 @@ fn assert_signed(platform: &FakePlatform, request: &Recorded, path: &str) {
 
 #[test]
 fn asking_grants_nothing_and_an_approval_is_picked_up_reported_and_withdrawn() {
-    let home = tempfile::tempdir().expect("home");
+    let home = closed_home();
     let owner = Arc::new(Owner::default());
     let platform = platform(Arc::clone(&owner), NODE_ID, "owned-3fa91c07");
     pair(home.path(), &platform);
@@ -206,7 +220,7 @@ fn asking_grants_nothing_and_an_approval_is_picked_up_reported_and_withdrawn() {
 
 #[test]
 fn capacity_reports_keep_arriving_when_the_platform_refuses_the_host_field() {
-    let home = tempfile::tempdir().expect("home");
+    let home = closed_home();
     let url_cell: Arc<Mutex<String>> = Arc::default();
     let cell = Arc::clone(&url_cell);
     // A platform whose idea of the host field differs from this node's: it
@@ -246,7 +260,7 @@ fn capacity_reports_keep_arriving_when_the_platform_refuses_the_host_field() {
 
 #[test]
 fn only_the_platforms_own_denial_takes_a_grant_away_and_disconnecting_drops_it() {
-    let home = tempfile::tempdir().expect("home");
+    let home = closed_home();
     let url_cell: Arc<Mutex<String>> = Arc::default();
     let cell = Arc::clone(&url_cell);
     let blocked = Arc::new(AtomicBool::new(false));
@@ -293,7 +307,7 @@ fn a_grant_for_another_machine_or_with_a_made_up_slot_is_never_taken() {
         (NODE_ID, "owned-0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77"),
         (NODE_ID, "primary"),
     ] {
-        let home = tempfile::tempdir().expect("home");
+        let home = closed_home();
         let owner = Arc::new(Owner::default());
         owner.approved.store(true, Ordering::SeqCst);
         let platform = platform(Arc::clone(&owner), machine, slot);
@@ -312,8 +326,32 @@ fn a_grant_for_another_machine_or_with_a_made_up_slot_is_never_taken() {
 }
 
 #[test]
+fn an_approval_is_not_kept_where_another_account_could_swap_the_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = closed_home();
+    let owner = Arc::new(Owner::default());
+    owner.approved.store(true, Ordering::SeqCst);
+    let platform = platform(Arc::clone(&owner), NODE_ID, "owned-3fa91c07");
+    pair(home.path(), &platform);
+    // Anyone may now rename what is inside `.config`, matrix-node's
+    // directory included.
+    let config = home.path().join(".config");
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+    let refused = host(home.path(), &platform, &["host", "request", "--yes"]);
+    assert_eq!(refused.status.code(), Some(1), "{}", stdout(&refused));
+    assert!(stderr(&refused).contains("can be changed by other accounts"), "{}", stderr(&refused));
+    assert!(!config.join("matrix-node/host.json").exists());
+    assert_eq!(status(home.path(), &platform)["state"], "off");
+
+    // Closed again, the same request is kept.
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    assert!(host(home.path(), &platform, &["host", "request", "--yes"]).status.success());
+    assert_eq!(status(home.path(), &platform)["state"], "granted");
+}
+
+#[test]
 fn nothing_is_asked_without_the_owners_yes_a_pairing_or_policys_leave() {
-    let home = tempfile::tempdir().expect("home");
+    let home = closed_home();
     let owner = Arc::new(Owner::default());
     let platform = platform(Arc::clone(&owner), NODE_ID, "owned-3fa91c07");
     // Not paired.

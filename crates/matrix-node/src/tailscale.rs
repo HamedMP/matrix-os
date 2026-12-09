@@ -720,10 +720,17 @@ pub fn command(
             policy_allows(ctx.env)?;
             // A running node may already hold the daemon; otherwise one is
             // started for the sign-in and the node starts its own later.
+            // "Running" means something listens on the socket, whether or
+            // not it answered just now: a daemon that is busy must not be
+            // mistaken for none, or its later answer would be taken for
+            // the answer of the one started here.
+            let listening = std::os::unix::net::UnixStream::connect(ts.socket()).is_ok();
             let own = match status(&cli, Some(&ts.socket())) {
                 Some(_) => None,
+                None if listening => None,
                 None => Some(Daemon::start(&programs, &ts)?),
             };
+            let tried_resume = managed && ts.has_saved_sign_in();
             // Tailscale reads its own policy when the daemon starts. One
             // that appeared while Tailscale was downloading is in force
             // now, so it is looked for again with the daemon up, before a
@@ -750,6 +757,13 @@ pub fn command(
             // checks above. One that was already running may still hold a
             // server its policy named when it started, even if that
             // policy file has since been removed.
+            if own.is_none() && tried_resume && !resumed && typed_key.is_none() {
+                return Err(Error::local(
+                    "matrix-node's Tailscale is running but could not sign back in with what it saved. The \
+                     network may be unreachable: try `matrix-node tailscale on` again later. If it keeps \
+                     failing, run `matrix-node tailscale off`, wait a minute, and turn it on again. No key was sent.",
+                ));
+            }
             if own.is_none() && ((managed && !resumed) || typed_key.is_some()) {
                 return Err(Error::local(
                     "matrix-node's Tailscale is already running and needs to sign in again. Run \

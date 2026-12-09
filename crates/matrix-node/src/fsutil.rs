@@ -275,45 +275,72 @@ pub fn check_trusted_dir(dir: &Path) -> Result<()> {
 /// root (`/tmp` on macOS). Whoever passes a path through this may open it
 /// twice and get the same thing.
 pub fn dir_is_unreplaceable(dir: &Path, uid: u32) -> bool {
-    if !dir.is_absolute() {
-        return false;
-    }
-    let mut walked = std::path::PathBuf::new();
-    for component in dir.components() {
-        walked.push(component);
-        match fs::symlink_metadata(&walked) {
-            Ok(meta) if meta.file_type().is_symlink() && meta.uid() != 0 => return false,
-            // The path as given is the one that gets opened: a directory
-            // on it that someone else can write to lets them swap the
-            // entry (or root's link) that comes next.
-            Ok(meta)
-                if meta.is_dir()
-                    && !((meta.uid() == 0 || meta.uid() == uid)
-                        && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)) =>
-            {
-                return false
-            }
-            Ok(_) => {}
-            Err(_) => return false,
-        }
-    }
-    if crate::acl::grants_access(&dir.ancestors().collect::<Vec<_>>()) {
-        return false;
-    }
-    let Ok(real) = dir.canonicalize() else {
+    let Some(real) = resolve_through_closed_dirs(dir, uid) else {
         return false;
     };
     let owned_and_closed = fs::symlink_metadata(&real)
         .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0);
-    owned_and_closed
-        && real.ancestors().skip(1).all(|ancestor| {
-            fs::symlink_metadata(ancestor).is_ok_and(|meta| {
-                (meta.uid() == 0 || meta.uid() == uid)
-                    && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)
-            })
+    // On macOS a rule can open what the mode bits close.
+    owned_and_closed && !crate::acl::grants_access(&real.ancestors().collect::<Vec<_>>())
+}
+
+/// Follows `path` one name at a time, the way the kernel will, and
+/// returns where it ends. `None` unless every directory passed through,
+/// on either side of every link, belongs to root or `uid` and is closed
+/// to other writers (or sticky), and every link was made by root. So
+/// nobody else can change what any name on the way refers to.
+fn resolve_through_closed_dirs(path: &Path, uid: u32) -> Option<std::path::PathBuf> {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+    use std::path::Component;
+    const MAX_LINKS: usize = 40;
+    if !path.is_absolute() {
+        return None;
+    }
+    let closed = |dir: &Path| {
+        fs::symlink_metadata(dir).is_ok_and(|meta| {
+            meta.is_dir()
+                && (meta.uid() == 0 || meta.uid() == uid)
+                && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)
         })
-        // On macOS a rule can open what the mode bits close.
-        && !crate::acl::grants_access(&real.ancestors().collect::<Vec<_>>())
+    };
+    let names = |path: &Path| -> VecDeque<OsString> {
+        path.components().map(|part| part.as_os_str().to_os_string()).collect()
+    };
+    let mut pending = names(path);
+    let mut current = std::path::PathBuf::from("/");
+    let mut links = 0;
+    if !closed(&current) {
+        return None;
+    }
+    while let Some(name) = pending.pop_front() {
+        match Path::new(&name).components().next() {
+            Some(Component::RootDir) => current = std::path::PathBuf::from("/"),
+            Some(Component::CurDir) | None => {}
+            Some(Component::ParentDir) => {
+                current.pop();
+            }
+            Some(_) => {
+                let next = current.join(&name);
+                let meta = fs::symlink_metadata(&next).ok()?;
+                if meta.file_type().is_symlink() {
+                    links += 1;
+                    if meta.uid() != 0 || links > MAX_LINKS {
+                        return None;
+                    }
+                    // What the link says comes next, before the rest.
+                    let mut target = names(&fs::read_link(&next).ok()?);
+                    target.append(&mut pending);
+                    pending = target;
+                } else if closed(&next) {
+                    current = next;
+                } else {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(current)
 }
 
 /// True when another process holds the lock on `path`. Never creates it.

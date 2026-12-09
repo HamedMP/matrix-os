@@ -71,10 +71,10 @@ impl HostRecord {
     /// that belongs to another pairing than the current one.
     pub fn load(paths: &NodePaths) -> HostRecord {
         let paired = NodeRecord::load(paths).ok().flatten().map(|node| node.node_id);
-        // On macOS a rule on the directory (or one above) can let another
-        // account move this user's own record aside and put it back after
-        // a withdrawal. Under such a rule nothing held is believed.
-        if crate::acl::grants_access(&paths.config_dir.ancestors().collect::<Vec<_>>()) {
+        // Someone who can move this directory, or one above it, aside
+        // can put this user's own record back after a withdrawal. Where
+        // that is possible nothing held is believed.
+        if !storage_is_safe(paths) {
             return HostRecord::default();
         }
         read_own_file(&HostRecord::file(paths))
@@ -91,6 +91,9 @@ impl HostRecord {
     fn save(&mut self, paths: &NodePaths) -> Result<()> {
         self.node_id = NodeRecord::load(paths)?.map(|node| node.node_id);
         fsutil::ensure_private_dir(&paths.config_dir)?;
+        if !storage_is_safe(paths) {
+            return Err(unsafe_storage(paths));
+        }
         let mut bytes = serde_json::to_vec_pretty(self)
             .map_err(|err| Error::local(format!("Could not encode the host record: {err}")))?;
         bytes.push(b'\n');
@@ -100,6 +103,21 @@ impl HostRecord {
     pub fn remove(paths: &NodePaths) -> Result<()> {
         fsutil::remove_file_if_exists(&HostRecord::file(paths))
     }
+}
+
+/// True when no other account can replace the directory the record lives
+/// in, or any directory on the way to it.
+fn storage_is_safe(paths: &NodePaths) -> bool {
+    fsutil::dir_is_unreplaceable(&paths.config_dir, crate::privilege::current_uid())
+}
+
+fn unsafe_storage(paths: &NodePaths) -> Error {
+    Error::local(format!(
+        "{} or a directory above it can be changed by other accounts on this machine, so matrix-node will \
+         not keep a full-computer approval there. Remove group and other write access from those \
+         directories (for example `chmod go-w` on each), then try again.",
+        paths.config_dir.display()
+    ))
 }
 
 /// Reads the record only if it is a small regular file of this user's that
@@ -490,6 +508,11 @@ pub fn command(
             // Local first: whatever the platform says, this machine stops
             // claiming the identity.
             HostRecord::remove(&ctx.paths)?;
+            // Removed all the same; but where the directory itself can be
+            // swapped, a copy someone set aside could come back.
+            if fsutil::is_real_dir(&ctx.paths.config_dir) && !storage_is_safe(&ctx.paths) {
+                return Err(unsafe_storage(&ctx.paths));
+            }
             "This machine no longer asks to be, or acts as, a full Matrix computer. To withdraw the approval \
              itself, remove it in Matrix under Computers.\n"
                 .to_string()
@@ -509,6 +532,9 @@ mod tests {
     use super::*;
 
     fn paths(root: &std::path::Path) -> NodePaths {
+        use std::os::unix::fs::PermissionsExt;
+        // Whatever the umask made of it, the test's own directory is closed.
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).unwrap();
         NodePaths { config_dir: root.join("c"), state_dir: root.join("s"), bin_dir: root.join("b") }
     }
 
