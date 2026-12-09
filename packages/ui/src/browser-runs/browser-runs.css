@@ -22,6 +22,11 @@
 .bu-tile[data-active="true"] { background: var(--studio-tint-working); border: 1px dashed var(--studio-status-working); }
 .bu-frame { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--studio-border-default); }
 
+/* Owner control: the agent's live page takes taps, scrolls and keys (V3) */
+.bu-owner-control { display: block; min-height: 120px; border-radius: 8px; outline: none; }
+.bu-owner-control:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }
+.bu-owner-control .bu-frame { cursor: pointer; border-color: var(--studio-status-needs-you); }
+
 /* Browser/Approval */
 .bu-approval { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--studio-surface-raised); border: 1px solid var(--studio-status-needs-you); color: var(--studio-text-primary); }
 .bu-approval:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; }

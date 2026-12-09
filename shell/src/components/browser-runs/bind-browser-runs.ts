@@ -23,6 +23,10 @@ export function shellBrowserViewConnector(runId: string, ticket: string): Browse
       closed = true;
       real?.close();
     },
+    // Owner input before the socket opens is dropped, like a tap on a screen that isn't there yet.
+    send(data) {
+      if (real?.readyState === WebSocket.OPEN) real.send(data);
+    },
   };
   void buildAuthenticatedWebSocketUrl(`/ws/browser/runs/${encodeURIComponent(runId)}/view`, { ticket }).then((url) => {
     if (closed) return;

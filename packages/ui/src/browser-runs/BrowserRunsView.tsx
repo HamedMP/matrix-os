@@ -8,6 +8,7 @@ import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from ".
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { LiveTile } from "./LiveTile.js";
+import { OwnerControlSurface } from "./OwnerControlSurface.js";
 import { useLiveFrame } from "./use-live-frame.js";
 import { useBrowserViewConnector } from "./view-connector.js";
 import { RunCard } from "./RunCard.js";
@@ -47,7 +48,8 @@ function ComputerGroup({ group, access, streaming, openStream, onOpen }: {
   );
 }
 
-function SelectedRun({ client, run, actions }: { client: BrowserRunsClient; run: BrowserRun; actions: RunActions }) {
+function SelectedRun({ client, run, actions, openStream }: { client: BrowserRunsClient; run: BrowserRun; actions: RunActions; openStream: BrowserRunsClient["openStream"] }) {
+  const connect = useBrowserViewConnector();
   const steps = useSectionResource((signal) => client.steps({ runId: run.runId }, { signal }), `steps:${run.runId}:${run.stepCount}`);
   const busy = actions.busyRunId === run.runId;
   return (
@@ -57,6 +59,7 @@ function SelectedRun({ client, run, actions }: { client: BrowserRunsClient; run:
         <ApprovalCard approval={run.approval} computerName={run.computerName} busy={busy}
           onDecide={(decision) => actions.decide(run, decision)} onTakeControl={() => actions.run("take_control", run)} />
       ) : null}
+      {run.state === "owner_control" ? <OwnerControlSurface runId={run.runId} openStream={openStream} connect={connect} /> : null}
       <h3 className="bu-overline">Steps</h3>
       <StepList steps={steps.data?.steps ?? []} />
     </>
@@ -107,7 +110,7 @@ export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }:
 
   return (
     <SectionPage icon={Globe} title="Browser runs" subtitle={subtitle} info="Agents browse in their own windows on each computer. Risky steps wait for you."
-      testId="browser-runs-view" aside={selectedRun ? <SelectedRun key={selectedRun.runId} client={client} run={selectedRun} actions={actions} /> : undefined}>
+      testId="browser-runs-view" aside={selectedRun ? <SelectedRun key={selectedRun.runId} client={client} run={selectedRun} actions={actions} openStream={openStream} /> : undefined}>
       {runs.status === "error" && runs.data ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
       {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
       {body}
