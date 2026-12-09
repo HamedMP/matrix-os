@@ -58,9 +58,11 @@ export class ChatRewindRepository {
       const chat = await this.lockChat(tx, owner, chatId);
       const prior = await sql<{ id: string }>`SELECT id FROM chat_rewinds WHERE chat_id=${chatId} AND client_request_id=${request.clientRequestId}`.execute(tx);
       if (prior.rows[0]) return prior.rows[0].id;
-      if (chat.lifecycle !== "active" || chat.revision !== request.baseRevision) throw new ChatConflictError(chatId, chat.revision);
+      // Busy is checked before the revision: a running reply moves the revision with every delta, and the caller
+      // needs to know a run is the reason, so it can offer "Stop and rewind".
       const active = await sql`SELECT 1 FROM chat_runs WHERE chat_id=${chatId} AND status IN (${sql.join(ACTIVE_RUNS)})`.execute(tx);
       if (active.rows.length) throw new ChatBusyError(chatId);
+      if (chat.lifecycle !== "active" || chat.revision !== request.baseRevision) throw new ChatConflictError(chatId, chat.revision);
       const target = await sql<{ seq: string; search_text: string }>`SELECT seq::text AS seq, search_text FROM chat_messages
         WHERE chat_id=${chatId} AND id=${request.throughMessageId} AND state='committed' AND rewound_by IS NULL`.execute(tx);
       if (!target.rows[0]) throw new ChatRewindUnavailableError("target");
@@ -83,6 +85,31 @@ export class ChatRewindRepository {
       return id;
     });
     return this.result(owner, chatId, rewindId);
+  }
+
+  /**
+   * What a confirmed "Stop and rewind" has to cancel first, read outside any transaction. A request that already
+   * committed (a replay) has nothing to cancel, so a retry never stops a newer run.
+   */
+  async runsToCancel(owner: ChatOwner, chatIdInput: string, clientRequestId: string): Promise<string[]> {
+    const chatId = CanonicalChatIdSchema.parse(chatIdInput);
+    const db = this.chats.kysely;
+    const chat = await sql`SELECT 1 FROM chats WHERE id=${chatId} AND owner_type=${owner.type} AND owner_id=${owner.ownerId}`.execute(db);
+    if (!chat.rows[0]) throw new ChatNotFoundError(chatId);
+    const prior = await sql`SELECT 1 FROM chat_rewinds WHERE chat_id=${chatId} AND client_request_id=${clientRequestId}`.execute(db);
+    if (prior.rows[0]) return [];
+    const runs = await sql<{ id: string }>`SELECT id FROM chat_runs WHERE chat_id=${chatId} AND status IN (${sql.join(ACTIVE_RUNS)})
+      ORDER BY created_at LIMIT 8`.execute(db);
+    return runs.rows.map((run) => run.id);
+  }
+
+  /** The chat's revision after a cancel moved it; the rewind transaction still checks it under the chat lock. */
+  async currentRevision(owner: ChatOwner, chatIdInput: string): Promise<number> {
+    const chatId = CanonicalChatIdSchema.parse(chatIdInput);
+    const row = await sql<{ revision: string }>`SELECT revision::text AS revision FROM chats
+      WHERE id=${chatId} AND owner_type=${owner.type} AND owner_id=${owner.ownerId}`.execute(this.chats.kysely);
+    if (!row.rows[0]) throw new ChatNotFoundError(chatId);
+    return Number(row.rows[0].revision);
   }
 
   /** Undo succeeds only while `chats.revision` still equals the rewind's `revision_after` (no turn admitted since). */

@@ -26,6 +26,8 @@ export const CodingAgentProviderResumeStateSchema = z.object({
   providerThreadId: z.string().trim().min(1).max(512)
     .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,511}$/)
     .optional(),
+  /** Set only while the live session was launched read-only (see launch-sandbox.ts). */
+  launchSandbox: z.literal("read_only").optional(),
 }).strict();
 
 export const CodingAgentProviderEventBatchSchema = z.object({

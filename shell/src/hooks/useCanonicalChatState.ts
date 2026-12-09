@@ -1,5 +1,5 @@
 "use client";
-import type { CanonicalChatClientAdmission } from "@matrix-os/ui";
+import { planAwaitingApproval, type CanonicalChatClientAdmission } from "@matrix-os/ui";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
 import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
 import { browserPermissionRequest, canonicalChatFileScope, type BrowserPermissionChoice } from "@matrix-os/contracts";
@@ -1227,7 +1227,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     navigationTruncated:navigation.truncated,
     chatChangeRevision,
     chatReadStateUpdates: readUpdates.identity === navigationIdentity && sameAuthority ? readUpdates.records : [],
-    chatRunStatusChange,
+    chatRunStatusChange, planAwaitingApproval: planAwaitingApproval(detail),
     navigationPage: client.navigationPage,
     searchConversations: client.search,
     navigationUpdatedAt: navigation.updatedAt,

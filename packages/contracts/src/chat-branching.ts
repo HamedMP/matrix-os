@@ -23,6 +23,11 @@ export const CanonicalRewindChatRequestSchema = z.object({
   baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   throughMessageId: CanonicalChatMessageIdSchema,
   restoreFiles: z.boolean().default(false),
+  /**
+   * The person confirmed "Stop and rewind": a run still going is cancelled first, and the rewind then applies to the
+   * chat as the cancel left it. Without it a running chat answers 409 `chat_busy`.
+   */
+  cancelActiveRun: z.boolean().default(false),
 }).strict();
 export type CanonicalRewindChatRequest = z.input<typeof CanonicalRewindChatRequestSchema>;
 

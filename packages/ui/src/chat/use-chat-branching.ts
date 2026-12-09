@@ -51,6 +51,9 @@ export function useChatBranching(options: {
   /** Bumped by every local rewind or Undo result, so a state read that started earlier never overwrites it. */
   const rewindVersion = useRef(0);
   const [rewindBusy, setRewindBusy] = useState<string | null>(null);
+  /** A rewind that found a reply still running, waiting for "Stop and rewind" or "Keep running". Kept per chat. */
+  const [pendingConfirm, setPendingConfirm] = useState<{ chatId: string; messageId: string } | null>(null);
+  const pendingMessageId = pendingConfirm && pendingConfirm.chatId === chatId ? pendingConfirm.messageId : null;
   useEffect(() => {
     setRewind(null);
   }, [chatId, client]);
@@ -90,15 +93,26 @@ export function useChatBranching(options: {
       setBusyMessageId(null);
     }
   }, [busyMessageId, chatId, client, onForked]);
-  const rewindTo = useCallback(async (messageId: string): Promise<CanonicalChatRewind | null> => {
+  const sendRewind = useCallback(async (messageId: string, cancelActiveRun: boolean): Promise<CanonicalChatRewind | null> => {
     if (!client || !chatId || rewindBusy) return null;
     setRewindBusy(messageId);
     setFailure(null);
+    setPendingConfirm(null);
+    // One request id per (chat, message) until it succeeds: if the rewind committed but the response was lost, the
+    // retry gets that committed rewind back instead of a conflict.
+    const key = `rewind\0${chatId}\0${messageId}`;
+    let clientRequestId = attempts.current.get(key);
+    if (!clientRequestId) {
+      clientRequestId = `req_rwd_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+      if (attempts.current.size >= 50) attempts.current.delete(attempts.current.keys().next().value!);
+      attempts.current.set(key, clientRequestId);
+    }
     try {
       const baseRevision = await client.revision(chatId);
       const result = await client.rewind(chatId, {
-        clientRequestId: `req_rwd_${globalThis.crypto.randomUUID().replaceAll("-", "")}`, baseRevision, throughMessageId: messageId,
+        clientRequestId, baseRevision, throughMessageId: messageId, ...(cancelActiveRun ? { cancelActiveRun: true } : {}),
       });
+      attempts.current.delete(key);
       if (openChat.current !== chatId) return result.rewind;
       rewindVersion.current += 1;
       setRewind(result.rewind);
@@ -108,12 +122,21 @@ export function useChatBranching(options: {
       console.warn("[chat] Rewind failed:", cause instanceof Error ? cause.name : "UnknownError");
       const status = ws5HttpStatus(cause);
       const code = ws5ErrorCode(cause);
-      setFailure({ messageId, text: code === "chat_busy" ? REWIND_BUSY : status === 409 ? REWIND_CHANGED : REWIND_FAILED });
+      if (openChat.current !== chatId) return null;
+      // A reply is still running: ask before stopping it (R2). After a confirmed stop that did not work, say so.
+      if (code === "chat_busy" && !cancelActiveRun) setPendingConfirm({ chatId, messageId });
+      else setFailure({ messageId, text: code === "chat_busy" ? REWIND_BUSY : status === 409 ? REWIND_CHANGED : REWIND_FAILED });
       return null;
     } finally {
       setRewindBusy(null);
     }
   }, [chatId, client, onTranscriptChanged, rewindBusy]);
+  const rewindTo = useCallback((messageId: string) => sendRewind(messageId, false), [sendRewind]);
+  /** "Stop and rewind": the same request (same `clientRequestId`), now allowed to cancel the running reply. */
+  const confirmRewind = useCallback(async (): Promise<CanonicalChatRewind | null> => (
+    pendingMessageId ? sendRewind(pendingMessageId, true) : null
+  ), [pendingMessageId, sendRewind]);
+  const cancelRewindConfirm = useCallback(() => setPendingConfirm(null), []);
 
   const undoRewind = useCallback(async () => {
     if (!client || !chatId || !rewind) return;
@@ -135,5 +158,8 @@ export function useChatBranching(options: {
   }, [chatId, client, onTranscriptChanged, rewind]);
 
   const errorFor = (messageId: string) => (failure?.messageId === messageId ? failure.text : null);
-  return { fork, busyMessageId, errorFor, clearError: () => setFailure(null), rewind, rewindTo, rewindBusy, undoRewind };
+  return {
+    fork, busyMessageId, errorFor, clearError: () => setFailure(null), rewind, rewindTo, rewindBusy, undoRewind,
+    pendingRewindConfirm: pendingMessageId ? { messageId: pendingMessageId } : null, confirmRewind, cancelRewindConfirm,
+  };
 }
