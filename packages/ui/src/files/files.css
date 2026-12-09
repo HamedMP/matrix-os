@@ -15,6 +15,7 @@
   --text-secondary: var(--studio-text-muted);
   --text-tertiary: var(--studio-text-muted);
   --accent: var(--studio-text-muted);
+  --bg-sidebar: var(--studio-surface-chrome);
   color: var(--studio-text-primary);
   font: var(--studio-text-small);
   letter-spacing: var(--studio-text-small-tracking);
