@@ -273,6 +273,11 @@ export const BrowserRunEventSchema = z.discriminatedUnion("type", [
 ]);
 export type BrowserRunEvent = z.infer<typeof BrowserRunEventSchema>;
 
+/** `browser.stream.open`: the live view's 60 s single-use ticket, the socket's second factor. */
+export const BrowserStreamOpenRequestSchema = z.strictObject({ runId: Id });
+export const BrowserStreamOpenResponseSchema = z.strictObject({ ticket: z.string().regex(/^[A-Za-z0-9_-]{43}$/), expiresAt: Timestamp });
+export type BrowserStreamOpenResponse = z.infer<typeof BrowserStreamOpenResponseSchema>;
+
 /** `WS /ws/browser/runs/:runId/view` frames. Input frames are accepted only in `owner_control`. */
 export const BrowserViewServerFrameSchema = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("meta"), runId: Id, windowId: Id }),

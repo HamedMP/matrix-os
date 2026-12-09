@@ -16,7 +16,12 @@ const FAILURE: Record<BrowserRunsError["code"], Exclude<AppOsErrorCode, "approva
  * the owner database, behind `browser_agent_runs`. Owner-only operations refuse app callers here as well as
  * in the bindings (defence in depth). Errors are App OS codes only; nothing about pages or URLs is logged.
  */
-export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> | null; now?: () => Date }): {
+export function registerBrowserRunOperations(deps: {
+  kysely: () => Kysely<any> | null;
+  now?: () => Date;
+  /** The live view relay's ticket issuer, bound to the computer's owner; absent until the view is wired. */
+  viewTicket?: (runId: string) => { ticket: string; expiresAt: string };
+}): {
   close(): Promise<void>;
   store(): Promise<BrowserRunsStore | null>;
   /** The agent side (broker, bot runtime) over the same database; null without one. */
@@ -62,6 +67,12 @@ export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> |
   registerOperationHandler("browser.runs.takeControl", (_p, input, ctx) => serve(ctx, (runs) => runs.takeControl(input.runId, input.baseRevision), true));
   registerOperationHandler("browser.runs.handBack", (_p, input, ctx) => serve(ctx, (runs) => runs.handBack(input.runId, input.baseRevision), true));
   registerOperationHandler("browser.runs.decide", (_p, input, ctx) => serve(ctx, (runs) => runs.decide(input.runId, input.approvalId, input.decision), true));
+  registerOperationHandler("browser.stream.open", async (_p, input, ctx) => {
+    const issue = deps.viewTicket;
+    if (!issue) return appOsFailure("unavailable");
+    // The run must exist and be the owner's before a ticket is minted for it.
+    return serve(ctx, async (runs) => { await runs.get(input.runId); return issue(input.runId); }, true);
+  });
   registerOperationHandler("browser.agentAccess.get", (_p, input, ctx) => serve(ctx, (runs) => runs.access(input.computerId)));
   registerOperationHandler("browser.agentAccess.list", (_p, _input, ctx) => serve(ctx, (runs) => runs.listAccess()));
   registerOperationHandler("browser.agentAccess.set", (_p, input, ctx) => serve(ctx, (runs) => runs.setAccess(input), true));
