@@ -255,8 +255,6 @@
 .mx-budgets__form { display: flex; gap: 6px; }
 .mx-budgets__form input { width: 90px; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit; }
 /* 5.6 switch toast and 5.6b no accounts left */
-.mx-account-limit-toast { position: fixed; inset-block-start: 48px; inset-inline-end: 16px; max-inline-size: calc(100vw - 32px); z-index: 1100; }
-.mx-account-limit-toast .st-toast { max-inline-size: 100%; }
 .st-dialog.mx-no-accounts { width: min(560px, calc(100vw - 32px)); }
 .mx-no-accounts h2 { display: flex; align-items: center; gap: 8px; }
 .mx-no-accounts__pause { margin-inline-start: auto; }

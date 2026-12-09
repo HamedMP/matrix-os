@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import type { AccountSwitchEvent, ExhaustedPrompt, NoAccountsChoiceId } from "@matrix-os/contracts/ai-accounts";
 import type { AccountEventsClient } from "./account-events-client.js";
 import { NoAccountsDialog, type NoAccountsChoice, type NoAccountsOption } from "./NoAccountsDialog.js";
@@ -10,6 +10,8 @@ export const ACCOUNT_EVENTS_POLL_MS = 30_000;
 const TOAST_WINDOW_MS = 2 * 60_000;
 const SEEN_CAP = 64;
 const currentTime = () => new Date();
+export interface AccountNotificationProps { eventId: string; children: ReactNode; onDismiss(): void }
+const InlineNotification = ({ children }: AccountNotificationProps) => <>{children}</>;
 
 function untilLabel(resetsAt: string, now: Date): string | undefined {
   const minutes = Math.round((Date.parse(resetsAt) - now.getTime()) / 60_000);
@@ -37,11 +39,12 @@ const TO_CHOICE: Readonly<Record<NoAccountsChoice, NoAccountsChoiceId>> = { wait
  * LC-19) until WS-5's toast host takes them. Polls every 30 s; each switch
  * toasts once (bounded seen set); a prompt stays until its answer is saved.
  */
-export function AccountEventsHost({ client, now = currentTime, harnessLabel = (harness) => harness, onAddAccount }: {
+export function AccountEventsHost({ client, now = currentTime, harnessLabel = (harness) => harness, onAddAccount, notificationHost: Notification = InlineNotification }: {
   client: AccountEventsClient;
   now?: () => Date;
   harnessLabel?: (harness: string) => string;
   onAddAccount?: () => void;
+  notificationHost?: ComponentType<AccountNotificationProps>;
 }) {
   const [toast, setToast] = useState<AccountSwitchEvent | null>(null);
   const [prompt, setPrompt] = useState<ExhaustedPrompt | null>(null);
@@ -88,6 +91,7 @@ export function AccountEventsHost({ client, now = currentTime, harnessLabel = (h
   return (
     <>
       {toast ? (
+        <Notification key={toast.id} eventId={toast.id} onDismiss={() => setToast(null)}>
         <SwitchToast
           event={toast}
           waitLabel={toast.resetsAt ? untilLabel(toast.resetsAt, now()) : undefined}
@@ -107,6 +111,7 @@ export function AccountEventsHost({ client, now = currentTime, harnessLabel = (h
           }}
           onDismiss={() => setToast(null)}
         />
+        </Notification>
       ) : null}
       {prompt ? (
         <NoAccountsDialog

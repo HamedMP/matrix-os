@@ -19,12 +19,10 @@ export function SwitchToast({ event, onResume, onDismiss, waitLabel, busy, error
     : canResume ? `This session is paused. Resume it on ${event.toLabel}? Same model.`
     : "This session is paused.";
   return (
-    <aside className="mx-account-limit-toast">
       <ToastCard kind="needs-you" title={`${account} hit its ${limit}`} body={body} onDismiss={onDismiss}
         actions={busy ? [] : [
           ...(canResume ? [{ label: `Resume on ${event.toLabel}`, primary: true, onClick: onResume }] : []),
           { label: waitLabel ? `Wait ${waitLabel}` : "Keep paused", onClick: onDismiss },
         ]} />
-    </aside>
   );
 }
