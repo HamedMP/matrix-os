@@ -36,11 +36,12 @@ export default function FirstRunGate() {
 
   if (flags.firstRun === null || (flags.firstRun === true && !hydrated)) return <MatrixBootScreen label="Starting Matrix" />;
   if (flags.firstRun !== true) return <SignIn />;
-  if (view === "sign-in" || view === "sign-up") {
-    // After approval the app renders the signed-in shell; open it in Studio so the user stays where they were.
-    return <SignInLater intent={view} onCancel={() => setView("auto")} onSignedIn={() => useStudioShell.getState().setView("studio")} />;
-  }
   const ssh = sshOpen ? <AddSshServer onClose={() => setSshOpen(false)} onAdded={() => choose("ssh")} /> : null;
+  // Sign in later (Figma 3a.7/3a.8) is a dialog over the current screen, so signed-out Studio and its open
+  // terminals stay mounted. After approval the app renders the signed-in shell; open it in Studio.
+  const signIn = view === "sign-in" || view === "sign-up"
+    ? <SignInLater intent={view} onCancel={() => setView("auto")} onSignedIn={() => useStudioShell.getState().setView("studio")} />
+    : null;
   if (!firstRun.completed) {
     return (
       <>
@@ -52,6 +53,7 @@ export default function FirstRunGate() {
           onSignIn={() => startSignIn("sign-in")}
         />
         {ssh}
+        {signIn}
       </>
     );
   }
@@ -59,6 +61,7 @@ export default function FirstRunGate() {
     <>
       <SignedOutStudio onSignIn={() => startSignIn("sign-in")} onAddSsh={() => setSshOpen(true)} />
       {ssh}
+      {signIn}
     </>
   );
 }

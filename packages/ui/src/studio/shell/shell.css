@@ -500,6 +500,29 @@
 .st-overview-line { margin: 0; font: var(--studio-text-body); color: var(--studio-text-primary); }
 .st-overview-list { list-style: none; margin: 0; padding: 0; }
 .st-signin-code { font: var(--studio-text-display); font-family: var(--studio-font-mono); letter-spacing: 0.12em; padding: 10px 14px; border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); border: 1px solid var(--studio-border-default); text-align: center; user-select: text; }
+/* Sign in later `3041:6490` and Waiting for browser `3062:17936`: a 460 px Studio dialog, 24 px body, bordered footer */
+.st-dialog.st-signin-dialog { width: min(460px, 90vw); padding: 0; overflow: hidden; }
+.st-signin-dialog-body { display: flex; flex-direction: column; gap: 16px; padding: 24px 24px 16px; }
+.st-signin-dialog-body > .st-dialog-title + .st-dialog-desc { margin-top: -12px; }
+.st-signin-dialog-mark .st-titlebar-mark { width: 32px; height: 32px; }
+.st-signin-dialog-benefits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.st-signin-dialog-benefits li { display: flex; gap: 12px; }
+.st-signin-dialog-benefits li > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.st-signin-dialog-benefits strong { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); color: var(--studio-text-primary); }
+.st-signin-dialog-benefits strong + span { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-signin-dialog-benefit-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--studio-radius-md); border: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); color: var(--studio-text-primary); }
+.st-signin-dialog-benefit-icon svg { width: 16px; height: 16px; }
+.st-signin-dialog-note, .st-signin-dialog-hint { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-signin-dialog-note { padding: 8px 10px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); }
+.st-signin-dialog-note svg, .st-signin-dialog-hint svg { width: 12px; height: 12px; flex: none; }
+.st-signin-dialog-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--studio-border-default); }
+.st-signin-dialog-spacer { flex: 1; }
+.st-signin-dialog-waiting { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.st-signin-dialog-waiting .st-dialog-desc { margin: 0; }
+.st-signin-dialog-waiting-title { display: inline-flex; align-items: center; gap: 8px; }
+.st-signin-dialog-waiting-title svg { width: 16px; height: 16px; color: var(--studio-status-working); }
+.st-signin-dialog .st-signin-code { display: flex; flex-direction: column; gap: 2px; min-width: 150px; padding: 8px 16px; font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-card); }
+.st-signin-code-label { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 /* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
 .st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }
 .st-page-overlay > .st-full-page { border: 0; border-radius: 0; }
