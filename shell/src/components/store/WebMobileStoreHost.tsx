@@ -50,7 +50,8 @@ export function WebMobileStoreHost({ baseUrl, onBack, onOpenApp, onBuildWithMatr
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {port ? <StoreView port={port} /> : (
+        {/* Keyed by computer: switching starts the Store over, dropping the old computer's lists, dialogs and installs. */}
+        {port ? <StoreView key={base} port={port} /> : (
           <p role="alert" className="px-4 pt-4 text-sm text-muted-foreground">This computer&apos;s Store isn&apos;t reachable. Go back and pick your computer again.</p>
         )}
       </div>
