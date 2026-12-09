@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { BrainStore } from "../../../packages/ui/src/brain/brain-store";
-import type { BrainClient, BrainStreamHandlers } from "../../../packages/ui/src/brain/brain-client";
+import { BrainRequestError, type BrainClient, type BrainStreamHandlers } from "../../../packages/ui/src/brain/brain-client";
 
 const at = "2026-12-08T00:00:00.000Z";
 const ETAG = "c".repeat(32);
@@ -85,6 +85,37 @@ describe("BrainStore liveness (coyote time)", () => {
 });
 
 describe("BrainStore delete with undo", () => {
+  const retryable = [new BrainRequestError(503, "unavailable"), new BrainRequestError(409, "conflict")];
+  it.each(retryable)("retains the original Undo offer after $status and retries it once", async (failure) => {
+    const h = harness();
+    await h.store.deleteNote("Inbox/Idea.md");
+    const pending = h.store.getState().pendingDelete;
+    vi.mocked(h.client.vault.restore).mockRejectedValueOnce(failure);
+    await h.store.undoDelete();
+    expect(h.store.getState().pendingDelete).toEqual(pending);
+    expect(h.store.getState().actionError).toBeTruthy();
+    await Promise.all([h.store.undoDelete(), h.store.undoDelete()]);
+    expect(h.client.vault.restore).toHaveBeenCalledTimes(2);
+    expect(h.store.getState()).toMatchObject({ pendingDelete: null, actionError: null, openPath: "Inbox/Idea.md" });
+    h.store.dispose();
+  });
+
+  it("does not revive an expired Undo or overwrite a newer offer after a late failure", async () => {
+    const h = harness();
+    for (const newer of [false, true]) {
+      await h.store.deleteNote("Inbox/Idea.md");
+      const restore = Promise.withResolvers<{ path: string }>();
+      vi.mocked(h.client.vault.restore).mockReturnValueOnce(restore.promise);
+      const attempt = h.store.undoDelete();
+      if (newer) await h.store.deleteNote("Inbox/New.md");
+      else h.advance(5_000);
+      restore.reject(new BrainRequestError(503, "unavailable"));
+      await attempt;
+      expect(h.store.getState().pendingDelete?.path).toBe(newer ? "Inbox/New.md" : undefined);
+    }
+    h.store.dispose();
+  });
+
   it("clears the note only after the server confirms, and Undo restores it within 5 s", async () => {
     const h = harness();
     await h.store.start();

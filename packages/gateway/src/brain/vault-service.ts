@@ -208,6 +208,7 @@ export class VaultService {
     }
     const result = await withOwnerFileMutation(this.homePath, () => trashRestore(this.homePath, input.trashPath, input.entryId));
     if (!result.ok || !result.restoredTo) {
+      if (result.status === 503) throw new BrainError("unavailable");
       throw new BrainError(result.status === 404 ? "not_found" : result.status === 409 ? "conflict" : "invalid");
     }
     const restored = result.restoredTo.replace(/^\/+/, "");

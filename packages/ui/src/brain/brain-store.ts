@@ -426,12 +426,17 @@ export class BrainStore {
   async undoDelete(): Promise<void> {
     const pending = this.state.pendingDelete;
     if (!pending) return;
-    this.finishPendingDelete();
+    // Hide the action during restore, but keep its original five-second timer.
+    const timer = this.undoTimer;
+    this.set({ pendingDelete: null, actionError: null });
     try {
       const restored = await this.client.vault.restore({ trashPath: pending.trashPath, entryId: pending.entryId });
+      if (this.undoTimer === timer) this.finishPendingDelete();
       await this.refreshAfterChange(restored.path);
       await this.openNote(restored.path);
     } catch (error: unknown) {
+      const retryable = error instanceof BrainRequestError && (error.status === 503 || error.status === 409);
+      if (retryable && this.undoTimer === timer) this.set({ pendingDelete: pending });
       this.set({ actionError: errorText(error) });
     }
   }
