@@ -4,6 +4,8 @@ import { CollaborationAuthorizationError } from "../collaboration/authority-erro
 import type { OrganizationPrecondition } from "../collaboration/organization-precondition.js";
 import { registerOperationHandler, type OperationContext } from "../public-api/operation-handlers.js";
 import type { RequestPrincipal } from "../request-principal.js";
+import type { OsViewStateRepository } from "../os-view-state/repository.js";
+import type { EmployeeComputerService } from "../work-computers/employee-service.js";
 import { RabbitError } from "./errors.js";
 import type { RabbitProfileService } from "./profile-service.js";
 import type { RabbitService } from "./service.js";
@@ -14,6 +16,8 @@ export function registerRabbitEmployeeReads(options: {
   ready(): Promise<boolean>;
   rabbits: RabbitService;
   profiles: RabbitProfileService;
+  computers: EmployeeComputerService;
+  destination?: { ownerIds: readonly string[]; runtimeSlot: string; desktop: Pick<OsViewStateRepository, "getOrCreate"> };
 }): () => void {
   async function read(
     principal: RequestPrincipal, context: OperationContext, organizationId: string, query: () => Promise<unknown>,
@@ -34,26 +38,39 @@ export function registerRabbitEmployeeReads(options: {
       if (error instanceof CollaborationAuthorizationError) {
         return appOsFailure(error.code === "not_found" ? "not_found" : "unavailable");
       }
-      if (error instanceof RabbitError && (error.code === "not_found" || error.code === "invalid_request")) {
-        return appOsFailure(error.code);
+      if (error instanceof RabbitError) {
+        if (error.code === "forbidden") return appOsFailure("denied");
+        if (error.code === "not_found" || error.code === "invalid_request" || error.code === "conflict") return appOsFailure(error.code);
       }
       console.warn("[rabbits] organization employee read failed", error instanceof Error ? error.name : "UnknownError");
       return appOsFailure("unavailable");
     }
   }
 
-  const releaseList = registerOperationHandler("rabbits.employees.list", (principal, input, context) =>
-    read(principal, context, input.organizationId, () => options.rabbits.listOrganizationEmployees(input.organizationId, {
-      limit: input.limit ?? RABBIT_LIST_DEFAULT, cursor: input.cursor,
-    })));
+  const releases: Array<() => void> = [];
+  const release = () => { for (const stop of releases.splice(0)) stop(); };
+  const { computers } = options;
   try {
-    const releaseProfile = registerOperationHandler("rabbits.employees.profile", (principal, input, context) =>
-      read(principal, context, input.organizationId, async () => ({
-        profile: await options.profiles.organizationEmployeeProfile(input.organizationId, input.rabbitId),
-      })));
-    return () => { releaseList(); releaseProfile(); };
+    releases.push(registerOperationHandler("rabbits.employees.list", (p, i, c) =>
+      read(p, c, i.organizationId, () => options.rabbits.listOrganizationEmployees(i.organizationId, { limit: i.limit ?? RABBIT_LIST_DEFAULT, cursor: i.cursor }))));
+    releases.push(registerOperationHandler("rabbits.employees.profile", (p, i, c) =>
+      read(p, c, i.organizationId, async () => ({ profile: await options.profiles.organizationEmployeeProfile(i.organizationId, i.rabbitId) }))));
+    releases.push(registerOperationHandler("rabbits.employees.computer.resolve", (p, i, c) => read(p,c,i.organizationId, () => computers.resolve(p.userId,i))));
+    releases.push(registerOperationHandler("rabbits.employees.computer.quote", (p, i, c) => read(p,c,i.organizationId, () => computers.quote(p.userId,i))));
+    releases.push(registerOperationHandler("rabbits.employees.computer.approve", (p, i, c) => read(p,c,i.organizationId, () => computers.approve(p.userId,i))));
+    releases.push(registerOperationHandler("rabbits.employees.desktop.watch", (p, i, c) => read(p,c,i.organizationId, () => computers.watch(p.userId,i))));
+    releases.push(registerOperationHandler("rabbits.employees.desktop.takeControl", (p, i, c) => read(p,c,i.organizationId, () => computers.takeControl(p.userId,i))));
+    releases.push(registerOperationHandler("rabbits.employees.desktop.leave", (p, i, c) => read(p,c,i.organizationId, () => computers.leave(p.userId,i))));
+    releases.push(registerOperationHandler("rabbits.employees.desktop.move", (p, i, c) => read(p,c,i.organizationId, () => computers.move(p.userId,i))));
+    releases.push(registerOperationHandler("rabbits.employees.desktop.read", (p, i, c) => read(p,c,i.organizationId, async () => {
+      const dest = options.destination;
+      if (!dest || !dest.ownerIds.includes(p.userId) || i.computerId.replace(/^computer:/, "") !== dest.runtimeSlot) throw new RabbitError("not_found");
+      const { document, revision } = await dest.desktop.getOrCreate(p.userId);
+      return { computerId: i.computerId, revision, ...document.desktop, apps: document.apps, canControl: false };
+    })));
+    return release;
   } catch (error: unknown) {
-    releaseList();
+    release();
     throw error;
   }
 }

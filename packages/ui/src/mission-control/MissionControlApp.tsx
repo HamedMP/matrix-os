@@ -138,7 +138,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   }
 
   const aside = drawer?.kind === "goal"
-    ? <GoalDrawer client={client} goalId={drawer.goalId} now={clock} onClose={() => setDrawer(null)} onOpenAgent={setAgent} onMove={setMoving} />
+    ? <GoalDrawer onReviewJob={setJobRequest} client={client} goalId={drawer.goalId} now={clock} onClose={() => setDrawer(null)} onOpenAgent={setAgent} onMove={setMoving} />
     : drawer?.kind === "fleet" ? <FleetDrawer client={client} now={clock} onClose={() => setDrawer(null)} onMove={setMoving} /> : undefined;
   const counts = { board: board.data?.program?.goalCount, running: moves.data?.filter((move) => !TERMINAL_MOVES.has(move.state)).length, activity: activeCount(activity.data) };
   const program = board.data?.program;

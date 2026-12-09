@@ -1,3 +1,5 @@
+import { createJobComputerService } from "./job-computers.js";
+import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
@@ -16,7 +18,7 @@ export const DEFAULT_HEAVY_SLOTS = 2;
 export const HEAVY_SLOT_HOLD_MS = 10 * 60_000;
 const MOVE_TERMINAL = ["done", "failed", "cancelled"] as const;
 const MOVE_CANCELLABLE = ["requested", "summarizing", "approvals_cancelled", "starting", "verifying"];
-const QUOTE_TTL_MS = 15 * 60_000;
+
 
 /** Where computer health and account usage come from (WS-3 computers, WS-15 `system.capacity` and `usage.summary`). */
 export interface FleetSource {
@@ -106,6 +108,7 @@ export interface BoardServiceDeps {
   fleet: FleetSource;
   moveRunner?: MoveRunner | null;
   pricer?: JobComputerPricer | null;
+  provisioner?: WorkComputerProvisioner | null;
   heavySlots?: number;
   now?: () => Date;
 }
@@ -113,6 +116,7 @@ export interface BoardServiceDeps {
 export function createBoardService(deps: BoardServiceDeps) {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
+  const jobs = createJobComputerService(db, now, deps.provisioner, deps.pricer);
   const slots = deps.heavySlots ?? DEFAULT_HEAVY_SLOTS;
 
   async function goalRow(ownerId: string, goalId: string) {
@@ -161,8 +165,7 @@ export function createBoardService(deps: BoardServiceDeps) {
         layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
         children: (row.children as GoalDetail["children"]).slice(0, 50),
         sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: iso(row.updated_at) },
-        // The verified archive manifest comes from the WS-15 job-computer lifecycle; until it exists none is claimed.
-        archive: null,
+        archive: await jobs.archive(ownerId, goalId),
       };
     },
 
@@ -293,12 +296,13 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async capacity(ownerId: string): Promise<CapacityOverview> {
-      const [reclaim, jobs] = await Promise.all([
+      await jobs.expire(ownerId);
+      const [reclaim, jobRows] = await Promise.all([
         db.selectFrom("mission_reclaim").selectAll().where("owner_id", "=", ownerId).where("state", "in", ["proposed", "approved"]).orderBy("created_at", "desc").limit(64).execute(),
         db.selectFrom("mission_job_computers").selectAll().where("owner_id", "=", ownerId).orderBy("created_at", "desc").limit(32).execute(),
       ]);
       return {
-        reclaim: reclaim.map(toReclaim), jobComputers: jobs.map((job) => ({ id: job.id, goalId: job.goal_id, label: job.label, state: job.state as JobComputer["state"], archiveExpiresAt: iso(job.archive_expires_at) })),
+        reclaim: reclaim.map(toReclaim), jobComputers: jobRows.map((job) => ({ id: job.id, goalId: job.goal_id, label: job.label, state: job.state as JobComputer["state"], archiveExpiresAt: iso(job.archive_expires_at) })),
         pausedComputerIds: [...new Set(reclaim.filter((row) => row.pressure === "critical").map((row) => row.computer_id))], plan: null,
       };
     },
@@ -325,27 +329,11 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async quoteJobComputer(ownerId: string, input: { goalId: string; jobLabel: string }): Promise<JobComputerQuote> {
-      if (!deps.pricer) throw new AgentsError("unavailable");
       await goalRow(ownerId, input.goalId);
-      const priced = await deps.pricer.quote(ownerId, input);
-      const quote: JobComputerQuote = { ...priced, quoteId: `quote-${randomUUID()}`, expiresAt: new Date(now().getTime() + QUOTE_TTL_MS).toISOString() };
-      await db.insertInto("mission_job_quotes").values({ id: quote.quoteId, owner_id: ownerId, goal_id: input.goalId, quote: JSON.stringify(quote), expires_at: quote.expiresAt, created_at: now() }).execute();
-      return quote;
+      return jobs.quote(ownerId, input);
     },
 
-    async createJobComputer(ownerId: string, input: { quoteId: string; clientRequestId: string }): Promise<JobComputer> {
-      const quote = await db.selectFrom("mission_job_quotes").selectAll().where("owner_id", "=", ownerId).where("id", "=", input.quoteId).where("expires_at", ">", now()).executeTakeFirst();
-      if (!quote) throw new AgentsError("not_found");
-      const priced = quote.quote as JobComputerQuote;
-      if (priced.estimateMinor > priced.budgetCapMinor || priced.budgetCapMinor > priced.budgetLeftMinor) throw new AgentsError("conflict");
-      // Records the owner's approval only; WS-15 provisions from `requested` rows under its own budget checks.
-      const inserted = await db.insertInto("mission_job_computers").values({
-        id: `job-${randomUUID()}`, owner_id: ownerId, goal_id: quote.goal_id, quote_id: quote.id, client_request_id: input.clientRequestId,
-        label: `job · ${priced.jobLabel}`.slice(0, 64), state: "requested", archive_expires_at: null, resume: "null", created_at: now(),
-      }).onConflict((oc) => oc.columns(["owner_id", "client_request_id"]).doNothing()).returningAll().executeTakeFirst();
-      const row = inserted ?? await db.selectFrom("mission_job_computers").selectAll().where("owner_id", "=", ownerId).where("client_request_id", "=", input.clientRequestId).executeTakeFirstOrThrow();
-      return { id: row.id, goalId: row.goal_id, label: row.label, state: row.state as JobComputer["state"], archiveExpiresAt: iso(row.archive_expires_at) };
-    },
+    createJobComputer: jobs.create,
 
     async resumeArchive(ownerId: string, input: { jobComputerId: string; computerId: string; clientRequestId: string }): Promise<{ queued: true }> {
       const computers = await deps.fleet.computers(ownerId);

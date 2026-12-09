@@ -115,7 +115,7 @@ it("opens only bound employee records and clears the old profile on organization
     currentMemberships.delete(beta);
     fireEvent(window, new dom.window.Event("focus"));
     await waitFor(() => expect(ui.queryByText("worker@example.test")).toBeNull());
-    expect(await within(ui.getByRole("region", { name: "Rabbits" })).findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(await within(ui.getByRole("region", { name: "Employees" })).findByRole("button", { name: "Retry" })).toBeTruthy();
     const reads = client.computer(slot).rabbits.employees;
     for (const name of ["Private rabbit", "Unbound rabbit", "Bravo rabbit"]) {
       await expect(reads.profile({ organizationId: alpha, rabbitId: ids[name]! })).rejects.toMatchObject({ code: "not_found" });
@@ -144,12 +144,12 @@ it("keeps the employee panel closed without the flag or an organization-bound re
     const element = () => <Tab tabId="team" tabRef={teamTabRef(alpha)} active />;
     const view = render(element());
     expect(resolveSource).toHaveBeenLastCalledWith(null);
-    expect(within(view.container).queryByRole("region", { name: "Rabbits" })).toBeNull();
+    expect(within(view.container).queryByRole("region", { name: "Employees" })).toBeNull();
     sourceOrg = beta;
     enabled = true;
     view.rerender(element());
     expect(resolveSource).toHaveBeenLastCalledWith(alpha);
-    expect(within(view.container).queryByRole("region", { name: "Rabbits" })).toBeNull();
+    expect(within(view.container).queryByRole("region", { name: "Employees" })).toBeNull();
     expect(gatewayHosts.length).toBe(requestsBefore);
   } finally { cleanup(); dispose(); }
 });

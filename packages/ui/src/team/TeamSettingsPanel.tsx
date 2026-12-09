@@ -47,9 +47,8 @@ export function TeamSettingsPanel({ client, organizationId, organizationName, ev
   return (
     <div className={studio ? "team-studio-panel" : undefined}>
       <div className="team-panel-roster">
-        <TeamView studio={studio} client={client} organizationId={organizationId} {...(events ? { events } : {})} {...(canInvite ? { onInvite: () => setDialogOpen(true) } : {})} />
+        <TeamView employeePanel={employeePanel} studio={studio} client={client} organizationId={organizationId} {...(events ? { events } : {})} {...(canInvite ? { onInvite: () => setDialogOpen(true) } : {})} />
       </div>
-      {employeePanel}
       {invites.error ? (
         <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontSize: 13 }}>
           <span>{invites.error}</span>

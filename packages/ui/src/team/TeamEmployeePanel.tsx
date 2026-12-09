@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComputerClient, MatrixClient } from "@matrix-os/client";
+import { Rabbit } from "lucide-react";
+import { MatrixClientError } from "@matrix-os/client";
+import { SectionError, SectionLoading, SectionStaleBanner } from "../studio-section/SectionStates.js";
+import { EmptyState } from "../studio/shell/EmptyState.js";
+import { EmployeeComputer } from "./EmployeeComputer.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { isRabbitEmployee, type RabbitProfile, type RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { Button } from "../Button.js";
@@ -24,15 +29,21 @@ function employeeRecord(rabbit: RabbitSummary): boolean {
   return rabbit.scope === "org" && rabbit.employee && isRabbitEmployee(rabbit);
 }
 
-function EmployeeRead({ employees, organizationId, cursor, rabbitId, onPage, onSelect, onRetry }: {
+function EmployeeRead({ employees, source, revision, restoreFocus, cursor, rabbitId, onPage, onSelect, onRetry }: {
+  source: TeamEmployeeRecordComputer;
+  revision: number;
+  restoreFocus: string | null;
   employees: ComputerClient["rabbits"]["employees"];
-  organizationId: string;
   cursor: string | null;
   rabbitId: string | null;
   onPage(cursor: string | null): void;
   onSelect(rabbitId: string | null): void;
   onRetry(): void;
 }) {
+  const { organizationId } = source;
+  const [stale, setStale] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const row = useRef<HTMLButtonElement>(null);
   const [result, setResult] = useState<ReadResult>({ kind: "loading" });
   useEffect(() => {
     const controller = new AbortController();
@@ -46,42 +57,52 @@ function EmployeeRead({ employees, organizationId, cursor, rabbitId, onPage, onS
       return { kind: "list", rabbits: page.rabbits.filter(employeeRecord), nextCursor: page.nextCursor };
     }
     void read().then(value => {
-      if (!controller.signal.aborted) setResult(value);
+      if (!controller.signal.aborted) { setStale(false); setResult(value); }
     }, (error: unknown) => {
       if (controller.signal.aborted) return;
       console.warn("[team] employee read unavailable", error instanceof Error ? error.name : "UnknownError");
-      setResult({ kind: "failed" });
+      const transient = error instanceof MatrixClientError && ["offline", "timeout"].includes(error.code);
+      if (transient) setStale(true);
+      setResult(previous => transient && (previous.kind === "profile" || previous.kind === "list") ? previous : { kind: "failed" });
     });
     return () => controller.abort();
-  }, [employees, organizationId, cursor, rabbitId]);
+  }, [employees, organizationId, cursor, rabbitId, revision]);
 
-  if (result.kind === "loading") return <p role="status">Loading rabbits…</p>;
-  if (result.kind === "failed") return <div role="status">Rabbits unavailable <Button tone="studio" variant="outline" size="sm" onClick={onRetry}>Retry</Button></div>;
+  useEffect(() => {
+    if (result.kind === "profile") title.current?.focus();
+    if (result.kind === "list" && restoreFocus) row.current?.focus();
+  }, [result.kind, restoreFocus]);
+  const banner = stale ? <SectionStaleBanner text="Connection interrupted. Showing the last profile update." onRetry={onRetry} /> : null;
+  if (result.kind === "loading") return <SectionLoading slow label="Loading employees" />;
+  if (result.kind === "failed") return <SectionError title="Employees unavailable" onRetry={onRetry} />;
   if (result.kind === "profile") {
     const { profile } = result;
     return <article aria-label={profile.name}>
-      <h3>{profile.name}</h3>
+      <h3 ref={title} tabIndex={-1}>{profile.name}</h3>{banner}
       <p><Pill>Employee</Pill> {profile.role}</p>
       <dl>
-        <dt>Computer</dt><dd>{profile.home.label}</dd>
         {profile.workIdentity?.email && <><dt>Work email</dt><dd>{profile.workIdentity.email}</dd></>}
         {profile.workIdentity?.slack && <><dt>Slack</dt><dd>{profile.workIdentity.slack}</dd></>}
       </dl>
+      <EmployeeComputer source={source} profile={profile} onChanged={onRetry} />
     </article>;
   }
   return <>
-    {result.rabbits.length ? <ul>
-      {result.rabbits.map(rabbit => <li key={rabbit.rabbitId}>
-        <Button tone="studio" variant="ghost" onClick={() => onSelect(rabbit.rabbitId)}>{rabbit.name}</Button>
-        <Pill>Employee</Pill> {rabbit.role}
+    {banner}
+    {result.rabbits.length ? <ul className="team-employees">
+      {result.rabbits.map(rabbit => <li className="team-roster-card" key={rabbit.rabbitId}>
+        <span className="team-avatar team-employee-avatar"><Rabbit aria-hidden size={18} /></span>
+        <Button tone="studio" variant="ghost" ref={restoreFocus === rabbit.rabbitId ? row : undefined} onClick={() => onSelect(rabbit.rabbitId)}>{rabbit.name}</Button>
+        <Pill>{rabbit.role}</Pill>
       </li>)}
-    </ul> : <p>No employee rabbits</p>}
+    </ul> : <EmptyState icon={Rabbit} title="No employees yet" description="Assign a rabbit with a work role and inbox to this organization." />}
     {cursor && <Button tone="studio" size="sm" variant="outline" onClick={() => onPage(null)}>First page</Button>}
     {result.nextCursor && <Button tone="studio" size="sm" variant="outline" onClick={() => onPage(result.nextCursor)}>Next page</Button>}
   </>;
 }
 
 export function TeamEmployeePanel({ source, events }: { source: TeamEmployeeRecordComputer; events?: OrgMembershipEventSource }) {
+  const lastSelected = useRef<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [rabbitId, setRabbitId] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -94,10 +115,10 @@ export function TeamEmployeePanel({ source, events }: { source: TeamEmployeeReco
     const timer = window.setInterval(refresh, 60_000);
     return () => { unsubscribe?.(); window.removeEventListener("focus", refresh); window.clearInterval(timer); };
   }, [events, organizationId]);
-  return <section aria-label="Rabbits">
-    <h2>Rabbits</h2>
+  return <section className="team-column team-employee-panel ph-no-capture" aria-label="Employees">
+    <h2>AI employees</h2>
     {rabbitId && <Button tone="studio" size="sm" variant="outline" onClick={() => setRabbitId(null)}>Back</Button>}
-    <EmployeeRead key={JSON.stringify([cursor, rabbitId, revision])} employees={employees} organizationId={organizationId}
-      cursor={cursor} rabbitId={rabbitId} onPage={setCursor} onSelect={setRabbitId} onRetry={() => setRevision(value => value + 1)} />
+    <EmployeeRead key={JSON.stringify([cursor, rabbitId])} employees={employees} source={source} revision={revision} restoreFocus={lastSelected.current}
+      cursor={cursor} rabbitId={rabbitId} onPage={setCursor} onSelect={id => { lastSelected.current = id; setRabbitId(id); }} onRetry={() => setRevision(value => value + 1)} />
   </section>;
 }

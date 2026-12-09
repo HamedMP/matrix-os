@@ -36,11 +36,11 @@ describe("rabbit work profiles", () => {
     const save = await send(harness, "PATCH", path, { baseRevision: revision, role: ` ${role} `, workIdentity });
     expect(save.status).toBe(200);
     const { profile } = RabbitProfileResponseSchema.parse(await save.json());
-    expect(profile).toMatchObject({ role, workIdentity, employee: false, revision: revision + 1 });
+    expect(profile).toMatchObject({ role, workIdentity, employee: true, revision: revision + 1 });
     const conflicting = await send(harness, "PATCH", path, { baseRevision: revision, role: null, workIdentity: null });
     expect(conflicting.status).toBe(409);
     expect(RabbitConflictBodySchema.parse(await conflicting.json()).current)
-      .toMatchObject({ role, workIdentity, employee: false, revision: profile.revision });
+      .toMatchObject({ role, workIdentity, employee: true, revision: profile.revision });
     const clear = await send(harness, "PATCH", path, { baseRevision: profile.revision, role: null, workIdentity: null });
     expect(clear.status).toBe(200);
     expect(await getProfile(harness, id)).toMatchObject({ role: null, workIdentity: null, employee: false, revision: revision + 2 });

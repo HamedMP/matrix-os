@@ -71,7 +71,7 @@ const EMPLOYEE_PREDICATE = sql.join(
   sql` AND `,
 );
 
-const LIVE_ORG_EMPLOYEE = sql`scope = 'org' AND archived_at IS NULL AND (${EMPLOYEE_PREDICATE})`;
+export const LIVE_ORG_EMPLOYEE = sql`scope = 'org' AND archived_at IS NULL AND (${EMPLOYEE_PREDICATE})`;
 
 /** SQL for rabbit profiles, scoped to the record owner or to an authorized organization. */
 export class RabbitRepository {

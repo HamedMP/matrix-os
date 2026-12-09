@@ -165,6 +165,7 @@ function DrawerBody({ client, detail, onOpenAgent, onMove, now, reload }: { clie
 }
 
 export interface GoalDrawerProps {
+  onReviewJob?(input: { goalId: string; jobLabel: string }): void;
   client: AgentsMissionClient;
   goalId: string;
   onClose: () => void;
@@ -174,7 +175,7 @@ export interface GoalDrawerProps {
 }
 
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
-export function GoalDrawer({ client, goalId, onClose, onOpenAgent, onMove, now = new Date() }: GoalDrawerProps) {
+export function GoalDrawer({ client, goalId, onClose, onOpenAgent, onMove, onReviewJob, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
   const goal = detail.data?.goal;
   return (
@@ -184,6 +185,7 @@ export function GoalDrawer({ client, goalId, onClose, onOpenAgent, onMove, now =
         <h2 className="mc-drawer-title">{goal?.title ?? "Goal"}</h2>
         <Button tone="studio" variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X aria-hidden size={14} /></Button>
       </div>
+      {goal && onReviewJob && <Button tone="studio" size="sm" variant="outline" onClick={() => onReviewJob({ goalId, jobLabel: goal.title.slice(0, 80) })}>Review job computer…</Button>}
       {detail.data ? <span className="sx-meta">{detail.data.archive ? `${detail.data.archive.jobLabel} archived · destroyed ${new Date(detail.data.archive.destroyedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : detail.data.context}</span> : null}
       {detail.status === "loading" && !detail.data ? <SectionLoading slow={detail.slow} label="Loading goal" /> : null}
       {!detail.data && detail.status === "error" ? <SectionError title="Goal unavailable" onRetry={detail.reload} /> : null}
