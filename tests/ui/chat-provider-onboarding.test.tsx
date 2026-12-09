@@ -23,6 +23,18 @@ describe("Chat connection state", () => {
     if (state === "unknown") snapshot.harnesses[0]!.authState = "unknown";
     expect(deriveChatProviderConnectionState(snapshot)).toBe("unknown");
   });
+  // A free OpenCode route (fb89990cf3) needs no sign-in: it is a working connection, not "unknown".
+  it("counts an enabled free OpenCode route as connected", () => {
+    const snapshot = disconnectedSnapshot();
+    const keyless = { ...snapshot.accessSources[0]!, id: "harness_opencode_opencode", kind: "harness_profile" as const, harness: "opencode" as const,
+      fundingKind: "owner_account" as const, providerId: "opencode", accountId: null, eligibleModelIds: ["opencode:big-pickle"],
+      readiness: { state: "unknown" as const, checkedAt: null, staleAfter: null, action: "retry" as const, safeReason: "unknown" as const },
+      localObservation: { state: "not_required" as const, checkedAt: "2026-01-01T00:00:00Z", staleAfter: "2026-01-01T00:00:05Z" } };
+    snapshot.accessSources.push(keyless);
+    Object.assign(snapshot.harnesses[0]!, { harness: "opencode", enabled: true, authState: "unknown", accessSourceId: keyless.id,
+      route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } });
+    expect(deriveChatProviderConnectionState(snapshot)).toBe("connected");
+  });
   it("shows login for authoritative explicit local absence", () => {
     const snapshot = disconnectedSnapshot(); snapshot.harnesses[0]!.authState = "unknown";
     snapshot.harnesses[0]!.localObservation = { state: "absent", checkedAt: snapshot.refreshedAt, staleAfter: new Date(Date.parse(snapshot.refreshedAt) + 60_000).toISOString() };

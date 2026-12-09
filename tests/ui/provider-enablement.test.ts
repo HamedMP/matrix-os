@@ -25,4 +25,14 @@ describe("provider enablement prerequisites", () => {
     const relay = { ...ownerSource, id: "matrix", kind: "matrix_gateway", accountId: null, fundingKind: "matrix_included" } as ProviderAccessSource;
     expect(providerEnablementBlockReason(agent({ accessSourceId: relay.id }), [relay])).toBe("Connect an account before enabling this agent.");
   });
+  // A free OpenCode route (fb89990cf3) can be switched on without a fresh observation or a sign-in.
+  it("lets a free OpenCode route be enabled however old its observation", () => {
+    const keyless = { id: "harness_opencode_opencode", kind: "harness_profile", harness: "opencode", providerId: "opencode",
+      accountId: null, fundingKind: "owner_account", eligibleModelIds: ["opencode:big-pickle"],
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" },
+      localObservation: { state: "not_required", checkedAt: "2026-12-09T17:00:00.000Z", staleAfter: "2026-12-09T17:00:05.000Z" } } as ProviderAccessSource;
+    const opencode = agent({ id: "harness_opencode", harness: "opencode", accessSourceId: keyless.id,
+      route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } });
+    expect(providerEnablementBlockReason(opencode, [keyless], new Date("2026-12-09T18:00:00.000Z"))).toBeNull();
+  });
 });
