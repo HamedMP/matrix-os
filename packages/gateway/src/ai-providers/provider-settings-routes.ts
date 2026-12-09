@@ -1,3 +1,4 @@
+import { settingsRequestTiming } from "./settings-timing.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
@@ -227,7 +228,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     } catch (error) { return handleStoreError(context, error); }
   });
 
-  app.get("/provider-settings", async (context) => {
+  app.get("/provider-settings", settingsRequestTiming, async (context) => {
     context.header("Cache-Control", "private, no-store");
     const authError = authorize(context, options);
     if (authError) return authError;
