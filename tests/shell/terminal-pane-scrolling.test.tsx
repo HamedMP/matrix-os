@@ -758,10 +758,10 @@ describe("TerminalPane scrolling", () => {
   // Fault detected (QA trace on 3c74c669e7): refused attaches re-opened /ws/terminal/tab about 40 times
   // a second, because a viewport re-measure after each close reconnected at once, ahead of the backoff.
   describe("a refused terminal socket", () => {
-    function renderCanonicalPane(paneId: string) {
+    function renderCanonicalPane(paneId: string, onSessionEnded?: (sessionId: string) => void) {
       return render(
         <TerminalPane paneId={paneId} cwd="" theme={theme} isFocused sessionId={TERMINAL_REF_KEY} isClosing={false}
-          shouldCacheOnUnmount={() => false} shouldDestroyOnUnmount={() => false} onFocus={() => {}} />,
+          shouldCacheOnUnmount={() => false} shouldDestroyOnUnmount={() => false} onFocus={() => {}} onSessionEnded={onSessionEnded} />,
       );
     }
 
@@ -819,7 +819,8 @@ describe("TerminalPane scrolling", () => {
       // WS-1: a missing or concealed ref (4404 + the generic attach error) leaves a recoverable, disconnected tab, never "ended".
       ["a 4404 close after attach_failed", 4404, "attach_failed"],
     ])("stops on %s and shows the pane disconnected", async (_label, code, errorCode) => {
-      const view = renderCanonicalPane(`pane-refused-stop-${code}`);
+      const onSessionEnded = vi.fn();
+      const view = renderCanonicalPane(`pane-refused-stop-${code}`, onSessionEnded);
       await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
       const timers = captureLongTimers();
       try {
@@ -837,7 +838,8 @@ describe("TerminalPane scrolling", () => {
       }
       expect(WebSocketMock.instances).toHaveLength(1);
       expect(view.getByText("Terminal disconnected")).toBeTruthy();
-      expect(view.queryByText(/Terminal ended/i)).toBeNull();
+      // Disconnected, not ended: the tab stays and re-attaches on focus, page show or re-show.
+      expect(onSessionEnded).not.toHaveBeenCalled();
     });
 
     it("waits while the page is hidden and re-attaches once it is shown", async () => {
