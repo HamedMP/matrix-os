@@ -22,6 +22,12 @@ describe("Agents gallery fixture", () => {
       const fixCi = Object.values(store.getSnapshot()[0]!.nodes).find((node) => node.name === "fix-ci")!;
       await store.clientFor("primary")!.sessions.stop(fixCi.id);
       await vi.waitFor(() => expect(Object.values(store.getSnapshot()[0]!.nodes).find((node) => node.name === "fix-ci")!.state).toBe("finished"));
+      // New agent and Send to several land in the fixture too.
+      const client = store.clientFor("primary")!;
+      const spawned = await client.spawn({ name: "gallery-run", harness: "codex", target: "tab", background: true, lifetime: "outlive", keep: true, pinSide: false, clientRequestId: "gallery-spawn-1" });
+      await vi.waitFor(() => expect(Object.values(store.getSnapshot()[0]!.nodes).some((node) => node.id === spawned.node.id)).toBe(true));
+      const broadcast = await client.broadcasts.send({ nodeIds: [spawned.node.id], text: "rebase on main", clientRequestId: "gallery-cast-1" });
+      expect(broadcast.counts).toMatchObject({ total: 1, delivered: 1 });
     } finally {
       store.stop();
     }

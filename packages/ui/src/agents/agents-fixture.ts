@@ -210,6 +210,29 @@ function fixtureTransport(computerId: string, now: () => number): AgentsTranspor
           : verb === "archive" ? { archived: true } : verb === "restore" ? { archived: false } : {};
         return json({ node: touchNode(node, change) });
       }
+      if (url.pathname === "/api/agents/spawn" && method === "POST") {
+        const name = String(body.name ?? "agent").slice(0, 64);
+        const slug = `${name.replace(/[^A-Za-z0-9]+/g, "-").toLowerCase()}-${nodes.length + 1}`;
+        const at = new Date(now()).toISOString();
+        const node: AgentNode = {
+          ...nodeFrom({ name, computer: computerId, harness: (body.harness as SpawnHarness | undefined) ?? null, status: "working", message: "Starting…", ageMin: 0 }, now()),
+          id: `fixture.${slug}`, tabId: slug, state: "starting", focus: body.background === false, createdAt: at, lastProgressAt: at,
+        };
+        nodes.push(node);
+        broadcast("node.spawned", "node", node.id, node.revision, { node: { ...node } });
+        setTimeout(() => { if (node.state === "starting") touchNode(node, { state: "live", statusMessage: "Reading the task" }); }, 1_500);
+        return json({ node: { ...node }, replayed: false });
+      }
+      if (url.pathname === "/api/agents/broadcasts" && method === "POST") {
+        const ids = Array.isArray(body.nodeIds) ? body.nodeIds as string[] : [];
+        const recipients = ids.map((id) => {
+          const node = nodes.find((entry) => entry.id === id);
+          const live = node && (node.state === "live" || node.state === "starting");
+          return { nodeId: id, name: node?.name ?? id, state: live ? "delivered" as const : "failed" as const, failure: !node ? "not_found" as const : live ? null : "not_live" as const };
+        });
+        const delivered = recipients.filter((entry) => entry.state === "delivered").length;
+        return json({ broadcast: { id: uuid(), recipients, counts: { total: recipients.length, delivered, failed: recipients.length - delivered, uncertain: 0, pending: 0 }, createdAt: new Date(now()).toISOString() } });
+      }
       if (url.pathname === "/api/agents/races") return json(method === "GET" ? { races: [] } : { error: "unavailable" }, method === "GET" ? 200 : 503);
       if (url.pathname === "/api/terminal/workspaces") return json({ workspaces: [] });
       return json({ error: "not_found" }, 404);
