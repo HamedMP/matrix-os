@@ -6,6 +6,7 @@ import {
   type MoveOptionsResponse, type MoveRequest, type ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
+import { poolHarnessId } from "./pool-harness.js";
 import type { MissionDatabase, MissionGoalsTable, MissionHeavyJobsTable, MissionMovesTable, MissionReclaimTable } from "./database.js";
 
 /** GitHub columns older than this are dimmed and never shown as passing (MC-1.6). */
@@ -118,7 +119,7 @@ async function fleetAccountCounts(
     .groupBy(["pool_member_id", "harness"]).execute();
   return accounts.map((account) => {
     if (account.agentCount !== null) return account;
-    const uncertain = counts.some((row) => row.pool_member_id === null && (row.harness === null || row.harness === account.harness));
+    const uncertain = counts.some((row) => row.pool_member_id === null && (row.harness === null || poolHarnessId(row.harness) === poolHarnessId(account.harness)));
     if (uncertain) return account;
     return { ...account, agentCount: counts.reduce((total, row) => total + (row.pool_member_id === account.accountId ? row.count : 0), 0) };
   });

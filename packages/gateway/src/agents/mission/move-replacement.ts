@@ -1,6 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import { MoveTargetSchema } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
+import { poolHarnessId } from "./pool-harness.js";
 import type { MissionDatabase } from "./database.js";
 import { redactHandoffText } from "../../ai-accounts/handoff-text.js";
 
@@ -28,7 +29,7 @@ export async function checkpointMoveReplacement(
     const old = rows.find((row) => row.id === move.node_id);
     const replacement = rows.find((row) => row.id === observed.nodeId);
     if (!old || !replacement || old.computer_id !== replacement.computer_id || old.workspace_id !== replacement.workspace_id
-        || replacement.harness !== target.harness || !["live", "starting"].includes(replacement.state)
+        || poolHarnessId(replacement.harness) !== poolHarnessId(target.harness) || !["live", "starting"].includes(replacement.state)
         || (replacement.pool_member_id !== null && replacement.pool_member_id !== observed.poolMemberId)) throw new AgentsError("conflict");
     if (replay && move.handoff_summary !== null) return { moveId, nodeId: observed.nodeId, summary: move.handoff_summary };
     const prior = await trx.selectFrom("mission_moves").select("id")
