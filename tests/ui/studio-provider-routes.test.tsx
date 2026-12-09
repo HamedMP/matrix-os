@@ -19,7 +19,7 @@ it("shows saved routes as checking during discovery, then honors confirmed read-
   expect(screen.queryByText("Read only")).toBeNull();
   expect(screen.queryByText(/runtime unavailable|route unavailable|offline/i)).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("Checking agents on this computer…");
-  const table = within(screen.getByRole("table", { name: "Harnesses and model routes" }));
+  const table = within(screen.getByRole("table", { name: "Harnesses on this computer" }));
   expect(table.getAllByText(saved.harnesses[0]!.route.modelId).length).toBeGreaterThan(0);
   expect(table.getAllByText("Checking").length).toBeGreaterThan(0);
   for (const button of table.getAllByRole("button")) expect((button as HTMLButtonElement).disabled).toBe(true);
@@ -37,8 +37,8 @@ it("opens the selected route from the Studio table while keeping account managem
   const select = vi.fn();
   render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={select}
     onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
-  const table = within(screen.getByRole("table", { name: "Harnesses and model routes" }));
-  expect(table.getAllByRole("columnheader").map(th => th.textContent)).toEqual(["Harness", "Paid through", "Default model", "Status"]);
+  const table = within(screen.getByRole("table", { name: "Harnesses on this computer" }));
+  expect(table.getAllByRole("columnheader").map(th => th.textContent)).toEqual(["Harness", "Login here", "Default model", "Status"]);
   const row = table.getByRole("row", { name: /^Pi / });
   expect(within(row).getByText("Matrix AI")).toBeTruthy();
   expect(within(row).getByText("Sonnet")).toBeTruthy();
@@ -317,12 +317,12 @@ it("opens the account pool from the Studio route table and returns to Defaults",
     fireEvent.click(add);
   }
   expect(await screen.findByRole("heading", { name: "Account pool" })).toBeTruthy();
-  expect(screen.queryByRole("table", { name: "Harnesses and model routes" })).toBeNull();
+  expect(screen.queryByRole("table", { name: "Harnesses on this computer" })).toBeNull();
   const back = screen.getByRole("button", { name: "Back to agents and providers" });
   expect(document.activeElement).toBe(back);
   fireEvent.keyDown(back, { key: "Escape" });
   expect(document.activeElement).toBe(add);
-  expect(screen.getByRole("table", { name: "Harnesses and model routes" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Harnesses on this computer" })).toBeTruthy();
 });
 
 // Hamed (2026-12-09): accounts are first-class, so the pool has its own visible entry beside Add account
@@ -353,4 +353,26 @@ it("offers Add account on the Accounts page without a Manage accounts item", asy
     await screen.findAllByRole("menuitem");
     expect(screen.queryByRole("menuitem", { name: "Manage accounts and fallback" })).toBeNull();
   }
+});
+
+
+// Figma 93.6 `3511:248548`: each computer keeps its own logins, so the table says what is signed in here.
+// Faults: a harness with no login reading as connected; no way to sign in from its row.
+it("says what is signed in on this computer and offers Sign in here", () => {
+  const data = snapshot();
+  const now = Date.now();
+  const own = { ...data.accessSources[0]!, id: "claude_max", kind: "provider_account" as const, fundingKind: "owner_subscription" as const,
+    accountId: "acct_max", displayName: "Claude Max", readiness: { ...data.accessSources[0]!.readiness, state: "ready" as const,
+      checkedAt: new Date(now).toISOString(), staleAfter: new Date(now + 60_000).toISOString() } };
+  data.accessSources.push(own);
+  data.harnesses[0] = { ...data.harnesses[0]!, enabled: true, accessSourceId: own.id, authState: "authenticated" };
+  const select = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={select}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const table = within(screen.getByRole("table", { name: "Harnesses on this computer" }));
+  expect(within(table.getByRole("row", { name: /^Claude Code/ })).getByText("Signed in here · Claude Max")).toBeTruthy();
+  const codex = table.getByRole("row", { name: /^Codex/ });
+  expect(within(codex).getByText("Not signed in")).toBeTruthy();
+  fireEvent.click(within(codex).getByRole("button", { name: "Sign in to Codex here" }));
+  expect(select).toHaveBeenCalledWith("codex_default");
 });

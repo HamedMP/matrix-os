@@ -5,6 +5,13 @@
   gap: 12px;
   margin-bottom: 10px;
 }
+/* 93.6: a not-signed-in row offers Sign in here in place of its status. Above the row's full-size click target. */
+.matrix-ap-route button.matrix-ap-signin-here {
+  position: relative; z-index: 1; min-height: 24px; padding: 0 8px; border: 1px solid var(--matrix-ap-border); border-radius: 6px;
+  background: var(--matrix-ap-surface); font-size: 12px; font-weight: 400;
+}
+.matrix-ap-route button.matrix-ap-signin-here::after { content: none; }
+.matrix-ap-route:has(.matrix-ap-signin-here) td:last-child::after { display: none; }
 .matrix-ap-routes-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .matrix-ap-routes h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
 .matrix-ap-routes header p { margin: 2px 0 0; color: var(--matrix-ap-muted); font-size: 12px; }

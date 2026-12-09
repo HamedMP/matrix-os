@@ -44,9 +44,12 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
       }
     }
   }
+  const paidThrough = effective && !invalidEffective ? effective.displayName : saved ? `${saved.displayName} · saved` : undefined;
   return {
     status,
-    paidThrough: effective && !invalidEffective ? effective.displayName : saved ? `${saved.displayName} · saved` : undefined,
+    paidThrough,
+    loginHere: loginHere(effective && !invalidEffective ? effective : undefined, paidThrough),
+    signIn: harness.installState === "installed" && (status === "Not connected" || status === "Needs sign-in"),
     model: model?.displayName ?? harness.route.modelId,
     modelProvider: provider?.displayName ?? harness.route.providerId,
     unavailable: unavailable && status !== "Route unavailable",
@@ -60,4 +63,15 @@ export function studioCatalogStatus(entry: ProviderHarnessCatalogEntry, operatio
   if (entry.safeReason === "runtime_unavailable") return "Runtime unavailable";
   if (entry.safeReason === "setup_required") return "Setup required";
   return capabilityRowStatus(entry.installState, operation);
+}
+
+/**
+ * Figma 93.6 "Login here": what this computer is signed in with. Matrix-funded routes name Matrix AI; an owner login
+ * reads "Signed in here · <account>". Token sharing waits on WS-15 provenance and is never inferred.
+ */
+function loginHere(effective: ProviderAccessSource | undefined, paidThrough: string | undefined): string {
+  if (!effective) return paidThrough ?? "Not signed in";
+  if (effective.kind === "matrix_gateway") return effective.displayName;
+  if (effective.readiness.state === "expired" || effective.readiness.state === "auth_required") return "Sign-in expired";
+  return `Signed in here · ${effective.displayName}`;
 }

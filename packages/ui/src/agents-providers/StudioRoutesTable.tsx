@@ -3,7 +3,7 @@ import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { AgentRow, HarnessIcon } from "./AgentRow.js";
 import { ProviderAccordion } from "./ProviderAccordion.js";
 
-export type HarnessRow = ComponentProps<typeof AgentRow> & { paidThrough?: string; model?: string; modelProvider?: string; unavailable?: boolean; disabledRoute?: boolean };
+export type HarnessRow = ComponentProps<typeof AgentRow> & { paidThrough?: string; loginHere?: string; signIn?: boolean; model?: string; modelProvider?: string; unavailable?: boolean; disabledRoute?: boolean };
 
 type TableRow = Omit<HarnessRow, "onToggle" | "children"> & Partial<Pick<HarnessRow, "onToggle" | "children">>;
 
@@ -22,13 +22,14 @@ export function StudioRoutesTable({ rows, actions, checking }: { rows: TableRow[
   const heading = useId();
   return <section className="matrix-ap-routes">
     <header>
-      <div><h2 id={heading}>Harnesses and model routes</h2>
-        <p role={checking ? "status" : undefined}>{checking ? "Checking agents on this computer…" : "One access source per harness."}</p></div>
+      {/* Figma 93.6: each computer keeps its own logins. */}
+      <div><h2 id={heading}>Harnesses on this computer</h2>
+        <p role={checking ? "status" : undefined}>{checking ? "Checking agents on this computer…" : "Uses logins already on this computer."}</p></div>
       {actions}
     </header>
     <div className="matrix-ap-routes-scroll">
       <table aria-labelledby={heading}>
-        <thead><tr>{["Harness", "Paid through", "Default model", "Status"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{["Harness", "Login here", "Default model", "Status"].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>{rows.map(row => {
           const details = `matrix-ap-details-${row.id}`;
           return <Fragment key={row.id}>
@@ -36,9 +37,11 @@ export function StudioRoutesTable({ rows, actions, checking }: { rows: TableRow[
               <th scope="row"><button id={`${details}-trigger`} type="button" disabled={!row.onToggle} onClick={row.onToggle} aria-expanded={row.expanded} aria-controls={details} aria-describedby={`${details}-source ${details}-model ${details}-status`}>
                 <HarnessIcon harness={row.harness} />{row.name}
               </button></th>
-              <td id={`${details}-source`}>{row.paidThrough ?? "—"}</td>
+              <td id={`${details}-source`}>{row.loginHere ?? row.paidThrough ?? "—"}</td>
               <td id={`${details}-model`}><span>{row.model ?? "—"}</span><small>{row.modelProvider}</small>{row.unavailable && <small>Route unavailable</small>}</td>
-              <td id={`${details}-status`}><span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}><i aria-hidden="true" />{row.status}</span>{row.disabledRoute && <small>Disabled</small>}</td>
+              <td id={`${details}-status`}>{row.signIn && row.onToggle && !row.expanded
+                ? <button type="button" className="matrix-ap-signin-here" aria-label={`Sign in to ${row.name} here`} onClick={row.onToggle}>Sign in here</button>
+                : <span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}><i aria-hidden="true" />{row.status}</span>}{row.disabledRoute && <small>Disabled</small>}</td>
             </tr>
             <tr className="matrix-ap-route-editor" aria-hidden={!row.expanded}><td colSpan={4}><ProviderAccordion id={details} expanded={row.expanded}>{row.children}</ProviderAccordion></td></tr>
           </Fragment>;
