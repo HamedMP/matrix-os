@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Server } from "lucide-react";
 import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
 import { Button } from "../Button";
@@ -59,12 +59,30 @@ export function ComputeNodeRow({ node, now, onOpen }: { node: ComputeNode; now: 
  * Paired matrix-node machines as rows for the "Your computers" card (OwnedComputersPanel `trailingRows`). No hero
  * and no skeletons: nothing renders while loading or while the flag is off; a failed first read is one Retry row.
  */
-export function useComputeNodeRows({ onOpen, ...options }: Parameters<typeof useComputeNodes>[0] & { onOpen?: (node: ComputeNode) => void }): ReactNode[] {
+export function useComputeNodeRows({ onOpen, withDetail = false, ...options }: Parameters<typeof useComputeNodes>[0] & {
+  onOpen?: (node: ComputeNode) => void;
+  /** The host renders the selected node's detail: rows get the 3g.8 chevron that opens it. */
+  withDetail?: boolean;
+}): {
+  rows: ReactNode[];
+  /** The node whose detail is open (3g.8 chevron), from the latest list; null when none is or it went away. */
+  selected: ComputeNode | null;
+  closeDetail: () => void;
+  /** Re-read the list, e.g. after a node was removed from its detail. */
+  refresh: () => void;
+  at: number;
+} {
   const { nodes, at, failed, retry } = useComputeNodes(options);
-  return useMemo(() => {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const open = useCallback((node: ComputeNode) => setSelectedId(node.id), []);
+  const closeDetail = useCallback(() => setSelectedId(null), []);
+  const rows = useMemo(() => {
     if (failed) return [<ComputeNodesFailedRow key="compute-nodes-failed" onRetry={retry} />];
-    return nodes.map((node) => <ComputeNodeRow key={node.id} node={node} now={at} onOpen={onOpen} />);
-  }, [nodes, at, failed, retry, onOpen]);
+    const openRow = onOpen ?? (withDetail ? open : undefined);
+    return nodes.map((node) => <ComputeNodeRow key={node.id} node={node} now={at} onOpen={openRow} />);
+  }, [nodes, at, failed, retry, onOpen, withDetail, open]);
+  const selected = selectedId === null ? null : nodes.find((node) => node.id === selectedId) ?? null;
+  return { rows, selected, closeDetail, refresh: retry, at };
 }
 
 /** A first read that failed: said once, quietly, with Retry (no skeletons, no stale placeholders). */
