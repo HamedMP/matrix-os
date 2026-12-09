@@ -11,7 +11,7 @@ import { createAppDb } from "../app-db.js";
 import { listApps } from "../apps.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
-import { enterStage, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
+import { enterStage, readInstallCheckpoint, readInstallCheckpoints, removeInstallCheckpoint, sweepInstallCheckpointTemporaries, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { resolveWithinHome } from "../path-security.js";
@@ -566,7 +566,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await authorizePublication(options.authorize, options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS, signal);
       // An earlier publication of this app that is still waiting for that answer is decided
       // first, at the next start: publishing over it would overwrite what the decision needs.
-      if ((await readInstallCheckpoints(homePath)).some(saved => saved.slug === slug && saved.checkpoint?.commit)) throw new StoreError("unavailable");
+      if ((await readInstallCheckpoint(homePath, slug))?.checkpoint?.commit) throw new StoreError("unavailable");
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
       const previousRecord = await readRecordFile(recordPath);
@@ -761,8 +761,18 @@ export async function reconcileInterruptedInstalls(
   const result = { restored: [] as string[], cleared: [] as string[], pending: [] as string[] };
   const lookup = options.committed !== undefined ? options.committed
     : process.env.DATABASE_URL ? createStoreCommitLookup(process.env.DATABASE_URL) : null;
-  for (const { slug, checkpoint } of await readInstallCheckpoints(homePath)) {
-    if (options.onlyAwaitingCommit !== undefined && (slug !== options.onlyAwaitingCommit || !checkpoint?.commit)) continue;
+  let saved: { slug: string; checkpoint: InstallCheckpoint | null }[];
+  if (options.onlyAwaitingCommit !== undefined) {
+    // A running gateway reads that one app's checkpoint and touches no other file: another app's
+    // install may be between writing its checkpoint's temporary file and renaming it.
+    const one = await readInstallCheckpoint(homePath, options.onlyAwaitingCommit);
+    saved = one?.checkpoint?.commit ? [{ slug: options.onlyAwaitingCommit, checkpoint: one.checkpoint }] : [];
+  } else {
+    // A start: no install is running yet, so a temporary file here is a crash's leftover.
+    await withOwnerFileMutation(homePath, () => sweepInstallCheckpointTemporaries(homePath));
+    saved = await readInstallCheckpoints(homePath);
+  }
+  for (const { slug, checkpoint } of saved) {
     try {
       // Asked before the owner-file lock is taken (a database round trip). null: no answer.
       let committed: boolean | null = null;

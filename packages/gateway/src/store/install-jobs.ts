@@ -11,7 +11,7 @@ import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 // From the contracts, not the gallery service: that module resolves bundled files when it loads.
-import { createStoreStateFile, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
+import { createStoreStateFile, readInstallCheckpoint, removeInstallCheckpoint, writeInstallCheckpoint } from "./staging.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
@@ -192,7 +192,7 @@ export function createStoreInstallJobs(options: {
   async function committed(entry: JobEntry): Promise<boolean> {
     if (!home) return false;
     // A checkpoint the start-up reconcile left is a publication it could not decide yet.
-    if ((await readInstallCheckpoints(home)).some(saved => saved.slug === entry.slug)) return false;
+    if (await readInstallCheckpoint(home, entry.slug)) return false;
     const record = await readInstallRecord(home, entry.slug);
     if (record?.listingId !== entry.job.listingId || record.version !== entry.job.version) return false;
     const path = `apps/${entry.slug}`;
@@ -269,7 +269,7 @@ export function createStoreInstallJobs(options: {
         const run = () => options.decideCommit!(entry.slug);
         await (options.mutateApp ? options.mutateApp(entry.slug, run) : run());
       }
-      if ((await readInstallCheckpoints(home)).some(saved => saved.slug === entry.slug)) return false;
+      if (await readInstallCheckpoint(home, entry.slug)) return false;
       if (await committed(entry)) {
         const job = await settleInstalled(entry.job.id, { stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}` });
         if (job) await reportInstalled(job);
