@@ -30,6 +30,8 @@ export interface OfficeHomeDatabase {
     anchor: Json<unknown | null>;
     revision: Revision;
     removed_at: NullableTimestamp;
+    /** The caller's operation id of the removal, while the row stays removed. */
+    removal_op: ColumnType<string | null, string | null | undefined, string | null>;
     created_at: Timestamp;
     updated_at: Timestamp;
   };
@@ -77,6 +79,7 @@ export interface OfficeHomeMigration {
 /** Applied in order; never edit a released version, add a new one. */
 export const OFFICE_HOME_MIGRATIONS: readonly OfficeHomeMigration[] = [
   { version: 1, name: "office_home_items", up: migrateOfficeHomeV1 },
+  { version: 2, name: "office_home_removal_op", up: async (trx) => { await sql`ALTER TABLE office_home_items ADD COLUMN IF NOT EXISTS removal_op UUID`.execute(trx); } },
 ];
 
 export class OfficeHomeSchemaError extends Error {

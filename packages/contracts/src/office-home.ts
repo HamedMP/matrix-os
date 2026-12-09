@@ -160,6 +160,11 @@ export const OfficeHomeRemoveRequestSchema = z.strictObject({
   app: OfficeAppSchema,
   id: z.uuid(),
   baseRevision: z.int().min(1),
+  /**
+   * The caller's id for one removal. A remove answered `unavailable` may still have committed:
+   * the same request sent again answers the committed revision. A restore ignores it.
+   */
+  opId: z.uuid().optional(),
 });
 export type OfficeHomeRemoveRequest = z.infer<typeof OfficeHomeRemoveRequestSchema>;
 
@@ -263,7 +268,7 @@ export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("home.list"), view: OfficeHomeViewSchema, source: OfficeSourceSchema.optional(), cursor: OfficeHomeCursorSchema.optional(), limit: z.int().min(1).max(OFFICE_HOME_PAGE_MAX).optional() }),
   z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), intent: OfficeHomeTouchIntentSchema.optional(), edited: z.boolean().optional(), editedAt: z.iso.datetime().optional() }),
   z.strictObject({ kind: z.literal("home.pin"), id: z.uuid(), pinned: z.boolean(), baseRevision: z.int().min(1) }),
-  z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1) }),
+  z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1), opId: z.uuid().optional() }),
   z.strictObject({ kind: z.literal("home.restore"), id: z.uuid(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.import"), entries: z.array(OfficeHomeImportEntrySchema).max(OFFICE_HOME_IMPORT_MAX) }),
   z.strictObject({ kind: z.literal("thumbnail"), path: AppFilePathSchema }),
@@ -351,7 +356,7 @@ export function createOfficeHomeClient(invoke: (input: OfficeBridgeAnyInput) => 
     touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; intent?: OfficeHomeTouchIntent; edited?: boolean; editedAt?: string }) =>
       call<"home.touch">({ kind: "home.touch", ...request }),
     pin: (request: { id: string; pinned: boolean; baseRevision: number }) => call<"home.pin">({ kind: "home.pin", ...request }),
-    remove: (request: { id: string; baseRevision: number }) => call<"home.remove">({ kind: "home.remove", ...request }),
+    remove: (request: { id: string; baseRevision: number; opId?: string }) => call<"home.remove">({ kind: "home.remove", ...request }),
     restore: (request: { id: string; baseRevision: number }) => call<"home.restore">({ kind: "home.restore", ...request }),
     import: (entries: z.infer<typeof OfficeHomeImportEntrySchema>[]) => call<"home.import">({ kind: "home.import", entries }),
     thumbnail: (path: string) => call<"thumbnail">({ kind: "thumbnail", path }),

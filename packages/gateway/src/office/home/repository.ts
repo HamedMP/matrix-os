@@ -328,18 +328,27 @@ export class OfficeHomeRepository {
    * remove never refreshes the tombstone. Under the owner/app lock, so the
    * removals it deletes (past retention, or beyond `OFFICE_HOME_MAX_REMOVED`)
    * cannot vanish between a touch's check and its write.
+   *
+   * `opId` names the caller's operation and is kept on the removed row, for
+   * as long as the row stays removed. A caller told `unavailable` cannot know
+   * whether its removal committed; asking again with the same `opId` answers
+   * the committed revision (changing nothing) or makes the removal now.
    */
-  async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number, budget?: OfficeHomeBudget): Promise<number> {
+  async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number, budget?: OfficeHomeBudget, opId?: string): Promise<number> {
     const at = this.clock();
     const row = await this.write(budget, async (trx) => {
+      // The lock also holds a repeat until the first attempt has committed or rolled back.
       await lockOwnerApp(trx, ownerId, app);
       const removed = await trx.updateTable("office_home_items")
-        .set({ removed_at: at, revision: sql`revision + 1`, updated_at: at })
+        .set({ removed_at: at, removal_op: opId ?? null, revision: sql`revision + 1`, updated_at: at })
         .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
         .where("revision", "=", baseRevision).where("removed_at", "is", null)
         .returning("revision").executeTakeFirst();
       if (removed) await purgeRemoved(trx, ownerId, app, at);
-      return removed;
+      if (removed || !opId) return removed;
+      return trx.selectFrom("office_home_items").select("revision")
+        .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+        .where("removal_op", "=", opId).where("removed_at", "is not", null).executeTakeFirst();
     });
     if (row) return Number(row.revision);
     throw new OfficeHomeError(await missOrConflict(this.db, ownerId, app, id));
