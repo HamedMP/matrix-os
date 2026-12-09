@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+// Outcome: Web Studio's New project (Figma L5.1/L5.2) clones or creates a project on this computer, then opens a
+// terminal in that project's own workspace, the same journey as Electron.
+// Faults detected: a clone sent to the generic route or without its request id, a scratch create sent as a clone,
+// raw gateway error text shown to the user, a malformed answer treated as a project, the terminal opened before
+// (or without) the project, a missing terminal reported as a failed create, and the sidebar list not refreshed.
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createWebProject } from "../../shell/src/lib/web-new-project";
+
+const openWebTerminalInProject = vi.hoisted(() => vi.fn<(project: { slug: string; id?: string }) => Promise<string | null>>());
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("@/components/studio/use-web-studio-terminals", () => ({ openWebTerminalInProject }));
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
+
+HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.open = true; };
+HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.open = false; };
+
+function gateway(answer: Response) {
+  const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+  const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push({ url, method: init?.method ?? "GET", body: JSON.parse(String(init?.body ?? "{}")) });
+    return answer;
+  });
+  return { calls, fetchImpl: fetchImpl as unknown as typeof fetch };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  openWebTerminalInProject.mockReset();
+  toastError.mockReset();
+});
+
+describe("createWebProject", () => {
+  it("clones through the clone route with the repo as its display name and a stable request id", async () => {
+    const { calls, fetchImpl } = gateway(Response.json({ project: { slug: "pricing-site", id: "proj_1", name: "pricing-site" } }, { status: 201 }));
+    const result = await createWebProject({ kind: "clone", url: "https://github.com/acme/pricing-site", requestId: "req_web_clone_1" }, { gatewayUrl: "http://gw", fetchImpl });
+    expect(result).toEqual({ ok: true, project: { slug: "pricing-site", id: "proj_1" } });
+    expect(calls).toEqual([{ url: "http://gw/api/projects/clone", method: "POST", body: { url: "https://github.com/acme/pricing-site", displayName: "pricing-site", clientRequestId: "req_web_clone_1" } }]);
+  });
+
+  it("creates a scratch project through the generic route", async () => {
+    const { calls, fetchImpl } = gateway(Response.json({ project: { slug: "notes" } }, { status: 201 }));
+    expect(await createWebProject({ kind: "scratch", name: "notes", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl }))
+      .toEqual({ ok: true, project: { slug: "notes" } });
+    expect(calls[0]).toEqual({ url: "http://gw/api/projects", method: "POST", body: { name: "notes", mode: "scratch", clientRequestId: "req_web_project_1" } });
+  });
+
+  it("maps gateway error codes to app copy and never shows the server's message", async () => {
+    const conflict = gateway(Response.json({ error: { code: "slug_conflict", message: "/home/matrix/projects/notes exists" } }, { status: 409 }));
+    expect(await createWebProject({ kind: "scratch", name: "notes", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: conflict.fetchImpl }))
+      .toEqual({ ok: false, message: "A project with that name already exists. Choose a different name." });
+    const auth = gateway(Response.json({ error: "github_auth_required" }, { status: 401 }));
+    expect(await createWebProject({ kind: "clone", url: "https://github.com/acme/private", requestId: "req_web_clone_1" }, { gatewayUrl: "http://gw", fetchImpl: auth.fetchImpl }))
+      .toEqual({ ok: false, message: "GitHub isn't connected on this computer. Sign in from the terminal, then try again." });
+    const unknown = gateway(Response.json({ error: { code: "postgres_down", message: "ECONNREFUSED 10.0.0.1" } }, { status: 500 }));
+    expect(await createWebProject({ kind: "clone", url: "https://github.com/acme/x", requestId: "req_web_clone_1" }, { gatewayUrl: "http://gw", fetchImpl: unknown.fetchImpl }))
+      .toEqual({ ok: false, message: "Couldn't clone the repository. Check the link and try again." });
+  });
+
+  it("refuses a success without a valid project slug, and a network failure", async () => {
+    const malformed = gateway(Response.json({ project: { slug: "../etc" } }, { status: 201 }));
+    expect(await createWebProject({ kind: "scratch", name: "x", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: malformed.fetchImpl }))
+      .toEqual({ ok: false, message: "Couldn't create the project. Try again." });
+    const offline = vi.fn(async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+    expect(await createWebProject({ kind: "scratch", name: "x", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: offline }))
+      .toEqual({ ok: false, message: "Couldn't reach your Matrix computer. Check the connection and try again." });
+  });
+});
+
+describe("WebStudioNewProject", () => {
+  async function renderDialog() {
+    const { WebStudioNewProject } = await import("../../shell/src/components/studio/WebStudioNewProject");
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const onClose = vi.fn();
+    render(<QueryClientProvider client={client}><WebStudioNewProject computerName="Main computer" onClose={onClose} /></QueryClientProvider>);
+    return { invalidate, onClose };
+  }
+
+  it("clones, refreshes the project list, then opens a terminal in the new project and closes", async () => {
+    const order: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => { order.push("create"); return Response.json({ project: { slug: "pricing-site", id: "proj_1" } }, { status: 201 }); }));
+    openWebTerminalInProject.mockImplementation(async () => { order.push("terminal"); return "tws_a:tt_b"; });
+    const { invalidate, onClose } = await renderDialog();
+    fireEvent.change(screen.getByPlaceholderText("github.com/owner/repo"), { target: { value: "github.com/acme/pricing-site" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clone and open" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(order).toEqual(["create", "terminal"]);
+    expect(openWebTerminalInProject).toHaveBeenCalledWith({ slug: "pricing-site", id: "proj_1" });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["web-studio-projects"] });
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("keeps a created project when its terminal does not open, and says so in a toast", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ project: { slug: "notes" } }, { status: 201 })));
+    openWebTerminalInProject.mockResolvedValue(null);
+    const { onClose } = await renderDialog();
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.change(screen.getByPlaceholderText("pricing-site"), { target: { value: "notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(toastError).toHaveBeenCalledWith("Created notes, but its terminal didn't open. Open it from the sidebar.");
+  });
+
+  it("shows the mapped error in the dialog and opens no terminal when the create fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: "slug_conflict", message: "raw" } }, { status: 409 })));
+    const { onClose } = await renderDialog();
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.change(screen.getByPlaceholderText("pricing-site"), { target: { value: "notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("A project with that name already exists. Choose a different name.");
+    expect(openWebTerminalInProject).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

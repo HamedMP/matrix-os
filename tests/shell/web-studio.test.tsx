@@ -514,6 +514,20 @@ describe("Web Studio", () => {
     expect(screen.getByRole("region", { name: "Set up Matrix" })).toHaveTextContent("3 of 5");
   });
 
+  // Figma L5.1/L5.2 parity gap: Web Studio had no New project; Electron did. Home's Add project opens it, Cancel closes it.
+  it("Add project on the empty state opens New project on this computer", () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+    const dialog = screen.getByRole("dialog", { name: "New project" });
+    expect(within(dialog).getByText("Main computer")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
+  });
+
   it("finds and opens Studio from the command palette", async () => {
     const list = HTMLElement.prototype;
     const previousScrollTo = list.scrollTo;
