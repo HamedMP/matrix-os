@@ -44,6 +44,33 @@ describe("BrowserSettingsTabs (84.16)", () => {
     await waitFor(() => expect(screen.getByRole("switch", { name: "Allow streamed tabs" }).getAttribute("aria-checked")).toBe("false"));
   });
 
+  // UI review nits: quick successive changes must not conflict with each other, and a save shows its state.
+  it("shows a change at once, says Saving…, and sends quick changes in order on the returned revision", async () => {
+    const finish: Array<() => void> = [];
+    let revision = 3;
+    const set = vi.fn((input: { baseRevision: number }) => new Promise<BrowserPreferences>((resolve) => {
+      finish.push(() => { revision = input.baseRevision + 1; resolve({ ...PREFS, ...input, revision } as BrowserPreferences); });
+    }));
+    render(<BrowserSettingsTabs client={clientWith({ get: vi.fn(async () => ({ profiles: PROFILES, preferences: PREFS })), set })} agentAccess={null} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Routing" }));
+    const streamed = await screen.findByRole("switch", { name: "Allow streamed tabs" });
+    fireEvent.click(streamed);
+    expect(screen.getByRole("switch", { name: "Allow streamed tabs" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("status").textContent).toBe("Saving…");
+    fireEvent.click(screen.getByRole("switch", { name: "Agents can open and drive tabs" }));
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+    finish[0]!();
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(2));
+    expect(set.mock.calls.map(([input]) => input)).toEqual([
+      { baseRevision: 3, allowStreamed: false },
+      { baseRevision: 4, agentsCanDrive: false },
+    ]);
+    finish[1]!();
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("switch", { name: "Agents can open and drive tabs" }).getAttribute("aria-checked")).toBe("false");
+  });
+
   it("says when preferences can't be saved, and reloads the current values", async () => {
     const get = vi.fn(async () => ({ profiles: PROFILES, preferences: PREFS }));
     const set = vi.fn(async () => { throw new Error("conflict"); });
