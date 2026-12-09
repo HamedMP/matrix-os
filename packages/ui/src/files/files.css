@@ -209,3 +209,15 @@
 [data-studio-v2] :is([data-files-preview], [data-quick-look-panel], [data-files-column-preview], [data-files-view="gallery"]) :is(img, video, iframe) {
   border-radius: var(--studio-radius-sm);
 }
+
+/* A narrow list (preview open in a small window) keeps the name readable: Kind and Size go first, then Modified. */
+[data-files-list] { container-type: inline-size; }
+@container (max-width: 480px) {
+  [data-files-list] [role="row"] { --files-list-columns: minmax(0, 1fr) 110px; }
+  [data-files-list] [role="row"] > :nth-child(2),
+  [data-files-list] [role="row"] > :nth-child(3) { display: none; }
+}
+@container (max-width: 300px) {
+  [data-files-list] [role="row"] { --files-list-columns: minmax(0, 1fr); }
+  [data-files-list] [role="row"] > :nth-child(4) { display: none; }
+}
