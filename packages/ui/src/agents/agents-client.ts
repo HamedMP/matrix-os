@@ -57,7 +57,7 @@ export class AgentsClientError extends Error {
 }
 
 export interface RunningChats {
-  chats: { id: string; title: string }[];
+  chats: { id: string; title: string; needsYou: boolean }[];
   truncated: boolean;
 }
 
@@ -183,7 +183,10 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
   return {
     chatRuns: chatNavigation ? async signal => {
       const { items, truncated } = await chatNavigation(signal);
-      return { chats: items.filter(item => item.activeRun).map(({ chat }) => ({ id: chat.id, title: chat.title })), truncated };
+      return { chats: items.flatMap(({ chat, activeRun }) => activeRun ? [{
+        id: chat.id, title: chat.title, needsYou: activeRun.status === "waiting_for_input" || activeRun.status === "waiting_for_approval"
+          || chat.attention === "approval_required" || chat.attention === "input_required",
+      }] : []), truncated };
     } : undefined,
     inbox: {
       stall(itemId, signal) {

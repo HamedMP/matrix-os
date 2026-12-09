@@ -4,6 +4,7 @@ import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { useLiveRefresh } from "../browser-runs/use-live-refresh.js";
+import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { runningInventory } from "./inbox-model.js";
 import { useAgentsInbox } from "./use-agents-inbox.js";
@@ -11,10 +12,11 @@ import { useAgentsInbox } from "./use-agents-inbox.js";
 const kinds = ["All", "Terminals", "Chats", "Browsers"] as const;
 type RunKind = typeof kinds[number];
 
-export function RunningSources({ scope, store, children }: {
+export function RunningSources({ scope, store, onOpen, children }: {
   scope: string | null;
   store: AgentsInboxStore;
   children: ReactNode;
+  onOpen: InboxOpenHandler;
 }) {
   const [kind, setKind] = useState<RunKind>("All");
   const inventory = useAgentsInbox(store);
@@ -52,7 +54,10 @@ export function RunningSources({ scope, store, children }: {
     {(kind === "Terminals" || (kind === "All" && (terminals.count !== 0 || (chatCount === 0 && browserCount === 0)))) && children}
     {(kind === "All" || kind === "Chats") && <div className="agents-running-chat-list">
       {current.map(({ slot, result }) => result ? <div key={slot}>
-        {result.chats.map(chat => <div key={chat.id} className="agents-running-chat"><strong>{chat.title}</strong><span>{names.get(slot)}</span></div>)}
+        {result.chats.map(chat => <Button key={chat.id} tone="studio" variant="ghost" className="agents-running-chat"
+          onClick={() => onOpen({ kind: "chat", chatId: chat.id }, { computerId: slot })}>
+          <strong>{chat.title}</strong><span>{names.get(slot)}</span><Pill tone={chat.needsYou ? "needs-you" : "working"}>{chat.needsYou ? "Needs you" : "Working"}</Pill>
+        </Button>)}
         {result.truncated && <p role="status">Showing recent chats on {names.get(slot)}.</p>}
       </div> : <p key={slot} role="status">Chats unavailable on {names.get(slot)} <Button tone="studio" variant="ghost" size="sm" onClick={chats.reload}>Retry</Button></p>)}
       {kind === "Chats" && (!chats.data ? <p role="status">Loading running chats…</p> : chatCount === 0 ? <p role="status">No chats running</p> : !computers.length ? <p role="status">No computer connected</p> : null)}

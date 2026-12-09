@@ -9,6 +9,7 @@ import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
 import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
 import { useWebStudioCommands } from "@/hooks/useWebStudioCommands";
+import { AgentChatProvider } from "../agents/web-agent-chat";
 import { consumeAgentTerminalHandoff } from "@/lib/agent-terminal-open";
 
 const openStudio = () => useWebStudioShell.getState().setView("studio");
@@ -18,6 +19,10 @@ const openStudio = () => useWebStudioShell.getState().setView("studio");
  * renders `WebStudio` instead. Flags off (or flipped off mid-session) → Desktop, prefs kept.
  */
 export function WebViewHost(props: ComponentProps<typeof Desktop>) {
+  return <AgentChatProvider chat={props.chat}><WebViewHostBody {...props} /></AgentChatProvider>;
+}
+
+function WebViewHostBody(props: ComponentProps<typeof Desktop>) {
   const flags = useShellStudioFlags();
   const active = useWebStudioShell((s) => s.active);
   const setView = useWebStudioShell((s) => s.setView);

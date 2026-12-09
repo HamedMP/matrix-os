@@ -40,6 +40,6 @@ it("includes active runs from the selected computer's Chat navigation snapshot a
     { ...item("chat_wait", "Waiting for input"), activeRun: { runId: "run_wait", turnId: "cturn_wait", status: "waiting_for_input" } },
   ] }));
   const client = createAgentsClient({ request, socketUrl: () => "ws://localhost", chatNavigation: signal => readShellChatNavigation(request, signal) });
-  expect(await client.chatRuns!(new AbortController().signal)).toEqual({ chats: [{ id: "chat_wait", title: "Waiting for input" }], truncated: true });
+  expect(await client.chatRuns!(new AbortController().signal)).toEqual({ chats: [{ id: "chat_wait", title: "Waiting for input", needsYou: true }], truncated: true });
   expect(request).toHaveBeenCalledWith("/api/chat-navigation?version=1&limit=100", expect.objectContaining({ signal: expect.anything() }));
 });

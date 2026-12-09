@@ -6,6 +6,7 @@ import { useBuiltinSurface } from "../desktop/ws9-builtins";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useCommandStore } from "@/stores/commands";
 import { openNewWebTerminal } from "../studio/use-web-studio-terminals";
+import { useOpenWebAgentChat } from "./web-agent-chat";
 import { openWebAgentRow } from "./open-web-agent-row";
 import { webAgentsInbox, webAgentsSource } from "./shared";
 
@@ -47,6 +48,7 @@ function WithBoard({ props, render }: { props: PageProps; render(props: PageProp
 export function AgentsWindow({ windowId, onBack }: { windowId?: string; tabId?: string; /** Full-page mode: return to the app. */ onBack?: () => void } = {}) {
   const generation = useAgentsSourceGeneration(webAgentsSource);
   const flag = useShellFlagLookup();
+  const openChat = useOpenWebAgentChat();
   const tabRegistered = useRegistry(tabSurfaces).some(surface => surface.path === "__computers__");
   const windowSurface = useBuiltinSurface("__computers__");
   const canOpenComputers = windowId === undefined ? tabRegistered : Boolean(windowSurface);
@@ -56,7 +58,8 @@ export function AgentsWindow({ windowId, onBack }: { windowId?: string; tabId?: 
   };
   const props: PageProps = {
     runningSources: browserRunsEnabled(flag),
-    store: webAgentsInbox.store(), onOpen: openAgentsTarget, device: "web",
+    store: webAgentsInbox.store(), device: "web",
+    onOpen: (target, context) => target.kind === "chat" ? openChat(target.chatId, context.computerId) : openAgentsTarget(target, context),
     onOpenComputers: canOpenComputers ? openComputers : undefined, windowTitled: windowId !== undefined, onBack,
   };
   const page = (next: PageProps) => (flag("studio_v2_rabbits") ? <AgentsWithRabbits {...next} /> : <AgentsPage {...next} />);

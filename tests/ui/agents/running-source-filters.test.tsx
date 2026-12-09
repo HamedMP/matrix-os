@@ -18,12 +18,13 @@ it("switches between terminal cards, running chats and the real browser tiles wi
   const store = createAgentsInboxStore({ computers: computers.map(({ computerId, name }) => ({
     computerId, name, client: {
       ...createAgentsClient({ request: vi.fn(), socketUrl: () => "ws://localhost" }),
-      chatRuns: async () => ({ chats: computerId === "primary" ? [{ id: "chat_A", title: "Budget review" }] : [], truncated: false }),
+      chatRuns: async () => ({ chats: computerId === "primary" ? [{ id: "chat_A", title: "Budget review", needsYou: true }] : [], truncated: false }),
     },
   })) });
+  const open = vi.fn();
   const readyStore = { ...store, getSnapshot: () => computers };
   try {
-    const { rerender } = render(<AgentsPage store={readyStore} device="web" onOpen={vi.fn()} onBack={vi.fn()} runningSources />);
+    const { rerender } = render(<AgentsPage store={readyStore} device="web" onOpen={open} onBack={vi.fn()} runningSources />);
     const filters = within(screen.getByRole("group", { name: "Running filters" }));
     expect(await screen.findByText("Budget review")).toBeVisible();
     expect((await screen.findAllByTestId("browser-live-tile")).length).toBeGreaterThan(0);
@@ -46,10 +47,12 @@ it("switches between terminal cards, running chats and the real browser tiles wi
     fireEvent.click(screen.getByRole("button", { name: /^Chats/ }));
     expect(await screen.findByText("Budget review")).toBeVisible();
     expect(screen.queryByTestId("browser-live-tile")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Budget review.*Main computer.*Needs you/ }));
+    expect(open).toHaveBeenCalledWith({ kind: "chat", chatId: "chat_A" }, { computerId: "primary" });
     fireEvent.click(screen.getByRole("button", { name: /^Terminals/ }));
     expect(screen.queryByText("Budget review")).toBeNull();
     expect(screen.getByTestId("running-empty")).toBeVisible();
-    rerender(<AgentsPage store={readyStore} device="web" onOpen={vi.fn()} onBack={vi.fn()} />);
+    rerender(<AgentsPage store={readyStore} device="web" onOpen={open} onBack={vi.fn()} />);
     expect(screen.queryByRole("group", { name: "Running filters" })).toBeNull();
   } finally { cleanup(); unbind(); store.stop(); }
 });
