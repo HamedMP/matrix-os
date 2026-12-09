@@ -173,14 +173,16 @@ export class BrowserRunLifecycle {
     return this.poll(options, async (): Promise<DecisionOutcome | null> => {
       const row = (await sql<Row>`SELECT * FROM browser_runs WHERE run_id = ${runId}`.execute(this.db)).rows[0];
       if (!row) throw new BrowserRunsError("not_found");
-      if (row.decision_approval_id === approvalId) {
+      const state = String(row.state);
+      if (row.decision_approval_id === approvalId && state === "browsing") {
+        // Consumed only while the run is still the agent's: a later Stop or Take control wins.
         const consumed = await sql`
-          UPDATE browser_runs SET decision_consumed = true WHERE run_id = ${runId} AND decision_approval_id = ${approvalId} AND decision_consumed = false
+          UPDATE browser_runs SET decision_consumed = true
+          WHERE run_id = ${runId} AND decision_approval_id = ${approvalId} AND decision_consumed = false AND state = 'browsing'
           RETURNING run_id`.execute(this.db);
         // An answer a retry already used never runs the action a second time.
         return row.decision === "allow" && consumed.rows.length > 0 ? { kind: "allow" } : { kind: "denied" };
       }
-      const state = String(row.state);
       if (state === "owner_control") return { kind: "owner_control" };
       const pending = (state === "waiting_approval" || state === "handoff") && json<{ approvalId?: string } | null>(row.approval)?.approvalId === approvalId;
       if (pending) return null;

@@ -110,6 +110,25 @@ describe("the risky-step gate", () => {
     expect(await life.awaitDecision(run.runId, third.kind === "wait" ? third.approvalId : "", fast)).toEqual({ kind: "stopped" });
   });
 
+  // Fault: the owner approves, then stops or takes over, and the agent still performs the step.
+  it("voids an unused Approve when the owner takes control or stops the run", async () => {
+    await allowComputer();
+    const run = await start();
+    const wait = await life.gateRiskyStep(run.runId, submit);
+    const approvalId = wait.kind === "wait" ? wait.approvalId : "";
+    await store.decide(run.runId, approvalId, "allow_once");
+    await store.takeControl(run.runId, (await store.get(run.runId)).revision);
+    expect(await life.awaitDecision(run.runId, approvalId, fast)).toEqual({ kind: "owner_control" });
+    await store.handBack(run.runId, (await store.get(run.runId)).revision);
+    expect(await life.gateRiskyStep(run.runId, submit)).toMatchObject({ kind: "wait" });
+
+    const next = await life.gateRiskyStep(run.runId, submit);
+    const nextId = next.kind === "wait" ? next.approvalId : "";
+    await store.decide(run.runId, nextId, "allow_once");
+    await store.stop(run.runId, (await store.get(run.runId)).revision);
+    expect(await life.awaitDecision(run.runId, nextId, fast)).toEqual({ kind: "stopped" });
+  });
+
   // Fault: "Before every action" lets unclassified actions run without asking.
   it("asks for unclassified actions only when the owner chose Before every action", async () => {
     await allowComputer();
