@@ -1,0 +1,166 @@
+import { BookOpen, FileDiff, FileText, GitPullRequest, Globe, ListChecks, PanelRight, Search, Brain, Image, Terminal, Users, Wrench, FilePen } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  Button, DiffCard, ErrorBanner, IconButton, MessageAssistant, MessageUser, ToolCallRow, WorkLog, cx, type Glyph,
+} from "@matrix-os/studio-ui";
+import type { CanonicalChatFailureActionKind } from "@matrix-os/contracts";
+import type { ToolKind, TranscriptItem } from "./transcript";
+
+/**
+ * Presentational chat (Figma 3b.2 – 3b.5): a 40px header, a 720px thread centred in the card
+ * with a 14px rhythm, and the composer docked 14px above the bottom. Live and fixture chats
+ * both render through this; all behaviour comes in as props.
+ */
+export function ChatHeader({ title, subtitle, onChanges, onTerminal, onPanel, end }: {
+  title: string;
+  subtitle?: string;
+  onChanges(): void;
+  onTerminal(): void;
+  onPanel(): void;
+  /** Replaces the default header actions (master chat scope switch). */
+  end?: ReactNode;
+}) {
+  return (
+    <header className="flex h-10 shrink-0 items-center gap-2 pr-2 pl-4">
+      <h1 className="type-body-medium shrink-0 truncate text-text-primary">{title}</h1>
+      {subtitle ? <span className="type-small min-w-0 truncate text-text-faint">{subtitle}</span> : null}
+      <span className="min-w-0 flex-1" />
+      {end ?? (
+        <>
+          <IconButton icon={FileDiff} label="Changes" onClick={onChanges} />
+          <IconButton icon={Terminal} label="Open a terminal here" onClick={onTerminal} />
+          <IconButton icon={PanelRight} label="Chat history" onClick={onPanel} />
+        </>
+      )}
+    </header>
+  );
+}
+
+const TOOL_GLYPH: Record<ToolKind, Glyph> = {
+  read: FileText, search: Search, command: Terminal, edit: FilePen, web: Globe, think: Brain, plan: ListChecks, delegate: Users, image: Image, tool: Wrench,
+};
+
+/** Assistant text: paragraphs kept, `code` spans in mono. No HTML from the server is ever rendered. */
+function RichText({ text }: { text: string }) {
+  return (
+    <div className="whitespace-pre-wrap break-words">
+      {text.split(/(`[^`\n]{1,400}`)/g).map((part, index) =>
+        part.length > 2 && part.startsWith("`") && part.endsWith("`")
+          ? <code key={index} className="type-mono-13 rounded-sm bg-surface-sunken px-1 py-px">{part.slice(1, -1)}</code>
+          : <Fragment key={index}>{part}</Fragment>)}
+    </div>
+  );
+}
+
+export function Thread({ items, onAction, onCopy, onOpenFile, footer }: {
+  items: readonly TranscriptItem[];
+  onAction(kind: CanonicalChatFailureActionKind, turnId: string): void;
+  onCopy(text: string): void;
+  onOpenFile(path: string): void;
+  footer?: ReactNode;
+}) {
+  return (
+    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3.5 pt-5 pb-3">
+      {items.map((item) => {
+        switch (item.kind) {
+          case "user":
+            return <MessageUser key={item.id}>{item.text}</MessageUser>;
+          case "work":
+            return (
+              <WorkLog key={`${item.id}:${item.running ? "live" : "done"}`} label={item.label} count={item.count} defaultOpen={item.running}>
+                {item.steps.map((step) => (
+                  <ToolCallRow key={step.id} verb={step.verb} target={step.target} state={step.state} icon={TOOL_GLYPH[step.tool]}
+                    {...(step.duration ? { duration: step.duration } : {})} {...(step.output ? { output: step.output } : {})} />
+                ))}
+              </WorkLog>
+            );
+          case "assistant":
+            return (
+              <MessageAssistant key={item.id} metaVisible {...(item.meta ? { meta: item.meta } : {})} onCopy={() => onCopy(item.text)}>
+                <RichText text={item.text} />
+              </MessageAssistant>
+            );
+          case "diff":
+            return <DiffCard key={item.id} path={item.path} adds={item.adds} dels={item.dels} lines={item.lines} onOpen={() => onOpenFile(item.path)} />;
+          case "notice":
+            return (
+              <ErrorBanner
+                key={item.id}
+                className={cx("min-h-10", item.tone === "stopped" && "bg-surface-sunken [&_span]:text-text-muted [&_svg]:text-text-muted")}
+                message={item.message}
+                action={item.actions.length ? (
+                  <span className="flex gap-1.5">
+                    {item.actions.map((action) => (
+                      <Button key={action.kind} size="sm" variant="outline" onClick={() => onAction(action.kind, item.turnId)}>{action.label}</Button>
+                    ))}
+                  </span>
+                ) : undefined}
+              />
+            );
+        }
+      })}
+      {footer}
+    </div>
+  );
+}
+
+/** Keeps the thread pinned to the bottom while new content streams in, unless the user scrolled up. */
+export function useStickToBottom(dependency: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const onScroll = () => { pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48; };
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => element.removeEventListener("scroll", onScroll);
+  }, []);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element && pinned.current) element.scrollTop = element.scrollHeight;
+  }, [dependency]);
+  return ref;
+}
+
+export function ChatLayout({ header, children, dock, empty }: { header: ReactNode; children?: ReactNode; dock: ReactNode; empty?: boolean }) {
+  const scroller = useStickToBottom(children);
+  if (empty) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-surface-base">
+        {header}
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-auto px-6 pt-6 pb-[120px]">{dock}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-surface-base">
+      {header}
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-6">{children}</div>
+      <div className="mx-auto w-full max-w-[768px] shrink-0 px-6 pb-3.5">{dock}</div>
+    </div>
+  );
+}
+
+/** 3b.2 hero: headline, the no-project escape, then the composer and starter suggestions. */
+export function NewChatHero({ project, onNoProject, composer, onSuggestion }: {
+  project?: string;
+  onNoProject?(): void;
+  composer: ReactNode;
+  onSuggestion(text: string): void;
+}) {
+  return (
+    <>
+      <h2 className="type-display text-center whitespace-nowrap text-text-primary">{project ? `What should we build in ${project}?` : "What should we work on?"}</h2>
+      {project && onNoProject ? (
+        <button type="button" onClick={onNoProject} className="type-body rounded-sm text-text-muted hover:text-text-primary">or start a chat without a project</button>
+      ) : <span className="type-body text-text-muted">Pick a model below, then ask.</span>}
+      <span aria-hidden className="h-1.5 w-px" />
+      <div className="w-[720px] max-w-full">{composer}</div>
+      <div className="flex items-start justify-center gap-2">
+        <Button size="sm" variant="outline" icon={Wrench} onClick={() => onSuggestion("Fix the failing tests")}>Fix failing tests</Button>
+        <Button size="sm" variant="outline" icon={BookOpen} onClick={() => onSuggestion("Explain this repo")}>Explain this repo</Button>
+        <Button size="sm" variant="outline" icon={GitPullRequest} onClick={() => onSuggestion("Review my last PR")}>Review my last PR</Button>
+      </div>
+    </>
+  );
+}

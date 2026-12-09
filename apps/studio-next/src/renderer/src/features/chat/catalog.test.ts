@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
+import { defaultSelection, effortOption, harnessOf, pickerGroups, routeId, selectionForRoute } from "./catalog";
+
+const supports = {
+  rootChat: true, resume: true, cancellation: true, attachments: [], tools: [], approvals: true, userInput: false,
+  worktrees: "none", resources: [], interactionModes: ["default"], permissionModes: ["supervised", "full_access"],
+} as const;
+
+const model = (id: string, displayName: string, availability: "available" | "auth_required" | "unavailable" = "available") =>
+  ({ id, displayName, availability, capabilities: ["tools"], supportsVision: false, supportsToolUse: true }) as const;
+
+const catalog = {
+  revision: "plan_1",
+  drivers: [],
+  instances: [
+    {
+      id: "claude_code_default", driverKind: "claude_code", displayName: "Claude Code", connectionLabel: "Claude subscription",
+      availability: "auth_required", unavailabilityReason: "authentication_required", workspaceRequirement: "none", catalogRevision: "plan_1",
+      models: [], options: [], skills: [], commands: [], setupActions: [], supports,
+    },
+    {
+      id: "opencode_default", driverKind: "opencode", displayName: "OpenCode", connectionLabel: "Own account",
+      availability: "available", workspaceRequirement: "none", catalogRevision: "plan_1",
+      models: [model("opencode:big-pickle", "Big Pickle"), model("opencode:iceman-free", "Iceman Free")],
+      options: [{ id: "effort", label: "Effort", kind: "enum", placement: "composer", defaultValue: "high", values: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }] }],
+      skills: [], commands: [], setupActions: [], supports: { ...supports, permissionModes: ["supervised"] },
+      defaultSelection: { instanceId: "opencode_default", model: "opencode:big-pickle" },
+    },
+    {
+      id: "codex_default", driverKind: "codex", displayName: "Codex", availability: "unavailable", unavailabilityReason: "not_installed",
+      workspaceRequirement: "none", catalogRevision: "plan_1", models: [], options: [], skills: [], commands: [], setupActions: [], supports,
+    },
+    {
+      id: "matrix_pi_default", driverKind: "matrix_pi", displayName: "Matrix AI", availability: "unavailable", unavailabilityReason: "runtime_not_runnable",
+      workspaceRequirement: "none", catalogRevision: "plan_1", models: [], options: [], skills: [], commands: [], setupActions: [], supports,
+    },
+  ],
+} as unknown as CanonicalProviderCatalog;
+
+describe("pickerGroups", () => {
+  it("groups runnable models by harness and connection, and keeps unavailable harnesses visible with a reason", () => {
+    const groups = pickerGroups(catalog);
+    expect(groups.map((group) => group.label)).toEqual(["OpenCode · Own account", "Claude · Claude subscription", "Codex", "Matrix AI"]);
+    expect(groups[0]!.routes.map((route) => [route.label, route.disabled ?? false])).toEqual([["Big Pickle", false], ["Iceman Free", false]]);
+    expect(groups[1]!.routes).toMatchObject([{ label: "Claude", disabled: true, note: "Sign in to use" }]);
+    expect(groups[2]!.routes).toMatchObject([{ label: "Codex", disabled: true, note: "Install to use" }]);
+  });
+
+  it("locks a bound chat to its harness", () => {
+    const groups = pickerGroups(catalog, { lockedInstanceId: "claude_code_default" });
+    expect(groups.find((group) => group.label.startsWith("OpenCode"))!.routes.every((route) => route.disabled && route.note === "New chat")).toBe(true);
+  });
+});
+
+describe("selections", () => {
+  it("defaults to the first available instance's default and round-trips route ids", () => {
+    const selection = defaultSelection(catalog);
+    expect(selection).toEqual({ instanceId: "opencode_default", model: "opencode:big-pickle", options: [{ id: "effort", value: "high" }] });
+    expect(selectionForRoute(catalog, routeId("opencode_default", "opencode:iceman-free"), selection!)).toEqual({
+      instanceId: "opencode_default", model: "opencode:iceman-free", options: [{ id: "effort", value: "high" }],
+    });
+  });
+
+  it("prefers a remembered selection that is still runnable", () => {
+    expect(defaultSelection(catalog, { instanceId: "opencode_default", model: "opencode:iceman-free" })?.model).toBe("opencode:iceman-free");
+    expect(defaultSelection(catalog, { instanceId: "codex_default", model: "gpt" })?.instanceId).toBe("opencode_default");
+  });
+
+  it("finds the effort option and the harness mark", () => {
+    expect(effortOption(catalog.instances[1]!)?.values?.map((value) => value.value)).toEqual(["low", "medium", "high"]);
+    expect(harnessOf("claude_code")).toBe("claude");
+    expect(harnessOf("matrix_pi")).toBe("matrix");
+  });
+});

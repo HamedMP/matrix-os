@@ -1,0 +1,148 @@
+import type {
+  CanonicalChatModelSelection,
+  CanonicalProviderCatalog,
+  CanonicalProviderInstanceDescriptor,
+  CanonicalProviderOptionDescriptor,
+} from "@matrix-os/contracts";
+
+/**
+ * Harness and model picker data (Figma 3034:399), derived from the chat admission catalog
+ * (`GET /api/chat-providers`): the same catalog the gateway checks a turn against, so a route
+ * the picker offers is a route a send can use. Pure; the component adds marks.
+ */
+export type HarnessMark = "claude" | "codex" | "opencode" | "pi" | "hermes" | "matrix" | "openclaw";
+
+export interface PickerRoute { id: string; label: string; harness: HarnessMark; note?: string; disabled?: boolean }
+export interface PickerGroup { label: string; routes: PickerRoute[] }
+
+const HARNESS: Record<string, { mark: HarnessMark; name: string }> = {
+  claude_code: { mark: "claude", name: "Claude" },
+  codex: { mark: "codex", name: "Codex" },
+  opencode: { mark: "opencode", name: "OpenCode" },
+  pi: { mark: "pi", name: "Pi" },
+  hermes: { mark: "hermes", name: "Hermes" },
+  openclaw: { mark: "openclaw", name: "OpenClaw" },
+  matrix_pi: { mark: "matrix", name: "Matrix AI" },
+  matrix_bot: { mark: "matrix", name: "Matrix AI" },
+};
+
+export function harnessOf(driverKind: string): HarnessMark {
+  return HARNESS[driverKind]?.mark ?? "matrix";
+}
+export function harnessName(driverKind: string): string {
+  return HARNESS[driverKind]?.name ?? driverKind;
+}
+
+const SEP = "\u0001";
+export const routeId = (instanceId: string, model: string) => `${instanceId}${SEP}${model}`;
+export function parseRouteId(id: string): { instanceId: string; model: string } | null {
+  const at = id.indexOf(SEP);
+  return at > 0 ? { instanceId: id.slice(0, at), model: id.slice(at + 1) } : null;
+}
+
+function unavailableNote(instance: CanonicalProviderInstanceDescriptor): string {
+  if (instance.availability === "auth_required" || instance.unavailabilityReason === "authentication_required") return "Sign in to use";
+  if (instance.unavailabilityReason === "not_installed") return "Install to use";
+  if (instance.availability === "setup_required") return "Set up to use";
+  if (instance.unavailabilityReason === "disabled_in_settings") return "Turned off";
+  if (instance.connectionState === "credit_required") return "Add credit";
+  return "Unavailable";
+}
+
+const isMatrix = (instance: CanonicalProviderInstanceDescriptor) => harnessOf(instance.driverKind) === "matrix";
+
+function groupLabel(instance: CanonicalProviderInstanceDescriptor): string {
+  if (isMatrix(instance)) return "Matrix AI";
+  const name = harnessName(instance.driverKind);
+  return instance.connectionLabel ? `${name} · ${instance.connectionLabel}` : name;
+}
+
+export function pickerGroups(catalog: CanonicalProviderCatalog, { lockedInstanceId }: { lockedInstanceId?: string } = {}): PickerGroup[] {
+  const ordered = [
+    ...catalog.instances.filter((instance) => instance.availability === "available"),
+    ...catalog.instances.filter((instance) => instance.availability !== "available"),
+  ];
+  const groups = new Map<string, PickerGroup>();
+  for (const instance of ordered) {
+    const label = groupLabel(instance);
+    const group = groups.get(label) ?? { label, routes: [] };
+    groups.set(label, group);
+    const mark = harnessOf(instance.driverKind);
+    const runnable = instance.models.filter((model) => model.availability === "available");
+    if (instance.availability === "available" && runnable.length > 0) {
+      const locked = lockedInstanceId !== undefined && lockedInstanceId !== instance.id;
+      for (const model of runnable) {
+        group.routes.push({ id: routeId(instance.id, model.id), label: model.displayName, harness: mark, ...(locked ? { disabled: true, note: "New chat" } : {}) });
+      }
+    } else {
+      const rowLabel = isMatrix(instance) ? instance.connectionLabel ?? instance.displayName : harnessName(instance.driverKind);
+      if (group.routes.some((route) => route.disabled && route.label === rowLabel)) continue;
+      group.routes.push({ id: routeId(instance.id, "-"), label: rowLabel, harness: mark, disabled: true, note: unavailableNote(instance) });
+    }
+  }
+  // A group of only unavailable Matrix AI routes reads as one row.
+  const matrix = groups.get("Matrix AI");
+  if (matrix && matrix.routes.every((route) => route.disabled) && matrix.routes.length > 1) matrix.routes.splice(1);
+  return [...groups.values()];
+}
+
+export function instanceById(catalog: CanonicalProviderCatalog, id: string | undefined) {
+  return id ? catalog.instances.find((instance) => instance.id === id) : undefined;
+}
+
+/** The enum option the composer shows as Effort, if the harness has one. */
+export function effortOption(instance: CanonicalProviderInstanceDescriptor): CanonicalProviderOptionDescriptor | undefined {
+  return instance.options.find((option) => option.kind === "enum" && /effort|reasoning/i.test(option.id) && (option.values?.length ?? 0) > 0);
+}
+
+function optionDefaults(instance: CanonicalProviderInstanceDescriptor) {
+  const effort = effortOption(instance);
+  const value = effort?.defaultValue ?? effort?.values?.at(-1)?.value;
+  return effort && typeof value === "string" ? [{ id: effort.id, value }] : undefined;
+}
+
+function runnable(catalog: CanonicalProviderCatalog, selection: Pick<CanonicalChatModelSelection, "instanceId" | "model">) {
+  const instance = instanceById(catalog, selection.instanceId);
+  return instance?.availability === "available"
+    && instance.models.some((model) => model.id === selection.model && model.availability === "available") ? instance : undefined;
+}
+
+/** Remembered choice if still runnable, else the first runnable instance's default. */
+export function defaultSelection(catalog: CanonicalProviderCatalog, remembered?: CanonicalChatModelSelection): CanonicalChatModelSelection | undefined {
+  if (remembered && runnable(catalog, remembered)) return remembered;
+  for (const instance of catalog.instances) {
+    if (instance.availability !== "available") continue;
+    const model = instance.defaultSelection?.model ?? instance.models.find((candidate) => candidate.availability === "available")?.id;
+    if (!model) continue;
+    const options = instance.defaultSelection?.options ?? optionDefaults(instance);
+    return { instanceId: instance.id, model, ...(options ? { options } : {}) };
+  }
+  return undefined;
+}
+
+export function selectionForRoute(catalog: CanonicalProviderCatalog, id: string, current: CanonicalChatModelSelection): CanonicalChatModelSelection | undefined {
+  const parsed = parseRouteId(id);
+  if (!parsed) return undefined;
+  const instance = runnable(catalog, parsed);
+  if (!instance) return undefined;
+  const options = parsed.instanceId === current.instanceId ? current.options : optionDefaults(instance);
+  return { instanceId: parsed.instanceId, model: parsed.model, ...(options ? { options } : {}) };
+}
+
+export function modelDisplayName(catalog: CanonicalProviderCatalog | null, model: string): string | undefined {
+  if (!catalog) return undefined;
+  for (const instance of catalog.instances) {
+    const found = instance.models.find((candidate) => candidate.id === model);
+    if (found) return found.displayName;
+  }
+  return undefined;
+}
+
+/** "Ask before commands" / "Full access": the access row under the composer. */
+export const PERMISSION_LABEL: Record<string, string> = {
+  supervised: "Ask before commands",
+  auto_accept_edits: "Auto-accept edits",
+  auto: "Auto",
+  full_access: "Full access",
+  default: "Default access",
+};
