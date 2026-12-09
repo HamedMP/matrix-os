@@ -92,6 +92,7 @@
     "./compute-onboarding": "./src/compute-onboarding/index.ts",
     "./setup-import": "./src/setup-import/index.ts",
     "./mission-control.css": "./src/mission-control/mission-control.css",
+    "./browser-runs.css": "./src/browser-runs/browser-runs.css",
     "./brain": "./src/brain/index.ts",
     "./desktop": "./src/desktop/index.ts",
     "./files-explorer": "./src/files/index.ts",

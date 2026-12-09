@@ -14,6 +14,7 @@ import * as mcp from "#public-api/domains/mcp";
 import * as agents from "#public-api/domains/agents";
 import * as academy from "#public-api/domains/academy";
 import * as agentsMission from "#public-api/domains/agents-mission";
+import * as browserRuns from "#public-api/domains/browser-runs";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
@@ -21,6 +22,7 @@ export const DOMAIN_SCOPES = {
   ...agents.SCOPES,
   ...academy.SCOPES,
   ...agentsMission.SCOPES,
+  ...browserRuns.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
@@ -29,6 +31,7 @@ export const DOMAIN_OPERATIONS = {
   ...agents.OPERATIONS,
   ...academy.OPERATIONS,
   ...agentsMission.OPERATIONS,
+  ...browserRuns.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
@@ -37,4 +40,5 @@ export const DOMAIN_BINDINGS = {
   ...agents.BINDINGS,
   ...academy.BINDINGS,
   ...agentsMission.BINDINGS,
+  ...browserRuns.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;

@@ -109,6 +109,7 @@ import {
   type RenameableConversation,
 } from "./chat/ChatTitleRename";
 import { DeleteChatDialog, useDeleteChatDialog } from "./chat/DeleteChatDialog";
+import { ChatBrowserRunsMount } from "./browser-runs/ChatBrowserRunsMount"; // WS-9 agent browser use (additive)
 import {
   PlusIcon,
   PanelLeftOpenIcon,
@@ -1009,6 +1010,7 @@ function ChatAppContent({
                   </p>
                 ) : null)}
                 <BotTranscriptFallback placement={botTranscript}/>
+                <ChatBrowserRunsMount chatId={sessionId} />
                 {busy && <ChatBusyIndicator />}
                 <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.currentChanges} notices={false} label="Pending schedule changes" />
                 <RoutineOriginApprovals state={routineOrigin} items={[]} />

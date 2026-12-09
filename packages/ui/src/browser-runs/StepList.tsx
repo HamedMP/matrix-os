@@ -1,31 +1,44 @@
+import { Check, Info, Loader, Lock, X, type LucideIcon } from "lucide-react";
 import type { BrowserRunStep } from "@matrix-os/contracts/browser-runs";
-import { Status } from "../studio/primitives/Status.js";
-import type { StudioStatusKind } from "../studio/icon-map.js";
+import { stepTime } from "./format.js";
 
-const STEP_STATUS: Record<BrowserRunStep["state"], StudioStatusKind> = {
-  done: "done", running: "working", needs_you: "needs-you", failed: "failed", hidden: "none",
+const STEP_ICONS: Record<BrowserRunStep["state"], { icon: LucideIcon; label: string }> = {
+  done: { icon: Check, label: "Done" },
+  running: { icon: Loader, label: "Running" },
+  needs_you: { icon: Info, label: "Waiting for you" },
+  failed: { icon: X, label: "Failed" },
+  hidden: { icon: Lock, label: "Hidden: sensitive page" },
 };
 
-function took(ms: number | null): string {
-  if (ms === null) return "now";
-  return ms < 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 100) / 10}s`;
+export interface StepListProps {
+  steps: readonly BrowserRunStep[];
+  /** Show only the last N steps (the result panel shows 4). */
+  last?: number;
+  label?: string;
 }
 
-/** Figma `Browser/Step` `3273:205019`: thumbnail, verb, target and time. Sensitive pages read "hidden". */
-export function StepList({ steps }: { steps: readonly BrowserRunStep[] }) {
-  if (steps.length === 0) return <p className="sx-meta">No steps yet</p>;
+/**
+ * Figma `Browser/Step` `3273:205019`: thumbnail, verb, target and time, with the state icon. A sensitive
+ * page shows a grey lock tile instead of a thumbnail; its target arrives already redacted from the server.
+ */
+export function StepList({ steps, last, label = "Steps" }: StepListProps) {
+  if (steps.length === 0) return <p className="bu-caption">No steps yet</p>;
+  const shown = last ? steps.slice(-last) : steps;
   return (
-    <ol className="sx-list" aria-label="Steps">
-      {steps.map((step) => (
-        <li key={step.seq} className="sx-list-row" data-testid="browser-step">
-          <span className="sx-thumb" aria-hidden />
-          <span className="sx-card-title">{step.verb}</span>
-          <span className="sx-meta sx-mono">{step.state === "hidden" ? "hidden: sensitive page" : step.targetLabel}</span>
-          <span className="sx-spacer" />
-          <span className="sx-meta">{took(step.durationMs)}</span>
-          <Status status={STEP_STATUS[step.state]} />
-        </li>
-      ))}
+    <ol className="bu-steps" aria-label={label}>
+      {shown.map((step) => {
+        const { icon: Icon, label: stateLabel } = STEP_ICONS[step.state];
+        const hidden = step.state === "hidden";
+        return (
+          <li key={step.seq} className="bu-step" data-testid="browser-step" data-state={step.state}>
+            <span className="bu-step-thumb" data-hidden={hidden ? "true" : undefined} aria-hidden>{hidden ? <Lock strokeWidth={1.75} /> : null}</span>
+            <span className="bu-step-verb">{step.verb}</span>
+            <span className="bu-step-target">{step.targetLabel}</span>
+            <span className="bu-step-time">{stepTime(step)}</span>
+            <span className="bu-step-icon" data-state={step.state} role="img" aria-label={stateLabel}><Icon aria-hidden strokeWidth={2} /></span>
+          </li>
+        );
+      })}
     </ol>
   );
 }

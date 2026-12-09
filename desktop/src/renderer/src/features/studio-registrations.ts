@@ -40,6 +40,7 @@ import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 import { createAgentsMissionClient } from "@matrix-os/client";
 import { matrixClientFor } from "../lib/matrix-client";
+import "@matrix-os/ui/browser-runs.css";
 
 const host = studioHost.host;
 registerStudioBuiltins();

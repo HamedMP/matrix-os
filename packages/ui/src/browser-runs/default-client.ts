@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
 import { createBrowserRunsFixtureClient } from "./fixture-client.js";
@@ -7,16 +8,68 @@ export const BROWSER_RUNS_FLAG = "browser_agent_runs";
 export const BROWSER_RUNS_BUILTIN_PATH = "__browser-runs__";
 export const BROWSER_RUNS_TITLE = "Browser runs";
 
-let defaultClient: BrowserRunsClient | null = null;
+const MAX_LISTENERS = 64;
+const MAX_BINDINGS = 64;
+/** Active bindings, newest last: a Chat that unmounts drops only its own, so the host's stays bound. */
+const bindings: BrowserRunsClient[] = [];
+let bound: BrowserRunsClient | null = null;
+let fixture: BrowserRunsClient | null = null;
+/** Moves on every bind and unbind, so mounted surfaces remount and reload from the new client. */
+let version = 0;
+const listeners = new Set<() => void>();
+
+function changed(): void {
+  version += 1;
+  for (const listener of listeners) listener();
+}
 
 /**
- * The client every host surface shares. Until the backend layer binds `client.computer(slot).browser.runs`,
- * this is the in-memory fixture.
+ * Hosts bind the transport-backed client (`browserRunsClientFor(matrixClient)`) once they have a signed-in
+ * Matrix client. Returns an unbind for sign-out or a computer switch.
  */
-// swarm-stub: replace with the transport-backed BrowserRunsClient when the browser-runs gateway routes land.
+export function bindBrowserRunsClient(client: BrowserRunsClient): () => void {
+  if (bindings.length >= MAX_BINDINGS) bindings.shift();
+  bindings.push(client);
+  settle();
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    const at = bindings.lastIndexOf(client);
+    if (at !== -1) bindings.splice(at, 1);
+    settle();
+  };
+}
+
+function settle(): void {
+  const next = bindings.at(-1) ?? null;
+  if (next === bound) return;
+  bound = next;
+  changed();
+}
+
+/**
+ * The client every host surface shares: the bound gateway client, or the in-memory fixture before a host
+ * binds one (tests, galleries, signed-out previews).
+ */
 export function browserRunsClient(): BrowserRunsClient {
-  defaultClient ??= createBrowserRunsFixtureClient({ latencyMs: 120 });
-  return defaultClient;
+  if (bound) return bound;
+  fixture ??= createBrowserRunsFixtureClient({ latencyMs: 120 });
+  return fixture;
+}
+
+/** The shared client and a version that changes when a host binds or unbinds; key surfaces by it. */
+export function useBrowserRunsClient(): { client: BrowserRunsClient; version: number } {
+  const current = useSyncExternalStore(
+    (listener) => {
+      if (listeners.size >= MAX_LISTENERS) listeners.delete(listeners.values().next().value!);
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    () => version,
+    () => 0,
+  );
+  return { client: browserRunsClient(), version: current };
 }
 
 export function browserRunsTabRef(computerId: string = STUDIO_LOCAL_COMPUTER_ID): StudioTabRef {
