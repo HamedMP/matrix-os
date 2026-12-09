@@ -81,6 +81,30 @@ describe("useOfficeHome reconciliation", () => {
     expect(result.current.counts?.pinned).toBe(1);
   });
 
+  // Fault (Codex r9 P1 5): with 25 pins, A was swapped for B ahead of the cursor; appending the unchanged
+  // last pin certified a list that still showed A and not B, at the same count.
+  it("restarts Pinned when the pin set changed between pages", async () => {
+    const pin = (name: string, at: string) => row(`Documents/${name}.docx`, { pinnedAt: at });
+    const firstPins = Array.from({ length: 24 }, (_, index) => pin(`p${index}`, `2026-12-01T00:${String(59 - index).padStart(2, "0")}:00.000Z`));
+    const a = firstPins[5]!;
+    const b = pin("b", "2026-12-02T00:00:00.000Z");
+    const last = pin("last", "2026-11-30T00:00:00.000Z");
+    let swapped = false;
+    const versioned = <T extends object>(reply: T) => ({ ...reply, pinsVersion: swapped ? "v2" : "v1" });
+    const list = vi.fn(async ({ view, cursor }: { view: string; cursor?: string }) => {
+      if (view === "recent") return versioned(page([]));
+      if (cursor === "pins-two") { swapped = true; return versioned(page([last], 25)); }
+      const pins = swapped ? [b, ...firstPins.filter((item) => item.id !== a.id)] : firstPins;
+      return versioned({ ...page(pins.slice(0, 24), 25), nextCursor: "pins-two" });
+    });
+    const bridge = { list } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(bridge, "pin-version"));
+    await waitFor(() => expect(result.current.pinned).toHaveLength(24));
+    await act(async () => result.current.loadMore("pinned"));
+    await waitFor(() => expect(result.current.pinned.map((item) => item.id)).toContain(b.id));
+    expect(result.current.pinned.map((item) => item.id)).not.toContain(a.id);
+  });
+
   it("keeps a restored file on the second Recent page after reconciliation", async () => {
     const first = Array.from({ length: 24 }, (_, index) => row(`Documents/${index}.docx`));
     const later = row("Documents/later.docx", { lastOpenedAt: "2026-11-30T00:00:00.000Z" });
@@ -171,6 +195,64 @@ describe("useOfficeHome reconciliation", () => {
     act(() => { result.current.undoRemove(); });
     await waitFor(() => expect(restore).toHaveBeenCalledTimes(2));
     expect(restore.mock.calls.map(([input]) => input.id)).toEqual([b.id, a.id]);
+  });
+
+  // Fault (Codex r9 P1 1): a remove that timed out committed anyway; the card vanished with no Undo.
+  it("offers Undo after an unconfirmed removal that the refreshed list shows took effect", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const a = row("Documents/a.docx", { revision: 4 });
+    let committed = false;
+    const restore = vi.fn(async ({ baseRevision }: { baseRevision: number }) => ({ item: { ...a, revision: baseRevision + 1 } }));
+    const officeHome = {
+      list: vi.fn(async ({ view }: { view: string }) => page(view === "pinned" || committed ? [] : [a])),
+      remove: vi.fn(async () => { committed = true; throw bridgeError("unavailable"); }),
+      restore,
+    } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(officeHome, "ambiguous"));
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    act(() => { result.current.remove(a); });
+    await waitFor(() => expect(result.current.removed?.id).toBe(a.id));
+    expect(result.current.items).toEqual([]);
+    act(() => { result.current.undoRemove(); });
+    await waitFor(() => expect(restore).toHaveBeenCalledWith({ id: a.id, baseRevision: 5 }));
+  });
+
+  it("offers no Undo when an unconfirmed removal did not take effect", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const a = row("Documents/a.docx", { revision: 4 });
+    const officeHome = {
+      list: vi.fn(async ({ view }: { view: string }) => page(view === "pinned" ? [] : [a])),
+      remove: vi.fn(async () => { throw bridgeError("unavailable"); }),
+      restore: vi.fn(),
+    } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(officeHome, "not-removed"));
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    act(() => { result.current.remove(a); });
+    await waitFor(() => expect(result.current.removeFailed).toBeTruthy());
+    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    expect(result.current.removed).toBeNull();
+  });
+
+  // Fault (Codex r9 P2): a failed Show more looked like nothing happened.
+  it("says when Show more failed and retries that page", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const first = Array.from({ length: 24 }, (_, index) => row(`Documents/${index}.docx`));
+    let fail = true;
+    const list = vi.fn(async ({ view, cursor }: { view: string; cursor?: string }) => {
+      if (view === "pinned") return page([]);
+      if (cursor === "page-two") { if (fail) throw bridgeError("unavailable"); return page([row("Documents/late.docx")]); }
+      return { ...page(first), nextCursor: "page-two" };
+    });
+    const bridge = { list } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(bridge, "more-fails"));
+    await waitFor(() => expect(result.current.items).toHaveLength(24));
+    act(() => { result.current.loadMore("recent"); });
+    await waitFor(() => expect(result.current.moreFailed).toBe("recent"));
+    expect(result.current.items).toHaveLength(24);
+    fail = false;
+    act(() => { result.current.loadMore("recent"); });
+    await waitFor(() => expect(result.current.items).toHaveLength(25));
+    expect(result.current.moreFailed).toBeNull();
   });
 
   // Fault: a second conflict on the same row reused the first lookup's token, so the cancelled

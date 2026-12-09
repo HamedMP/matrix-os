@@ -11,6 +11,23 @@ import { useEffect, useState } from "react";
 export interface ConnectBridge {
   openApp?: (name: string, path: string) => void;
   integrations?: () => Promise<Array<{ service: string; status: string }>>;
+  describeService?: (service: string) => Promise<unknown>;
+}
+
+/**
+ * Whether this app may use `service` at all. The inventory hides services the app has no grant for,
+ * so "not listed" alone cannot say "not connected". Hosts answer a refused describe differently
+ * (an error body, or a rejection), so only a reply with actions counts as allowed.
+ */
+async function appMayUse(bridge: ConnectBridge, service: string): Promise<boolean> {
+  if (!bridge.describeService) return true;
+  try {
+    const described = await bridge.describeService(service);
+    return Array.isArray((described as { actions?: unknown } | null)?.actions);
+  } catch (error: unknown) {
+    console.warn("[office] service grant unknown", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
 }
 
 /**
@@ -37,10 +54,12 @@ export function useServiceConnection(bridge: ConnectBridge | undefined, service:
     if (!list) { setState("disconnected"); return undefined; }
     let live = true;
     list.call(bridge).then(
-      (services) => {
-        if (!live) return;
+      async (services) => {
         const active = Array.isArray(services) && services.some((entry) => entry?.service === service && entry.status === "active");
-        setState(active ? "connected" : "disconnected");
+        // Connect is offered only when the app may use the service and none is connected; a service the
+        // app has no grant for may well be connected, so nothing is claimed (Codex r9).
+        const next = active ? "connected" : (bridge && await appMayUse(bridge, service)) ? "disconnected" : "unknown";
+        if (live) setState(next);
       },
       (error: unknown) => {
         console.warn("[office] integrations unavailable", error instanceof Error ? error.name : "UnknownError");
