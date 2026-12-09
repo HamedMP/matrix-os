@@ -6,12 +6,14 @@ import type { TextInputInstance } from "react-native";
 import { ModelPicker } from "@/components/ModelPicker";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
 import { chatDraftKey } from "@/lib/chat-drafts";
+import { useChatMemory } from "@/lib/queries/use-chat-memory";
 import { useMarkChatRead } from "@/lib/queries/use-mark-chat-read";
 import { useComposerSpeech } from "@/lib/speech/use-composer-speech";
 import { useSessionTokenWarmup } from "@/lib/use-session-token-warmup";
 import { useOpenSidePanel } from "@/lib/use-shell-navigation";
 
 import { useActiveChat } from "./active-chat";
+import { ChatMemorySheet } from "./ChatMemorySheet";
 import { ChatScreenView } from "./ChatScreenView";
 import { chatLoadState, chatScreenTitle, composerPlaceholder } from "./chat-screen-state";
 import { CHAT_SUGGESTIONS } from "./chat-suggestions";
@@ -55,6 +57,9 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
   // M5.10: a message Matrix AI refused for credit goes back into the composer
   // on the person's own account, or with the model sheet open to choose another.
   const [modelSheetRequests, setModelSheetRequests] = useState(0);
+  // M5.9: the chat's Memory sheet. Not offered for a new chat, an agent's chat or a shared one.
+  const memory = useChatMemory(directBot ? null : activeChatId);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
   const creditOut = useMemo(() => ({
     accounts: creditOutAccounts(catalog?.instances ?? [], selection?.instanceId),
@@ -125,74 +130,86 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
   }, [onNewChat, startDraftChat]);
 
   return (
-    <ChatScreenView
-      title={chatScreenTitle(activeChatId, detail, chats)}
-      onOpenSidePanel={openSidePanel}
-      onBack={onBack}
-      onNewChat={activeChatId ? handleNewChat : undefined}
-      showHome={activeChatId === null && messages.length === 0}
-      suggestions={CHAT_SUGGESTIONS}
-      onSuggestionPress={handleSuggestionPress}
-      messages={messages}
-      chatId={activeChatId}
-      renderRequest={renderRequest}
-      renderResults={renderResults}
-      renderComputerPhoto={renderComputerPhoto}
-      renderThread={gatewayUrl ? (renderMessageList) => (
-        <NativeSourceChatRoutines
-          gatewayUrl={gatewayUrl}
-          chatId={activeChatId}
-          eligible={Boolean(activeChatId && routineOriginEligible)}
-          messages={messages}
-        >
-          {renderMessageList}
-        </NativeSourceChatRoutines>
-      ) : undefined}
-      chatState={chatState}
-      onReloadChat={reloadChat}
-      unsentActions={unsentActions}
-      branchActions={branchActions}
-      composer={{
-        inputRef,
-        draft,
-        onChangeDraft: handleDraftChange,
-        placeholder: composerPlaceholder({ connected: isConnected, chatOpen: activeChatId !== null }),
-        editable: isConnected,
-        onFocus: warmSessionToken,
-        canSend,
-        onSend: send,
-        running: busy,
-        onStop,
-        speech,
-        ...composerAddProps({
-          catalog,
-          selection,
-          kinds: attachmentKinds,
-          attachments,
-          room: attachmentRoom,
-          unreadable: unreadableAttachments,
-          attachmentNotice,
-          onAdd: addAttachments,
-          onRemove: removeAttachment,
+    <>
+      <ChatScreenView
+        title={chatScreenTitle(activeChatId, detail, chats)}
+        onOpenSidePanel={openSidePanel}
+        onBack={onBack}
+        onNewChat={activeChatId ? handleNewChat : undefined}
+        showHome={activeChatId === null && messages.length === 0}
+        suggestions={CHAT_SUGGESTIONS}
+        onSuggestionPress={handleSuggestionPress}
+        messages={messages}
+        chatId={activeChatId}
+        renderRequest={renderRequest}
+        renderResults={renderResults}
+        renderComputerPhoto={renderComputerPhoto}
+        renderThread={gatewayUrl ? (renderMessageList) => (
+          <NativeSourceChatRoutines
+            gatewayUrl={gatewayUrl}
+            chatId={activeChatId}
+            eligible={Boolean(activeChatId && routineOriginEligible)}
+            messages={messages}
+          >
+            {renderMessageList}
+          </NativeSourceChatRoutines>
+        ) : undefined}
+        chatState={chatState}
+        onReloadChat={reloadChat}
+        unsentActions={unsentActions}
+        branchActions={branchActions}
+        onOpenMemory={memory.view ? () => setMemoryOpen(true) : undefined}
+        composer={{
+          inputRef,
           draft,
           onChangeDraft: handleDraftChange,
-          enabled: isConnected,
-          matrix: gatewayUrl && !isSending && (activeChatId === null
-            || (detail?.record.chat.ownerScope.type === "personal" && !detail.record.chat.collaboration && !chatReadFailed))
-            ? { gatewayUrl, scope: matrixAttachmentScope } : undefined,
-        }),
-        modelControl: directBot ? <ModelTrigger label="Agent model" fixed /> : (
-          <ModelPicker
-            catalog={catalog}
-            catalogLoading={providerCatalogChecking}
-            selection={selection}
-            onSelectionChange={chooseSelection}
-            permissionMode={permissionMode}
-            onPermissionModeChange={choosePermissionMode}
-            openRequests={modelSheetRequests}
-          />
-        ),
-      }}
-    />
+          placeholder: composerPlaceholder({ connected: isConnected, chatOpen: activeChatId !== null }),
+          editable: isConnected,
+          onFocus: warmSessionToken,
+          canSend,
+          onSend: send,
+          running: busy,
+          onStop,
+          speech,
+          ...composerAddProps({
+            catalog,
+            selection,
+            kinds: attachmentKinds,
+            attachments,
+            room: attachmentRoom,
+            unreadable: unreadableAttachments,
+            attachmentNotice,
+            onAdd: addAttachments,
+            onRemove: removeAttachment,
+            draft,
+            onChangeDraft: handleDraftChange,
+            enabled: isConnected,
+            matrix: gatewayUrl && !isSending && (activeChatId === null
+              || (detail?.record.chat.ownerScope.type === "personal" && !detail.record.chat.collaboration && !chatReadFailed))
+              ? { gatewayUrl, scope: matrixAttachmentScope } : undefined,
+          }),
+          modelControl: directBot ? <ModelTrigger label="Agent model" fixed /> : (
+            <ModelPicker
+              catalog={catalog}
+              catalogLoading={providerCatalogChecking}
+              selection={selection}
+              onSelectionChange={chooseSelection}
+              permissionMode={permissionMode}
+              onPermissionModeChange={choosePermissionMode}
+              openRequests={modelSheetRequests}
+            />
+          ),
+        }}
+      />
+      {memory.view ? (
+        <ChatMemorySheet
+          visible={memoryOpen}
+          onClose={() => setMemoryOpen(false)}
+          view={memory.view}
+          onSaveChange={memory.setSave}
+          saving={memory.saving}
+        />
+      ) : null}
+    </>
   );
 }

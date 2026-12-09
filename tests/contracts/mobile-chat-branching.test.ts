@@ -97,3 +97,18 @@ describe("M5.10 which accounts can take the message", () => {
     ], "claude_2")).toEqual([{ id: "claude_1", label: "Claude" }]);
   });
 });
+
+describe("M5.9 memory controls on phones", () => {
+  it("offers the per-chat save switch, never on a shared chat", async () => {
+    const { chatMemoryView, MobileChatLearningSchema, CHAT_MEMORY_OFF } = await import("../../packages/contracts/src/mobile-chat-memory.js");
+    const on = MobileChatLearningSchema.parse({ learning: "on", shared: false, revision: 2, extra: 1 });
+    expect(chatMemoryView(on)).toEqual({
+      title: "Memory",
+      subtitle: "What this chat keeps",
+      save: { title: "Save what I learn here", detail: "You can review each item later", value: true },
+    });
+    expect(chatMemoryView({ ...on, learning: "off" })?.save).toMatchObject({ value: false, detail: CHAT_MEMORY_OFF });
+    expect(chatMemoryView({ ...on, shared: true })).toBeNull();
+    expect(chatMemoryView(null)).toBeNull();
+  });
+});
