@@ -96,8 +96,8 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
       : "grid min-h-0 flex-1 grid-cols-[minmax(240px,320px)_minmax(0,1fr)]"}>
       <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "min-h-0 overflow-y-auto border-r p-2"} style={border}>
         {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
-        {expanded ? ordered.map(rowButton) : grouped.map(group => <div key={group.id} className="mb-2">
-          <p className="px-3 pb-1 pt-2 text-[11px] font-medium" style={muted}>{group.label}</p>
+        {grouped.map(group => <div key={group.id} className={expanded ? "contents" : "mb-2"}>
+          {!expanded && <p className="px-3 pb-1 pt-2 text-[11px] font-medium" style={muted}>{group.label}</p>}
           {group.rows.map(rowButton)}
         </div>)}
       </section>
