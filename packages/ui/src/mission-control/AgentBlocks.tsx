@@ -1,0 +1,150 @@
+import type { ReactNode } from "react";
+import { Check, ChevronDown, Diamond, ExternalLink, FileText, GitPullRequest, ListChecks, Pencil, Sparkles, Terminal, X } from "lucide-react";
+import type { AgentBlock } from "@matrix-os/contracts/agents-mission";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { Status } from "../studio/primitives/Status.js";
+import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
+
+type OpenAgent = (lineageId: string) => void;
+type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
+
+export const CHILD_STATUS = { working: "working", blocked: "needs-you", finished_unread: "done", failed: "failed", done: "done" } as const;
+const CHILD_STATE_TEXT = { working: "working", blocked: "Needs you", finished_unread: "finished · not picked up", failed: "failed", done: "done" } as const;
+const RESULT_KIND = { summary: "Summary", pr: "Pull request", test_run: "Test run", file: "File", decision: "Decision", diff: "Diff" } as const;
+const RESULT_ICON = { summary: Sparkles, pr: GitPullRequest, test_run: ListChecks, file: FileText, decision: Check, diff: Pencil } as const;
+
+function shortId(id: string): string {
+  return `b-${id.slice(-4)}`;
+}
+
+/** A child-agent card (reuses `Studio/Terminal card`, 80.3): status, harness and computer, last line. */
+export function ChildAgentCard({ block, onOpenAgent }: { block: BlockOf<"child_agent">; onOpenAgent: OpenAgent }) {
+  return (
+    <button type="button" className="mc-child" data-state={block.state} onClick={() => onOpenAgent(block.child.lineageId)}>
+      <span className="mc-row">
+        <Status status={CHILD_STATUS[block.state]} />
+        <span className="mc-title mc-truncate">{block.child.label}</span>
+        <span className="mc-row-end">{block.state === "blocked" ? <Pill tone="needs-you">Needs you</Pill> : CHILD_STATE_TEXT[block.state]}</span>
+      </span>
+      <span className="mc-row sx-meta">
+        {block.child.harness && isAgentMarkKind(block.child.harness) ? <AgentMark agent={block.child.harness} /> : null}
+        {[block.child.harness, block.computerName].filter(Boolean).join(" · ")}
+      </span>
+      {block.summary ? <span className="mc-child-last">{block.state === "blocked" ? "? " : block.state === "working" ? "› " : "✓ "}{block.summary}</span> : null}
+    </button>
+  );
+}
+
+/** Figma `Agents/Result block` `3335:220832`: summary, test run with a pass bar, or PR with review and CI. */
+export function ResultBlock({ block }: { block: BlockOf<"result"> }) {
+  const Icon = RESULT_ICON[block.resultKind];
+  const run = block.testRun;
+  const pr = block.pr;
+  return (
+    <article className="mc-result" aria-label={`${RESULT_KIND[block.resultKind]}: ${block.title}`}>
+      <div className="mc-result-head">
+        <Icon aria-hidden size={14} />
+        <span className="mc-result-kind">{RESULT_KIND[block.resultKind]}</span>
+        <span className="mc-title">{block.title}</span>
+        <span className="mc-result-id">{shortId(block.id)}</span>
+        <ExternalLink aria-hidden size={14} />
+      </div>
+      {block.body ? <span>{block.body}</span> : null}
+      {run ? (
+        <span className="mc-row">
+          <span className="sx-meter"><span style={{ width: `${run.passed + run.failed === 0 ? 0 : (run.passed / (run.passed + run.failed)) * 100}%` }} /></span>
+          <span>{run.passed} passed · {run.failed} failed{run.durationSec === null ? "" : ` · ${run.durationSec} s`}{run.runner ? ` · ${run.runner}` : ""}</span>
+        </span>
+      ) : null}
+      {pr ? (
+        <span className="mc-row">
+          <span>#{pr.number} · {pr.head} → {pr.base}</span>
+          {pr.reviewScore !== null ? <Pill tone={pr.reviewScore === 5 ? "done" : "needs-you"}>Greptile {pr.reviewScore}/5</Pill> : null}
+          <Pill tone={pr.ci === "pass" ? "done" : pr.ci === "fail" ? "failed" : "neutral"}>CI {pr.ci === "pass" ? "✓" : pr.ci === "fail" ? "✗" : "—"}</Pill>
+          <span className="sx-meta">+{pr.additions} −{pr.deletions} · {pr.files} files</span>
+        </span>
+      ) : null}
+    </article>
+  );
+}
+
+/** Figma `Agents/Live embed` `3335:220931`: a synced copy of another agent's result; stale or a copy once its source is gone. */
+export function EmbedBlock({ block, onOpenAgent }: { block: BlockOf<"embed">; onOpenAgent: OpenAgent }) {
+  const status = block.status === "live" ? "Live" : block.status === "stale" ? "Stale · source offline" : "Copy · source archived";
+  return (
+    <article className="mc-embed" data-status={block.status} aria-label={`Embed from ${block.target.label}`}>
+      <div className="mc-row sx-meta">
+        <Pill tone={block.status === "live" ? "info" : "neutral"}>{status}</Pill>
+        <button type="button" className="sx-choice sx-meta" style={{ background: "none", border: 0, padding: 0 }} onClick={() => onOpenAgent(block.target.lineageId)}>
+          {block.target.label}{block.blockId ? ` · ${shortId(block.blockId)}` : ""}
+        </button>
+        <span className="sx-spacer" />
+        <ExternalLink aria-hidden size={14} />
+      </div>
+      <span>{block.snapshot}</span>
+    </article>
+  );
+}
+
+function Envelope({ block }: { block: BlockOf<"message"> }) {
+  return (
+    <div className="mc-envelope" role="note">
+      <span className="mc-envelope-head"><Diamond aria-hidden fill="currentColor" />
+        From {block.from?.label ?? "agent"} ({block.relation ?? "agent"}){block.headline ? ` · ${block.headline}` : ""}
+      </span>
+      <span className={block.relation === "parent" ? undefined : "mc-envelope-body"}>{block.text}</span>
+    </div>
+  );
+}
+
+/** One renderer per block kind; the mapped type makes a new kind a compile error until it has one. */
+const BLOCK_RENDERERS: { [K in AgentBlock["kind"]]: (block: BlockOf<K>, onOpenAgent: OpenAgent) => ReactNode } = {
+  message: (block) => (block.author === "envelope" ? <Envelope block={block} /> : block.author === "user" ? <p className="mc-bubble">{block.text}</p> : <p className="mc-agent-text">{block.text}</p>),
+  tool_call: (block) => (
+    <p className="mc-tool" data-state={block.state}>
+      <Terminal aria-hidden /><b>{block.verb}</b><span className="mc-truncate">{block.summary}</span>
+      <span className="mc-tool-meta">{block.meta}</span>
+      <span className="mc-tool-check">{block.state === "done" ? <Check aria-label="done" size={14} /> : block.state === "failed" ? <X aria-label="failed" size={14} /> : <Status status="working" />}</span>
+    </p>
+  ),
+  terminal_snapshot: (block) => <pre className="mc-snapshot">{block.lines.join("\n")}</pre>,
+  child_agent: (block, onOpenAgent) => <ChildAgentCard block={block} onOpenAgent={onOpenAgent} />,
+  result: (block) => <ResultBlock block={block} />,
+  approval: (block) => (
+    <div className="mc-result" data-tone={block.state === "pending" ? "warn" : undefined}>
+      <div className="mc-result-head"><span className="mc-title">{block.title}</span><span className="sx-spacer" />{block.state === "pending" ? <Pill tone="needs-you">Needs you</Pill> : <Pill>{block.state}</Pill>}</div>
+      <span className="sx-meta">Answer it in Activity or the agent's pane; approvals bubble up to the parent and Needs you.</span>
+    </div>
+  ),
+  note: (block) => <p className="mc-row sx-meta"><Pencil aria-hidden />Note · {block.text}</p>,
+  embed: (block, onOpenAgent) => <EmbedBlock block={block} onOpenAgent={onOpenAgent} />,
+  marker: (block) => <p className="mc-row sx-meta" role="separator"><Check aria-hidden />{block.text}</p>,
+};
+
+export function BlockView({ block, onOpenAgent }: { block: AgentBlock; onOpenAgent: OpenAgent }) {
+  const render = BLOCK_RENDERERS[block.kind] as (value: AgentBlock, open: OpenAgent) => ReactNode;
+  return <>{render(block, onOpenAgent)}</>;
+}
+
+/** Groups consecutive child-agent blocks into "Child agents · n" and result blocks into "Results · n" (85.14, 85.15). */
+export function groupBlocks(blocks: readonly AgentBlock[]): Array<{ kind: "single"; block: AgentBlock } | { kind: "children" | "results"; blocks: AgentBlock[] }> {
+  const out: Array<{ kind: "single"; block: AgentBlock } | { kind: "children" | "results"; blocks: AgentBlock[] }> = [];
+  for (const block of blocks) {
+    const group = block.kind === "child_agent" ? "children" : block.kind === "result" ? "results" : null;
+    const last = out.at(-1);
+    if (group && last && last.kind === group) last.blocks.push(block);
+    else if (group) out.push({ kind: group, blocks: [block] });
+    else out.push({ kind: "single", block });
+  }
+  return out;
+}
+
+export function BlockGroup({ label, count, children }: { label: string; count: number; children: ReactNode }) {
+  return (
+    <section className="sx-body" aria-label={label}>
+      <span className="mc-row sx-meta"><ChevronDown aria-hidden />{label} <span className="mc-tab-count">{count}</span></span>
+      {children}
+    </section>
+  );
+}
