@@ -57,10 +57,13 @@ describe("87.1 / 87.10 Add a computer", () => {
   it("moves to approval once a machine claims the wizard's code", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const onPending = vi.fn();
-    render(<AddComputerView client={createComputeNodesFixtureClient({ claimAfterLookups: 1 })} onPending={onPending} />);
+    const client = createComputeNodesFixtureClient({ claimAfterLookups: 1 });
+    const lookup = vi.spyOn(client.enrollments, "lookup");
+    render(<AddComputerView client={client} onPending={onPending} />);
     await screen.findByText(/--pair K7M4-P9Q2$/);
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     expect(onPending).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalledWith({ userCode: "K7M4-P9Q2", includeNetworkOffer: true }, { signal: expect.any(AbortSignal) });
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     await waitFor(() => expect(onPending).toHaveBeenCalledWith(expect.objectContaining({ userCode: "K7M4-P9Q2", hostname: "old-thinkpad" })));
   });
@@ -68,7 +71,9 @@ describe("87.1 / 87.10 Add a computer", () => {
   // Fault: a lookalike code (O/0) is sent for approval, approving the wrong machine.
   it("accepts a typed code only in the unambiguous alphabet", async () => {
     const onPending = vi.fn();
-    render(<AddComputerView client={createComputeNodesFixtureClient()} onPending={onPending} />);
+    const client = createComputeNodesFixtureClient();
+    const lookup = vi.spyOn(client.enrollments, "lookup");
+    render(<AddComputerView client={client} onPending={onPending} />);
     fireEvent.click(await screen.findByRole("button", { name: "Show QR" }));
     const entry = screen.getByTestId("enter-code");
     fireEvent.change(within(entry).getByRole("textbox", { name: "Pairing code" }), { target: { value: "K7M0-P9Q2" } });
@@ -76,6 +81,7 @@ describe("87.1 / 87.10 Add a computer", () => {
     fireEvent.change(within(entry).getByRole("textbox", { name: "Pairing code" }), { target: { value: "abcd-efgh" } });
     fireEvent.click(within(entry).getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(onPending).toHaveBeenCalledWith(expect.objectContaining({ userCode: "ABCD-EFGH" })));
+    expect(lookup).toHaveBeenCalledWith({ userCode: "ABCD-EFGH", includeNetworkOffer: true });
   });
 });
 

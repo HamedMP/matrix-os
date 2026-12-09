@@ -714,3 +714,15 @@ update staged. A restart always goes through the existing provider drain.
 
 Qualify on disposable local fixtures. Publish a companion site documentation
 PR for supported host platforms and the free onboarding flow after qualification.
+
+### Studio private-network consent (93.4, ENG-756)
+
+After a computer claims a wizard code or the owner enters its code, Studio asks
+the existing enrollment lookup for a network offer. The owner verifies the
+computer's identity before reviewing the offer. Only confirming the Matrix
+network authorizes managed networking for that code. Using an existing Tailscale
+connection approves ordinary pairing. Choosing SSH starts a fresh SSH pairing
+after the owner confirms declining the current request. A refusal leaves the
+owner at the choice, with no automatic retry. Without an offer, Studio retains
+the existing pairing flow. The computer's terminal confirms its local network
+setup and reports the result separately from Studio's approval.
