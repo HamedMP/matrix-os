@@ -3,7 +3,7 @@ import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod/v4";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
-import { trashList } from "../trash.js";
+import { trashOriginalPath } from "../trash.js";
 import { installRecordPath, MAX_INSTALL_RECORD_BYTES, pathExists } from "./community-installer.js";
 import { quarantinedListings } from "./kill-list.js";
 
@@ -95,10 +95,9 @@ async function originOf(homePath: string, absolutePath: string): Promise<Origin 
   if (segments[0] === "data" && segments[1] === "store-staging" && segments[2] === "installs") origin.store = true;
   if (segments[0] === "apps" && segments.length >= 3) await addRecord(home, segments[1]!, origin);
   if (segments[0] === ".trash" && segments.length >= 3) {
-    // Trash keeps where each entry came from: an app folder, or something inside one.
-    const trashPath = `.trash/${segments[1]}`;
-    const entry = (await trashList(home)).entries.find(candidate => candidate.trashPath === trashPath);
-    const from = entry?.originalPath.replace(/^\/+/, "").split("/");
+    // Trash keeps where each entry came from: an app folder, or something inside one. Asked for
+    // this one entry: listing Trash would stat every item in it, for every file read.
+    const from = (await trashOriginalPath(home, `.trash/${segments[1]}`))?.replace(/^\/+/, "").split("/");
     if (from && from[0] === "apps" && from[1]) await addRecord(home, from[1], origin);
   }
   // The manifest the installer stamped, in any folder above the file (inside the home).

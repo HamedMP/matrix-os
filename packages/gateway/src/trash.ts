@@ -167,6 +167,32 @@ export async function trashList(homePath: string): Promise<{ entries: TrashListE
   return { entries };
 }
 
+/**
+ * The Trash index last read by trashOriginalPath, kept while the index file is the same file
+ * (writes replace it by rename, so its identity changes with every change). One slot, bounded by
+ * the index's own caps: a gateway serves one home.
+ */
+let lastIndex: { path: string; identity: string; origins: ReadonlyMap<string, string> } | null = null;
+
+/**
+ * Where the Trash entry `trashPath` (".trash/<name>") came from, or null when the index has no
+ * such entry. A lookup of one entry: unlike trashList it stats nothing in Trash, and it parses the
+ * index only when the index changed since the last lookup. It rejects when the index cannot be read.
+ */
+export async function trashOriginalPath(homePath: string, trashPath: string): Promise<string | null> {
+  if (!isStoredTrashPath(trashPath)) return null;
+  const trashDir = join(homePath, ".trash");
+  const path = join(trashDir, MANIFEST_NAME);
+  const info = await statIfPresent(path);
+  if (!info) return null;
+  const identity = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
+  if (lastIndex?.path !== path || lastIndex.identity !== identity) {
+    const manifest = await readManifest(trashDir);
+    lastIndex = { path, identity, origins: new Map(manifest.map(entry => [entry.trashPath, entry.originalPath])) };
+  }
+  return lastIndex.origins.get(trashPath) ?? null;
+}
+
 export async function trashRestore(
   homePath: string,
   trashPath: string,
