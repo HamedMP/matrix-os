@@ -352,6 +352,26 @@ export function childrenOf<T extends { id: string; parent?: string | null }>(id:
   return terminals.filter((terminal) => terminal.parent === id);
 }
 
+const OSC_WORD = /^[a-z][a-z0-9._-]{0,31}$/;
+
+/**
+ * One OSC 7501 report, encoded as herdr-core's `Status::encode` writes it
+ * (`state`, `kind`, `app`, then base64 `title`/`msg`), for agent integrations
+ * that cannot speak 7501 themselves. Words that could break the sequence throw.
+ */
+export function encodeProgramStatus(report: { state: string; kind?: string; app?: string; title?: string; msg?: string }): string {
+  const fields = [`state=${report.state}`];
+  for (const [key, value] of [["state", report.state], ["kind", report.kind], ["app", report.app]] as const) {
+    if (value !== undefined && !OSC_WORD.test(value)) throw new Error(`invalid 7501 ${key}`);
+  }
+  if (report.kind) fields.push(`kind=${report.kind}`);
+  if (report.app) fields.push(`app=${report.app}`);
+  const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text.slice(0, MAX_ACTIVITY))));
+  if (report.title) fields.push(`title=${base64(report.title)}`);
+  if (report.msg) fields.push(`msg=${base64(report.msg)}`);
+  return `\u001b]7501;${fields.join(":")}\u001b\\`;
+}
+
 // ---------------------------------------------------------------------------
 // Wire facts: what a computer sends about one terminal, so every surface runs
 // the resolver itself with its own clock. Bounded; argv never leaves the computer.
