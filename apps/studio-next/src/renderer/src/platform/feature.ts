@@ -79,6 +79,8 @@ export interface RailEntry {
   /** Sort key. Figma order: Studio 10, Agents 20, Team 30, Rabbits 40, Brain 50, Schedules 60, Apps 70, More 80; Settings is bottom. */
   order: number;
   position?: "top" | "bottom";
+  /** false: listed under "Not pinned" in Customize the rail (Figma 91: Tasks, Files, Browser, Mail) until the user pins it. */
+  pinnedByDefault?: boolean;
   /** A small dot on the rail item (needs-you). */
   useBadge?(): boolean;
 }

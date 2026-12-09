@@ -2,7 +2,7 @@ import type {
   CommandDefinition, FeatureRegistration, NewTabAction, RightPanelDefinition, SessionSource, StatusItemDefinition, SurfaceDefinition,
 } from "./feature";
 
-export interface RailItem { featureId: string; label: string; icon: NonNullable<FeatureRegistration["rail"]>["icon"]; order: number; position: "top" | "bottom"; useBadge?: () => boolean }
+export interface RailItem { featureId: string; label: string; icon: NonNullable<FeatureRegistration["rail"]>["icon"]; order: number; position: "top" | "bottom"; pinnedByDefault?: boolean; useBadge?: () => boolean }
 
 export interface Registry {
   features: readonly FeatureRegistration[];
@@ -46,7 +46,7 @@ export function buildRegistry(modules: Record<string, unknown>): Registry {
 
   for (const feature of features) {
     if (feature.rail) {
-      rail.push({ featureId: feature.id, label: feature.rail.label, icon: feature.rail.icon, order: feature.rail.order, position: feature.rail.position ?? "top", ...(feature.rail.useBadge ? { useBadge: feature.rail.useBadge } : {}) });
+      rail.push({ featureId: feature.id, label: feature.rail.label, icon: feature.rail.icon, order: feature.rail.order, position: feature.rail.position ?? "top", ...(feature.rail.pinnedByDefault === false ? { pinnedByDefault: false } : {}), ...(feature.rail.useBadge ? { useBadge: feature.rail.useBadge } : {}) });
     }
     for (const [kind, surface] of Object.entries(feature.surfaces ?? {})) {
       const owner = surfaces.get(kind);
