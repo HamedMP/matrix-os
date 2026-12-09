@@ -3,13 +3,19 @@ import { afterEach, expect, it, vi } from "vitest";
 import { computeNodeSigningMessage } from "@matrix-os/contracts/compute-nodes";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
+import { createApp } from "../../../packages/platform/src/main.js";
+import { stubOrchestrator } from "../proxy-routing-test-utils.js";
 import { createManagedEnrollmentApp } from "../../../packages/platform/src/compute-nodes/managed-enrollment-app.js";
 import { migrateComputeEnrollment } from "../../../packages/platform/src/compute-nodes/enrollment-migration.js";
 import { migrateComputeNetwork } from "../../../packages/platform/src/compute-nodes/network-migration.js";
 import { HeadscaleController } from "../../../packages/platform/src/compute-nodes/headscale-controller.js";
 
 let db: PlatformDB | undefined;
-afterEach(async () => { await destroyTestPlatformDb(db); });
+let activeApp: ReturnType<typeof createApp> | undefined;
+afterEach(async () => {
+  await activeApp?.shutdownStore();
+  await destroyTestPlatformDb(db);
+});
 it("delivers a single-use key only after human approval and node signature, then fences removal", async () => {
   ({ db } = await createTestPlatformDb());
   await migrateComputeEnrollment(db.executor);
@@ -23,9 +29,11 @@ it("delivers a single-use key only after human approval and node signature, then
     if (url.endsWith("/preauthkey")) return Response.json({ preAuthKey: { id: "31", key: "fake-private-marker", user: { id: "17" }, expiration: body.expiration } });
     throw new Error("unexpected fixture request");
   });
-  const app = createManagedEnrollmentApp({ db, loginServer: "https://login.example", publicOrigin: "https://matrix.example",
+  const routes = createManagedEnrollmentApp({ db, loginServer: "https://login.example", publicOrigin: "https://matrix.example",
     controller: new HeadscaleController("https://control.example", "fake-admin", upstream), canIssue: async () => true,
     humanOwner: async request => request.headers.get("authorization") === "Bearer fake-human" ? "test_owner" : null });
+  const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: "test-only", computeNetworkRoutes: routes });
+  activeApp = app;
   const post = (path: string, data: object, headers: Record<string,string> = {}) => app.request(path, {
     method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(data),
   });
