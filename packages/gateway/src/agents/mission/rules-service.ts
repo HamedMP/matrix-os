@@ -5,7 +5,7 @@ import {
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
-import { classifyCommand, prefixMatches } from "./command-kind.js";
+import { classifyCommand, classifySummary, prefixMatches } from "./command-kind.js";
 import type { MissionDatabase, MissionRulesTable } from "./database.js";
 
 /** MC-5.7 caps and expiry. */
@@ -44,7 +44,7 @@ export function createRulesService(deps: { db: Kysely<MissionDatabase>; decision
 
   async function list(ownerId: string): Promise<PermissionRulesResponse> {
     const [rules, audit] = await Promise.all([
-      db.selectFrom("mission_rules").selectAll().where("owner_id", "=", ownerId).where("revoked_at", "is", null).orderBy("created_at", "asc").limit(RULES_PER_OWNER).execute(),
+      db.selectFrom("mission_rules").selectAll().where("owner_id", "=", ownerId).where("revoked_at", "is", null).where("expires_at", ">", now()).orderBy("created_at", "asc").limit(RULES_PER_OWNER).execute(),
       db.selectFrom("mission_rule_events").selectAll().where("owner_id", "=", ownerId).orderBy("at", "desc").limit(AUDIT_LIMIT).execute(),
     ]);
     return {
@@ -61,9 +61,9 @@ export function createRulesService(deps: { db: Kysely<MissionDatabase>; decision
         .where("agent_approvals.owner_id", "=", ownerId).where("agent_approvals.id", "=", input.approvalId).executeTakeFirst();
       if (!approval) throw new AgentsError("not_found");
       if (approval.state !== "pending") throw new AgentsError("stale_approval");
-      const classified = classifyCommand(approval.action_summary);
+      const classified = classifySummary(approval.action_summary);
       // Fault guarded: a hard-deny or unclassified command becoming a standing rule.
-      if (classified.hardDeny || classified.kind === null || classified.kind === "unknown") throw new AgentsError("invalid_request");
+      if (classified.hardDeny || classified.kind === null || !classified.ruleable) throw new AgentsError("invalid_request");
       const kind = classified.kind;
       const prefix = (input.matchPrefix ?? classified.argv.slice(0, 3)).slice(0, 16);
       if (prefix.length === 0 || !prefixMatches(prefix, classified.argv)) throw new AgentsError("invalid_request");
@@ -74,7 +74,7 @@ export function createRulesService(deps: { db: Kysely<MissionDatabase>; decision
         const counts = await trx.selectFrom("mission_rules").select([
           sql<number>`count(*)::int`.as("all"),
           sql<number>`count(*) FILTER (WHERE scope = 'agent' AND scope_key = ${approval.node_id})::int`.as("lineage"),
-        ]).where("owner_id", "=", ownerId).where("revoked_at", "is", null).executeTakeFirstOrThrow();
+        ]).where("owner_id", "=", ownerId).where("revoked_at", "is", null).where("expires_at", ">", at).executeTakeFirstOrThrow();
         if (counts.all >= RULES_PER_OWNER || counts.lineage >= RULES_PER_LINEAGE) throw new AgentsError("conflict");
         const row = await trx.insertInto("mission_rules").values({
           id: `rule-${randomUUID()}`, owner_id: ownerId, scope: input.scope, scope_key: scopeKey, scope_label: input.scope === "agent" ? approval.name : approval.workspace_id,

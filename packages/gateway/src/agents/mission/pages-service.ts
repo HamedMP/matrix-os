@@ -6,7 +6,7 @@ import {
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
-import { classifyCommand } from "./command-kind.js";
+import { classifySummary } from "./command-kind.js";
 import type { MissionDatabase } from "./database.js";
 
 const PAGE_LIMIT = 200;
@@ -145,7 +145,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
           .where("owner_id", "=", ownerId).where("resolved_at", "is", null).orderBy("created_at", "desc").limit(100).execute(),
       ]);
       const approvals = pending.map((row) => {
-        const classified = classifyCommand(row.action_summary);
+        const classified = classifySummary(row.action_summary);
         const left = Math.max(0, Math.round((new Date(row.expires_at).getTime() - now().getTime()) / 1000));
         return {
           approvalId: row.id, agentLabel: row.name, harness: row.harness, computerName: row.computer_id ?? "This computer", projectLabel: row.workspace_id,
@@ -157,7 +157,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
       const byAgent = new Map<string, { harness: string; total: number; kinds: Map<string, number>; denied: number }>();
       for (const row of recent) {
         const entry = byAgent.get(row.name) ?? { harness: row.harness, total: 0, kinds: new Map(), denied: 0 };
-        const kind = classifyCommand(row.action_summary).kind ?? "unknown";
+        const kind = classifySummary(row.action_summary).kind ?? "unknown";
         entry.total += 1;
         entry.kinds.set(kind, (entry.kinds.get(kind) ?? 0) + 1);
         if (row.decision === "deny") entry.denied += 1;
@@ -189,7 +189,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
       if (!approval) throw new AgentsError("not_found");
       if (approval.state !== "pending") throw new AgentsError("stale_approval");
       // A hard-deny prompt can be approved once, never for the session.
-      if (decision === "allow_session" && classifyCommand(approval.action_summary).hardDeny) throw new AgentsError("invalid_request");
+      if (decision === "allow_session" && classifySummary(approval.action_summary).hardDeny) throw new AgentsError("invalid_request");
       await deps.decisions.decide({ approvalId, revision: approval.revision, decision, actionDigest: approval.action_digest, sessionGeneration: approval.session_generation, clientRequestId: randomUUID(), actor: { kind: "human", via: "studio" } });
       return { decided: true };
     },
