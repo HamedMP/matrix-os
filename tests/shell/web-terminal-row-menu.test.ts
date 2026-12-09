@@ -23,6 +23,15 @@ describe("Web terminal row menu", () => {
     expect(labels()).toEqual(["Open in new tab", "Rename", "Stop agent"]);
   });
 
+  // Figma L10.2: the row's actions in one group, then Stop agent / Archive / Delete (one divider, not one per item).
+  it("groups like Figma: actions, then stop and delete", () => {
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", agentVisualStatus: "running" }]);
+    const sections = () => buildRowMenu(ctx, sidebarRowMenus.list(), () => true).map((section) => section.items.map((item) => item.label));
+    expect(sections()).toEqual([["Open in new tab", "Rename"], ["Stop agent"]]);
+    setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
+    expect(sections()).toEqual([["Open in new tab", "Rename"], ["Delete"]]);
+  });
+
   it("an idle terminal offers Delete, which calls DELETE on its tab", async () => {
     setWebTerminalRowMenuState("computer:primary", [{ name: "tws_a:tt_1", status: "active", visualStatus: "idle" }]);
     expect(labels()).toEqual(["Open in new tab", "Rename", "Delete"]);
