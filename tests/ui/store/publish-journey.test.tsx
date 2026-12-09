@@ -174,7 +174,7 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     const card = await screen.findByRole("complementary", { name: "How publishing works" });
     expect([...card.querySelectorAll("li")].map(li => li.textContent)).toEqual([
       "Local privacy scrub removes secrets before publish.",
-      "You review every removal and can restore anything.",
+      "You review every removal before it publishes.",
       "Automated checks · first public release human-reviewed.",
     ]);
     expect(card.textContent).not.toMatch(/org-only|link-only/i);
