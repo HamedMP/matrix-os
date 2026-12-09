@@ -48,7 +48,7 @@ export function StallInspector({ client, itemId, title, subtitle, statusTarget }
   const last = new Date(detail.lastProgressAt);
   const time = last.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   const signals = [
-    ["Last progress", `${time} (${agoText(age)})`],
+    ["Last progress", `${time} (${agoText(formatAge(detail.lastProgressAt, now))})`],
     ["Screen hash", { unknown: "Unavailable", unchanged: "Unchanged", changed: "Changed" }[detail.screenState]],
     ["Wait graph", detail.waits ? `${detail.waits} active ${detail.waits === 1 ? "wait" : "waits"}` : "None · not blocked"],
   ];
