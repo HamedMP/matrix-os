@@ -1,6 +1,5 @@
 import { MatrixClientError, type ComputeNodesClient, type GatewayNamespaces } from "@matrix-os/client";
 import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
-import { createComputeNodesFixtureClient } from "./fixture-client.js";
 import { computeNodesClientFromPlatform, type ComputePlatformTransport } from "./platform-client.js";
 
 /** Spec 2798 compute nodes flag (frames 87.1-87.4). */
@@ -34,7 +33,6 @@ const DISCONNECTED: ComputeNodesClient = {
 
 let source: (() => ComputeNodesNamespace | null) | null = null;
 let cached: { ns: ComputeNodesNamespace; client: ComputeNodesClient } | null = null;
-let fixture: ComputeNodesClient | null = null;
 let platformSource: (() => ComputePlatformTransport | null) | null = null;
 let platformCached: { transport: ComputePlatformTransport; client: ComputeNodesClient } | null = null;
 
@@ -56,7 +54,7 @@ export function bindComputeNodesClient(next: (() => ComputeNodesNamespace | null
   cached = null;
 }
 
-/** The bound gateway client, stable while its connection is; the fixture only when no host bound one (tests, gallery). */
+/** The bound gateway client, stable while its connection is; unavailable until a host binds one (tests inject the fixture). */
 export function computeNodesClient(): ComputeNodesClient {
   if (platformSource) {
     const transport = platformSource();
@@ -64,7 +62,7 @@ export function computeNodesClient(): ComputeNodesClient {
     if (platformCached?.transport !== transport) platformCached = { transport, client: computeNodesClientFromPlatform(transport) };
     return platformCached.client;
   }
-  if (!source) return (fixture ??= createComputeNodesFixtureClient({ latencyMs: 120 }));
+  if (!source) return DISCONNECTED;
   const ns = source();
   if (!ns) return DISCONNECTED;
   if (cached?.ns !== ns) cached = { ns, client: computeNodesClientFrom(ns) };
