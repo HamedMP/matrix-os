@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { OnboardingChatSlot, useMasterChats } from "@matrix-os/ui";
+import { MasterChatsChromeProvider, OnboardingChatSlot, useMasterChatsChrome } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
@@ -113,7 +113,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const computers = useMemo(() => [computer, ...nodeComputers], [computer, nodeComputers]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   // 5.1 (Figma 3060:17209): the owner's master chats lead the sidebar's Pinned section, global first.
-  const masters = useMasterChats(webWs5ChatClient(), useWebStudioV2Chat() === true);
+  // WS-5: a master chat tab's "Matrix" title and Global | computer | project switch read the same rows.
+  const { rows: masters, chrome: masterChrome } = useMasterChatsChrome({ client: webWs5ChatClient(), enabled: useWebStudioV2Chat() === true,
+    computer: { id: COMPUTER_ID, label: COMPUTER_LABEL },
+    projectLabel: (projectId) => terminals.projects.find((project) => project.id === projectId || project.slug === projectId)?.name,
+    openChat: (chatId) => studioHost.host.openTab({ kind: "chat", computerId: COMPUTER_ID, chatId }) });
   const mastersKey = masters.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
   const pinned = useMemo(() => masterChatTreeRows(masters), [mastersKey]);
@@ -406,6 +410,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             {pageActive ? null : <TabBar tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} newMenu={newMenu} />}
             <StudioPageBackContext.Provider value={backFromPage}>
             <StudioPaneChromeContext.Provider value={paneChrome}>
+            <MasterChatsChromeProvider value={masterChrome}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} onAddProject={newProject} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
@@ -418,6 +423,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </MasterChatsChromeProvider>
             </StudioPaneChromeContext.Provider>
             </StudioPageBackContext.Provider>
             </div>

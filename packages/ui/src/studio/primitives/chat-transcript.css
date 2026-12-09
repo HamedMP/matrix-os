@@ -112,6 +112,11 @@
 [data-studio-active] [data-testid="message-action-bar"] .message-action-btn:hover { background: var(--studio-surface-hover); }
 [data-studio-active] [data-testid="message-action-bar"] .message-action-label { display: inline; }
 
+/* Master chat scope switch (MasterChatScopeSwitch), Figma 5.1 `3060:17555`: the view switcher's segments with a
+   16 px glyph 6 px before each label; 26 px tall. */
+.st-master-scope { padding: 3px; }
+.st-master-scope-item { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; }
+
 /* Reply meta (ChatReplyMeta), Figma 34.12 `3148:94694`: copy glyph then "Opus 5 · 14s", 11/14 caption muted. */
 [data-studio-active] .st-reply-meta {
   gap: 8px; margin-top: 6px; color: var(--studio-text-muted);

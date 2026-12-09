@@ -9,6 +9,10 @@ export {
 } from "./resolve-new-chat-selection.js";
 export { chatRowStatus, chatRowStatusKind, chatRowStudioStatus, chatRowStatusLabel, CHAT_ROW_STATUS_STALE_MS, type ChatRowStatus, type ChatRowStatusKind } from "./chat-row-status.js";
 export { MasterChatHeader } from "./MasterChatHeader.js";
+export {
+  MasterChatScopeSwitch, MasterChatsChromeProvider, masterChatChrome, openMasterChatScope, useMasterChatChrome, useMasterChatsChrome,
+  type MasterChatChrome, type MasterChatScopeOption, type MasterChatsChromeValue,
+} from "./MasterChatChrome.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
 export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";

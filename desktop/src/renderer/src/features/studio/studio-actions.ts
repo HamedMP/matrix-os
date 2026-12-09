@@ -223,9 +223,16 @@ export function openStudioRow(row: SidebarRow, currentComputerId: string): void 
   } else if (row.type === "project" && row.computerId === currentComputerId && row.project.id !== "__loose__") {
     open({ kind: "project", title: row.project.name, projectSlug: row.project.id });
   } else if (row.type === "chat") {
-    // A pinned master chat (5.1) or a chat row opens that conversation, like Chat import and Rabbits do.
-    open({ kind: "chat", title: row.chat.title, chatId: row.chat.id, chatView: "conversation", closable: false });
+    openStudioChatTab(row.chat.id, row.chat.title);
+    return;
   } else return;
+  const id = useTabs.getState().activeTabId;
+  if (id) activateStudioTab(id);
+}
+
+/** A chat as a conversation tab, like Chat import and Rabbits open one: a chat row, or a master chat's scope (5.1). */
+export function openStudioChatTab(chatId: string, title: string): void {
+  useTabs.getState().openTab({ kind: "chat", title, chatId, chatView: "conversation", closable: false });
   const id = useTabs.getState().activeTabId;
   if (id) activateStudioTab(id);
 }
