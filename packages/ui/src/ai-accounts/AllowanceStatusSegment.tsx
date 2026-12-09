@@ -4,7 +4,11 @@ import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { StatusItem } from "../studio/primitives/StatusItem.js";
 import { registerStatusSegment } from "../studio/registry/registries.js";
 import { providerPoolObservations } from "./provider-observations.js";
-import { resetsIn } from "./AccountsOverview.js";
+import { untilReset } from "./AccountsOverview.js";
+import { HarnessIcon } from "../agents-providers/AgentRow.js";
+import { gatewayChatAvailableMicrousd } from "../agents-providers/utils.js";
+import { codingAgentArtworkSrc } from "../coding-agent-artwork.js";
+import type { ProviderHarnessKind } from "@matrix-os/contracts";
 
 /** Same cadence as the spend segment: once a minute, each read bounded by the host's deadline. */
 export const ALLOWANCE_SEGMENT_POLL_MS = 60_000;
@@ -14,6 +18,8 @@ export type AllowanceSnapshotLoader = (signal: AbortSignal) => Promise<ProviderS
 interface AllowanceRow {
   id: string;
   name: string;
+  account: string;
+  harness?: ProviderHarnessKind;
   windows: ReadonlyArray<{ label: string; percent: number; resetsAt?: string | null }>;
 }
 
@@ -24,7 +30,8 @@ export function allowanceRows(snapshot: ProviderSettingsSnapshot, now: number): 
     const reading = observations[account.id];
     if (!reading?.windows.length) return [];
     const harness = snapshot.harnesses.find((row) => row.accountIds.includes(account.id));
-    return [{ id: account.id, name: harness?.displayName ?? account.displayName, windows: reading.windows }];
+    const name = harness ? (harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName) : account.displayName;
+    return [{ id: account.id, name, account: account.displayName, harness: harness?.harness, windows: reading.windows }];
   });
 }
 
@@ -79,6 +86,10 @@ export function AllowanceStatusSegment({ load, onOpenAccounts, pollMs = ALLOWANC
     .sort((a, b) => b.window.percent - a.window.percent)[0];
   if (!tightest) return null;
   const percent = Math.round(tightest.window.percent);
+  const credit = snapshot.accessSources.find((source) => source.kind === "matrix_gateway" && source.usage.kind === "managed_credit");
+  const creditLeft = credit ? gatewayChatAvailableMicrousd(credit, now) : null;
+  const creditText = creditLeft === null || credit?.usage.kind !== "managed_credit" ? ""
+    : `${new Intl.NumberFormat("en-US", { style: "currency", currency: credit.usage.currency }).format(creditLeft / 1_000_000)} left`;
   return (
     <div className="mx-usage-segment" ref={root}>
       <StatusItem icon={Gauge} tone={percent >= 90 ? "warn" : "default"} onClick={() => setOpen((value) => !value)} aria-expanded={open}
@@ -86,25 +97,45 @@ export function AllowanceStatusSegment({ load, onOpenAccounts, pollMs = ALLOWANC
         {tightest.row.name} {tightest.window.label} {percent}%
       </StatusItem>
       {open ? (
-        <div className="mx-usage-popover mx-allowance-popover" role="dialog" aria-label="Subscription usage">
+        // Figma 18.8 `3086:37078`: one row per account, its windows side by side, credit, then Usage settings.
+        <div className="mx-allowance-popover" role="dialog" aria-label="Usage">
+          <header className="mx-allowance-popover__head"><strong>Usage</strong><span>per account</span></header>
           {rows.map((row) => (
-            <section key={row.id} aria-label={row.name} className="mx-allowance-popover__account">
-              <strong>{row.name}</strong>
-              {row.windows.map((window) => {
-                const reset = resetsIn(window.resetsAt, now);
-                return (
-                  <div key={window.label} className="mx-allowance-popover__window">
-                    <div className="mx-budgets__bar" role="progressbar" aria-label={`${row.name} ${window.label}`}
-                      aria-valuenow={Math.round(window.percent)} aria-valuemin={0} aria-valuemax={100}>
-                      <span style={{ width: `${Math.min(100, window.percent)}%` }} data-level={window.percent >= 80 ? "warn" : "ok"} />
+            <div key={row.id} role="group" aria-label={`${row.name} ${row.account}`} className="mx-allowance-popover__account">
+              <div className="mx-allowance-popover__name">
+                {row.harness ? <span className="mx-allowance-popover__mark"><HarnessIcon harness={row.harness} /></span> : null}
+                <strong>{row.name}</strong><span>{row.account}</span>
+              </div>
+              <div className="mx-allowance-popover__windows">
+                {row.windows.map((window) => {
+                  const left = untilReset(window.resetsAt, now);
+                  return (
+                    <div key={window.label}>
+                      <div className="mx-budgets__bar" role="progressbar" aria-label={`${row.name} ${window.label}`}
+                        aria-valuenow={Math.round(window.percent)} aria-valuemin={0} aria-valuemax={100}>
+                        <span style={{ width: `${Math.min(100, window.percent)}%` }} data-level={window.percent >= 80 ? "warn" : "ok"} />
+                      </div>
+                      <small>{`${window.label} ${Math.round(window.percent)}%${left ? ` · ${left}` : ""}`}</small>
                     </div>
-                    <small>{`${window.label} ${Math.round(window.percent)}%${reset ? ` · ${reset}` : ""}`}</small>
-                  </div>
-                );
-              })}
-            </section>
+                  );
+                })}
+              </div>
+            </div>
           ))}
-          {onOpenAccounts ? <button type="button" className="mx-usage-popover__open" onClick={() => { setOpen(false); onOpenAccounts(); }}>Manage accounts</button> : null}
+          {creditLeft !== null ? (
+            <div role="group" aria-label="Matrix AI credit" className="mx-allowance-popover__account">
+              <div className="mx-allowance-popover__name">
+                <span className="mx-allowance-popover__mark"><img alt="" src={codingAgentArtworkSrc("/matrix-logo.svg")} /></span>
+                <strong>Matrix AI</strong><span>credit</span>
+              </div>
+              <small className="mx-allowance-popover__credit">{creditText}</small>
+            </div>
+          ) : null}
+          {onOpenAccounts ? (
+            <footer className="mx-allowance-popover__foot">
+              <button type="button" onClick={() => { setOpen(false); onOpenAccounts(); }}>Usage settings</button>
+            </footer>
+          ) : null}
         </div>
       ) : null}
     </div>

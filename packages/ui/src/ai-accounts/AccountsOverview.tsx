@@ -12,16 +12,22 @@ export const AccountSignInContext = createContext<((harnessInstanceId: string, k
 /** The Accounts card's Add account control; provided by the Agents & providers view. */
 export const AccountAddContext = createContext<ReactNode>(null);
 
-/** "resets in 1h 12m" from a reset time; null once it has passed. */
-export function resetsIn(resetsAt: string | null | undefined, now: number): string | null {
+/** "1h 12m" / "6d 20h" until a reset; null once it has passed. */
+export function untilReset(resetsAt: string | null | undefined, now: number): string | null {
   if (!resetsAt) return null;
   const minutes = Math.ceil((Date.parse(resetsAt) - now) / 60_000);
   if (!(minutes > 0)) return null;
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
   const rest = minutes % 60;
-  if (days > 0) return `resets in ${days}d ${hours}h`;
-  return hours > 0 ? `resets in ${hours}h ${rest}m` : `resets in ${rest}m`;
+  if (days > 0) return `${days}d ${hours}h`;
+  return hours > 0 ? `${hours}h ${rest}m` : `${rest}m`;
+}
+
+/** "resets in 1h 12m" from a reset time; null once it has passed. */
+export function resetsIn(resetsAt: string | null | undefined, now: number): string | null {
+  const left = untilReset(resetsAt, now);
+  return left ? `resets in ${left}` : null;
 }
 
 

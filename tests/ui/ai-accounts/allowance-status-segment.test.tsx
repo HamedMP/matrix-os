@@ -39,10 +39,13 @@ it("shows the tightest window and lists every window with its reset", async () =
   const button = await screen.findByRole("button", { name: /Claude Code 5h 82% used/ });
   expect(button).toHaveTextContent("Claude Code 5h 82%");
   fireEvent.click(button);
-  const popover = screen.getByRole("dialog", { name: "Subscription usage" });
-  expect(within(popover).getByText(/Week 46%/)).toBeInTheDocument();
-  expect(within(popover).getByText(/5h 82% · resets in 1h 1[12]m/)).toBeInTheDocument();
-  fireEvent.click(within(popover).getByRole("button", { name: "Manage accounts" }));
+  // Figma 18.8 `3086:37078`: per-account rows, compact window captions, credit, and Usage settings.
+  const popover = screen.getByRole("dialog", { name: "Usage" });
+  const claude = within(popover).getByRole("group", { name: "Claude Code Claude Max" });
+  expect(within(claude).getByText(/^Week 46% · 3d/)).toBeInTheDocument();
+  expect(within(claude).getByText(/^5h 82% · 1h 1[12]m$/)).toBeInTheDocument();
+  expect(within(popover).getByRole("group", { name: "Matrix AI credit" })).toBeInTheDocument();
+  fireEvent.click(within(popover).getByRole("button", { name: "Usage settings" }));
   expect(onOpenAccounts).toHaveBeenCalled();
 });
 
