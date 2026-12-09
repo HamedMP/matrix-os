@@ -2,7 +2,6 @@ import { sql } from 'kysely';
 import { MAX_COMPUTERS_PAGE } from '@matrix-os/contracts/app-os';
 import type { MatrixComputer } from '@matrix-os/contracts';
 import type { AppOsOutput } from '@matrix-os/contracts/app-os';
-import { resolveRuntimePlacement } from '../runtime-placement.js';
 import { accessibleUserMachinePredicate, UserMachineProvisioningClassSchema, type PlatformDB } from '../db.js';
 import { projectComputer } from '../computer-routes.js';
 import type { UserRuntimeComputerRecord } from '../computer-repository.js';
@@ -49,13 +48,12 @@ export async function listOwnerComputersPage(
       handle: row.handle, runtimeSlot: row.runtime_slot,
       provisioningClass: UserMachineProvisioningClassSchema.parse(row.provisioning_class),
       status: row.status, imageVersion: row.image_version,
+      ...(options.includeHostedRegion ? { location: row.location } : {}),
       ...(row.provisioning_class === 'owned'
         ? { lastSeenAt: row.last_seen_at, privateAddress: row.private_address, displayName: row.display_name ?? null } : {}),
     };
     const computer = projectComputer(record);
-    if (!computer) return [];
-    const region = options.includeHostedRegion && computer.kind !== 'owned' ? resolveRuntimePlacement(row.location) : null;
-    return [region ? { ...computer, hostedRegion: region.networkZone } : computer];
+    return computer ? [computer] : [];
   });
   return { items, nextCursor: rows.length > limit ? page.at(-1)!.runtime_slot : null };
 }
