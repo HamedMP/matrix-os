@@ -1,5 +1,7 @@
+import { CollaborationOrganizationIdSchema } from "#collaboration-identity";
 import { z } from "zod/v4";
 
+export const MailboxScope = z.strictObject({ organizationId: CollaborationOrganizationIdSchema.optional() });
 export const MailService = z.enum(["gmail", "microsoft_outlook"]);
 export const MailAddress = z.email().max(254).regex(/^[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+$/);
 const accountKey = z.string().regex(/^[0-9a-f]{32}$/);

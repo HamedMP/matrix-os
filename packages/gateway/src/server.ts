@@ -1538,6 +1538,7 @@ export async function createGateway(config: GatewayConfig) {
       console.warn("[chat-usage] startup unavailable", error instanceof Error ? error.name : "UnknownError");
     }
     botServices = await startBots({
+      mailboxMembership: gatewayCollaboration?.organizationPrecondition,
       gmailChat,
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
       routineCliTransport,

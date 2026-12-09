@@ -1,3 +1,6 @@
+import type { OrganizationPrecondition } from "../collaboration/organization-precondition.js";
+import { CollaborationAuthorizationError } from "../collaboration/authority-error.js";
+import { EMPLOYEE_PREDICATE } from "./repository.js";
 import { sql, type Kysely } from "kysely";
 import { MailboxSelection, type EmployeeMailboxState } from "@matrix-os/contracts/rabbits";
 import { BotBrokerActionError } from "../bots/broker-actions.js";
@@ -9,25 +12,43 @@ type StateRow = { mailbox_revision: number; mailbox: unknown };
 function state(row: StateRow): EmployeeMailboxState {
   return { revision: row.mailbox_revision, binding: MailboxSelection.nullable().parse(row.mailbox) };
 }
-const employee = sql`archived_at IS NULL AND NOT is_matrix_rabbit AND role IS NOT NULL AND
-  (NULLIF(work_identity->>'email','') IS NOT NULL OR NULLIF(work_identity->>'slack','') IS NOT NULL)`;
+type ScopedRow = StateRow & { scope: "personal" | "org"; organization_id: string | null };
+const employee = sql`archived_at IS NULL AND NOT is_matrix_rabbit AND (${EMPLOYEE_PREDICATE})`;
 
 export class EmployeeMailboxes {
   constructor(private readonly db: Kysely<unknown>, private readonly client: MailClient,
-    private readonly enabled: () => Promise<boolean>) {}
+    private readonly enabled: () => Promise<boolean>, private readonly membership?: Pick<OrganizationPrecondition, "require">) {}
 
-  async current(owner: string, id: string) {
+  private async visible(owner: string, row: ScopedRow) {
+    if (row.scope === "personal") return true;
+    if (!row.organization_id || !this.membership) return false;
+    try {
+      await this.membership.require({ organizationId: row.organization_id, actorId: owner });
+      return true;
+    } catch (error) {
+      if (error instanceof CollaborationAuthorizationError && error.code === "not_found") return false;
+      throw error;
+    }
+  }
+
+  async current(owner: string, id: string, organization?: string | null) {
     if (!await this.enabled()) return null;
-    const r = await sql<StateRow>`SELECT mailbox_revision, mailbox FROM rabbit_profiles
+    const r = await sql<ScopedRow>`SELECT mailbox_revision, mailbox, scope, organization_id FROM rabbit_profiles
       WHERE owner_id = ${owner} AND rabbit_id = ${id} AND ${employee}`.execute(this.db);
-    return r.rows[0] ? state(r.rows[0]) : null;
+    const row = r.rows[0];
+    if (!row || (organization !== undefined && (row.organization_id !== organization || (row.scope === "org") !== Boolean(organization)))) return null;
+    return await this.visible(owner, row) ? state(row) : null;
   }
 
   async list(owner: string) {
     if (!await this.enabled()) return [];
-    const r = await sql<StateRow & { rabbit_id: string; handle: string }>`SELECT mailbox_revision, mailbox, rabbit_id, handle FROM rabbit_profiles
+    const r = await sql<ScopedRow & { rabbit_id: string; handle: string }>`SELECT mailbox_revision, mailbox, scope, organization_id, rabbit_id, handle FROM rabbit_profiles
       WHERE owner_id = ${owner} AND ${employee} AND mailbox IS NOT NULL ORDER BY rabbit_id LIMIT 100`.execute(this.db);
-    return r.rows.map(row => ({ id: row.rabbit_id, name: row.handle, ...state(row) }));
+    const rows = [];
+    for (const row of r.rows) {
+      if (await this.visible(owner, row)) rows.push({ id: row.rabbit_id, name: row.handle, ...state(row) });
+    }
+    return rows;
   }
 
   async accounts(owner: string, signal?: AbortSignal) {
@@ -51,6 +72,8 @@ export class EmployeeMailboxes {
         throw new RabbitError("forbidden");
       }
     }
+    const current = await this.current(owner, id);
+    if (!current) throw new RabbitError("not_found");
     const r = await sql<StateRow>`UPDATE rabbit_profiles SET mailbox = ${selection ? JSON.stringify(selection) : null}::jsonb,
       mailbox_revision = mailbox_revision + 1 WHERE owner_id = ${owner} AND rabbit_id = ${id} AND ${employee}
       AND mailbox_revision = ${base} RETURNING mailbox_revision, mailbox`.execute(this.db);

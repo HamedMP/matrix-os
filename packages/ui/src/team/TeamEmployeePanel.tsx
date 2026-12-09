@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ComputerClient, MatrixClient } from "@matrix-os/client";
+import { EmployeeMailbox } from "../rabbits/EmployeeMailbox.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { isRabbitEmployee, type RabbitProfile, type RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { Button } from "../Button.js";
@@ -24,8 +25,9 @@ function employeeRecord(rabbit: RabbitSummary): boolean {
   return rabbit.scope === "org" && rabbit.employee && isRabbitEmployee(rabbit);
 }
 
-function EmployeeRead({ employees, organizationId, cursor, rabbitId, onPage, onSelect, onRetry }: {
+function EmployeeRead({ employees, mailbox, organizationId, cursor, rabbitId, onPage, onSelect, onRetry }: {
   employees: ComputerClient["rabbits"]["employees"];
+  mailbox?: ComputerClient["rabbits"]["mailbox"];
   organizationId: string;
   cursor: string | null;
   rabbitId: string | null;
@@ -67,6 +69,7 @@ function EmployeeRead({ employees, organizationId, cursor, rabbitId, onPage, onS
         {profile.workIdentity?.email && <><dt>Work email</dt><dd>{profile.workIdentity.email}</dd></>}
         {profile.workIdentity?.slack && <><dt>Slack</dt><dd>{profile.workIdentity.slack}</dd></>}
       </dl>
+      {mailbox && <EmployeeMailbox api={mailbox} rabbitId={profile.rabbitId} organizationId={organizationId} />}
     </article>;
   }
   return <>
@@ -86,7 +89,7 @@ export function TeamEmployeePanel({ source, events }: { source: TeamEmployeeReco
   const [rabbitId, setRabbitId] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const { client, slot, organizationId } = source;
-  const employees = useMemo(() => client.computer(slot).rabbits.employees, [client, slot]);
+  const rabbits = useMemo(() => client.computer(slot).rabbits, [client, slot]);
   useEffect(() => {
     const refresh = () => setRevision(value => value + 1);
     const unsubscribe = events?.subscribe(event => { if (event.organizationId === organizationId) refresh(); });
@@ -97,7 +100,7 @@ export function TeamEmployeePanel({ source, events }: { source: TeamEmployeeReco
   return <section aria-label="Rabbits">
     <h2>Rabbits</h2>
     {rabbitId && <Button tone="studio" size="sm" variant="outline" onClick={() => setRabbitId(null)}>Back</Button>}
-    <EmployeeRead key={JSON.stringify([cursor, rabbitId, revision])} employees={employees} organizationId={organizationId}
+    <EmployeeRead key={JSON.stringify([cursor, rabbitId, revision])} employees={rabbits.employees} mailbox={rabbits.mailbox} organizationId={organizationId}
       cursor={cursor} rabbitId={rabbitId} onPage={setCursor} onSelect={setRabbitId} onRetry={() => setRevision(value => value + 1)} />
   </section>;
 }

@@ -1,5 +1,5 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
-import { MailIdentities, MailboxUpdate, RabbitIdSchema } from "@matrix-os/contracts/rabbits";
+import { MailIdentities, MailboxScope, MailboxUpdate, RabbitIdSchema } from "@matrix-os/contracts/rabbits";
 import { isInteractiveOwnerPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { RabbitError } from "./errors.js";
 import type { EmployeeMailboxes } from "./mailboxes.js";
@@ -12,7 +12,9 @@ export function registerEmployeeMailboxes(routes: Hono, mail: EmployeeMailboxes 
     const id = RabbitIdSchema.safeParse(c.req.param("rabbitId"));
     if (!id.success) throw new RabbitError("invalid_request");
     if (!mail) throw new RabbitError("unavailable");
-    const state = await mail.current(p.userId, id.data);
+    const scope = MailboxScope.safeParse({ organizationId: c.req.query("organizationId") });
+    if (!scope.success) throw new RabbitError("invalid_request");
+    const state = await mail.current(p.userId, id.data, scope.data.organizationId ?? null);
     if (!state) throw new RabbitError("not_found");
     c.header("Cache-Control", "private, no-store");
     return { owner: p.userId, id: id.data, state, mail,
@@ -26,7 +28,7 @@ export function registerEmployeeMailboxes(routes: Hono, mail: EmployeeMailboxes 
   });
   routes.get(path + "/identities", async c => {
     const a = await access(c);
-    const q = MailIdentities.safeParse(c.req.query());
+    const q = MailIdentities.extend(MailboxScope.shape).safeParse(c.req.query());
     if (!q.success) throw new RabbitError("invalid_request");
     return c.json({ addresses: await a.mail.identities(a.owner, q.data.key, a.signal) });
   });

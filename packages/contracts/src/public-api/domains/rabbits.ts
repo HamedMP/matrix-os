@@ -6,7 +6,7 @@ import { ResolveBotInteractionResponseSchema } from "#bots/interactions";
 import { CanonicalChatIdSchema } from "#canonical-chat";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
-  EmployeeMailboxState, MailAddress, MailIdentities, MailboxChoice, MailboxInbox, MailboxUpdate,
+  EmployeeMailboxState, MailAddress, MailIdentities, MailboxChoice, MailboxInbox, MailboxScope, MailboxUpdate,
   HatchCommitRequestSchema, HatchCommitResponseSchema, HatchDraftCreateRequestSchema, HatchDraftDiscardRequestSchema,
   HatchDraftIdSchema, HatchDraftListQuerySchema, HatchDraftListResponseSchema, HatchDraftPatchRequestSchema, HatchDraftResponseSchema,
   RabbitActivityQuerySchema, RabbitActivityResponseSchema, RabbitAutonomyRequestSchema, RabbitGetResponseSchema,
@@ -41,6 +41,7 @@ function call<Scope extends keyof typeof SCOPES, Input extends z.ZodType, Output
 
 const Empty = z.strictObject({});
 const RabbitRef = z.strictObject({ rabbitId: RabbitIdSchema });
+const MailboxRef = RabbitRef.extend(MailboxScope.shape);
 const MemoryRef = { rabbitId: RabbitIdSchema, itemId: RabbitMemoryItemIdSchema };
 const WarrenRef = z.strictObject({ warrenId: WarrenIdSchema });
 const WarrenCardRef = { warrenId: WarrenIdSchema, cardId: WarrenCardIdSchema };
@@ -53,11 +54,11 @@ const Removed = z.strictObject({ removed: z.literal(true) });
 export const OPERATIONS = {
   "rabbits.list": call("rabbits.read", RabbitListQuerySchema, RabbitListResponseSchema),
   "rabbits.get": call("rabbits.read", RabbitRef, RabbitGetResponseSchema),
-  "rabbits.mailbox.state": call("rabbits.approve", RabbitRef, EmployeeMailboxState),
-  "rabbits.mailbox.accounts": call("rabbits.approve", RabbitRef, z.strictObject({ accounts: z.array(MailboxChoice).max(50) })),
-  "rabbits.mailbox.identities": call("rabbits.approve", RabbitRef.extend(MailIdentities.shape), z.strictObject({ addresses: z.array(MailAddress).max(100) })),
-  "rabbits.mailbox.update": call("rabbits.approve", RabbitRef.extend(MailboxUpdate.shape), EmployeeMailboxState),
-  "rabbits.mailbox.inbox": call("rabbits.approve", RabbitRef, MailboxInbox),
+  "rabbits.mailbox.state": call("rabbits.approve", MailboxRef, EmployeeMailboxState),
+  "rabbits.mailbox.accounts": call("rabbits.approve", MailboxRef, z.strictObject({ accounts: z.array(MailboxChoice).max(50) })),
+  "rabbits.mailbox.identities": call("rabbits.approve", MailboxRef.extend(MailIdentities.shape), z.strictObject({ addresses: z.array(MailAddress).max(100) })),
+  "rabbits.mailbox.update": call("rabbits.approve", MailboxRef.extend(MailboxUpdate.shape), EmployeeMailboxState),
+  "rabbits.mailbox.inbox": call("rabbits.approve", MailboxRef, MailboxInbox),
   "rabbits.profile": call("rabbits.read", RabbitRef, RabbitProfileResponseSchema),
   // The gateway requires an interactive owner for a patch with workIdentity, including clearing it.
   "rabbits.update": call("rabbits.write", z.strictObject({ ...RabbitRef.shape, patch: RabbitPatchRequestSchema }), RabbitProfileResponseSchema),

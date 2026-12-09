@@ -191,6 +191,7 @@ export interface BotServices extends RoutineOriginStartup {
 }
 
 export async function startBots(options: {
+  mailboxMembership?: Pick<import("../collaboration/organization-precondition.js").OrganizationPrecondition, "require">;
   /** Native Gmail from chat harnesses: bound to this owner's Google broker runtime. */
   gmailChat?: import('../google-data/runtime/chat-gmail-runtime.js').GmailChatRuntime;
   routineCliTransport?: { binPath: string; endpoint: string };
@@ -327,7 +328,7 @@ export async function startBots(options: {
   const rabbitInstructions = createRabbitInstructionAdmission({ enabled: rabbitGate.enabled,
     repository: new RabbitProfileRepository(db as unknown as import("kysely").Kysely<unknown>) });
   const integrationClient = options.integrations ? createBotIntegrationClient(options.integrations) : undefined;
-  const mailboxes = integrationClient && new EmployeeMailboxes(options.repository.kysely as unknown as import("kysely").Kysely<unknown>, integrationClient, rabbitGate.enabled);
+  const mailboxes = integrationClient && new EmployeeMailboxes(options.repository.kysely as unknown as import("kysely").Kysely<unknown>, integrationClient, rabbitGate.enabled, options.mailboxMembership);
   const integrationTools = integrationClient
     ? createBotIntegrationTools({ mailboxes, client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
       assertEffect: (binding, args) => rabbitActionGate.assertEffect(binding, { capability: "integration.call", args }),

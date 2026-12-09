@@ -275,6 +275,21 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       await sql`ALTER TABLE rabbit_profiles
         ADD COLUMN mailbox JSONB CHECK (jsonb_typeof(mailbox) = 'object' AND octet_length(mailbox::text) < 2048),
         ADD COLUMN mailbox_revision INTEGER NOT NULL DEFAULT 0 CHECK (mailbox_revision >= 0)`.execute(trx);
+      // All record producers invalidate in-flight consent when retiring or transferring an employee.
+      await sql`CREATE FUNCTION invalidate_rabbit_mailbox() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF (OLD.owner_id, OLD.scope, OLD.organization_id, OLD.archived_at) IS DISTINCT FROM
+             (NEW.owner_id, NEW.scope, NEW.organization_id, NEW.archived_at)
+             OR (OLD.role IS NOT NULL AND NEW.role IS NULL)
+             OR (OLD.work_identity IS DISTINCT FROM NEW.work_identity
+                 AND COALESCE(NEW.work_identity->>'email', NEW.work_identity->>'slack', '') = '') THEN
+            NEW.mailbox := NULL;
+            NEW.mailbox_revision := OLD.mailbox_revision + 1;
+          END IF;
+          RETURN NEW;
+        END $$`.execute(trx);
+      await sql`CREATE TRIGGER invalidate_rabbit_mailbox BEFORE UPDATE ON rabbit_profiles FOR EACH ROW
+        EXECUTE FUNCTION invalidate_rabbit_mailbox()`.execute(trx);
     },
   },
 ];
