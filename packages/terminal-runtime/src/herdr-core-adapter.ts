@@ -11,6 +11,12 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod/v4";
 import { agentWireFactsFromHc, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+import { createAgentScreenFallback, type ScreenFallbackCandidate } from "./agent-detection/screen-fallback.js";
+
+/** The S4 screen-manifest fallback stays off until it has run on real agents: MATRIX_TERMINAL_SCREEN_DETECTION=1. */
+function screenDetectionEnabled(): boolean {
+  return process.env.MATRIX_TERMINAL_SCREEN_DETECTION === "1";
+}
 import { HcCallError, type HcConnection, type HcSocket, type HcStream } from "@matrix-os/herdr-core-client/client";
 import { TerminalRuntimeError } from "./errors.js";
 import {
@@ -561,16 +567,40 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
           all: false,
           labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, [HERDR_LABEL.workspace]: sessionName },
         }))));
+      const candidates: ScreenFallbackCandidate[] = [];
+      const byAddress = new Map<string, TerminalAgentWireFacts>();
       for (const { terminal, raw } of groups.flat()) {
         const paneId = herdrPaneId(terminal.address);
         if (!paneId || isFinished(terminal)) continue;
-        const parent = typeof (raw as { parent?: unknown }).parent === "string" ? (raw as { parent: string }).parent : undefined;
+        const record = raw as { parent?: unknown; reported?: unknown; title?: unknown };
+        const parent = typeof record.parent === "string" ? record.parent : undefined;
         const parentPaneId = parent && !parent.includes("/") ? herdrPaneId(parent) : undefined;
-        facts.set(paneId, { facts: agentWireFactsFromHc(raw, { observedAtMs }), ...(parentPaneId ? { parentPaneId } : {}) });
+        const wire = agentWireFactsFromHc(raw, { observedAtMs });
+        facts.set(paneId, { facts: wire, ...(parentPaneId ? { parentPaneId } : {}) });
+        byAddress.set(terminal.address, wire);
+        candidates.push({
+          address: terminal.address,
+          agent: wire.foreground?.agent ?? null,
+          title: typeof record.title === "string" ? record.title : "",
+          reported: record.reported === true,
+        });
+      }
+      // S4: Herdr's screen manifests only for agents that never reported 7501, bounded reads.
+      if (screenDetectionEnabled() && candidates.length > 0) {
+        const verdicts = await this.screenFallback.detect(candidates);
+        for (const [address, verdict] of verdicts) {
+          const wire = byAddress.get(address);
+          if (wire) wire.screen = { agent: verdict.agent, state: verdict.state, ruleId: verdict.ruleId, priority: verdict.priority, visibleBlocker: verdict.visibleBlocker };
+        }
       }
     }
     return facts;
   }
+
+  /** Screen reads for the S4 fallback: the visible screen only, never history. */
+  private readonly screenFallback = createAgentScreenFallback({
+    read: async (address) => ReadSchema.parse(await this.call("terminal.read", { terminal: address, lines: 0 })).text,
+  });
 
   /** Each viewer sets its own size on attach; there is no session-wide grid. */
   async resizeSession(): Promise<void> {}
