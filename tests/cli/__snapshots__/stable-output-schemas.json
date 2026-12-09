@@ -258,7 +258,9 @@
             "studio_v2_third_party_views",
             "studio_v2_shell",
             "studio_v2_first_run",
+            "studio_v2_compute_nodes",
             "studio_v2_agents",
+            "agents_mission_control",
             "studio_v2_chat",
             "chat_memory_learning",
             "chat_file_restore",
@@ -278,6 +280,7 @@
             "studio_v2_ws9",
             "ws9_routed_browser_kill",
             "ws9_file_transfer_kill",
+            "browser_agent_runs",
             "studio_v2_office",
             "studio_v2_team_org",
             "team_invite_links",
@@ -303,11 +306,15 @@
             "account_pool_autoswitch",
             "studio_v2_growth",
             "gmail_public_access",
+            "studio_v2_setup_import",
             "studio_v2_mobile",
             "ws17_push_actions",
             "ws17_live_activities",
             "ws17_widgets",
-            "ws17_watch"
+            "ws17_watch",
+            "studio_v2_academy",
+            "studio_v2_academy_teams",
+            "studio_v2_academy_workshops"
           ]
         },
         "additionalProperties": {
@@ -321,7 +328,9 @@
           "studio_v2_third_party_views",
           "studio_v2_shell",
           "studio_v2_first_run",
+          "studio_v2_compute_nodes",
           "studio_v2_agents",
+          "agents_mission_control",
           "studio_v2_chat",
           "chat_memory_learning",
           "chat_file_restore",
@@ -341,6 +350,7 @@
           "studio_v2_ws9",
           "ws9_routed_browser_kill",
           "ws9_file_transfer_kill",
+          "browser_agent_runs",
           "studio_v2_office",
           "studio_v2_team_org",
           "team_invite_links",
@@ -366,11 +376,15 @@
           "account_pool_autoswitch",
           "studio_v2_growth",
           "gmail_public_access",
+          "studio_v2_setup_import",
           "studio_v2_mobile",
           "ws17_push_actions",
           "ws17_live_activities",
           "ws17_widgets",
-          "ws17_watch"
+          "ws17_watch",
+          "studio_v2_academy",
+          "studio_v2_academy_teams",
+          "studio_v2_academy_workshops"
         ]
       },
       "flagSource": {
