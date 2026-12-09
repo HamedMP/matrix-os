@@ -32,6 +32,7 @@ import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
 import { webPlanReply } from "./chat/web-plan-reply";
+import { WebRunOnControl } from "./chat/WebRunOnControl";
 import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
 import { appendSideChatAnswer } from "./chat/useWebChatHistory";
@@ -648,6 +649,7 @@ function ChatAppContent({
   const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
     driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
     ...(studioTab ? { studio: { contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
+      computerControl={collaborationView ? undefined : <WebRunOnControl chatStarted={messages.length > 0 || busy} catalog={providerState.catalog} currentLabel={studioTab.computerLabel} />}
       providerState={composerToolbar ? providerState : undefined} /> } } : {}) };
   const sessionHeader: WebChatSessionHeaderState = { mobile, chatId: sessionId, title: activeConversationTitle,
     setup: setupAnswer && (!sessionId || !activeConversationTitle), editing: editingChat?.source === "header" && editingChat.id === sessionId,

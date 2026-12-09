@@ -28,6 +28,7 @@ import {
   type CanonicalComposerSelection,
 } from "./canonical-composer-state";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { DesktopRunOnControl } from "./DesktopRunOnControl";
 import { ComposerReferenceTokenRow } from "./ComposerReferenceTokenRow";
 import {
   buildSharedChatComposerSubmission,
@@ -155,6 +156,7 @@ export function SharedChatComposer({
   speech,
   planApprovable = false,
   planApproveRequest,
+  chatStarted = false,
   chatId = null,
   memorySwitch,
   btw,
@@ -214,6 +216,8 @@ export function SharedChatComposer({
   planApprovable?: boolean;
   /** Set by a host that mounts Studio's Plan card (Figma 83.5): bumping it approves, and the composer drops its own Approve button. */
   planApproveRequest?: number;
+  /** The chat has messages: Run on (Figma 93.5) keeps it on its computer. */
+  chatStarted?: boolean;
   /** The open chat, so a Plan approval that settles after a chat switch never changes the next chat. */
   chatId?: string | null;
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
@@ -679,6 +683,7 @@ export function SharedChatComposer({
         )}
       />
       {studioChat ? <ComposerContextRow branch={studioBranch} computerLabel={computerLabel} projectControl={leadingControls}
+        computerControl={<DesktopRunOnControl chatStarted={chatStarted} catalog={catalog} menuSide={menuSide} {...(computerLabel ? { currentLabel: computerLabel } : {})} />}
         permissionLabel={permissionControl && chatPermissionModeLabel(permissionControl.value)}
         permissionControl={permissionControl && permissionControl.options.length > 1 ? <ChatComposerSelect
           openRequest={permissionControl.openRequest} label={permissionControl.label} value={permissionControl.value}

@@ -40,10 +40,12 @@ export function WebStudioMicButton({ dictation, ...props }: ComponentProps<typeo
  * toolbar, and only once a runnable route is selected; bot and shared Chats pass no
  * provider state, so they show no route permission.
  */
-export function WebStudioContextRow({ providerState, projectControl, computerLabel, permissionModeRequest }: {
+export function WebStudioContextRow({ providerState, projectControl, computerLabel, computerControl, permissionModeRequest }: {
   providerState?: ReturnType<typeof useChatProviderState>;
   projectControl?: ReactNode;
   computerLabel?: string;
+  /** The Run on trigger (Figma 93.5), in place of the computer label. */
+  computerControl?: ReactNode;
   permissionModeRequest: number;
 }) {
   const runnable = providerState?.selectionAvailable ? providerState : undefined;
@@ -54,7 +56,7 @@ export function WebStudioContextRow({ providerState, projectControl, computerLab
       menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} onChange={runnable.selectPermissionMode} />
   ) : undefined;
   return (
-    <ComposerContextRow projectControl={projectControl} computerLabel={computerLabel}
+    <ComposerContextRow projectControl={projectControl} computerLabel={computerLabel} computerControl={computerControl}
       {...(selected ? { permissionLabel: chatPermissionModeLabel(selected.permissionMode) } : {})}
       permissionControl={permissionControl} />
   );
