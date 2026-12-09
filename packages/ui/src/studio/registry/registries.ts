@@ -77,11 +77,13 @@ export interface TabSurface extends Flagged {
 }
 
 /** The D68 metadata of the surface that renders `ref`. */
-export function tabSurfaceMeta(ref: StudioTabRef | null, list = tabSurfaces.list()): { railId: string | null; scope: string | null } {
+export function tabSurfaceMeta(ref: StudioTabRef | null, list = tabSurfaces.list()): { railId: string | null; scope: string | null; icon: LucideIcon | null } {
   const surface = ref ? resolveTabSurface(ref, list) : null;
-  if (!surface || !ref) return { railId: null, scope: null };
+  if (!surface || !ref) return { railId: null, scope: null, icon: null };
   const scope = surface.scopeLabel?.(ref) ?? null;
-  return { railId: surface.railId ?? null, scope: scope && scope.trim() ? scope.trim().slice(0, 32) : null };
+  // The tab shows its surface's own icon (Figma 3b.1/4.3), else its home rail item's.
+  const icon = surface.icon ?? (surface.railId ? railItems.get(surface.railId)?.icon : undefined) ?? null;
+  return { railId: surface.railId ?? null, scope: scope && scope.trim() ? scope.trim().slice(0, 32) : null, icon };
 }
 export const tabSurfaces = createRegistry<TabSurface>("tab-surfaces");
 /** Built-in surfaces must name a `__name__` path (retired `__workspace__` is refused); one surface per kind/path. */
