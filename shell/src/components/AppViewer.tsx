@@ -16,7 +16,7 @@ import { shellApi } from "@/api/http";
 import { useCollaborationOrganization } from "@/lib/collaboration-organization-state";
 import { useOwnerCollaborationParticipant } from "@/lib/owner-collaboration-participant";
 
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from "react";
 import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useSocket } from "@/hooks/useSocket";
 import {
@@ -188,16 +188,31 @@ const requestBridgeData: BridgeDataRequest = async (action, app, key, value) => 
 // waits behind those writes instead of racing an independent component queue.
 const bridgeDataHandler = createCoalescedBridgeDataHandler(requestBridgeData);
 
+/** History navigation can move the tab to another computer's `/vm/<handle>` prefix. */
+function subscribeToNavigation(listener: () => void): () => void {
+  window.addEventListener("popstate", listener);
+  return () => window.removeEventListener("popstate", listener);
+}
+
+/**
+ * The tab's gateway, re-read on every render. A plain `getGatewayUrl()` call in render is memoized on the
+ * props by the React Compiler (Next build), so a computer switch would keep the old viewer mounted.
+ */
+function useGatewayUrl(): string {
+  return useSyncExternalStore(subscribeToNavigation, getGatewayUrl, getGatewayUrl);
+}
+
 export function AppViewer(props: AppViewerProps) {
+  const gatewayUrl = useGatewayUrl();
   if (props.sharedAppTarget) return <SharedAppWebViewer target={props.sharedAppTarget} />;
   const surface = remoteBrowserSurfaceForPath(props.path);
-  if (surface) return <RemoteBrowserView key={`${getGatewayUrl()}:${surface}`} surface={surface} active={props.active ?? true}
+  if (surface) return <RemoteBrowserView key={`${gatewayUrl}:${surface}`} surface={surface} active={props.active ?? true}
     onOpenCloudDesktop={props.onOpenApp ? () => props.onOpenApp!("Cloud desktop", "__cloud-desktop__") : undefined}
     onOpenBrowser={props.onOpenApp ? () => props.onOpenApp!("Browser", "__browser__") : undefined} />;
 
   // This reserved diagnostic surface is compiled with Matrix. Owner HTML never
   // receives elevated iframe permissions; all other apps keep their sandbox.
-  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={getGatewayUrl()} />;
+  if (extractSlug(props.path) === "browser-lab") return <BrowserLabView key={gatewayUrl} />;
   return <SandboxedAppViewer {...props} />;
 }
 
