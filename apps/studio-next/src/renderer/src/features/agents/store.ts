@@ -18,8 +18,15 @@ interface AgentsView {
   setNewGoal(open: boolean): void;
 }
 
+const TABS: readonly AgentsTab[] = ["running", "board", "rabbits", "activity"];
+/** `?agentsTab=board` opens a tab directly (captures and deep links). */
+function initialTab(): AgentsTab {
+  const wanted = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("agentsTab");
+  return TABS.find((tab) => tab === wanted) ?? "running";
+}
+
 export const useAgentsView = create<AgentsView>((set) => ({
-  tab: "running",
+  tab: initialTab(),
   groupBy: "status",
   computer: "all",
   newAgent: { open: false, computer: null, task: "" },

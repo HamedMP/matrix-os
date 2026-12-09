@@ -27,8 +27,12 @@ export function swarmRows(nodes: readonly NodeEntry[], items: ReadonlyArray<{ it
       const question = questionFor(entry, items.filter((candidate) => candidate.slot === entry.slot).map((candidate) => candidate.item));
       const status = question ? "needs-you" : nodeStatus(entry.node);
       return { entry, status, question };
-    });
+    })
+    // Figma 5.2: what needs you first, then working, failed, done; newest first inside each.
+    .sort((a, b) => RANK[a.status] - RANK[b.status] || b.entry.node.lastProgressAt.localeCompare(a.entry.node.lastProgressAt));
 }
+
+const RANK: Record<RunningStatus, number> = { "needs-you": 0, working: 1, failed: 2, done: 3, idle: 4 };
 
 export function chipMatches(row: SwarmRow, chip: SwarmChip): boolean {
   return chip === "all" || row.status === chip;

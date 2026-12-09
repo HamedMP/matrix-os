@@ -48,6 +48,12 @@ export function ago(iso: string, now: Date): string {
   return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
 
+/** "just now", "2m ago". */
+export function since(iso: string, now: Date = new Date()): string {
+  const short = ago(iso, now);
+  return short === "now" ? "just now" : `${short} ago`;
+}
+
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 /** Agents on Running: not archived, not removed, and finished ones only on the day they finished. */

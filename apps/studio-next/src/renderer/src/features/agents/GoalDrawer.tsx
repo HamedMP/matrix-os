@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useClient } from "@/platform/client";
 import { shellContext } from "@/platform/shell-context";
 import { AgentMark, Button, cx, Icon, IconButton, Pill, StatusGlyph, TerminalCard } from "@matrix-os/studio-ui";
-import { ago, type NodeEntry } from "./running-model";
+import { ago, since, type NodeEntry } from "./running-model";
 import { GOAL_STATUS, placements, workerTask, type MixHarness } from "./board-model";
 import { getGoal, goalCreateMessage, type FleetTile, type GoalDetailView, type GoalPlanView } from "./board-data";
 import { FIXTURE_DETAIL } from "./board-fixtures";
@@ -106,11 +106,11 @@ export function GoalDrawer({ goalId, activity, fleet, onClose }: { goalId: strin
             ) : null}
             {detail.plan && !goalNodes.length ? <PlanCard plan={detail.plan} fleet={fleet} busy={busy} onStart={() => void start(detail.plan!)} /> : null}
             {detail.goal.specPath ? (
-              <Section title="Spec" meta={detail.goal.specChangedAt ? `changed ${ago(detail.goal.specChangedAt, new Date())} ago` : undefined}>
+              <Section title="Spec" meta={detail.goal.specChangedAt ? `changed ${since(detail.goal.specChangedAt)}` : undefined}>
                 <Line icon={FileText} text={detail.goal.specPath} />
               </Section>
             ) : null}
-            <Section title={`Layers · ${detail.goal.layersDone} of ${detail.goal.layersPlanned} merged`} meta={`from GitHub · ${ago(detail.sources.layers.observedAt, new Date())} ago`}>
+            <Section title={`Layers · ${detail.goal.layersDone} of ${detail.goal.layersPlanned} merged`} meta={detail.layers.length ? `from GitHub · ${since(detail.sources.layers.observedAt)}` : undefined}>
               {detail.layers.length ? detail.layers.map((layer) => (
                 <Line key={layer.ordinal} icon={layer.state === "merged" ? CheckCheck : layer.state === "review" ? GitPullRequestArrow : layer.state === "in_progress" ? LoaderCircle : Circle}
                   text={`${layer.title}${layer.prNumber ? ` · #${layer.prNumber}` : ""}`}
@@ -128,13 +128,13 @@ export function GoalDrawer({ goalId, activity, fleet, onClose }: { goalId: strin
               </Section>
             ) : null}
             {detail.qa.length ? (
-              <Section title="Visual QA" meta={detail.sources.qa ? `${detail.sources.qa.label} · ${ago(detail.sources.qa.at, new Date())} ago` : undefined}>
+              <Section title="Visual QA" meta={detail.sources.qa ? `${detail.sources.qa.label} · ${since(detail.sources.qa.at)}` : undefined}>
                 <span className="flex flex-wrap gap-1.5">
                   {detail.qa.map((qa) => <Pill key={qa.surface} tone={qa.result === "pass" ? "done" : qa.result === "fail" ? "failed" : "neutral"}>{QA_LABEL[qa.surface]} {qa.result === "pass" ? "✓" : qa.result === "fail" ? "✗" : "—"}</Pill>)}
                 </span>
               </Section>
             ) : null}
-            <Section title={`Agents · ${detail.children.length || goalNodes.length}`} meta={detail.sources.agentsAt ? `reported by agents · ${ago(detail.sources.agentsAt, new Date())} ago` : undefined}>
+            <Section title={`Agents · ${detail.children.length || goalNodes.length}`} meta={detail.sources.agentsAt && (detail.children.length || goalNodes.length) ? `reported by agents · ${since(detail.sources.agentsAt)}` : undefined}>
               <div className="flex flex-col gap-2">
                 {detail.children.map((child) => {
                   const node = findNode(child.nodeId);
