@@ -9,7 +9,11 @@ export interface ChatRowStatus { kind: ChatRowStatusKind; updatedAt: string; sta
 export const CHAT_ROW_STATUS_STALE_MS = 60_000;
 
 /** What a row status needs: the chat (attention) and its active run. Chat records and navigation records both fit. */
-export type ChatRowStatusSource = Pick<CanonicalChatRecord, "chat" | "activeRun">;
+export interface ChatRowStatusSource {
+  chat: Pick<CanonicalChatRecord["chat"], "attention" | "updatedAt">;
+  /** Only its presence matters: a run is in progress. */
+  activeRun?: object | null;
+}
 
 export function chatRowStatusKind(record: ChatRowStatusSource): ChatRowStatusKind {
   const attention = record.chat.attention;
