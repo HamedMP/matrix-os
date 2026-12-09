@@ -51,7 +51,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
   // A chat read here stops showing as Completed in the chat lists, as on Desktop.
   useMarkChatRead(chatReadFailed ? null : detail, activeChatId);
 
-  const { messages, running, onStop, renderRequest, renderResults, renderComputerPhoto } = useChatThread({
+  const { messages, running, onStop, renderRequest, renderResults, renderComputerPhoto, branchActions } = useChatThread({
     chatId: activeChatId,
     detail,
     gatewayUrl,
@@ -136,6 +136,7 @@ export function ActiveChatScreen({ onBack, onNewChat }: ActiveChatScreenProps) {
       chatState={chatState}
       onReloadChat={reloadChat}
       unsentActions={unsentActions}
+      branchActions={branchActions}
       composer={{
         inputRef,
         draft,

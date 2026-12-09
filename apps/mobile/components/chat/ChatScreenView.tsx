@@ -14,6 +14,7 @@ import type { ChatLoadState } from "./chat-screen-state";
 import { Composer, type ComposerProps } from "./Composer";
 import { chatHomeExit } from "./message-motion";
 import { MessageList, type MessageListProps } from "./MessageList";
+import { MessageBranchActionsProvider, type MessageBranchActions } from "./message-branch-actions";
 import { UnsentMessageActionsProvider, type UnsentMessageActions } from "./unsent-message-actions";
 
 type RenderMessageList = (slots?: Pick<MessageListProps, "renderAfterMessage" | "earlier" | "footer">) => ReactNode;
@@ -42,6 +43,8 @@ export interface ChatScreenViewProps
   onReloadChat?: () => void;
   /** What a message that was not sent offers. Nothing is offered when left out. */
   unsentActions?: UnsentMessageActions | null;
+  /** M5.7: Fork from here / Rewind to here on a message's long press. Nothing is added when left out. */
+  branchActions?: MessageBranchActions | null;
   /** Optionally composes the ready message list with screen-owned timeline content. */
   renderThread?: (renderMessageList: RenderMessageList) => ReactNode;
   composer: Omit<ComposerProps, "keyboardOpen">;
@@ -66,6 +69,7 @@ export function ChatScreenView({
   chatState = "ready",
   onReloadChat,
   unsentActions = null,
+  branchActions = null,
   composer,
   renderThread,
 }: ChatScreenViewProps) {
@@ -109,7 +113,9 @@ export function ChatScreenView({
         <ChatUnavailable onRetry={onReloadChat} />
       ) : (
         <UnsentMessageActionsProvider value={unsentActions}>
-          {renderThread ? renderThread(renderMessageList) : renderMessageList()}
+          <MessageBranchActionsProvider value={branchActions}>
+            {renderThread ? renderThread(renderMessageList) : renderMessageList()}
+          </MessageBranchActionsProvider>
         </UnsentMessageActionsProvider>
       )}
       <Composer {...composer} keyboardOpen={keyboardOpen} />

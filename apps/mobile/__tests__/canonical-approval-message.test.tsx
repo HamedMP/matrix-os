@@ -16,6 +16,7 @@ jest.mock("@clerk/clerk-expo", () => { const getToken = () => mockRoutineAuth.to
 jest.mock("micromark", () => ({ micromark: jest.fn() }));
 jest.mock("micromark-extension-gfm", () => ({ gfm: jest.fn(), gfmHtml: jest.fn() }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn() }) }));
+jest.mock("@/lib/queries/use-chat-branching", () => jest.requireActual("./chat-branching-test-utils").inertChatBranching());
 jest.mock("@/lib/queries/use-cancel-run", () => ({ useCancelRun: () => ({ mutate: jest.fn(), isPending: false }) }));
 jest.mock("@/lib/queries/use-retry-chat-turn", () => ({ useRetryChatTurn: () => ({ mutate: jest.fn(), isPending: false, isError: false }) }));
 

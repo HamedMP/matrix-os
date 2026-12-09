@@ -103,6 +103,7 @@ jest.mock("@/lib/queries/use-retry-chat-turn", () => ({
     mutate: mockRetryTurn, isPending: mockRetryPending, isError: mockRetryFailed, variables: mockRetried,
   }),
 }));
+jest.mock("@/lib/queries/use-chat-branching", () => jest.requireActual("./chat-branching-test-utils").inertChatBranching());
 jest.mock("@/lib/queries/use-cancel-run", () => ({
   useCancelRun: () => ({ mutate: mockCancelRun, isPending: mockCancelPending }),
 }));

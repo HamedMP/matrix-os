@@ -1,3 +1,4 @@
+import type { MobileChatRewind } from "@matrix-os/contracts/mobile";
 import {routineReceiptMessage} from "@matrix-os/ui/routine-origin";
 import { canonicalChatToolActivities, canonicalReviewedAgentFailure, canonicalAssistantOutputMessages, type CanonicalToolActivity } from "@matrix-os/contracts";
 import type {RoutineOccurrence} from "@matrix-os/ui/bot-routine-transcript";
@@ -47,6 +48,8 @@ export interface TranscriptMessage {
   approval?: CanonicalChatApprovalView;
   /** Set on the line that says how a turn ended when it did not finish. */
   notice?: TranscriptNotice;
+  /** M5.8: the marker a rewind leaves after the message it went back to, with its Undo. */
+  rewind?: MobileChatRewind;
   id: string;
   role: "user" | "assistant" | "tool" | "system";
   /** The prompt's identity across the local send and the computer's transcript. */

@@ -22,7 +22,9 @@ import { activeChatRun, allowsHomeRelativeAppPaths } from "./chat-screen-state";
 import { ComputerPhoto } from "./ComputerPhoto";
 import type { ComputerPhotoRequest } from "./MessageAttachments";
 import { ReplyResultApps } from "./ReplyResultApps";
+import { RewindMarker } from "./RewindMarker";
 import { RunNotice } from "./RunNotice";
+import { useChatBranching } from "@/lib/queries/use-chat-branching";
 import type { ChatResultApp } from "./types";
 
 type OptimisticMessage = Parameters<typeof optimisticTranscriptMessage>[0];
@@ -82,14 +84,17 @@ export function useChatThread({
     return refresh();
   }, [refresh]);
 
+  const activeRunId = activeChatRun(detail)?.id;
+  const branching = useChatBranching({ chatId, detail, running: activeRunId !== undefined });
+  const { withMarker, actionsFor: branchActions, undo: undoRewind, undoing } = branching;
+
   const messages = useMemo(() => {
-    const transcript = withLocalAttachments(buildTranscript(detail), sentAttachments);
+    const transcript = withMarker(withLocalAttachments(buildTranscript(detail), sentAttachments));
     if (optimisticMessages.length === 0) return transcript;
     // Newest first, as the message list takes them.
     return [...optimisticMessages.map(optimisticTranscriptMessage).reverse(), ...transcript];
-  }, [detail, optimisticMessages, sentAttachments]);
+  }, [detail, optimisticMessages, sentAttachments, withMarker]);
 
-  const activeRunId = activeChatRun(detail)?.id;
   // A message on its way starts a turn after the failed one, which is then no
   // longer the turn the computer would run again.
   const sendOnItsWay = optimisticMessages.some((message) => !message.failed);
@@ -118,6 +123,10 @@ export function useChatThread({
 
   const renderRequest = useCallback((item: TranscriptMessage) => {
     if(item.routineReceipt)return <NativeRoutineReceipt sourceChatId={chatId??undefined} receipt={item.routineReceipt} text={item.text} onOpenChat={id=>openRoutineHistory(id,selectChat,()=>router.replace("/(drawer)/(tabs)/(chats)" as never))}/>;
+    if (item.rewind) {
+      const rewind = item.rewind;
+      return <RewindMarker rewind={rewind} onUndo={() => undoRewind(rewind)} undoing={undoing} />;
+    }
     if (item.notice?.tone === "failed") {
       const turnId = item.notice.retryTurnId;
       const thisTurn = turnId !== undefined && retried?.chatId === chatId && retried?.turnId === turnId;
@@ -156,7 +165,7 @@ export function useChatThread({
       );
     }
     return null;
-  }, [chatId, gatewayUrl, router, selectChat, refresh, grantRefreshKey, refreshApprovals, retryTurn, retryPending, retryFailed, retried, activeRunId, sendOnItsWay]);
+  }, [chatId, gatewayUrl, router, selectChat, refresh, grantRefreshKey, refreshApprovals, retryTurn, retryPending, retryFailed, retried, activeRunId, sendOnItsWay, undoRewind, undoing]);
 
   const openApp = useCallback((app: ChatResultApp) => {
     router.push({
@@ -183,5 +192,7 @@ export function useChatThread({
     renderRequest,
     renderResults,
     renderComputerPhoto,
+    /** M5.7: Fork from here / Rewind to here for a message's long press. */
+    branchActions,
   };
 }
