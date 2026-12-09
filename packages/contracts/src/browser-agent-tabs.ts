@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserStateSchema } from "./shared-browser.js";
+import { SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserStateSchema } from "#shared-browser";
 
 export const BrowserAgentTabIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const BrowserAgentComputerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/);
