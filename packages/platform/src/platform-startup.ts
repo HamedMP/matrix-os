@@ -161,6 +161,8 @@ import { createPreviewRuntimeAccessActivator, type PreviewRuntimeAccessActivator
 import { createConfiguredWhatsAppRuntime } from './whatsapp/startup.js';
 import { createAccountDeletionIntegrationWebhookAdmission } from './account-deletion/integration-webhook.js';
 import { appOrigin } from './origins.js';
+import { createComputeNetworkRuntime } from './compute-nodes/network-runtime.js';
+import { lifecycleSwitchOpen } from './lifecycle/feature-gate.js';
 import { createOwnedMachinesRuntime, type OwnedMachinesRuntime } from './owned-machines/runtime.js';
 import { loadOwnedMachinesConfig } from './owned-machines/config.js';
 import { selectProvisionIdentityForClerkUser } from './provisioning-identity.js';
@@ -346,6 +348,7 @@ type CreatePlatformApp = (deps: {
   freeTier?: FreeTierRuntime;
   builderAvailability?: import('./lifecycle/builder-availability.js').BuilderAvailabilityReader;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
+  computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   featureFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
@@ -1418,6 +1421,11 @@ async function startPlatformServerWithCleanup(
     log: logPlatformRouteError,
   });
   registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
+  const computeNetwork = await createComputeNetworkRuntime({
+    db, env: appEnv, clerkAuth, backgroundWorkersEnabled,
+    canIssue: () => lifecycleSwitchOpen({ env: appEnv, flags: serverFlags }),
+  });
+  registerCustomMcpStartupCleanup(async () => { await computeNetwork?.shutdown(); });
   const app = createPlatformApp({
     flags: serverFlags,
     accountDeletion,
@@ -1466,6 +1474,7 @@ async function startPlatformServerWithCleanup(
     freeTier,
     builderAvailability: metalRuntime?.paidBuilder.availability,
     ownerPlanSync: ownerTelemetry.planSync,
+    computeNetworkRoutes: computeNetwork?.routes,
     ownedMachineRoutes: ownedMachines?.routes,
     growthFlags: serverFlags,
     featureFlags: serverFlags,
@@ -1508,6 +1517,7 @@ async function startPlatformServerWithCleanup(
     customerVpsReconciliationWorker?.stop();
     previewPairRuntime?.stop();
     // Stop and drain owned-machine tunnel work before the database closes.
+    const computeNetworkDrained = computeNetwork?.shutdown();
     const ownedMachinesDrained = ownedMachines?.shutdown();
     const growthWorkersDrained = growthWorkers?.stop();
     managedFeatureReconciliationWorker?.stop();
@@ -1542,6 +1552,7 @@ async function startPlatformServerWithCleanup(
         await previewPairRuntime?.close();
         await managedFeatureReconciliationWorker?.drain();
         await activateResumedRuntime?.drain();
+        await computeNetworkDrained;
         await ownedMachinesDrained;
         await growthWorkersDrained;
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
