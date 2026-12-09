@@ -37,6 +37,7 @@ import {
   buildStagingKey,
   type R2Client,
 } from "./r2-client.js";
+import { isAppManifestPath } from "../app-os/installations.js";
 import type { Manifest, ManifestEntry } from "./types.js";
 import type { PeerRegistry, SyncPeerConnection } from "./ws-events.js";
 import { resolveSyncScope, syncScopeRegistryKey } from "./runtime-scope.js";
@@ -98,6 +99,12 @@ export interface HomeMirrorConfig {
   tempFileMaxAgeMs?: number;
   /** Called each time a local watcher (initial or policy rebuild) finishes its initial scan. */
   onLocalWatcherReady?: () => void;
+  /**
+   * Awaited with the absolute path of an app manifest that a peer's deletion
+   * removed, or that is about to be created where there was none. Replacing an
+   * existing manifest does not call it.
+   */
+  onAppManifestGone?: (path: string) => Promise<void>;
 }
 
 export interface HomeMirror {
@@ -499,6 +506,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     await ensureWritableParent(absPath);
     // The staging name does not grow with the target's, so a long but valid
     // filename still fits in its directory.
+    if (expectedHash === null) await appManifestGone(absPath);
     const tmpPath = join(dirname(absPath), `.mx-${randomBytes(8).toString("hex")}.tmp`);
     try {
       await writeFile(tmpPath, buf, { flag: "wx" });
@@ -728,6 +736,10 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
     }
   }
 
+  async function appManifestGone(absPath: string): Promise<void> {
+    if (isAppManifestPath(absPath)) await config.onAppManifestGone?.(absPath);
+  }
+
   async function pullDelete(relPath: string): Promise<void> {
     const safeRelPath = normalizeRelativePath(config.userId, relPath);
     const absPath = join(config.homeRoot, safeRelPath);
@@ -750,6 +762,7 @@ export function createHomeMirror(config: HomeMirrorConfig): HomeMirror {
       await unlink(absPath);
       return true;
     }, { timeoutMs: MIRROR_FILE_LOCK_TIMEOUT_MS });
+    if (deleted || await isLocalMissing(safeRelPath)) await appManifestGone(absPath);
     if (!deleted) return;
     await localState.forget(safeRelPath);
     markWritten(safeRelPath);
