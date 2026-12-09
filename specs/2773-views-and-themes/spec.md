@@ -160,6 +160,8 @@ Section headers (3128:74569, 3152:113320) and the "Note /" frames (3131:81238, 3
 - V8. Verified publishers get a badge only. Every third-party view installs sandboxed. The 21.5 dialog is not shipped.
 - V9. "Build your own view…" (21.7) opens a Matrix agent chat (WS-5 `chats.create`) seeded with the skill `skills/matrix/build-matrix-view`. The skill scaffolds `~/apps/<slug>` with the minimum scopes and opens the 21.4 dialog on a local preview.
 - V10. XP Classic (`view:matrix.xp-classic`) and Win11 (`view:matrix.win11`) are first-party views in `packages/ui/src/views/*`. They run on Web and Electron and show the same chat and terminal ids as Studio.
+  - XP Classic (21.8) opens the Chats and Terminals menus to the left of their respective desktop icons. The Start menu opens above the taskbar. These placements apply in both Studio hosts.
+  - The host supplies the selected computer’s display name, the Studio status bar’s activity summary and the existing Agents and Files navigation handlers. XP Classic shows its clock when the activity summary is empty and disables unavailable destinations.
 - V11. Appearance · Layout · Default view (3g.13) sets the view a surface opens with when it has no remembered choice. It lists the same ids as the picker. It writes the per-surface choice of V2; it does not add a second preference.
 - V12. The picker ends with "Build your own view… · Describe it to the Matrix agent" (V9) and "Manage views · Settings → Views & plugins". Picker shortcuts follow 8.4: ⌃⌘1 Desktop, ⌃⌘2 Canvas, ⌃⌘3 Studio (6.1 shows ⌘⌥1-3; open question 9).
 
