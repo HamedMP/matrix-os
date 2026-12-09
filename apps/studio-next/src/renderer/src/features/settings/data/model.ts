@@ -5,6 +5,7 @@ import type {
   ProviderSettingsSnapshot,
 } from "@matrix-os/contracts";
 import type { AccountPool } from "@matrix-os/contracts/ai-accounts";
+import type { MutationInput } from "./api";
 import type { PillTone, QuotaTone } from "@matrix-os/studio-ui";
 import { quotaTone } from "@matrix-os/studio-ui";
 
@@ -23,6 +24,8 @@ export interface RouteRow {
   paidThrough: string;
   model: string;
   status: Status;
+  /** "Turn on" (3g.1): the one mutation that makes this harness runnable without a key, when there is one. */
+  turnOn?: MutationInput;
 }
 
 export interface UsageWindowView { id: string; label: string; percent: number; caption: string; tone: QuotaTone }
@@ -104,6 +107,22 @@ export function harnessStatus(harness: ProviderHarnessInstance, source: Provider
   return { label: "Set up", tone: "needs-you" };
 }
 
+/**
+ * A harness that is installed and signed-in-free but switched off, or that has a keyless (Matrix AI)
+ * route ready while it isn't enabled, turns on in one click instead of reading "Disabled"/"Set up".
+ */
+export function turnOnFor(snapshot: ProviderSettingsSnapshot, harness: ProviderHarnessInstance, source: ProviderAccessSource | undefined): { turnOn: MutationInput } | Record<string, never> {
+  if (harness.enabled || harness.installState === "missing" || harness.installState === "failed" || harness.installState === "installing") return {};
+  if (source?.readiness.state === "ready") return { turnOn: { type: "set_harness_enabled", harnessInstanceId: harness.id, enabled: true } };
+  // Matrix AI's managed route serves the generic harnesses (Pi, OpenCode); Claude and Codex need their own sign-in.
+  const keyless = (harness.harness as string) === "pi" || (harness.harness as string) === "opencode"
+    ? snapshot.accessSources.find((candidate) => candidate.kind === "matrix_gateway" && candidate.readiness.state === "ready")
+    : undefined;
+  if (keyless) return { turnOn: { type: "select_access_source", harnessInstanceId: harness.id, accessSourceId: keyless.id, enableHarness: true } };
+  if (harness.configuredEnabled === false) return { turnOn: { type: "set_harness_enabled", harnessInstanceId: harness.id, enabled: true } };
+  return {};
+}
+
 /** 3g.1 table: one row per harness on this computer (catalog harnesses not added yet read "Not set up"). */
 export function routeRows(snapshot: ProviderSettingsSnapshot): RouteRow[] {
   const readOnly = snapshot.access.mode === "read_only";
@@ -120,6 +139,7 @@ export function routeRows(snapshot: ProviderSettingsSnapshot): RouteRow[] {
       paidThrough,
       model: modelName(snapshot, harness.route.providerId, harness.route.modelId),
       status: harnessStatus(harness, source, readOnly),
+      ...(readOnly ? {} : turnOnFor(snapshot, harness, source)),
     };
   });
   for (const entry of snapshot.harnessCatalog) {

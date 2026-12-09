@@ -77,3 +77,30 @@ describe("settings provider model", () => {
     expect(resetsIn("2026-12-11T14:00:00.000Z", NOW)).toBe("resets in 2d 2h");
   });
 });
+
+// 3g.1 "Turn on": a switched-off harness with a working route, or Pi/OpenCode with Matrix AI ready, turns on in one click; Claude never borrows the keyless route.
+describe("turn on", () => {
+  it("re-enables a switched-off harness whose route is ready", () => {
+    const data = snapshot();
+    data.harnesses[0] = { ...data.harnesses[0]!, enabled: false, configuredEnabled: false } as typeof data.harnesses[number];
+    expect(routeRows(data)[0]!.turnOn).toEqual({ type: "set_harness_enabled", harnessInstanceId: "harness_claude", enabled: true });
+  });
+
+  it("offers Matrix AI to Pi but not to Claude", () => {
+    const data = snapshot();
+    data.accessSources.push({ id: "src_matrix", kind: "matrix_gateway", fundingKind: "matrix_credit", providerId: "matrix", accountId: null, displayName: "Matrix AI", readiness, eligibleModelIds: [], usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "not_authenticated", asOf: null } } as unknown as typeof data.accessSources[number]);
+    const pi = { ...data.harnesses[0]!, id: "harness_pi", harness: "pi", displayName: "Pi", enabled: false, accessSourceId: null, selectedAccountId: null } as unknown as typeof data.harnesses[number];
+    data.harnesses.push(pi);
+    data.harnesses[0] = { ...data.harnesses[0]!, enabled: false, accessSourceId: null, selectedAccountId: null } as typeof data.harnesses[number];
+    const rows = routeRows(data);
+    expect(rows.find((row) => row.harness === "pi")!.turnOn).toEqual({ type: "select_access_source", harnessInstanceId: "harness_pi", accessSourceId: "src_matrix", enableHarness: true });
+    expect(rows.find((row) => row.harness === "claude")!.turnOn).toBeUndefined();
+  });
+
+  it("never offers it on a read-only computer", () => {
+    const data = snapshot();
+    data.access = { mode: "read_only", reason: "runtime_unavailable" } as typeof data.access;
+    data.harnesses[0] = { ...data.harnesses[0]!, enabled: false, configuredEnabled: false } as typeof data.harnesses[number];
+    expect(routeRows(data)[0]!.turnOn).toBeUndefined();
+  });
+});

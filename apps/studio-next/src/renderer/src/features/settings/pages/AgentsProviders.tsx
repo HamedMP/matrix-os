@@ -1,11 +1,13 @@
 import { ChevronRight, Plus, RotateCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import type { ChatDefaults } from "@matrix-os/contracts";
 import { AgentMark, Button, GlyphIcon, IconButton, InfoTip, Pill, Select, SettingsRow, Switch, type SelectOption } from "@matrix-os/studio-ui";
 import { notify } from "@/platform/notifications";
 import { AddAccountDialog } from "../AddAccount";
 import { fetchChatDefaults, saveNewChatDefault, SettingsRequestError } from "../data/api";
 import { useLocalPrefs } from "../data/local-prefs";
+import type { RouteRow } from "../data/model";
+import { useProviderMutation } from "../data/mutate";
 import { useProviderView, type ProviderView } from "../data/use-providers";
 import { Card, Section, SkeletonRows } from "../parts";
 import { useSettings } from "../store";
@@ -61,25 +63,44 @@ function RoutesTable({ view }: { view: ProviderView }) {
       {view.status === "error" ? (
         <p className="type-small m-0 px-4 py-3.5 text-text-muted">Couldn't reach this computer's harness list. Retry in a moment.</p>
       ) : null}
-      {view.routes.map((row) => (
-        <button
-          key={row.harness}
-          type="button"
-          onClick={() => open("agents-providers", row.harness)}
-          aria-label={`${row.name}: ${row.paidThrough}, ${row.model}, ${row.status.label}`}
-          className={`${COLUMNS} h-11 w-full border-b border-border-default text-left hover:bg-surface-hover`}
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <AgentMark agent={row.harness} />
-            <span className="type-body-medium truncate text-text-primary">{row.name}</span>
-          </span>
-          <span className="type-small truncate text-text-muted">{row.paidThrough}</span>
-          <span className="type-small truncate text-text-primary">{row.model}</span>
-          <Pill tone={row.status.tone} className="justify-self-end">{row.status.label}</Pill>
-          <GlyphIcon glyph={ChevronRight} size={14} className="text-text-muted" />
-        </button>
-      ))}
+      {view.routes.map((row) => <RouteLine key={row.harness} row={row} onOpen={() => open("agents-providers", row.harness)} />)}
     </Card>
+  );
+}
+
+/** One harness row; opens its account pool. Harnesses that can run without a key show "Turn on" (3g.1). */
+function RouteLine({ row, onOpen }: { row: RouteRow; onOpen(): void }) {
+  const mutate = useProviderMutation();
+  const [busy, setBusy] = useState(false);
+  const turnOn = async (event: MouseEvent) => {
+    event.stopPropagation();
+    if (!row.turnOn) return;
+    setBusy(true);
+    await mutate(row.turnOn, `${row.name} is on`);
+    setBusy(false);
+  };
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }}
+      aria-label={`${row.name}: ${row.paidThrough}, ${row.model}, ${row.status.label}`}
+      className={`${COLUMNS} h-11 w-full cursor-default border-b border-border-default text-left outline-none hover:bg-surface-hover focus-visible:bg-surface-hover`}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <AgentMark agent={row.harness} />
+        <span className="type-body-medium truncate text-text-primary">{row.name}</span>
+      </span>
+      <span className="type-small truncate text-text-muted">{row.paidThrough}</span>
+      <span className="type-small truncate text-text-primary">{row.model}</span>
+      {row.turnOn ? (
+        <Button size="sm" variant="outline" className="justify-self-end" loading={busy} onClick={(event) => void turnOn(event)}>Turn on</Button>
+      ) : (
+        <Pill tone={row.status.tone} className="justify-self-end">{row.status.label}</Pill>
+      )}
+      <GlyphIcon glyph={ChevronRight} size={14} className="text-text-muted" />
+    </div>
   );
 }
 

@@ -9,6 +9,7 @@ import { reorder, type AccountRowView } from "../data/model";
 import { isPoolHarness, membersOf, usePools } from "../data/pools";
 import { useProviderView } from "../data/use-providers";
 import { Card, Section, SkeletonRows } from "../parts";
+import { useSettings } from "../store";
 
 /**
  * 34.11 Account pool (`3148:94294`, revised 2026-12-09): the order new runs use for one harness.
@@ -119,11 +120,28 @@ function PoolRow({ row, index, count, harness, onMove, onRemove, fixture }: {
       <span className="type-small shrink-0 text-text-muted">{row.usage}</span>
       <Pill tone={STATUS_TONE[row.status.tone]}>{row.status.label}</Pill>
       {row.resettable ? (
-        <Button size="sm" variant="outline" onClick={() => notify({ tone: "info", title: "Reset now", body: fixture ? "Design fixture: nothing changed." : "Your provider resets this window. Matrix can't reset it early yet." })}>Reset now</Button>
+        <ResetNow name={row.name} fixture={fixture} />
       ) : null}
       <IconButton icon={X} label={`Remove ${row.name} from the order`} className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100" onClick={() => (fixture ? notify({ tone: "info", title: "Design fixture", body: "Nothing changed." }) : onRemove(row.ref))} />
     </div>
   );
+}
+
+/**
+ * "Reset now" on an account at its limit: asks the provider for the window again right away (a
+ * fresh Provider V3 read with live usage probes) instead of waiting for the next poll. Providers
+ * reset the window itself; when it has reset, the row goes back to Ready and auto-switch can use it.
+ */
+function ResetNow({ name, fixture }: { name: string; fixture: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (fixture) { notify({ tone: "info", title: "Design fixture", body: "Nothing changed." }); return; }
+    setBusy(true);
+    await useSettings.getState().loadProviders({ refresh: true, force: true });
+    setBusy(false);
+    notify({ tone: "info", title: `${name} checked`, body: "Usage is current. It's back in the order once the provider resets its window." });
+  };
+  return <Button size="sm" variant="outline" loading={busy} onClick={() => void run()}>Reset now</Button>;
 }
 
 function AddToOrder({ harness, pool, fixture, onAdd }: { harness: string; pool: AccountPool | null; fixture: boolean; onAdd(candidate: { accountRef: string; label: string; provider: string; kind: PoolMember["kind"] }): void }) {
