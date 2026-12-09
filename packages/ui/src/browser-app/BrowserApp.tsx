@@ -1,7 +1,8 @@
 "use client";
 
-import { Activity, ArrowLeft, ArrowRight, BookOpen, Cloud, Download, Globe2, Laptop, Monitor, PanelLeft, Plus, RotateCw, Server, X } from "lucide-react";
+import { Cloud, Globe2, Laptop, Monitor, Plus, Server, X } from "lucide-react";
 import { BrowserLibraryPane, type BrowserLibrary, type BrowserLibraryTab } from "./BrowserLibrary";
+import { BrowserToolbar, iconButton } from "./BrowserToolbar";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -179,7 +180,6 @@ function NewTabPage({ tab, computers, platform, onPick, onSubmitUrl }: {
   );
 }
 
-const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
 
 /**
  * One Browser app (spec 2787 B-1) for Web Desktop, Web Canvas and Electron
@@ -209,31 +209,6 @@ function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"
   return computer.kind === "this_mac" ? "this_mac" : "routed";
 }
 
-function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: string) => void }) {
-  const [draft, setDraft] = useState<{ tabId: string; url: string; value: string } | null>(null);
-  const value = draft && draft.tabId === tab.tabId && draft.url === tab.url ? draft.value : tab.url;
-  return (
-    <form
-      className="min-w-0 flex-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const filePath = fileBrowserPath(value);
-        const url = filePath !== null ? fileBrowserUrl(filePath) : normalizeBrowserUrl(value);
-        if (url) { setDraft(null); onNavigate(url); }
-      }}
-    >
-      <Input
-        aria-label="Address"
-        data-browser-url
-        value={value}
-        placeholder="Search or enter address"
-        onChange={(event) => setDraft({ tabId: tab.tabId, url: tab.url, value: event.target.value })}
-        className="w-full"
-        style={{ height: 28, padding: "0 8px", fontSize: 13, background: "transparent", border: "none" }}
-      />
-    </form>
-  );
-}
 
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
 
@@ -337,35 +312,17 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
         <button type="button" aria-label="New tab" className={iconButton} onClick={openTab}><Plus size={14} /></button>
       </div>
       {tab ? (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-          <button type="button" aria-label="Back" className={iconButton} disabled><ArrowLeft size={14} /></button>
-          <button type="button" aria-label="Forward" className={iconButton} disabled><ArrowRight size={14} /></button>
-          <button type="button" aria-label="Reload" className={iconButton} disabled={tab.mode === "streamed"}><RotateCw size={14} /></button>
-          <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
-            {tab.mode === "streamed" ? (
-              <span className="min-w-0 flex-1 truncate opacity-70" data-browser-url>
-                {tab.url || "Type the address in the streamed browser below"}
-              </span>
-            ) : (
-              <AddressBar tab={tab} onNavigate={(url) => dispatch({ kind: "navigate", tabId: tab.tabId, url })} />
-            )}
-            <ViaChip computer={computer} mode={tab.mode} />
-          </div>
-          {toolsFor ? (
-            <button type="button" aria-pressed={networkOpen} className={iconButton} aria-label="Network" onClick={() => setNetworkOpen((open) => !open)}><Activity size={14} /></button>
-          ) : null}
-          {library ? (
-            <>
-              <button type="button" className={iconButton} aria-label="Downloads" onClick={() => setLibraryTab("downloads")}><Download size={14} /></button>
-              <button type="button" className={iconButton} aria-label="Bookmarks" onClick={() => setLibraryTab("bookmarks")}><BookOpen size={14} /></button>
-              <button type="button" aria-pressed={libraryTab !== null} className={iconButton} aria-label="Library"
-                style={libraryTab !== null ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}
-                onClick={() => setLibraryTab((open) => open === null ? "bookmarks" : null)}>
-                <PanelLeft size={14} />
-              </button>
-            </>
-          ) : null}
-        </div>
+        <BrowserToolbar
+          tab={tab}
+          via={<ViaChip computer={computer} mode={tab.mode} />}
+          onNavigate={(url) => dispatch({ kind: "navigate", tabId: tab.tabId, url })}
+          network={toolsFor ? { open: networkOpen, onToggle: () => setNetworkOpen((open) => !open) } : undefined}
+          library={library ? {
+            open: libraryTab !== null,
+            onOpen: setLibraryTab,
+            onToggle: () => setLibraryTab((open) => open === null ? "bookmarks" : null),
+          } : undefined}
+        />
       ) : null}
       {tab?.mode === "streamed" && platform === "web" ? (
         <div role="note" className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--accent, #2563eb) 8%, transparent)", color: "var(--accent, #2563eb)" }}>
