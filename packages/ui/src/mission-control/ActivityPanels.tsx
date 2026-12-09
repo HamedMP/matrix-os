@@ -57,7 +57,7 @@ export function PermissionCard({ client, approval, onChanged }: PermissionCardPr
                 sections={[
                   {
                     id: "scope", label: `Always allow "${kind}"`, items: [
-                      { id: "agent", label: `For ${approval.agentLabel} only`, icon: ShieldCheck, shortcut: "mod+enter", onSelect: () => allow("agent") },
+                      { id: "agent", label: `For ${approval.agentLabel} only`, icon: ShieldCheck, shortcut: "Enter", onSelect: () => allow("agent") },
                       { id: "project", label: `All agents in ${approval.projectLabel}`, icon: Users, onSelect: () => allow("project") },
                       { id: "edit", label: "Edit the match…", icon: Pencil, onSelect: () => setEditing(true) },
                     ],

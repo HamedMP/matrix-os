@@ -194,3 +194,10 @@
 .mc-account[data-level="critical"], .mc-account[data-level="out"] { border-color: var(--studio-status-needs-you); }
 .mc-dialog-wide ul.sx-list { gap: 0; }
 .mc-dialog-wide ul.sx-list > .mc-row { min-height: 22px; font: var(--studio-text-small); }
+/* 85.8 approvals: the request reads as one sans line (command included), meta at body size. */
+.mc-approval-title { font: 500 14px/20px var(--studio-font-sans); }
+.mc-approval-title .sx-mono { font: inherit; }
+.mc-approval > .sx-meta { font: var(--studio-text-body); color: var(--studio-text-muted); }
+.mc-approval .sx-row-actions { margin-top: var(--studio-space-1); }
+aside.mc-panel .mc-panel-body { padding: var(--studio-space-4); gap: var(--studio-space-2-5, 10px); }
+aside.mc-panel .mc-panel-body > .mc-title:first-child { font: var(--studio-text-body-strong); margin-bottom: var(--studio-space-1); }
