@@ -124,3 +124,6 @@
   font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-muted);
 }
 [data-studio-active] [data-testid="composer-context-row"] button:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+
+/* "Working for Xs" before the first step (ChatBusyIndicator); a live tool group already shows that header. */
+[data-chat-thread]:has(.st-work[data-running="true"]) .chat-busy { display: none; }
