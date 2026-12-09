@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { OnboardingChatSlot, useMasterChats } from "@matrix-os/ui";
 import { webWs5ChatClient } from "@/components/chat/web-ws5-chat-client";
+import { openWebMasterChatFirst } from "./web-master-chat";
 import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
-  masterChatTreeRows,
+  masterChatTabViews, withoutMasterChats,
   useSidebarCollapsed,
   scopeNewMenu,
 } from "@matrix-os/ui/studio";
@@ -59,6 +60,8 @@ const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
 
 const COMPUTER_ID = "computer:primary";
 const COMPUTER_LABEL = "Main computer";
+/** 5.1: the master chat opens as the first tab once per page load, never again after the owner closes it. */
+let webMasterTabEnsured = false;
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
@@ -115,13 +118,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
   const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
   const computers = useMemo(() => [computer, ...nodeComputers], [computer, nodeComputers]);
-  const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
-  // 5.1 (Figma 3060:17209): the owner's master chats lead the sidebar's Pinned section, global first.
-  const masters = useMasterChats(webWs5ChatClient(), useWebStudioV2Chat() === true);
-  const mastersKey = masters.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
+  // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
+  const masterRows = useMasterChats(webWs5ChatClient(), useWebStudioV2Chat() === true);
+  const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
-  const pinned = useMemo(() => masterChatTreeRows(masters), [mastersKey]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats, pinned }), [computers, selection, collapsed, search, chats, pinned]);
+  const masters = useMemo(() => masterRows, [mastersKey]);
+  const chats = useMemo(() => withoutMasterChats(webChats(chat?.conversations ?? []), masters), [chat?.conversations, masters]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
   const [renameRequest, setRenameRequest] = useState(0);
@@ -159,12 +162,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   }, [terminals.sessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
-  const studioTabs = useMemo(() => tabs.map((tab) => {
+  const studioTabs = useMemo(() => masterChatTabViews(tabs.map((tab) => {
     if (tab.kind !== "terminal" || !openedTerminal) return tab;
     const presence = paneChrome.presenceOf?.(openedTerminal) ?? null;
     const badge = presence?.status === "working" ? "working" as const : presence?.status === "needs-you" ? "needs-you" as const : presence?.status === "done" ? "done" as const : tab.badge;
     return { ...tab, title: paneChrome.titleOf(openedTerminal) ?? tab.title, agent: presence?.agent ?? null, badge };
-  }), [tabs, openedTerminal, paneChrome]);
+  // The Chat tab shows the open conversation; when that is a master chat it reads "Matrix · <scope>" with the globe (5.1).
+  }), (id) => (windows.find((win) => win.id === id)?.path === "__chat__" ? chat?.sessionId : undefined), masters), [tabs, openedTerminal, paneChrome, windows, chat?.sessionId, masters]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   useFocusActivePane(activeId);
@@ -230,7 +234,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const openMatrixModelSettings = useCallback(() => openSettings("agents-providers"), [openSettings]);
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   // Startup restores (Chat, launch links) open behind Settings, so an early Settings open is not closed under the owner.
-  useWebStudioStartup({ ...startup, openSettings, open: openBehind });
+  const startupSettled = useWebStudioStartup({ ...startup, openSettings, open: openBehind });
+  // 5.1: once the saved layout has loaded, a start with no Chat window shows the master chat as the first tab.
+  const globalMasterId = masters.find((row) => row.scope === "global")?.chatId ?? null;
+  const switchConversation = chat?.switchConversation;
+  useEffect(() => {
+    if (!startupSettled || !globalMasterId || !switchConversation || webMasterTabEnsured) return;
+    webMasterTabEnsured = true;
+    openWebMasterChatFirst(globalMasterId, switchConversation);
+  }, [startupSettled, globalMasterId, switchConversation]);
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
   // Project Chat's file, preview and MCP-settings handoffs (Web Desktop supplies the same from Desktop.tsx).
   const projectNavigation = useMemo(() => ({

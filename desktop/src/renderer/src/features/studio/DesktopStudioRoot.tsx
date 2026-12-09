@@ -4,7 +4,7 @@ import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
-  masterChatTreeRows,
+  masterChatTabViews,
   useSidebarCollapsed,
   scopeNewMenu,
 } from "@matrix-os/ui/studio";
@@ -41,13 +41,15 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabScope, desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, ensureMasterChatTabFirst, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioRow, runStudioShortcut, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
+/** 5.1: the master chat tab is added once per app start (a view switch remounts this root; it must not re-add it). */
+let masterTabEnsured = false;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
 
@@ -212,13 +214,20 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // Paired matrix-node machines (spec 2798, Figma 87.x) follow the Matrix computers.
   const nodeComputers = useComputeNodeComputers({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId])), ...nodeComputers], [computer, localComputers, fleet, computerId, nodeComputers]);
-  // 5.1 (Figma 3060:17209): the owner's master chats lead the sidebar's Pinned section, global first.
+  // 5.1 (Figma 3060:17209, t1jb call): the master chat is reached as the first tab, never as a sidebar row.
   const masterClient = useMemo(() => (api ? createWs5ChatClient(desktopWs5Request(api)) : null), [api]);
-  const masters = useMasterChats(masterClient, useDesktopStudioV2Chat() === true);
-  const mastersKey = masters.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
+  const masterRows = useMasterChats(masterClient, useDesktopStudioV2Chat() === true);
+  const mastersKey = masterRows.map((row) => `${row.chatId}\u0000${row.title}`).join("\n");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the rows' content: the hook returns a new [] while off
-  const pinned = useMemo(() => masterChatTreeRows(masters), [mastersKey]);
-  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search, pinned }), [computers, selection, collapsed, search, pinned]);
+  const masters = useMemo(() => masterRows, [mastersKey]);
+  const globalMaster = masters.find((row) => row.scope === "global") ?? null;
+  useEffect(() => {
+    // Once per app start: if the owner closes it later, it stays closed until the next start or a palette command.
+    if (!globalMaster || masterTabEnsured) return;
+    masterTabEnsured = true;
+    ensureMasterChatTabFirst(globalMaster);
+  }, [globalMaster]);
+  const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   // Computer identity (Figma section 89): one deterministic emoji + color per computer, shared by every tab.
   const computerIds = computers.map((entry) => entry.id).join("\n");
@@ -228,11 +237,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const eventTabs = useTerminalAgentEvents((state) => state.tabs);
   const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
   const tabViews = useMemo(
-    () => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
+    // A tab showing a master chat reads "Matrix · <scope>" with the globe (5.1).
+    () => masterChatTabViews(desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
       const presence = presenceOf(tab.sessionName);
       return presence ? { agent: presence.agent, badge: presenceBadge(presence.status) } : null;
-    }),
-    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf],
+    }), (id) => visibleTabs.find((tab) => tab.id === id)?.chatId, masters),
+    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf, masters],
   );
   // Studio palette (3b.9): open terminals and chats under Recent, registered Studio commands under Actions.
   const paletteOpen = useStudioTabsView((s) => s.paletteOpen);

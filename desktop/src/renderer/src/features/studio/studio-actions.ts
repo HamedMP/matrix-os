@@ -214,6 +214,19 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
  * Opens a sidebar row as a Studio tab: This Mac / SSH terminals through the local engine, the current
  * computer's terminals by address, projects as project tabs. Other computers' sessions open with B4.
  */
+/**
+ * 5.1 (Figma `3060:17209`, t1jb call): the master chat is the first tab. Adds it at the front, in the background,
+ * unless a tab already shows it; the tabs store then restores it in place.
+ */
+export function ensureMasterChatTabFirst(master: { chatId: string; title: string }): void {
+  if (useTabs.getState().tabs.some((tab) => tab.chatId === master.chatId)) return;
+  const id = useTabs.getState().openTabInBackground({ kind: "chat", title: master.title, chatId: master.chatId, chatView: "conversation", closable: false });
+  useTabs.setState((state) => {
+    const tab = state.tabs.find((entry) => entry.id === id);
+    return tab ? { tabs: [tab, ...state.tabs.filter((entry) => entry.id !== id)] } : state;
+  });
+}
+
 export function openStudioRow(row: SidebarRow, currentComputerId: string): void {
   const open = useTabs.getState().openTab;
   if (row.type === "session" && (row.computerId === "local" || row.computerId.startsWith("ssh:"))) {
