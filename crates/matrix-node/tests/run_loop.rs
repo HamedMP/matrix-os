@@ -180,12 +180,47 @@ fn chores_run_at_start_and_then_about_once_a_minute() {
                 "x86_64",
             ),
             reach: Box::new(|| Reach { user: None, ssh: None, tailscale: None }),
-            chores: Some(Box::new(|now_ms| ran.push(now_ms))),
+            chores: Some(Box::new(|now_ms| {
+                ran.push(now_ms);
+                false
+            })),
             logger: &logger,
         };
         daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: 130_000 }).expect("loop");
     }
     assert_eq!(ran, vec![0, 60_000, 120_000]);
+}
+
+#[test]
+fn a_chore_that_changes_how_the_machine_is_reached_is_reported_at_once() {
+    let platform = ok_platform();
+    let fixture = fixture(&platform.url);
+    let mut log: Vec<u8> = Vec::new();
+    let logger = Logger::new(Level::Error, &mut log);
+    let node = NodeRecord::load(&fixture.paths).expect("load").expect("paired");
+    let looked = std::cell::Cell::new(0u32);
+    {
+        let mut daemon = Daemon {
+            paths: &fixture.paths,
+            client: PlatformClient::new(&node.platform_url),
+            node,
+            identity: Identity::load(&fixture.paths).expect("load").expect("key"),
+            monitor: Monitor::new(
+                Box::new(ScriptedSampler { calls: 0, make: Box::new(|_| busy()) }),
+                "x86_64",
+            ),
+            reach: Box::new(|| {
+                looked.set(looked.get() + 1);
+                Reach { user: None, ssh: None, tailscale: None }
+            }),
+            // Something about reachability changed at the one-minute chore.
+            chores: Some(Box::new(|now_ms| now_ms == 60_000)),
+            logger: &logger,
+        };
+        daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: 100_000 }).expect("loop");
+    }
+    // Once at start and once more at 60 s, well inside the usual five minutes.
+    assert_eq!(looked.get(), 2);
 }
 
 #[test]

@@ -82,6 +82,10 @@ impl TsPaths {
         self.dir.join("tailscaled.sock")
     }
 
+    fn pid_file(&self) -> PathBuf {
+        self.dir.join("tailscaled.pid")
+    }
+
     fn prepare(&self) -> Result<()> {
         if self.socket().as_os_str().len() > SOCKET_PATH_LIMIT {
             return Err(Error::local(format!(
@@ -121,6 +125,7 @@ pub fn reach(paths: &NodePaths, env: EnvLookup<'_>) -> Option<TailscaleReach> {
 /// A running `tailscaled`, stopped when this is dropped.
 pub struct Daemon {
     child: Child,
+    pid_file: PathBuf,
 }
 
 impl Daemon {
@@ -140,9 +145,21 @@ impl Daemon {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        // Linux ends the daemon when this process dies, however it dies.
+        #[cfg(target_os = "linux")]
+        // SAFETY: prctl is async-signal-safe and only sets a flag on the
+        // child before it becomes tailscaled.
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
         let child =
             command.spawn().map_err(|err| Error::local(format!("tailscaled could not be started: {err}")))?;
-        let mut daemon = Daemon { child };
+        // Remembered so a later node can stop it if this one is killed.
+        let _ = fsutil::write_private_atomic(&ts.pid_file(), format!("{}\n", child.id()).as_bytes());
+        let mut daemon = Daemon { child, pid_file: ts.pid_file() };
         let deadline = Instant::now() + DAEMON_READY;
         while status(cli, Some(&ts.socket())).is_none() {
             if !daemon.alive() || Instant::now() >= deadline {
@@ -177,7 +194,40 @@ impl Drop for Daemon {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = fsutil::remove_file_if_exists(&self.pid_file);
     }
+}
+
+/// Stops a daemon an earlier node started and never stopped (it was
+/// killed). Only a process that is still `tailscaled` on this node's own
+/// socket is signalled.
+fn stop_left_over(ts: &TsPaths) {
+    let Ok(Some(bytes)) = fsutil::read_private_file(&ts.pid_file(), 32) else {
+        return;
+    };
+    let pid = String::from_utf8_lossy(&bytes).trim().parse::<i32>().ok().filter(|pid| *pid > 1);
+    if let Some(pid) = pid {
+        let mut ps = Command::new("ps");
+        ps.args(["-o", "command=", "-p", &pid.to_string()]);
+        let ours = run_with_timeout(&mut ps, STATUS_TIMEOUT)
+            .is_ok_and(|output| output.stdout.contains(&format!("--socket={}", ts.socket().display())));
+        if ours {
+            // SAFETY: kill only sends a signal; the process was just
+            // confirmed to be the daemon on this node's socket.
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+        }
+    }
+    let _ = fsutil::remove_file_if_exists(&ts.pid_file());
+}
+
+/// A tailnet makes this machine reachable from outside, so a device
+/// policy must allow both Tailscale and remote access.
+fn policy_allows(env: EnvLookup<'_>) -> Result<()> {
+    let policy = policy::load(env);
+    policy.check(Action::Tailscale)?;
+    policy.check(Action::RemoteAccess)
 }
 
 fn not_installed() -> Error {
@@ -203,7 +253,12 @@ impl<'a> Upkeep<'a> {
     /// Returns whether the node's own daemon is running after this turn.
     pub fn tick(&mut self) -> bool {
         if !self.wanted() {
-            self.daemon = None;
+            if self.daemon.take().is_none() {
+                let ts = TsPaths::new(&self.paths);
+                if fsutil::is_real_dir(&ts.dir) {
+                    stop_left_over(&ts);
+                }
+            }
             return false;
         }
         if self.daemon.as_mut().is_some_and(Daemon::alive) {
@@ -223,7 +278,7 @@ impl<'a> Upkeep<'a> {
 
     fn wanted(&self) -> bool {
         let enabled = Config::load(&self.paths, &|_| None).is_ok_and(|config| config.tailscale_userspace);
-        if !enabled || policy::load(self.env).check(Action::Tailscale).is_err() {
+        if !enabled || policy_allows(self.env).is_err() {
             return false;
         }
         // Already on a tailnet through the system's Tailscale: one is enough.
@@ -332,7 +387,7 @@ pub fn command(
                     .filter(|_| fsutil::is_real_dir(&ts.dir))
                     .and_then(|cli| status(cli, Some(&own_socket))),
                 login_server: ctx.config.tailscale_login_server.clone(),
-                policy_allows: policy::load(ctx.env).check(Action::Tailscale).is_ok(),
+                policy_allows: policy_allows(ctx.env).is_ok(),
             };
             if *json {
                 let mut text = serde_json::to_string_pretty(&report)
@@ -344,7 +399,7 @@ pub fn command(
             }
         }
         TailscaleCommand::On { login_server, auth_key_file } => {
-            policy::load(ctx.env).check(Action::Tailscale)?;
+            policy_allows(ctx.env)?;
             let (Some(cli), Some(_)) = (&programs.cli, &programs.daemon) else {
                 return Err(not_installed());
             };
@@ -406,7 +461,9 @@ pub fn command(
                 .unwrap_or_default();
             format!(
                 "This machine is on your tailnet{name}. The running node keeps it connected; start it with \
-                 `matrix-node start` if it is not running.\n"
+                 `matrix-node start` if it is not running.\n\
+                 Devices that your tailnet's access rules let through can reach this machine's services, \
+                 including ones that only listen on localhost.\n"
             )
         }
         TailscaleCommand::Off => {

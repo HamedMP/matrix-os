@@ -138,6 +138,7 @@ fn switching_it_on_signs_in_through_a_user_space_daemon_and_remembers_the_choice
         "{}",
         stdout(&on)
     );
+    assert!(stdout(&on).contains("including ones that only listen on localhost"), "{}", stdout(&on));
 
     // The daemon ran in user-space mode, with everything under the node's state.
     let daemon = machine.read("daemon-args");
@@ -275,6 +276,18 @@ fn the_running_node_keeps_the_daemon_up_exactly_while_it_is_wanted() {
     assert!(upkeep.tick());
     drop(upkeep);
     assert!(!running.exists(), "stopped with the node");
+
+    // A node that was killed outright never got to stop its daemon. The
+    // next node stops it once it is no longer wanted.
+    let mut killed = Upkeep::new(&paths, &env);
+    assert!(killed.tick());
+    std::mem::forget(killed);
+    assert!(running.exists());
+    assert!(machine.run(&["tailscale", "off"]).status.success());
+    let mut next = Upkeep::new(&paths, &env);
+    assert!(!next.tick());
+    wait_until("the left-over daemon to stop", || !running.exists());
+    assert!(!machine.ts().join("tailscaled.pid").exists());
 }
 
 #[test]
@@ -297,5 +310,19 @@ fn device_policy_can_forbid_switching_it_on() {
     assert_eq!(on.status.code(), Some(1));
     assert!(stderr(&on).contains("Tailscale is disabled by Acme IT device policy"), "{}", stderr(&on));
     assert!(machine.config().is_none());
+    assert!(!machine.ts().exists());
+
+    // A tailnet is remote access: a policy that forbids that forbids this,
+    // even when it says nothing about Tailscale.
+    std::fs::write(&policy, r#"{"version":1,"allowRemoteAccess":false}"#).expect("policy");
+    let on = node(machine.home.path(), "http://127.0.0.1:9")
+        .env("PATH", "/usr/bin:/bin")
+        .env("MATRIX_NODE_TAILSCALE_BIN_DIR", machine.bin())
+        .env("MATRIX_NODE_DEVICE_POLICY_FILE", &policy)
+        .args(["tailscale", "on"])
+        .output()
+        .expect("run");
+    assert_eq!(on.status.code(), Some(1));
+    assert!(stderr(&on).contains("Remote access is disabled"), "{}", stderr(&on));
     assert!(!machine.ts().exists());
 }

@@ -210,7 +210,8 @@ pub struct Daemon<'a, 'sink> {
     pub reach: Box<dyn FnMut() -> Reach + 'a>,
     /// Housekeeping beside reporting (keeping herdr-core up), called with
     /// the monotonic clock at start and then about once a minute.
-    pub chores: Option<Box<dyn FnMut(u64) + 'a>>,
+    /// Returns true when how this machine can be reached may have changed.
+    pub chores: Option<Box<dyn FnMut(u64) -> bool + 'a>>,
     pub logger: &'a Logger<'sink>,
 }
 
@@ -260,7 +261,12 @@ impl Daemon<'_, '_> {
             let now = pacer.now_ms();
             if now >= next_chores {
                 if let Some(chores) = &mut self.chores {
-                    chores(now);
+                    if chores(now) {
+                        // Do not report a transport that just came or went
+                        // from a reading up to five minutes old.
+                        reach = (self.reach)();
+                        reach_at = now;
+                    }
                 }
                 next_chores = now + CHORES_INTERVAL_MS;
             }
@@ -471,6 +477,7 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
     let mut tailscale = crate::tailscale::Upkeep::new(&ctx.paths, env);
     let reach_paths = ctx.paths.clone();
+    let mut tailscale_up: Option<bool> = None;
     let logger = ctx.logger;
     let mut daemon = Daemon {
         paths: &ctx.paths,
@@ -484,7 +491,10 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
             if let Some(state) = herdr_core.tick(now_ms) {
                 logger.info("herdr_core", &[("state", serde_json::json!(state))]);
             }
-            tailscale.tick();
+            let up = tailscale.tick();
+            let changed = tailscale_up != Some(up);
+            tailscale_up = Some(up);
+            changed
         })),
         logger: ctx.logger,
     };
