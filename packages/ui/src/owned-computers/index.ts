@@ -1,5 +1,6 @@
 export { OwnedComputersPanel, type OwnedComputersPanelProps } from "./OwnedComputersPanel";
 export { HostedComputerRow } from "./HostedComputerRow";
+export { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 export {
   OWNED_COMPUTERS_PATH,
   OWNED_COMPUTER_INSTALL_COMMAND,

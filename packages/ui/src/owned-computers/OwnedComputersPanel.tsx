@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Button } from "../Button";
 import { Crown, Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
-import { Pill } from "../studio/primitives/Pill";
+import { ComputerStatusPill } from "./ComputerStatusPill";
 import { Menu } from "../studio/shell/Menu";
 import { Input } from "../Input";
 import { Dialog } from "../Dialog";
@@ -17,7 +17,6 @@ import {
   createOwnedComputersClient,
   ownedComputerLastSeenLabel,
   ownedComputerPlatformLabel,
-  ownedComputerStatusLabel,
   ownedComputersAtLimit,
   replaceOwnedComputer,
   withoutOwnedComputer,
@@ -231,7 +230,6 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
       <div className="mx-computers__head">
         <div className="min-w-0">
           <h3>Your computers</h3>
-          <p>Free on your own laptop or server · {list.computers.length} of {list.limit} used.</p>
         </div>
         <div className="mx-computers__actions">
           {/* Figma 3g.8 shows only Add; host choice and refresh stay one quiet icon away. */}
@@ -239,8 +237,8 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
           <IconButton icon={RefreshCw} label="Refresh" onClick={() => load("background")} />
           {onPairNode ? (
             // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
-            <Menu label="Add a computer" align="end" trigger={
-              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add a computer</Button>
+            <Menu label="Add computer" align="end" trigger={
+              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
             } sections={[{ id: "add", items: [
               { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
               { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
@@ -254,7 +252,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
               aria-describedby={atLimit ? "owned-computers-limit" : undefined}
               onClick={() => setShowInstall((value) => !value)}
             >
-              <Plus aria-hidden size={12} />Add a computer
+              <Plus aria-hidden size={12} />Add computer
             </Button>
           ) : null}
         </div>
@@ -381,9 +379,7 @@ function OwnedComputerRow({
         </div>
         {draft === null ? (
           <div className="mx-computers__row-actions">
-            <Pill tone={computer.status === "online" ? "done" : computer.status === "offline" ? "neutral" : "working"}>
-              {computer.status === "online" ? "Connected" : ownedComputerStatusLabel(computer.status)}
-            </Pill>
+            <ComputerStatusPill status={computer.status === "online" ? "connected" : computer.status === "offline" ? "offline" : "connecting"} />
             <IconButton icon={Pencil} label={`Rename ${computer.name}`} disabled={busy} onClick={() => setDraft(computer.name)} />
             <IconButton icon={Trash2} label={`Remove ${computer.name}`} disabled={busy} onClick={onRemove} />
           </div>

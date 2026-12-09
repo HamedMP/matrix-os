@@ -170,8 +170,12 @@ describe("OwnedComputersPanel", () => {
     const list = screen.getByRole("list", { name: "Connected computers" });
     expect(list.closest(".mx-settings-card")).not.toBeNull();
     const rows = within(list).getAllByRole("listitem");
-    expect(within(rows[0]!).getByText("Connected", { selector: ".st-pill" })).toBeTruthy();
+    // Figma pill: status dot + monitor mark + label.
+    const connected = within(rows[0]!).getByText("Connected", { selector: ".st-pill" });
+    expect(connected.querySelector(".mx-computer-pill__dot")).not.toBeNull();
+    expect(connected.querySelector(".mx-computer-pill__icon")).not.toBeNull();
     expect(within(rows[1]!).getByText("Offline", { selector: ".st-pill" })).toBeTruthy();
+    expect(screen.queryByText(/of 3 used/)).toBeNull();
     expect(screen.getAllByText("To update this computer, run the install command on it again.")).toHaveLength(1);
   });
 
@@ -257,7 +261,7 @@ describe("OwnedComputersPanel", () => {
     const onPairNode = vi.fn();
     render(<OwnedComputersPanel scope="a" onPairNode={onPairNode}
       transport={transport([computer(), computer({ machineId: ID_B }), computer({ machineId: ID_C })])} />);
-    const add = await screen.findByRole("button", { name: /Add a computer/ });
+    const add = await screen.findByRole("button", { name: "Add computer" });
     expect((add as HTMLButtonElement).disabled).toBe(false);
     fireEvent.keyDown(add, { key: "Enter" });
     expect(screen.getByRole("menuitem", { name: "Install on a computer" }).getAttribute("aria-disabled")).toBe("true");
@@ -267,14 +271,14 @@ describe("OwnedComputersPanel", () => {
 
   it("disables adding at the limit and explains why", async () => {
     render(<OwnedComputersPanel scope="a" transport={transport([computer(), computer({ machineId: ID_B }), computer({ machineId: ID_C })])} />);
-    const add = await screen.findByRole("button", { name: "Add a computer" });
+    const add = await screen.findByRole("button", { name: "Add computer" });
     expect((add as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/You can connect up to 3 of your own computers/)).toBeTruthy();
   });
 
   it("shows the install command when adding below the limit", async () => {
     render(<OwnedComputersPanel scope="a" transport={transport([computer()])} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add a computer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add computer" }));
     expect(screen.getByText(OWNED_COMPUTER_INSTALL_COMMAND)).toBeTruthy();
   });
 
@@ -433,7 +437,7 @@ describe("OwnedComputersPanel trailing rows", () => {
     const list = await screen.findByRole("list", { name: "Connected computers" });
     expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
     expect(screen.queryByText("Use your own computer, free")).toBeNull();
-    expect(screen.getByRole("button", { name: /Add a computer/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add computer" })).toBeTruthy();
   });
 
   it("keeps the empty pitch when there are no nodes either", async () => {
