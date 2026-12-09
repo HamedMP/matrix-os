@@ -8,6 +8,13 @@ import { connectionDetail, SwarmOverview } from "../../../packages/ui/src/agents
 import { registerSwarmStudio } from "../../../packages/ui/src/agents/register-swarm";
 import { studioCommands, tabSurfaces } from "../../../packages/ui/src/studio/registry/registries";
 
+// The approval card is the real one elsewhere (approvals-ui); here it stands in so Swarm's own layout is what's tested.
+const approvalCard = vi.hoisted(() => ({ on: false }));
+vi.mock("../../../packages/ui/src/agents/inbox-actions", async (original) => ({
+  ...(await original<object>()),
+  approvalFor: () => (approvalCard.on ? <section aria-label="Approval">Run pnpm install</section> : undefined),
+}));
+
 // Outcome (Figma 5.2): every agent on every computer in one list, grouped by computer, filterable by status
 // and name; a waiting agent shows its question inline and can be answered or opened from the row.
 // Faults detected: agents from another computer missing, the status filter or search not narrowing the list,
@@ -52,5 +59,22 @@ describe("Swarm overview (5.2)", () => {
     expect(tabSurfaces.get("builtin:__swarm__")?.title).toBe("Swarm");
     studioCommands.get("agents.swarm.open")!.run();
     expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__swarm__" }, { title: "Swarm", focus: true });
+  });
+
+  // Figma 5.2: a waiting approval shows its command once, in the approval card. Fault detected: the prompt
+  // line repeated above the card's own command.
+  it("shows an approval's prompt only in its approval card", async () => {
+    const store = createAgentsFixtureStore();
+    approvalCard.on = true;
+    try {
+      await waitFor(() => expect(store.getSnapshot().every((computer) => computer.nodesStatus === "ready")).toBe(true));
+      render(<SwarmOverview store={store} onOpen={vi.fn()} />);
+      const question = screen.getByRole("group", { name: "ux-pass needs you" });
+      expect(within(question).getByRole("region", { name: "Approval" })).toBeVisible();
+      expect(within(question).queryByText("Wants to edit 3 files in shell/src/components")).toBeNull();
+    } finally {
+      approvalCard.on = false;
+      store.stop();
+    }
   });
 });

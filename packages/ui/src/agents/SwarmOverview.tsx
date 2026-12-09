@@ -57,7 +57,8 @@ function Question({ store, computer, node, item, onOpen }: { store: AgentsInboxS
     }
   }
   return <div role="group" aria-label={`${node.name} needs you`} className="agents-swarm-question">
-    <p>{item.preview ?? item.title}</p>
+    {/* An approval card already shows its command (Figma 5.2); the line is for questions. */}
+    {approval ? null : <p>{item.preview ?? item.title}</p>}
     <div className="agents-swarm-question-actions">
       {approval}
       <input aria-label={`Reply to ${node.name}`} className="agents-swarm-reply" value={reply} maxLength={4000} disabled={state === "sending"}
