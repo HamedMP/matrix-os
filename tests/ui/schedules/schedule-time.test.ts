@@ -5,7 +5,7 @@
 // previous-week run named like this week's, seconds padded wrongly, a weekday set that compiles to
 // the wrong cron, and a preview that includes today's slot after it has passed.
 import { describe, expect, it } from "vitest";
-import { cronForDays, durationLabel, nextRunsPreview, whenLabel } from "../../../packages/ui/src/schedules/schedule-time.js";
+import { cronForDays, durationLabel, nextCronOccurrence, nextRunsPreview, whenLabel } from "../../../packages/ui/src/schedules/schedule-time.js";
 
 const TZ = "Europe/Berlin";
 // Wednesday 9 Dec 2026, 09:02:30 in Berlin.
@@ -50,5 +50,25 @@ describe("weekly schedule helpers (3e.3)", () => {
     expect(nextRunsPreview([1, 2, 3, 4, 5], "09:00", NOW, TZ)).toBe("Thu, Fri, Mon 09:00");
     expect(nextRunsPreview([1, 2, 3, 4, 5], "18:00", NOW, TZ)).toBe("Wed, Thu, Fri 18:00");
     expect(nextRunsPreview([], "09:00", NOW, TZ)).toBe("");
+  });
+});
+
+describe("nextCronOccurrence (the Next column for cron jobs)", () => {
+  it("finds the next run in the job's own zone, skipping today's slot once it has passed", () => {
+    expect(nextCronOccurrence("0 9 * * 1-5", TZ, NOW)).toBe("2026-12-10T08:00:00.000Z");
+    expect(nextCronOccurrence("0 18 * * 1-5", TZ, NOW)).toBe("2026-12-09T17:00:00.000Z");
+    expect(nextCronOccurrence("0 2 * * *", TZ, NOW)).toBe("2026-12-10T01:00:00.000Z");
+    expect(nextCronOccurrence("0 15 * * 5", TZ, NOW)).toBe("2026-12-11T14:00:00.000Z");
+    expect(nextCronOccurrence("30 9 * * 1,3", "America/New_York", NOW)).toBe("2026-12-09T14:30:00.000Z");
+  });
+
+  it("follows daylight saving time in the zone", () => {
+    // Berlin moves to summer time on 29 Mar 2026 at 02:00 → 03:00.
+    expect(nextCronOccurrence("0 9 * * *", TZ, new Date("2026-03-28T12:00:00Z"))).toBe("2026-03-29T07:00:00.000Z");
+  });
+
+  it("returns null for expressions it can't read safely", () => {
+    expect(nextCronOccurrence("*/5 * * * *", TZ, NOW)).toBeNull();
+    expect(nextCronOccurrence("0 9 1 * *", TZ, NOW)).toBeNull();
   });
 });

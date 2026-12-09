@@ -82,3 +82,36 @@ export function nextRunsPreview(days: readonly number[], clock: string, now: Dat
   }
   return `${picked.join(", ")} ${clock}`;
 }
+
+/** The UTC instant of `dayNumber` at `hour:minute` wall time in `timeZone` (two passes settle DST). */
+function zonedInstant(dayNumber: number, hour: number, minute: number, timeZone: string): number {
+  const wall = dayNumber * DAY_MS + (hour * 60 + minute) * 60_000;
+  let guess = wall;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const seen = zoned(new Date(guess), timeZone);
+    const seenWall = seen.dayNumber * DAY_MS + (seen.hour * 60 + Number(seen.clock.slice(3))) * 60_000;
+    guess += wall - seenWall;
+  }
+  return guess;
+}
+
+/**
+ * The next run of a "minute hour * * days" cron in its zone, as an ISO instant, for the Next column (3e.2).
+ * Other shapes (steps, day-of-month) return null rather than a guess.
+ */
+export function nextCronOccurrence(expr: string, timeZone: string, now: Date): string | null {
+  const [minute, hour, dayOfMonth, month, weekday] = expr.trim().split(/\s+/);
+  if (dayOfMonth !== "*" || month !== "*" || !/^\d{1,2}$/.test(minute ?? "") || !/^\d{1,2}$/.test(hour ?? "")) return null;
+  const days = weekday === "*" ? [0, 1, 2, 3, 4, 5, 6]
+    : weekday === "1-5" ? [1, 2, 3, 4, 5]
+      : /^[0-6](,[0-6])*$/.test(weekday ?? "") ? weekday!.split(",").map(Number) : null;
+  if (!days) return null;
+  const wanted = new Set(days);
+  const today = zoned(now, timeZone);
+  for (let offset = 0; offset < 8; offset += 1) {
+    if (!wanted.has((today.weekday + offset) % 7)) continue;
+    const at = zonedInstant(today.dayNumber + offset, Number(hour), Number(minute), timeZone);
+    if (at > now.getTime()) return new Date(at).toISOString();
+  }
+  return null;
+}

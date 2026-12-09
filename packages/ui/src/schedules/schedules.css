@@ -27,7 +27,8 @@
 .sch-col-name strong { display: block; font: var(--studio-text-body-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sch-col-name > span:not(.sch-inline-alert) { display: block; font: var(--studio-text-small); color: var(--studio-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sch-col-when, .sch-col-last { white-space: nowrap; }
-.sch-col-when svg { width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; color: var(--studio-text-muted); }
+/* The shell resets svg to display:block; keep the clock inline with its text (3e.2). */
+.sch-col-when svg { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; color: var(--studio-text-muted); }
 .sch-col-last { display: table-cell; }
 .sch-col-last .st-status { margin-right: 6px; vertical-align: -2px; }
 .sch-col-next { color: var(--studio-text-muted); white-space: nowrap; }

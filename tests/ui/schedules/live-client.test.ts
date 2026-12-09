@@ -51,14 +51,14 @@ describe("live schedule client", () => {
       "GET /api/bot-routines": () => json(center([routine(1), routine(2, { status: "paused" }), routine(3, { status: "archived" })])),
       "GET /api/cron": () => json([cronJob]),
     });
-    const { items } = await createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer }).list();
+    const { items } = await createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer, now: () => new Date("2026-12-09T09:02:30+01:00") }).list();
     expect(items.map((s) => s.name)).toEqual(["Weekday repo audit", "Morning brief", "Nightly soak test"]);
     const [audit, brief, soak] = items;
     expect(audit).toMatchObject({ trigger: { kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" }, enabled: true, revision: 3, nextAt: "2026-12-10T08:00:00.000Z", runsOn: { label: "Main computer" } });
     expect(audit!.lastRun).toMatchObject({ status: "succeeded", durationMs: 180_000, chatId: "chat_routine1" });
     expect(brief).toMatchObject({ enabled: false });
     expect(brief!.lastRun).toMatchObject({ status: "failed", summary: "Failed: model unavailable" });
-    expect(soak).toMatchObject({ trigger: { kind: "cron", expr: "0 2 * * *" }, enabled: true, pausable: true, target: { label: "Matrix" } });
+    expect(soak).toMatchObject({ trigger: { kind: "cron", expr: "0 2 * * *" }, enabled: true, pausable: true, target: { label: "Matrix" }, nextAt: "2026-12-10T02:00:00.000Z" });
     expect(soak!.lastRun).toMatchObject({ startedAt: "2026-12-09T01:00:00.000Z", summary: "Sent to Matrix" });
   });
 
