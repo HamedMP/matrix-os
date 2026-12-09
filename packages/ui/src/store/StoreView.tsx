@@ -169,7 +169,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
     case "my-apps":
       // An install that finishes while My apps is open shows up (reloaded in place, Undo kept).
       return <MyApps refresh={listingRevision} client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome}
-        onOpenListing={id => setRoute(current => ({ kind: "listing", id, from: current }))} />;
+        onOpenListing={id => setRoute({ kind: "listing", id, from: route })} />;
     case "search":
       return <SearchRoute key={route.worksWith?.join(",") ?? ""} client={client} q={route.q} initialWorksWith={route.worksWith} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
     case "category":

@@ -56,6 +56,12 @@ describe("Listing analytics (Figma 79.19)", () => {
     expect(onNewVersion).toHaveBeenCalledOnce();
   });
 
+  it("a live listing without a version record still renders its banner", () => {
+    render(<StoreListingAnalyticsView listing={{ ...listing, latest: null } as unknown as StorePublisherListing} analytics={{ status: "ready", value: analytics }} onBack={() => undefined} />);
+    expect(screen.getByText("Garden Planner is live in the Matrix Store")).toBeTruthy();
+    expect(screen.getByText("Public")).toBeTruthy();
+  });
+
   it("without analytics it shows the listing's own totals and says the rest isn't recorded yet, never zeros", () => {
     render(<StoreListingAnalyticsView listing={listing} analytics={{ status: "ready", value: null }} onBack={() => undefined} />);
     const installs = screen.getByRole("region", { name: "Installs" });

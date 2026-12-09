@@ -38,7 +38,7 @@ export function StoreListingAnalyticsView({ listing, analytics, onBack, onNewVer
           <Check size={16} aria-hidden="true" />
           <span>
             <strong>{listing.name} is live in the Matrix Store</strong>
-            <span className="mxst-muted">{listing.latest.decidedAt ? `Published ${shortDate(listing.latest.decidedAt)} · ` : ""}version {listing.latest.version} · {VISIBILITY_LABEL[listing.visibility]}</span>
+            <span className="mxst-muted">{[listing.latest?.decidedAt ? `Published ${shortDate(listing.latest.decidedAt)}` : null, listing.latest ? `version ${listing.latest.version}` : null, VISIBILITY_LABEL[listing.visibility]].filter(Boolean).join(" · ")}</span>
           </span>
         </div>
       ) : null}
