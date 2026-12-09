@@ -4,8 +4,8 @@ import { NoAccountsDialog, type NoAccountsOption } from "../../ai-accounts/NoAcc
 import { AccountPoolGallery } from "./AccountPoolGallery.js";
 
 const options: readonly NoAccountsOption[] = [
-  { id: "handoff", title: "Switch to Codex on your ChatGPT plan", detail: "Hand off with a summary of this session.", hint: "61% used" },
-  { id: "matrix_credit", title: "Use Matrix AI credit · GLM 5.3 Flash", detail: "Continue this session with Matrix AI credit.", hint: "$7.40 left" },
+  { id: "handoff", title: "Switch to Codex on your ChatGPT plan", detail: "Hand off with a summary of this session.", hint: "61% used", targetHarness: "codex" },
+  { id: "matrix_credit", title: "Use Matrix AI credit · DeepSeek V4.1 Flash", detail: "Continue this session with Matrix AI credit.", hint: "$7.40 left" },
   { id: "wait", title: "Wait for the reset", detail: "Continue automatically when the limit resets.", hint: "1h 12m" },
 ];
 
@@ -24,7 +24,7 @@ export function ExhaustedAccountsGallery() {
       interacted.current = true;
       setView("dialog");
     }}>Preview no accounts left</Button>}
-    {view === "dialog" && <NoAccountsDialog harnessLabel="Claude" sessionLabel="This session" options={options}
+    {view === "dialog" && <NoAccountsDialog harnessLabel="Claude" sessionLabel="release-notes" exhaustedAccounts={["Personal", "Team"]} options={options}
       onContinue={() => setView("preview")} onKeepPaused={() => setView("preview")} onAddAccount={() => setView("accounts")} />}
   </section>;
 }
