@@ -79,14 +79,14 @@ describe("AccountPoolCard", () => {
   it("waits 5 s before removing, and Undo cancels it", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
-    await screen.findByText("key-a");
+    await screen.findByRole("button", { name: "Remove key-a" });
     vi.useFakeTimers();
     fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
     expect(screen.queryByText("key-a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
     expect(api.remove).not.toHaveBeenCalled();
-    expect(screen.getByText("key-a")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove key-a" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
     await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
     expect(api.remove).toHaveBeenCalledWith(id(1));
@@ -95,8 +95,9 @@ describe("AccountPoolCard", () => {
   it("adds Matrix AI credit from the candidates", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
-    const select = await screen.findByRole("combobox", { name: "Add an account" });
-    fireEvent.change(select, { target: { value: "matrix-ai-credit" } });
+    const add = await screen.findByRole("button", { name: "Add account" });
+    fireEvent.keyDown(add, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Matrix AI credit" }));
     await act(async () => undefined);
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
   });
