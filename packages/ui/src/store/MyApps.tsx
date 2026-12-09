@@ -64,9 +64,10 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
 
+  // A failed restore stays readable for twice the Undo window, and can be dismissed sooner.
   useEffect(() => {
-    if (!undo || undo.status !== "idle") return;
-    const timer = setTimeout(() => setUndo(null), STORE_UNDO_MS);
+    if (!undo || undo.status === "restoring") return;
+    const timer = setTimeout(() => setUndo(null), undo.status === "failed" ? 2 * STORE_UNDO_MS : STORE_UNDO_MS);
     return () => clearTimeout(timer);
   }, [undo]);
 
@@ -88,14 +89,14 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
   };
 
   return <MyAppsBody state={state} reload={reload} updateItems={updateItems} updatesFailed={updates.status === "error"} onReloadUpdates={reloadUpdates} client={client} port={port} inventory={inventory} row={row} setRow={setRow}
-    uninstall={uninstall} error={error} undo={undo} restore={restore} onBrowse={onBrowse} onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />;
+    uninstall={uninstall} error={error} undo={undo} restore={restore} onDismissUndo={() => setUndo(null)} onBrowse={onBrowse} onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />;
 }
 
 
-function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates, client, port, inventory, row, setRow, uninstall, error, undo, restore, onBrowse, onUpdated }: {
+function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates, client, port, inventory, row, setRow, uninstall, error, undo, restore, onDismissUndo, onBrowse, onUpdated }: {
   state: Loadable<StoreInstalledPage>; reload(): void; updateItems: StoreUpdate[]; updatesFailed: boolean; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">;
   inventory: readonly StoreConnection[] | null | undefined; row: RowState; setRow(row: RowState): void; uninstall(app: StoreInstalledApp): void;
-  error: string | null; undo: Undo | null; restore(undo: Undo): void; onBrowse(): void; onUpdated(): void;
+  error: string | null; undo: Undo | null; restore(undo: Undo): void; onDismissUndo(): void; onBrowse(): void; onUpdated(): void;
 }) {
   if (state.status === "loading") return <div className="mxst-pending" aria-busy="true" />;
   if (state.status === "error") {
@@ -125,7 +126,9 @@ function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates
       {undo ? (
         <div className="mxst-toast" role="status">
           {undo.status === "failed" ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
-          {undo.status !== "failed" ? <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button> : null}
+          {undo.status === "failed"
+            ? <Button variant="ghost" size="sm" onClick={onDismissUndo}>Dismiss</Button>
+            : <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button>}
         </div>
       ) : null}
     </section>
