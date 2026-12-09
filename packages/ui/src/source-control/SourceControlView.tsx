@@ -24,6 +24,8 @@ export function SourceControlView({ port, onOpenFile }: SourceControlViewProps) 
   const expanded = expandedState ?? (files[0] ? [files[0].path] : []);
   const activePath = view.selectedPath ?? files[0]?.path ?? null;
   const activeIndex = files.findIndex((file) => file.path === activePath);
+  const expandedSet = new Set(expanded);
+  const viewedSet = new Set(viewed);
 
   const toggle = (path: string) => setExpanded(expanded.includes(path) ? expanded.filter((entry) => entry !== path) : [...expanded, path]);
   const reveal = (path: string) => {
@@ -52,8 +54,8 @@ export function SourceControlView({ port, onOpenFile }: SourceControlViewProps) 
               onNext={activeIndex >= 0 && activeIndex < files.length - 1 ? () => reveal(files[activeIndex + 1]!.path) : undefined} />
             <div className="st-sc-files" ref={filesRef}>
               {files.map((file) => (
-                <SourceControlDiffCard key={file.path} file={file} entry={view.diffs[file.path]} expanded={expanded.includes(file.path)}
-                  viewed={viewed.includes(file.path)} layout={layout} onToggle={() => toggle(file.path)} onToggleViewed={() => toggleViewed(file.path)}
+                <SourceControlDiffCard key={file.path} file={file} entry={view.diffs[file.path]} expanded={expandedSet.has(file.path)}
+                  viewed={viewedSet.has(file.path)} layout={layout} onToggle={() => toggle(file.path)} onToggleViewed={() => toggleViewed(file.path)}
                   loadDiff={view.loadDiff} onOpenFile={onOpenFile} />
               ))}
             </div>

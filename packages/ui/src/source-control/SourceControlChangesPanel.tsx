@@ -19,6 +19,7 @@ export function SourceControlChangesPanel({ port }: SourceControlChangesPanelPro
   const view = useSourceControl(port);
   const status = view.status;
   const files = status?.files ?? [];
+  const excluded = new Set(view.excluded);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -44,7 +45,7 @@ export function SourceControlChangesPanel({ port }: SourceControlChangesPanelPro
           <ul className="st-sc-panel-list" aria-label="Changed files">
             {files.map((file) => (
               <li key={file.path} className="st-sc-panel-row">
-                <Switch checked={!view.excluded.includes(file.path)} label={`Include ${file.path}`} onCheckedChange={(checked) => view.setIncluded(file.path, checked)} />
+                <Switch checked={!excluded.has(file.path)} label={`Include ${file.path}`} onCheckedChange={(checked) => view.setIncluded(file.path, checked)} />
                 <SourceControlStatusLetter status={file.status} />
                 <SourceControlFileButton file={file} label={file.path} current={file.path === view.selectedPath} onSelect={() => view.select(file.path)} />
               </li>

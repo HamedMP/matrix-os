@@ -91,7 +91,8 @@ export function useSourceControl(port: SourceControlPort): SourceControlView {
   }, [loadDiff]);
 
   const files = status?.files ?? [];
-  const includedPaths = files.filter((file) => !excluded.includes(file.path)).map((file) => file.path);
+  const excludedSet = new Set(excluded);
+  const includedPaths = files.filter((file) => !excludedSet.has(file.path)).map((file) => file.path);
   const canCommit = busy === null && includedPaths.length > 0 && message.trim().length > 0;
 
   const run = useCallback(async (kind: Exclude<SourceControlBusy, null>, action: () => Promise<void>, failure: string) => {

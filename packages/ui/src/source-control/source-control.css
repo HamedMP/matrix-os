@@ -36,11 +36,13 @@
 }
 .st-sc-toolbar-branch { font: var(--studio-text-mono-medium); color: var(--studio-text-primary); }
 .st-sc-toolbar-muted { font: var(--studio-text-small); color: var(--studio-text-muted); white-space: nowrap; }
+.st-sc-toolbar-base { color: var(--studio-text-faint); }
+.st-sc-toolbar .st-icon-btn:not(:disabled) { color: var(--studio-text-primary); }
 .st-sc-files { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 
 /* File card `3052:14877` */
 .st-sc-card { border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-base); overflow: hidden; flex: none; }
-.st-sc-card-header { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 0; }
+.st-sc-card-header { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 0; background: var(--studio-surface-sunken); }
 .st-sc-card-toggle {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 14px; border: 0; background: transparent;
   color: var(--studio-text-primary); cursor: pointer; text-align: left;
@@ -81,6 +83,7 @@
 .st-sc-branch-name { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
 .st-sc-branch-sync { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-sc-commit { display: flex; flex-direction: column; gap: 8px; padding: 4px 6px 8px; }
+.st-sc-commit .st-input, .st-sc-panel-commit .st-input { box-sizing: border-box; }
 .st-input.st-sc-message { height: auto; min-height: 64px; padding: 8px 10px; resize: vertical; border-radius: var(--studio-radius-lg); }
 .st-sc-commit-row { display: flex; align-items: center; gap: 8px; }
 .st-sc-suggest { align-self: flex-start; }
@@ -93,7 +96,7 @@
 .st-sc-panel-branch-text { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-sc-panel-list { list-style: none; margin: 0; padding: 0 0 4px; border-bottom: 1px solid var(--studio-border-default); }
 .st-sc-panel-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; }
-.st-sc-panel-row .st-sc-file { padding: 0 0 0 0; height: 24px; gap: 8px; font: var(--studio-text-small); }
+.st-sc-panel-row .st-sc-file { padding: 0; height: 24px; gap: 8px; }
 .st-sc-panel-row .st-sc-counts { font: var(--studio-text-caption); gap: 8px; }
 .st-sc-panel-commit { display: flex; flex-direction: column; gap: 8px; padding: 12px 12px; }
 .st-sc-panel .st-sc-hint { padding: 0 12px; }

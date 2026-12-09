@@ -38,9 +38,9 @@ function Hunk({ hunk, layout }: { hunk: SourceControlHunk; layout: SourceControl
     <div className="st-sc-hunk">
       <div className="st-sc-hunk-header">{hunk.header}</div>
       {layout === "unified"
-        ? hunk.lines.map((line, index) => <UnifiedLine key={index} line={line} />)
-        : splitDiffRows(hunk).map((row, index) => (
-            <div key={index} className="st-sc-split-row" data-split-row>
+        ? hunk.lines.map((line) => <UnifiedLine key={`${line.kind}:${line.oldLine ?? ""}:${line.newLine ?? ""}`} line={line} />)
+        : splitDiffRows(hunk).map((row) => (
+            <div key={`${row.left?.oldLine ?? ""}:${row.right?.newLine ?? ""}`} className="st-sc-split-row" data-split-row>
               <SplitHalf line={row.left} side="old" />
               <SplitHalf line={row.right} side="new" />
             </div>
@@ -54,7 +54,7 @@ export function SourceControlFileDiff({ path, entry, layout = "unified", density
   return (
     <section className="st-sc-diff" aria-label={`Diff of ${path}`} aria-busy={!entry || entry.state === "loading" ? true : undefined} data-density={density}>
       {entry?.state === "ready"
-        ? entry.diff.hunks.map((hunk, index) => <Hunk key={`${hunk.header}-${index}`} hunk={hunk} layout={layout} />)
+        ? entry.diff.hunks.map((hunk) => <Hunk key={hunk.header} hunk={hunk} layout={layout} />)
         : entry?.state === "error" ? <p className="st-sc-diff-note">{SOURCE_CONTROL_COPY.diffError}</p> : null}
     </section>
   );
@@ -111,7 +111,7 @@ export function SourceControlDiffToolbar({ status, layout, onLayoutChange, onPre
   return (
     <div className="st-sc-toolbar" role="toolbar" aria-label="Diff">
       <span className="st-sc-toolbar-branch">{status.branch}</span>
-      {status.base ? <span className="st-sc-toolbar-muted">vs {status.base}</span> : null}
+      {status.base ? <span className="st-sc-toolbar-muted st-sc-toolbar-base">vs {status.base}</span> : null}
       <span className="st-sc-toolbar-muted">{changeSummary(status.files)}</span>
       <span className="st-sc-spacer" />
       <div className="st-view-switcher" role="radiogroup" aria-label="Diff layout">
