@@ -595,6 +595,9 @@
 .st-new-project-computer[data-unavailable] .st-machine-chip { color: var(--studio-text-muted); }
 .st-new-project-computer:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .st-new-project-computer:disabled { cursor: default; }
+/* L5.1 Worktree per task: an inset row, title over a muted line, switch at the end. */
+.st-new-project-toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 4px 16px; }
+.st-new-project-toggle-title { margin: 0 0 2px; font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-primary); }
 .st-new-project .st-dialog-footer { margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--studio-border-default); }
 /* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
 .st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }

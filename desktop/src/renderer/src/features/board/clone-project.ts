@@ -41,6 +41,8 @@ export async function cloneProject(options: {
   description?: string;
   branch?: string;
   clientRequestId: string;
+  /** ENG-760: omitted keeps the gateway's existing launch behavior. */
+  worktreePerTask?: boolean;
 }): Promise<CloneResult> {
   try {
     const body = await options.api.post<{ project?: unknown }>(
@@ -52,6 +54,7 @@ export async function cloneProject(options: {
         ...(options.description ? { description: options.description } : {}),
         ...(options.branch ? { branch: options.branch } : {}),
         clientRequestId: options.clientRequestId,
+        ...(options.worktreePerTask !== undefined ? { worktreePerTask: options.worktreePerTask } : {}),
       },
       { timeoutMs: CLONE_REQUEST_TIMEOUT_MS },
     );

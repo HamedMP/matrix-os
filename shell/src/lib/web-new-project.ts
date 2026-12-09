@@ -7,10 +7,11 @@ import { getGatewayUrl } from "./gateway";
 const CLONE_TIMEOUT_MS = 310_000;
 const CREATE_TIMEOUT_MS = 30_000;
 
+/** `worktreePerTask` (ENG-760): sent on every create request when chosen; omitted keeps the existing launch behavior. */
 export type WebNewProjectRequest =
-  | { kind: "clone"; url: string; requestId: string }
+  | { kind: "clone"; url: string; requestId: string; worktreePerTask?: boolean }
   /** `folder`: parent folder relative to home; "" or absent = the default ~/projects. */
-  | { kind: "scratch"; name: string; folder?: string; requestId: string };
+  | { kind: "scratch"; name: string; folder?: string; requestId: string; worktreePerTask?: boolean };
 
 export type WebNewProjectResult =
   | { ok: true; project: { slug: string; id?: string } }
@@ -90,10 +91,11 @@ export async function createWebProject(
 ): Promise<WebNewProjectResult> {
   const gatewayUrl = options.gatewayUrl ?? getGatewayUrl();
   const fetchImpl = options.fetchImpl ?? fetch;
+  const worktree = request.worktreePerTask !== undefined ? { worktreePerTask: request.worktreePerTask } : {};
   let sent: Post;
   if (request.kind === "clone") {
     sent = await post(fetchImpl, `${gatewayUrl}/api/projects/clone`, {
-      url: request.url, displayName: request.url.split("/").pop() ?? request.url, clientRequestId: request.requestId,
+      url: request.url, displayName: request.url.split("/").pop() ?? request.url, clientRequestId: request.requestId, ...worktree,
     }, CLONE_TIMEOUT_MS, "clone");
   } else if (request.folder) {
     const made = await post(fetchImpl, `${gatewayUrl}/api/projects/mkdir`, {
@@ -106,12 +108,12 @@ export async function createWebProject(
     }));
     if (!folder.success) return { ok: false, message: "Couldn't create the folder. Try again." };
     sent = await post(fetchImpl, `${gatewayUrl}/api/projects`, {
-      name: request.name, mode: "folder", path: folder.data.path, clientRequestId: `${request.requestId}_bind`,
+      name: request.name, mode: "folder", path: folder.data.path, clientRequestId: `${request.requestId}_bind`, ...worktree,
     }, CREATE_TIMEOUT_MS, "scratch");
     if (!sent.ok) return { ok: false, message: "The folder was made but couldn't become a project. Try again." };
   } else {
     sent = await post(fetchImpl, `${gatewayUrl}/api/projects`, {
-      name: request.name, mode: "scratch", clientRequestId: request.requestId,
+      name: request.name, mode: "scratch", clientRequestId: request.requestId, ...worktree,
     }, CREATE_TIMEOUT_MS, "scratch");
   }
   if (!sent.ok) return sent;

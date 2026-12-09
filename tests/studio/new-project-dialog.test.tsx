@@ -65,7 +65,7 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clone and open" }));
     fireEvent.click(screen.getByRole("button", { name: "Cloning…" }));
     expect(onClone).toHaveBeenCalledTimes(1);
-    expect(onClone).toHaveBeenCalledWith({ url: "https://github.com/northwind/billing-api", computerId: "computer:primary" });
+    expect(onClone).toHaveBeenCalledWith({ url: "https://github.com/northwind/billing-api", computerId: "computer:primary", worktreePerTask: true });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(props.onClose).not.toHaveBeenCalled();
     await act(async () => { resolve({ ok: true }); });
@@ -95,7 +95,7 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "pricing-site" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(props.onCreate).toHaveBeenCalledWith({ name: "pricing-site", computerId: "computer:primary", folder: "" });
+    expect(props.onCreate).toHaveBeenCalledWith({ name: "pricing-site", computerId: "computer:primary", folder: "", worktreePerTask: true });
     expect(props.onClose).toHaveBeenCalled();
   });
 
@@ -125,14 +125,14 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(props.onCreate).toHaveBeenLastCalledWith({ name: "notes", computerId: "computer:kiki", folder: "" });
+    expect(props.onCreate).toHaveBeenLastCalledWith({ name: "notes", computerId: "computer:kiki", folder: "", worktreePerTask: true });
     cleanup();
     const again = setup({ computers: fleet, computerId: "computer:kiki" });
     fireEvent.click(screen.getByRole("button", { name: /^Main computer/ }));
     expect(screen.getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(screen.getByRole("textbox", { name: "Repository" }), { target: { value: "northwind/billing-api" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Clone and open" })); });
-    expect(again.onClone).toHaveBeenCalledWith({ url: "https://github.com/northwind/billing-api", computerId: "computer:primary" });
+    expect(again.onClone).toHaveBeenCalledWith({ url: "https://github.com/northwind/billing-api", computerId: "computer:primary", worktreePerTask: true });
   });
 
   it("a computer that cannot take a project says why and cannot be submitted to", () => {
@@ -164,7 +164,7 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.change(folder, { target: { value: "~/code/" } });
     expect(screen.getByText("Creates ~/code/pricing-site.")).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(props.onCreate).toHaveBeenCalledWith({ name: "Pricing site", computerId: "computer:primary", folder: "code" });
+    expect(props.onCreate).toHaveBeenCalledWith({ name: "Pricing site", computerId: "computer:primary", folder: "code", worktreePerTask: true });
   });
 
   it("a Folder outside home says so and sends nothing", () => {
@@ -176,5 +176,18 @@ describe("New project (L5.1/L5.2)", () => {
     expect(screen.getByRole("textbox", { name: "Folder" })).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText("Use a folder in your home, like ~/code.")).toBeInTheDocument();
     expect(props.onCreate).not.toHaveBeenCalled();
+  });
+
+  // ENG-760 (WS-4 contract): Figma L5.1 shows Worktree per task ON, so the dialog sends true unless switched off.
+  it("Worktree per task is on by default and its value goes with the request", async () => {
+    const props = setup();
+    const toggle = screen.getByRole("switch", { name: "Worktree per task" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Isolated branch and folder per session.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Worktree per task" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
+    expect(props.onCreate).toHaveBeenCalledWith({ name: "notes", computerId: "computer:primary", folder: "", worktreePerTask: false });
   });
 });

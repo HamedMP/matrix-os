@@ -44,7 +44,7 @@ describe("Electron Studio New project", () => {
     render(<StudioNewProject onClose={onClose} />);
     await clone("github.com/northwind/Billing-API");
     expect(submit.clone).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      url: "https://github.com/northwind/Billing-API", name: "billing-api", displayName: "Billing-API", clientRequestId: expect.stringMatching(/^req_/),
+      url: "https://github.com/northwind/Billing-API", name: "billing-api", displayName: "Billing-API", clientRequestId: expect.stringMatching(/^req_/), worktreePerTask: true,
     }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -54,7 +54,7 @@ describe("Electron Studio New project", () => {
     fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Pricing site" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(submit.folder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: "Pricing site", parentPath: "" }));
+    expect(submit.folder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: "Pricing site", parentPath: "", worktreePerTask: true }));
   });
 
   // Figma L5.2 Folder (t14m: From scratch only).
@@ -123,7 +123,7 @@ describe("Electron Studio New project", () => {
       fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
       expect(forRuntime).toHaveBeenCalledWith("owned-kiki1");
-      expect(post).toHaveBeenCalledWith("/api/projects", expect.objectContaining({ name: "notes", mode: "scratch", clientRequestId: expect.stringMatching(/^req_/) }), expect.anything());
+      expect(post).toHaveBeenCalledWith("/api/projects", expect.objectContaining({ name: "notes", mode: "scratch", clientRequestId: expect.stringMatching(/^req_/), worktreePerTask: true }), expect.anything());
       expect(submit.folder).not.toHaveBeenCalled();
       expect(fleet.refreshComputer).toHaveBeenCalledWith("computer:owned-kiki1");
       expect(toast.success).toHaveBeenCalledWith("Created notes on kiki-staging.");
@@ -141,7 +141,8 @@ describe("Electron Studio New project", () => {
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
       expect(post.mock.calls.map((call) => call[0])).toEqual(["/api/projects/mkdir", "/api/projects"]);
       expect(post.mock.calls[0]![1]).toMatchObject({ name: "notes", parent: "code" });
-      expect(post.mock.calls[1]![1]).toMatchObject({ name: "notes", mode: "folder", path: "code/notes" });
+      expect(post.mock.calls[0]![1]).not.toHaveProperty("worktreePerTask");
+      expect(post.mock.calls[1]![1]).toMatchObject({ name: "notes", mode: "folder", path: "code/notes", worktreePerTask: true });
       expect(toast.success).toHaveBeenCalledWith("Created notes on kiki-staging.");
     });
 
@@ -151,7 +152,7 @@ describe("Electron Studio New project", () => {
       otherComputerApi(post);
       render(<StudioNewProject onClose={vi.fn()} target={{ id: "computer:owned-kiki1", name: "kiki-staging", kind: "owned" }} />);
       await clone("northwind/billing-api");
-      expect(post).toHaveBeenCalledWith("/api/projects/clone", expect.objectContaining({ url: "https://github.com/northwind/billing-api", name: "billing-api" }), expect.anything());
+      expect(post).toHaveBeenCalledWith("/api/projects/clone", expect.objectContaining({ url: "https://github.com/northwind/billing-api", name: "billing-api", worktreePerTask: true }), expect.anything());
       expect(submit.clone).not.toHaveBeenCalled();
     });
 

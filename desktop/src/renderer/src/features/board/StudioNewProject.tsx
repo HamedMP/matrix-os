@@ -110,22 +110,22 @@ export function StudioNewProject({ onClose, onProjectReady, target }: {
       computers={computers}
       computerId={target?.id ?? currentId}
       onClose={onClose}
-      onClone={({ url, computerId }) => {
+      onClone={({ url, computerId, worktreePerTask }) => {
         const parsed = parseGitHubHttpsUrl(url);
         const name = parsed ? slugifyProjectName(parsed.repo) : "";
         if (!parsed || !name) return Promise.resolve({ ok: false, message: "Use a GitHub link like github.com/owner/repo." });
         if (computerId !== currentId) {
           return runElsewhere(computerId, async (other) => {
-            const cloned = await cloneProject({ api: other, url: parsed.url, name, displayName: parsed.repo, clientRequestId: requestId("req_", `clone\n${computerId}\n${parsed.url}`) });
+            const cloned = await cloneProject({ api: other, url: parsed.url, name, displayName: parsed.repo, worktreePerTask, clientRequestId: requestId("req_", `clone\n${computerId}\n${parsed.url}\n${worktreePerTask}`) });
             return cloned.ok ? { ok: true, slug: cloned.project.slug } : cloned;
           });
         }
-        return run((ctx) => submitClone(ctx, { url: parsed.url, name, displayName: parsed.repo, clientRequestId: requestId("req_", `clone\n${computerId}\n${parsed.url}`) }));
+        return run((ctx) => submitClone(ctx, { url: parsed.url, name, displayName: parsed.repo, worktreePerTask, clientRequestId: requestId("req_", `clone\n${computerId}\n${parsed.url}\n${worktreePerTask}`) }));
       }}
-      onCreate={({ name, computerId, folder }) => {
+      onCreate={({ name, computerId, folder, worktreePerTask }) => {
         const slug = slugifyProjectName(name);
         if (!slug) return Promise.resolve({ ok: false, message: "Use at least one letter or number in the name." });
-        const key = `create\n${computerId}\n${folder}\n${name}`;
+        const key = `create\n${computerId}\n${folder}\n${name}\n${worktreePerTask}`;
         if (computerId !== currentId) {
           return runElsewhere(computerId, async (other) => {
             try {
@@ -134,9 +134,9 @@ export function StudioNewProject({ onClose, onProjectReady, target }: {
                 // Same as this computer's custom-folder path: make the folder exclusively, then bind it.
                 const made = await other.post<{ path?: unknown }>("/api/projects/mkdir", { name: slug, parent: folder, clientRequestId: requestId("req_desktop_folder_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
                 if (typeof made.path !== "string" || made.path.length === 0) return { ok: false, message: "Couldn't create the folder. Try again." };
-                body = await other.post<{ project?: unknown }>("/api/projects", { name, mode: "folder", path: made.path, clientRequestId: requestId("req_desktop_project_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
+                body = await other.post<{ project?: unknown }>("/api/projects", { name, mode: "folder", path: made.path, worktreePerTask, clientRequestId: requestId("req_desktop_project_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
               } else {
-                body = await other.post<{ project?: unknown }>("/api/projects", { name, mode: "scratch", clientRequestId: requestId("req_desktop_project_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
+                body = await other.post<{ project?: unknown }>("/api/projects", { name, mode: "scratch", worktreePerTask, clientRequestId: requestId("req_desktop_project_", key) }, { timeoutMs: OTHER_CREATE_TIMEOUT_MS });
               }
               const project = parseProject(body.project);
               return project ? { ok: true, slug: project.slug } : { ok: false, message: "Couldn't create the project. Try again." };
@@ -146,7 +146,7 @@ export function StudioNewProject({ onClose, onProjectReady, target }: {
             }
           });
         }
-        return run((ctx) => submitNewFolder(ctx, { name, parentPath: folder, clientRequestId: requestId("req_desktop_folder_", key) }));
+        return run((ctx) => submitNewFolder(ctx, { name, parentPath: folder, worktreePerTask, clientRequestId: requestId("req_desktop_folder_", key) }));
       }}
     />
   );

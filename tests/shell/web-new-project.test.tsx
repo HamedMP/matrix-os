@@ -65,6 +65,23 @@ describe("createWebProject", () => {
     ]);
   });
 
+  // ENG-760: Worktree per task goes on clone, scratch and the folder bind (not mkdir); omitted when not chosen.
+  it("sends Worktree per task on every create request, and never on mkdir", async () => {
+    const bodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      bodies.push({ url: url.replace("http://gw", ""), body: JSON.parse(String(init?.body ?? "{}")) });
+      return url.endsWith("/mkdir") ? Response.json({ path: "code/x" }, { status: 201 }) : Response.json({ project: { slug: "x" } }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const options = { gatewayUrl: "http://gw", fetchImpl };
+    await createWebProject({ kind: "clone", url: "https://github.com/acme/x", requestId: "req_web_clone_1", worktreePerTask: true }, options);
+    await createWebProject({ kind: "scratch", name: "x", requestId: "req_web_project_1", worktreePerTask: false }, options);
+    await createWebProject({ kind: "scratch", name: "x", folder: "code", requestId: "req_web_project_2", worktreePerTask: true }, options);
+    await createWebProject({ kind: "scratch", name: "x", requestId: "req_web_project_3" }, options);
+    expect(bodies.map(({ url, body }) => [url, body.worktreePerTask])).toEqual([
+      ["/api/projects/clone", true], ["/api/projects", false], ["/api/projects/mkdir", undefined], ["/api/projects", true], ["/api/projects", undefined],
+    ]);
+  });
+
   it("a Folder that exists or a parent outside home gets app copy, and nothing is bound", async () => {
     const conflict = gateway(Response.json({ error: { code: "folder_conflict", message: "/home/matrix/home/code/x exists" } }, { status: 409 }));
     expect(await createWebProject({ kind: "scratch", name: "x", folder: "code", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: conflict.fetchImpl }))
@@ -119,6 +136,7 @@ describe("WebStudioNewProject", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(order).toEqual(["create", "terminal"]);
     expect(openWebTerminalInProject).toHaveBeenCalledWith({ slug: "pricing-site", id: "proj_1" });
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]!.body))).toMatchObject({ worktreePerTask: true });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["web-studio-projects"] });
     expect(toastError).not.toHaveBeenCalled();
   });

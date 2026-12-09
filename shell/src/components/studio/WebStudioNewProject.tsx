@@ -43,8 +43,8 @@ export function WebStudioNewProject({ computers, thisComputerId, computerId, onC
       computers={chips}
       computerId={computerId ?? thisComputerId}
       onClose={onClose}
-      onClone={({ url, computerId: target }) => submit(target, { kind: "clone", url, requestId: requestId("req_web_clone_", `clone\n${target}\n${url}`) })}
-      onCreate={({ name, computerId: target, folder }) => submit(target, { kind: "scratch", name, folder, requestId: requestId("req_web_project_", `create\n${target}\n${folder}\n${name}`) })}
+      onClone={({ url, computerId: target, worktreePerTask }) => submit(target, { kind: "clone", url, worktreePerTask, requestId: requestId("req_web_clone_", `clone\n${target}\n${url}\n${worktreePerTask}`) })}
+      onCreate={({ name, computerId: target, folder, worktreePerTask }) => submit(target, { kind: "scratch", name, folder, worktreePerTask, requestId: requestId("req_web_project_", `create\n${target}\n${folder}\n${name}\n${worktreePerTask}`) })}
     />
   );
 }
