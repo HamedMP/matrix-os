@@ -224,6 +224,37 @@ describe("/api/office/home", () => {
     expect((await list({ view: "recent", limit: 1, cursor: first.nextCursor })).pinsVersion).toBe(after.pinsVersion);
   });
 
+  // Fault (Codex r10 P1 2): the page and the pin version were two queries, so a pin swap between them
+  // paired the old rows with the new version and the client took the stale page as current.
+  it("reads a page and its pin version in one statement, so a swap beside it never pairs old rows with a new version", async () => {
+    await writeFile(join(home, "docs", "other.docx"), "x");
+    let statements = 0;
+    const repository = new OfficeHomeRepository(db.withPlugin({
+      transformQuery: ({ node }) => node,
+      transformResult: async ({ result }) => { statements++; return result; },
+    }));
+    const service = new OfficeHomeService({ homePath: home, repository });
+    const a = await service.touch(OWNER, { app: "docs", path: "docs/plan.docx", source: "matrix_home" });
+    const b = await service.touch(OWNER, { app: "docs", path: "docs/other.docx", source: "matrix_home" });
+    await service.pin(OWNER, { app: "docs", id: a.id, pinned: true, baseRevision: a.revision });
+    const before = (await repository.pinState(OWNER, "docs")).version;
+    // A reader that asks for the pin state on its own gets it after another window swapped A for B.
+    const pinState = repository.pinState.bind(repository);
+    vi.spyOn(repository, "pinState").mockImplementation(async (...args) => {
+      await sql`UPDATE office_home_items SET pinned_at = CASE WHEN id = ${b.id} THEN now() END`.execute(db);
+      return pinState(...args);
+    });
+    statements = 0;
+    const reply = await service.list(OWNER, { app: "docs", view: "pinned", limit: 24 });
+    expect(reply.items.map((item) => item.id)).toEqual([a.id]);
+    expect(reply).toMatchObject({ pinsVersion: before, counts: { pinned: 1 } });
+    expect(statements).toBe(1);
+    // An empty page still carries the pin state.
+    vi.restoreAllMocks();
+    const empty = await service.list(OWNER, { app: "sheets", view: "recent", limit: 24 });
+    expect(empty).toMatchObject({ items: [], nextCursor: null, counts: { pinned: 0 }, pinsVersion: (await repository.pinState(OWNER, "sheets")).version });
+  });
+
   // Fault: a stale pin is accepted over the REST route.
   it("maps a stale pin to 409 with a generic body", async () => {
     const { item } = await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json() as { item: { id: string; revision: number } };
@@ -415,11 +446,10 @@ describe("/api/bridge/office", () => {
     const queried = Promise.withResolvers<void>();
     const query = Promise.withResolvers<void>();
     const repository = new OfficeHomeRepository(db);
-    vi.spyOn(repository, "pinState").mockResolvedValue({ count: 0, version: "0:0" });
     vi.spyOn(repository, "page").mockImplementation(async () => {
       queried.resolve();
       await query.promise;
-      return { records: [], last: null, hasMore: false };
+      return { records: [], last: null, hasMore: false, pins: { count: 0, version: "0:0" } };
     });
     await build({
       service: new OfficeHomeService({ homePath: home, repository }),

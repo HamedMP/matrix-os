@@ -111,7 +111,13 @@ export interface OfficeHomeTouch {
 
 const OWNER_ACTOR: OfficeActor = { kind: "owner", label: "You" };
 
-export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeKeyset | null; hasMore: boolean }
+export interface OfficeHomePinState { count: number; version: string }
+export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeKeyset | null; hasMore: boolean; pins: OfficeHomePinState }
+
+function pinStateOf(row: { n: string; hash: string } | undefined): OfficeHomePinState {
+  const count = Number(row?.n ?? 0);
+  return { count, version: `${count}:${row?.hash ?? "0"}` };
+}
 
 export class OfficeHomeRepository {
   constructor(private readonly db: OfficeHomeDb, private readonly clock: () => Date = () => new Date()) {}
@@ -147,7 +153,11 @@ export class OfficeHomeRepository {
     }
   }
 
-  /** Recent (newest open first) or Pinned (newest pin first), one keyset page. */
+  /**
+   * Recent (newest open first) or Pinned (newest pin first), one keyset page,
+   * with the pin state of the same instant: one statement reads both, so a
+   * page never carries the version of a pinned list it was not read from.
+   */
   async page(ownerId: string, app: OfficeApp, view: "recent" | "pinned", options: { after?: OfficeHomeKeyset; limit: number; source?: OfficeSource }): Promise<OfficeHomePage> {
     const sortColumn = view === "pinned" ? "pinned_at" : "last_opened_at";
     let query = this.db.selectFrom("office_home_items").selectAll()
@@ -161,12 +171,25 @@ export class OfficeHomeRepository {
         eb.and([eb(sortColumn, "=", after.at), eb("id", "<", after.id)]),
       ]));
     }
-    const rows = await query.orderBy(sortColumn, "desc").orderBy("id", "desc").limit(options.limit + 1).execute();
+    // The pin state is one row, so an empty page still answers it (with null item columns).
+    const joined = await this.db.selectFrom(this.pinsQuery(ownerId, app).as("pins"))
+      .leftJoin(query.orderBy(sortColumn, "desc").orderBy("id", "desc").limit(options.limit + 1).as("item"), (join) => join.onTrue())
+      .selectAll("item").select(["pins.n", "pins.hash"])
+      .orderBy(`item.${sortColumn}`, "desc").orderBy("item.id", "desc").execute();
+    const rows = joined.filter((row) => row.id !== null) as unknown as Row[];
     const hasMore = rows.length > options.limit;
     const records = rows.slice(0, options.limit).map(toRecord);
     const tail = records.at(-1);
     const last = hasMore && tail ? { at: (view === "pinned" ? tail.pinnedAt : tail.lastOpenedAt) as string, id: tail.id } : null;
-    return { records, last, hasMore };
+    return { records, last, hasMore, pins: pinStateOf(joined[0]) };
+  }
+
+  private pinsQuery(ownerId: string, app: OfficeApp) {
+    return this.db.selectFrom("office_home_items").select([
+      sql<string>`count(*)`.as("n"),
+      sql<string>`hashtextextended(coalesce(string_agg(id::text || '@' || extract(epoch from pinned_at)::text, ',' ORDER BY id), ''), 0)::text`.as("hash"),
+    ]).where("owner_id", "=", ownerId).where("app", "=", app)
+      .where("removed_at", "is", null).where("pinned_at", "is not", null);
   }
 
   async countPinned(ownerId: string, app: OfficeApp): Promise<number> {
@@ -181,14 +204,8 @@ export class OfficeHomeRepository {
    * with an open, a save or an anchor, and not with the clock. The same list
    * always has the same version.
    */
-  async pinState(ownerId: string, app: OfficeApp): Promise<{ count: number; version: string }> {
-    const row = await this.db.selectFrom("office_home_items").select([
-      sql<string>`count(*)`.as("n"),
-      sql<string>`hashtextextended(coalesce(string_agg(id::text || '@' || extract(epoch from pinned_at)::text, ',' ORDER BY id), ''), 0)::text`.as("hash"),
-    ]).where("owner_id", "=", ownerId).where("app", "=", app)
-      .where("removed_at", "is", null).where("pinned_at", "is not", null).executeTakeFirst();
-    const count = Number(row?.n ?? 0);
-    return { count, version: `${count}:${row?.hash ?? "0"}` };
+  async pinState(ownerId: string, app: OfficeApp): Promise<OfficeHomePinState> {
+    return pinStateOf(await this.pinsQuery(ownerId, app).executeTakeFirst());
   }
 
   /**
