@@ -1,6 +1,7 @@
 "use client";
 
-import { Activity, ArrowLeft, ArrowRight, Cloud, Globe2, Laptop, Monitor, Plus, RotateCw, Server, X } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, BookOpen, Cloud, Download, Globe2, Laptop, Monitor, PanelLeft, Plus, RotateCw, Server, X } from "lucide-react";
+import { BrowserLibraryPane, type BrowserLibrary, type BrowserLibraryTab } from "./BrowserLibrary";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -48,6 +49,8 @@ export interface BrowserAppProps {
   onTabClosed?: (tabId: string) => void;
   /** Opens a URL straight away (e.g. a preview port). */
   initialUrl?: string;
+  /** 37.2 Bookmarks, History and Downloads; no Library without it. */
+  library?: BrowserLibrary;
   active?: boolean;
 }
 
@@ -187,7 +190,10 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
   );
 }
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
+export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
+
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
+  const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
@@ -293,6 +299,17 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
           {toolsFor ? (
             <button type="button" aria-pressed={networkOpen} className={iconButton} aria-label="Network" onClick={() => setNetworkOpen((open) => !open)}><Activity size={14} /></button>
           ) : null}
+          {library ? (
+            <>
+              <button type="button" className={iconButton} aria-label="Downloads" onClick={() => setLibraryTab("downloads")}><Download size={14} /></button>
+              <button type="button" className={iconButton} aria-label="Bookmarks" onClick={() => setLibraryTab("bookmarks")}><BookOpen size={14} /></button>
+              <button type="button" aria-pressed={libraryTab !== null} className={iconButton} aria-label="Library"
+                style={libraryTab !== null ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}
+                onClick={() => setLibraryTab((open) => open === null ? "bookmarks" : null)}>
+                <PanelLeft size={14} />
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
       {tab?.mode === "streamed" && platform === "web" ? (
@@ -310,6 +327,24 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         <div className="shrink-0 border-b px-3 py-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
           <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => { setPickerOpen(null); dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode }); }} />
         </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1">
+      {library && libraryTab ? (
+        <BrowserLibraryPane
+          library={library}
+          tab={libraryTab}
+          onTabChange={setLibraryTab}
+          computerName={(id) => computers.find((entry) => entry.id === id)?.name ?? "another computer"}
+          onOpenItem={(item) => {
+            const through = computers.find((entry) => entry.id === item.computerId);
+            if (!tab) {
+              if (through) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: through.id, mode: modeFor(through, platform), url: item.url });
+              return;
+            }
+            if (through && through.id !== tab.computerId) dispatch({ kind: "move", tabId: tab.tabId, computerId: through.id, mode: modeFor(through, platform) });
+            dispatch({ kind: "navigate", tabId: tab.tabId, url: item.url });
+          }}
+        />
       ) : null}
       <div className="relative min-h-0 flex-1">
         {tab === null ? (
@@ -369,6 +404,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
             </div>
           );
         })}
+      </div>
       </div>
       {toolsFor && networkOpen && routedTools && tab ? (
         <NetworkPanel load={loadNetwork} viaName={toolsFor.name} onOpenDevTools={() => routedTools.openDevTools(toolsFor, tab.url)} />
