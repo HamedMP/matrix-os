@@ -50,10 +50,11 @@ export function McpCustomServerForm(props: McpCustomServerFormProps) {
           </select>
         </label>
         <div className="flex items-end sm:col-span-2">
-          <button type="button" disabled={!canSubmit} onClick={props.onSubmit}
+          {/* Figma 3g.19 "Add server": short enough for the 720 px Settings column (the long label clipped). */}
+          <button type="button" aria-label="Add MCP server" disabled={!canSubmit} onClick={props.onSubmit}
             className="h-9 w-full whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors disabled:opacity-50"
             style={{ background: t.primary, color: t.primaryFg }}>
-            Add MCP server
+            Add server
           </button>
         </div>
         {needsCredential ? (
