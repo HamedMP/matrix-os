@@ -196,8 +196,8 @@ Figma defects found while mapping (fix in Figma, never copy into code):
 - **CAL-4** Multi-account: Google and Outlook calendars side by side (ENG-667 after #3797–#3801). A team row comes from WS-11 team free-busy when that is available. An account that fails shows "couldn't check", never "Free".
 
 **Cross-cutting**
-- **X-1** Slides (38.5): not built until Hamed decides (§14, Q1).
-- **X-2** Research (38.7): a "Research" mode in the Docs Assistant that calls WS-7 `brain.ask` with citations. If WS-7 does not ship it, the mode stays hidden.
+- **X-1** Slides (38.5): deferred to v1.1 and out of the launch target (Hamed, 2026-12-09).
+- **X-2** Research (38.7): a standalone Studio tab "Research · <topic>", as the live Figma frame shows. It has a question, a cited answer with source chips and a model/duration line, plus a "Searched" panel listing each source and its origin. It calls WS-7 `brain.ask` with citations through a typed client. WS-10 owns the UI module and mounts it with one registration line in WS-3's Studio registry. If WS-7 does not ship it, the tab and its ⌘K command stay hidden. This replaces the earlier Docs Assistant mode (orchestrator decision, 2026-12-09).
 - **X-3** Add-ins (38.10): out of scope. The frame itself says "later".
 - **X-4** Every user action has a keyboard shortcut. The PoC Mail `ShortcutHelp` moves to `_shared/office-ui` and is used by all four apps (`?` opens it); Docs, Sheets and Calendar have none on `main` today. Each app registers its commands for Studio ⌘K through WS-3 `registerStudioCommand` when that exists. Focus order and focus rings follow the frames; every icon-only button has a screen-reader label.
 
