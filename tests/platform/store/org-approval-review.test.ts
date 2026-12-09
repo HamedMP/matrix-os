@@ -170,3 +170,25 @@ describe('the org queue and approvals show only listings the org can be served',
     expect((await store()).queue.map(r => r.listingId)).not.toContain('taken-down');
   });
 });
+
+// Codex r8 P1-4. Outcome: approving a request lets the member install, whatever the app declares.
+// Fault: the approval row was written only when a declared scope was missing from it. A release
+// with no scopes has none missing, so in an org that requires approval for everything the admin
+// approved, was told the live release is covered, and the member stayed blocked.
+describe('approving a release that declares no access enables it', () => {
+  it('lets the member in after the admin approves, and says so from the state the gate reads', async () => {
+    await listing('plain-notes', []);
+    expect((await gate('plain-notes', 'org_strict')).decision).toBe('approval_required');
+    const asked = await ask('plain-notes', 'user_maya', 'org_strict');
+    expect(await approve(asked.id, 'org_strict')).toEqual({ status: 'approved', versionId: 'plain-notes@1', coversLive: true });
+    expect(await approvalRow('plain-notes', 'org_strict')).toMatchObject({ enabled: true, version_id: 'plain-notes@1', scopes: [] });
+    expect((await gate('plain-notes', 'org_strict')).decision).toBe('instant');
+  });
+
+  it('approving again after the approval was switched off switches it back on', async () => {
+    await setOrgApproval(db, 'user_rosa', 'org_strict', 'plain-notes', false);
+    expect((await gate('plain-notes', 'org_strict')).decision).toBe('approval_required');
+    expect((await approve((await ask('plain-notes', 'user_maya', 'org_strict')).id, 'org_strict')).coversLive).toBe(true);
+    expect((await gate('plain-notes', 'org_strict')).decision).toBe('instant');
+  });
+});

@@ -218,6 +218,18 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
 }
 
 /**
+ * Whether the org's approval lets a release with these capabilities in: there is an approval row,
+ * it is on, and it holds every scope the release declares (all of none, for a release that
+ * declares nothing). The one rule for the gate and for what a decision reports (`coversLive`).
+ */
+async function approvalCovers(db: PlatformDB, orgId: string, listingId: string, capabilities: { id: string; actions: string[] }[]): Promise<boolean> {
+  const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
+  if (approval?.enabled !== true) return false;
+  const covered = new Set(parseScopes(approval.scopes, APPROVED_SCOPES_MAX));
+  return storeScopeSet(capabilities).every(scope => covered.has(scope));
+}
+
+/**
  * An admin decision is applied exactly once with the request status and, on approval, the approval
  * row (R-OR-4/R-OR-5).
  *
@@ -257,19 +269,22 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
     if (digest !== input.scopesDigest || digest !== storeScopeDigest(parseScopes(updated.scopes))) throw new StoreError('conflict');
     const existing = await trx.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes'])
       .where('org_id', '=', input.orgId).where('listing_id', '=', updated.listing_id).forUpdate().executeTakeFirst();
-    let approved = new Set(existing?.enabled === true ? parseScopes(existing.scopes, APPROVED_SCOPES_MAX) : []);
-    if (!declared.every(scope => approved.has(scope))) {
+    const approved = new Set(existing?.enabled === true ? parseScopes(existing.scopes, APPROVED_SCOPES_MAX) : []);
+    // Written whenever the org has no approval that is on, whatever the release declares (a release
+    // with no scopes still needs the row: the gate lets nothing in without one), and whenever the
+    // release adds a scope.
+    if (existing?.enabled !== true || !declared.every(scope => approved.has(scope))) {
       // An approval adds this release's set to what the org already approved; it never drops earlier
       // approved access. Bounded: past the cap the release's own set is kept (it still covers itself).
       const merged = [...new Set([...approved, ...declared])].sort();
       const scopes = JSON.stringify(merged.length <= APPROVED_SCOPES_MAX ? merged : declared);
       await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: reviewed.id, scopes })
         .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: reviewed.id, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
-      approved = new Set(merged.length <= APPROVED_SCOPES_MAX ? merged : declared);
     }
     const live = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
       .select('v.capabilities').where('l.id', '=', updated.listing_id).where('l.status', '=', 'live').executeTakeFirst();
-    const coversLive = live !== undefined && storeScopeSet(capabilitiesOf(live.capabilities)).every(scope => approved.has(scope));
+    // Read back with the gate's own rule, from the row as it now is.
+    const coversLive = live !== undefined && await approvalCovers(trx, input.orgId, updated.listing_id, capabilitiesOf(live.capabilities));
     return { status: input.decision, versionId: reviewed.id, coversLive };
   });
 }
@@ -316,8 +331,6 @@ export async function orgInstallGate(db: PlatformDB, userId: string, orgId: stri
   const capabilities = capabilitiesOf(release.capabilities);
   const { risk, reasons } = classifyStoreRisk(capabilities);
   const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
-  const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
-  const covered = new Set(approval?.enabled === true ? parseScopes(approval.scopes, APPROVED_SCOPES_MAX) : []);
-  const approved = approval?.enabled === true && storeScopeSet(capabilities).every(scope => covered.has(scope));
+  const approved = await approvalCovers(db, orgId, listingId, capabilities);
   return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: release.versionId };
 }
