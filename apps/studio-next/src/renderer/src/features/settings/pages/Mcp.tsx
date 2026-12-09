@@ -1,14 +1,16 @@
 import { CircleX, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AgentMark, Button, Icon, IconButton, Input, PageTabs, Pill, Select, SettingsRow, Switch } from "@matrix-os/studio-ui";
+import { fixtureActive } from "@/platform/launch";
 import { notify } from "@/platform/notifications";
 import { useLocalPrefs } from "../data/local-prefs";
 import { mcpApi, McpUnavailable, nameFromUrl, STATUS_PILL, type McpPreset, type McpServer } from "../data/mcp";
 import { Card, Section, SkeletonRows } from "../parts";
 
 /**
- * FIXTURE (backend gap): Matrix's built-in MCP servers. No route lists them with their tool counts
- * yet, so the names and counts below are the design's (`3062:18339`) and carry no switch.
+ * DESIGN FIXTURE (`?fixture=figma` only; backend gap): the design's built-in MCP servers (`3062:18339`).
+ * No route lists Matrix's own servers or their state, so a real session shows one honest row instead
+ * of servers it can't vouch for as "Running".
  */
 const BUILT_IN_FIXTURE = [
   { name: "matrix-core", line: "Files, apps, schedules, computers" },
@@ -82,7 +84,16 @@ function CoreTab({ load, refresh }: { load: Load; refresh(): Promise<void> }) {
     <>
       <Section title="Matrix MCP" description="Built-in servers · available to every harness." className="mt-8">
         <Card label="Matrix MCP">
-          {BUILT_IN_FIXTURE.map((server) => (
+          {!fixtureActive("figma") ? (
+            <div className="flex h-[65px] items-center gap-3 px-4">
+              <AgentMark agent="matrix" size={28} />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="type-body-medium text-text-primary">Matrix tools</span>
+                <span className="type-small text-text-muted">Files, apps, schedules, computers and agents · in every chat</span>
+              </span>
+              <Pill>Built in</Pill>
+            </div>
+          ) : BUILT_IN_FIXTURE.map((server) => (
             <div key={server.name} className="flex h-[65px] items-center gap-3 border-b border-border-default px-4">
               <AgentMark agent="matrix" size={28} />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
