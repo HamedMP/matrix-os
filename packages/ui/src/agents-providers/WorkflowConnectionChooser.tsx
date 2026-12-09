@@ -30,7 +30,7 @@ export function WorkflowConnectionChooser({state, codexFallbackOptions, onTermin
    <h3>Connect {harness.displayName} with</h3>
    <div className="matrix-ap-connection-options">
      {onTerminalSignIn && <ConnectionMethodCard method="account" title="Sign in with OpenCode in Terminal"
-       description="Choose a provider on this computer in OpenCode."
+       description="Choose a provider in OpenCode, then return to Settings."
        disabled={disabled || pending || connecting || state.reconciling}
        onClick={() => void state.run(async () => {
          if (!await onTerminalSignIn()) throw new Error("Terminal unavailable");

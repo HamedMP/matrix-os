@@ -31,6 +31,7 @@ it("opens the OpenCode provider chooser in Terminal alongside the API key option
    capability: {...capability,harness:"opencode" as const,harnessInstanceId:"native_opencode",loginMethods:[],connectionOptions:[options[1]],terminalSignIn},
    client,disabled:false,onRefresh:vi.fn(),onOpenTerminal:vi.fn(),onTerminalSignIn };
  const view = render(<HarnessWorkflowPanel {...props}/>);
+ expect(screen.getByText("Choose a provider in OpenCode, then return to Settings.")).toBeVisible();
  expect(screen.getByRole("button", {name:/Anthropic API key/})).toBeEnabled();
  fireEvent.click(screen.getByRole("button", {name:/Sign in with OpenCode in Terminal/}));
  await waitFor(() => expect(onTerminalSignIn).toHaveBeenCalledWith(terminalSignIn));
