@@ -1,0 +1,109 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { sql } from "kysely";
+import { z } from "zod/v4";
+import { ComputeNodeEnrollStartRequestSchema, ComputeNodeHostReportSchema, ComputeNodeIdSchema } from "@matrix-os/contracts/compute-nodes";
+import type { PlatformDB } from "../db.js";
+import { withAccountDeletionAdmission } from "../account-deletion/admission.js";
+import { bindApprovedNetwork, retireNetworkBinding, type ApprovedNetworkBinding } from "./network-grants.js";
+import { signedNetworkProof } from "./network-signature.js";
+
+const host = ComputeNodeHostReportSchema.extend({ cpus: z.number().int().min(1).max(1024).optional() });
+export const startSchema = ComputeNodeEnrollStartRequestSchema.extend({
+  host, networkMode: z.literal("matrix_headscale").optional(),
+}).refine(data => !data.networkMode || data.transport === "tailscale");
+export const userCodeSchema = z.string().regex(/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/).transform(s => s.replace("-", ""));
+type NetworkNode = ApprovedNetworkBinding & { publicKey: string; displayName: string };
+const nodeFields = sql`id AS "nodeId", enrollment_id AS "enrollmentId", owner_id AS owner,
+  ed25519_pubkey AS "publicKey", revision, display_name AS "displayName"`;
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export async function startComputeEnrollment(db: PlatformDB, data: z.infer<typeof startSchema>, prefix: string | null, origin: string) {
+  // The optional pairing wizard code has its own issuer. A supplied code must never silently start a different enrollment.
+  if (data.pairCode) return null;
+  const pub = Buffer.from(data.publicKey, "base64url");
+  if (pub.length !== 32 || pub.toString("base64url") !== data.publicKey) return null;
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const userCode = Array.from(randomBytes(8), byte => alphabet[byte % 32]).join("");
+    const deviceCode = randomBytes(32).toString("base64url");
+    const id = randomUUID();
+    const result = await sql`INSERT INTO compute_node_enrollments
+      (id,device_code_hash,user_code,public_key,host_meta,requester_prefix,transport,managed_network,requested_at,expires_at,status)
+      VALUES (${id},${hash(deviceCode)},${userCode},${data.publicKey},${JSON.stringify(data.host)}::jsonb,
+        ${prefix},${data.transport},${!!data.networkMode},now(),now()+interval '15 minutes','pending')
+      ON CONFLICT DO NOTHING RETURNING id`.execute(db.executor);
+    if (result.rows.length) return {
+      userCode: userCode.slice(0,4) + "-" + userCode.slice(4), deviceCode,
+      verificationUri: origin + "/pair", qrUri: origin + "/pair?code=" + userCode + "&s=" + id, expiresIn: 900, interval: 5,
+    };
+  }
+  throw new Error("Enrollment unavailable");
+}
+
+export async function pendingComputeEnrollment(trx: PlatformDB, code: string, lock = false) {
+  return (await sql<{ id: string; public_key: string; host_meta: z.infer<typeof host>; transport: "ssh" | "tailscale";
+    managed_network: boolean; requester_prefix: string | null; requested_at: Date; expires_at: Date }>`
+    SELECT id, public_key, host_meta, transport, managed_network, requester_prefix, requested_at, expires_at
+    FROM compute_node_enrollments WHERE user_code = ${code} AND status = 'pending' AND expires_at > clock_timestamp()
+    ${lock ? sql`FOR UPDATE` : sql``}`.execute(trx.executor)).rows[0];
+}
+
+export async function approveComputeEnrollment(db: PlatformDB, owner: string, code: string, managed: boolean) {
+  return withAccountDeletionAdmission(db, owner, async trx => {
+    const enrollment = await pendingComputeEnrollment(trx, code, true);
+    if (!enrollment) return "not_found" as const;
+    if (enrollment.managed_network !== managed) return "network_mode_mismatch" as const;
+    const nodeId = randomUUID();
+    const display = enrollment.host_meta.hostname.slice(0, 64);
+    const created = await sql`INSERT INTO compute_nodes(id,enrollment_id,owner_id,display_name,ed25519_pubkey,revision,paired_at)
+      VALUES (${nodeId},${enrollment.id},${owner},${display},${enrollment.public_key},1,now())
+      ON CONFLICT DO NOTHING RETURNING id`.execute(trx.executor);
+    if (!created.rows.length) return "already_enrolled" as const;
+    const updated = await sql`UPDATE compute_node_enrollments SET status='approved',approved_by=${owner},approved_at=now()
+      WHERE id=${enrollment.id} AND status='pending' AND expires_at > clock_timestamp() RETURNING id`.execute(trx.executor);
+    if (!updated.rows.length) throw new Error("Enrollment expired");
+    if (managed) await bindApprovedNetwork(trx, { enrollmentId: enrollment.id, nodeId, revision: 1, owner });
+    return "approved" as const;
+  });
+}
+
+export async function pollComputeEnrollment(db: PlatformDB, deviceCode: string, loginServer: string) {
+  const row = (await sql<{status: string; expired: boolean; managed: boolean; nodeId: string; ownerId: string; displayName: string; revision: number }>`
+    SELECT e.status, (e.expires_at <= now() OR n.revoked_at IS NOT NULL) AS expired, e.managed_network AS managed,
+      n.id AS "nodeId",n.owner_id AS "ownerId",n.display_name AS "displayName",n.revision
+    FROM compute_node_enrollments e LEFT JOIN compute_nodes n ON n.enrollment_id=e.id
+    WHERE e.device_code_hash=${hash(deviceCode)}`.execute(db.executor)).rows[0];
+  if (!row || row.expired || row.status === "delivered") return { status: "expired" };
+  if (row.status !== "approved") return { status: row.status };
+  return { status: "ready", nodeId: row.nodeId,ownerId: row.ownerId, displayName: row.displayName,revision: row.revision,
+    ...(row.managed ? { loginServer } : {}) };
+}
+
+export async function verifyComputeRequest(db: PlatformDB, request: Request, body: Uint8Array) {
+  const id = ComputeNodeIdSchema.safeParse(request.headers.get("x-matrix-node-id"));
+  if (!id.success) return null;
+  return db.transaction(async trx => {
+    const row = (await sql<NetworkNode>`SELECT ${nodeFields} FROM compute_nodes WHERE id=${id.data}
+      AND revoked_at IS NULL FOR SHARE`.execute(trx.executor)).rows[0];
+    if (!row) return null;
+    const proof = signedNetworkProof(row, request, body, Date.now());
+    if (!proof) return null;
+    const stored = await sql`INSERT INTO compute_node_nonces (node_id,nonce,valid_until)
+      VALUES (${row.nodeId},${proof.nonce},${proof.validUntil}) ON CONFLICT DO NOTHING RETURNING nonce`.execute(trx.executor);
+    if (!stored.rows.length) return null;
+    await sql`UPDATE compute_node_enrollments SET status='delivered',delivered_at=now()
+      WHERE id=${row.enrollmentId} AND status='approved'`.execute(trx.executor);
+    return row;
+  });
+}
+
+export async function revokeComputeNode(db: PlatformDB, nodeId: string, owner: string, confirmName: string) {
+  return db.transaction(async trx => {
+    const row = (await sql<NetworkNode>`SELECT ${nodeFields} FROM compute_nodes
+      WHERE id=${nodeId} AND owner_id=${owner} AND display_name=${confirmName} FOR UPDATE`.execute(trx.executor)).rows[0];
+    if (!row) return false;
+    await sql`UPDATE compute_nodes SET revoked_at=now() WHERE id=${row.nodeId} AND revoked_at IS NULL`.execute(trx.executor);
+    await retireNetworkBinding(trx, row);
+    return true;
+  });
+}
