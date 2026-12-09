@@ -8,7 +8,8 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SimpleModeConflictError } from "@matrix-os/contracts/simple-mode";
+import { ScheduleConflictError } from "@matrix-os/contracts/schedules";
+import { createFixtureScheduleClient } from "../../../packages/ui/src/schedules/fixture-client.js";
 import {
   createFixtureSimpleModeClient, greetingFor, SimpleAutomations, SimpleHome, SimpleResultView, SimpleSidebar,
 } from "../../../packages/ui/src/simple-mode/index.js";
@@ -75,25 +76,27 @@ describe("Simple Home (31.1)", () => {
   });
 });
 
-describe("Simple Automations (31.2)", () => {
-  it("lists automations with runs, hours saved and a switch that saves", async () => {
-    const client = createFixtureSimpleModeClient();
+describe("Simple Automations (31.2) on the shared schedule model", () => {
+  it("lists schedules in plain words with runs, hours saved and a switch that saves", async () => {
+    const client = createFixtureScheduleClient("simple");
     render(<SimpleAutomations client={client} onNew={() => undefined} onDescribe={() => undefined} />);
     const row = (await screen.findByText("Chase unpaid invoices")).closest("li")!;
+    expect(within(row).getByText("Every Friday at 09:00 · drafts for your OK")).toBeInTheDocument();
+    expect(within(screen.getByText("Weekly sales summary to #sales").closest("li")!).getByText("Every Monday at 09:30")).toBeInTheDocument();
     expect(within(row).getByText("12 runs")).toBeInTheDocument();
     expect(within(row).getByText("1 h saved / week")).toHaveAttribute("data-tone", "neutral");
     const toggle = within(row).getByRole("switch", { name: "Chase unpaid invoices" });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-checked", "true");
-    await waitFor(async () => expect((await client.automations()).items.find((a) => a.id === "chase-unpaid")!.enabled).toBe(true));
+    await waitFor(async () => expect((await client.list()).items.find((a) => a.id === "chase-unpaid")!.enabled).toBe(true));
     expect(within(row).getByText("1 h saved / week")).toHaveAttribute("data-tone", "done");
   });
 
   it("keeps the person's choice visible when someone else changed the automation first", async () => {
-    const client = createFixtureSimpleModeClient();
-    const theirs = { ...(await client.automations()).items.find((a) => a.id === "chase-unpaid")!, enabled: false, revision: 7 };
-    const conflicting = { ...client, setAutomationEnabled: async () => { throw new SimpleModeConflictError(theirs); } };
+    const client = createFixtureScheduleClient("simple");
+    const theirs = { ...(await client.list()).items.find((a) => a.id === "chase-unpaid")!, enabled: false, revision: 7 };
+    const conflicting = { ...client, setEnabled: async () => { throw new ScheduleConflictError(theirs); } };
     render(<SimpleAutomations client={conflicting} onNew={() => undefined} onDescribe={() => undefined} />);
     const row = (await screen.findByText("Chase unpaid invoices")).closest("li")!;
     fireEvent.click(within(row).getByRole("switch", { name: "Chase unpaid invoices" }));
@@ -105,7 +108,7 @@ describe("Simple Automations (31.2)", () => {
 
   it("starts a described rule from the input", async () => {
     const onDescribe = vi.fn();
-    render(<SimpleAutomations client={createFixtureSimpleModeClient()} onNew={() => undefined} onDescribe={onDescribe} />);
+    render(<SimpleAutomations client={createFixtureScheduleClient("simple")} onNew={() => undefined} onDescribe={onDescribe} />);
     const input = await screen.findByRole("textbox", { name: "Describe a rule" });
     fireEvent.change(input, { target: { value: "Auto-approve refunds under $50" } });
     fireEvent.submit(input.closest("form")!);

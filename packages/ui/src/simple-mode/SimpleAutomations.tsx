@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Plus, RefreshCw, Sparkles } from "lucide-react";
-import { SimpleModeConflictError, type SimpleAutomation, type SimpleModeClient } from "@matrix-os/contracts/simple-mode";
+import { ScheduleConflictError, type Schedule, type ScheduleClient } from "@matrix-os/contracts/schedules";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Switch } from "../studio/primitives/Switch.js";
+import { describeTrigger } from "../schedules/describe-trigger.js";
 import { useSimpleData } from "./use-simple-data.js";
 
 function hoursPerWeek(minutes: number): string {
@@ -11,7 +12,13 @@ function hoursPerWeek(minutes: number): string {
   return `${Math.max(hours, minutes > 0 ? 1 : 0)} h saved / week`;
 }
 
-type RowState = { item: SimpleAutomation; conflict: SimpleAutomation | null; error: boolean };
+/** Simple mode's sentence for a schedule: the shared trigger description plus its condition. */
+function triggerLine(schedule: Schedule): string {
+  const when = describeTrigger(schedule.trigger, "sentence");
+  return schedule.condition ? `${when} · ${schedule.condition}` : when;
+}
+
+type RowState = { item: Schedule; conflict: Schedule | null; error: boolean };
 
 function AutomationRow({ state, onToggle, onKeepMine, onTakeTheirs }: {
   state: RowState;
@@ -23,8 +30,8 @@ function AutomationRow({ state, onToggle, onKeepMine, onTakeTheirs }: {
   return (
     <li className="sm-auto-row">
       <RefreshCw aria-hidden strokeWidth={1.75} />
-      <span className="sm-row-text"><strong>{item.name}</strong><span>{item.trigger}</span></span>
-      <span className="sm-auto-runs">{item.runs} {item.runs === 1 ? "run" : "runs"}</span>
+      <span className="sm-row-text"><strong>{item.name}</strong><span>{triggerLine(item)}</span></span>
+      <span className="sm-auto-runs">{item.runCount} {item.runCount === 1 ? "run" : "runs"}</span>
       <Pill tone={item.enabled ? "done" : "neutral"}>{hoursPerWeek(item.savedMinutesPerWeek)}</Pill>
       <Switch checked={item.enabled} label={item.name} onCheckedChange={onToggle} />
       {conflict ? (
@@ -38,9 +45,12 @@ function AutomationRow({ state, onToggle, onKeepMine, onTakeTheirs }: {
   );
 }
 
-/** Figma 31.2 Simple mode Automations: describe a rule, and switch automations on or off (optimistic). */
-export function SimpleAutomations({ client, onNew, onDescribe }: { client: SimpleModeClient; onNew: () => void; onDescribe: (text: string) => void }) {
-  const list = useSimpleData(useCallback((signal: AbortSignal) => client.automations(signal), [client]));
+/**
+ * Figma 31.2 Simple mode Automations: the shared schedules (same model and client as Studio
+ * Schedules 3e.2) in plain words, with an optimistic, revision-checked on/off switch.
+ */
+export function SimpleAutomations({ client, onNew, onDescribe }: { client: ScheduleClient; onNew: () => void; onDescribe: (text: string) => void }) {
+  const list = useSimpleData(useCallback((signal: AbortSignal) => client.list(signal), [client]));
   const [rows, setRows] = useState<RowState[]>([]);
   const [rule, setRule] = useState("");
   useEffect(() => {
@@ -50,10 +60,10 @@ export function SimpleAutomations({ client, onNew, onDescribe }: { client: Simpl
   const patch = (id: string, change: (row: RowState) => RowState) => setRows((current) => current.map((row) => (row.item.id === id ? change(row) : row)));
   const save = async (id: string, enabled: boolean, baseRevision: number) => {
     try {
-      const saved = await client.setAutomationEnabled(id, { enabled, baseRevision });
+      const saved = await client.setEnabled(id, { enabled, baseRevision });
       patch(id, () => ({ item: saved, conflict: null, error: false }));
     } catch (error: unknown) {
-      if (error instanceof SimpleModeConflictError) {
+      if (error instanceof ScheduleConflictError) {
         // Keep the person's choice visible; they decide between theirs and ours.
         patch(id, (row) => ({ ...row, conflict: error.current }));
         return;

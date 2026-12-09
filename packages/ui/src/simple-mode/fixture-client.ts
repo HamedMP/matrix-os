@@ -1,22 +1,12 @@
-import {
-  SimpleAutomationListSchema, SimpleHomeSchema, SimpleModeConflictError, SimpleNavCountsSchema, SimpleOrgSchema, SimpleResultSchema,
-  type SimpleAutomation, type SimpleModeClient,
-} from "@matrix-os/contracts/simple-mode";
+import { SimpleHomeSchema, SimpleNavCountsSchema, SimpleOrgSchema, SimpleResultSchema, type SimpleModeClient } from "@matrix-os/contracts/simple-mode";
 
 /**
- * swarm-stub: Simple mode producers (WS-4 approvals, WS-6 automations and runs) via SDK operations.
- * Until they land, the dev build serves the Figma 52 content (31.1, 31.2, 31.4) from this fixture.
- * It validates through the same schemas the real client will, so the pages can't drift from them.
+ * swarm-stub: Simple mode producers (WS-4 approvals and inbox, run results) via SDK operations.
+ * Until they land, the dev build serves the Figma 52 content (31.1 Home, 31.4 A result) from here,
+ * validated through the same schemas the real client will use. Automations (31.2) come from the
+ * shared schedule fixture: `createFixtureScheduleClient("simple")`.
  */
 export function createFixtureSimpleModeClient(): SimpleModeClient {
-  const automations = new Map<string, SimpleAutomation>(SimpleAutomationListSchema.parse({
-    items: [
-      { id: "weekly-sales", name: "Weekly sales summary to #sales", trigger: "Every Monday at 09:30", runs: 52, savedMinutesPerWeek: 180, enabled: true, revision: 1 },
-      { id: "invoice-check", name: "Check invoices against purchase orders", trigger: "When an invoice arrives by email", runs: 310, savedMinutesPerWeek: 360, enabled: true, revision: 1 },
-      { id: "refunds-under-50", name: "Answer refund requests under $50", trigger: "When a refund email arrives · asks you over $50", runs: 128, savedMinutesPerWeek: 240, enabled: true, revision: 1 },
-      { id: "chase-unpaid", name: "Chase unpaid invoices", trigger: "Every Friday · drafts for your OK", runs: 12, savedMinutesPerWeek: 60, enabled: false, revision: 1 },
-    ],
-  }).items.map((item) => [item.id, item]));
   return {
     async org() { return SimpleOrgSchema.parse({ name: "Acme Studio", initials: "AS", team: "Operations", person: "Priya Shah" }); },
     async counts() { return SimpleNavCountsSchema.parse({ approvals: 3, tasks: 0 }); },
@@ -37,15 +27,6 @@ export function createFixtureSimpleModeClient(): SimpleModeClient {
           { id: "filed-invoices", kind: "check", title: "Filed 18 invoices", savedMinutes: 120 },
         ],
       });
-    },
-    async automations() { return SimpleAutomationListSchema.parse({ items: [...automations.values()] }); },
-    async setAutomationEnabled(id, body) {
-      const current = automations.get(id);
-      if (!current) throw new Error("not_found");
-      if (current.revision !== body.baseRevision) throw new SimpleModeConflictError(current);
-      const next = { ...current, enabled: body.enabled, revision: current.revision + 1 };
-      automations.set(id, next);
-      return next;
     },
     async result(id) {
       return SimpleResultSchema.parse({

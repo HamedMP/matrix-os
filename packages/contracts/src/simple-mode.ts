@@ -8,7 +8,7 @@ import { z } from "zod/v4";
 const Text = (max: number) => z.string().trim().min(1).max(max);
 const Id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
-export const SIMPLE_MODE_LIMITS = { cardItemsMax: 3, suggestionsMax: 3, automationsMax: 50, chartPointsMax: 31, sourcesMax: 8 } as const;
+export const SIMPLE_MODE_LIMITS = { cardItemsMax: 3, suggestionsMax: 3, chartPointsMax: 31, sourcesMax: 8 } as const;
 
 /** The kind picks the row icon; the shell never renders a raw icon name. */
 export const SimpleItemKindSchema = z.enum(["payment", "message", "check", "report", "sync", "document"]);
@@ -43,18 +43,6 @@ export const SimpleHomeSchema = z.strictObject({
 });
 export type SimpleHome = z.infer<typeof SimpleHomeSchema>;
 
-export const SimpleAutomationSchema = z.strictObject({
-  id: Id,
-  name: Text(120),
-  trigger: Text(160),
-  runs: z.number().int().nonnegative(),
-  savedMinutesPerWeek: z.number().int().nonnegative(),
-  enabled: z.boolean(),
-  revision: z.number().int().positive(),
-});
-export type SimpleAutomation = z.infer<typeof SimpleAutomationSchema>;
-export const SimpleAutomationListSchema = z.strictObject({ items: z.array(SimpleAutomationSchema).max(SIMPLE_MODE_LIMITS.automationsMax) });
-
 export const SimpleResultSchema = z.strictObject({
   id: Id,
   title: Text(120),
@@ -68,20 +56,14 @@ export const SimpleResultSchema = z.strictObject({
 });
 export type SimpleResult = z.infer<typeof SimpleResultSchema>;
 
-export const SetAutomationEnabledSchema = z.strictObject({ enabled: z.boolean(), baseRevision: z.number().int().positive() });
-
-/** The Simple pages read only this interface (phase 1: fixtures; phase 2: SDK operations). */
+/**
+ * The Simple pages read only this interface (phase 1: fixtures; phase 2: SDK operations).
+ * Automations are not here: they are the shared schedules (`@matrix-os/contracts/schedules`,
+ * `ScheduleClient`), the same model and client as Studio Schedules.
+ */
 export interface SimpleModeClient {
   org(signal?: AbortSignal): Promise<z.infer<typeof SimpleOrgSchema>>;
   counts(signal?: AbortSignal): Promise<z.infer<typeof SimpleNavCountsSchema>>;
   home(signal?: AbortSignal): Promise<SimpleHome>;
-  automations(signal?: AbortSignal): Promise<z.infer<typeof SimpleAutomationListSchema>>;
-  /** Rejects with `revision_conflict` (carrying `current`) when someone else changed it first. */
-  setAutomationEnabled(id: string, body: z.infer<typeof SetAutomationEnabledSchema>): Promise<SimpleAutomation>;
   result(id: string, signal?: AbortSignal): Promise<SimpleResult>;
-}
-
-export class SimpleModeConflictError extends Error {
-  readonly code = "revision_conflict";
-  constructor(readonly current: SimpleAutomation) { super("revision_conflict"); }
 }
