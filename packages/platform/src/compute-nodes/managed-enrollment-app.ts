@@ -103,9 +103,10 @@ export function createManagedEnrollmentApp(deps: {
     const row = await pendingComputeEnrollment(deps.db,request.data.userCode,who);
     if (!row) return c.json({error:"not_found"},404);
     const host = row.host_meta;
+    const offerManaged = row.managed_network || (row.transport === "tailscale" && !!deps.managed);
     return c.json({ userCode: request.data.userCode, hostname: host.hostname.slice(0,64), os: host.os, arch: host.arch,
       ...(host.cpus !== undefined && { cpus: host.cpus }), ramGb: host.ramBytes / 2**30, diskFreeGb: host.diskFreeBytes / 2**30, nonRoot: host.uid !== 0,
-      footprint: "lightweight", transport: row.transport, ...(row.managed_network ? {networkMode: "matrix_headscale"} : {}),
+      footprint: "lightweight", transport: row.transport, ...(offerManaged ? {networkMode: "matrix_headscale"} : {}),
       fingerprint: "SHA256:" + createHash("sha256").update(Buffer.from(row.public_key,"base64url")).digest("base64").replace(/=+$/,""),
       requesterPrefix: row.requester_prefix ?? "Unavailable",requestedAt: row.requested_at.toISOString(),expiresAt: row.expires_at.toISOString() });
   });

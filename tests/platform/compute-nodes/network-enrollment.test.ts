@@ -74,9 +74,10 @@ it("delivers a single-use key only after human approval and node signature, then
   });
   const human = { authorization: "Bearer fake-human" };
   const other = { authorization: "Bearer fake-other" };
-  const start = await post("/api/compute-nodes/enroll/start", { publicKey: publicKey.export({format:"jwk"}).x,
-    footprint: "lightweight", transport: "tailscale", networkMode: "matrix_headscale",
-    host: { hostname: "test-node", arch: "arm64", os: "linux", ramBytes: 2e9, diskFreeBytes: 8e9, uid: 1000, agentVersion: "0.1.0", wsl: false } });
+  const startBody = { publicKey: publicKey.export({format:"jwk"}).x,
+    footprint: "lightweight", transport: "tailscale",
+    host: { hostname: "test-node", arch: "arm64", os: "linux", ramBytes: 2e9, diskFreeBytes: 8e9, uid: 1000, agentVersion: "0.1.0", wsl: false } };
+  const start = await post("/api/compute-nodes/enroll/start", startBody);
   expect(start.status).toBe(200);
   const { userCode, deviceCode } = await start.json();
   const approval = { userCode, networkMode: "matrix_headscale" };
@@ -86,7 +87,17 @@ it("delivers a single-use key only after human approval and node signature, then
   const details = await lookup.json();
   expect(details).toMatchObject({ networkMode: "matrix_headscale" });
   expect(details).not.toHaveProperty("cpus");
-  expect((await post("/api/auth/compute-enrollments/approve", { userCode }, human)).status).toBe(409);
+  // The released node declares the transport. The owner chooses the managed network at approval.
+  const secondKey = () => generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x;
+  const ordinary = await (await post("/api/compute-nodes/enroll/start", { ...startBody, publicKey: secondKey() })).json();
+  expect((await post("/api/auth/compute-enrollments/approve", { userCode: ordinary.userCode }, human)).ok).toBe(true);
+  const ownTailnet = await (await post("/api/compute-nodes/enroll/poll", { deviceCode: ordinary.deviceCode })).json();
+  expect(ownTailnet.status).toBe("ready");
+  expect(ownTailnet).not.toHaveProperty("tailscaleLoginServer");
+  expect((await sql`SELECT node_id FROM compute_network_approvals`.execute(db!.executor)).rows).toHaveLength(0);
+  // A node explicitly requiring managed networking cannot be approved as ordinary.
+  const required = await (await post("/api/compute-nodes/enroll/start", { ...startBody, publicKey: secondKey(), networkMode: "matrix_headscale" })).json();
+  expect((await post("/api/auth/compute-enrollments/approve", { userCode: required.userCode }, human)).status).toBe(409);
   expect((await post("/api/auth/compute-enrollments/approve", approval, human)).ok).toBe(true);
   const readyResponse = await post("/api/compute-nodes/enroll/poll", { deviceCode });
   const ready = await readyResponse.json();
@@ -129,9 +140,9 @@ it("delivers a single-use key only after human approval and node signature, then
   expect(snapshot.rows[0]).toMatchObject({ agent_version: fixture.agentVersion, capacity: fixture.capacity });
   expect(snapshot.rows[0]?.last_seen_at).toBeInstanceOf(Date);
   const ownerList = (headers: Record<string, string>) => app.request("/api/auth/compute-nodes", { headers });
-  expect(await (await ownerList(human)).json()).toMatchObject({ nodes: [{
+  expect(await (await ownerList(human)).json()).toMatchObject({ nodes: expect.arrayContaining([expect.objectContaining({
     id: ready.nodeId, displayName: "test-node", capacity: fixture.capacity, agentVersion: fixture.agentVersion,
-  }] });
+  })]) });
   expect(await (await ownerList(other)).json()).toEqual({ nodes: [] });
   const readiness = (headers: Record<string, string>) => app.request("/api/auth/compute-nodes/" + ready.nodeId + "/readiness", { headers });
   expect((await readiness(other)).status).toBe(404);
