@@ -250,6 +250,10 @@ pub enum CoreState {
     Unknown,
     /// The core does not stay up; it is not started again for a while.
     Failing,
+    /// The node runs under a service definition from an older matrix-node,
+    /// one that takes everything the node started down with it. The core
+    /// is not started until `matrix-node install` has rewritten it.
+    ServiceOutdated,
 }
 
 impl CoreState {
@@ -265,6 +269,11 @@ impl CoreState {
             ),
             CoreState::Unknown => {
                 "Something that is not herdr-core answers on its socket. It was left alone.".to_string()
+            }
+            CoreState::ServiceOutdated => {
+                "herdr-core is waiting: this machine's matrix-node service was set up by an older version, and \
+                 stopping it would close your terminals. Run `matrix-node install` once to update it."
+                    .to_string()
             }
             CoreState::Failing => "herdr-core keeps stopping. See its log, then run `matrix-node start`.".to_string(),
         }
@@ -396,6 +405,12 @@ impl<'a> Upkeep<'a> {
         let Some(record) = InstallRecord::load(&self.paths)? else {
             return Ok(CoreState::NotInstalled);
         };
+        // Terminals must outlive a stop of the node. A unit or plist written
+        // before matrix-node carried a terminal engine does not allow that,
+        // so under one the core is not started at all.
+        if !service_keeps_children(&record) {
+            return Ok(CoreState::ServiceOutdated);
+        }
         let mut core = record.herdr_core.clone();
         // Fetch when the pinned release is not what is installed: after a
         // matrix-node update that pins a newer core, on a node installed
@@ -435,6 +450,22 @@ impl<'a> Upkeep<'a> {
             None => Ok(CoreState::NotInstalled),
         }
     }
+}
+
+/// True when stopping the node's service leaves the programs it started
+/// alone: the built-in supervisor always does; a systemd unit or launchd
+/// plist does when it says so.
+pub fn service_keeps_children(record: &crate::install::InstallRecord) -> bool {
+    use crate::service::Manager;
+    let marker = match record.manager {
+        Manager::Builtin => return true,
+        Manager::Systemd => "\nKillMode=process\n",
+        Manager::Launchd => "<key>AbandonProcessGroup</key><true/>",
+    };
+    record.service_file.as_ref().is_some_and(|file| {
+        std::fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file() && meta.len() <= 64 * 1024)
+            && std::fs::read_to_string(file).is_ok_and(|text| text.contains(marker))
+    })
 }
 
 /// `matrix-node herdr-core [--json]`: what is installed and running.

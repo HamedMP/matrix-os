@@ -334,3 +334,49 @@ fn a_missing_release_and_an_archive_without_the_binary_install_nothing() {
     assert!(err.to_string().contains("is not a usable package"), "{err}");
     assert!(!dest.exists());
 }
+
+#[test]
+fn only_a_service_that_leaves_children_alone_may_host_the_core() {
+    use crate::install::InstallRecord;
+    use crate::service::Manager;
+    let root = tempfile::tempdir().unwrap();
+    let unit = root.path().join("matrix-node.service");
+    let record = |manager, service_file: Option<&Path>| InstallRecord {
+        manager,
+        binary_sha256: "a".repeat(64),
+        version: "0.1.0".into(),
+        previous_sha256: None,
+        previous_version: None,
+        service_file: service_file.map(Path::to_path_buf),
+        service_sha256: None,
+        pending_sha256: None,
+        pending_version: None,
+        state_dir: None,
+        herdr_core: None,
+    };
+    // The built-in supervisor never takes the node's children with it.
+    assert!(service_keeps_children(&record(Manager::Builtin, None)));
+    // A unit from before matrix-node carried a terminal engine.
+    std::fs::write(&unit, "[Service]\nExecStart=/x run\nRestart=always\n").unwrap();
+    assert!(!service_keeps_children(&record(Manager::Systemd, Some(&unit))));
+    // The unit this version writes.
+    std::fs::write(&unit, "[Service]\nExecStart=/x run\nKillMode=process\nRestart=always\n").unwrap();
+    assert!(service_keeps_children(&record(Manager::Systemd, Some(&unit))));
+    // The same words in a comment do not count, nor does a missing file.
+    std::fs::write(&unit, "[Service]\n# KillMode=process would be nice\n").unwrap();
+    assert!(!service_keeps_children(&record(Manager::Systemd, Some(&unit))));
+    assert!(!service_keeps_children(&record(Manager::Systemd, None)));
+    assert!(!service_keeps_children(&record(Manager::Launchd, Some(&unit))));
+    std::fs::write(&unit, "<dict><key>AbandonProcessGroup</key><true/></dict>").unwrap();
+    assert!(service_keeps_children(&record(Manager::Launchd, Some(&unit))));
+    assert!(CoreState::ServiceOutdated.to_text().contains("matrix-node install"));
+}
+
+#[test]
+fn the_service_files_this_version_writes_let_the_core_run() {
+    use crate::service::{launchd_plist, systemd_unit};
+    let paths = node_paths(Path::new("/home/ada"));
+    let env = |name: &str| (name == "HOME").then(|| "/home/ada".to_string());
+    assert!(systemd_unit(&paths, &env).unwrap().contains("\nKillMode=process\n"));
+    assert!(launchd_plist(&paths, &env).contains("<key>AbandonProcessGroup</key><true/>"));
+}
