@@ -38,6 +38,20 @@ export type BrainAskSource = z.infer<typeof BrainAskSourceSchema>;
 export const BrainAskStatusSchema = z.enum(["answered", "ungrounded", "no_sources", "no_route", "timed_out", "failed"]);
 export type BrainAskStatus = z.infer<typeof BrainAskStatusSchema>;
 
+const ASK_STATUS_COPY = {
+  answered: null,
+  no_sources: "Nothing in your brain matches.",
+  ungrounded: "Couldn't ground an answer in your sources. Here are the closest matches.",
+  no_route: "Answering needs an AI route. Add a model in Settings → Agents & providers; your matches are below.",
+  timed_out: "Answer timed out",
+  failed: "Couldn't answer right now",
+} satisfies Record<BrainAskStatus, string | null>;
+
+/** Ask and Research render their own actions alongside this message. */
+export function brainAskStatusCopy<Status extends BrainAskStatus>(status: Status) {
+  return ASK_STATUS_COPY[status];
+}
+
 export const BrainAskResultSchema = z.object({
   status: BrainAskStatusSchema,
   /** Present only when status is "answered": every [n] in it resolves to a source. */

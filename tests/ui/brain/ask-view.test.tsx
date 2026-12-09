@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BrainAskResult, BrainAskSource } from "../../../packages/contracts/src/brain/index";
+import { brainAskStatusCopy, type BrainAskResult, type BrainAskSource } from "@matrix-os/contracts/brain";
 import { AskView } from "../../../packages/ui/src/brain/AskView";
 
 afterEach(() => { cleanup(); });
@@ -76,6 +76,14 @@ describe("Brain AskView", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     expect(h.client.ask).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("button", { name: "Source 1: Trip to Lisbon" })).toBeInTheDocument();
+  });
+
+  it("uses the shared failure message and keeps Retry actionable", async () => {
+    const h = setup(Promise.resolve(result({ status: "failed", answer: null, cited: [] })));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(retry.closest("p")).toHaveTextContent(brainAskStatusCopy("failed"));
+    fireEvent.click(retry);
+    expect(h.client.ask).toHaveBeenCalledTimes(2);
   });
 
   it("names Google sources the route may not receive", async () => {

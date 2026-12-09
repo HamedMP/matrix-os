@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, Sparkles } from "lucide-react";
-import type { BrainAskResult, BrainAskSource } from "@matrix-os/contracts/brain";
+import { brainAskStatusCopy, type BrainAskResult, type BrainAskSource } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
 import { CitationList } from "./CitationList.js";
 import { ScopePane } from "./ScopePane.js";
@@ -43,18 +43,14 @@ export function AnswerText({ answer, sources, cited, onOpenSource }: {
 }
 
 function StatusLine({ result, onRetry, onSearch }: { result: BrainAskResult; onRetry(): void; onSearch(): void }) {
-  switch (result.status) {
-    case "answered": return null;
-    case "no_sources": return <p className="mxb-ask__status">Nothing in your brain matches. <button type="button" className="mxb-link" onClick={onSearch}>Search instead</button></p>;
-    case "ungrounded": return <p className="mxb-ask__status">Couldn't ground an answer in your sources. Here are the closest matches.</p>;
-    case "no_route": return <p className="mxb-ask__status">Answering needs an AI route. Add a model in Settings → Agents & providers; your matches are below.</p>;
-    case "timed_out": return <p className="mxb-ask__status mxb-ask__status--warn">Answer timed out · <button type="button" className="mxb-link" onClick={onRetry}>Retry</button></p>;
-    case "failed": return <p className="mxb-ask__status mxb-ask__status--warn">Couldn't answer right now · <button type="button" className="mxb-link" onClick={onRetry}>Retry</button></p>;
-    default: {
-      const unreachable: never = result.status;
-      return unreachable;
-    }
-  }
+  const message = brainAskStatusCopy(result.status);
+  if (message === null) return null;
+  const retryable = result.status === "timed_out" || result.status === "failed";
+  return <p className={retryable ? "mxb-ask__status mxb-ask__status--warn" : "mxb-ask__status"}>
+    {message}
+    {result.status === "no_sources" && <> <button type="button" className="mxb-link" onClick={onSearch}>Search instead</button></>}
+    {retryable && <> · <button type="button" className="mxb-link" onClick={onRetry}>Retry</button></>}
+  </p>;
 }
 
 function Turn({ turn, nowMs, onOpenSource, canOpenApps, onRetry, onSearch }: { turn: BrainAskTurn; nowMs: number; onOpenSource(source: BrainAskSource): void; canOpenApps: boolean; onRetry(): void; onSearch(): void }) {
