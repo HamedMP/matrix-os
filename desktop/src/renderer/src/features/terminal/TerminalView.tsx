@@ -1,3 +1,4 @@
+import { AdoptedTerminalHeader, type AdoptedTerminalBinding } from "@matrix-os/ui/setup-import/terminal-header";
 import { Terminal } from "@xterm/xterm";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { createPortal } from "react-dom";
@@ -110,6 +111,7 @@ function ownedDomSelectionUsesAccessibilityTree(host: HTMLElement): boolean {
 }
 
 interface TerminalViewProps {
+  adoption?: AdoptedTerminalBinding;
   sessionName: string;
   chatId?: string;
   // When false, the xterm stays mounted (buffer preserved) but the live socket
@@ -185,6 +187,7 @@ export default function TerminalView({
   visualScale = 1,
   onRecreate,
   controlsHost,
+  adoption,
   findRequest = 0,
   onPaneAction,
   attachManager: attachManagerProp,
@@ -950,6 +953,7 @@ export default function TerminalView({
       data-terminal-surface
       style={{ backgroundColor: terminalTheme.background, color: terminalTheme.foreground }}
     >
+      {adoption && <AdoptedTerminalHeader sessionId={sessionName} binding={adoption} />}
       {controlsHost === undefined ? <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} theme={terminalTheme}
         attachment={{ enabled: controls.enabled, onSelectFiles: selectFiles }} /> : controlsHost ? createPortal(
         <TerminalControls layers={DESKTOP_Z_INDEX} controls={controls} placement="header" theme={{ background: "var(--bg-surface)", foreground: "var(--text-primary)" }}

@@ -1,9 +1,11 @@
+import type { AdoptedTerminalBinding } from "@matrix-os/ui/setup-import/terminal-header";
 import type { Theme } from "@/hooks/useTheme";
 import type { TerminalCompatMode } from "@/stores/terminal-store";
 
 export type TerminalPaneOwnership = "observe-first";
 
 export interface TerminalPaneProps {
+  adoption?: AdoptedTerminalBinding;
   paneId: string;
   cwd: string;
   theme: Theme;

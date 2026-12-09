@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
+import { AdoptedTerminalHeader } from "@matrix-os/ui/setup-import/terminal-header";
 import { getGatewayUrl, getGatewayWs } from "@/lib/gateway";
 import { createSocketHealth } from "@/lib/socket-health";
 import { useTerminalSettings } from "@/stores/terminal-settings";
@@ -143,6 +144,7 @@ export function TerminalPane({
   isFocused,
   focusRequestId = 0,
   sessionId: initialSessionId,
+  adoption,
   chatId,
   claudeMode,
   startupCommand,
@@ -200,6 +202,12 @@ export function TerminalPane({
   const onSessionEndedRef = useRef(onSessionEnded);
   const shouldCacheOnUnmountRef = useRef(shouldCacheOnUnmount);
   const shouldDestroyOnUnmountRef = useRef(shouldDestroyOnUnmount);
+  // The importer may remove the binding before React unmounts the view. Keep the
+  // external session protected for this pane's lifetime, including that final cleanup.
+  const adoptedSessionRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (adoption && adoption.sessionId === initialSessionId) adoptedSessionRef.current = adoption.sessionId;
+  }, [adoption, initialSessionId]);
   const webglAddonRef = useRef<DisposableWebglAddon | null>(null);
   const webglContextLossDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const webglRecreateAttemptedRef = useRef(false);
@@ -531,14 +539,15 @@ export function TerminalPane({
     let lastRevision = -1;
     let lastWorkspaceRevision = -1;
     let destroyRequested = false;
+    const requestedDestroyTarget = (): string | null => {
+      const decision = shouldDestroyOnUnmountRef.current?.(paneId);
+      if (!decision) return null;
+      const session = typeof decision === "string" ? decision : sessionIdRef.current;
+      return session === adoptedSessionRef.current ? null : session;
+    };
     const destroyIfRequested = (): boolean => {
-      const destroyDecision = shouldDestroyOnUnmountRef.current?.(paneId) ?? false;
-      if (destroyRequested || !destroyDecision) {
-        return destroyRequested;
-      }
-      const terminalRef = parseTerminalRefKey(
-        typeof destroyDecision === "string" ? destroyDecision : sessionIdRef.current,
-      );
+      if (destroyRequested) return true;
+      const terminalRef = parseTerminalRefKey(requestedDestroyTarget());
       if (!terminalRef) return false;
       destroyRequested = true;
       void destroyCanonicalTerminalTab(terminalRef);
@@ -1645,7 +1654,7 @@ export function TerminalPane({
         onBellDisposableRef.current?.dispose();
         onBellDisposableRef.current = null;
         const shouldCache = !isClosingRef.current && (shouldCacheOnUnmountRef.current?.(paneId) ?? true);
-        const shouldDestroy = shouldDestroyOnUnmountRef.current?.(paneId) ?? false;
+        const shouldDestroy = requestedDestroyTarget() !== null;
         log("cleanup", {
           shouldCache,
           shouldDestroy,
@@ -1847,6 +1856,7 @@ export function TerminalPane({
 
   return (
     <div className="ph-no-capture flex h-full w-full min-h-0 min-w-0 flex-col" style={{ backgroundColor: terminalSurfaceBackground }}>
+      {adoption && <AdoptedTerminalHeader sessionId={initialSessionId} binding={adoption} />}
       <TerminalControls layers={{ popover: SHELL_Z_INDEX.popover, dialog: SHELL_Z_INDEX.appDialog }} controls={controls} theme={terminalSurfaceTheme}
         attachment={{ enabled: controls.enabled, onSelectFiles: attachFiles }} />
     {/* react-doctor-disable-next-line react-doctor/no-static-element-interactions, react-doctor/click-events-have-key-events -- presentational click-to-focus wrapper: clicking anywhere in the pane forwards focus to the embedded xterm terminal, which is itself the keyboard-interactive element (its textarea is in natural tab order). This div is not a control, so a role/tabIndex would be misleading; keyboard users interact with the terminal directly. */}

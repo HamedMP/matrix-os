@@ -255,6 +255,21 @@ describe("TerminalView session switching", () => {
     }
   });
 
+  it("mounts the imported session header on its own terminal and releases only that attachment", () => {
+    const onDetach = vi.fn();
+    const onMove = vi.fn();
+    const binding = { sessionId: "imported-billing", multiplexer: "tmux" as const, cwd: "~/projects/billing-api",
+      computerName: "This Mac", onDetach, onMove };
+    const { rerender } = render(<TerminalView sessionName="another-pane" adoption={binding} />);
+    expect(screen.queryByRole("button", { name: "Detach" })).toBeNull();
+    rerender(<TerminalView sessionName={binding.sessionId} adoption={binding} />);
+    expect(screen.getByText("Attached · tmux")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Detach" }));
+    expect(onDetach).toHaveBeenCalledOnce();
+    expect(onMove).not.toHaveBeenCalled();
+    expect(attachmentWrite).not.toHaveBeenCalled();
+  });
+
   it("insets terminal glyphs while keeping the xterm surface fitted and theme-matched", () => {
     const { container } = render(<TerminalView sessionName="alpha" />);
     const host = container.querySelector<HTMLElement>("[data-terminal-viewport]")!;

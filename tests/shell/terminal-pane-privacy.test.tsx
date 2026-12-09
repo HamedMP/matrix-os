@@ -178,6 +178,38 @@ describe("TerminalPane session replay privacy", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("detaches an imported pane without deleting its original tab when its binding is removed during close", async () => {
+    const props = { paneId: "imported-closing", cwd: "", isFocused: true, sessionId: TERMINAL_REF_KEY, theme,
+      shouldCacheOnUnmount: () => false, shouldDestroyOnUnmount: () => TERMINAL_REF_KEY };
+    const adoption = { sessionId: TERMINAL_REF_KEY, multiplexer: "tmux" as const, cwd: "",
+      computerName: "This Mac", onMove: vi.fn(), onDetach: vi.fn() };
+    const { rerender, unmount } = render(<TerminalPane {...props} adoption={adoption} />);
+    await waitFor(() => expect(stubTerminal.customKeyEventHandler).toBeTypeOf("function"));
+    rerender(<TerminalPane {...props} />);
+    unmount();
+    expect(fetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+    await waitFor(() => expect(stubWs.send).toHaveBeenCalledWith(JSON.stringify({ type: "detach", terminalRef: TERMINAL_REF })));
+  });
+
+  it("mounts the imported pane's actions above xterm and keeps ordinary panes clear", () => {
+    const onDetach = vi.fn();
+    const onMove = vi.fn();
+    const binding = { sessionId: TERMINAL_REF_KEY, multiplexer: "tmux" as const,
+      computerName: "This Mac", cwd: "~/projects/billing-api", onDetach, onMove };
+    const props = { paneId: "imported-billing", cwd: "", isFocused: true, sessionId: TERMINAL_REF_KEY, theme };
+    const { container, rerender } = render(<TerminalPane {...props} />);
+    expect(screen.queryByText("Attached · tmux")).toBeNull();
+    rerender(<TerminalPane {...props} adoption={binding} />);
+    const header = screen.getByTestId("adopted-pane-header");
+    expect(header.compareDocumentPosition(container.querySelector("[data-terminal-viewport]")!))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(screen.getByRole("button", { name: "Move engine" }));
+    expect(onMove).toHaveBeenCalledOnce();
+    expect(onDetach).not.toHaveBeenCalled();
+    rerender(<TerminalPane {...props} adoption={{ ...binding, busy: true }} />);
+    expect((screen.getByRole("button", { name: "Detach" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("reports denied menu paste safely and retries once without sending Enter", async () => {
     const readText = vi.fn().mockRejectedValueOnce(new DOMException("private provider token", "NotAllowedError"))
       .mockResolvedValueOnce("retry");
