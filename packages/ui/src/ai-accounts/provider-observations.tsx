@@ -75,9 +75,9 @@ function creditDayEnd(snapshot: ProviderSettingsSnapshot): string | null {
 function creditSpentToday(snapshot: ProviderSettingsSnapshot, now: number): number | null {
   const source = snapshot.accessSources.find(item => item.kind === "matrix_gateway" && item.usage.kind === "managed_credit");
   if (!source || source.usage.kind !== "managed_credit" || source.usage.state !== "current") return null;
-  const spent = (source.usage as { spentTodayMicrousd?: unknown }).spentTodayMicrousd;
+  const spent = source.usage.spentTodayMicrousd;
   const asOf = Date.parse(source.usage.asOf);
-  if (typeof spent !== "number" || !Number.isInteger(spent) || spent < 0 || !(asOf <= now)) return null;
+  if (spent === undefined || !(asOf <= now)) return null;
   return new Date(asOf).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? spent : null;
 }
 
