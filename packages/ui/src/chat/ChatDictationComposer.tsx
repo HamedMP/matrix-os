@@ -21,7 +21,8 @@ export function ChatDictationEditorSlot({ dictation, sourceLabel, children }: {
   return (
     <div ref={dictation.containerRef} tabIndex={-1} data-slot="chat-dictation" className="outline-none" {...dictation.keyboard}>
       {dictation.view.state === "idle" ? null : (
-        <div className="px-4 pb-1 pt-3">
+        // While listening the card pads the pill so Send ends its row (`sendInline`, chat-composer.css).
+        <div className={dictation.active ? undefined : "px-4 pb-1 pt-3"}>
           <ChatDictationPill view={dictation.view} onCancel={dictation.cancel} onFinish={dictation.finish}
             {...(dictation.onAction ? { onAction: dictation.onAction } : {})} {...(sourceLabel ? { sourceLabel } : {})} />
         </div>
