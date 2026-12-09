@@ -3,6 +3,7 @@ import { defineFeature, type ShellContext } from "@/platform/feature";
 import { useComputerFilter } from "@/shell/computer-filter";
 import { AppFrame } from "./AppFrame";
 import { BrowserSurface } from "./BrowserSurface";
+import { FilesPanel } from "./FilesPanel";
 import { FilesSurface } from "./FilesSurface";
 import { OfficeHomeSurface } from "./OfficeHome";
 import { openAppTab, openBrowserTab, openFilesTab, type EmbeddedApp } from "./open";
@@ -39,7 +40,9 @@ export default defineFeature({
     "office-home": { icon: FileText, component: OfficeHomeSurface },
     app: { icon: LayoutGrid, component: AppFrame },
   },
+  rightPanels: [{ id: "files", title: "Files", component: FilesPanel }],
   commands: [
+    { id: "files.panel", title: "Show files panel", group: "Files", run: (ctx) => { ctx.toggleRightPanel("files"); } },
     { id: "files.open", title: "Open Files", keys: "mod+shift+e", group: "Files", run: (ctx) => { openFilesTab(defaultComputer(ctx)); } },
     { id: "browser.new", title: "New browser tab", keys: "mod+shift+b", group: "Browser", run: (ctx) => { openBrowserTab(defaultComputer(ctx)); } },
     app("docs", "Open Docs"),
