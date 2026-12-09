@@ -51,8 +51,9 @@ import type {
   CanonicalProviderCatalog,
   CanonicalChatQueuedTurn,
 } from "@matrix-os/contracts";
-import { SupervisedToolApprovalBar } from "@matrix-os/ui";
+import { ChatApprovalDock, SupervisedToolApprovalBar } from "@matrix-os/ui";
 import { pendingSupervisedTool, supervisedToolCallbacks } from "./supervised-tool-approval-wiring";
+import { DesktopChatApprovalScope } from "./DesktopChatApprovalScope";
 import { Plus, Search } from "@renderer/lib/hugeicons";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
@@ -1336,6 +1337,7 @@ function CanonicalChatWorkspaceContent({
               client={client.agents} directBotId={directBotId} detailsContainer={frameDetailsContainer ?? botDetailsContainer} headerContainer={botHeaderContainer}
               headerActions={chatSharingAction}
               onModelChanged={() => setBotEventRevision(value => value + 1)} onSetup={openChatProviderSettings} onRefreshCatalog={liveCatalog.refresh} catalog={providerCatalog} catalogLoading={providerCatalogLoading} refreshKey={botEventRevision}>
+            <DesktopChatApprovalScope projectId={controller.detail.record.projectId}>
             <ChatContextMenu chatId={controller.detail.record.chat.id}>
             <div className="contents">
             <DesktopForkProvenance api={api} chatId={controller.detail.record.chat.id} onOpenChat={selectChat} />
@@ -1403,11 +1405,13 @@ function CanonicalChatWorkspaceContent({
                         onReview={() => document.getElementById(`tool-approval-${pendingTool.id}`)?.scrollIntoView({ block: "center" })}
                       />
                     ) : null}
+                    <ChatApprovalDock />
                     {renderComposer(mentionActions, verification)}
                   </>
                 )}
               </ChatWorktreeActions>
             </div>
+            </DesktopChatApprovalScope>
             </BotChatPanel>
           </>
         ) : projectSetup.header ? (

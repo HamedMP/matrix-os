@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { canonicalChatApprovals, type CanonicalChatDetailResponse } from "../../packages/contracts/src/index.js";
-import { supervisedToolApproval, supervisedToolRetryDraft, supervisedToolRetryPrompt } from "../../packages/contracts/src/supervised-tool-approval.js";
+import { supervisedToolApproval, supervisedToolApprovalContext, supervisedToolRetryDraft, supervisedToolRetryPrompt } from "../../packages/contracts/src/supervised-tool-approval.js";
 import { createCanonicalChatFixture } from "./fixtures/canonical-chat.js";
 
 const decisions = ["approve", "decline", "cancel"] as const;
@@ -18,8 +18,33 @@ it("describes a waiting web search with the one-time owner choices", () => {
     details: "{\"query\":\"AI agent pricing\"}",
     bar: "Search the web",
     allowOnce: true,
+    allowForChat: false,
     decline: true,
   });
+});
+
+// Fault: the card offered "Approve for this chat" for a request whose agent refuses session grants (Claude built-ins,
+// integrations), or hid it from one that offers it.
+it("offers Approve for this chat only when the request lists a session grant", () => {
+  const base = { title: "Run a command", pending: true } as const;
+  expect(supervisedToolApproval({ ...base, allowedDecisions: ["approve", "approve_for_session", "decline"] }))
+    .toMatchObject({ kind: "waiting", allowOnce: true, allowForChat: true, decline: true });
+  expect(supervisedToolApproval({ ...base, allowedDecisions: ["approve", "decline"] }))
+    .toMatchObject({ kind: "waiting", allowForChat: false });
+});
+
+// Fault: a session grant settled as a plain one-time approval (or fell to the generic card), hiding that it lasts.
+it("settles a session grant as allowed for this chat", () => {
+  expect(supervisedToolApproval({ title: "Run a command", pending: false, decision: "approve_for_session", allowedDecisions: decisions }))
+    .toEqual({ kind: "allowed", line: "Command allowed for this chat" });
+});
+
+// Fault: the caption printed "undefined" or a dangling separator when the host knows only part of where the run is.
+it("words the run context caption from the parts the host knows", () => {
+  expect(supervisedToolApprovalContext("matrix-os", "Main computer")).toBe("in matrix-os · Main computer");
+  expect(supervisedToolApprovalContext("matrix-os", undefined)).toBe("in matrix-os");
+  expect(supervisedToolApprovalContext(null, " Main computer ")).toBe("in Main computer");
+  expect(supervisedToolApprovalContext(" ", undefined)).toBeUndefined();
 });
 
 it.each([
