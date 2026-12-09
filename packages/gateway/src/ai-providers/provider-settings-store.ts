@@ -1,6 +1,7 @@
+import { createSettingsAllowanceObservations } from "./settings-allowance-observations.js";
 import { readCollaborationNativeAccounts, qualifyNativeCodexCollaborationRoute, qualifyNativeClaudeCollaborationRoute } from "./collaboration-native-accounts.js";
 import { timeChatSendStage } from "../chat/send-timing.js";
-import { markCodexCatalogObservation, observeCodexNativeAccount } from "./codex-native-observation.js";
+import { markCodexCatalogObservation } from "./codex-native-observation.js";
 import { createCodexNativeConnectionRecovery } from "./codex-native-connection-recovery.js";
 import { readManagedCreditObservation } from "./provider-managed-credit-observation.js";
 import { assertCodexNativeLoginSelection } from "./codex-native-login-completion.js";
@@ -150,6 +151,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
   readonly #readRuntimeRecovery: (refresh: boolean) => Promise<void>;
   #writeTail: Promise<void> = Promise.resolve();
   #mutationGeneration = 0;
+  readonly #prepareNativeAccounts = createSettingsAllowanceObservations();
   readonly #homePath: string;
   #codexNativeRecoveryDeferrals = 0;
   readonly #recoverCodexNativeConnection = createCodexNativeConnectionRecovery(input => this.completeCodexNativeLogin(input),
@@ -385,6 +387,12 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
         return { canonical, enrichment };
       };
       let captured = await renewProviderSettingsNativeObservation(await read(), this.#reader, observationScope);
+      // Start optional Settings collectors while configuration is read. A pending
+      // probe contributes no metadata to this response and can serve the next one.
+      const nativeReads = options.includeNativeAccountMetadata && attempt === 0
+        ? this.#prepareNativeAccounts({ generation, options, drivers: captured.canonical.drivers,
+          codex: this.#nativeAccountMetadata, claude: this.#claudeAccountMetadata }) : undefined;
+      let claudeReadPending = false;
       let config = await this.#serialize(async () => generation === this.#mutationGeneration
         ? this.#configuration(captured.canonical, captured.enrichment) : null);
       if (!config) continue;
@@ -402,14 +410,11 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
           retryMetadata ? nativeAccountLegacyPrincipalFingerprint(retryMetadata) : null)) ? await verifyNativeAccountMetadata(retryMetadata) as CodexNativeAccountMetadata | null : null;
       let hermesMetadata: CodexNativeAccountMetadata | null = null;
       let nativeObservationState: CodexNativeObservationState | undefined;
-      if (options.includeNativeAccountMetadata && attempt === 0) {
-        const installed = (id: "codex" | "hermes" | "claude_code") => (!options.nativeAccountHarnesses || options.nativeAccountHarnesses.includes(id))
-          && captured.canonical.drivers.some(driver => driver.id === id && driver.installState === "installed");
+      if (nativeReads) {
         const [codex, hermes, claude] = await Promise.all([
-          installed("codex") ? timeChatSendStage("codex_identity_observe", () => observeCodexNativeAccount(this.#nativeAccountMetadata, options.includeNativeAccountUsage !== false)) : undefined,
-          installed("hermes") ? this.#hermesAccountMetadata?.() : undefined,
-          installed("claude_code") && this.#claudeAccountMetadata ? timeChatSendStage("claude_identity", () => this.#claudeAccountMetadata!(options.includeNativeAccountUsage !== false)) : undefined,
+          nativeReads.codex?.(), nativeReads.hermesInstalled ? this.#hermesAccountMetadata?.() : undefined, nativeReads.claude?.(),
         ]);
+        claudeReadPending = Boolean(options.backgroundNativeAccountUsage && nativeReads.claude && claude === undefined);
         nativeObservationState = codex?.state;
         // Null/cooldown is already unavailable; do not run another full probe.
         if (codex?.metadata || hermes || claude) {
@@ -426,7 +431,7 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
         }
       }
       retryMetadata = metadata;
-      if (options.includeNativeAccountMetadata && attempt === 0 && !claudeMetadata
+      if (options.includeNativeAccountMetadata && attempt === 0 && !claudeMetadata && !claudeReadPending
         && (!options.nativeAccountHarnesses || options.nativeAccountHarnesses.includes("claude_code"))
         && captured.canonical.drivers.some(driver => driver.id === "claude_code" && driver.installState === "installed")) {
         claudeSignedOut = await timeChatSendStage("claude_identity", () => readVerifiedClaudeNativeSignedOut(this.#claudeAccountMetadata?.readSignedOut));
