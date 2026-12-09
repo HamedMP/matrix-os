@@ -21,6 +21,11 @@ function stateText(node: AgentNode): string {
   return ATTENTION_TEXT[nodeAttention(node)];
 }
 
+function startedAgo(iso: string, now: number): string {
+  const value = formatAge(iso, now);
+  return value === "now" ? "just now" : `${value} ago`;
+}
+
 function whereText(node: AgentNode, computerName: string): string {
   return `${node.placement.replace("_", " ")} · ${computerName}`;
 }
@@ -96,7 +101,7 @@ export function SpaceTree({ nodes, computerName, now, onOpen }: { nodes: readonl
             <div><dt>Where</dt><dd>{whereText(selected, computerName)}</dd></div>
             <div><dt>Labels</dt><dd>{Object.keys(selected.labels).length ? Object.entries(selected.labels).map(([key, value]) => (value ? `${key}=${value}` : key)).join(" · ") : "—"}</dd></div>
             <div><dt>Lifetime</dt><dd>{selected.lifetime === "outlive" ? "Keeps running if the parent stops" : "Ends with the parent"}</dd></div>
-            <div><dt>Started</dt><dd>{formatAge(selected.createdAt, now)} ago · by {selected.createdBy === "agent" ? "an agent" : "you"}</dd></div>
+            <div><dt>Started</dt><dd>{startedAgo(selected.createdAt, now)} · by {selected.createdBy === "agent" ? "an agent" : "you"}</dd></div>
           </dl>
           <div className="sx-row-actions">
             <Button tone="studio" size="sm" onClick={() => onOpen(selected)}>Focus</Button>
