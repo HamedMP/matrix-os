@@ -735,13 +735,24 @@ it("keeps Full Access blocked after a disk error and offers a durable revocation
 describe("pairing for the desktop link", () => {
   it("pairs with the selected owned runtime and keeps legacy Mac actions Primary-only", async () => {
     const slot = "owned-0a1b2c3d";
-    const { enroll, fetchFn, state } = await setup({ runtimeSlot: slot });
+    const { deps, enroll, fetchFn, state } = await setup({ runtimeSlot: slot });
     const pairing = await enroll();
     expect((await pairing.linkIdentity(AbortSignal.timeout(500), slot))?.machineId).toBe(state.machineId);
     expect(prompt.mock.calls).toHaveLength(0);
     const operation = new AbortController();
     await expect(pairing.acquireActionPairing(operation)).resolves.toBeNull();
     expect(fetchFn.mock.calls).toHaveLength(1);
+
+    const issueRuntimeToken = vi.fn(async () => ({ accessToken: "test-bearer", expiresAt: Date.now() + 60_000, handle: "primary" }));
+    const auth = {
+      ...deps.auth,
+      getToken: () => "selected-primary-token",
+      getStatus: () => ({ ...deps.auth.getStatus(), runtimeSlot: "primary" }),
+      issueRuntimeToken,
+    };
+    const linking = createPairing({ ...deps, auth });
+    expect((await linking.linkIdentity(AbortSignal.timeout(500), slot))?.machineId).toBe(state.machineId);
+    expect(issueRuntimeToken).toHaveBeenCalledWith(slot);
   });
 
   it("does not offer pairing on Windows without a terminal backend", async () => {
