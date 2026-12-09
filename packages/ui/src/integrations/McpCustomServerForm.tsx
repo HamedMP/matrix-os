@@ -37,11 +37,12 @@ export function McpCustomServerForm(props: McpCustomServerFormProps) {
           <span>Name</span>
           <input aria-label="MCP server name" value={name} onChange={event => props.onNameChange(event.target.value)} placeholder="Research tools" maxLength={100} className={field} style={fieldStyle} />
         </label>
-        <label className="space-y-1.5 text-xs font-medium sm:col-span-5" style={{ color: t.secondary }}>
+        {/* URL 4 / Sign-in 3: in the 720 px Settings column a 2-column Select clipped "MCP OAuth" (QA 3835b447f6). */}
+        <label className="space-y-1.5 text-xs font-medium sm:col-span-4" style={{ color: t.secondary }}>
           <span>Server URL</span>
           <input aria-label="MCP server URL" value={url} onChange={event => props.onUrlChange(event.target.value)} placeholder="https://example.com/mcp" maxLength={2048} className={field} style={{ ...fieldStyle, fontFamily: t.mono }} />
         </label>
-        <label className="space-y-1.5 text-xs font-medium sm:col-span-2" style={{ color: t.secondary }}>
+        <label className="space-y-1.5 text-xs font-medium sm:col-span-3" style={{ color: t.secondary }}>
           <span>Sign-in</span>
           {/* Project rule: the shared shadcn Select, not a styled native control (lead 3g.19). */}
           <Select value={authMode} onValueChange={value => props.onAuthModeChange(value as McpCustomAuthMode)}>
