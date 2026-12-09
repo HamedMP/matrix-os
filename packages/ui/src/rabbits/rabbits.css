@@ -12,6 +12,28 @@
 .matrix-rabbit-world-place ul { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 4px 0 0; padding: 0; list-style: none; }
 .matrix-rabbit-world-place li button { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .matrix-rabbit-world-name { font-weight: 500; }
+/* Live Figma 34.6 Triggers and schedule: a bordered trigger list with Test and a switch, run history on the right. */
+.matrix-rabbit-triggers { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 340px); gap: 20px; padding: 20px; color: var(--foreground); }
+.matrix-rabbit-triggers-main header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.matrix-rabbit-triggers h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.matrix-rabbit-trigger-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 12px; }
+.matrix-rabbit-trigger-list li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; font-size: 13px; }
+.matrix-rabbit-trigger-list li + li { border-top: 1px solid var(--border); }
+.matrix-rabbit-trigger-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.matrix-rabbit-trigger-test { border: 0; background: none; color: var(--foreground); font: inherit; cursor: pointer; }
+.matrix-rabbit-switch { position: relative; width: 30px; height: 18px; border: 0; border-radius: 999px; background: var(--border); cursor: pointer; }
+.matrix-rabbit-switch span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--background); transition: transform 120ms ease; }
+.matrix-rabbit-switch[aria-checked="true"] { background: var(--foreground); }
+.matrix-rabbit-switch[aria-checked="true"] span { transform: translateX(12px); }
+.matrix-rabbit-webhook-key { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; }
+.matrix-rabbit-webhook-key span { flex: 1; font-weight: 500; }
+.matrix-rabbit-triggers-history { padding-left: 16px; border-left: 1px solid var(--border); }
+.matrix-rabbit-triggers-history ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.matrix-rabbit-triggers-history li { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.matrix-rabbit-trigger-run-head { display: flex; align-items: center; gap: 8px; }
+.matrix-rabbit-trigger-run-head strong { flex: 1; }
+.matrix-rabbit-pill[data-tone="ok"] { color: var(--success, var(--foreground)); }
+.matrix-rabbit-pill[data-tone="failed"] { color: var(--destructive); }
 /* M6.10 parity: Works (custom days and times) and Reports to. */
 .matrix-rabbit-works-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; }
 .matrix-rabbit-works-days { display: flex; flex-wrap: wrap; gap: 4px; }
