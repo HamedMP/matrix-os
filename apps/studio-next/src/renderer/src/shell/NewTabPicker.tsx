@@ -1,14 +1,15 @@
-import { ChevronLeft } from "lucide-react";
-import { useEffect, useState, type RefObject } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Fragment, useEffect, useState, type RefObject } from "react";
 import { useClient } from "@/platform/client";
 import { registry } from "@/platform/registry";
 import { shellContext } from "@/platform/shell-context";
 import { useComputers } from "@/platform/use-computers";
 import { ComputerMark, GlyphIcon, Icon, MenuItem, MenuLabel, MenuSeparator, Popover } from "@matrix-os/studio-ui";
 import { useComputerFilter } from "./computer-filter";
+import { newMenuGroups } from "./new-menu";
 
 /**
- * "+" in the tab bar (and on computer rows): pick the computer, then what to open.
+ * "+" in the tab bar and on computer and project rows: the New… menu (Figma L7.1 `3184:125248`). Pick the computer, then what to make or open.
  * With one computer (or a preset one) it goes straight to the actions.
  */
 export function NewTabPicker({ anchor, open, onClose, computer: preset }: {
@@ -22,7 +23,9 @@ export function NewTabPicker({ anchor, open, onClose, computer: preset }: {
   const filter = useComputerFilter((state) => state.slot);
   const single = computers.length === 1 ? computers[0]!.slot : undefined;
   const [chosen, setChosen] = useState<string | undefined>(undefined);
-  useEffect(() => { if (open) setChosen(preset ?? single); }, [open, preset, single]);
+  // "Open" (Files, Browser, Mail …) stays one row until asked for: the menu reads like Figma L7.1.
+  const [showOpen, setShowOpen] = useState(false);
+  useEffect(() => { if (open) { setChosen(preset ?? single); setShowOpen(false); } }, [open, preset, single]);
   const target = computers.find((candidate) => candidate.slot === chosen);
 
   return (
@@ -55,17 +58,27 @@ export function NewTabPicker({ anchor, open, onClose, computer: preset }: {
             <ComputerMark identity={target.identity} />
             <span className="type-small-medium truncate text-text-muted">{target.label}</span>
           </div>
-          <MenuSeparator />
           {registry.newTab.length === 0 ? <div className="type-small px-2 py-1.5 text-text-muted">Nothing to open yet</div> : null}
-          {registry.newTab.map((action) => (
-            <MenuItem
-              key={action.id}
-              onSelect={() => { onClose(); action.run(shellContext(client), target.slot); }}
-              lead={<GlyphIcon glyph={action.icon} size={14} className="text-text-muted" />}
-              trail={action.hint ? <span className="type-caption text-text-faint">{action.hint}</span> : null}
-            >
-              {action.label}
-            </MenuItem>
+          {newMenuGroups(registry.newTab).map((group) => (
+            <Fragment key={group.id}>
+              <MenuSeparator />
+              {group.id === "open" && !showOpen ? (
+                <MenuItem onSelect={() => setShowOpen(true)} lead={<Icon icon={ChevronRight} size={14} className="text-text-muted" />} trail={<span className="type-caption text-text-faint">{group.items.length}</span>}>
+                  Open…
+                </MenuItem>
+              ) : null}
+              {group.label && (group.id !== "open" || showOpen) ? <MenuLabel>{group.label}</MenuLabel> : null}
+              {(group.id !== "open" || showOpen ? group.items : []).map(({ action, label }) => (
+                <MenuItem
+                  key={action.id}
+                  onSelect={() => { onClose(); action.run(shellContext(client), target.slot); }}
+                  lead={<GlyphIcon glyph={action.icon} size={14} className="text-text-muted" />}
+                  trail={action.hint ? <span className="type-caption text-text-faint">{action.hint}</span> : null}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </Fragment>
           ))}
         </>
       )}
