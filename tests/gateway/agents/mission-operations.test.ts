@@ -1,7 +1,16 @@
 import { bindFleetCredit } from "../../../packages/gateway/src/server/funded-ai-services.js";
 import { MatrixClientError } from "../../../packages/client/src/errors.js";
 import type { Kysely } from "kysely";
+import type { ReadPermittedPlacements } from "@matrix-os/contracts/mission-placements";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
+import { registerPublicApi } from "../../../packages/gateway/src/public-api/register.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { createApp } from "../../../packages/platform/src/main.js";
+import { insertUserMachine } from "../../../packages/platform/src/db.js";
+import { attachPlacementTicket } from "../../../packages/platform/src/public-api/placement-ticket.js";
+import { createTestPlatformDb, destroyTestPlatformDb } from "../../platform/platform-db-test-helper.js";
+import { stubOrchestrator } from "../../platform/proxy-routing-test-utils.js";
 import { createAgentsMissionClient, createMissionHumanTransport } from "../../../packages/client/src/agents/mission-client.js";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { createBoardService } from "../../../packages/gateway/src/agents/mission/board-service.js";
@@ -43,6 +52,95 @@ describe("agents mission App OS operations", () => {
     await fixture.close();
   });
 
+  it("uses the platform's same-handle inventory for a mounted Fleet read and a saved two-computer goal", async () => {
+    const { db: platformDb } = await createTestPlatformDb();
+    const secret = "mission-placement-fixture-only";
+    const platform = createApp({ db: platformDb, orchestrator: stubOrchestrator(), platformSecret: secret,
+      env: { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api" } });
+    const gateway = new Hono();
+    gateway.use("*", async (c, next) => {
+      markAuthContextReady(c);
+      setPlatformVerifiedPrincipal(c, OWNER);
+      await next();
+    });
+    const api = registerPublicApi(gateway, { terminal: null, terminalOwnerIds: [OWNER],
+      env: { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_agents,agents_mission_control",
+        MATRIX_USER_ID: OWNER, MATRIX_HANDLE: "alice", MATRIX_RUNTIME_SLOT: "primary", PLATFORM_INTERNAL_URL: "https://platform.example" },
+      fetch: async (url, init) => platform.request(new Request(url, init)),
+    });
+    async function post(name: "agents.fleet.get" | "agents.goals.create", body: unknown) {
+      const path = `/api/v1/${name}`;
+      const headers = new Headers({ "content-type": "application/json" });
+      attachPlacementTicket(headers, "POST", path, { handle: "alice", userId: OWNER, source: "auth" },
+        { handle: "alice", runtimeSlot: "primary", clerkUserId: OWNER }, secret);
+      return gateway.request(path, { method: "POST", headers, body: JSON.stringify(body) });
+    }
+    try {
+      for (const [slot, owner, handle] of [["primary", OWNER, "alice"], ["preview", OWNER, "alice"], ["other", "other_owner", "other"]] as const) {
+        await insertUserMachine(platformDb, { machineId: `machine-${slot}`, clerkUserId: owner, handle, runtimeSlot: slot, status: "running",
+          provisioningClass: slot === "preview" ? "preview" : "customer", hetznerServerId: 100, publicIPv4: "203.0.113.10",
+          imageVersion: "v2026.12.01", serverType: "cpx22", provisionedAt: "2026-12-01T00:00:00.000Z" });
+      }
+      const fleet = await post("agents.fleet.get", {});
+      expect(fleet.status).toBe(200);
+      expect(await fleet.json()).toMatchObject({ ok: true, result: { computers: [
+        { computerId: "primary", cpuPct: expect.any(Number) }, { computerId: "preview", cpuPct: null, ramPct: null },
+      ] } });
+      const plan = { clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596197", title: "Verify both computers",
+        computerIds: ["primary", "preview"], specPath: "specs/check.md", specComputerId: "preview",
+        agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } };
+      expect((await post("agents.goals.create", plan)).status).toBe(200);
+      expect(await call("agents.goals.get", { goalId: plan.clientRequestId })).toMatchObject({ result: { plan } });
+      await platformDb.executor.deleteFrom("user_machines").where("machine_id", "=", "machine-preview").execute();
+      expect((await post("agents.goals.create", plan)).status).toBe(404);
+    } finally {
+      await api.close();
+      await destroyTestPlatformDb(platformDb);
+    }
+  });
+
+  it("uses the current caller's permitted slots for Fleet, goal creation and retries", async () => {
+    const reader = vi.fn<ReadPermittedPlacements>(async () => ({
+      status: "ok" as const,
+      rows: [
+        { runtimeSlot: "primary", label: "Main Computer", availability: "available" },
+        { runtimeSlot: "owned-9a7e0001", label: "QA Laptop", availability: "available" },
+      ],
+    }));
+    const lookup = createOperationHandlerLookup({ isEnabled: async () => true });
+    const owner = { userId: OWNER, source: "jwt" as const };
+    const fleet = () => lookup("agents.fleet.get")!(owner, {}, undefined, undefined, reader);
+    const create = (input: unknown) => lookup("agents.goals.create")!(owner, input, undefined, undefined, reader);
+    const plan = {
+      title: "Test on the laptop", clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596199",
+      computerIds: ["owned-9a7e0001"], specPath: "specs/check.md", specComputerId: "primary",
+      agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 },
+    };
+    expect(await fleet()).toMatchObject({ ok: true, result: { computers: [
+      { computerId: "primary", name: "Main Computer", cpuPct: expect.any(Number) },
+      { computerId: "owned-9a7e0001", name: "QA Laptop", cpuPct: null, ramPct: null, lastSeenAt: null },
+    ] } });
+    expect(await create(plan)).toMatchObject({ ok: true, result: { id: plan.clientRequestId } });
+    reader.mockResolvedValue({ status: "ok", rows: [] });
+    expect(await fleet()).toMatchObject({ ok: true, result: { computers: [] } });
+    expect(await create(plan)).toMatchObject({ ok: false });
+    expect(await create({ ...plan, clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596198" })).toMatchObject({ ok: false });
+  });
+
+  it("falls back only to the local computer for an admitted owner when inventory is unavailable", async () => {
+    const owner = { userId: OWNER, source: "jwt" as const };
+    const token = { userId: OWNER, source: "api-token" as const };
+    const inventory = vi.fn<ReadPermittedPlacements>().mockResolvedValue({ status: "unavailable" });
+    const fleet = createOperationHandlerLookup({ isEnabled: async () => true })("agents.fleet.get")!;
+    expect(await fleet(owner, {}, undefined, undefined, inventory)).toMatchObject({ ok: true, result: { computers: [{ computerId: "primary" }] } });
+    expect(await fleet(token, {}, undefined, undefined, inventory)).toMatchObject({ ok: false });
+    inventory.mockResolvedValue({ status: "denied" });
+    expect(await fleet(owner, {}, undefined, undefined, inventory)).toMatchObject({ ok: false, error: { code: "denied" } });
+    inventory.mockClear();
+    expect(await fleet({ ...owner, userId: "another_owner" }, {}, undefined, undefined, inventory)).toMatchObject({ ok: false });
+    expect(inventory).not.toHaveBeenCalled();
+  });
+
   it("serves the owner, refuses everyone else, and is unavailable unless both flags are on", async () => {
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: true, result: { program: null, goals: [] } });
     // The primary gateway's fallback name matches the sidebar (3980ea34e0).
@@ -63,10 +161,18 @@ describe("agents mission App OS operations", () => {
     expect(await call("agents.fleet.get", {})).toMatchObject({ result: { creditMinor: 0 } });
     readCredit.mockResolvedValueOnce({ usage: { ...current.usage, state: "stale" } }).mockRejectedValueOnce(new Error("ledger offline"));
     for (let i = 0; i < 2; i++) expect(await call("agents.fleet.get", {})).toMatchObject({ result: { computers: [{ name: "Main computer" }], creditMinor: null } });
-    expect(await call("agents.fleet.get", {}, { userId: OWNER, source: "api-token" })).toMatchObject({ result: { creditMinor: null } });
     const dispatch = createOperationHandlerLookup({ isEnabled: async () => true })("agents.fleet.get")!;
-    expect(await dispatch({ userId: OWNER, source: "jwt" }, {}, { binding: "installed", identity: "example" } as never))
-      .toMatchObject({ result: { creditMinor: null } });
+    const scopedToken = { userId: OWNER, source: "api-token" as const };
+    const owner = { userId: OWNER, source: "jwt" as const };
+    const app = { binding: "installed", identity: "example" } as const;
+    const permitted: ReadPermittedPlacements = async () => ({
+      status: "ok", rows: [{ runtimeSlot: "primary", label: "Main computer", availability: "available" }],
+    });
+    expect(await dispatch(scopedToken, {})).toMatchObject({ ok: false });
+    expect(await dispatch(owner, {}, app as never)).toMatchObject({ ok: false });
+    const allowedFleet = { ok: true, result: { computers: [{ computerId: "primary" }], creditMinor: null } };
+    expect(await dispatch(scopedToken, {}, undefined, undefined, permitted)).toMatchObject(allowedFleet);
+    expect(await dispatch(owner, {}, app as never, undefined, permitted)).toMatchObject(allowedFleet);
     expect(await call("agents.fleet.get", {}, { userId: "another", source: "jwt" })).toMatchObject({ ok: false });
     expect(readCredit).toHaveBeenCalledTimes(4);
     expect(bindFleetCredit({ identity: { ownerId: OWNER, machineId: "test-machine", runtimeSlot: "other" } }, "primary", { getManagedCreditObservation: readCredit })).toBeUndefined();

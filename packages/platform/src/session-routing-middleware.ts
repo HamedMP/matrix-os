@@ -1,3 +1,4 @@
+import { attachPlacementTicket } from './public-api/placement-ticket.js';
 import {
   apiAccessBearer, verifyLiveApiAccessJwt, type ApiAccessKeys,
 } from './api-tokens/access-keys.js';
@@ -970,6 +971,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         if (identity.userId) {
           headers.set('x-platform-user-id', identity.userId);
           headers.set('x-platform-verified', buildRuntimeUserProof(machine, identity.userId, platformSecret));
+          attachPlacementTicket(headers, c.req.method, explicitVmRoute.upstreamPath, identity, machine, platformSecret);
           const previewTerminalAccess = buildPreviewTerminalAccess({ machine, actorId: identity.userId,
             path: explicitVmRoute.upstreamPath, platformSecret });
           if (previewTerminalAccess) headers.set(PREVIEW_TERMINAL_ACCESS_HEADER, previewTerminalAccess);
@@ -1183,6 +1185,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           headers.set('x-platform-user-id', platformUserId);
           if (identity.source !== 'mobile-session' && identity.source !== 'static-route') {
             headers.set('x-platform-verified', buildRuntimeUserProof(runningMachine, platformUserId, platformSecret));
+            attachPlacementTicket(headers, c.req.method, path, identity, runningMachine, platformSecret);
             const previewTerminalAccess = buildPreviewTerminalAccess({ machine: runningMachine,
               actorId: platformUserId, path, platformSecret });
             if (previewTerminalAccess) headers.set(PREVIEW_TERMINAL_ACCESS_HEADER, previewTerminalAccess);
@@ -1421,6 +1424,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         headers.set('x-platform-user-id', platformUserId);
         if (identity.source !== 'mobile-session' && identity.source !== 'static-route') {
           headers.set('x-platform-verified', buildPlatformUserProof(record.handle, platformUserId, platformSecret));
+          attachPlacementTicket(headers, c.req.method, path, identity, { handle: record.handle, runtimeSlot: 'primary', clerkUserId: record.clerkUserId }, platformSecret);
         }
       }
     }

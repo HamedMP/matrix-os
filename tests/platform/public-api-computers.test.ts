@@ -1,3 +1,5 @@
+import { attachPlacementTicket } from "../../packages/platform/src/public-api/placement-ticket.js";
+import { buildForwardedProxyHeaders } from "../../packages/platform/src/session-routing-proxy.js";
 import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
@@ -34,6 +36,77 @@ beforeEach(async () => { db = await setupProxyRoutingTest(); });
 afterEach(async () => { await cleanupProxyRoutingTest(db); });
 
 describe("platform computers.list / computers.get", () => {
+  it("delegates Mission placement inventory to the owner's gateway and separates same-handle slots", async () => {
+    await machine("primary", "user_alice", "alice");
+    await machine("preview", "user_alice", "preview-alice");
+    await db.executor.updateTable("user_machines").set({ handle: "alice", provisioning_class: "preview" }).where("machine_id", "=", "m-preview-alice").execute();
+    await machine("other", "user_bob", "bob");
+    await machine("pr-654", "user_bob", "pr-654");
+    await db.executor.updateTable("user_machines")
+      .set({ provisioning_class: "preview", access_clerk_user_ids: ["user_alice"] })
+      .where("machine_id", "=", "m-pr-654").execute();
+    const platform = app();
+    const headers = buildForwardedProxyHeaders({ "x-matrix-placement-ticket": "client-input" });
+    expect(headers.has("x-matrix-placement-ticket")).toBe(false);
+    const path = "/api/v1/agents.fleet.get";
+    const identity = { handle: "alice", userId: "user_alice", source: "auth" } as const;
+    const target = { handle: "alice", runtimeSlot: "primary", clerkUserId: "user_alice" };
+    attachPlacementTicket(headers, "POST", path, identity, { ...target, clerkUserId: "user_bob" }, SECRET);
+    expect(headers.has("x-matrix-placement-ticket")).toBe(false);
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
+    const forwarded = await platform.request("/vm/alice/~runtime/primary" + path, {
+      method: "POST",
+      headers: { host: "app.matrix-os.com", authorization: "Bearer clerk-session", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(forwarded.status).toBe(200);
+    const ticket = new Headers(upstream.mock.calls.at(-1)?.[1]?.headers).get("x-matrix-placement-ticket");
+    expect(ticket).toBeTruthy();
+    async function read(overrides: Record<string, string> = {}) {
+      return platform.request("/internal/mission/placements", {headers:{
+        "x-matrix-placement-ticket": ticket!, "x-matrix-placement-owner": identity.userId,
+        "x-matrix-placement-handle": target.handle, "x-matrix-placement-slot": target.runtimeSlot,
+        "x-matrix-placement-operation": "agents.fleet.get", ...overrides,
+      }});
+    }
+    const reply = await read();
+    expect(reply.status).toBe(200);
+    expect((await reply.json()).rows.map((row: {runtimeSlot:string})=>row.runtimeSlot)).toEqual(["primary", "preview"]);
+    for (const [field, value] of [["owner", "user_bob"], ["slot", "preview"], ["handle", "bob"], ["operation", "agents.goals.create"]]) {
+      expect((await read({ ["x-matrix-placement-" + field]: value })).status).toBe(403);
+    }
+    await db.executor.deleteFrom("user_machines").where("clerk_user_id", "=", "user_alice").execute();
+    expect(await (await read()).json()).toEqual({ ownerId: identity.userId, rows: [] });
+  });
+
+  it("limits Mission placements to a live token's computer set and refuses it after revocation", async () => {
+    const { issueApiAccessJwt } = await import("../../packages/platform/src/api-tokens/exchange.js");
+    const { createApiTokenRepository } = await import("../../packages/platform/src/api-tokens/repository.js");
+    const key = "test-only-placement-key".repeat(2);
+    const platform = app({ MATRIX_FLAGS: "studio_v2,studio_v2_api", PLATFORM_JWT_SECRET: key });
+    await machine("primary");
+    await machine("build");
+    const repo = createApiTokenRepository(db);
+    const owner = "user_alice";
+    const { token } = await repo.create(owner, { name: "placement", bundle: "read_only", computers: ["build"], expiresInDays: 30 }, "test");
+    const issued = await issueApiAccessJwt({ secret: key, owner, token });
+    expect(issued).not.toBeNull();
+    const read = (slot: string) => platform.request("/internal/mission/placements", {
+      headers: {
+        authorization: `Bearer ${issued!.accessToken}`,
+        "x-matrix-placement-owner": owner,
+        "x-matrix-placement-slot": slot,
+        "x-matrix-placement-operation": "agents.fleet.get",
+      },
+    });
+    const admitted = await read("build");
+    expect(admitted.status).toBe(200);
+    expect((await admitted.json()).rows.map((row: { runtimeSlot: string }) => row.runtimeSlot)).toEqual(["build"]);
+    expect((await read("primary")).status).toBe(403);
+    await repo.revoke(owner, token.id, "test");
+    expect((await read("build")).status).toBe(403);
+  });
+
   // Fault: one owner sees another owner's computers.
   it("lists only the caller's computers, primary first", async () => {
     await machine("primary");
