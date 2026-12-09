@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { GitBranch } from "lucide-react";
-import { STUDIO_LOCAL_COMPUTER_ID, type StudioComputerId } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, studioComputerKind, type StudioComputerId } from "@matrix-os/contracts/studio";
 import {
   registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type RightPanelContext, type TabSurfaceProps,
@@ -35,9 +35,11 @@ function useSourceControlReview(deps: SourceControlReviewDeps | undefined, compu
     () => NO_COMPUTERS,
   );
   return useMemo(() => {
-    const client = store?.clientFor(computerId) ?? null;
+    // The inbox keys a Matrix computer by its slot; Studio names it `computer:<slot>` (as Tests & CI maps it).
+    const inboxId = studioComputerKind(computerId) === "matrix" ? computerId.slice("computer:".length) : computerId;
+    const client = store?.clientFor(inboxId) ?? null;
     if (!client) return undefined;
-    const nodes = Object.values(computers.find((computer) => computer.computerId === computerId)?.nodes ?? {});
+    const nodes = Object.values(computers.find((computer) => computer.computerId === inboxId)?.nodes ?? {});
     const agents = nodes.filter((node) => node.state === "live").map((node) => ({ nodeId: node.id, name: node.name, harness: node.harness }));
     return { client, agents };
   }, [computerId, computers, store]);

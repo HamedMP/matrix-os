@@ -84,3 +84,17 @@ it("opens Source control from ⌘K on the focused computer, This Mac only when n
   command.run();
   expect(host.openTab).toHaveBeenLastCalledWith({ kind: "builtin", computerId: "local", path: "__source-control__" }, { title: "Source control" });
 });
+
+// Fault (live QA 3835b447f6, 3h.4): Studio names a Matrix computer `computer:<slot>`, but the Agents inbox keys it
+// by `<slot>`, so the Web tab on `computer:primary` found no client and no diff line offered a Comment action.
+it("finds the Agents inbox client of a Matrix computer by its slot", async () => {
+  const { registerSourceControlStudio } = await import("../../../packages/ui/src/source-control/register-source-control-studio.js");
+  const { createFixtureSourceControlPort } = await import("../../../packages/ui/src/source-control/source-control-port.js");
+  const snapshot = [{ computerId: "primary", nodes: { n1: { id: "n1", name: "fix-ci", harness: "claude", state: "live" } } }];
+  const client = { reviewBatches: { create: vi.fn(), add: vi.fn(), get: vi.fn(), send: vi.fn() } };
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, clientFor: (id: string) => (id === "primary" ? client : null) };
+  registerSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() }, () => createFixtureSourceControlPort(), { store: () => store as never });
+  const Tab = resolveTabSurface(ref)!.component;
+  render(<Tab tabRef={{ ...ref, computerId: "computer:primary" }} />);
+  expect((await screen.findAllByRole("button", { name: /^Comment on line \d+$/ })).length).toBeGreaterThan(0);
+});
