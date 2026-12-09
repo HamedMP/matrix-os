@@ -17,7 +17,7 @@ function DesktopStudioGalleryOverlay() {
   const enabled = flags.shell === true;
   useStudioRootAttributes(enabled, undefined, desktopStudioMaterial());
   if (!enabled) return null;
-  return <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}</StudioGallery></div>;
+  return <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery showAgentFixtures={isFlagOn("studio_v2_agents")}>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}</StudioGallery></div>;
 }
 
 /** Electron host for the Figma comparison gallery: open with `#studio-gallery` while both flags are on. */
