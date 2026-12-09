@@ -370,3 +370,34 @@ describe("My apps (79.11)", () => {
     expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Uninstall"]);
   });
 });
+
+// Codex r7 P1-2. Fault: an update the org had not approved only said so, with no way to ask for it,
+// and a request for an older release left the live one blocked.
+describe("an update the organization has not approved", () => {
+  const block = { org: { id: "org_acme", name: "Acme Studio" }, listingId: "abc:garden", versionId: "abc:garden@1.1.0" };
+  const updates = async () => ({ items: [{ slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] }] });
+
+  it("offers to ask the org for exactly that release, with a reason", async () => {
+    const actions: unknown[] = [];
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(), updates,
+      updateApp: async () => { throw new StoreRequestError("org_approval_required", block); },
+      orgAction: async (org: string, action: unknown) => { actions.push([org, action]); return { id: "6a1b2c3d-1111-4222-8333-444455556666", created: true, versionId: block.versionId, version: "1.1.0", supersededRequestId: null }; } } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    const garden = (await screen.findByText("Garden")).closest("li")!;
+    fireEvent.click(within(garden).getByRole("button", { name: "Update" }));
+    const ask = await screen.findByRole("group", { name: "Ask Acme Studio to approve Garden 1.1.0" });
+    fireEvent.change(within(ask).getByRole("textbox", { name: /Why you need it/ }), { target: { value: "Needs the new export" } });
+    fireEvent.click(within(ask).getByRole("button", { name: "Ask Acme Studio" }));
+    expect(await screen.findByText("Request sent. An admin at Acme Studio will see it, and you'll get a notification when they decide.")).toBeTruthy();
+    expect(actions).toEqual([["org_acme", { type: "request", listingId: "abc:garden", versionId: "abc:garden@1.1.0", reason: "Needs the new export" }]]);
+  });
+
+  it("without the org's details it only says approval is needed", async () => {
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(), updates,
+      updateApp: async () => { throw new StoreRequestError("org_approval_required"); } } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(within((await screen.findByText("Garden")).closest("li")!).getByRole("button", { name: "Update" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This needs your organization's approval first.");
+    expect(screen.queryByRole("group", { name: /Ask / })).toBeNull();
+  });
+});
