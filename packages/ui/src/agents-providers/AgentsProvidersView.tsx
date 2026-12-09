@@ -70,12 +70,27 @@ export function AgentsProvidersView({
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
   const [accountPage, setAccountPage] = useState<{ target?: HTMLElement } | null>(null);
+  const accountTrigger = useRef<HTMLButtonElement>(null);
+  const accountsBack = useRef<HTMLButtonElement>(null);
+  const restoreAccountFocus = useRef(false);
+  const closeAccounts = () => {
+    restoreAccountFocus.current = true;
+    setAccountPage(null);
+  };
   useEffect(() => {
-    const target = accountPage?.target;
-    if (!target?.isConnected || target.matches(":disabled")) return;
-    const disclosure = target.closest("details");
-    if (disclosure) disclosure.open = true;
-    target.focus();
+    if (!accountPage) {
+      if (restoreAccountFocus.current) accountTrigger.current?.focus();
+      restoreAccountFocus.current = false;
+      return;
+    }
+    const target = accountPage.target;
+    if (target?.isConnected && !target.matches(":disabled")) {
+      const disclosure = target.closest("details");
+      if (disclosure) disclosure.open = true;
+      target.focus();
+    } else {
+      accountsBack.current?.focus();
+    }
   }, [accountPage]);
   const [chatgptAction, setChatgptAction] = useState<StudioAccountTarget | null>(null);
   const [anthropicAction, setAnthropicAction] = useState<StudioAccountTarget | null>(null);
@@ -272,7 +287,7 @@ export function AgentsProvidersView({
             client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
             personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
             legacyLogin={supports("start_login")} open={openHarness}
-            onAccounts={studioAccounts ? target => setAccountPage({ target }) : undefined} /> : null}
+            triggerRef={accountTrigger} onAccounts={studioAccounts ? target => setAccountPage({ target }) : undefined} /> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
           catalog={(snapshot.harnessCatalog ?? []).filter((entry) => !snapshot.harnesses.some((item) => item.harness === entry.harness) && !inventoryHarnesses.some((item) => item.harness === entry.harness))}
@@ -483,9 +498,19 @@ export function AgentsProvidersView({
         ) : null}
         {studioRoutes && !readOnly && studioDefaults}
         </div>
-        {studioRoutes && <div hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
+        {/* Credit controls advertise their existing connection actions while the table is visible. */}
+        {studioRoutes && <div onKeyDown={event => {
+          const layer = event.target instanceof Element
+            ? event.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') : null;
+          if (accountPage && event.key === "Escape" && !event.defaultPrevented &&
+              (!layer || layer.contains(accountsBack.current))) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeAccounts();
+          }
+        }} hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
           {accountPage && <>
-            <Button tone="studio" size="sm" variant="ghost" onClick={() => setAccountPage(null)}>Back to agents and providers</Button>
+            <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" aria-label="Back to agents and providers" onClick={closeAccounts}>Back</Button>
             {studioAccounts}
           </>}
           {gatewayPanel}

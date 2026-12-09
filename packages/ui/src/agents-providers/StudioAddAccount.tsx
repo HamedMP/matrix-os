@@ -1,12 +1,12 @@
 import type { StudioAccountTarget } from "./studio-account-target.js";
 import { Plus } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type Ref } from "react";
 import type { ProviderAccount, ProviderHarnessInstance } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { Menu } from "../studio/shell/Menu.js";
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability } from "./types.js";
 
-export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open, onAccounts }: {
+export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open, onAccounts, triggerRef }: {
   capabilities: ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
   personal: readonly (StudioAccountTarget | null)[];
@@ -14,6 +14,7 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
   accounts: readonly ProviderAccount[];
   legacyLogin: boolean;
   disabled: boolean;
+  triggerRef?: Ref<HTMLButtonElement>;
   onAccounts?: (target?: HTMLElement) => void;
   open: (id: string, kind: ProviderHarnessInstance["harness"]) => void;
 }) {
@@ -52,7 +53,7 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
   }
   if (onAccounts) choices.push({ id: "studio-account-pool", label: "Manage accounts and fallback", onSelect: () => onAccounts() });
   const single = choices.length === 1 ? choices[0] : undefined;
-  const trigger = <Button tone="studio" variant="secondary" size="sm" disabled={disabled || choices.length === 0}
+  const trigger = <Button ref={triggerRef} tone="studio" variant="secondary" size="sm" disabled={disabled || choices.length === 0}
     title={!choices.length ? "No supported account connection on this computer" : undefined}
     onClick={single?.onSelect}><Plus size={12} aria-hidden />{single?.id !== "studio-account-pool" && single?.label.startsWith("Manage ") ? single.label : "Add account"}</Button>;
   if (choices.length < 2) return trigger;

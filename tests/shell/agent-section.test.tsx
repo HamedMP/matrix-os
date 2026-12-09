@@ -40,12 +40,14 @@ vi.mock("@matrix-os/ui", async () => ({
   ...await import("../../packages/ui/src/agents-providers/matrix-anthropic-connection-client.js"),
   ...await import("../../packages/ui/src/speech/browser-client.js"),
   AgentsProvidersView: ({
+    studioAccounts,
     onOpenTerminal,
     onOpenBrowser,
     onMutate,
     onAddCredit,
     speechClient,
   }: {
+    studioAccounts?: React.ReactNode;
     onOpenTerminal: (sessionId: string) => void;
     onOpenBrowser: (path: string) => void;
     onMutate: (intent: unknown) => Promise<boolean>;
@@ -57,6 +59,7 @@ vi.mock("@matrix-os/ui", async () => ({
     return (
     <div>
       <h2>Agents &amp; providers</h2>
+      {studioAccounts}
       <button onClick={() => onOpenTerminal("provider-login")}>Continue in Terminal</button>
       <button onClick={() => onOpenBrowser("/api/ai/providers/login-attempts/attempt-1/authorize")}>Continue in browser</button>
       <button onClick={() => void onMutate({ type: "start_login", harnessInstanceId: "claude", accountId: null, method: "terminal" })}>Sign in</button>

@@ -300,6 +300,9 @@ it("opens the account pool from the Studio route table and returns to Defaults",
   }
   expect(await screen.findByRole("heading", { name: "Account pool" })).toBeTruthy();
   expect(screen.queryByRole("table", { name: "Harnesses and model routes" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  const back = screen.getByRole("button", { name: "Back to agents and providers" });
+  expect(document.activeElement).toBe(back);
+  fireEvent.keyDown(back, { key: "Escape" });
+  expect(document.activeElement).toBe(add);
   expect(screen.getByRole("table", { name: "Harnesses and model routes" })).toBeTruthy();
 });
