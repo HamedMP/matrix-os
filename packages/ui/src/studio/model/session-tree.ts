@@ -144,14 +144,23 @@ export function buildSessionTree(input: SessionTreeInput): SidebarRow[] {
     }
     if (capped) break;
   }
+  if (capped) rows.push({ type: "cap", key: "cap", depth: 0, shown: rows.length });
+  // Pinned and Chats are docked below the tree (Figma 3b.2), so they keep their own budget: a capped
+  // session tree never hides the chats.
+  let docked = 0;
+  const dock = (row: SidebarRow): boolean => {
+    if (docked >= cap) return false;
+    docked += 1;
+    rows.push(row);
+    return true;
+  };
   const pinned = (input.pinned ?? []).filter((chat) => !filter || matches(filter, chat.title));
   const chats = (input.chats ?? []).filter((chat) => !filter || matches(filter, chat.title));
-  if (!capped && pinned.length > 0 && push({ type: "section", key: "section:pinned", depth: 0, label: "Pinned", count: pinned.length, section: "pinned" })) {
-    for (const chat of pinned) if (!push({ type: "chat", key: `pin:${chat.id}`, depth: 1, chat, pinned: true })) break;
+  if (pinned.length > 0 && dock({ type: "section", key: "section:pinned", depth: 0, label: "Pinned", count: pinned.length, section: "pinned" })) {
+    for (const chat of pinned) if (!dock({ type: "chat", key: `pin:${chat.id}`, depth: 1, chat, pinned: true })) break;
   }
-  if (!capped && push({ type: "section", key: "section:chats", depth: 0, label: "Chats", count: chats.length, section: "chats" })) {
-    for (const chat of chats) if (!push({ type: "chat", key: `chat:${chat.id}`, depth: 1, chat, pinned: false })) break;
+  if (dock({ type: "section", key: "section:chats", depth: 0, label: "Chats", count: chats.length, section: "chats" })) {
+    for (const chat of chats) if (!dock({ type: "chat", key: `chat:${chat.id}`, depth: 1, chat, pinned: false })) break;
   }
-  if (capped) rows.push({ type: "cap", key: "cap", depth: 0, shown: rows.length });
   return rows;
 }
