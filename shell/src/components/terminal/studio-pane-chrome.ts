@@ -16,6 +16,8 @@ export interface StudioPaneChrome {
   rename?: (sessionId: string, name: string) => void;
   /** Bumped by F2; the focused pane's header starts renaming. */
   renameRequest?: number;
+  /** Bumped by Cmd+F; the focused pane opens its find bar. */
+  findRequest?: number;
 }
 
 export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);

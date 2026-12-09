@@ -1,6 +1,7 @@
 "use client";
 
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
 import { StudioPaneHeader } from "@matrix-os/ui/studio";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
@@ -76,8 +77,17 @@ function paneDirectory(cwd: string | undefined): string | null {
 }
 
 /** Figma 3b.1: in Studio each pane carries the shared pane header; its controls portal into the header slot. */
-function StudioPaneFrame({ chrome, sessionId, cwd, focused, children }: { chrome: StudioPaneChrome; sessionId?: string; cwd?: string; focused: boolean; children: ReactNode }) {
+function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: { chrome: StudioPaneChrome; paneId: string; sessionId?: string; cwd?: string; focused: boolean; children: ReactNode }) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  // Herdr Cmd+F: a new request opens the focused pane's find bar (the pane listens for its own input events).
+  const findRequest = chrome.findRequest ?? 0;
+  const seenFind = useRef(findRequest);
+  useEffect(() => {
+    if (findRequest <= seenFind.current) { seenFind.current = findRequest; return; }
+    seenFind.current = findRequest;
+    if (!focused) return;
+    window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "search" } }));
+  }, [findRequest, focused, paneId]);
   return (
     <div className="st-terminal-pane">
       <StudioPaneHeader
@@ -97,7 +107,7 @@ function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFo
   if (node.type === "pane") {
     const focused = focusedPaneId === node.id;
     const frame = (content: ReactNode) => (studioChrome
-      ? <StudioPaneFrame chrome={studioChrome} sessionId={node.sessionId} cwd={node.cwd} focused={focused}>{content}</StudioPaneFrame>
+      ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused}>{content}</StudioPaneFrame>
       : content);
     return (
       <div

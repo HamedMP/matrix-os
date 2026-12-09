@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback } from "react";
-import { EmptyState, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
 import { AppViewer } from "@/components/AppViewer";
@@ -61,7 +62,7 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
       />
       </div>
       {/* Figma 3b.1 pane hints: the Herdr pane keys under the panes. */}
-      <StudioPaneHints summary={win.title} />
+      <StudioPaneHints summary={win.title} extra={webStudioTerminalHints(isMacPlatform())} />
       </div>
     );
   }

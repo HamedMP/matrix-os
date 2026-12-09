@@ -56,6 +56,19 @@ describe("PaneGrid in Studio", () => {
     expect(rename).toHaveBeenCalledWith("tws_a:tt_2", "deploy");
   });
 
+  // Herdr Cmd+F: a find request opens the focused pane's find bar, through that pane's own input event.
+  it("a find request asks only the focused pane to open its find bar", () => {
+    const events: unknown[] = [];
+    const listener = (event: Event) => events.push((event as CustomEvent).detail);
+    window.addEventListener("matrix-os:terminal-input", listener);
+    const view = (n: number) => <StudioPaneChromeContext.Provider value={{ ...chrome, findRequest: n }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p2" /></StudioPaneChromeContext.Provider>;
+    const { rerender } = render(view(0));
+    expect(events).toEqual([]);
+    rerender(view(1));
+    window.removeEventListener("matrix-os:terminal-input", listener);
+    expect(events).toEqual([{ paneId: "p2", action: "search" }]);
+  });
+
   it("keeps the floating controls and no header outside Studio", () => {
     render(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
     expect(screen.queryByRole("group", { name: /pane$/ })).toBeNull();

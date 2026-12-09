@@ -6,7 +6,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
+  isMacPlatform, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -30,6 +30,7 @@ import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { toast } from "sonner";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
@@ -86,6 +87,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
   const [renameRequest, setRenameRequest] = useState(0);
+  const [findRequest, setFindRequest] = useState(0);
   const refreshTerminals = terminals.refresh;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
@@ -93,6 +95,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
       renameRequest,
+      findRequest,
       rename: (sessionId, name) => {
         const revision = byName.get(sessionId)?.revision;
         if (revision === undefined) { toast.error("Couldn't rename this terminal."); return; }
@@ -103,7 +106,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, chip.connection, renameRequest, refreshTerminals]);
+  }, [terminals.sessions, chip.connection, renameRequest, findRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
@@ -197,16 +200,23 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       setSheetOpen(true);
     }
   });
-  // Herdr F2 renames the focused terminal pane; capture phase, so it works while the terminal has focus.
-  const onRenameKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== "F2" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (activeWindow?.path !== "__terminal__") return;
+  // Herdr keys on Web, in the capture phase so they work while a terminal has focus: F2 rename, ⌘F find (macOS),
+  // and ⌥⇧T / ⌥⇧W / ⌥⇧N in place of ⌘T / ⌘W / ⌘N, which the browser keeps (WEB_STUDIO_TERMINAL_KEYS).
+  const onTerminalKey = useEffectEvent((event: KeyboardEvent) => {
+    const action = webStudioTerminalKey(event, isMacPlatform());
+    if (!action) return;
+    const inTerminal = activeWindow?.path === "__terminal__";
+    if ((action === "rename" || action === "find" || action === "close") && !inTerminal) return;
     event.preventDefault();
     event.stopPropagation();
-    setRenameRequest((n) => n + 1);
+    if (action === "rename") setRenameRequest((n) => n + 1);
+    else if (action === "find") setFindRequest((n) => n + 1);
+    else if (action === "new-terminal") newTerminal();
+    else if (action === "new-chat") newChat();
+    else if (action === "close" && activeWindow) close(activeWindow.id);
   });
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => onRenameKey(event);
+    const listener = (event: KeyboardEvent) => onTerminalKey(event);
     window.addEventListener("keydown", listener, true);
     return () => window.removeEventListener("keydown", listener, true);
   }, []);

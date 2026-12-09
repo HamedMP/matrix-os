@@ -104,10 +104,11 @@ export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; la
   return hints.flatMap((hint) => (hint.keys ? [{ keys: hint.keys, label: hint.label }] : []));
 }
 
-export function StudioPaneHints({ summary, mac }: { summary?: string; mac?: boolean }) {
+/** `extra`: host keys after the pane keys (Web's browser-safe ⌥⇧T / ⌥⇧W). */
+export function StudioPaneHints({ summary, mac, extra = [] }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }> }) {
   return (
     <div className="st-pane-hints" role="note" aria-label="Pane keys">
-      {studioPaneHints(mac).map((hint) => <span key={hint.label}>{`${hint.keys} ${hint.label}`}</span>)}
+      {[...studioPaneHints(mac), ...extra].map((hint) => <span key={hint.label}>{`${hint.keys} ${hint.label}`}</span>)}
       <span className="st-pane-hints-spacer" />
       {summary ? <span>{summary}</span> : null}
     </div>
