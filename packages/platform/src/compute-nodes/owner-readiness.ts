@@ -36,15 +36,21 @@ export async function readOwnerComputeReadiness(db: PlatformDB, owner: string, i
   const reach = live && (node.transport === "tailscale" ? node.reach?.tailscale?.online
     : node.reach?.ssh?.listening && node.reach.ssh.hostKeys.length > 0);
   const capacity = live ? node.capacity : null;
+  const power = capacity?.power;
+  const unguardedLaptop = power && !power.lidInhibitActive && (power.batteryPct !== undefined || !power.onAc);
+  const powerDetail = power
+    ? [power.onAc ? "On AC" : "On battery", power.lidInhibitActive ? "lid guard active" : "lid guard inactive"].join(" · ")
+    : null;
   const check = (id: string, label: string, state: "pending" | "running" | "ok" | "failed", detail: string | null) =>
     ({ id, label, state, detail });
   return { nodeId: node.id, checks: [
-    check("transport", "Transport", reach ? "ok" : "running", reach ? (node.transport === "ssh" ? "Node reports SSH listening" : "Node reports Tailscale online") : null),
+    // A listener or a local daemon status doesn't verify the platform-to-node connection.
+    check("transport", "Transport", live ? "running" : "pending", reach ? (node.transport === "ssh" ? "Node reports SSH listening" : "Node reports Tailscale online") : null),
     check("identity", "Non-root identity", !live ? "pending" : node.host.uid === 0 ? "failed" : "ok",
       !live ? null : node.host.uid === 0 ? "Node reports root identity" : "Non-root · signed heartbeat"),
     check("engine", "Terminal engine", live ? "running" : "pending", null),
     check("capacity", "Capacity stream", capacity ? "ok" : "pending",
       capacity ? `${(capacity.memory.availableBytes / 1e9).toFixed(1)} GB free` : null),
-    check("power", "Power guard", capacity ? "ok" : "pending", capacity ? (capacity.power.onAc ? "On AC" : "On battery") : null),
+    check("power", "Power guard", !power ? "pending" : unguardedLaptop ? "failed" : "ok", powerDetail),
   ] };
 }
