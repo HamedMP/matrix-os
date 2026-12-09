@@ -46,7 +46,7 @@ export function RunOnMenu({ slot, label, canMove, onMove, onHarness, onSignIn, f
     }
   }, [client, computers, fixture, open]);
   const here = computers.find((computer) => computer.slot === slot);
-  const logins = fixture?.logins ?? harnessLogins(catalogs[slot]?.catalog ?? null);
+  const logins = fixture?.logins ?? harnessLogins(catalogs[slot]?.catalog ?? null, catalogs[slot]?.keyless);
   // The current computer leads; focus starts on it (not on the "i" tip, which would pop open).
   const ordered = [...computers].sort((a, b) => Number(b.slot === slot) - Number(a.slot === slot));
   useEffect(() => {

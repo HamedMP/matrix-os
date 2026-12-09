@@ -1,7 +1,7 @@
-import { BookOpen, Brain, FileDiff, FilePen, FileText, GitPullRequest, Globe, Image, ListChecks, PanelRight, Search, Square, Terminal, Users, Wrench } from "lucide-react";
-import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { BookOpen, Brain, Ellipsis, FileDiff, FilePen, FileText, GitPullRequest, Globe, Image, ListChecks, PanelRight, Search, Square, Terminal, Users, Wrench } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import {
-  Button, DiffCard, ErrorBanner, Icon, IconButton, MessageAssistant, MessageUser, ToolCallRow, WorkLog, type Glyph,
+  AttachmentChip, Button, DiffCard, ErrorBanner, Icon, IconButton, MessageAssistant, MessageUser, Pill, SegmentedControl, ToolCallRow, WorkLog, type Glyph,
 } from "@matrix-os/studio-ui";
 import type { CanonicalChatFailureActionKind } from "@matrix-os/contracts";
 import type { ToolKind, TranscriptItem } from "./transcript";
@@ -11,7 +11,7 @@ import type { ToolKind, TranscriptItem } from "./transcript";
  * with a 14px rhythm, and the composer docked 14px above the bottom. Live and fixture chats
  * both render through this; all behaviour comes in as props.
  */
-export function ChatHeader({ title, subtitle, onChanges, onTerminal, onPanel, end }: {
+export function ChatHeader({ title, subtitle, onChanges, onTerminal, onPanel, end, strong = false, onTitleMenu }: {
   title: string;
   subtitle?: string;
   onChanges(): void;
@@ -19,11 +19,20 @@ export function ChatHeader({ title, subtitle, onChanges, onTerminal, onPanel, en
   onPanel(): void;
   /** Replaces the default header actions (master chat scope switch). */
   end?: ReactNode;
+  /** Master chat (5.1): bold title, muted subtitle. */
+  strong?: boolean;
+  /** Right-click on the title opens the chat's menu (L10.1). */
+  onTitleMenu?(point: { x: number; y: number }): void;
 }) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-2 pr-2 pl-4">
-      <h1 className="type-body-medium shrink-0 truncate text-text-primary">{title}</h1>
-      {subtitle ? <span className="type-small min-w-0 truncate text-text-faint">{subtitle}</span> : null}
+      <h1
+        className={`${strong ? "type-body-strong" : "type-body-medium"} shrink-0 truncate text-text-primary`}
+        onContextMenu={onTitleMenu ? (event) => { event.preventDefault(); onTitleMenu({ x: event.clientX, y: event.clientY }); } : undefined}
+      >
+        {title}
+      </h1>
+      {subtitle ? <span className={`type-small min-w-0 truncate ${strong ? "text-text-muted" : "text-text-faint"}`}>{subtitle}</span> : null}
       <span className="min-w-0 flex-1" />
       {end ?? (
         <>
@@ -33,6 +42,33 @@ export function ChatHeader({ title, subtitle, onChanges, onTerminal, onPanel, en
         </>
       )}
     </header>
+  );
+}
+
+/** 5.1 scope switch: Global / this computer / a project, then "…". */
+export function MasterScopeSwitch({ value, options, onChange, onMore, moreRef }: {
+  value: string;
+  options: ReadonlyArray<{ value: string; label: string; icon: Glyph }>;
+  onChange(scope: string): void;
+  onMore(): void;
+  moreRef?: Ref<HTMLButtonElement>;
+}) {
+  return (
+    <>
+      <SegmentedControl size="lg" label="Master chat scope" value={value} options={options} onChange={onChange} className="mr-1.5 border border-border-default" />
+      <IconButton ref={moreRef} icon={Ellipsis} label="More" onClick={onMore} />
+    </>
+  );
+}
+
+/** 5.1 "Sees": what the master chat can see, as quiet pills above the thread. */
+export function SeesRow({ items }: { items: readonly string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="flex h-[18px] items-center gap-1.5">
+      <span className="type-small text-text-faint">Sees</span>
+      {items.map((item) => <Pill key={item}>{item}</Pill>)}
+    </div>
   );
 }
 
@@ -52,19 +88,31 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-export function Thread({ items, onAction, onCopy, onOpenFile, footer }: {
+export function Thread({ items, onAction, onCopy, onOpenFile, header, footer }: {
   items: readonly TranscriptItem[];
   onAction(kind: CanonicalChatFailureActionKind, turnId: string): void;
   onCopy(text: string): void;
   onOpenFile(path: string): void;
+  /** Above the first message (the master chat's "Sees" row). */
+  header?: ReactNode;
   footer?: ReactNode;
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-3.5 pt-5 pb-3">
+    <div className={`mx-auto flex w-full max-w-[720px] flex-col gap-3.5 pb-3 ${header ? "pt-6" : "pt-5"}`}>
+      {header}
       {items.map((item) => {
         switch (item.kind) {
           case "user":
-            return <MessageUser key={item.id}>{item.text}</MessageUser>;
+            return (
+              <Fragment key={item.id}>
+                {item.text ? <MessageUser>{item.text}</MessageUser> : null}
+                {item.attachments?.length ? (
+                  <div className="flex flex-wrap justify-end gap-1.5">
+                    {item.attachments.map((attachment) => <AttachmentChip key={attachment.id} name={attachment.label} image={attachment.image} />)}
+                  </div>
+                ) : null}
+              </Fragment>
+            );
           case "work":
             return (
               <WorkLog key={`${item.id}:${item.running ? "live" : "done"}`} label={item.label} count={item.count} defaultOpen={item.running}>

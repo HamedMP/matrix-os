@@ -2,8 +2,8 @@ import {
   canonicalChatApprovals, chatCreateTitle, masterChatHeadline,
   type CanonicalChatApprovalDecision, type CanonicalChatFailureActionKind, type CanonicalChatModelSelection,
 } from "@matrix-os/contracts";
-import { Approval, Composer, ComposerContext, IconButton, Menu, MenuItem, SegmentedControl } from "@matrix-os/studio-ui";
-import { Ellipsis, ShieldCheck } from "lucide-react";
+import { Approval, Menu, MenuItem } from "@matrix-os/studio-ui";
+import { Folder, Globe, History, Monitor, SquarePen } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClient } from "@/platform/client";
 import type { SurfaceProps } from "@/platform/feature";
@@ -12,30 +12,16 @@ import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { useRunCommand } from "@/shell/commands";
 import { ChatRequestError, chatErrorMessage } from "./api";
-import { defaultSelection, instanceById, modelDisplayName, PERMISSION_LABEL, routeId, selectionForRoute } from "./catalog";
-import { RunOnMenu } from "./RunOnMenu";
-import { ChatHeader, ChatLayout, NewChatHero, Thread } from "./ChatView";
-import { ModelPicker } from "./ModelPicker";
-import { applyAdmission, chatApi, loadCatalog, loadDetail, setDetail, updateDetail, useCatalog, useChatEvents, useChatStore } from "./store";
+import { modelDisplayName } from "./catalog";
+import { ChatComposer, useComposerState } from "./ChatComposer";
+import { ChatHeader, ChatLayout, MasterScopeSwitch, NewChatHero, SeesRow, Thread } from "./ChatView";
+import { masterTabTitle } from "./master";
+import { openChatMenu } from "./menu";
+import { useChatProjects } from "./projects";
+import { applyAdmission, chatApi, loadDetail, noteMaster, setDetail, updateDetail, useCatalog, useChatEvents, useChatStore } from "./store";
 import { activeRun, chatTabStatus, transcriptItems } from "./transcript";
 
-const REMEMBER_KEY = "studio-next.chat.selection";
-
-function remembered(): CanonicalChatModelSelection | undefined {
-  try {
-    const raw = localStorage.getItem(REMEMBER_KEY);
-    return raw ? (JSON.parse(raw) as CanonicalChatModelSelection) : undefined;
-  } catch (error: unknown) {
-    console.warn("[chat] remembered model unreadable", error instanceof Error ? error.name : "UnknownError");
-    return undefined;
-  }
-}
-function remember(selection: CanonicalChatModelSelection) {
-  try { localStorage.setItem(REMEMBER_KEY, JSON.stringify(selection)); }
-  catch (error: unknown) { console.warn("[chat] could not remember the model", error instanceof Error ? error.name : "UnknownError"); }
-}
-
-const MASTER_SCOPES = ["global", "computer:primary"] as const;
+const EMPTY_DETAIL = { messages: [], turns: [], runs: [], activities: [] };
 
 /** A chat tab on real data: new chat (3b.2), running (3b.3), approval (3b.4), error (3b.5), master (5.1). */
 export function LiveChat({ tab, active }: SurfaceProps) {
@@ -44,39 +30,49 @@ export function LiveChat({ tab, active }: SurfaceProps) {
   const slot = tab.computer ?? "primary";
   const chatId = typeof tab.params.chatId === "string" ? tab.params.chatId : undefined;
   const master = typeof tab.params.master === "string" ? tab.params.master : undefined;
+  const pendingProjectId = typeof tab.params.projectId === "string" ? tab.params.projectId : undefined;
   useChatEvents(slot);
-  const { catalog, error: catalogError } = useCatalog(slot);
+  const { catalog } = useCatalog(slot);
   const entry = useChatStore((state) => (chatId ? state.details[chatId] : undefined));
   const loadError = useChatStore((state) => (chatId ? state.detailErrors[chatId] : undefined));
   const detail = entry?.detail;
   const { computers } = useComputers();
   const computerLabel = computers.find((computer) => computer.slot === slot)?.label ?? (slot === "primary" ? "Main computer" : slot);
+  const projects = useChatProjects(slot);
+  const projectId = detail?.record.projectId ?? pendingProjectId;
+  const project = projectId ? projects.find((candidate) => candidate.id === projectId) : undefined;
+  const api = chatApi(client, slot);
 
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [modelOpen, setModelOpen] = useState(false);
-  const [accessOpen, setAccessOpen] = useState(false);
-  const accessAnchor = useRef<HTMLSpanElement>(null);
-  const [selection, setSelection] = useState<CanonicalChatModelSelection | undefined>();
-  const [permissionMode, setPermissionMode] = useState<string | undefined>();
-  const [tick, setTick] = useState(0);
+  // A master tab knows its scope; the chat behind it is created on first open.
+  const [masterError, setMasterError] = useState(false);
+  useEffect(() => {
+    if (!master || chatId) return;
+    let live = true;
+    setMasterError(false);
+    api.ensureMaster(master).then((result) => {
+      if (!live) return;
+      noteMaster(slot, result.record.chat.id);
+      setDetail(slot, { record: result.record, ...EMPTY_DETAIL });
+      void loadDetail(client, slot, result.record.chat.id);
+      const current = useWorkspace.getState().tabs.find((candidate) => candidate.id === tab.id);
+      if (current) useWorkspace.getState().updateTab(tab.id, { params: { ...current.params, chatId: result.record.chat.id } });
+    }, (error: unknown) => {
+      console.warn("[chat] master chat unavailable", error instanceof Error ? error.name : "UnknownError");
+      if (live) setMasterError(true);
+    });
+    return () => { live = false; };
+  }, [api, chatId, client, master, slot, tab.id]);
 
   useEffect(() => {
     if (chatId && !detail) void loadDetail(client, slot, chatId);
   }, [client, slot, chatId, detail]);
 
-  // The chat's own model wins; otherwise the remembered or first runnable route.
-  useEffect(() => {
-    if (!catalog) return;
-    setSelection((current) => detail?.record.chat.currentSelection ?? current ?? defaultSelection(catalog, remembered()));
-  }, [catalog, detail?.record.chat.currentSelection]);
+  const composer = useComposerState({ slot, catalog, chatSelection: detail?.record.chat.currentSelection });
+  const { selection, instance, access } = composer;
 
-  const instance = catalog ? instanceById(catalog, selection?.instanceId) : undefined;
-  const permissionModes = instance?.supports.permissionModes ?? [];
-  const access = permissionMode && permissionModes.includes(permissionMode) ? permissionMode
-    : permissionModes.includes("supervised") ? "supervised" : permissionModes[0];
-
+  const [busy, setBusy] = useState(false);
   const running = detail ? activeRun(detail) : undefined;
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => setTick((value) => value + 1), 1000);
@@ -91,37 +87,51 @@ export function LiveChat({ tab, active }: SurfaceProps) {
   const approval = useMemo(() => (detail ? canonicalChatApprovals(detail).find((candidate) => candidate.pending) : undefined), [detail]);
 
   // Tab title and status follow the chat.
-  const title = master ? "Matrix" : detail?.record.chat.title ?? (chatId ? tab.title : "New chat");
+  const projectForScope = useMemo(() => {
+    if (master?.startsWith("project:")) return projects.find((candidate) => candidate.id === master.slice("project:".length));
+    return project ?? projects[0];
+  }, [master, project, projects]);
+  const title = master
+    ? masterTabTitle(master, { computer: computerLabel, ...(projectForScope ? { project: projectForScope.name } : {}) })
+    : detail?.record.chat.title ?? (chatId ? tab.title : "New chat");
   const status = detail ? chatTabStatus(detail) : undefined;
   useEffect(() => {
-    const patch: Partial<typeof tab> = {};
+    const patch: { title?: string; status?: typeof status } = {};
     if (title !== tab.title) patch.title = title;
     if (status && status !== tab.status) patch.status = status;
     if (Object.keys(patch).length) useWorkspace.getState().updateTab(tab.id, patch);
-  }, [title, status, tab]);
+  }, [title, status, tab.id, tab.title, tab.status]);
 
-  const api = chatApi(client, slot);
-
-  const send = useCallback(async (text: string) => {
-    const body = text.trim();
-    if (!body || busy) return;
+  const send = useCallback(async () => {
+    const body = composer.draft.trim();
+    const attachments = composer.attachments.parts;
+    if ((!body && attachments.length === 0) || busy) return;
+    if (composer.attachments.uploading) {
+      notify({ tone: "info", title: "Still attaching", body: "Send again when the files are ready." });
+      return;
+    }
     if (!selection || !instance) {
-      setModelOpen(true);
+      composer.setModelOpen(true);
       notify({ tone: "info", title: "Choose a model first" });
       return;
     }
     setBusy(true);
-    setDraft("");
+    const sentAttachments = composer.attachments.items;
+    composer.setDraft("");
+    composer.attachments.clear();
     try {
       let id = chatId;
       if (!id) {
-        const record = await api.create({ title: chatCreateTitle({ prompt: body }), currentSelection: selection });
+        const record = await api.create({
+          title: chatCreateTitle({ prompt: body || attachments[0]?.label || "" }), currentSelection: selection,
+          ...(pendingProjectId ? { projectId: pendingProjectId } : {}),
+        });
         id = record.chat.id;
-        setDetail(slot, { record, messages: [], turns: [], runs: [], activities: [] });
+        setDetail(slot, { record, ...EMPTY_DETAIL });
         useWorkspace.getState().updateTab(tab.id, { title: record.chat.title, params: { ...tab.params, chatId: id } });
       }
       const turn = {
-        parts: [{ type: "text" as const, text: body }], selection,
+        parts: [...(body ? [{ type: "text" as const, text: body }] : []), ...attachments], selection,
         interactionMode: instance.supports.interactionModes[0] ?? "default",
         permissionMode: access ?? "supervised",
       };
@@ -143,15 +153,16 @@ export function LiveChat({ tab, active }: SurfaceProps) {
         await loadDetail(client, slot, id);
         await attempt();
       }
-      remember(selection);
+      composer.remember(selection);
     } catch (error: unknown) {
       console.warn("[chat] send failed", error instanceof Error ? error.name : "UnknownError");
-      setDraft(body);
+      composer.setDraft(body);
+      composer.attachments.restore(sentAttachments);
       notify({ tone: "error", title: "Message not sent", body: chatErrorMessage(error) });
     } finally {
       setBusy(false);
     }
-  }, [access, api, busy, chatId, client, instance, selection, slot, tab.id, tab.params]);
+  }, [access, api, busy, chatId, client, composer, instance, pendingProjectId, selection, slot, tab.id, tab.params]);
 
   const stop = useCallback(async () => {
     if (!chatId || !running) return;
@@ -163,27 +174,31 @@ export function LiveChat({ tab, active }: SurfaceProps) {
     }
   }, [api, chatId, client, running, slot]);
 
+  // One decision per approval: a second click or ⌘↵ while the first is in flight does nothing.
+  const deciding = useRef<string | null>(null);
   const decide = useCallback(async (decision: CanonicalChatApprovalDecision) => {
-    if (!chatId || !approval) return;
+    if (!chatId || !approval || deciding.current === approval.approvalId) return;
+    deciding.current = approval.approvalId;
     try {
       await api.approve(chatId, approval.runId, approval.approvalId, decision, approval.actionDigest);
       void loadDetail(client, slot, chatId);
     } catch (error: unknown) {
+      deciding.current = null;
       notify({ tone: "error", title: "Decision not sent", body: chatErrorMessage(error) });
     }
   }, [api, approval, chatId, client, slot]);
 
-  // ⌘↵ approves from anywhere in the active chat (Approval also handles it while focused).
+  // ⌘↵ approves once (never "for this chat"), from anywhere in the active chat, and never also sends the draft.
   useEffect(() => {
     if (!active || !approval) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) {
-        event.preventDefault();
-        void decide("approve");
-      }
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void decide("approve");
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [active, approval, decide]);
 
   const onAction = useCallback(async (kind: CanonicalChatFailureActionKind, turnId: string) => {
@@ -195,112 +210,88 @@ export function LiveChat({ tab, active }: SurfaceProps) {
         notify({ tone: "error", title: "Retry didn't start", body: chatErrorMessage(error) });
         void loadDetail(client, slot, chatId);
       }
-    } else if (kind === "select_provider") setModelOpen(true);
+    } else if (kind === "select_provider") composer.setModelOpen(true);
     else if (kind === "open_setup_terminal") runNamed("settings.agents");
     else runNamed("chat.new");
-  }, [api, chatId, client, detail, runNamed, slot]);
+  }, [api, chatId, client, composer, detail, runNamed, slot]);
 
-  const switchMaster = useCallback(async (scope: string) => {
-    try {
-      const result = await api.ensureMaster(scope);
-      setDetail(slot, { record: result.record, messages: [], turns: [], runs: [], activities: [] });
-      void loadDetail(client, slot, result.record.chat.id);
-      useWorkspace.getState().updateTab(tab.id, { params: { ...tab.params, chatId: result.record.chat.id, master: scope } });
-    } catch (error: unknown) {
-      notify({ tone: "error", title: "Couldn't open that master chat", body: chatErrorMessage(error) });
-    }
-  }, [api, client, slot, tab.id, tab.params]);
+  const switchMaster = useCallback((scope: string) => {
+    if (scope === master) return;
+    // The scope's own chat loads in place (ensureMaster runs again for the new scope).
+    useWorkspace.getState().updateTab(tab.id, { params: { master: scope } });
+  }, [master, tab.id]);
 
-  const header = (
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const scopeOptions = useMemo(() => [
+    { value: "global", label: "Global", icon: Globe },
+    { value: `computer:${slot}`, label: computerLabel, icon: Monitor },
+    ...(projectForScope ? [{ value: `project:${projectForScope.id}`, label: projectForScope.name, icon: Folder }] : []),
+  ], [computerLabel, projectForScope, slot]);
+
+  const header = master ? (
     <ChatHeader
-      title={title}
-      subtitle={master ? masterChatHeadline(master, computerLabel) : computerLabel}
+      strong
+      title="Matrix"
+      subtitle={masterChatHeadline(master as Parameters<typeof masterChatHeadline>[0], master.startsWith("project:") ? projectForScope?.name : computerLabel)}
       onChanges={() => runNamed("chat.changes")}
       onTerminal={() => runNamed("terminal.new")}
       onPanel={() => useWorkspace.getState().toggleRightPanel("chat.history")}
-      {...(master ? {
-        end: (
-          <>
-            <SegmentedControl
-              size="md"
-              label="Master chat scope"
-              value={master}
-              options={MASTER_SCOPES.map((scope) => ({ value: scope, label: scope === "global" ? "Global" : computerLabel }))}
-              onChange={(scope) => void switchMaster(scope)}
-            />
-            <IconButton icon={Ellipsis} label="Chat history" onClick={() => useWorkspace.getState().toggleRightPanel("chat.history")} />
-          </>
-        ),
-      } : {})}
-    />
-  );
-
-  const composer = (
-    <Composer
-      value={draft}
-      onChange={setDraft}
-      onSend={() => void send(draft)}
-      onStop={() => void stop()}
-      state={running && !draft.trim() ? "streaming" : busy ? "disabled" : "idle"}
-      placeholder={running ? "Queue a follow-up…" : "Ask anything. @ files, / commands"}
-      autoFocus={active}
-      onAttach={() => runNamed("chat.attach")}
-      onMention={() => setDraft((text) => `${text}${text && !text.endsWith(" ") ? " " : ""}@`)}
-      onDictate={() => runNamed("voice.dictate")}
-      model={(
-        <ModelPicker
-          catalog={catalog}
-          selection={selection}
-          onChange={(next) => { setSelection(next); remember(next); }}
-          open={modelOpen}
-          onOpenChange={setModelOpen}
-          {...(detail?.record.providerBinding ? { lockedInstanceId: detail.record.providerBinding.instanceId } : {})}
-        />
-      )}
-      context={(
-        <RunOnMenu
-          slot={slot}
-          label={computerLabel}
-          canMove={!chatId}
-          onMove={(next) => {
-            if (chatId || next === slot) return;
-            setSelection(undefined);
-            useWorkspace.getState().updateTab(tab.id, { computer: next });
-          }}
-          onHarness={(instanceId) => {
-            const harness = catalog ? instanceById(catalog, instanceId) : undefined;
-            const model = harness?.defaultSelection?.model ?? harness?.models.find((candidate) => candidate.availability === "available")?.id;
-            const next = catalog && model && selection ? selectionForRoute(catalog, routeId(instanceId, model), selection) : undefined;
-            if (next) { setSelection(next); remember(next); }
-          }}
-          onSignIn={() => runNamed("settings.agents")}
-        />
-      )}
-      contextEnd={access ? (
-        <span ref={accessAnchor} className="inline-flex">
-          <ComposerContext icon={ShieldCheck} label={PERMISSION_LABEL[access] ?? access} title="Who approves commands" onClick={() => setAccessOpen((open) => !open)} />
-          <Menu anchor={accessAnchor} open={accessOpen} onClose={() => setAccessOpen(false)} label="Access" side="top" align="end" width={200}>
-            {permissionModes.map((mode) => (
-              <MenuItem key={mode} role="menuitemradio" checked={mode === access} onSelect={() => { setPermissionMode(mode); setAccessOpen(false); }}>
-                {PERMISSION_LABEL[mode] ?? mode}
-              </MenuItem>
-            ))}
+      end={(
+        <>
+          <MasterScopeSwitch value={master} options={scopeOptions} onChange={switchMaster} onMore={() => setMoreOpen((open) => !open)} moreRef={moreRef} />
+          <Menu anchor={moreRef} open={moreOpen} onClose={() => setMoreOpen(false)} label="Master chat" align="end" width={200}>
+            <MenuItem icon={SquarePen} shortcut="⌘N" onSelect={() => { setMoreOpen(false); runNamed("chat.new"); }}>New chat</MenuItem>
+            <MenuItem icon={History} shortcut="⌘⇧H" onSelect={() => { setMoreOpen(false); useWorkspace.getState().toggleRightPanel("chat.history"); }}>Chat history</MenuItem>
           </Menu>
-        </span>
-      ) : undefined}
+        </>
+      )}
+    />
+  ) : (
+    <ChatHeader
+      title={title}
+      subtitle={[project?.name, computerLabel].filter(Boolean).join(" · ")}
+      onChanges={() => runNamed("chat.changes")}
+      onTerminal={() => runNamed("terminal.new")}
+      onPanel={() => useWorkspace.getState().toggleRightPanel("chat.history")}
+      {...(detail ? { onTitleMenu: (point: { x: number; y: number }) => openChatMenu({ slot, record: detail.record }, point) } : {})}
     />
   );
 
-  useEffect(() => {
-    if (!catalogError || catalog) return;
-    notify({ id: `chat-catalog-${slot}`, tone: "warning", title: "Models are unavailable", body: "Check Agents & providers.", action: { label: "Retry", run: () => void loadCatalog(client, slot) } });
-  }, [catalog, catalogError, client, slot]);
+  const composerView = (
+    <ChatComposer
+      state={composer}
+      slot={slot}
+      computerLabel={computerLabel}
+      active={active}
+      busy={busy}
+      running={Boolean(running)}
+      canMove={!chatId && !master}
+      catalog={catalog}
+      lockedInstanceId={detail?.record.providerBinding?.instanceId}
+      projectName={project?.name}
+      onSend={() => void send()}
+      onStop={() => void stop()}
+      onMove={(next) => {
+        if (chatId || next === slot) return;
+        composer.setSelection(undefined);
+        useWorkspace.getState().updateTab(tab.id, { computer: next, params: { ...tab.params, projectId: null } });
+      }}
+    />
+  );
 
-  const empty = !chatId || (detail !== undefined && items.length === 0 && !busy);
-  if (empty && !master) {
+  const sees = useMemo(() => (master ? seesItems(master, computers.length, projects.length) : []), [computers.length, master, projects.length]);
+  const empty = !master && (!chatId || (detail !== undefined && items.length === 0 && !busy));
+  if (empty) {
     return (
       <ChatLayout empty header={header} dock={(
-        <NewChatHero composer={composer} onSuggestion={(text) => setDraft(text)} />
+        <NewChatHero
+          {...(project ? { project: project.name } : {})}
+          onNoProject={() => useWorkspace.getState().updateTab(tab.id, { params: { ...tab.params, projectId: null } })}
+          composer={composerView}
+          onSuggestion={(text) => composer.setDraft(text)}
+        />
       )} />
     );
   }
@@ -314,7 +305,7 @@ export function LiveChat({ tab, active }: SurfaceProps) {
             <Approval
               title={approval.title}
               command={approval.description}
-              where={`on ${computerLabel}`}
+              where={project ? `in ${project.name} · ${computerLabel}` : `on ${computerLabel}`}
               onApprove={() => void decide("approve")}
               {...(approval.allowedDecisions.includes("approve_for_session") ? { onApproveAlways: () => void decide("approve_for_session") } : {})}
               onDeny={() => void decide("decline")}
@@ -329,13 +320,16 @@ export function LiveChat({ tab, active }: SurfaceProps) {
               ))}
             </div>
           ) : null}
-          {composer}
+          {composerView}
         </div>
       )}
     >
+      {masterError && !detail ? <p className="type-small mx-auto max-w-[720px] pt-5 text-text-muted">The master chat isn't available on this computer yet.</p> : null}
       {loadError && !detail ? <p className="type-small mx-auto max-w-[720px] pt-5 text-text-muted">{loadError}</p> : null}
       <Thread
         items={items}
+        {...(master ? { header: <SeesRow items={sees} /> } : {})}
+        {...(master && items.length === 0 && detail ? { footer: <p className="type-body text-text-muted">Ask what's running, what needs you, or tell an agent what to do next.</p> } : {})}
         onAction={(kind, turnId) => void onAction(kind, turnId)}
         onCopy={(text) => {
           void navigator.clipboard.writeText(text).then(
@@ -343,8 +337,16 @@ export function LiveChat({ tab, active }: SurfaceProps) {
             () => notify({ tone: "error", title: "Couldn't copy" }),
           );
         }}
-        onOpenFile={() => runNamed("files.open")}
+        onOpenFile={(path) => runNamed(path ? "files.open" : "files.panel")}
       />
     </ChatLayout>
   );
+}
+
+/** "3 computers · 4 projects" for the master chat's scope. */
+export function seesItems(scope: string, computers: number, projects: number): string[] {
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  if (scope === "global") return [plural(Math.max(1, computers), "computer"), ...(projects ? [plural(projects, "project")] : [])];
+  if (scope.startsWith("computer:")) return [plural(projects, "project")];
+  return ["Files", "Terminals", "Chats"];
 }

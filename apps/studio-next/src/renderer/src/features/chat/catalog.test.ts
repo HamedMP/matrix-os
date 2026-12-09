@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
-import { defaultSelection, effortOption, harnessLogins, harnessOf, pickerGroups, routeId, selectionForRoute } from "./catalog";
+import { defaultSelection, effortOption, harnessLogins, harnessOf, KEYLESS_NOTE, normalizeCatalogWire, pickerGroups, routeId, selectionForRoute } from "./catalog";
 
 const supports = {
   rootChat: true, resume: true, cancellation: true, attachments: [], tools: [], approvals: true, userInput: false,
@@ -76,9 +76,42 @@ describe("selections", () => {
     expect(harnessLogins(null)).toEqual([]);
   });
 
+  it("says a keyless harness's free models need no sign-in, in the menu and the Run on logins", () => {
+    const keyless = new Set(["opencode_default"]);
+    expect(pickerGroups(catalog, { keyless })[0]!.label).toBe(`OpenCode · ${KEYLESS_NOTE}`);
+    expect(harnessLogins(catalog, keyless).find((login) => login.driverKind === "opencode")?.label).toBe("No sign-in needed");
+  });
+
   it("finds the effort option and the harness mark", () => {
     expect(effortOption(catalog.instances[1]!)?.values?.map((value) => value.value)).toEqual(["low", "medium", "high"]);
     expect(harnessOf("claude_code")).toBe("claude");
     expect(harnessOf("matrix_pi")).toBe("matrix");
+  });
+});
+
+// Fault: newer gateways report `localObservation.state: "not_required"` for OpenCode's free models;
+// the contracts here rejected the whole catalog and the composer sat on "Loading models".
+describe("normalizeCatalogWire", () => {
+  const observed = (state: string) => ({
+    ...catalog,
+    instances: catalog.instances.map((instance) => (
+      instance.id === "opencode_default" ? { ...instance, localObservation: { state, checkedAt: null, staleAfter: null } } : instance)),
+  });
+  const opencode = (value: unknown) => (value as { instances: { id: string; localObservation?: unknown }[] }).instances.find((instance) => instance.id === "opencode_default");
+
+  it("drops an observation state this client doesn't know and marks the instance keyless", () => {
+    const { wire, keyless } = normalizeCatalogWire(observed("not_required"));
+    expect(opencode(wire)).toBeDefined();
+    expect(opencode(wire)?.localObservation).toBeUndefined();
+    expect(keyless).toEqual(["opencode_default"]);  });
+
+  it("leaves known observation states alone", () => {
+    const { wire, keyless } = normalizeCatalogWire(observed("present_unverified"));
+    expect(opencode(wire)?.localObservation).toEqual({ state: "present_unverified", checkedAt: null, staleAfter: null });
+    expect(keyless).toEqual([]);
+  });
+
+  it("passes non-catalog values through", () => {
+    expect(normalizeCatalogWire(null)).toEqual({ wire: null, keyless: [] });
   });
 });

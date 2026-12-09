@@ -29,8 +29,10 @@ export interface WorkStep {
 
 export interface DiffItem { kind: "diff"; id: string; path: string; adds: number; dels: number; lines: { kind: "context" | "add" | "del"; number: number; text: string }[] }
 
+export interface UserAttachment { id: string; label: string; image: boolean }
+
 export type TranscriptItem =
-  | { kind: "user"; id: string; text: string }
+  | { kind: "user"; id: string; text: string; attachments?: UserAttachment[] }
   | { kind: "work"; id: string; label: string; count: string; running: boolean; steps: WorkStep[] }
   | DiffItem
   | { kind: "assistant"; id: string; text: string; meta?: string; streaming: boolean }
@@ -96,6 +98,43 @@ function messageText(message: CanonicalChatMessage): string {
   return message.parts.flatMap((part) => (part.type === "text" ? [part.text] : part.type === "summary" ? [part.text] : [])).join("\n\n");
 }
 
+function messageAttachments(message: CanonicalChatMessage): UserAttachment[] {
+  return message.parts.flatMap((part) => (part.type === "attachment_reference"
+    ? [{ id: part.attachmentId, label: part.label, image: part.kind === "image" }]
+    : []));
+}
+
+const MAX_DIFF_LINES = 80;
+const MAX_DIFFS_PER_RUN = 4;
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/**
+ * Diff card data from a file change's detail when it carries a unified diff (3b.4). Returns null
+ * for anything else, so a harness that reports only "Edited x" keeps the plain work-log row.
+ */
+export function parseUnifiedDiff(id: string, detail: string | undefined, fallbackPath?: string): DiffItem | null {
+  if (!detail || !detail.includes("@@")) return null;
+  const lines: DiffItem["lines"] = [];
+  let path = fallbackPath ?? "";
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+  let adds = 0;
+  let dels = 0;
+  for (const raw of detail.split("\n")) {
+    if (raw.startsWith("+++ ")) { path = raw.slice(4).replace(/^b\//, "").trim() || path; inHunk = false; continue; }
+    if (raw.startsWith("--- ") || raw.startsWith("diff --git") || raw.startsWith("index ")) { inHunk = false; continue; }
+    const hunk = HUNK.exec(raw);
+    if (hunk) { oldLine = Number(hunk[1]); newLine = Number(hunk[2]); inHunk = true; continue; }
+    if (!inHunk) continue;
+    if (raw.startsWith("+")) { adds += 1; if (lines.length < MAX_DIFF_LINES) lines.push({ kind: "add", number: newLine, text: raw.slice(1) }); newLine += 1; }
+    else if (raw.startsWith("-")) { dels += 1; if (lines.length < MAX_DIFF_LINES) lines.push({ kind: "del", number: oldLine, text: raw.slice(1) }); oldLine += 1; }
+    else if (raw.startsWith(" ") || raw === "") { if (lines.length < MAX_DIFF_LINES) lines.push({ kind: "context", number: newLine, text: raw.slice(1) }); oldLine += 1; newLine += 1; }
+  }
+  if (adds + dels === 0 || !path) return null;
+  return { kind: "diff", id, path, adds, dels, lines };
+}
+
 export interface TranscriptOptions {
   now?: number;
   /** Display name for a model reference ("opencode:big-pickle" -> "Big Pickle"). */
@@ -113,7 +152,11 @@ export function transcriptItems(detail: ChatDetail, options: TranscriptOptions =
   const pushTurnOutput = (turnId: string) => {
     const run = runs.get(turnId);
     if (!run) return;
-    const steps = canonicalChatToolActivities(run, detail.activities).filter((activity) => activity.kind !== "phase").map(workStep);
+    const activities = canonicalChatToolActivities(run, detail.activities).filter((activity) => activity.kind !== "phase");
+    const steps = activities.map(workStep);
+    const diffs = activities.filter((activity) => activity.kind === "file_change")
+      .flatMap((activity) => parseUnifiedDiff(`${activity.id}:diff`, activity.detail, activity.previewKind === "path" ? activity.preview : undefined) ?? [])
+      .slice(0, MAX_DIFFS_PER_RUN);
     const started = Date.parse(run.startedAt ?? run.createdAt);
     const ended = run.completedAt ? Date.parse(run.completedAt) : now;
     const running = isRunActive(run);
@@ -134,8 +177,11 @@ export function transcriptItems(detail: ChatDetail, options: TranscriptOptions =
       if (!text.trim()) return;
       const last = index === replies.length - 1;
       const streaming = message.state === "pending" && running;
+      // The changes sit before the closing reply, as in 3b.4 (reply, diff, then "I want to run…").
+      if (last && index > 0) items.push(...diffs.splice(0));
       items.push({ kind: "assistant", id: message.id, text, streaming, ...(last && !streaming ? { meta: `${model} · ${elapsed}` } : {}) });
     });
+    items.push(...diffs);
     if (run.status === "failed") {
       const error = [...detail.activities].filter((activity) => activity.type === "run.error" && activity.runId === run.id)
         .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0)).at(-1);
@@ -149,7 +195,8 @@ export function transcriptItems(detail: ChatDetail, options: TranscriptOptions =
   for (const message of messages) {
     if (message.role === "user") {
       const text = messageText(message);
-      if (text.trim()) items.push({ kind: "user", id: message.id, text });
+      const attachments = messageAttachments(message);
+      if (text.trim() || attachments.length) items.push({ kind: "user", id: message.id, text, ...(attachments.length ? { attachments } : {}) });
       const turn = turnsByInput.get(message.id) ?? (message.turnId ? detail.turns.find((candidate) => candidate.id === message.turnId) : undefined);
       if (turn) pushTurnOutput(turn.id);
     } else if (message.role === "assistant" && !shownReplies.has(message.id) && !message.turnId) {

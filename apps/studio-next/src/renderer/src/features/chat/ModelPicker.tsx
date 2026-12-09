@@ -10,8 +10,10 @@ import { effortOption, harnessOf, instanceById, pickerGroups, routeId, selection
  */
 export interface ModelDisplay { harness: HarnessMark; model: string; effort?: string }
 
-export function ModelPicker({ catalog, selection, onChange, lockedInstanceId, display, open: controlledOpen, onOpenChange }: {
+export function ModelPicker({ catalog, keyless, selection, onChange, lockedInstanceId, display, open: controlledOpen, onOpenChange }: {
   catalog: CanonicalProviderCatalog | null;
+  /** Instances that run free models with no login (group reads "Free · no sign-in needed"). */
+  keyless?: ReadonlySet<string>;
   selection: CanonicalChatModelSelection | undefined;
   onChange(next: CanonicalChatModelSelection): void;
   lockedInstanceId?: string;
@@ -25,13 +27,13 @@ export function ModelPicker({ catalog, selection, onChange, lockedInstanceId, di
   const open = controlledOpen ?? localOpen;
   const setOpen = (next: boolean) => { setLocalOpen(next); onOpenChange?.(next); };
 
-  const groups: ModelGroup[] = useMemo(() => (catalog ? pickerGroups(catalog, lockedInstanceId ? { lockedInstanceId } : {}) : []).map((group) => ({
+  const groups: ModelGroup[] = useMemo(() => (catalog ? pickerGroups(catalog, { ...(lockedInstanceId ? { lockedInstanceId } : {}), ...(keyless ? { keyless } : {}) }) : []).map((group) => ({
     label: group.label,
     routes: group.routes.map((route) => ({
       id: route.id, label: route.label, mark: <AgentMark agent={route.harness} letter={route.label.slice(0, 1)} />,
       ...(route.note ? { note: route.note } : {}), ...(route.disabled ? { disabled: true } : {}),
     })),
-  })), [catalog, lockedInstanceId]);
+  })), [catalog, keyless, lockedInstanceId]);
 
   const instance = catalog ? instanceById(catalog, selection?.instanceId) : undefined;
   const effort = instance ? effortOption(instance) : undefined;

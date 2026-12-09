@@ -51,20 +51,48 @@ function unavailableNote(instance: CanonicalProviderInstanceDescriptor): string 
 
 const isMatrix = (instance: CanonicalProviderInstanceDescriptor) => harnessOf(instance.driverKind) === "matrix";
 
-function groupLabel(instance: CanonicalProviderInstanceDescriptor): string {
+/** Group copy for a harness that runs its built-in free models with no login (OpenCode Zen). */
+export const KEYLESS_NOTE = "Free · no sign-in needed";
+
+function groupLabel(instance: CanonicalProviderInstanceDescriptor, keyless: ReadonlySet<string>): string {
   if (isMatrix(instance)) return "Matrix AI";
   const name = harnessName(instance.driverKind);
+  if (keyless.has(instance.id) && instance.availability === "available") return `${name} · ${KEYLESS_NOTE}`;
   return instance.connectionLabel ? `${name} · ${instance.connectionLabel}` : name;
 }
 
-export function pickerGroups(catalog: CanonicalProviderCatalog, { lockedInstanceId }: { lockedInstanceId?: string } = {}): PickerGroup[] {
+const KNOWN_OBSERVATION = new Set(["present_unverified", "absent", "unknown"]);
+const MAX_INSTANCES = 200;
+
+/**
+ * Newer gateways report `localObservation.state: "not_required"` for a harness that needs no sign-in
+ * (OpenCode's free models). The contracts this app builds against predate that value and reject the
+ * whole catalog, which left the picker on "Loading models". Drop observation states this client does
+ * not know (the picker never reads them) and keep which instances are keyless for the copy above.
+ */
+export function normalizeCatalogWire(raw: unknown): { wire: unknown; keyless: string[] } {
+  if (typeof raw !== "object" || raw === null || !("instances" in raw) || !Array.isArray(raw.instances)) return { wire: raw, keyless: [] };
+  const keyless: string[] = [];
+  const instances = (raw.instances as unknown[]).slice(0, MAX_INSTANCES).map((instance) => {
+    if (typeof instance !== "object" || instance === null || !("localObservation" in instance)) return instance;
+    const observation = instance.localObservation;
+    const state = typeof observation === "object" && observation !== null && "state" in observation ? observation.state : undefined;
+    if (typeof state === "string" && KNOWN_OBSERVATION.has(state)) return instance;
+    if (state === "not_required" && "id" in instance && typeof instance.id === "string") keyless.push(instance.id);
+    const { localObservation: _dropped, ...rest } = instance as Record<string, unknown>;
+    return rest;
+  });
+  return { wire: { ...raw, instances }, keyless };
+}
+
+export function pickerGroups(catalog: CanonicalProviderCatalog, { lockedInstanceId, keyless = new Set() }: { lockedInstanceId?: string; keyless?: ReadonlySet<string> } = {}): PickerGroup[] {
   const ordered = [
     ...catalog.instances.filter((instance) => instance.availability === "available"),
     ...catalog.instances.filter((instance) => instance.availability !== "available"),
   ];
   const groups = new Map<string, PickerGroup>();
   for (const instance of ordered) {
-    const label = groupLabel(instance);
+    const label = groupLabel(instance, keyless);
     const group = groups.get(label) ?? { label, routes: [] };
     groups.set(label, group);
     const mark = harnessOf(instance.driverKind);
@@ -143,14 +171,15 @@ const CODING_HARNESSES = ["claude_code", "codex", "pi", "opencode", "hermes", "o
 /** One harness's login on a computer (93.5 "Harnesses on this Mac"). */
 export interface HarnessLogin { driverKind: string; label: string; tone: "done" | "needs-you" | "info" | "neutral"; ready: boolean; instanceId: string }
 
-export function harnessLogins(catalog: CanonicalProviderCatalog | null): HarnessLogin[] {
+export function harnessLogins(catalog: CanonicalProviderCatalog | null, keyless: ReadonlySet<string> = new Set()): HarnessLogin[] {
   if (!catalog) return [];
   return CODING_HARNESSES.flatMap((kind) => {
     const instances = catalog.instances.filter((instance) => instance.driverKind === kind);
     if (instances.length === 0) return [];
     const ready = instances.find((instance) => instance.availability === "available");
     const best = ready ?? instances[0]!;
-    const login = ready ? { label: "Signed in here", tone: "done" as const }
+    const login = ready && keyless.has(ready.id) ? { label: "No sign-in needed", tone: "done" as const }
+      : ready ? { label: "Signed in here", tone: "done" as const }
       : best.availability === "auth_required" || best.unavailabilityReason === "authentication_required" ? { label: "Sign in here", tone: "needs-you" as const }
         : best.unavailabilityReason === "not_installed" ? { label: "Not installed", tone: "neutral" as const }
           : { label: "Unavailable", tone: "neutral" as const };
