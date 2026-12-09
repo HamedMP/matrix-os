@@ -98,6 +98,8 @@ export interface StorePort {
    * implement it once WS-9's placement API is available; without it the announcement has no Undo.
    */
   removeDesktopPlacement?(launchPath: string): Promise<void>;
+  /** Figma 79.11 row menu "Show on Desktop": place or reveal the app's icon. Absent = no menu entry. */
+  showOnDesktop?(launchPath: string): Promise<void>;
   /** Figma 79.19: a live listing's installs by day, sources and latest ratings, where the host can read them. */
   listingAnalytics?(listingId: string, signal: AbortSignal): Promise<unknown>;
 }

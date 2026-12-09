@@ -8,6 +8,12 @@ import { createStoreClient, StoreRequestError, type StorePort } from "../../../p
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+/** Figma 79.11: Uninstall lives in the row menu. */
+async function chooseUninstall(name: string) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: `More for ${name}` }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Uninstall" }));
+}
+
 const folio: StoreInstalledApp = { slug: "folio", listingId: "matrix:folio", name: "Folio", version: "1.0.0", creator: { kind: "matrix", name: "Matrix" }, icon: { type: "system", slug: "folio" }, worksWith: [{ id: "gmail", name: "Gmail", optional: false, actions: [] }], launchPath: "apps/folio", firstParty: true };
 
 function setup(options: { uninstallFails?: boolean; updates?: { slug: string; name: string; fromVersion: string; toVersion: string; edited: boolean; newAccess: string[] }[] } = {}) {
@@ -35,15 +41,15 @@ function setup(options: { uninstallFails?: boolean; updates?: { slug: string; na
 }
 
 describe("My apps (79.11)", () => {
-  it("lists the app with its computer, integration chips and a Limited badge when a required integration is missing", async () => {
+  it("lists the app on its computer and names a missing required integration (79.11)", async () => {
     const { client, port } = setup();
     render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    expect(await screen.findByText("1 app installed on Maya's Matrix")).toBeTruthy();
-    expect(screen.getByLabelText("Gmail, needs connecting")).toBeTruthy();
-    expect(screen.getByText("Limited")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Installed on Maya's Matrix" })).toBeTruthy();
+    expect(screen.getByText(/^1 app( ·|$)/)).toBeTruthy();
+    expect(screen.getByText("Gmail missing")).toBeTruthy();
   });
 
-  it("shows Limited and access not granted when a connected service has lost its grant", async () => {
+  it("says access is not granted when a connected service has lost its grant", async () => {
     const { port } = setup();
     port.installed = async () => ({
       items: [{ ...folio, integrationGrants: [{ id: "gmail", granted: false }] }],
@@ -51,15 +57,14 @@ describe("My apps (79.11)", () => {
       computer: { name: "Maya's Matrix" },
     });
     render(<MyApps client={createStoreClient(port)} port={port} inventory={[{ service: "gmail", status: "active" }]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    expect(await screen.findByText("Limited")).toBeTruthy();
-    expect(screen.getByLabelText("Gmail, access not granted")).toBeTruthy();
-    expect(screen.queryByLabelText("Gmail, connected")).toBeNull();
+    expect(await screen.findByText("Gmail not granted")).toBeTruthy();
+    expect(screen.queryByText("All connected")).toBeNull();
   });
 
   it("keeps the row as Removing… until the server confirms, then offers Undo that restores it", async () => {
     const { client, port, calls, release } = setup();
     render(<MyApps client={client} port={port} inventory={[{ service: "gmail", status: "active" }]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     expect(screen.getByText("Removing…")).toBeTruthy();
     expect(screen.getByText("Folio")).toBeTruthy();
@@ -70,14 +75,14 @@ describe("My apps (79.11)", () => {
     expect(screen.getByText("Apps you get show up here.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Browse" })).toBeTruthy();
     fireEvent.click(within(toast.parentElement!).getByRole("button", { name: "Undo" }));
-    expect(await screen.findByText("1 app installed on Maya's Matrix")).toBeTruthy();
+    expect(await screen.findByText("1 app")).toBeTruthy();
     expect(calls).toEqual(["uninstall:folio", "restore:folio"]);
   });
 
   it("a failed uninstall keeps the app listed and shows only fixed copy", async () => {
     const { client, port, release } = setup({ uninstallFails: true });
     render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     await release();
     expect(await screen.findByRole("alert")).toBeTruthy();
@@ -102,10 +107,10 @@ describe("My apps (79.11)", () => {
       updates: async () => ({ items: [] }),
     } as unknown as StorePort;
     render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     // Another row stays usable while Folio is being removed.
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall Notes" }));
+    await chooseUninstall("Notes");
     expect(screen.getByText("Removing…")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     await act(async () => { pending.folio!(); });
@@ -126,7 +131,7 @@ describe("My apps (79.11)", () => {
     const { port, release } = setup();
     const failing = { ...port, restore: async () => { throw new StoreRequestError("conflict"); } } as unknown as StorePort;
     render(<MyApps client={createStoreClient(failing)} port={failing} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     await release();
     fireEvent.click(within((await screen.findByText("Folio moved to Trash.")).parentElement!).getByRole("button", { name: "Undo" }));
@@ -142,7 +147,7 @@ describe("My apps (79.11)", () => {
     const { port, release } = setup();
     const failing = { ...port, restore: async () => { throw new StoreRequestError("conflict"); } } as unknown as StorePort;
     render(<MyApps client={createStoreClient(failing)} port={failing} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     await release();
     fireEvent.click(within((await screen.findByText("Folio moved to Trash.")).parentElement!).getByRole("button", { name: "Undo" }));
@@ -155,7 +160,7 @@ describe("My apps (79.11)", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { client, port, release } = setup();
     render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     await release();
     await screen.findByText("Folio moved to Trash.");
@@ -168,7 +173,7 @@ describe("My apps (79.11)", () => {
     const { client, port, release } = setup();
     const props = { client, port, inventory: [], onBrowse: () => undefined, onChanged: () => undefined };
     const { rerender } = render(<MyApps {...props} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
     await release();
     await screen.findByRole("button", { name: "Undo" });
@@ -191,12 +196,12 @@ describe("My apps (79.11)", () => {
       { slug: "notes", name: "Notes", fromVersion: "1.0.0", toVersion: "2.0.0", edited: true, newAccess: [] },
     ] });
     render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    expect(await screen.findByText("1 app installed on Maya's Matrix · 2 updates")).toBeTruthy();
+    expect(await screen.findByText("1 app · 2 updates")).toBeTruthy();
     expect(screen.getByText("Adds access to gmail: send email")).toBeTruthy();
     expect(screen.getByText("Edited on this computer · Update manually")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     fireEvent.click(await screen.findByRole("button", { name: "Allow and update" }));
-    await screen.findByText("1 app installed on Maya's Matrix · 2 updates");
+    await screen.findByText("1 app · 2 updates");
     // Allow names exactly the access the owner was shown (Codex P0).
     expect(calls).toEqual(["update:folio:true:gmail.send_email"]);
   });
@@ -240,7 +245,7 @@ describe("My apps (79.11)", () => {
   it("no updates means no panel, not a zero badge", async () => {
     const { client, port } = setup();
     render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
-    await screen.findByText("1 app installed on Maya's Matrix");
+    await screen.findByText("1 app");
     expect(screen.queryByText("Updates available")).toBeNull();
   });
 
@@ -317,7 +322,7 @@ describe("My apps (79.11)", () => {
     expect(await screen.findByText("Adds access to gmail: send email")).toBeTruthy();
     expect(screen.getByText("v1.0.0 → v1.2.0")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Allow and update" }));
-    await screen.findByText(/1 app installed/);
+    await screen.findByText(/^1 app( ·|$)/);
     expect(calls).toEqual(["folio:false:1.1.0", "folio:true:1.2.0"]);
   });
 
@@ -329,9 +334,9 @@ describe("My apps (79.11)", () => {
     } as unknown as StorePort;
     render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
     expect(await screen.findByText("Updates available")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(await screen.findByRole("button", { name: "Move to Trash" }));
-    await screen.findByText(/1 app installed/);
+    await screen.findByText(/^1 app( ·|$)/);
     await waitFor(() => expect(screen.queryByText("Updates available")).toBeNull());
   });
 
@@ -342,7 +347,7 @@ describe("My apps (79.11)", () => {
     } as unknown as StorePort;
     const client = createStoreClient(port);
     const view = render(<MyApps client={client} port={port} inventory={[]} refresh={0} onBrowse={() => undefined} onChanged={() => undefined} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    await chooseUninstall("Folio");
     fireEvent.click(await screen.findByRole("button", { name: "Move to Trash" }));
     expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
     view.rerender(<MyApps client={client} port={port} inventory={[]} refresh={1} onBrowse={() => undefined} onChanged={() => undefined} />);
@@ -361,6 +366,7 @@ describe("My apps (79.11)", () => {
     render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
     expect(await screen.findByText("Removed from the Matrix Store for safety · Your data is kept")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open Folio" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Uninstall Folio" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("button", { name: "More for Folio" }), { key: "Enter" });
+    expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Uninstall"]);
   });
 });

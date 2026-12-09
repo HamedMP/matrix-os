@@ -18,8 +18,12 @@ export const StoreInstalledAppSchema = z.strictObject({
   firstParty: z.boolean(),
   /** On the kill list: the app does not open (its data is kept) until the listing is released. */
   quarantined: z.boolean().optional(),
+  /** Figma 79.11 Last opened: null = never opened; absent = this computer doesn't report it. */
+  lastOpenedAt: z.iso.datetime().nullable().optional(),
+  /** Figma 79.11 Shared: empty = only the owner; absent = this computer doesn't report it. */
+  sharedWith: z.array(z.strictObject({ name: z.string().min(1).max(80) })).max(8).optional(),
 });
-export type StoreInstalledApp = z.infer<typeof StoreInstalledAppSchema>;
+export type StoreInstalledApp =z.infer<typeof StoreInstalledAppSchema>;
 
 export const StoreInstalledPageSchema = z.strictObject({
   items: z.array(StoreInstalledAppSchema).max(STORE_INSTALLED_PAGE_MAX),

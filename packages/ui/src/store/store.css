@@ -246,10 +246,7 @@
 .mxst-rate__foot .mxst-muted { margin-right: auto; }
 
 /* My apps (79.11) */
-.mxst-installed-list { display: flex; flex-direction: column; border-top: 1px solid var(--mxs-border); margin-top: 8px !important; }
-.mxst-installed { display: grid; grid-template-columns: 36px minmax(140px, 1fr) minmax(0, 2fr) auto; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--mxs-border); }
 .mxst-installed__name { display: flex; flex-direction: column; min-width: 0; }
-.mxst-installed__chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .mxst-installed__actions, .mxst-installed__confirm { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 .mxst-limited { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--mxs-warning) 16%, var(--mxs-surface)); color: var(--mxs-warning); }
 .mxst-toast { position: sticky; bottom: 12px; margin-top: 16px; display: inline-flex; gap: 12px; align-items: center; padding: 8px 12px; border-radius: 10px; background: var(--mxs-text); color: var(--mxs-surface); }
@@ -258,7 +255,31 @@
 /* Inverse toast: the shared Button reads --matrix-* tokens, so the toast flips them (Codex r6 P1-5). */
 .mxst-toast { --matrix-fg: var(--mxs-surface); --matrix-border: color-mix(in srgb, var(--mxs-surface) 45%, transparent); --mxs-focus: var(--mxs-surface); }
 .mxst-toast .mxst-btn--soft { background: color-mix(in srgb, var(--mxs-surface) 20%, transparent); color: inherit; }
-@media (max-width: 640px) { .mxst-installed { grid-template-columns: 36px 1fr; } .mxst-installed__chips, .mxst-installed__actions, .mxst-installed__confirm { grid-column: 1 / -1; justify-content: flex-start; } }
+.mxst-my-apps__summary { display: flex; align-items: center; gap: 10px; }
+.mxst-computer-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--mxs-border); border-radius: 8px; background: var(--mxs-card); font-size: 12.5px; font-weight: 550; }
+.mxst-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mxst-installed-table { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.mxst-installed-table__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mxst-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--mxs-border); border-radius: 12px; overflow: hidden; background: var(--mxs-card); font-size: 12.5px; }
+.mxst-table th, .mxst-table td { padding: 10px 16px; border-bottom: 1px solid var(--mxs-border); text-align: left; vertical-align: middle; font-weight: 400; }
+.mxst-table tbody tr:last-child > * { border-bottom: 0; }
+.mxst-table thead th { background: var(--mxs-sunken); color: var(--mxs-faint); font-size: 11.5px; font-weight: 500; padding-block: 8px; }
+.mxst-table tbody tr:hover > * { background: color-mix(in srgb, var(--mxs-sunken) 55%, transparent); }
+.mxst-table__app { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mxst-table__actions { text-align: right !important; white-space: nowrap; }
+.mxst-table__actions > * + * { margin-left: 4px; }
+.mxst-table__confirm td { background: var(--mxs-sunken); }
+.mxst-table__confirm .mxst-installed__confirm { justify-content: flex-start; }
+.mxst-summary-chip { display: inline-flex; align-items: center; padding: 2px 6px; border-radius: 4px; font-size: 11.5px; font-weight: 500; white-space: nowrap; background: var(--mxs-sunken); color: var(--mxs-muted); }
+.mxst-summary-chip + .mxst-summary-chip { margin-left: 4px; }
+.mxst-summary-chip[data-tone="ok"] { background: color-mix(in srgb, var(--mxs-success) 14%, var(--mxs-card)); color: var(--mxs-success); }
+.mxst-summary-chip[data-tone="warn"] { background: color-mix(in srgb, var(--mxs-warning) 16%, var(--mxs-card)); color: var(--mxs-warning); }
+.mxst-summary-chip[data-tone="info"] { background: color-mix(in srgb, var(--mxs-focus) 14%, var(--mxs-card)); color: var(--mxs-focus); }
+/* Narrow panes: Shared and Last opened fold away; the app, its integrations and actions stay. */
+@container (max-width: 640px) {
+  .mxst-table th:nth-child(3), .mxst-table td:nth-child(3), .mxst-table th:nth-child(4), .mxst-table td:nth-child(4) { display: none; }
+  .mxst-table th, .mxst-table td { padding-inline: 10px; }
+}
 
 /* Publishing (79.12-79.17, 79.23) */
 .mxst-publishing { display: flex; flex-direction: column; gap: 16px; }

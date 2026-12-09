@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { STORE_INSTALLED_PAGE_MAX, STORE_UNDO_MS, deriveStoreIntegrationStates, storeErrorCopy, type StoreConnection, type StoreInstalledApp, type StoreInstalledPage, type StoreUninstallResult, type StoreUpdatesPage } from "@matrix-os/contracts/store";
-import { StoreAppIcon, StoreIntegrationChip } from "./StoreParts.js";
+import { Monitor } from "lucide-react";
+import { STORE_INSTALLED_PAGE_MAX, STORE_UNDO_MS, storeErrorCopy, type StoreConnection, type StoreInstalledApp, type StoreInstalledPage, type StoreUninstallResult, type StoreUpdatesPage } from "@matrix-os/contracts/store";
+import { InstalledTable } from "./InstalledTable.js";
 import { StoreRequestError, type StoreClient, type StorePort } from "./store-port.js";
 import { useStoreLoad, type Loadable } from "./use-store-data.js";
 import { UpdatesPanel } from "./UpdatesPanel.js";
@@ -13,47 +14,11 @@ function codeOf(error: unknown): string {
   return error instanceof StoreRequestError ? error.code : "unknown";
 }
 
-function InstalledRow({ app, port, inventory, confirming, removing, onConfirm, onUninstall }: {
-  app: StoreInstalledApp; port: Pick<StorePort, "iconUrl" | "openApp">; inventory: readonly StoreConnection[] | null | undefined;
-  confirming: boolean; removing: boolean; onConfirm(slug: string | null): void; onUninstall(app: StoreInstalledApp): void;
-}) {
-  const readiness = deriveStoreIntegrationStates(app.worksWith, inventory ?? null);
-  const states = app.worksWith.map((service, i) => app.integrationGrants?.some(grant => grant.id === service.id && !grant.granted)
-    ? "not_granted" : readiness[i]?.state ?? "unknown");
-  const limited = app.worksWith.filter((service, i) => !service.optional
-    && (states[i] === "not_granted" || (inventory && states[i] !== "connected"))).map(service => service.name);
-  return (
-    <li className="mxst-installed" aria-busy={removing}>
-      <StoreAppIcon src={port.iconUrl(app.icon)} name={app.name} size={36} />
-      <span className="mxst-installed__name"><strong>{app.name}</strong><span className="mxst-meta">v{app.version} · {app.creator.name}</span></span>
-      <span className="mxst-installed__chips">
-        {app.worksWith.map((service, i) => <StoreIntegrationChip key={service.id} service={service} state={states[i] ?? "unknown"} />)}
-        {app.quarantined ? <span className="mxst-limited" role="note">Removed from the Matrix Store for safety · Your data is kept</span>
-          : limited.length > 0 ? <span className="mxst-limited" title={`Requires access to ${limited.join(", ")}`}>Limited</span> : null}
-      </span>
-      {removing ? <span className="mxst-muted" role="status">Removing…</span>
-        : confirming ? (
-          <span className="mxst-installed__confirm" role="group" aria-label={`Uninstall ${app.name}`}>
-            <span className="mxst-muted">Move to Trash? Its data stays in your Matrix database.</span>
-            <Button variant="secondary" size="sm" onClick={() => onUninstall(app)}>Move to Trash</Button>
-            <Button variant="ghost" size="sm" onClick={() => onConfirm(null)}>Cancel</Button>
-          </span>
-        ) : (
-          <span className="mxst-installed__actions">
-            {/* The gateway refuses a quarantined app's documents, so Open is not offered. */}
-            {app.quarantined ? null : <Button variant="secondary" size="sm" aria-label={`Open ${app.name}`} onClick={() => port.openApp(app.launchPath, app.name)}>Open</Button>}
-            <Button variant="ghost" size="sm" aria-label={`Uninstall ${app.name}`} onClick={() => onConfirm(app.slug)}>Uninstall</Button>
-          </span>
-        )}
-    </li>
-  );
-}
-
 /** R-MY-1..4: installed Store apps on this computer, Open, and uninstall with a 5 s Undo. */
 /** `refresh` changes when an install finishes elsewhere: the lists reload in place (an Undo offer stays). */
-export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChanged }: {
-  client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem">; inventory: readonly StoreConnection[] | null | undefined;
-  refresh?: number; onBrowse(): void; onChanged(): void;
+export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChanged, onOpenListing }: {
+  client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem" | "showOnDesktop">; inventory: readonly StoreConnection[] | null | undefined;
+  refresh?: number; onBrowse(): void; onChanged(): void; onOpenListing?(listingId: string): void;
 }) {
   const [state, reload] = useStoreLoad(`installed:${refresh}`, signal => client.installed(signal));
   const [updates, reloadUpdates] = useStoreLoad(`updates:${refresh}`, signal => client.updates(signal));
@@ -100,7 +65,7 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
       <h2 id="mxst-my-apps" className="mxst-page-title">My apps</h2>
       <MyAppsBody state={state} reload={reload} updates={updates}
         onReloadUpdates={reloadUpdates} client={client} port={port} inventory={inventory} confirmingSlug={confirmingSlug}
-        removing={removing} onConfirm={setConfirmingSlug} uninstall={uninstall} onBrowse={onBrowse}
+        removing={removing} onConfirm={setConfirmingSlug} uninstall={uninstall} onBrowse={onBrowse} onOpenListing={onOpenListing}
         onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />
       {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
       {undos.length > 0 ? (
@@ -157,10 +122,10 @@ function AppUpdates({ state, client, onUpdated, onRefresh, onUpdateSystem }: {
   );
 }
 
-function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inventory, confirmingSlug, removing, onConfirm, uninstall, onBrowse, onUpdated }: {
-  state: Loadable<StoreInstalledPage>; reload(): void; updates: Loadable<StoreUpdatesPage>; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem">;
+function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inventory, confirmingSlug, removing, onConfirm, uninstall, onBrowse, onUpdated, onOpenListing }: {
+  state: Loadable<StoreInstalledPage>; reload(): void; updates: Loadable<StoreUpdatesPage>; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem" | "showOnDesktop">;
   inventory: readonly StoreConnection[] | null | undefined; confirmingSlug: string | null; removing: Readonly<Record<string, true>>; onConfirm(slug: string | null): void;
-  uninstall(app: StoreInstalledApp): void; onBrowse(): void; onUpdated(): void;
+  uninstall(app: StoreInstalledApp): void; onBrowse(): void; onUpdated(): void; onOpenListing?(listingId: string): void;
 }) {
   if (state.status === "loading") return <div className="mxst-pending" aria-busy="true" />;
   if (state.status === "error") {
@@ -178,13 +143,13 @@ function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inv
         </div>
       ) : (
         <>
-          <p className="mxst-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}
-            {updateSummary(updatePage)}
+          <p className="mxst-my-apps__summary">
+            <span className="mxst-computer-chip"><Monitor size={13} aria-hidden="true" />{computer.name}</span>
+            <span className="mxst-muted">{items.length} app{items.length === 1 ? "" : "s"}{updateSummary(updatePage)}</span>
           </p>
           <AppUpdates state={updates} client={client} onUpdated={onUpdated} onRefresh={onReloadUpdates} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} />
-          <ul className="mxst-installed-list">
-            {items.map(app => <InstalledRow key={app.slug} app={app} port={port} inventory={inventory} confirming={confirmingSlug === app.slug} removing={Object.hasOwn(removing, app.slug)} onConfirm={onConfirm} onUninstall={uninstall} />)}
-          </ul>
+          <InstalledTable apps={items} computerName={computer.name} port={port} inventory={inventory} confirmingSlug={confirmingSlug}
+            removing={removing} onConfirm={onConfirm} onUninstall={uninstall} onOpenListing={onOpenListing} />
         </>
       )}
     </>
