@@ -254,6 +254,7 @@
 .mxst-close-match { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mxst-close-match__main { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: center; padding: 6px 4px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; color: inherit; }
 .mxst-close-match__main:hover { background: var(--mxs-sunken); }
+.mxst-build-hint { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 16px; color: var(--mxs-muted); font-size: 12.5px; }
 .mxst-empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px 0; }
 
 /* Detail: reviews, rating, share (79.4) */

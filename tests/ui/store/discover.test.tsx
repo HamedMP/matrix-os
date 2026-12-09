@@ -275,6 +275,9 @@ describe("StoreView search (79.2, 79.26)", () => {
     fireEvent.change(box, { target: { value: "stripe chess" } });
     await screen.findByRole("heading", { name: "No apps for “stripe chess”" });
     expect(within(screen.getByRole("region", { name: "Close matches" })).getAllByRole("button", { name: /details$/ }).length).toBeGreaterThan(0);
+    // Codex r8 P2-4: with close matches, building is offered after them, not pitched above them.
+    expect(within(screen.getByRole("status")).queryByRole("button", { name: "Build it with Matrix" })).toBeNull();
+    expect(screen.getByText(/Not quite it\?/)).toBeTruthy();
     fireEvent.change(box, { target: { value: "qqqzzz" } });
     await screen.findByRole("heading", { name: "No apps for “qqqzzz”" });
     // Figma 79.26 copy; Clear filters only appears when a filter is on.

@@ -153,7 +153,8 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
 }
 
 /** Figma 79.26: centred search icon, the heading, the hint, Clear filters (when any are on) and Build it. */
-function NoResults({ scope, onClearFilters, onBuild, prompt }: { scope: string; onClearFilters?(): void; onBuild(prompt: string): void; prompt: string | null }) {
+/** `onBuild` absent: close matches follow, so building is offered after them (BuildHint) instead. */
+function NoResults({ scope, onClearFilters, onBuild, prompt }: { scope: string; onClearFilters?(): void; onBuild?(prompt: string): void; prompt: string | null }) {
   return (
     <div className="mxst-no-results" role="status">
       <span className="mxst-no-results__icon" aria-hidden="true"><Search size={16} /></span>
@@ -161,9 +162,19 @@ function NoResults({ scope, onClearFilters, onBuild, prompt }: { scope: string; 
       <p className="mxst-muted">Try fewer words, clear filters, or build it.</p>
       <div className="mxst-dialog__actions">
         {onClearFilters ? <Button variant="secondary" size="sm" onClick={onClearFilters}>Clear filters</Button> : null}
-        <Button variant="primary" size="sm" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}><Sparkles size={13} aria-hidden="true" />Build it with Matrix</Button>
+        {onBuild ? <Button variant="primary" size="sm" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}><Sparkles size={13} aria-hidden="true" />Build it with Matrix</Button> : null}
       </div>
     </div>
+  );
+}
+
+/** After close matches: building is still one click away, without pitching it above apps that may do the job. */
+function BuildHint({ onBuild, prompt }: { onBuild(prompt: string): void; prompt: string | null }) {
+  if (!prompt) return null;
+  return (
+    <p className="mxst-build-hint">Not quite it?{" "}
+      <Button variant="ghost" size="sm" onClick={() => onBuild(prompt)}><Sparkles size={13} aria-hidden="true" />Build it with Matrix</Button>
+    </p>
   );
 }
 
@@ -188,8 +199,9 @@ function SearchBody({ q, scope, state, retry, filters, onClearFilters, onToggleR
     // No listing matched every word: say so, then show the ones that matched some (79.26).
     return (
       <>
-        <NoResults scope={scope} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />
+        <NoResults scope={scope} onClearFilters={onClearFilters} prompt={prompt} />
         <CloseMatches page={state.page} iconUrl={iconUrl} actions={actions} fetchMore={fetchMore} />
+        <BuildHint onBuild={onBuild} prompt={prompt} />
       </>
     );
   }
