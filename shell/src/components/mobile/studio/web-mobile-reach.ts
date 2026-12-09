@@ -15,6 +15,9 @@ import {
   MobileMoveOptionsSchema,
   moveRequestFor,
   broadcastRequestFor,
+  MobileRaceResponseSchema,
+  pickRequestFor,
+  type MobileRace,
   sessionNodes,
   Ws4NodesListSchema,
   type AgentNode,
@@ -199,6 +202,18 @@ export async function controlBrowserRun(computer: StudioComputer, run: Pick<Mobi
 }
 
 // swarm-stub: Academy (`academy.*`, cloud-86 draft #4266), served as `POST /api/v1/<operation>`.
+
+// swarm-stub: WS-4 `agents.races.{get,pick}` (draft #4264), as Native Mobile calls them (M4.7).
+
+/** A race, for Pick a winner. */
+export async function readRace(computer: StudioComputer, raceId: string, fetchImpl: typeof fetch = fetch): Promise<MobileRace> {
+  return MobileRaceResponseSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.races.get"), { method: "POST", body: { raceId } }, fetchImpl)).race;
+}
+
+/** Keeps one run's branch, against the race as shown. */
+export async function pickRaceWinner(computer: StudioComputer, race: MobileRace, entryId: string, fetchImpl: typeof fetch = fetch): Promise<MobileRace> {
+  return MobileRaceResponseSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.races.pick"), { method: "POST", body: pickRequestFor(race, entryId) }, fetchImpl)).race;
+}
 
 /** M18.1 the Academy home. */
 export async function readAcademyHome(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileAcademyHome> {

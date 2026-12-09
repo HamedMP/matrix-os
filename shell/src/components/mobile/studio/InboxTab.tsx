@@ -31,6 +31,7 @@ import { WebMoveSheet } from "./WebMoveSheet";
 import { WebAgentPage } from "./WebAgentPage";
 import { WebCapacityCards } from "./WebCapacityCards";
 import { WebAlwaysAllowSheet } from "./WebAlwaysAllowSheet";
+import { WebRaceScreen } from "./WebRaceScreen";
 import { homeComputer } from "./web-mobile-reach";
 
 function outcome(view: DecisionView | undefined): string | null {
@@ -98,6 +99,8 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   const [moving, setMoving] = useState<string | null>(null);
   // M17.6: agent pages opened from rows and child cards, newest last (Back pops one).
   const [pages, setPages] = useState<string[]>([]);
+  // M4.7: the race a "pick a winner" row opened.
+  const [race, setRace] = useState<{ computerId: string; raceId: string } | null>(null);
   const queryClient = useQueryClient();
   // M17.1: mission control adds only the kinds the inbox does not carry, so nothing shows twice.
   const activity = useMissionActivity(home);
@@ -117,7 +120,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
       age={ageLabel(item.createdAt, now)}
       actionLabel={primaryAction(item)}
       outcome={outcome(decisions.viewOf(item))}
-      onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
+      onAction={() => (item.raceId ? setRace({ computerId: item.computerId, raceId: item.raceId }) : openInboxItem(`${item.computerId}/${item.id}`))}
     />
   );
   // After a decision the refresh may drop the row; keep it while Undo is possible.
@@ -130,6 +133,11 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   if (page && home) return <WebAgentPage home={home} lineageId={page} onBack={() => setPages((current) => current.slice(0, -1))} onOpenAgent={(lineageId) => setPages((current) => [...current, lineageId])} />;
 
   if (fleetOpen && home) return <WebFleetScreen home={home} onBack={() => setFleetOpen(false)} />;
+
+  const raceComputer = race ? data.computers.find((computer) => computer.id === race.computerId) : undefined;
+  if (race && raceComputer) {
+    return <WebRaceScreen computer={raceComputer} raceId={race.raceId} onBack={() => setRace(null)} onPicked={() => void data.refresh()} />;
+  }
 
   if (openItem) {
     const pending = open?.approval ? pendingPermissionFor(activity.approvals, open.approval.approvalId) : null;
