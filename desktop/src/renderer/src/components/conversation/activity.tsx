@@ -1,5 +1,5 @@
 import { ConversationSubagentActivity } from "@matrix-os/ui";
-import { WorkStepRow, workStepVerb, type WorkStep, type WorkStepIcon } from "@matrix-os/ui/studio";
+import { WorkStepRow, formatStepDuration, workStepVerb, type WorkStep, type WorkStepIcon } from "@matrix-os/ui/studio";
 import { CopyAction } from "./message";
 import { Marker, MarkerContent } from "./marker";
 import type {
@@ -19,6 +19,7 @@ const KIND_STEP: Partial<Record<ConversationActivityPresentation["kind"], { verb
 
 function activityStep(activity: ConversationActivityPresentation): WorkStep {
   const mapped = KIND_STEP[activity.kind] ?? workStepVerb(activity.label);
+  const duration = formatStepDuration(activity.startedAt, activity.endedAt);
   return {
     id: activity.id,
     verb: mapped.verb,
@@ -26,6 +27,7 @@ function activityStep(activity: ConversationActivityPresentation): WorkStep {
     state: activity.state,
     detail: activity.preview,
     output: activity.detail,
+    ...(duration ? { meta: duration } : {}),
   };
 }
 

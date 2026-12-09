@@ -240,11 +240,15 @@ export function runPresentation(
   }
 
   const activityGroups: ConversationActivityGroupPresentation[] = [];
+  // Step times for the 3b.3 row duration: first event, and the last one once the step settled.
+  const stepTiming = (startedAt: string, last: { occurredAt: string }, state: ConversationActivityPresentation["state"]) =>
+    ({ startedAt, ...(state !== "running" ? { endedAt: last.occurredAt } : {}) });
   for (const entry of activityOrder) {
     if (entry.type === "agent") {
       const activity = agentActivities.get(entry.id);
       if (!activity) continue;
       const detail = canonicalChatToolDetail(activity.detail ?? activity.summary, toolOutput.get(activity.activityId), activity.previewKind === "command" ? activity.preview : undefined);
+      const state = canonicalChatToolActivityState(run, activity.status);
       activityGroups.push({
         kind: "activity-group",
         id: `${run.id}:activities:${activity.subagent ? activity.activityId : activity.id}`,
@@ -253,8 +257,9 @@ export function runPresentation(
         activities: [{
           id: activity.subagent ? activity.activityId : activity.id,
           kind: activity.kind,
-          state: canonicalChatToolActivityState(run, activity.status),
+          state,
           label: activity.label,
+          ...stepTiming(entry.occurredAt, activity, state),
           ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
           ...(activity.preview ? {
             preview: activity.preview,
@@ -269,6 +274,7 @@ export function runPresentation(
     const activity = toolProgress.get(entry.id);
     if (!activity) continue;
     const detail = canonicalChatToolDetail(undefined, toolOutput.get(activity.toolCallId));
+    const state = canonicalChatToolActivityState(run, activity.status);
     activityGroups.push({
       kind: "activity-group",
       id: `${run.id}:activities:${activity.id}`,
@@ -277,8 +283,9 @@ export function runPresentation(
       activities: [{
         id: activity.id,
         kind: "tool",
-        state: canonicalChatToolActivityState(run, activity.status),
+        state,
         label: activity.label,
+        ...stepTiming(entry.occurredAt, activity, state),
         ...(detail ? { detail, preview: detail, previewKind: "text" as const } : {}),
       }],
     });
