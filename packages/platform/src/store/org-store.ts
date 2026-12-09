@@ -16,6 +16,9 @@ import {
 } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 
+/** The most scopes an org keeps approved for one listing across its releases (4 full release sets). */
+const APPROVED_SCOPES_MAX = STORE_SCOPE_SET_MAX * 4;
+
 /**
  * swarm-stub: resolveOrgRole from WS-11 (interfaces.md). Reads the Clerk-mirrored
  * organization_memberships table on main: active membership in an active org, admin for org:admin.
@@ -82,9 +85,9 @@ async function entitledLiveRelease(db: PlatformDB, listingId: string, userId: st
 }
 
 /** A stored scope set, whole: a request's and an approval's are both complete, never a prefix. */
-function parseScopes(raw: unknown): string[] {
+function parseScopes(raw: unknown, max = STORE_SCOPE_SET_MAX): string[] {
   const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string').slice(0, STORE_SCOPE_SET_MAX) : [];
+  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string').slice(0, max) : [];
 }
 
 /**
@@ -227,12 +230,15 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
     if (digest !== input.scopesDigest || digest !== storeScopeDigest(parseScopes(updated.scopes))) throw new StoreError('conflict');
     const existing = await trx.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes'])
       .where('org_id', '=', input.orgId).where('listing_id', '=', updated.listing_id).forUpdate().executeTakeFirst();
-    let approved = new Set(existing?.enabled === true ? parseScopes(existing.scopes) : []);
+    let approved = new Set(existing?.enabled === true ? parseScopes(existing.scopes, APPROVED_SCOPES_MAX) : []);
     if (!declared.every(scope => approved.has(scope))) {
-      const scopes = JSON.stringify(declared);
+      // An approval adds this release's set to what the org already approved; it never drops earlier
+      // approved access. Bounded: past the cap the release's own set is kept (it still covers itself).
+      const merged = [...new Set([...approved, ...declared])].sort();
+      const scopes = JSON.stringify(merged.length <= APPROVED_SCOPES_MAX ? merged : declared);
       await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: reviewed.id, scopes })
         .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: reviewed.id, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
-      approved = new Set(declared);
+      approved = new Set(merged.length <= APPROVED_SCOPES_MAX ? merged : declared);
     }
     const live = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
       .select('v.capabilities').where('l.id', '=', updated.listing_id).where('l.status', '=', 'live').executeTakeFirst();
@@ -276,7 +282,7 @@ export async function orgInstallGate(db: PlatformDB, userId: string, orgId: stri
   const { risk, reasons } = classifyStoreRisk(capabilities);
   const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
   const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
-  const covered = new Set(approval?.enabled === true ? parseScopes(approval.scopes) : []);
+  const covered = new Set(approval?.enabled === true ? parseScopes(approval.scopes, APPROVED_SCOPES_MAX) : []);
   const approved = approval?.enabled === true && storeScopeSet(capabilities).every(scope => covered.has(scope));
   return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: release.versionId };
 }

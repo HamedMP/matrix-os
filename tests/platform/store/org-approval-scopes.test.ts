@@ -207,4 +207,15 @@ describe('a request is for one release, and a newer release gets its own', () =>
     expect(await approve(stale.id)).toEqual({ status: 'approved', versionId: 'mail-tags@1', coversLive: true });
     expect((await gate('mail-tags')).decision).toBe('instant');
   });
+
+  // UI review (8f11780da9). Fault: approving a release replaced the org's approved scopes, so access an
+  // admin had approved earlier was dropped and a later release asking for both needed approval again.
+  it("an approval adds to what the org already approved instead of replacing it", async () => {
+    await listing("files-mail", V1);
+    expect((await approve((await ask("files-mail")).id)).status).toBe("approved");
+    await release("files-mail", 2, [{ id: "google_drive", actions: ["read_file"] }]);
+    expect((await approve((await ask("files-mail")).id)).coversLive).toBe(true);
+    await release("files-mail", 3, [{ id: "gmail", actions: ["send_email"] }, { id: "google_drive", actions: ["read_file"] }]);
+    expect((await gate("files-mail")).decision).toBe("instant");
+  });
 });
