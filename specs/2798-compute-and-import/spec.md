@@ -174,6 +174,89 @@ Built reproducibly with `cargo build --release --locked` in a dedicated GitHub A
 
 ---
 
+### 3.5 Provider Settings on the selected computer (ENG-771)
+
+In Studio, selecting **This Mac** and opening Settings → Agents & providers shows the signed-in owner's Provider Settings V3 snapshot from the enrolled Mac. Selecting Main Computer shows its own snapshot. The same computer supplies the model catalog used by Chat and the setup actions offered in Settings. Owners can have different installations, sign-ins and default models on each computer.
+
+The host resolves the selection to an authenticated runtime before reading provider data. The sidebar label and the local terminal inventory identify a selection only. The runtime binding must identify the approved node, current owner and connection generation. An owner switch, node removal, lost connection or change of selection invalidates the binding and its outstanding reads. Cached snapshots are scoped to that binding. A desktop session with only a local terminal can still open that terminal. Its provider page explains how to connect the computer and offers no provider actions until the node runtime is available.
+
+The node runtime reuses the TypeScript gateway's V3 snapshot and catalog projections. It observes Pi, OpenCode, Claude and Codex under the local user's runtime environment. Only the existing bounded, validated projection reaches the renderer. Credential files, environment values and raw discovery output stay on the computer. Opening Settings does not start a harness or initiate sign-in. Provider changes and terminal handoffs require the same live target as the displayed snapshot and the existing owner authorization at the destination.
+
+Acceptance uses two distinguishable inventories. Switch from Main Computer to This Mac while the hosted response is pending. Only the local inventory may appear. Disconnect or remove the Mac and verify the hosted computer receives zero reads or writes while This Mac remains selected. Switch back to Main Computer and verify its original inventory is available. The final macOS receipt uses an enrolled node with local tools and the same selected computer in Chat.
+
+### 3.6 Chat runs on the selected computer (ENG-761, WS-5)
+
+**Goal.** In Studio, a new Chat turn on **This Mac** runs that Mac's own Pi, OpenCode, Claude or Codex, under the user's account and local sign-ins. The same turn on Main Computer runs there. Chat never runs on a different computer from the one shown, and never falls back to another computer.
+
+**Binding.** Chat uses the runtime binding defined in 3.5 (approved node, current owner, connection generation) for every Chat request on This Mac:
+- list
+- open
+- send
+- retry
+- fork and rewind
+- approvals and input
+- side chats
+- defaults
+- memory switches
+- the run event stream
+
+The binding goes into the Chat client's identity alongside the base URL, runtime slot and auth generation used today. Changing the binding remounts the client, drops its in-flight reads and ignores late responses. Drafts are keyed by computer and chat, so a draft never moves to another computer.
+
+**Target guard.** Each run-creating write carries the expected target `{ownerId, machineId, runtimeSlot}`. This is the D61 `expectedTarget` shape already used for new-chat defaults. The receiving runtime:
+- refuses a mismatch with `409 chat_unavailable`;
+- returns 503 when its machine identity is missing;
+- never accepts a run meant for another computer.
+
+**Catalog and setup.** The Chat model picker reads the selected computer's V3 catalog (3.5). Routes for a harness that is missing or signed out on This Mac show that computer's setup action, which is a Terminal tab on This Mac, not a cloud fix. Execution uses the same runnable-route predicate as Settings. Matrix injects no provider secrets for harness-owned sign-ins ("Paid through" the harness).
+
+**Where Chats live: per computer.** Hamed, 2026-12-09, following the t3code study in `requests/this-mac-full-computer.md`:
+- `matrix-node` runs the same TypeScript gateway on the user's machine, in a slim profile bound to loopback, with the bootstrap secret passed over an inherited file descriptor.
+- This Mac serves the canonical Chat routes exactly as every other runtime does. A Chat belongs to one computer and is listed under it.
+- The client registry is keyed by computer.
+- Fork, rewind, approvals, side chats and privacy rules are unchanged, because the code is the same.
+- Constraint: persistence stays Kysely/Postgres (the constitution forbids embedded alternatives, so t3code's SQLite is not an option). The slim profile needs an owner Postgres on the Mac, bundled and supervised by `matrix-node`. Its footprint and lifecycle are matrix-node's to specify in 3.4.
+- Memory works the same way: each computer reads its own owner memory store. Sharing memory across computers is out of scope here.
+- Rejected: keeping Chats on Main Computer and delegating only harness execution to This Mac. It would need a second run protocol, and Chat would stop on This Mac whenever Main is offline.
+
+**Harnesses.** Hamed: "support any harness/model it has".
+- Chat offers every harness that the selected computer's V3 catalog reports runnable: Codex, Claude, OpenCode, Pi, Cursor, Antigravity, Kiro, Fx, Muse and ACP agents.
+- Each harness's model list comes from live discovery through its native protocol, for example:
+  - `codex app-server`
+  - Agent SDK `query()`
+  - `opencode serve`
+  - `pi --mode rpc`
+- The harness drivers and the registry belong to WS-15.
+- Chat handles any of them through the canonical run-event contract. A new harness needs no new Chat UI.
+- Binary discovery uses login-shell PATH probing (`$SHELL -ilc`, with an allowlist for fnm, mise, volta, asdf and nvm, re-probed after sleep or wake) plus a per-harness binary override. Chat surfaces the result through the catalog's availability, never by probing itself.
+
+**Security.**
+- The renderer reaches This Mac through the host's authenticated binding: Electron's main-process transport to the node runtime, or `app.matrix-os.com/vm/<handle>/~runtime/owned-<id>` from Web (2707).
+- The node holds only its own epoch-bound token. It never receives the owner's Clerk session, the handle-wide verification token or platform secrets.
+- Loopback access needs the node session token held by Electron's main process. The renderer never reads it.
+- The packaged CSP stays gateway-scoped: add only the exact node origin.
+- Harness credentials and raw discovery stay on the Mac. Errors shown in Chat use the existing allowlisted copy.
+
+**Limits.**
+- Concurrent Chat runs per node default to 2, or 1 in the low-RAM profile. Extra turns queue, up to the existing per-Chat queue cap.
+- Run timeouts, event buffer caps and subscriber eviction are the gateway's existing values.
+- A node shutdown drains subscribers before stopping the harnesses.
+
+**Failure modes.**
+
+| Failure | What the user sees | Behaviour |
+|---|---|---|
+| This Mac asleep, offline or removed | "This Mac is offline. Your draft is kept." | Send is disabled. Open Chats stay readable from cache. An explicit "Run on Main computer" moves only the draft. Nothing is sent automatically. |
+| Harness not found after login-shell probing (for example Pi under a non-default fnm Node) | "Pi isn't on This Mac's PATH." | Offers the per-harness binary override and a Terminal action on This Mac. The route stays unavailable until discovery succeeds; a later re-probe (for example after wake) makes it available without a restart. |
+| Run interrupted by sleep or a node restart | "This run stopped when This Mac went to sleep." | The run is marked interrupted. Retry and Fork recovery work as for any failed run. |
+| Binding changed mid-send | The send is not shown as sent. | It is refused with `409 chat_unavailable`, and the draft is restored. |
+| Node and app version skew | "Update Matrix on This Mac to use Chat here." | Matched to the node capability version. No partial routes. |
+
+**Acceptance.**
+- Two computers with distinguishable harness inventories. A run started with This Mac selected executes on This Mac and appears only there.
+- Switching computers while a send is pending lands nothing on the other computer.
+- Removing the Mac leaves zero Chat reads or writes against Main Computer while This Mac is selected.
+- Final macOS receipt: Electron Desktop with an enrolled node runs one Pi or OpenCode turn and one Claude or Codex turn end to end, with Light and Dark captures.
+
 ## 4. Part B: Migration & Import ("Bring Your Setup")
 
 ### 4.1 Supported Sources & Reusable Mapping Tables (for `site-docs`)
