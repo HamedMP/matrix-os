@@ -1,0 +1,42 @@
+{
+  "name": "@matrix-os/studio-next",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Matrix Studio: a fresh Electron front end built from the Studio Figma page (ENG-756 experiment).",
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:web": "vite --config vite.web.config.ts",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run --config vitest.config.ts",
+    "capture": "node scripts/capture.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/geist-mono": "5.3.0",
+    "@matrix-os/client": "workspace:*",
+    "@matrix-os/contracts": "workspace:*",
+    "lucide-react": "^0.563.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "zod": "^4.6.6",
+    "zustand": "^5.0.13"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.0",
+    "@tailwindcss/vite": "^4.1.18",
+    "@types/node": "^25.2.3",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5.1.1",
+    "electron": "45.4.1",
+    "electron-vite": "^5.0.0",
+    "tailwindcss": "^4.1.18",
+    "typescript": "^5.9.3",
+    "vite": "npm:rolldown-vite@7.3.1",
+    "vitest": "4.1.12"
+  }
+}

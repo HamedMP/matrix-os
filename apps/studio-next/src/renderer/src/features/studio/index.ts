@@ -1,0 +1,49 @@
+import { Bell, Gauge, GitBranch, Layers, Plug } from "lucide-react";
+import { createElement } from "react";
+import { defineFeature } from "@/platform/feature";
+import { fixtureActive } from "@/platform/launch";
+import { Icon } from "@/ui/icons";
+import { Spinner } from "@/ui/status";
+import { FIXTURE_STATUS, useFixtureRows } from "./fixtures";
+import { StudioHome } from "./Home";
+import { StudioSidebar } from "./Sidebar";
+import { countStatuses } from "./tree";
+import { useAllSessionRows } from "./use-sessions";
+
+/**
+ * Studio: the home destination. Owns the "all computers" sidebar tree that the
+ * terminals and chat features fill through their `sessions` sources, and the empty state.
+ */
+const icon = (glyph: typeof Bell, className: string) => createElement(Icon, { icon: glyph, size: 12, className });
+
+export default defineFeature({
+  id: "studio",
+  rail: { label: "Studio", icon: Layers, order: 10 },
+  sidebar: StudioSidebar,
+  home: StudioHome,
+  sessions: { id: "studio-figma-fixture", useRows: useFixtureRows },
+  statusItems: [
+    {
+      id: "studio.branch", side: "left", order: 10,
+      useItem: () => (fixtureActive("figma") ? { icon: icon(GitBranch, "text-text-muted"), label: FIXTURE_STATUS.branch, title: "Branch of the active session" } : null),
+    },
+    {
+      id: "studio.working", side: "right", order: 10,
+      useItem: () => {
+        const rows = useAllSessionRows();
+        const working = fixtureActive("figma") ? FIXTURE_STATUS.working : countStatuses(rows).working;
+        return working ? { icon: createElement(Spinner, { size: 12 }), label: `${working} working` } : null;
+      },
+    },
+    {
+      id: "studio.needs-you", side: "right", order: 20,
+      useItem: () => {
+        const rows = useAllSessionRows();
+        const needsYou = fixtureActive("figma") ? FIXTURE_STATUS.needsYou : countStatuses(rows).needsYou;
+        return needsYou ? { icon: icon(Bell, "text-status-needs-you"), label: `${needsYou} need you` } : null;
+      },
+    },
+    { id: "studio.ports", side: "right", order: 30, useItem: () => (fixtureActive("figma") ? { icon: icon(Plug, "text-text-muted"), label: FIXTURE_STATUS.ports } : null) },
+    { id: "studio.spend", side: "right", order: 40, useItem: () => (fixtureActive("figma") ? { icon: icon(Gauge, "text-text-muted"), label: FIXTURE_STATUS.spend } : null) },
+  ],
+});

@@ -1,0 +1,12 @@
+<svg width="52" height="12" viewBox="0 0 52 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Traffic lights" clip-path="url(#clip0_0_1770)">
+<circle id="Close" cx="6" cy="6" r="6" fill="#FF5F57"/>
+<circle id="Minimize" cx="26" cy="6" r="6" fill="#FEBC2E"/>
+<circle id="Zoom" cx="46" cy="6" r="6" fill="#28C840"/>
+</g>
+<defs>
+<clipPath id="clip0_0_1770">
+<rect width="52" height="12" fill="white"/>
+</clipPath>
+</defs>
+</svg>

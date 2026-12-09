@@ -1,0 +1,127 @@
+import type { MatrixClient } from "@matrix-os/client";
+import type { LucideIcon } from "lucide-react";
+import type { ComponentType, ReactNode } from "react";
+import type { AgentStatus } from "@/ui/status";
+import type { StudioComputer } from "./computers";
+import type { Notify } from "./notifications";
+
+/**
+ * The plug-in contract. Every feature lives in `src/features/<id>/` and default-exports
+ * `defineFeature({...})` from `src/features/<id>/index.ts`. The shell discovers features
+ * with import.meta.glob, so adding a feature never touches shared files.
+ */
+
+/** A glyph: a lucide icon or a custom component that draws at `size` in currentColor (and ignores the stroke props). */
+export type GlyphProps = { size?: number; strokeWidth?: number; absoluteStrokeWidth?: boolean; className?: string };
+export type Glyph = LucideIcon | ComponentType<GlyphProps>;
+
+/** An open tab. `kind` names a surface some feature registered. */
+export interface Tab {
+  id: string;
+  kind: string;
+  title: string;
+  /** Runtime slot of the computer this tab runs on; null for computer-less tabs (a plain chat). */
+  computer: string | null;
+  status?: AgentStatus;
+  /** Feature-owned, serializable parameters (session id, path, ...). */
+  params: Record<string, string | number | boolean | null>;
+}
+
+export interface SurfaceProps { tab: Tab; active: boolean }
+
+export interface SurfaceDefinition {
+  /** Tab glyph (14px). */
+  icon: Glyph;
+  component: ComponentType<SurfaceProps>;
+  /** Return a question to confirm before the tab closes (⌘W), or null to close at once. */
+  confirmClose?(tab: Tab): { title: string; body?: string; confirm: string } | null;
+}
+
+/** What commands, new-tab actions and status items can do. */
+export interface ShellContext {
+  client: MatrixClient;
+  computers: readonly StudioComputer[];
+  activeTab: Tab | null;
+  openTab(tab: Omit<Tab, "id"> & { id?: string }): string;
+  closeTab(id: string): void;
+  setRail(featureId: string): void;
+  toggleRightPanel(panelId?: string): void;
+  openPalette(): void;
+  notify: Notify;
+}
+
+export interface CommandDefinition {
+  /** Unique, namespaced: "terminal.new", "chat.new". */
+  id: string;
+  title: string;
+  /** "mod+t", "mod+shift+d", "ctrl+tab". mod = ⌘ on macOS, Ctrl elsewhere. */
+  keys?: string;
+  group?: string;
+  /** Hidden from the palette (still runs from keys and code). */
+  hidden?: boolean;
+  enabled?(ctx: ShellContext): boolean;
+  run(ctx: ShellContext): void | Promise<void>;
+}
+
+export interface RailEntry {
+  label: string;
+  icon: Glyph;
+  /** Sort key. Figma order: Studio 10, Agents 20, Team 30, Rabbits 40, Brain 50, Schedules 60, Apps 70, More 80; Settings is bottom. */
+  order: number;
+  position?: "top" | "bottom";
+  /** A small dot on the rail item (needs-you). */
+  useBadge?(): boolean;
+}
+
+/** One row a feature contributes to the Studio sidebar tree (computer -> project -> session). */
+export interface SessionRow {
+  id: string;
+  /** Runtime slot, or null for the computer-less "Chats" group. */
+  computer: string | null;
+  project?: { id: string; name: string; letter?: string; meta?: string };
+  icon: Glyph;
+  title: string;
+  status: AgentStatus;
+  meta?: string;
+  metaTone?: "faint" | "needs-you" | "failed" | "working";
+  selected?: boolean;
+  open(ctx: ShellContext): void;
+}
+
+export interface SessionSource { id: string; useRows(): readonly SessionRow[] }
+
+export interface StatusItem { icon?: ReactNode; label: string; title?: string; onClick?(ctx: ShellContext): void }
+export interface StatusItemDefinition { id: string; side: "left" | "right"; order: number; useItem(): StatusItem | null }
+
+export interface RightPanelDefinition { id: string; title: string; component: ComponentType }
+
+/** An entry in the "+" picker: what a new tab on a computer can be. */
+export interface NewTabAction {
+  id: string;
+  label: string;
+  icon: Glyph;
+  order: number;
+  /** Keyboard hint shown in the picker, e.g. "⌘T". */
+  hint?: string;
+  run(ctx: ShellContext, computer: string): void;
+}
+
+export interface FeatureRegistration {
+  /** Must equal the folder name. */
+  id: string;
+  rail?: RailEntry;
+  /** Sidebar body while this feature's rail item is active. */
+  sidebar?: ComponentType;
+  /** Main area while this feature's rail item is active and no tab is open. */
+  home?: ComponentType;
+  surfaces?: Record<string, SurfaceDefinition>;
+  commands?: readonly CommandDefinition[];
+  sessions?: SessionSource;
+  statusItems?: readonly StatusItemDefinition[];
+  rightPanels?: readonly RightPanelDefinition[];
+  newTab?: readonly NewTabAction[];
+}
+
+export function defineFeature(feature: FeatureRegistration): FeatureRegistration {
+  return feature;
+}
