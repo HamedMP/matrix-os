@@ -49,6 +49,9 @@ import {
  * each host supplies this transport port (Web: gateway fetch; Electron: the runtime ApiClient), the
  * same way Get Started does. Every response is parsed here; nothing unvalidated reaches UI state.
  */
+/** Where a host put a newly installed app's icon. */
+export type StoreAppPlacement = "desktop" | "canvas";
+
 export interface StorePort {
   flags(signal: AbortSignal): Promise<unknown>;
   home(signal: AbortSignal): Promise<unknown>;
@@ -93,6 +96,11 @@ export interface StorePort {
    * point; the Store then keeps the written directions.
    */
   updateSystem?(): void;
+  /**
+   * R-IN-12 (79.9): place a newly installed app's icon and say where it landed. The announcement
+   * names that place; without this method (or when it fails) it only says the app is installed.
+   */
+  placeInstalledApp?(launchPath: string): Promise<StoreAppPlacement>;
   /**
    * R-IN-12 Undo: remove only the new app's Desktop icon placement (the app stays installed). Hosts
    * implement it once WS-9's placement API is available; without it the announcement has no Undo.

@@ -24,7 +24,7 @@ import { StoreListingDetail } from "./StoreListingDetail.js";
 import { StoreToolbarFilters } from "./StoreToolbarFilters.js";
 import { storeConnectedServices, storeServiceNames } from "./toolbar-services.js";
 import { useBackgroundInstalls } from "./use-background-installs.js";
-import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
+import { createStoreClient, type StoreAppPlacement, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
 import { Button } from "../Button.js";
 
@@ -206,8 +206,15 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const listingIconsRef = useRef(new Map<string, string>());
   const onInstalled = useCallback((job: StoreInstallJob) => {
     retryHome(); setListingRevision(n => n + 1);
-    if (job.launchPath) setAnnounced({ id: job.id, name: job.name, launchPath: job.launchPath, iconUrl: listingIconsRef.current.get(job.listingId) ?? "" });
-  }, [retryHome]);
+    const launchPath = job.launchPath;
+    if (!launchPath) return;
+    const announce = (placement: StoreAppPlacement | null) => setAnnounced({ id: job.id, name: job.name, launchPath, iconUrl: listingIconsRef.current.get(job.listingId) ?? "", placement });
+    if (!port.placeInstalledApp) { announce(null); return; }
+    port.placeInstalledApp(launchPath).then(announce, (error: unknown) => {
+      console.warn("[store] placing the new app failed", error instanceof Error ? error.name : "UnknownError");
+      announce(null);
+    });
+  }, [retryHome, port]);
   const dismissAnnouncement = useCallback(() => setAnnounced(null), []);
   // An install hidden before it finished still flips Get to Open when it does.
   const trackInstall = useBackgroundInstalls(client, onInstalled);

@@ -182,29 +182,44 @@ describe("Store install dialog (79.5-79.8)", () => {
     expect(opened).toEqual([]);
   });
 
-  // Figma 79.9 / R-IN-12: the new app is announced; Undo only where the host can remove the placement.
-  it("announces the new app on the Desktop, and offers Undo only where the host can remove its placement (79.9)", async () => {
+  // Figma 79.9 / R-IN-12, Codex r7 P1-6. Fault: "is on your Desktop" claimed on every host (Canvas,
+  // Web Mobile, hosts that place nothing) with no way to undo it.
+  it("without a host placement the announcement says installed, not on your Desktop, and has no Undo (79.9)", async () => {
     const { port } = setup();
     render(<StoreView port={port} />);
     const dialog = await openGet("Folio");
     fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
-    const toast = await screen.findByRole("status", { name: "Folio is on your Desktop" }, { timeout: 4000 });
+    const toast = await screen.findByRole("status", { name: "Folio is installed" }, { timeout: 4000 });
     expect(within(toast).getByText("Installed from the Matrix Store")).toBeTruthy();
     expect(within(toast).queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByText(/is on your Desktop/)).toBeNull();
   });
 
-  it("Undo on the announcement removes only the Desktop placement through the host (79.9)", async () => {
+  it("names where the host placed the app, and Undo removes only that placement (79.9)", async () => {
     const { port } = setup();
     const removed: string[] = [];
-    render(<StoreView port={{ ...port, removeDesktopPlacement: async (path: string) => { removed.push(path); } }} />);
+    const placed: string[] = [];
+    render(<StoreView port={{ ...port, placeInstalledApp: async (path: string) => { placed.push(path); return "desktop" as const; }, removeDesktopPlacement: async (path: string) => { removed.push(path); } }} />);
     const dialog = await openGet("Folio");
     fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
     const toast = await screen.findByRole("status", { name: "Folio is on your Desktop" }, { timeout: 4000 });
+    expect(placed).toEqual(["apps/folio"]);
     fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(removed).toEqual(["apps/folio"]));
     await waitFor(() => expect(screen.queryByRole("status", { name: "Folio is on your Desktop" })).toBeNull());
+  });
+
+  it("a placement the host could not make is not claimed (79.9)", async () => {
+    const { port } = setup();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<StoreView port={{ ...port, placeInstalledApp: async () => { throw new Error("placement failed"); }, removeDesktopPlacement: async () => undefined }} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    const toast = await screen.findByRole("status", { name: "Folio is installed" }, { timeout: 4000 });
+    expect(within(toast).queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
   it("skipping a required integration still installs, in limited mode (R-IN-4)", async () => {
