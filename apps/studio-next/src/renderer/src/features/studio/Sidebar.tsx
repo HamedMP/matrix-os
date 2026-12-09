@@ -172,13 +172,13 @@ function ComputerSection({ group, rows }: { group: ComputerGroup; rows: readonly
   return (
     <>
       <div className={cx("group flex h-7 shrink-0 items-center gap-[7px] rounded-md pr-1 pl-1.5 hover:bg-sidebar-hover", offline && "opacity-60")}>
-        <button type="button" aria-expanded={open} onClick={toggle} className="flex min-w-0 shrink items-center gap-[7px] rounded-sm text-left">
+        <button type="button" aria-expanded={open} onClick={toggle} className="flex max-w-[150px] min-w-0 shrink-0 items-center gap-[7px] rounded-sm text-left">
           <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
           <Icon icon={computerIcon(computer.kind)} size={14} className="shrink-0 text-text-primary" />
           <span className="type-body-medium truncate text-text-primary">{computer.label}</span>
         </button>
         {reconnecting ? <Spinner size={12} /> : offline ? <StatusGlyph status="offline" /> : <Dot tone="done" />}
-        {meta ? <span className={cx("type-caption shrink-0 whitespace-nowrap", reconnecting ? "text-tint-text-working" : "text-text-faint")}>{meta}</span> : null}
+        {meta ? <span className={cx("type-caption min-w-0 truncate whitespace-nowrap", reconnecting ? "text-tint-text-working" : "text-text-faint")}>{meta}</span> : null}
         <NewButton label={`New on ${computer.label}`} computer={computer.slot} className="ml-auto" />
       </div>
       {open ? (
