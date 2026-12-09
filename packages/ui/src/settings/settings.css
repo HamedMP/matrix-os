@@ -202,7 +202,7 @@
 .mx-segmented button[aria-selected="true"] { background: var(--background, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .mx-usage-stale { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 24px; }
-.mx-usage-total { margin: 0; font-size: 40px; font-weight: 600; letter-spacing: -0.03em; }
+.mx-usage-total { margin: 0; font-size: 40px; line-height: 1.2; font-weight: 600; letter-spacing: -0.03em; }
 .mx-usage-sub { margin: 0 0 12px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-agents { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mx-usage-agents li { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
