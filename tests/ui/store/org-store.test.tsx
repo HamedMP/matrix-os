@@ -10,7 +10,7 @@ import { createStoreClient, StoreRequestError, type StorePort } from "../../../p
 beforeAll(() => { HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); }; });
 afterEach(cleanup);
 
-function fixture(role: "admin" | "member", overrides: Partial<StoreOrgStore> = {}, serverPolicyRevision?: number) {
+function fixture(role: "admin" | "member", overrides: Partial<StoreOrgStore> = {}, serverPolicyRevision?: number, decision: unknown = {}) {
   let store: StoreOrgStore = {
     org: { id: "org_acme", name: "Acme Studio" }, role, memberCount: 12, policy: "low_risk_instant", policyRevision: 3,
     queue: [{ id: "6a1b2c3d-1111-4222-8333-444455556666", listingId: "abc:mail-zero", listingName: "Mail Zero", requester: "maya", reason: "Invoices go out from here", versionId: "abc:mail-zero@1", version: "1.0.0", scopes: ["gmail.send_email"], scopesDigest: "a".repeat(64), current: true, status: "pending", revision: 1, createdAt: "2026-12-08T03:00:00.000Z" }],
@@ -23,11 +23,49 @@ function fixture(role: "admin" | "member", overrides: Partial<StoreOrgStore> = {
       actions.push(action);
       if (action.type === "decide") store = { ...store, queue: [], approved: action.decision === "approved" ? [{ listingId: "abc:mail-zero", name: "Mail Zero", enabled: true, revision: 1 }] : [] };
       if (action.type === "set_policy" && action.baseRevision !== (serverPolicyRevision ?? store.policyRevision)) throw new StoreRequestError("conflict");
-      return {};
+      return action.type === "decide" ? decision : {};
     },
   } as unknown as StorePort;
   return { client: createStoreClient(port), actions };
 }
+
+const request = (overrides: Partial<StoreOrgStore["queue"][number]>): StoreOrgStore["queue"][number] => ({
+  id: "6a1b2c3d-1111-4222-8333-444455556666", listingId: "abc:mail-zero", listingName: "Mail Zero", requester: "maya", reason: "", versionId: "abc:mail-zero@2", version: "2.0.0",
+  scopes: ["gmail.send_email"], scopesDigest: "b".repeat(64), current: true, status: "pending", revision: 1, createdAt: "2026-12-08T03:00:00.000Z", ...overrides,
+});
+
+describe("Org store approvals name the release and its whole scope set (Codex r7 P0-2, P1-2)", () => {
+  // Fault: the queue showed the first 32 scopes while Approve granted all of them.
+  it("shows every scope the release asks for and the version the request is for", async () => {
+    const scopes = Array.from({ length: 40 }, (_, i) => `gmail.scope_${i}`);
+    const { client } = fixture("admin", { queue: [request({ scopes })] });
+    render(<OrgStore client={client} orgId="org_acme" />);
+    const list = await screen.findByRole("list", { name: "Mail Zero 2.0.0 can" });
+    expect(list.querySelectorAll("li")).toHaveLength(40);
+    expect(screen.getByText("gmail: scope 39")).toBeTruthy();
+  });
+
+  it("a request for an earlier release says approving it won't let the live one in", async () => {
+    const { client } = fixture("admin", { queue: [request({ current: false, version: "1.0.0" })] });
+    render(<OrgStore client={client} orgId="org_acme" />);
+    expect(await screen.findByText("A newer version is live. Approving 1.0.0 won't let it in.")).toBeTruthy();
+  });
+
+  it("a request from before requests named a release can only be declined", async () => {
+    const { client } = fixture("admin", { queue: [request({ versionId: null, version: null })] });
+    render(<OrgStore client={client} orgId="org_acme" />);
+    expect(await screen.findByRole("button", { name: "Decline" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getByText("This request doesn't say which version. Decline it and ask for a new one.")).toBeTruthy();
+  });
+
+  it("after approving an earlier release, it says the live release is still blocked", async () => {
+    const { client } = fixture("admin", { queue: [request({ current: false, version: "1.0.0" })] }, undefined, { status: "approved", versionId: "abc:mail-zero@2", coversLive: false });
+    render(<OrgStore client={client} orgId="org_acme" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Approved 1.0.0. The live version asks for more, so it still needs approval.")).toBeTruthy();
+  });
+});
 
 describe("Org store (79.24, 79.25)", () => {
   it("an admin sees the queue with reason and scopes, approves in one click, and the app moves to Approved by you", async () => {
@@ -35,11 +73,12 @@ describe("Org store (79.24, 79.25)", () => {
     render(<OrgStore client={client} orgId="org_acme" />);
     expect(await screen.findByRole("heading", { name: /Acme Studio store · 12 members · you are an admin/ })).toBeTruthy();
     expect(screen.getByText("Invoices go out from here")).toBeTruthy();
-    expect(screen.getByText("Can: gmail: send email")).toBeTruthy();
+    expect(screen.getByText("gmail: send email")).toBeTruthy();
     expect(screen.queryByText(/Approved by you/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(await screen.findByText("Approved by you · 1 broad-access app")).toBeTruthy();
-    expect(actions).toEqual([{ type: "decide", requestId: "6a1b2c3d-1111-4222-8333-444455556666", baseRevision: 1, decision: "approved" }]);
+    // Codex r7 P0-2: the approval names the release and the exact scope set the admin was shown.
+    expect(actions).toEqual([{ type: "decide", requestId: "6a1b2c3d-1111-4222-8333-444455556666", baseRevision: 1, decision: "approved", versionId: "abc:mail-zero@1", scopesDigest: "a".repeat(64) }]);
     expect(screen.getByText("No requests are waiting.")).toBeTruthy();
   });
 

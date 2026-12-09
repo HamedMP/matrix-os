@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { storeErrorCopy, type StoreOrgPolicy, type StoreOrgStore } from "@matrix-os/contracts/store";
+import { StoreOrgDecisionResultSchema, storeErrorCopy, type StoreOrgPolicy, type StoreOrgStore } from "@matrix-os/contracts/store";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad } from "./use-store-data.js";
 import { Button } from "../Button.js";
@@ -12,14 +12,29 @@ const POLICIES: { id: StoreOrgPolicy; label: string; detail: string }[] = [
 
 function codeOf(error: unknown): string { return error instanceof StoreRequestError ? error.code : "unknown"; }
 
+type OrgAction = Parameters<StoreClient["orgAction"]>[1];
+type OrgRequest = StoreOrgStore["queue"][number];
+/** Called with the action's answer; a returned string becomes the notice. */
+type Describe = (answer: unknown) => string | null;
+
+const scopeLabel = (scope: string) => scope.replace(".", ": ").replace(/_/g, " ");
+
+/** A coverage note after approving: the live release may still ask for more than what was approved. */
+const describeApproval = (request: OrgRequest): Describe => answer => {
+  const result = StoreOrgDecisionResultSchema.safeParse(answer);
+  return result.success && result.data.status === "approved" && !result.data.coversLive
+    ? `Approved ${request.version ?? "this version"}. The live version asks for more, so it still needs approval.`
+    : null;
+};
+
 /** 79.24 <Org> store: policy, approval queue and approved broad-access apps (R-OR-1..4). */
 export function OrgStore({ client, orgId }: { client: StoreClient; orgId: string }) {
   const [state, reload] = useStoreLoad(`org:${orgId}`, signal => client.orgStore(orgId, signal));
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const act = async (action: Parameters<StoreClient["orgAction"]>[1]) => {
+  const act = async (action: OrgAction, describe?: Describe) => {
     setBusy(true); setNotice(null);
-    try { await client.orgAction(orgId, action); }
+    try { const answer = await client.orgAction(orgId, action); setNotice(describe?.(answer) ?? null); }
     catch (error) { const code = codeOf(error); setNotice(code === "conflict" ? "Changed elsewhere · Review" : storeErrorCopy(code)); }
     finally { setBusy(false); reload(); }
   };
@@ -28,7 +43,7 @@ export function OrgStore({ client, orgId }: { client: StoreClient; orgId: string
   return <OrgStoreBody store={state.value} busy={busy} notice={notice} act={act} />;
 }
 
-function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy: boolean; notice: string | null; act(action: Parameters<StoreClient["orgAction"]>[1]): void }) {
+function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy: boolean; notice: string | null; act(action: OrgAction, describe?: Describe): void }) {
   const admin = store.role === "admin";
   return (
     <section className="mxst-org" aria-labelledby="mxst-org-title">
@@ -38,22 +53,7 @@ function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy
         <h3 id="mxst-org-queue" className="mxst-section-title">{admin ? "Waiting for approval" : "Your requests"}</h3>
         {store.queue.length === 0 ? <p className="mxst-muted">{admin ? "No requests are waiting." : "You have no requests waiting."}</p> : (
           <ul className="mxst-rows">
-            {store.queue.map(request => (
-              <li key={request.id} className="mxst-row mxst-org-request">
-                <span className="mxst-row__text">
-                  <strong>{request.listingName}</strong>
-                  <span className="mxst-meta">{request.requester} · {new Date(request.createdAt).toLocaleDateString()}</span>
-                  {request.reason ? <q className="mxst-muted">{request.reason}</q> : null}
-                  {request.scopes.length ? <span className="mxst-muted">Can: {request.scopes.map(s => s.replace(".", ": ").replace(/_/g, " ")).join(" · ")}</span> : null}
-                </span>
-                {admin ? (
-                  <span className="mxst-installed__actions">
-                    <Button variant="primary" size="sm" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "approved" })}>Approve</Button>
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "declined" })}>Decline</Button>
-                  </span>
-                ) : <span className="mxst-state-pill">Waiting</span>}
-              </li>
-            ))}
+            {store.queue.map(request => <OrgRequestRow key={request.id} request={request} admin={admin} busy={busy} act={act} />)}
           </ul>
         )}
       </section>
@@ -85,5 +85,39 @@ function OrgStoreBody({ store, busy, notice, act }: { store: StoreOrgStore; busy
         </section>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * One request (79.24): the release it is for and every scope that release asks for, since an
+ * approval grants exactly that set (Codex r7 P0-2). Approve echoes the release and the set's digest.
+ */
+function OrgRequestRow({ request, admin, busy, act }: { request: OrgRequest; admin: boolean; busy: boolean; act(action: OrgAction, describe?: Describe): void }) {
+  const versionId = request.versionId;
+  const named = versionId !== null;
+  return (
+    <li className="mxst-row mxst-org-request">
+      <span className="mxst-row__text">
+        <strong>{request.listingName}</strong>
+        <span className="mxst-meta">{[request.requester, new Date(request.createdAt).toLocaleDateString(), request.version ? `version ${request.version}` : null].filter(Boolean).join(" · ")}</span>
+        {request.reason ? <q className="mxst-muted">{request.reason}</q> : null}
+        {request.scopes.length ? (
+          <ul className="mxst-org-request__scopes" aria-label={`${request.listingName}${request.version ? ` ${request.version}` : ""} can`}>
+            {request.scopes.map(scope => <li key={scope}>{scopeLabel(scope)}</li>)}
+          </ul>
+        ) : null}
+        {named && !request.current ? <span className="mxst-muted" role="note">A newer version is live. Approving {request.version} won&apos;t let it in.</span> : null}
+        {admin && !named ? <span className="mxst-muted" role="note">This request doesn&apos;t say which version. Decline it and ask for a new one.</span> : null}
+      </span>
+      {admin ? (
+        <span className="mxst-installed__actions">
+          {versionId !== null ? (
+            <Button variant="primary" size="sm" disabled={busy}
+              onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "approved", versionId, scopesDigest: request.scopesDigest }, describeApproval(request))}>Approve</Button>
+          ) : null}
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => act({ type: "decide", requestId: request.id, baseRevision: request.revision, decision: "declined" })}>Decline</Button>
+        </span>
+      ) : <span className="mxst-state-pill">Waiting</span>}
+    </li>
   );
 }

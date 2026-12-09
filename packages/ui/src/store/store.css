@@ -305,6 +305,10 @@
   .mxst-table th, .mxst-table td { padding-inline: 10px; }
 }
 
+/* 79.24: every scope a requested release asks for (an approval grants all of them). */
+.mxst-org-request__scopes { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.mxst-org-request__scopes li { padding: 1px 6px; border-radius: 6px; background: var(--mxs-sunken); color: var(--mxs-muted); font-size: 11.5px; }
+
 /* Publishing (79.12-79.17, 79.23) */
 .mxst-publishing { display: flex; flex-direction: column; gap: 16px; }
 .mxst-publishing__head { display: flex; justify-content: space-between; align-items: center; }
