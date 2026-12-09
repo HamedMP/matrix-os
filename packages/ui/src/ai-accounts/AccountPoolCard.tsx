@@ -266,11 +266,9 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
             onCheckedChange={(on) => void save(members, { askBeforePayAsYouGo: on })} />
         </div>
       ) : null}
-        <div className="mx-pool__toggle" title="Personal subscriptions are reserved for your own sessions.">
-          <div><span>Shared team workers use team keys only</span></div>
-          <Switch label="Shared team workers use team keys only." checked disabled onCheckedChange={() => {}} />
-        </div>
       </div>
+      {/* A fixed rule, not a setting: Figma's Behavior card has only the three switches. */}
+      <p className="mx-pool__note">Shared team workers always use team keys, never personal subscriptions.</p>
       </section>
       ) : null}
     </section>

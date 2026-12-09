@@ -48,9 +48,9 @@ describe("AccountPoolCard", () => {
     expect(within(rows[1]!).queryByRole("button", { name: "Reorder personal-max" })).toBeNull();
     expect(within(rows[0]!).getByRole("button", { name: "Reorder key-a" })).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
-    const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
-    expect(shared.getAttribute("aria-checked")).toBe("true");
-    expect(shared.hasAttribute("disabled")).toBe(true);
+    // Lead 34.11: Figma's Behavior card has three switches; the fixed team-keys rule is a note, not a fourth switch.
+    expect(screen.queryByRole("switch", { name: /Shared team workers/ })).toBeNull();
+    expect(screen.getByText("Shared team workers always use team keys, never personal subscriptions.")).toBeTruthy();
   });
 
   it("shows measured account windows and saves the limit rule for the selected harness", async () => {
@@ -176,6 +176,16 @@ describe("AccountPoolCard", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Matrix AI credit" }));
     await act(async () => undefined);
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
+  });
+
+  // Lead 34.11: the credit row's subline names its funding instead of repeating "Matrix AI credit".
+  it("labels a Matrix AI credit row by its funding", async () => {
+    const credit = pool(3, ["key-a"]);
+    credit.members.push({ ...credit.members[0]!, id: id(2), accountRef: "matrix-ai-credit", label: "Matrix AI credit", provider: "matrix", kind: "matrix_credit", position: 1 });
+    render(<AccountPoolCard client={client({ get: vi.fn(async () => credit) })} />);
+    const rows = within(await screen.findByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
+    expect(rows[1]!.querySelector("strong")?.textContent).toBe("Matrix AI credit");
+    expect(rows[1]!.querySelector("small")?.textContent).toBe("Prepaid credit");
   });
 });
 

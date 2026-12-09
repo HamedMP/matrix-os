@@ -12,7 +12,8 @@ const KIND_LABEL: Record<PoolMember["kind"], string> = {
   personal_subscription: "Subscription",
   team_seat: "Team plan",
   api_key: "Pay as you go",
-  matrix_credit: "Matrix AI credit",
+  // Figma 34.11 sublines name the funding, never repeat the account's name.
+  matrix_credit: "Prepaid credit",
 };
 
 function tightest(observation?: AccountObservation) {
