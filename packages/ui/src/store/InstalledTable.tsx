@@ -60,12 +60,8 @@ export function InstalledTable({ apps, computerName, port, inventory, confirming
   );
 }
 
-function InstalledTableRow({ app, columns, port, inventory, confirming, removing, onConfirm, onUninstall, onOpenListing }: {
-  app: StoreInstalledApp; columns: { shared: boolean; opened: boolean }; port: InstalledTableProps["port"]; inventory: InstalledTableProps["inventory"]; confirming: boolean; removing: boolean;
-  onConfirm(slug: string | null): void; onUninstall(app: StoreInstalledApp): void; onOpenListing?(listingId: string): void;
-}) {
-  const summary = installedIntegrationSummary(app, inventory);
-  const open = () => port.openApp(app.launchPath, app.name);
+/** The row menu (79.11): what the host supports, then a separate destructive Uninstall section. */
+function rowMenuSections(app: StoreInstalledApp, port: InstalledTableProps["port"], open: () => void, onConfirm: (slug: string | null) => void, onOpenListing?: (listingId: string) => void) {
   const entries: MenuEntry[] = [
     // The gateway refuses a quarantined app's documents, so Open is not offered.
     ...(app.quarantined ? [] : [{ id: "open", label: "Open", icon: AppWindow, onSelect: open }]),
@@ -75,6 +71,21 @@ function InstalledTableRow({ app, columns, port, inventory, confirming, removing
     ...(onOpenListing ? [{ id: "listing", label: "Integrations and permissions", icon: ShieldCheck, onSelect: () => onOpenListing(app.listingId) }] : []),
   ];
   const uninstall: MenuEntry = { id: "uninstall", label: "Uninstall", icon: Trash2, destructive: true, onSelect: () => onConfirm(app.slug) };
+  return [{ id: "app", items: entries }, { id: "danger", items: [uninstall] }].filter(section => section.items.length > 0);
+}
+
+function SharedCell({ app }: { app: StoreInstalledApp }) {
+  if (app.sharedWith === undefined) return <>—</>;
+  if (app.sharedWith.length === 0) return <span className="mxst-muted">Only you</span>;
+  return <>{app.sharedWith.map(share => <span key={share.name} className="mxst-summary-chip" data-tone="info">{share.name}</span>)}</>;
+}
+
+function InstalledTableRow({ app, columns, port, inventory, confirming, removing, onConfirm, onUninstall, onOpenListing }: {
+  app: StoreInstalledApp; columns: { shared: boolean; opened: boolean }; port: InstalledTableProps["port"]; inventory: InstalledTableProps["inventory"]; confirming: boolean; removing: boolean;
+  onConfirm(slug: string | null): void; onUninstall(app: StoreInstalledApp): void; onOpenListing?(listingId: string): void;
+}) {
+  const summary = installedIntegrationSummary(app, inventory);
+  const open = () => port.openApp(app.launchPath, app.name);
   return (
     <>
       <tr aria-busy={removing || undefined} data-quarantined={app.quarantined || undefined}>
@@ -90,18 +101,14 @@ function InstalledTableRow({ app, columns, port, inventory, confirming, removing
             : <span className="mxst-summary-chip" data-tone={summary.tone}>{summary.label}</span>}
         </td>
         {columns.shared ? (
-          <td className="mxst-table__fold">
-            {app.sharedWith === undefined ? "—"
-              : app.sharedWith.length === 0 ? <span className="mxst-muted">Only you</span>
-                : app.sharedWith.map(share => <span key={share.name} className="mxst-summary-chip" data-tone="info">{share.name}</span>)}
-          </td>
+          <td className="mxst-table__fold"><SharedCell app={app} /></td>
         ) : null}
         {columns.opened ? <td className="mxst-muted mxst-table__fold">{lastOpenedLabel(app.lastOpenedAt)}</td> : null}
         <td className="mxst-table__actions">
           {removing ? <span className="mxst-muted" role="status">Removing…</span> : (
             <>
               {app.quarantined ? null : <Button variant="ghost" size="sm" aria-label={`Open ${app.name}`} onClick={open}>Open</Button>}
-              <Menu align="end" label={`${app.name} actions`} sections={[{ id: "app", items: entries }, { id: "danger", items: [uninstall] }].filter(section => section.items.length > 0)}
+              <Menu align="end" label={`${app.name} actions`} sections={rowMenuSections(app, port, open, onConfirm, onOpenListing)}
                 trigger={<Button variant="ghost" size="sm" aria-label={`More for ${app.name}`}><MoreHorizontal size={15} aria-hidden="true" /></Button>} />
             </>
           )}

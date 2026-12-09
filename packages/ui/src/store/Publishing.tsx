@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { storeErrorCopy, type StoreDraftPatch, type StorePublishDraft, type StorePublisherListing } from "@matrix-os/contracts/store";
 import { PrivacyProgress, PrivacyReview } from "./PublishPrivacy.js";
 import { SubmittedTimeline } from "./SubmittedTimeline.js";
@@ -93,31 +93,47 @@ function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: b
   );
 }
 
+/**
+ * The check keeps running if this view closes; while it is open, progress is polled. A failed poll
+ * shows why and tries again with a growing delay, so the view never stalls on "running".
+ */
+function useDraftCheckPolling(client: StoreClient, draft: StorePublishDraft | null, onDraft: (next: StorePublishDraft) => void, onNotice: (notice: string | null) => void) {
+  const [pollFailures, setPollFailures] = useState(0);
+  useEffect(() => {
+    if (draft?.scrub.status !== "running") return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      client.draftGet(draft.id, controller.signal).then(
+        next => { if (controller.signal.aborted) return; setPollFailures(0); onNotice(null); onDraft(next); },
+        (error: unknown) => { if (controller.signal.aborted) return; onNotice(`${storeErrorCopy(codeOf(error))} Trying again…`); setPollFailures(n => n + 1); },
+      );
+    }, pollFailures === 0 ? 500 : Math.min(15_000, 1000 * 2 ** Math.min(pollFailures, 4)));
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [client, draft, pollFailures, onDraft, onNotice]);
+}
+
+/** Where the stepper stands: a submitted draft shows Submitted; a finished check lands on Review. */
+function currentStep(draft: StorePublishDraft, step: Step | null): Step {
+  if (draft.submission) return "submitted";
+  if (step === "submitted") return draft.step;
+  if (step) return step;
+  if (draft.scrub.status === "running") return "privacy";
+  return draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step;
+}
+
 /** The Publishing tab (79.12-79.17). Desktop surfaces only (spec 2786 Q6 parity exception for drafting). */
 export function Publishing({ client }: { client: StoreClient }) {
   const [draft, setDraft] = useState<StorePublishDraft | null>(null);
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pollFailures, setPollFailures] = useState(0);
   const [analyticsFor, setAnalyticsFor] = useState<StorePublisherListing | null>(null);
   // Bumped when the owner leaves a draft: replies to actions started before that are dropped, so a
   // slow save or submit never reopens a draft the owner closed.
   const session = useRef(0);
 
-  // The check keeps running if this view closes; while it is open, progress is polled. A failed poll
-  // shows why and tries again with a growing delay, so the view never stalls on "running".
-  useEffect(() => {
-    if (draft?.scrub.status !== "running") return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      client.draftGet(draft.id, controller.signal).then(
-        next => { if (controller.signal.aborted) return; setPollFailures(0); setNotice(null); setDraft(next); if (next.scrub.status === "done") setStep("review"); },
-        (error: unknown) => { if (controller.signal.aborted) return; setNotice(`${storeErrorCopy(codeOf(error))} Trying again…`); setPollFailures(n => n + 1); },
-      );
-    }, pollFailures === 0 ? 500 : Math.min(15_000, 1000 * 2 ** Math.min(pollFailures, 4)));
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [client, draft, pollFailures]);
+  const onPolled = useCallback((next: StorePublishDraft) => { setDraft(next); if (next.scrub.status === "done") setStep("review"); }, []);
+  useDraftCheckPolling(client, draft, onPolled, setNotice);
 
   const run = async (action: () => Promise<StorePublishDraft>, nextStep?: Step) => {
     const started = session.current;
@@ -162,7 +178,7 @@ export function Publishing({ client }: { client: StoreClient }) {
       </>
     );
   }
-  const current: Step = draft.submission ? "submitted" : step === "submitted" ? draft.step : step ?? (draft.scrub.status === "running" ? "privacy" : draft.step === "privacy" && draft.scrub.status === "done" ? "review" : draft.step);
+  const current = currentStep(draft, step);
   const index = STEPS.findIndex(s => s.id === current);
   return (
     <section className="mxst-publishing" aria-labelledby="mxst-publishing-title">

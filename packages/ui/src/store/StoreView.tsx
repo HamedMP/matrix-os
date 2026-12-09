@@ -200,6 +200,55 @@ function initialRoute(view: StoreInitialView, listingId?: string): Route {
   return listingId ? { kind: "listing", id: listingId, from } : from;
 }
 
+/**
+ * R-IN-12 (79.9): a finished install is announced, with its icon when the Store has the listing, and
+ * names only the placement the host confirmed. `rememberIcon` keeps a bounded few recent icons.
+ */
+function useInstallAnnouncement(port: StorePort, onFinished: () => void) {
+  const [announced, setAnnounced] = useState<StoreInstalledAnnouncement | null>(null);
+  const icons = useRef(new Map<string, string>());
+  const onInstalled = useCallback((job: StoreInstallJob) => {
+    onFinished();
+    const launchPath = job.launchPath;
+    if (!launchPath) return;
+    const announce = (placement: StoreAppPlacement | null) => setAnnounced({ id: job.id, name: job.name, launchPath, iconUrl: icons.current.get(job.listingId) ?? "", placement });
+    if (!port.placeInstalledApp) { announce(null); return; }
+    port.placeInstalledApp(launchPath).then(announce, (error: unknown) => {
+      console.warn("[store] placing the new app failed", error instanceof Error ? error.name : "UnknownError");
+      announce(null);
+    });
+  }, [onFinished, port]);
+  const dismiss = useCallback(() => setAnnounced(null), []);
+  const rememberIcon = (listingId: string, url: string) => {
+    icons.current.set(listingId, url);
+    if (icons.current.size > 32) icons.current.delete(icons.current.keys().next().value!);
+  };
+  return { announced, dismiss, onInstalled, rememberIcon };
+}
+
+/** R-UI-3: "/" focuses Store search unless the user is typing somewhere. */
+function useSlashFocus(rootRef: { current: HTMLDivElement | null }, searchRef: { current: HTMLInputElement | null }, focusNow: boolean) {
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    if (focusNow) searchRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+    root.addEventListener("keydown", onKey);
+    return () => root.removeEventListener("keydown", onKey);
+  }, [rootRef, searchRef, focusNow]);
+}
+
+/** Discover is the current tab for every browse route, and for a listing opened from one. */
+function onDiscoverTab(route: Route): boolean {
+  if (route.kind === "my-apps" || route.kind === "publishing" || route.kind === "org") return false;
+  return route.kind !== "listing" || route.from.kind !== "my-apps";
+}
+
 export function StoreView({ port, initialView = "discover", initialListingId }: StoreViewProps) {
   const client = useMemo(() => createStoreClient(port), [port]);
   const [route, setRoute] = useState<Route>(() => initialRoute(initialView, initialListingId));
@@ -210,39 +259,13 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const [orgs] = useStoreLoad("orgs", signal => client.orgs(signal));
   const [listingRevision, setListingRevision] = useState(0);
   const [query, setQuery] = useState("");
-  // R-IN-12 (79.9): a finished install is announced, with its icon when the Store has the listing.
-  const [announced, setAnnounced] = useState<StoreInstalledAnnouncement | null>(null);
-  const listingIconsRef = useRef(new Map<string, string>());
-  const onInstalled = useCallback((job: StoreInstallJob) => {
-    retryHome(); setListingRevision(n => n + 1);
-    const launchPath = job.launchPath;
-    if (!launchPath) return;
-    const announce = (placement: StoreAppPlacement | null) => setAnnounced({ id: job.id, name: job.name, launchPath, iconUrl: listingIconsRef.current.get(job.listingId) ?? "", placement });
-    if (!port.placeInstalledApp) { announce(null); return; }
-    port.placeInstalledApp(launchPath).then(announce, (error: unknown) => {
-      console.warn("[store] placing the new app failed", error instanceof Error ? error.name : "UnknownError");
-      announce(null);
-    });
-  }, [retryHome, port]);
-  const dismissAnnouncement = useCallback(() => setAnnounced(null), []);
+  const onFinished = useCallback(() => { retryHome(); setListingRevision(n => n + 1); }, [retryHome]);
+  const { announced, dismiss: dismissAnnouncement, onInstalled, rememberIcon } = useInstallAnnouncement(port, onFinished);
   // An install hidden before it finished still flips Get to Open when it does.
   const trackInstall = useBackgroundInstalls(client, onInstalled);
   const searchRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  // R-UI-3: "/" focuses Store search unless the user is typing somewhere.
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    if (initialView === "search") searchRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      event.preventDefault();
-      searchRef.current?.focus();
-    };
-    root.addEventListener("keydown", onKey);
-    return () => root.removeEventListener("keydown", onKey);
-  }, [initialView]);
+  useSlashFocus(rootRef, searchRef, initialView === "search");
   const submitSearch = (value: string) => {
     const q = value.trim().slice(0, 100);
     // Typing keeps a Works with filter the toolbar chip set; clearing the field returns to Discover.
@@ -255,10 +278,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const actions = {
     onSelect: select,
     onGet: (listing: StoreListingView) => {
-      // Bounded: only the icons of recent installs are kept for their announcement.
-      const icons = listingIconsRef.current;
-      icons.set(listing.id, iconUrl(listing));
-      if (icons.size > 32) icons.delete(icons.keys().next().value!);
+      rememberIcon(listing.id, iconUrl(listing));
       setInstalling(listing);
     },
     onOpen: (listing: StoreListingView) => { if (listing.launchPath) port.openApp(listing.launchPath, listing.name); },
@@ -272,7 +292,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
       <header className="mxst-header">
         <h1 className="mxst-header__title">Matrix Store</h1>
         <nav className="mxst-tabs" aria-label="Matrix Store">
-          <button type="button" className="mxst-tab" aria-current={route.kind !== "my-apps" && route.kind !== "publishing" && route.kind !== "org" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxst-tab" aria-current={onDiscoverTab(route) ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
           <button type="button" className="mxst-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
           <button type="button" className="mxst-tab" aria-current={route.kind === "publishing" ? "page" : undefined} onClick={() => setRoute({ kind: "publishing" })}>Publishing</button>
           {orgs.status === "ready" && orgs.value[0] ? (

@@ -183,6 +183,17 @@ function ProgressHeading({ plan, job }: { plan: StoreInstallPlan; job: StoreInst
   );
 }
 
+/** The progress footer: Open when done, Try again on a failure that can succeed, Done when paused. */
+function ProgressActions({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpen }: {
+  plan: StoreInstallPlan; job: StoreInstallJob; stalled: boolean; onHide(): void; onRetry(): void; onCheckAgain(): void; onOpen(): void;
+}) {
+  if (job.state === "installed") return <><Button variant="ghost" size="sm" onClick={onHide}>Done</Button><Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button></>;
+  if (job.state === "failed" && job.errorCode === "paused") return <Button variant="ghost" size="sm" onClick={onHide}>Done</Button>;
+  if (job.state === "failed") return <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>;
+  if (stalled) return <><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button><Button variant="primary" size="sm" onClick={onCheckAgain}>Check again</Button></>;
+  return <><span className="mxst-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>;
+}
+
 function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpen }: {
   /** `stalled`: the status could not be read after several tries, so the dialog stopped asking. */
   plan: StoreInstallPlan; job: StoreInstallJob; stalled: boolean; onHide(): void; onRetry(): void; onCheckAgain(): void; onOpen(): void;
@@ -195,20 +206,17 @@ function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpe
       <ProgressHeading plan={plan} job={job} />
       {!done ? <div className="mxst-progress" role="progressbar" aria-valuemin={0} aria-valuemax={lines.length} aria-valuenow={job.stepsDone}><span style={{ width: `${(job.stepsDone / lines.length) * 100}%` }} /></div> : null}
       <ol className="mxst-progress-lines">
-        {lines.map((line, i) => (
-          <li key={line} data-state={i < job.stepsDone ? "done" : failed && job.failedStep === i ? "failed" : "todo"}>{line}{failed && job.failedStep === i ? " · didn't finish" : ""}</li>
-        ))}
+        {lines.map((line, i) => {
+          const stopped = failed && job.failedStep === i;
+          return <li key={line} data-state={i < job.stepsDone ? "done" : stopped ? "failed" : "todo"}>{line}{stopped ? " · didn't finish" : ""}</li>;
+        })}
       </ol>
       {done && job.limitedBy.length > 0 ? (
         <p className="mxst-banner" role="note">Installed without {joinNames(limitedNames(plan, job))}, so {plan.name} stays limited. {restoreAccessCopy(limitedNames(plan, job))}</p>
       ) : null}
       {stalled && !done && !failed ? <p className="mxst-banner" role="alert">Can't check on this install right now. It may still be running.</p> : null}
       <div className="mxst-dialog__actions">
-        {done ? <><Button variant="ghost" size="sm" onClick={onHide}>Done</Button><Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button></>
-          : failed && job.errorCode === "paused" ? <Button variant="ghost" size="sm" onClick={onHide}>Done</Button>
-          : failed ? <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>
-          : stalled ? <><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button><Button variant="primary" size="sm" onClick={onCheckAgain}>Check again</Button></>
-          : <><span className="mxst-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}
+        <ProgressActions plan={plan} job={job} stalled={stalled} onHide={onHide} onRetry={onRetry} onCheckAgain={onCheckAgain} onOpen={onOpen} />
       </div>
     </section>
   );
