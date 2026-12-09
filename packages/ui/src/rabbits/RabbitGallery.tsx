@@ -3,6 +3,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Ellipsis, LayoutGrid, Plus } from "lucide-react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { Button } from "../Button.js";
+import { IconButton } from "../studio/primitives/IconButton.js";
 import { RabbitCard } from "./RabbitCard.js";
 import { RabbitsEmptyState } from "./RabbitsEmptyState.js";
 import type { RabbitMenuActions } from "./rabbit-menu-model.js";
@@ -61,9 +62,10 @@ interface GalleryActions {
   onTemplates?: () => void;
   onRelationships?: () => void;
   onRoutine?: () => void;
+  onWorld?: () => void;
 }
 
-function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelationships, onRoutine }: {
+function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelationships, onRoutine, onWorld }: {
   personal: number; org: number; ready: boolean;
 } & GalleryActions) {
   const studio = useContext(RabbitStudioPresentation);
@@ -74,19 +76,21 @@ function GalleryHeader({ personal, org, ready, onNewRabbit, onTemplates, onRelat
         {personal} {personal === 1 ? "rabbit" : "rabbits"}{org ? ` · ${org} org rabbits` : ""}
       </span> : null}
       <span className="matrix-rabbits-header-spacer" />
-      {onRoutine || onRelationships ? <DropdownMenu.Root>
+      {onRoutine || onRelationships || onWorld ? <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
-          <Button size="sm" variant="ghost" aria-label="Rabbit views"><Ellipsis size={15} aria-hidden="true" /></Button>
+          {studio ? <IconButton icon={Ellipsis} label="Rabbit views" />
+            : <Button size="sm" variant="ghost" aria-label="Rabbit views"><Ellipsis size={15} aria-hidden="true" /></Button>}
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className="matrix-rabbit-menu" data-rabbits-studio={studio || undefined} sideOffset={4} align="end">
             {onRoutine ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRoutine}>Daily routine</DropdownMenu.Item> : null}
             {onRelationships ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onRelationships}>Relationships</DropdownMenu.Item> : null}
+            {onWorld ? <DropdownMenu.Item className="matrix-rabbit-menu-item" onSelect={onWorld}>World</DropdownMenu.Item> : null}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root> : null}
-      {onTemplates ? <Button size="sm" variant="secondary" onClick={onTemplates}><LayoutGrid size={13} aria-hidden="true" />Templates</Button> : null}
-      {onNewRabbit ? <Button size="sm" onClick={onNewRabbit}><Plus size={14} aria-hidden="true" />New rabbit</Button> : null}
+      {onTemplates ? <Button size="sm" variant="secondary" tone={studio ? "studio" : undefined} onClick={onTemplates}><LayoutGrid size={13} aria-hidden="true" />Templates</Button> : null}
+      {onNewRabbit ? <Button size="sm" tone={studio ? "studio" : undefined} onClick={onNewRabbit}><Plus size={14} aria-hidden="true" />New rabbit</Button> : null}
     </header>
   );
 }

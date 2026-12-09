@@ -51,6 +51,22 @@ describe("rabbitInventoryCount (Agents badge)", () => {
   });
 });
 
+describe("Studio presentation uses the shared Studio primitives (UI review P2-2)", () => {
+  it("renders SidebarSearch, IconButton and studio-tone buttons in Studio, generic controls elsewhere", async () => {
+    const computers = [{ id: "main", label: "Main", client: Object.assign(client(), { templates: vi.fn(async () => []) }) }];
+    const studio = render(<RabbitsHome computers={computers} studio />);
+    await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ });
+    expect(studio.container.querySelector(".st-sidebar-search input")).toBeTruthy();
+    expect(studio.container.querySelector('.st-icon-btn[aria-label="Rabbit views"]')).toBeTruthy();
+    expect([...studio.container.querySelectorAll(".matrix-rabbits-header .st-btn")].map((button) => button.textContent)).toEqual(["Templates", "New rabbit"]);
+    studio.unmount();
+    const web = render(<RabbitsHome computers={computers} />);
+    await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ });
+    expect(web.container.querySelector(".st-sidebar-search")).toBeNull();
+    expect(web.container.querySelector(".st-btn")).toBeNull();
+  });
+});
+
 describe("Retire inside Agents (Codex r6 P1-6)", () => {
   it("keeps the 5 s Undo through an Agents tab switch, and the badge counts what the gallery shows", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

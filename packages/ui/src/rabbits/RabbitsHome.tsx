@@ -7,6 +7,7 @@ import { TemplateGallery } from "./templates/TemplateGallery.js";
 import { WarrenView } from "./warren/WarrenView.js";
 import { RelationshipsGraph } from "./relationships/RelationshipsGraph.js";
 import { DailyRoutine } from "./routine/DailyRoutine.js";
+import { WorldView } from "./world/WorldView.js";
 import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
@@ -35,7 +36,8 @@ type HomeView =
   | { kind: "profile"; computerId: string; rabbitId: string }
   | { kind: "warren"; warrenId: string }
   | { kind: "relationships" }
-  | { kind: "routine" };
+  | { kind: "routine" }
+  | { kind: "world" };
 
 /** Rabbit actions shared by the gallery menu and the profile: pause/resume and retire with Undo. */
 function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: () => void, shared?: RabbitRetireUndo) {
@@ -93,7 +95,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
     case "hatch":
       if (recordComputer?.id !== view.computerId) {
         return <div className="matrix-rabbits-stale" role="status">
-          Switch back to the computer where you started this draft.
+          {view.kind === "hatch" ? "Switch back to the computer where you started this draft." : "Switch back to the computer where you opened templates."}
           <button type="button" className="matrix-rabbit-back" onClick={back}>Back to rabbits</button>
         </div>;
       }
@@ -108,6 +110,9 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
     case "relationships":
       if (!client) break;
       return <RelationshipsGraph client={client} rabbits={local} onBack={back} />;
+    case "world":
+      // R.9 is read from every computer's rows, so it needs no record computer.
+      return <WorldView rabbits={visible} onOpen={onOpen} onBack={back} />;
     case "routine":
       if (!client) break;
       return <DailyRoutine client={client} rabbits={local} onBack={back} />;
@@ -132,6 +137,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
   }
   return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit} onTemplates={onTemplates}
     menu={{ onOpen, onPauseToggle: actions.onPauseToggle, onRetire }}
+    onWorld={() => setView({ kind: "world" })}
     {...(client ? { onRelationships: () => setView({ kind: "relationships" }), onRoutine: () => setView({ kind: "routine" }) } : {})} />;
 }
 
@@ -182,6 +188,7 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
   const { slices, rabbits, refresh } = inventory;
   const recordComputer = computers[0];
   const warrens = useWarrens(recordComputer?.client);
+  const [sidebarQuery, setSidebarQuery] = useState("");
   const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer
     ? { kind: "hatch", computerId: recordComputer.id } : { kind: "gallery" });
   const actions = useRabbitActions(computers, refresh, source?.retire);
@@ -194,6 +201,8 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
   const onTemplates = recordComputer ? () => setView({ kind: "templates", computerId: recordComputer.id }) : undefined;
   const templateCount = useTemplateCount(navigation === "none" ? undefined : recordComputer?.client);
   const sidebar = <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen}
+    search={{ query: sidebarQuery, onQueryChange: setSidebarQuery }}
+    {...(view.kind === "hatch" ? { currentAction: "new" as const } : view.kind === "templates" ? { currentAction: "templates" as const } : {})}
     onNewRabbit={onNewRabbit} onTemplates={onTemplates} {...(templateCount ? { templateCount } : {})}
     warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
     onNewWarren={recordComputer ? async (name) => {

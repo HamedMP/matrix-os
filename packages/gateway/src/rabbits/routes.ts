@@ -9,6 +9,8 @@ import type { RabbitService } from "./service.js";
 import { registerRabbitProfileRoutes } from "./profile-routes.js";
 import { registerRabbitHatchRoutes } from "./hatch-routes.js";
 import { registerRabbitActivityRoutes } from "./activity-routes.js";
+import { createRabbitActionPolicy, type RabbitActionPolicy } from "./action-policy.js";
+import { registerRabbitNeedsRoutes } from "./needs-routes.js";
 import { registerRabbitWarrenRoutes } from "./warren-routes.js";
 import type { RabbitWarrenService } from "./warrens.js";
 import type { HatchDraftRepository } from "./drafts.js";
@@ -32,6 +34,8 @@ export function createRabbitRoutes(options: {
   relationships?: import("./relationships.js").RabbitRelationshipService;
   /** Owner database for activity and skills reads. */
   db?: import("kysely").Kysely<unknown>;
+  /** The rules the bot runtime enforces; Needs you reads them to say what a grant may allow. Defaults to the owner database's. */
+  policy?: Pick<RabbitActionPolicy, "grantable">;
   gate: RabbitFeatureGate;
   getPrincipal(context: Context): ScopedPrincipal;
 }): Hono {
@@ -78,6 +82,10 @@ export function createRabbitRoutes(options: {
 
   routes.get("/api/rabbits", async (context) => json(context, await list(options.getPrincipal(context), context.req.query())));
   if (options.db) registerRabbitActivityRoutes(routes, { db: options.db, rabbits: options.service, getPrincipal: options.getPrincipal });
+  if (options.db && options.profiles) {
+    registerRabbitNeedsRoutes(routes, { db: options.db, rabbits: options.service, profiles: options.profiles,
+      policy: options.policy ?? createRabbitActionPolicy(options.db), getPrincipal: options.getPrincipal, limit });
+  }
   if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, ...(options.relationships ? { relationships: options.relationships } : {}), rabbits: options.service, getPrincipal: options.getPrincipal, limit });
   if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal: options.getPrincipal, limit });
   routes.get("/api/rabbits/resolve-handle", async (context) => {

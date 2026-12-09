@@ -86,7 +86,7 @@ function successful(result: BotToolResult): Extract<BotToolResult, { ok: true }>
 }
 
 function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn<BotIntegrationClient["call"]>(async () => ({ data: { threads: [{ id: "t1", subject: "Hello" }] }, summary: "1 thread" })), beforeTransaction?: (number: number) => Promise<void>, assertSource?: (binding: BotRuntimeBinding, signal?: AbortSignal) => Promise<void>, homePath?: string, recipe = RECIPE,
-  assertEffect?: Parameters<typeof createBotIntegrationTools>[0]["assertEffect"]) {
+  assertEffect?: Parameters<typeof createBotIntegrationTools>[0]["assertEffect"], standing?: Parameters<typeof createBotIntegrationTools>[0]["standing"]) {
   const transact = fixtureTransactions(beforeTransaction);
   const client = { inventory: vi.fn(async () => connected), call,
     describe: vi.fn<BotIntegrationClient["describe"]>(async () => []),
@@ -96,7 +96,7 @@ function setup(call: import("vitest").Mock<BotIntegrationClient["call"]> = vi.fn
     callAppAction: vi.fn<BotIntegrationClient["callAppAction"]>(async () => { throw new Error("Unexpected app transport"); }),
   };
   const tools = createBotIntegrationTools({
-    client, transact, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource, ...(assertEffect ? { assertEffect } : {}),
+    client, transact, ...(homePath ? { homePath } : {}), recipes: createBotRecipeCatalog([recipe]), assertSource, ...(assertEffect ? { assertEffect } : {}), ...(standing ? { standing } : {}),
     agents: { get: vi.fn(async () => ({ id: BOT, recipeRef: { recipeId: "mail-helper", version: "1" } }) as never) },
     now: () => toolClock,
   });
@@ -590,6 +590,26 @@ describe("bot integration tools", () => {
     await expect(tools.call(later, send)).resolves.toEqual({ ok: true, content: [{ type: "text", text: expect.stringContaining("asked to approve") }] });
     // Different arguments are a different action.
     expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask again for a send the owner's standing rule allows, and keeps the final effect guard", async () => {
+    await grant(WORK);
+    const sent = vi.fn(async () => ({ data: { id: "m1" } }));
+    const state = { standing: true, refused: false };
+    const guard = vi.fn(async () => { if (state.refused) throw new BotBrokerActionError("denied"); });
+    const { tools } = setup(sent, undefined, undefined, undefined, RECIPE, guard, async () => state.standing);
+    await expect(tools.call(binding, send)).resolves.toMatchObject({ ok: true });
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(await pending()).toHaveLength(0);
+    // A Deny or Pause that lands meanwhile still stops the call.
+    state.refused = true;
+    await expect(tools.call(binding, send)).rejects.toEqual(new BotBrokerActionError("denied"));
+    expect(sent).toHaveBeenCalledTimes(1);
+    // Without the standing rule the same send asks, as before.
+    state.standing = false; state.refused = false;
+    await expect(tools.call(binding, send)).resolves.toEqual({ ok: true, content: [{ type: "text", text: expect.stringContaining("asked to approve") }] });
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(await pending()).toHaveLength(1);
   });
 
   it("refuses to request approval for arguments the owner cannot see in full", async () => {

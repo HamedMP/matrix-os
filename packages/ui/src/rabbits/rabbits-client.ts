@@ -2,7 +2,7 @@
 // swaps this transport for the SDK; the namespace shape matches spec 2784 "SDK".
 import { z } from "zod/v4";
 import {
-  RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
+  RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitNeedGrantResponseSchema, RabbitNeedSnoozeResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
   HatchCommitResponseSchema, HatchDraftListResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
   RabbitTemplateListResponseSchema, RabbitRelationshipListResponseSchema, RabbitRoutineDayResponseSchema, type RabbitRoutineBlock, type RabbitRoutineSummary, RabbitRelationshipSchema, WarrenCardSchema,
@@ -65,6 +65,13 @@ export interface RabbitsClient {
   };
   /** One-click approve (FR-15) through the existing bot interaction route; it admits the continuation once. */
   approve(item: { chatId: string; interactionId: string; baseRevision: number }): Promise<void>;
+  /**
+   * R.10 "Grant and continue": saves the standing Allow the server derives from this pending approval, on the rabbit's
+   * profile at `baseRevision`. It does not approve the call; the caller approves next. A stale revision is a conflict.
+   */
+  grantNeed(rabbitId: string, itemId: string, baseRevision: number): Promise<RabbitMutation>;
+  /** R.10 "Ask me later": hides the item for an hour; what it stands for stays pending. */
+  snoozeNeed(rabbitId: string, itemId: string): Promise<{ itemId: string; snoozedUntil: string }>;
   activity(rabbitId: string, cursor?: string, signal?: AbortSignal): Promise<{ runs: RabbitRun[]; nextCursor: string | null }>;
   /** FR-19 selected run: tool steps and any pending approval. */
   runDetail(rabbitId: string, taskId: string, signal?: AbortSignal): Promise<RabbitRunDetail>;
@@ -259,6 +266,18 @@ export function createRabbitsClient(options: {
     async approve(item) {
       await send("POST", `/api/chats/${id(item.chatId)}/interactions/${id(item.interactionId)}/resolve`,
         { kind: "approval", baseRevision: item.baseRevision, decision: "approve" });
+    },
+    async grantNeed(rabbitId, itemId, baseRevision) {
+      try {
+        return { ok: true, profile: parse(RabbitNeedGrantResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/needs/items/${id(itemId)}/grant`, { baseRevision })).profile };
+      } catch (error: unknown) {
+        if (!(error instanceof RabbitsClientError) || error.code !== "conflict") throw error;
+        const current = error.current ?? parse(RabbitProfileResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/profile`)).profile;
+        return { ok: false, conflict: current };
+      }
+    },
+    async snoozeNeed(rabbitId, itemId) {
+      return parse(RabbitNeedSnoozeResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/needs/items/${id(itemId)}/snooze`, {}));
     },
     async skills(rabbitId, signal) {
       return parse(RabbitSkillsResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/skills`, signal)).skills;

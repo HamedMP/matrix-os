@@ -1,14 +1,14 @@
 import type { Context, Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import {
-  RABBIT_ACTIVITY_PAGE, RABBIT_RUN_STEPS_MAX, RabbitActivityQuerySchema, RabbitIdSchema, RabbitNeedsYouItemSchema, RabbitRunDetailSchema,
-  RabbitRunSchema, RabbitRunStepSchema, RabbitTaskIdSchema, approvalReviewFrom, blockedTaskItem, skillLevel,
-  type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill,
+  RABBIT_ACTIVITY_PAGE, RABBIT_RUN_STEPS_MAX, RabbitActivityQuerySchema, RabbitIdSchema, RabbitRunDetailSchema,
+  RabbitRunSchema, RabbitRunStepSchema, RabbitTaskIdSchema, approvalReviewFrom, skillLevel,
+  type RabbitRun, type RabbitSkill,
 } from "@matrix-os/contracts/rabbits";
-import { BotBlockedReasonSchema } from "@matrix-os/contracts/bots";
 import { MATRIX_RABBIT_ID, RabbitRoutineDayQuerySchema } from "@matrix-os/contracts/rabbits";
 import { projectRoutineDay } from "./routine-projection.js";
 import { RabbitError } from "./errors.js";
+import { jsonValue } from "./needs-routes.js";
 import type { RabbitService } from "./service.js";
 
 type Principal = { userId: string; scopes?: readonly string[] };
@@ -24,17 +24,6 @@ function pendingApproval(at: string) {
     AND i.kind = 'approval' AND i.status = 'pending' AND i.expires_at > ${at})`;
 }
 
-/** JSONB comes back parsed from pg and as text from some drivers; anything unreadable reviews in its chat. */
-function jsonValue(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  try {
-    return JSON.parse(value);
-  } catch (error: unknown) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
-  }
-}
-
 function toRun(row: RunRow): RabbitRun | null {
   const parsed = RabbitRunSchema.safeParse({
     taskId: row.task_id, startedAt: new Date(row.created_at).toISOString(),
@@ -45,7 +34,7 @@ function toRun(row: RunRow): RabbitRun | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** 3d.3 run history (FR-19, 50 per page) and measured skill bars (A6). */
+/** 3d.3 run history (FR-19, 50 per page) and measured skill bars (A6). R.10 Needs you lives in `needs-routes.ts`. */
 export function registerRabbitActivityRoutes(routes: Hono, options: {
   db: Kysely<unknown>;
   rabbits: RabbitService;
@@ -142,45 +131,6 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
         review: approvalReviewFrom(jsonValue(pending.payload)) } : null,
     });
     return json(context, detail);
-  });
-
-  /** R.10 Needs you: one item per blocking condition, each with one primary fix (FR-15). */
-  routes.get("/api/rabbits/:rabbitId/needs/items", async (context) => {
-    const { userId, rabbitId } = read(context);
-    await options.rabbits.get(userId, rabbitId);
-    const at = new Date().toISOString();
-    const interactions = await sql<{ interaction_id: string; chat_id: string; kind: string; revision: number | string; created_at: Date | string; preview: string | null; payload: unknown }>`
-      SELECT interaction_id, chat_id, kind, revision, created_at, payload->>'preview' AS preview, payload FROM bot_interactions
-      WHERE owner_id = ${userId} AND bot_id = ${rabbitId} AND status = 'pending' AND expires_at > ${at}
-        AND (blocking OR kind IN ('approval', 'account_choice', 'connect_request'))
-      ORDER BY created_at LIMIT 10`.execute(options.db);
-    const blocked = await sql<{ task_id: string; chat_id: string; blocked_reason: string; updated_at: Date | string }>`
-      SELECT task_id, chat_id, blocked_reason, updated_at FROM bot_tasks
-      WHERE owner_id = ${userId} AND bot_id = ${rabbitId} AND status = 'blocked' AND blocked_reason IS NOT NULL
-      ORDER BY updated_at LIMIT 10`.execute(options.db);
-    const items: RabbitNeedsYouItem[] = [];
-    for (const row of interactions.rows) {
-      const since = new Date(row.created_at).toISOString();
-      // The cause is a short summary; Approve is offered only with the whole action (`review`) in front of the owner.
-      const flat = row.preview?.replace(/\s+/g, " ").trim() ?? "";
-      const preview = flat.length > 200 ? `${flat.slice(0, 199)}…` : flat;
-      const review = row.kind === "approval" ? approvalReviewFrom(jsonValue(row.payload)) : null;
-      const item = row.kind === "approval"
-        ? { itemId: row.interaction_id, need: "permissions" as const, title: "Approve before it continues", cause: preview || "It wants to take a step that needs your OK.",
-          fix: { kind: "approve" as const, chatId: row.chat_id, interactionId: row.interaction_id, baseRevision: Number(row.revision), ...(review ? { review } : {}) }, since }
-        : row.kind === "question"
-          ? { itemId: row.interaction_id, need: "information" as const, title: "It has a question", cause: "It is waiting for your answer before it continues.",
-            fix: { kind: "answer" as const, chatId: row.chat_id }, since }
-          : { itemId: row.interaction_id, need: "access" as const, title: "It needs an account", cause: "Pick or connect the account it should use.",
-            fix: { kind: "connect" as const, chatId: row.chat_id }, since };
-      const parsed = RabbitNeedsYouItemSchema.safeParse(item);
-      if (parsed.success) items.push(parsed.data);
-    }
-    for (const row of blocked.rows) {
-      const reason = BotBlockedReasonSchema.safeParse(row.blocked_reason);
-      if (reason.success) items.push(blockedTaskItem({ taskId: row.task_id, chatId: row.chat_id, reason: reason.data, since: new Date(row.updated_at).toISOString() }));
-    }
-    return json(context, { items });
   });
 
   routes.get("/api/rabbits/:rabbitId/skills", async (context) => {

@@ -1,5 +1,5 @@
 import { sql, type Kysely } from "kysely";
-import { RabbitActionOverridesSchema, resolveActionRule, type RabbitActionOverrides, type RabbitActionRule, type RabbitAutonomy } from "@matrix-os/contracts/rabbits";
+import { RabbitActionOverridesSchema, isStandingGrantClass, resolveActionRule, type RabbitActionOverrides, type RabbitActionRule, type RabbitAutonomy } from "@matrix-os/contracts/rabbits";
 
 export interface RabbitActionInput { ownerId: string; botId: string; action: string; amountMicroUsd?: number }
 
@@ -37,6 +37,18 @@ export interface RabbitActionPolicy {
   snapshot(input: RabbitEffectInput): Promise<RabbitEffectSnapshot>;
   /** The effective rule alone. */
   check(input: RabbitActionInput): Promise<RabbitActionRule>;
+  /**
+   * R.10 "Grant and continue" at runtime: whether the owner's standing Allow for this rabbit answers a call of these
+   * classes, so it is not asked about. True only when every class is one a standing rule may answer
+   * (`isStandingGrantClass`), carries an Allow the owner saved on this rabbit (never just its level's default), and
+   * no owner or organization rule overrides it. No classes, no profile or unreadable rules: false.
+   */
+  standing(input: RabbitEffectInput): Promise<boolean>;
+  /**
+   * Whether "Grant and continue" may be offered for a call of these classes: null when saving an Allow for each would
+   * make `standing` true, otherwise why not. Read with the same rules `standing` reads.
+   */
+  grantable(input: RabbitEffectInput): Promise<null | "unclassified" | "risky" | "rules">;
 }
 
 const RULE_RANK = { allow: 0, ask: 1, deny: 2 } as const;
@@ -181,7 +193,23 @@ export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options
         orgDenies,
       });
     };
-    return { rule, paused: row?.paused === true, profiled: row !== undefined };
+    /** The rule the action would have with a saved Allow of its own: what is left is the owner's and the org's rules. */
+    const allowable = (action: string): boolean => overrides.success && row !== undefined && overrides.data[action]?.rule !== "deny"
+      && resolveActionRule({ level: row.autonomy, action, overrides: { ...overrides.data, [action]: { rule: "allow" } }, ownerRules, orgDenies }) === "allow";
+    const allowed = (action: string): boolean => overrides.success && overrides.data[action]?.rule === "allow"
+      && overrides.data[action]?.thresholdMicroUsd === undefined && allowable(action);
+    return { rule, allowable, allowed, paused: row?.paused === true, profiled: row !== undefined };
+  }
+  async function standing({ ownerId, botId, actions }: RabbitEffectInput): Promise<boolean> {
+    if (actions.length === 0 || !actions.every(isStandingGrantClass)) return false;
+    const profile = await read(ownerId, botId);
+    return actions.every(profile.allowed);
+  }
+  async function grantable({ ownerId, botId, actions }: RabbitEffectInput): Promise<null | "unclassified" | "risky" | "rules"> {
+    if (actions.length === 0) return "unclassified";
+    if (!actions.every(isStandingGrantClass)) return "risky";
+    const profile = await read(ownerId, botId);
+    return actions.every(profile.allowable) ? null : "rules";
   }
   async function decide({ ownerId, botId, action, amountMicroUsd }: RabbitActionInput): Promise<RabbitActionDecision> {
     const profile = await read(ownerId, botId);
@@ -191,7 +219,7 @@ export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options
     const profile = await read(ownerId, botId);
     return { paused: profile.paused, profiled: profile.profiled, rules: actions.map(action => profile.rule(action)) };
   }
-  return { decide, snapshot, check: async (input) => (await decide(input)).rule };
+  return { decide, snapshot, standing, grantable, check: async (input) => (await decide(input)).rule };
 }
 
 /** Whether a live rabbit is paused at this moment (FR-35). */

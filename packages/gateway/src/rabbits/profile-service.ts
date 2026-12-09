@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { ChatAgentInputFieldsSchema } from "@matrix-os/contracts";
 import {
   DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, isRabbitCharacterBlock, mergeRabbitInstructions, rabbitCharacterBlocks,
-  RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema, RabbitWorkHoursSchema,
+  RABBIT_PAUSED_INDEFINITELY, RabbitActionOverridesSchema, RabbitSlidersSchema, RabbitWorkHoursSchema,
   type RabbitGraphRef, type RabbitInstructionInput, type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
 } from "@matrix-os/contracts/rabbits";
 import type { Transaction } from "kysely";
@@ -322,6 +322,25 @@ export class RabbitProfileService {
   /** FR-16 human-only: the route rejects every token before this runs. */
   setAutonomy(ownerId: string, rabbitId: string, request: { baseRevision: number; autonomy: RabbitProfile["autonomy"]; overrides?: RabbitProfile["actionOverrides"] }): Promise<RabbitProfile> {
     return this.write(ownerId, rabbitId, request.baseRevision, { autonomy: request.autonomy, ...(request.overrides ? { actionOverrides: request.overrides } : {}) });
+  }
+
+  /**
+   * R.10 "Grant and continue", FR-16 human-only like `setAutonomy`: saves an Allow for each class beside the rules
+   * already set. The rules are read at `baseRevision` and written only if the profile is still at it, so a rule
+   * saved meanwhile is never overwritten. Classes that already carry a plain Allow are left alone; when all do,
+   * nothing is written and the revision is not consulted, so repeating a grant after a lost reply is harmless.
+   */
+  async allowActions(ownerId: string, rabbitId: string, baseRevision: number, actions: readonly string[]): Promise<{ profile: RabbitProfile; added: string[] }> {
+    const profile = await this.profile(ownerId, rabbitId);
+    const overrides = RabbitActionOverridesSchema.safeParse(profile.actionOverrides);
+    // Damaged rules read as Deny at runtime; they are repaired in Autonomy, never patched around here.
+    if (!overrides.success) throw new RabbitError("invalid_request");
+    const added = actions.filter((action) => overrides.data[action]?.rule !== "allow" || overrides.data[action]?.thresholdMicroUsd !== undefined);
+    if (added.length === 0) return { profile, added };
+    if (profile.revision !== baseRevision) throw new RabbitConflictError(profile);
+    const next = RabbitActionOverridesSchema.safeParse({ ...overrides.data, ...Object.fromEntries(added.map((action) => [action, { rule: "allow" }])) });
+    if (!next.success) throw new RabbitError("invalid_request");
+    return { profile: await this.write(ownerId, rabbitId, baseRevision, { actionOverrides: next.data }), added };
   }
 
   pause(ownerId: string, rabbitId: string, baseRevision: number, until?: string): Promise<RabbitProfile> {

@@ -11,7 +11,7 @@ export const RABBIT_STATE_LABEL: Record<RabbitState, string> = {
   working: "Working",
   needs_you: "Needs you",
   paused: "Paused",
-  offline: "Offline",
+  offline: "Computer offline",
   idle: "Idle",
   error: "Error",
 };

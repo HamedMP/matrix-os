@@ -92,6 +92,34 @@ export function resolveActionRule(input: ResolveActionRuleInput): RabbitActionRu
   return levelDefault(input.level, key);
 }
 
+/**
+ * R.10 "Grant and continue": the classes a standing Allow may answer in place of the owner's approval of each call,
+ * with the words the card shows for them. Every other class keeps its per-call approval whatever the rule says:
+ * the risky classes (messages to people outside, money, saved passwords, main) are never granted in one click.
+ */
+const STANDING_GRANT_COPY: Readonly<Record<string, string>> = {
+  push_code: "pushing code",
+  post_github_comment: "commenting on GitHub",
+  send_message: "sending messages",
+};
+export const RABBIT_STANDING_GRANT_CLASSES: readonly string[] = Object.keys(STANDING_GRANT_COPY);
+
+export function isStandingGrantClass(action: string): boolean {
+  return Object.hasOwn(STANDING_GRANT_COPY, action);
+}
+
+/**
+ * The card's grant line, from allowlisted words and the rabbit's name only: "Allow pushing code for Medic only".
+ * With no class to grant it names the single step: "Allow this one step for Medic".
+ */
+export function rabbitGrantLabel(input: { name: string; actionClasses: readonly string[] }): string {
+  const name = input.name.replace(/\s+/g, " ").trim().slice(0, 60) || "this rabbit";
+  const words = input.actionClasses.filter(isStandingGrantClass).map((action) => STANDING_GRANT_COPY[action]!);
+  if (words.length === 0) return `Allow this one step for ${name}`;
+  const list = words.length === 1 ? words[0]! : `${words.slice(0, -1).join(", ")} and ${words.at(-1)!}`;
+  return `Allow ${list} for ${name} only`;
+}
+
 export const RabbitAutonomyRequestSchema = z.object({
   baseRevision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   autonomy: RabbitAutonomySchema,

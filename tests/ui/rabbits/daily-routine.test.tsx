@@ -37,6 +37,20 @@ describe("DailyRoutine (R.7)", () => {
     expect(screen.getByText(/times in your time zone/)).toBeTruthy();
   });
 
+  it("starts the day at 06:00 and wraps the small hours to the end, like live Figma R.7", async () => {
+    const routineDay = vi.fn(async () => ({ blocks: [
+      { rabbitId: pixel.rabbitId, routineId: "rt_1", name: "Plan", at: "2026-12-08T06:00:00.000Z", active: true },
+      { rabbitId: pixel.rabbitId, routineId: "rt_2", name: "Lighthouse", at: "2026-12-08T02:00:00.000Z", active: true },
+    ], frequent: [] }));
+    const { container } = render(<DailyRoutine client={{ routineDay } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
+    const plan = (await screen.findByText("06:00 Plan")).closest<HTMLElement>(".matrix-rabbit-routine-block")!;
+    const lighthouse = screen.getByText("02:00 Lighthouse").closest<HTMLElement>(".matrix-rabbit-routine-block")!;
+    expect(parseFloat(plan.style.left)).toBe(0);
+    expect(parseFloat(lighthouse.style.left)).toBeCloseTo((20 / 24) * 100, 3);
+    const axis = [...container.querySelectorAll(".matrix-rabbit-routine-axis span")].map((label) => label.textContent);
+    expect(axis).toEqual(["06:00", "09:00", "12:00", "15:00", "18:00", "21:00", "00:00", "03:00"]);
+  });
+
   it("says when nothing runs that day", async () => {
     render(<DailyRoutine client={{ routineDay: vi.fn(async () => ({ blocks: [], frequent: [] })) } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
     expect(await screen.findByText("No routines run on this day.")).toBeTruthy();

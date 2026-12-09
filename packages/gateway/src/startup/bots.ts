@@ -331,6 +331,7 @@ export async function startBots(options: {
   const integrationTools = integrationClient
     ? createBotIntegrationTools({ client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
       assertEffect: (binding, args) => rabbitActionGate.assertEffect(binding, { capability: "integration.call", args }),
+      standing: (binding, args) => rabbitActionGate.standing(binding, { capability: "integration.call", args }),
       assertSharedAttachmentSource: createSharedAttachmentSource({ roots: options.executionRoots, group: options.group }) })
     : undefined;
   const connections = integrationClient && integrationTools
@@ -494,6 +495,7 @@ export async function startBots(options: {
   const githubDeveloper = createBotGithubDeveloperTools({ transact, now: options.now, service: githubDeveloperService,
     authorizeManaged: (binding, request, plan, signal) => ownerTools.authorizeGithub(binding, request, plan, signal),
     assertEffect: (binding, request) => rabbitActionGate.assertEffect(binding, request),
+    standing: (binding, request) => rabbitActionGate.standing(binding, request),
   });
   let forgetRun: (runId: string) => void = () => undefined;
   const inputHistory = createBotInputHistoryReader(options.repository);

@@ -1,7 +1,9 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useContext, useRef, useState, type FormEvent } from "react";
 import type { RabbitSummary, WarrenSummary } from "@matrix-os/contracts/rabbits";
 import { LayoutGrid, Plus, Search } from "lucide-react";
 import { Button } from "../Button.js";
+import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
+import { RabbitStudioPresentation } from "./studio-rabbit-navigation.js";
 import { Input } from "../Input.js";
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { RabbitStatusDot } from "./RabbitStatePill.js";
@@ -13,6 +15,7 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   onOpenWarren?: (warrenId: string) => void; onNewWarren?: (name: string) => Promise<string | null>;
 }) {
   const [naming, setNaming] = useState<string | null>(null);
+  const studio = useContext(RabbitStudioPresentation);
   const [failure, setFailure] = useState<string | null>(null);
   // One create at a time: a second Enter while the first is saving does nothing.
   const creating = useRef(false);
@@ -51,7 +54,7 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
         })}
       </ul>
       {onNewWarren ? (naming === null
-        ? <Button variant="ghost" size="sm" className="matrix-rabbits-navigation-action" onClick={() => setNaming("")}>
+        ? <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbits-navigation-action" onClick={() => setNaming("")}>
           <Plus aria-hidden="true" size={14} />New warren
         </Button>
         : <form onSubmit={(event) => void submit(event)}>
@@ -63,7 +66,11 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   );
 }
 
-export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount }: {
+export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount, currentAction, search: controlledSearch }: {
+  /** Controlled search query; omitted, the sidebar keeps its own. */
+  search?: { query: string; onQueryChange: (query: string) => void };
+  /** Which navigation row is the open page (R.5b New rabbit, 34.1 Rabbit templates). */
+  currentAction?: "new" | "templates";
   /** Size of the template catalog (R.1 "Rabbit templates · 24"); omitted until it loads. */
   templateCount?: number;
   warrens?: readonly WarrenSummary[];
@@ -77,7 +84,11 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
   onTemplates?: () => void;
   onHatchByChat?: () => void;
 }) {
-  const [query, setQuery] = useState("");
+  const [ownQuery, setOwnQuery] = useState("");
+  // The host may hold the query so it survives the sidebar moving between the inline panel and the Studio rail.
+  const query = controlledSearch?.query ?? ownQuery;
+  const setQuery = controlledSearch?.onQueryChange ?? setOwnQuery;
+  const studio = useContext(RabbitStudioPresentation);
   const search = query.trim().toLowerCase();
   const matches = rabbits.filter((rabbit) => !search || [rabbit.name, rabbit.handle, rabbit.career].some((value) => value.toLowerCase().includes(search)));
   const personal = matches.filter((rabbit) => rabbit.scope === "personal");
@@ -97,13 +108,13 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
   );
   return (
     <nav className="matrix-rabbits-sidebar" aria-label="Rabbits">
-      <div className="matrix-rabbits-search">
+      {studio ? <SidebarSearch value={query} onChange={setQuery} placeholder="Search rabbits" /> : <div className="matrix-rabbits-search">
         <Search aria-hidden="true" size={14} />
         <Input type="search" aria-label="Search rabbits" placeholder="Search rabbits" value={query} onChange={(event) => setQuery(event.target.value)}
           style={{ background: "var(--bg-hover, var(--secondary))", border: 0, borderRadius: 8, height: 28, padding: "0 8px 0 28px", fontSize: 13 }} />
-      </div>
+      </div>}
       {onNewRabbit ? <div className="matrix-rabbits-new">
-        <Button variant="ghost" size="sm" className="matrix-rabbits-navigation-action" onClick={onNewRabbit}>
+        <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbits-navigation-action" aria-current={currentAction === "new" ? "page" : undefined} onClick={onNewRabbit}>
           <Plus aria-hidden="true" size={14} />New rabbit
         </Button>
         {onHatchByChat ? <Button variant="ghost" size="sm" onClick={onHatchByChat}>hatch by chat</Button> : null}
@@ -115,7 +126,7 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
       {org.length ? <><h2 className="matrix-rabbits-sidebar-heading">Org rabbits</h2><ul>{org.map(row)}</ul></> : null}
       {onTemplates ? <>
         <h2 className="matrix-rabbits-sidebar-heading">Templates</h2>
-        <Button variant="ghost" size="sm" className="matrix-rabbits-navigation-action" onClick={onTemplates}>
+        <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbits-navigation-action" aria-current={currentAction === "templates" ? "page" : undefined} onClick={onTemplates}>
           <LayoutGrid aria-hidden="true" size={14} />Rabbit templates{templateCount ? ` · ${templateCount}` : ""}
         </Button>
       </> : null}

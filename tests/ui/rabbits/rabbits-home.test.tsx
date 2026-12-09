@@ -75,6 +75,39 @@ describe("Rabbits computer ownership", () => {
     expect(first.drafts.list).toHaveBeenCalledOnce();
   });
 
+  it("does not mention a draft when templates were opened on another computer (UI review nit)", async () => {
+    const first = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    const second = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    const { rerender } = render(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client: first }]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Templates" }));
+    await act(async () => { rerender(<RabbitsHome computers={[{ id: "computer:other", label: "Other", client: second }]} />); });
+    expect(screen.getByText("Switch back to the computer where you opened templates.")).toBeTruthy();
+    expect(screen.queryByText(/this draft/)).toBeNull();
+  });
+
+  it("marks the sidebar's Rabbit templates row as the current page while templates are open (34.1)", async () => {
+    const client = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    render(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client }]} />);
+    const sidebar = await screen.findByRole("navigation", { name: "Rabbits" });
+    const row = within(sidebar).getByRole("button", { name: /Rabbit templates/ });
+    expect(row.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(row);
+    await waitFor(() => expect(within(sidebar).getByRole("button", { name: /Rabbit templates/ }).getAttribute("aria-current")).toBe("page"));
+    expect(within(sidebar).getByRole("button", { name: /New rabbit/ }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("keeps the sidebar search query when the sidebar moves into the Studio rail and back (UI review nit)", async () => {
+    const client = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    const computers = [{ id: "computer:main", label: "Main", client }];
+    const rail = document.createElement("div");
+    document.body.appendChild(rail);
+    const { rerender } = render(<RabbitsHome computers={computers} navigationTarget={null} />);
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search rabbits" }), { target: { value: "pix" } });
+    await act(async () => { rerender(<RabbitsHome computers={computers} navigationTarget={rail} />); });
+    expect(within(rail).getByRole("searchbox", { name: "Search rabbits" })).toHaveProperty("value", "pix");
+    rail.remove();
+  });
+
   it("passes the profile's owning computer and chat ID to the host", async () => {
     const onOpenChat = vi.fn();
     const client = profileClient(async () => [{

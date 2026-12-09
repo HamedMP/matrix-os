@@ -1,7 +1,9 @@
-import { useCallback, useId, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useId, useState, type KeyboardEvent } from "react";
 import { DEFAULT_RABBIT_SLIDERS, HATCH_STEPS, compileRabbitInstructions, type HatchCommitResponse, type HatchDraftPayload, type HatchStep } from "@matrix-os/contracts/rabbits";
 import type { RabbitsClient } from "../rabbits-client.js";
 import { useHatchDraft } from "../use-hatch-draft.js";
+import { Button } from "../../Button.js";
+import { RabbitStudioPresentation } from "../studio-rabbit-navigation.js";
 import { EggAnimation } from "./EggAnimation.js";
 import { prefersReducedMotion } from "./motion.js";
 import { LivePreviewCard } from "./LivePreviewCard.js";
@@ -26,6 +28,13 @@ function HatchReview({ payload, rabbits }: { payload: HatchDraftPayload; rabbits
       {slack ? <div><dt>Slack</dt><dd>{slack}</dd></div> : null}
     </dl>
   </section>;
+}
+
+/** A draft named by its name, else a bounded purpose, else "Untitled rabbit" (UI review P2-3). */
+function draftLabel(choice: { payload: HatchDraftPayload }): string {
+  const text = choice.payload.name?.trim() || choice.payload.purpose?.trim();
+  if (!text) return "Untitled rabbit";
+  return text.length > 40 ? `${text.slice(0, 39)}…` : text;
 }
 
 function StepBody({ hatch, rabbits }: { hatch: ReturnType<typeof useHatchDraft>; rabbits: readonly ReportsToRabbit[] }) {
@@ -89,6 +98,8 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
   onCancel: () => void;
 }) {
   const hatch = useHatchDraft(client, templateId ? { templateId } : {});
+  const studio = useContext(RabbitStudioPresentation);
+  const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
   const rabbits = useReportsToRabbits(client);
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
@@ -137,9 +148,17 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
             <div className="matrix-rabbits-stale" role="alert">
               {hatch.error}
               {hatch.resumeChoices.map((choice) => (
-                <button key={choice.draftId} type="button" className="matrix-rabbit-back" onClick={() => hatch.resumeDraft(choice)}>
-                  Resume {choice.payload.name || choice.payload.purpose || `untitled ${choice.source} rabbit`}
-                </button>
+                <span key={choice.draftId} className="matrix-hatch-draft-choice">
+                  {confirmDiscard === choice.draftId ? <>
+                    <span>Discard {draftLabel(choice)}? This can't be undone.</span>
+                    <Button size="sm" variant="secondary" tone={studio ? "studio" : undefined} onClick={() => setConfirmDiscard(null)}>Keep</Button>
+                    <Button size="sm" variant="destructive" tone={studio ? "studio" : undefined}
+                      onClick={() => { setConfirmDiscard(null); void hatch.discardChoice(choice); }}>Yes, discard</Button>
+                  </> : <>
+                    <Button size="sm" variant="secondary" tone={studio ? "studio" : undefined} onClick={() => hatch.resumeDraft(choice)}>Resume {draftLabel(choice)}</Button>
+                    <Button size="sm" variant="ghost" tone={studio ? "studio" : undefined} onClick={() => setConfirmDiscard(choice.draftId)}>Discard {draftLabel(choice)}</Button>
+                  </>}
+                </span>
               ))}
               {!hatch.ready && !hatch.resumeChoices.length ? <button type="button" className="matrix-rabbit-back" onClick={hatch.retryStart}>Try again</button> : null}
             </div>

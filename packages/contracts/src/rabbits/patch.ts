@@ -57,6 +57,16 @@ export const RabbitPauseRequestSchema = z.object({ baseRevision: Revision, until
 export const RabbitRevisionRequestSchema = z.object({ baseRevision: Revision }).strict();
 export const RABBIT_PAUSED_INDEFINITELY = "9999-12-31T00:00:00.000Z";
 
+/**
+ * R.10 "Grant and continue", first half: the standing Allow is saved against the profile's `baseRevision`
+ * (RabbitRevisionRequestSchema). `added` lists the classes this call allowed; empty when they were allowed already.
+ * The pending call itself is then approved through its interaction, like "Grant once".
+ */
+export const RabbitNeedGrantResponseSchema = z.object({
+  profile: RabbitProfileSchema,
+  added: z.array(z.string().regex(/^[a-z_]{1,32}$/)).max(4),
+}).strict();
+
 /** A conflict answers with the server's current profile so the client can offer "Use mine / Use theirs". */
 export const RabbitConflictBodySchema = z.object({
   code: z.literal("conflict"),

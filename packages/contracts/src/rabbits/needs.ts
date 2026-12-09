@@ -120,6 +120,41 @@ export function approvalReviewFrom(payload: unknown): RabbitApprovalReview | nul
   return review.success ? review.data : null;
 }
 
+/**
+ * Why an approval can only be granted once: the call maps to no rabbit action class (`unclassified`), one of its
+ * classes is never granted in one click (`risky`), or the owner's or the organization's rules or this rabbit's own
+ * "Never" forbid allowing it (`rules`).
+ */
+export const RABBIT_GRANT_ONCE_REASONS = ["unclassified", "risky", "rules"] as const;
+
+/**
+ * R.10 fix strip for an approval. "Grant once" approves the pending call. "Grant and continue" is offered only when
+ * `persistent`: it first records a standing Allow for `actionClasses` on this rabbit alone, after which calls of
+ * those classes stop asking. Derived on the server from the pending call, never from the client.
+ */
+export const RabbitNeedGrantSchema = z.object({
+  persistent: z.boolean(),
+  /** The classes "Grant and continue" allows; empty when it is not offered. */
+  actionClasses: z.array(z.string().regex(/^[a-z_]{1,32}$/)).max(4),
+  /** The grant line, from allowlisted words and the rabbit's name; never the call's arguments. */
+  label: z.string().min(1).max(160),
+  /** Present exactly when `persistent` is false. */
+  onceOnly: z.enum(RABBIT_GRANT_ONCE_REASONS).optional(),
+}).strict().refine((grant) => grant.persistent === (grant.onceOnly === undefined) && grant.persistent === (grant.actionClasses.length > 0),
+  { message: "Invalid grant" });
+export type RabbitNeedGrant = z.infer<typeof RabbitNeedGrantSchema>;
+
+/** A Needs you item ID: the interaction or the blocked task it stands for. */
+export const RabbitNeedItemIdSchema = z.string().regex(/^(in|task)_[A-Za-z0-9_-]{8,64}$/);
+
+/** "Ask me later" hides an item from its owner for this long; what it stands for stays pending. */
+export const RABBIT_NEED_SNOOZE_MS = 60 * 60 * 1000;
+export const RabbitNeedSnoozeRequestSchema = z.object({}).strict();
+export const RabbitNeedSnoozeResponseSchema = z.object({
+  itemId: RabbitNeedItemIdSchema,
+  snoozedUntil: z.iso.datetime({ offset: true }),
+}).strict();
+
 /** R.10 item: a title, a cause and one fix. IDs and allowlisted copy only. */
 export const RabbitNeedsYouItemSchema = z.object({
   itemId: z.string().min(1).max(80),
@@ -134,6 +169,8 @@ export const RabbitNeedsYouItemSchema = z.object({
     baseRevision: z.number().int().min(1).optional(),
     /** For approve: the whole action when it fits inline. Absent, the owner reviews it in its chat (no one-click Approve). */
     review: RabbitApprovalReviewSchema.optional(),
+    /** For approve with a `review`: what the fix strip grants. Absent on items from an older host bundle. */
+    grant: RabbitNeedGrantSchema.optional(),
   }).strict(),
   since: z.iso.datetime({ offset: true }),
 }).strict();
