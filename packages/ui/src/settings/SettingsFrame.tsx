@@ -68,7 +68,7 @@ export function SettingsPageArea({ activeId, context, onClose, ...registry }: Re
         <span>Settings</span>
         <span aria-hidden="true"> / </span>
         <span className="mx-settings-breadcrumb__current">{active.label}</span>
-        {onClose && <IconButton className="mx-settings-breadcrumb__close" icon={X} label="Close Settings" onClick={onClose} />}
+        {onClose && <IconButton className="mx-settings-breadcrumb__close" icon={X} label="Close settings" onClick={onClose} />}
       </header>
       <div className="mx-settings-scroll">
         <div className="mx-settings-column">
@@ -87,6 +87,7 @@ export interface SettingsFrameProps extends RegistryProps {
   context: SettingsHostContext;
   /** Shown at the bottom of the nav (the Web account menu). */
   navFooter?: ReactNode;
+  onClose?: () => void;
 }
 
 /**
@@ -95,13 +96,13 @@ export interface SettingsFrameProps extends RegistryProps {
  * column. Electron Desktop places SettingsRegistryNav in its own sidebar and
  * SettingsPageArea in the pane, so both surfaces list the same pages.
  */
-export function SettingsFrame({ activeId, onNavigate, context, navFooter, ...registry }: SettingsFrameProps) {
+export function SettingsFrame({ activeId, onNavigate, context, navFooter, onClose, ...registry }: SettingsFrameProps) {
   const pages = useVisibleSettingsPages(registry);
-  if (pages.length === 0) return <SettingsPageArea activeId={activeId} context={context} {...registry} />;
+  if (pages.length === 0) return <SettingsPageArea activeId={activeId} context={context} onClose={onClose} {...registry} />;
   return (
     <div className="mx-settings-frame">
       <SettingsRegistryNav activeId={activeId} onNavigate={onNavigate} footer={navFooter} {...registry} />
-      <SettingsPageArea activeId={activeId} context={context} {...registry} />
+      <SettingsPageArea activeId={activeId} context={context} onClose={onClose} {...registry} />
     </div>
   );
 }

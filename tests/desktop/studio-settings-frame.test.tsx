@@ -54,7 +54,7 @@ describe("Electron Settings with the Studio v2 frame", () => {
     act(() => activateStudioTab(settings));
     const page = await screen.findByText("Electron agents page");
     const header = page.closest(".mx-settings-main")!.querySelector("header")!;
-    fireEvent.click(within(header).getByRole("button", { name: "Close Settings" }));
+    fireEvent.click(within(header).getByRole("button", { name: "Close settings" }));
     expect(useTabs.getState().activeTabId).toBe(previous);
     expect(useTabs.getState().tabs.map((tab) => tab.id)).not.toContain(settings);
   });

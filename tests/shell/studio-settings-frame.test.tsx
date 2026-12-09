@@ -108,6 +108,18 @@ describe("Settings panel with the Studio v2 frame", () => {
     expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
   });
 
+  it("dismisses the Web overlay from the breadcrumb and respects a locked close", async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const onOpenChange = vi.fn();
+    const view = render(<Settings open onOpenChange={onOpenChange} />);
+    await screen.findByText("Agents and providers settings");
+    const header = screen.getByText("Settings", { selector: "span" }).closest("header")!;
+    fireEvent.click(within(header).getByRole("button", { name: "Close settings" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    view.rerender(<Settings open closeDisabled onOpenChange={onOpenChange} />);
+    expect(within(header).queryByRole("button", { name: "Close settings" })).toBeNull();
+  });
+
   it("keeps the account menu in the frame, and a plain header on Web Mobile", async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
     const { unmount } = render(<Settings open onOpenChange={() => {}} />);

@@ -28,12 +28,12 @@
 .mx-settings-nav__badge, .mx-settings-nav__count { font-size: 11px; color: var(--muted-foreground, #6b6b6b); }
 .mx-settings-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .mx-settings-breadcrumb {
-  display: flex; gap: 6px; padding: 14px 20px; font-size: 13px; color: var(--muted-foreground, #6b6b6b);
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 48px;
+  padding: 8px 12px 8px 20px; font-size: 13px; color: var(--muted-foreground, #6b6b6b);
   border-bottom: 1px solid var(--border, #e4e4e4);
 }
 .mx-settings-breadcrumb__current { color: var(--foreground, #1a1a1a); }
 .mx-settings-breadcrumb__close { margin-inline-start: auto; }
-.mx-settings-breadcrumb:has(.mx-settings-breadcrumb__close) { box-sizing: border-box; min-height: 48px; align-items: center; padding: 8px 12px 8px 20px; }
 .mx-settings-scroll { overflow-y: auto; flex: 1; min-height: 0; padding: 28px 20px 48px; }
 .mx-settings-column { width: 100%; max-width: 720px; margin: 0 auto; }
 .mx-settings-card { border: 1px solid var(--border, #e4e4e4); border-radius: 12px; background: var(--card, #fff); margin-bottom: 24px; }

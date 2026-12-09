@@ -435,6 +435,7 @@ function SettingsFrame({
                 onNavigate={setStudioSection}
                 flagOn={settingsFlagOn}
                 navFooter={<SettingsAccountFooter />}
+                onClose={mobile || closeDisabled ? undefined : () => onOpenChange(false)}
                 context={{
                   open, mobile, billingActive, billingMode,
                   onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
