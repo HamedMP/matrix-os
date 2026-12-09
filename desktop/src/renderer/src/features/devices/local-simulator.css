@@ -1,7 +1,7 @@
 .mx-simulator { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--studio-text-primary); }
-.mx-simulator-controls { position: absolute; z-index: 1; inset: 6px 8px auto auto; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); }
-.mx-simulator-controls select { min-width: 0; text-overflow: ellipsis; color: var(--studio-text-muted); background: var(--studio-surface-sunken); border: 0; font: inherit; font-size: 12px; cursor: pointer; }
-.mx-simulator-controls select:focus-visible { outline: 2px solid currentColor; }
+.mx-simulator-controls { display: flex; align-items: center; gap: 6px; min-height: 36px; padding-inline: 8px; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-base); }
+.mx-simulator-controls:empty { display: none; }
+.mx-simulator-controls > span { margin-inline-start: auto; font-size: 11px; color: var(--studio-text-muted); }
 .mx-simulator-stage { display: grid; flex: 1; min-height: 0; place-items: center; container-type: size; padding: 24px 16px; background: var(--studio-surface-sunken); }
 .mx-simulator-stage p { max-width: 30ch; text-align: center; font-size: 13px; color: var(--studio-text-muted); }
 .mx-simulator-phone { box-sizing: border-box; width: min(220px, 100cqw, 50cqh); aspect-ratio: 1 / 2; overflow: hidden; border: 6px solid var(--studio-border-strong); border-radius: 36px; background: var(--studio-surface-base); }

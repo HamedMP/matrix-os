@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
-import { IconButton } from "@matrix-os/ui/studio";
+import { useEffect, useRef, useState } from "react";
+import { LockKeyhole, RefreshCw } from "lucide-react";
+import { IconButton, Menu } from "@matrix-os/ui/studio";
+import { Button } from "@matrix-os/ui";
 import type { LocalSimulatorSource } from "../../../../shared/local-simulator-ipc";
 import { invoke } from "../../lib/operator";
 import { useStudioLifecycleEnabled } from "../settings/studio-lifecycle-flag";
@@ -12,34 +13,57 @@ const localSource: LocalSimulatorSource = {
 };
 
 function VisiblePreview({ source }: { source: LocalSimulatorSource }) {
-  const [loaded, setLoaded] = useState<{ revision: number; inventory: Awaited<ReturnType<LocalSimulatorSource["list"]>> }>();
+  const [inventory, setInventory] = useState<Awaited<ReturnType<LocalSimulatorSource["list"]>>>();
   const [selection, setSelection] = useState("");
-  const [revision, setRevision] = useState(0);
-  const [frame, setFrame] = useState<{ id: string; revision: number; image: string | null }>();
-  const inventory = loaded?.revision === revision ? loaded.inventory : undefined;
+  const [frame, setFrame] = useState<{ id: string; image: string | null }>();
+  const refresh = useRef<() => void>(() => undefined);
   const device = inventory?.status === "ready"
     ? inventory.devices.find(item => item.id === selection) ?? inventory.devices[0]
     : undefined;
-  const id = device?.id;
-
   useEffect(() => {
     let current = true;
-    void source.list().then(inventory => { if (current) setLoaded({ revision, inventory }); }, () => {
-      if (current) setLoaded({ revision, inventory: { status: "unavailable" } });
-    });
-    return () => { current = false; };
-  }, [source, revision]);
+    let running = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      if (!current || running || document.hidden) return;
+      clearTimeout(timer);
+      running = true;
+      let delay = 2000;
+      try {
+        const next = await source.list();
+        if (!current || document.hidden) return;
+        if (next.status === "busy") { delay = 350; return; }
+        setInventory(next);
+        if (next.status !== "ready") { delay = 0; setFrame(undefined); return; }
+        const selected = next.devices.find(item => item.id === selection) ?? next.devices[0];
+        if (!selected) { setFrame(undefined); return; }
+        const result = await source.capture(selected.id);
+        if (!current || document.hidden) return;
+        if (result.status === "busy") { delay = 350; return; }
+        setFrame({ id: selected.id, image: result.status === "ready" ? result.image : null });
+      } catch (error) {
+        if (current) {
+          console.warn("[simulator] preview read failed", error instanceof Error ? error.name : "UnknownError");
+          setInventory({ status: "unavailable" });
+          setFrame(undefined);
+        }
+        delay = 0;
+      } finally {
+        running = false;
+        if (current && delay && !document.hidden) timer = setTimeout(read, delay);
+      }
+    }
+    function visibility() {
+      if (document.hidden) { clearTimeout(timer); setFrame(undefined); }
+      else void read();
+    }
+    refresh.current = () => { void read(); };
+    document.addEventListener("visibilitychange", visibility);
+    void read();
+    return () => { current = false; clearTimeout(timer); document.removeEventListener("visibilitychange", visibility); };
+  }, [source, selection]);
 
-  useEffect(() => {
-    if (!id) return;
-    let current = true;
-    void source.capture(id).then(result => {
-      if (current) setFrame({ id, revision, image: result.status === "ready" ? result.image : null });
-    }, () => { if (current) setFrame({ id, revision, image: null }); });
-    return () => { current = false; };
-  }, [id, source, revision]);
-
-  const image = frame?.id === id && frame?.revision === revision ? frame.image : undefined;
+  const image = frame?.id === device?.id ? frame?.image : undefined;
   let status = "Loading simulators…";
   if (inventory?.status === "unsupported") status = "iOS Simulator requires a Mac with Xcode.";
   else if (inventory?.status === "busy") status = "Simulator is busy. Refresh to try again.";
@@ -49,12 +73,15 @@ function VisiblePreview({ source }: { source: LocalSimulatorSource }) {
     else status = image === null ? "Couldn’t load the simulator screen. Refresh to try again." : "Loading simulator screen…";
   }
   return <section className="mx-simulator" aria-label="Local simulator preview">
-    <div className="mx-simulator-controls">
-        {device && inventory?.status === "ready" ? <select aria-label="Simulator device" value={device.id} onChange={event => setSelection(event.target.value)}>
-          {inventory.devices.map(item => <option key={item.id} value={item.id}>{item.name} · {item.os}</option>)}
-        </select> : null}
-      {inventory?.status !== "unsupported" && <IconButton icon={RefreshCw} label="Refresh simulator" onClick={() => setRevision(n => n + 1)} />}
-    </div>
+    <header className="mx-simulator-controls">
+      {inventory?.status !== "unsupported" && <IconButton icon={RefreshCw} label="Refresh simulator" onClick={() => refresh.current()} />}
+      {device && inventory?.status === "ready" && <>
+        <LockKeyhole size={12} aria-hidden />
+        <Menu label="Simulator devices" trigger={<Button tone="studio" variant="ghost" size="sm" aria-label="Simulator device">{device.name} · {device.os}</Button>}
+          sections={[{ id: "devices", items: inventory.devices.map(item => ({ id: item.id, label: item.name + " · " + item.os, onSelect: () => setSelection(item.id) })) }]} />
+        <span>Simulator · This Mac</span>
+      </>}
+    </header>
     <div className="mx-simulator-stage">
       {device && image ? <div className="mx-simulator-phone">
         <img src={image} alt={device.name + " simulator screen"} />
