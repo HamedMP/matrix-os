@@ -17,7 +17,8 @@ export interface ComputeOnboardingFlowProps {
   client: ComputeNodesClient;
   initial?: ComputeStep;
   /** Hosts with their own breadcrumb (the Settings frame) hide ours. */
-  showCrumbs?: boolean;
+  /** "after-entry": no trail on the Add step (a host frame already names it), a trail on the steps after it. */
+  showCrumbs?: boolean | "after-entry";
   /** Prefix for our breadcrumb, e.g. ["Settings"]. */
   crumbRoot?: readonly string[];
   loadImportHint?: (nodeId: string, signal: AbortSignal) => Promise<ImportHint | null>;
@@ -31,7 +32,8 @@ export interface ComputeOnboardingFlowProps {
  */
 export function ComputeOnboardingFlow({ client, initial = "add", showCrumbs = true, crumbRoot = [], loadImportHint, onHostAction, embedded }: ComputeOnboardingFlowProps) {
   const [view, setView] = useState<View>({ step: initial });
-  const crumbs = showCrumbs ? [...crumbRoot, ...CRUMBS[view.step]] : undefined;
+  const trail = showCrumbs === "after-entry" ? view.step !== "add" : showCrumbs;
+  const crumbs = trail ? [...crumbRoot, ...CRUMBS[view.step]] : undefined;
   const go = (step: ComputeStep) => setView({ step });
 
   if (view.step === "pair") {

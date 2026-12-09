@@ -1,0 +1,66 @@
+// @vitest-environment jsdom
+// Figma 87.3 `3381:231989` (integration lead's QA receipt, 17e4ab029c): a real platform node read only "Free" under
+// its name, the card actions were filled buttons, and inside Settings the list had no "Settings / Computers" trail.
+import React from "react";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ComputeNodesClient } from "@matrix-os/client";
+import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
+import { ComputeNodesList, createComputeNodesFixtureClient } from "../../../packages/ui/src/compute-onboarding/index.js";
+
+const fixture = createComputeNodesFixtureClient();
+vi.mock("../../../packages/ui/src/compute-onboarding/default-client.js", async (load) => ({
+  ...(await load<object>()),
+  computeNodesClient: () => fixture,
+}));
+const { AddComputerSettingsPage } = await import("../../../packages/ui/src/compute-onboarding/surfaces.js");
+
+afterEach(cleanup);
+
+/** What the platform projection sends today: the OS family it observed, no version, machine type or latency. */
+async function platformNode(): Promise<ComputeNode> {
+  const [first] = await fixture.list();
+  return { ...first!, os: "linux", osLabel: null, hardwareLabel: null, latencyMs: null, transport: "ssh" };
+}
+function clientWith(node: ComputeNode): ComputeNodesClient {
+  return { ...fixture, list: async () => [node] };
+}
+
+describe("Computers list (87.3) from real platform data", () => {
+  it("names the observed OS family when the node reported no version", async () => {
+    render(<ComputeNodesList client={clientWith(await platformNode())} />);
+    const card = await screen.findByTestId("compute-node");
+    expect(within(card).getByText("Linux · Free")).toBeTruthy();
+    // No measured latency: the chip shows the transport alone rather than an invented number.
+    expect(within(card).getByText("SSH (ed25519)")).toBeTruthy();
+  });
+
+  it("keeps the reported version and machine type when the node sends them", async () => {
+    render(<ComputeNodesList client={clientWith({ ...(await platformNode()), osLabel: "Ubuntu 24.04", hardwareLabel: "Laptop", latencyMs: 18 })} />);
+    const card = await screen.findByTestId("compute-node");
+    expect(within(card).getByText("Ubuntu 24.04 · Laptop · Free")).toBeTruthy();
+    expect(within(card).getByText("SSH (ed25519) · 18 ms")).toBeTruthy();
+  });
+
+  it("draws Configure, Update and Remove as outlined buttons", async () => {
+    render(<ComputeNodesList client={clientWith(await platformNode())} />);
+    const card = await screen.findByTestId("compute-node");
+    for (const name of ["Configure", "Update", "Remove"]) {
+      expect(within(card).getByRole("button", { name }).getAttribute("data-variant")).toBe("outline");
+    }
+  });
+});
+
+describe("Settings › Add a computer in-page trail", () => {
+  it("shows Settings / Computers on the list the Settings header does not name", async () => {
+    render(<AddComputerSettingsPage tab="computers" />);
+    await screen.findByText(/^Computers \(/);
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toBe("Settings / Computers");
+  });
+
+  it("adds no second trail on the Add step, which the Settings header already names", async () => {
+    render(<AddComputerSettingsPage />);
+    await screen.findByRole("heading", { name: "Add a computer" });
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+  });
+});

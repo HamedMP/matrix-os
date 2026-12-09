@@ -15,7 +15,7 @@ export function computeStepForSettingsTab(tab: string | undefined): ComputeStep 
   return tab === "issues" || tab === "computers" ? tab : "add";
 }
 
-/** Settings › Add a computer: the Settings frame draws the breadcrumb. */
+/** Settings › Add a computer: the Settings frame names the Add step; later steps (Computers, Diagnostics) carry their own trail (87.3). */
 export function AddComputerSettingsPage({ tab }: SettingsPageProps) {
-  return <ComputeOnboardingFlow client={computeNodesClient()} initial={computeStepForSettingsTab(tab)} showCrumbs={false} embedded />;
+  return <ComputeOnboardingFlow client={computeNodesClient()} initial={computeStepForSettingsTab(tab)} showCrumbs="after-entry" crumbRoot={["Settings"]} embedded />;
 }

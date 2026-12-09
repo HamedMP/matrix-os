@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComputeNodesClient } from "@matrix-os/client";
-import type { ComputeNode, ComputeOs, ReadinessCheck } from "@matrix-os/contracts/compute-nodes";
+import type { ComputeNode, ReadinessCheck } from "@matrix-os/contracts/compute-nodes";
 import { Button } from "../Button";
 import { relativeAge } from "../studio/model/current-computer.js";
 import { studioHost } from "../studio/registry/studio-host.js";
 import { ReadinessChecklist } from "./ReadinessChecklist.js";
+import { OS_NAME } from "./compute-model.js";
 import { useLiveRefresh } from "../mission-control/use-live-refresh.js";
 
-const OS_NAME: Record<ComputeOs, string> = { linux: "Linux", macos: "macOS", windows_wsl: "Windows (WSL)", raspberry_pi: "Raspberry Pi" };
 const READINESS_REFRESH_MS = 15_000;
 const gb = (bytes: number) => Math.round(bytes / 1e9);
 
