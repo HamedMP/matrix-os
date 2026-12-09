@@ -25,8 +25,13 @@ it("serves ordinary enrollment without managed networking installed", async () =
   const revisions = sql<{ scope: string; generation: number; fingerprint: string }>`
     SELECT scope, generation, fingerprint FROM platform_schema_revisions ORDER BY scope`;
   const predecessor = (await revisions.execute(db.executor)).rows;
-  const runtime = await createComputeNetworkRuntime({ db, env: { MATRIX_COMPUTE_ENROLLMENT_ORIGIN: "https://matrix.example" },
+  const origin = "http://127.0.0.1:4782";
+  const open = (base: string, environment: string) => createComputeNetworkRuntime({ db: db!,
+    env: { MATRIX_COMPUTE_ENROLLMENT_ORIGIN: base, NODE_ENV: environment },
     canIssue: async () => true, backgroundWorkersEnabled: false });
+  await expect(open(origin, "production")).rejects.toThrow("Invalid enrollment origin");
+  await expect(open("http://node.example", "development")).rejects.toThrow("Invalid enrollment origin");
+  const runtime = await open(origin, "development");
   expect(runtime).not.toBeNull();
   try {
     const installed = (await revisions.execute(db.executor)).rows;
@@ -44,7 +49,9 @@ it("serves ordinary enrollment without managed networking installed", async () =
     const start = (data: object) => runtime!.routes.request("/api/compute-nodes/enroll/start", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
     });
-    expect((await start(request)).status).toBe(200);
+    const started = await start(request);
+    expect(started.status).toBe(200);
+    expect(await started.json()).toMatchObject({ verificationUri: `${origin}/pair` });
     expect((await start({ ...request, transport: "tailscale", networkMode: "matrix_headscale" })).status).toBe(503);
   } finally {
     await runtime?.shutdown();

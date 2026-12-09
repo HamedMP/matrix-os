@@ -25,6 +25,19 @@ describe("compute node install command", () => {
     }
   });
 
+  it("uses HTTP only for an explicitly enabled bare dev loopback origin", () => {
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+      const origin = `http://${host}:4782`;
+      expect(() => buildComputeNodeInstallCommand("K7M4-P9Q2", request, origin)).toThrow();
+      expect(buildComputeNodeInstallCommand("K7M4-P9Q2", request, origin, { allowHttpLoopback: true }))
+        .toContain(`MATRIX_PLATFORM_URL=${origin} sh -s`);
+    }
+    for (const origin of ["http://node.example", "http://localhost.example", "http://127.0.0.2", "http://127.1",
+      "http://localhost/path", "http://localhost/", "http://localhost?x=1", "http://localhost#fragment", "http://user@localhost"]) {
+      expect(() => buildComputeNodeInstallCommand("K7M4-P9Q2", request, origin, { allowHttpLoopback: true }), origin).toThrow();
+    }
+  });
+
   it("refuses a malformed pair code", () => {
     expect(() => buildComputeNodeInstallCommand("k7m4-p9q2; id", request)).toThrow();
   });
