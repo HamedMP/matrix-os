@@ -37,6 +37,15 @@ it("lists running steps open under a Working header with Figma verbs and a step 
   expect(screen.getByLabelText("Running")).toBeTruthy();
 });
 
+it("treats the live tail of an active run as working even between tool calls", () => {
+  render(<ToolCallGroup tools={[
+    tool("a", "dynamic_tool", "Find files", "completed", "**/*reconnect*", { metadata: { runActive: true } }),
+    tool("b", "dynamic_tool", "Search files", "failed", "reconnect"),
+  ]} />);
+  expect(screen.getByRole("button", { name: /^Working for / }).getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getAllByText("Searched")).toHaveLength(2);
+});
+
 it("says how long finished work took when the run end is known", () => {
   render(<ToolCallGroup tools={[
     tool("a", "file_change", "Update file", "completed", "src/a.ts", { metadata: { runCompletedAt: 1_000_000 + 72_000 } }),

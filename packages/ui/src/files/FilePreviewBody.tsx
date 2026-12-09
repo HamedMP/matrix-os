@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { FilesProvider } from "./files-provider";
 import { CSV_PREVIEW_MAX_ROWS, filePreviewKind, parseCsvPreview, PREVIEW_MAX_BYTES, type FilePreviewKind } from "./file-preview-model";
 import { fileExtension } from "./file-presentation";
@@ -59,10 +61,20 @@ export function FilePreviewBody({ provider, path, name, large = false }: { provi
   if (data.status === "loading") return <p role="status" className="text-[12px] opacity-60">Loading preview…</p>;
   if (data.status === "none") return null;
   if (data.status === "error") return <p role="status" className="text-[12px] opacity-60">No preview for this file.</p>;
+  if (data.status === "text" && kind === "markdown") {
+    return (
+      <div>
+        <div data-preview-kind="markdown" data-files-markdown="" className="overflow-auto rounded-lg p-3 text-[12px]" style={{ maxHeight, background: "var(--bg-sunken, rgba(0,0,0,.03))" }}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{data.text}</ReactMarkdown>
+        </div>
+        {data.truncated ? <p className="mt-1 text-[11px] opacity-60">Showing the beginning of this file.</p> : null}
+      </div>
+    );
+  }
   if (data.status === "text") {
     return (
       <div>
-        <pre data-preview-kind={kind} className="overflow-auto whitespace-pre-wrap rounded-md p-3 text-[12px]" style={{ maxHeight, background: "var(--bg-hover, rgba(0,0,0,.04))" }}>{data.text}</pre>
+        <pre data-preview-kind={kind} className="overflow-auto whitespace-pre-wrap rounded-md p-3 text-[12px]" style={{ maxHeight, background: "var(--bg-sunken, rgba(0,0,0,.03))" }}>{data.text}</pre>
         {data.truncated ? <p className="mt-1 text-[11px] opacity-60">Showing the beginning of this file.</p> : null}
       </div>
     );

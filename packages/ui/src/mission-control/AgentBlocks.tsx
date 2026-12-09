@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Diamond, ExternalLink, FileText, GitPullRequest, ListChecks, Pencil, Sparkles, Terminal, X } from "lucide-react";
 import type { AgentBlock } from "@matrix-os/contracts/agents-mission";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Status } from "../studio/primitives/Status.js";
+import { Button } from "../Button.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 
 type OpenAgent = (lineageId: string) => void;
@@ -13,6 +14,45 @@ export const CHILD_STATUS = { working: "working", blocked: "needs-you", finished
 const CHILD_STATE_TEXT = { working: "working", blocked: "Needs you", finished_unread: "finished · not picked up", failed: "failed", done: "done" } as const;
 const RESULT_KIND = { summary: "Summary", pr: "Pull request", test_run: "Test run", file: "File", decision: "Decision", diff: "Diff" } as const;
 const RESULT_ICON = { summary: Sparkles, pr: GitPullRequest, test_run: ListChecks, file: FileText, decision: Check, diff: Pencil } as const;
+
+export type ApprovalDecision = "allow_once" | "allow_session" | "deny";
+/** Decides an approval from an agent page (80.4/85.14: approve a child's request in the parent). Null: read-only. */
+export const ApprovalDecideContext = createContext<((approvalId: string, decision: ApprovalDecision) => Promise<unknown>) | null>(null);
+const DECIDED_TEXT: Record<ApprovalDecision, string> = { allow_once: "Approved", allow_session: "Approved for this chat", deny: "Denied" };
+const BLOCK_STATE_TEXT = { pending: "Needs you", approved: "Approved", denied: "Denied", expired: "Expired" } as const;
+
+function ApprovalBlock({ block }: { block: BlockOf<"approval"> }) {
+  const decide = useContext(ApprovalDecideContext);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<ApprovalDecision | null>(null);
+  const [failed, setFailed] = useState(false);
+  const pending = block.state === "pending" && done === null;
+  const act = (decision: ApprovalDecision) => {
+    if (!decide || busy) return;
+    setBusy(true); setFailed(false);
+    decide(block.approvalId, decision).then(
+      () => { setBusy(false); setDone(decision); },
+      (cause: unknown) => { console.warn("[mission-control] approval decision failed", cause instanceof Error ? cause.name : "UnknownError"); setBusy(false); setFailed(true); },
+    );
+  };
+  return (
+    <div className="mc-result mc-approval-block" role="group" aria-label={block.title} data-tone={pending ? "warn" : undefined}>
+      <div className="mc-result-head">
+        {pending ? <Status status="needs-you" /> : null}
+        <span className="mc-title">{block.title}</span><span className="sx-spacer" />
+        {done ? <Pill tone={done === "deny" ? "failed" : "done"}>{DECIDED_TEXT[done]}</Pill> : <Pill tone={pending ? "needs-you" : undefined}>{BLOCK_STATE_TEXT[block.state]}</Pill>}
+      </div>
+      {pending && decide ? (
+        <div className="sx-row-actions">
+          <Button tone="studio" size="sm" disabled={busy} onClick={() => act("allow_once")}>Approve</Button>
+          <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => act("allow_session")}>Approve for this chat</Button>
+          <Button tone="studio" variant="ghost" size="sm" disabled={busy} onClick={() => act("deny")}>Deny</Button>
+        </div>
+      ) : pending ? <span className="sx-meta">Answer it in Activity or the agent's pane.</span> : null}
+      {failed ? <p role="alert" className="sx-meta">Couldn't send the answer. Try again.</p> : null}
+    </div>
+  );
+}
 
 function shortId(id: string): string {
   return `b-${id.slice(-4)}`;
@@ -124,12 +164,7 @@ const BLOCK_RENDERERS: { [K in AgentBlock["kind"]]: (block: BlockOf<K>, onOpenAg
   terminal_snapshot: (block) => <pre className="mc-snapshot">{block.lines.join("\n")}</pre>,
   child_agent: (block, onOpenAgent) => <ChildAgentCard block={block} onOpenAgent={onOpenAgent} />,
   result: (block) => <ResultBlock block={block} />,
-  approval: (block) => (
-    <div className="mc-result" data-tone={block.state === "pending" ? "warn" : undefined}>
-      <div className="mc-result-head"><span className="mc-title">{block.title}</span><span className="sx-spacer" />{block.state === "pending" ? <Pill tone="needs-you">Needs you</Pill> : <Pill>{block.state}</Pill>}</div>
-      <span className="sx-meta">Answer it in Activity or the agent's pane; approvals bubble up to the parent and Needs you.</span>
-    </div>
-  ),
+  approval: (block) => <ApprovalBlock block={block} />,
   note: (block) => <p className="mc-row sx-meta"><Pencil aria-hidden />Note · {block.text}</p>,
   embed: (block, onOpenAgent) => <EmbedBlock block={block} onOpenAgent={onOpenAgent} />,
   marker: (block) => <p className="mc-row sx-meta" role="separator"><Check aria-hidden />{block.text}</p>,

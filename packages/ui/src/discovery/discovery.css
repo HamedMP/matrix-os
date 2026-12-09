@@ -105,7 +105,7 @@
 .mdisc-nav ul { list-style: none; margin: 0; padding: 0; }
 .mdisc-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mdisc-nav-item:hover, .mdisc-nav-item[aria-current="page"] { background: var(--mdisc-soft); }
-.mdisc-nav-item:focus-visible { outline: 2px solid var(--mdisc-ring); outline-offset: -2px; }
+.mdisc-nav-item:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--mdisc-ring)); outline-offset: -1px; }
 .mdisc-nav-count { margin-left: auto; color: var(--mdisc-muted); font-size: 12px; }
 .mdisc-programme-pick { margin: 12px 8px 0; }
 .mdisc-rail-nav .mdisc-nav-item { height: var(--studio-size-row); padding: 0 8px; gap: 8px; border-radius: var(--studio-radius-md); }
@@ -120,7 +120,7 @@
 .mdisc-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .mdisc-button-dark { background: var(--mdisc-fg); color: var(--mdisc-card); border-color: var(--mdisc-fg); }
 .mdisc-button-dark:hover:not(:disabled) { background: var(--mdisc-fg); opacity: 0.9; }
-.mdisc-button:focus-visible, .mdisc-link:focus-visible, .mdisc-stat:focus-visible, .mdisc-opp-title:focus-visible { outline: 2px solid var(--mdisc-ring); outline-offset: 2px; }
+.mdisc-button:focus-visible, .mdisc-link:focus-visible, .mdisc-stat:focus-visible, .mdisc-opp-title:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--mdisc-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .mdisc-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 500; cursor: pointer; }
 .mdisc-link:hover { text-decoration: underline; }
 

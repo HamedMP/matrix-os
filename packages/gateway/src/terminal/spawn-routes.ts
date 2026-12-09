@@ -28,7 +28,7 @@ import {
   type TerminalRunResult,
 } from "../terminal-agent/agents.js";
 import type { TerminalAgentRecord } from "../terminal-agent/registry.js";
-import { reportPredatesSend, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
+import { reportIsPreviousTurn, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
 import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
 import { agentSpace, isOwnerSession, type AgentSpace } from "./agent-space.js";
@@ -54,8 +54,6 @@ function targetEvents(result: TerminalWaitResult): WaitUntil[] {
 const CHILD_WAIT_CHUNK_MS = 5_000;
 // A report is the child telling its parent it is done or stuck; it does not say which.
 const REPORT_EVENTS: readonly WaitUntil[] = ["done", "blocked", "needs-you"];
-// The agent waits' grace: a status reported before the child's latest task is the previous turn's.
-const SEND_TURN_GRACE_MS = 15_000;
 
 type ChildrenWaitResult =
   | { reason: "changed"; child: TerminalRef; status?: TerminalAgentStatus; exited?: true; reported?: true }
@@ -297,7 +295,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       const entry = statuses.get(key);
       const sentAt = deps.status.sentAt?.(child.ref);
       const previousTurn = entry !== undefined && sentAt !== undefined
-        && reportPredatesSend(entry, sentAt) && now() - sentAt < SEND_TURN_GRACE_MS;
+        && reportIsPreviousTurn(entry, { at: sentAt, turn: deps.status.sentTurn?.(child.ref) }, now());
       const status = previousTurn ? "working" : entry?.status;
       facts.set(key, { ref: child.ref, live: live.has(key), ...(status ? { status } : {}) });
     }

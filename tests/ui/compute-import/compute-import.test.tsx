@@ -26,7 +26,7 @@ async function pendingFor(client = createComputeNodesFixtureClient({ claimAfterL
 
 describe("87.1 / 87.10 Add a computer", () => {
   it("rebuilds the one-line command from OS, footprint, sidecar and connection", async () => {
-    render(<AddComputerView client={createComputeNodesFixtureClient({ now })} onPending={vi.fn()} />);
+    render(<AddComputerView client={createComputeNodesFixtureClient()} onPending={vi.fn()} />);
     const command = await screen.findByTestId("install-command");
     expect(await within(command).findByText(/--join --pair K7M4-P9Q2$/)).toBeTruthy();
     expect(within(command).getByText("# Options: --dry-run · --user · --tarball-file")).toBeTruthy();
@@ -42,7 +42,7 @@ describe("87.1 / 87.10 Add a computer", () => {
   });
 
   it("offers Push via SSH with the same single-use code and lists the pre-flight checks", async () => {
-    render(<AddComputerView client={createComputeNodesFixtureClient({ now })} onPending={vi.fn()} />);
+    render(<AddComputerView client={createComputeNodesFixtureClient()} onPending={vi.fn()} />);
     const command = await screen.findByTestId("install-command");
     await within(command).findByText(/--pair K7M4-P9Q2$/);
     fireEvent.click(within(command).getByRole("button", { name: "Push via SSH" }));
@@ -57,10 +57,13 @@ describe("87.1 / 87.10 Add a computer", () => {
   it("moves to approval once a machine claims the wizard's code", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const onPending = vi.fn();
-    render(<AddComputerView client={createComputeNodesFixtureClient({ now, claimAfterLookups: 1 })} onPending={onPending} />);
+    const client = createComputeNodesFixtureClient({ claimAfterLookups: 1 });
+    const lookup = vi.spyOn(client.enrollments, "lookup");
+    render(<AddComputerView client={client} onPending={onPending} />);
     await screen.findByText(/--pair K7M4-P9Q2$/);
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     expect(onPending).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalledWith({ userCode: "K7M4-P9Q2", includeNetworkOffer: true }, { signal: expect.any(AbortSignal) });
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     await waitFor(() => expect(onPending).toHaveBeenCalledWith(expect.objectContaining({ userCode: "K7M4-P9Q2", hostname: "old-thinkpad" })));
   });
@@ -68,7 +71,9 @@ describe("87.1 / 87.10 Add a computer", () => {
   // Fault: a lookalike code (O/0) is sent for approval, approving the wrong machine.
   it("accepts a typed code only in the unambiguous alphabet", async () => {
     const onPending = vi.fn();
-    render(<AddComputerView client={createComputeNodesFixtureClient({ now })} onPending={onPending} />);
+    const client = createComputeNodesFixtureClient();
+    const lookup = vi.spyOn(client.enrollments, "lookup");
+    render(<AddComputerView client={client} onPending={onPending} />);
     fireEvent.click(await screen.findByRole("button", { name: "Show QR" }));
     const entry = screen.getByTestId("enter-code");
     fireEvent.change(within(entry).getByRole("textbox", { name: "Pairing code" }), { target: { value: "K7M0-P9Q2" } });
@@ -76,6 +81,7 @@ describe("87.1 / 87.10 Add a computer", () => {
     fireEvent.change(within(entry).getByRole("textbox", { name: "Pairing code" }), { target: { value: "abcd-efgh" } });
     fireEvent.click(within(entry).getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(onPending).toHaveBeenCalledWith(expect.objectContaining({ userCode: "ABCD-EFGH" })));
+    expect(lookup).toHaveBeenCalledWith({ userCode: "ABCD-EFGH", includeNetworkOffer: true });
   });
 });
 
@@ -112,6 +118,17 @@ describe("87.2 Pairing", () => {
     expect(screen.getAllByText("Done").length).toBeGreaterThanOrEqual(5);
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onDone).toHaveBeenCalledWith("node-new");
+  });
+
+  // The platform never observed these facts for a real node; the card must not make them up.
+  it("says Unknown for the OS version, core count and handshake the platform did not observe", async () => {
+    const { client, pending } = await pendingFor();
+    render(<PairingPanel client={client} pending={{ ...pending, osLabel: null, cpuCores: null, handshakeVerified: null, reachAddress: null }} onDone={vi.fn()} onBack={vi.fn()} />);
+    expect(screen.getByText("Handshake unknown")).toBeTruthy();
+    expect(screen.queryByText("Handshake pending")).toBeNull();
+    expect(screen.getByText("old-thinkpad · Unknown OS version · x86_64")).toBeTruthy();
+    expect(screen.getByText("Unknown cores · 8 GB RAM · 142 GB free")).toBeTruthy();
+    expect(screen.getByText("Tailscale")).toBeTruthy();
   });
 
   it("Deny goes back without adding a computer", async () => {
@@ -245,7 +262,13 @@ describe("87.5 Bring your setup", () => {
     render(<BringYourSetupView client={createSetupImportFixtureClient({ scenario: "empty" })} computerId="local" />);
     expect(await screen.findByText("No tools found")).toBeTruthy();
     cleanup();
+    // Nothing reachable: the computers list fails first and says so.
     render(<BringYourSetupView client={createSetupImportFixtureClient({ scenario: "error" })} computerId="local" />);
+    expect(await screen.findByText("Computers unavailable")).toBeTruthy();
+    cleanup();
+    const client = createSetupImportFixtureClient();
+    client.scan = async () => { throw new Error("unavailable"); };
+    render(<BringYourSetupView client={client} computerId="local" />);
     expect(await screen.findByText("Scan unavailable")).toBeTruthy();
   });
 });

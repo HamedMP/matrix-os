@@ -52,4 +52,13 @@ describe("tab computer chip", () => {
     expect(chip).toHaveAttribute("title", expect.stringContaining("Main Computer"));
     expect(screen.getByRole("tab", { name: /Rabbits/ })).toHaveTextContent("Rabbits");
   });
+
+  // Herdr / Figma 3b.1: a terminal tab running an agent shows the agent's mark instead of the terminal glyph.
+  it("shows the running agent's mark on a terminal tab", () => {
+    const computer = { name: "Main computer", kind: "matrix" as const, connection: "connected" as const };
+    render(<TabBar tabs={[{ id: "t1", title: "fix-ci", kind: "terminal", computer, agent: "claude", badge: "working" }]} activeId="t1" onActivate={() => undefined} onClose={() => undefined} />);
+    const tab = screen.getByRole("tab", { name: /fix-ci/ });
+    expect(tab.querySelector("[role='img'][aria-label='Claude']")).not.toBeNull();
+    expect(tab.querySelector("[role='img'][aria-label='Working']")).not.toBeNull();
+  });
 });

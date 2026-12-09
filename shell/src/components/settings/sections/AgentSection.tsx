@@ -96,6 +96,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
   const controller = useProviderSettingsController({
     identityKey: binding ? computerBindingKey(binding) : mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : webProviderSettingsIdentityKey(),
     automaticCreditRefreshEnabled,
+    progressiveDiscovery: studioRoutes === true,
     automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled,
     transport,
     onCatalogChanged,
@@ -104,14 +105,14 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
   const synchronizedInitialSnapshot = useRef<string | null>(null);
   useEffect(() => {
     // A snapshot shown from an earlier open is not authoritative yet; wait for this open's read.
-    if (!automaticCreditRefreshEnabled || !controller.snapshot || controller.snapshotFromCache
+    if (!automaticCreditRefreshEnabled || !controller.snapshot || controller.discoveryPending || controller.snapshotFromCache
       || synchronizedInitialSnapshot.current === controller.identityKey
       || !isCurrent()) return;
     // Terminal may have signed in after an open Chat cached its catalog.
     // Notify once per Computer; catalog listeners never refresh Settings back.
     synchronizedInitialSnapshot.current = controller.identityKey;
     onCatalogChanged();
-  }, [automaticCreditRefreshEnabled, controller.snapshot, controller.snapshotFromCache, controller.identityKey, isCurrent, onCatalogChanged]);
+  }, [automaticCreditRefreshEnabled, controller.snapshot, controller.discoveryPending, controller.snapshotFromCache, controller.identityKey, isCurrent, onCatalogChanged]);
 
   if (controller.snapshot === null) {
     const unavailable = controller.error !== null;
@@ -137,6 +138,7 @@ function ConnectedAgentSection({ onOpenTerminal, studioRoutes, studioAccounts, a
         studioDefaults={studioRoutes && <Suspense fallback={null}><WebChatDefaults key={controller.capabilityRefreshRevision} /></Suspense>}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}
+        discoveryPending={controller.discoveryPending}
         capabilityRefreshRevision={controller.capabilityRefreshRevision}
         selectedHarnessId={controller.selectedHarnessId}
         connectionAttempt={controller.connectionAttempt}

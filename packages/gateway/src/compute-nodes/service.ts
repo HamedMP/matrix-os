@@ -1,7 +1,7 @@
-import type { ComputeNode, InstallCommand, InstallCommandRequest, Readiness, ReadinessCheck } from "@matrix-os/contracts/compute-nodes";
+import { buildComputeNodeInstallCommand, COMPUTE_NODE_INSTALLER_URL, type ComputeNode, type InstallCommand, type InstallCommandRequest, type Readiness, type ReadinessCheck } from "@matrix-os/contracts/compute-nodes";
 import { ComputeNodesStore, ComputeStoreError } from "./store.js";
 
-export const INSTALLER_URL = "https://get.matrix-os.com";
+export const INSTALLER_URL = COMPUTE_NODE_INSTALLER_URL;
 /** Heartbeats arrive every 15-60 s; three missed idle beats count as offline. */
 export const ONLINE_WINDOW_MS = 3 * 60_000;
 
@@ -26,19 +26,9 @@ export class OwnerRateLimiter {
   }
 }
 
-/**
- * The one-line command. It carries only the single-use pair code: no token, key or owner id. The
- * installer verifies its own SHA-256 and signature (WS-2), then `matrix-node` enrolls with the code.
- */
+/** The one-line command, as the platform issuer builds it (default platform). */
 export function buildInstallCommand(userCode: string, request: InstallCommandRequest): string {
-  const flags = [
-    "--join", `--pair ${userCode}`,
-    request.transport === "tailscale" ? "--tailscale" : null,
-    request.footprint === "full" ? "--full" : null,
-    request.browserSidecar ? "--browser" : null,
-    request.keepAwake ? "--keep-awake-ac" : null,
-  ].filter(Boolean);
-  return `curl -fsSL ${INSTALLER_URL} | sh -s -- ${flags.join(" ")}`;
+  return buildComputeNodeInstallCommand(userCode, request);
 }
 
 const TITLES: Record<ReadinessCheck["id"], string> = {

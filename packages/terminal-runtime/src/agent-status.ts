@@ -1,4 +1,5 @@
 import type { TerminalEngine } from "@matrix-os/contracts/terminal-engine";
+import { TerminalAgentWireFactsSchema, type TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
 import { tabSessionName } from "./engine-routing-adapter.js";
 import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -36,7 +37,14 @@ export interface TerminalAgentStatusEntry {
   ref: TerminalRef;
   status: TerminalAgentStatusWord;
   message?: string;
-  reportedAt: string;
+  /**
+   * When the source reported it. Absent when the source gave no time (an
+   * untimed herdr-core fact): never filled in with a read time, so repeated
+   * reads of one fact can never look newer than a later send (D58).
+   */
+  reportedAt?: string;
+  /** herdr-core's turn for the terminal: it goes up each time the program stops working. */
+  turn?: number;
   source: "reporter" | "hook" | "osc";
 }
 
@@ -44,7 +52,8 @@ export const TerminalAgentStatusEntrySchema = z.object({
   ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
   status: TerminalAgentStatusWordSchema,
   message: z.string().max(MAX_MESSAGE_CHARS).optional(),
-  reportedAt: z.string().max(64),
+  reportedAt: z.string().max(64).optional(),
+  turn: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   source: z.enum(["reporter", "hook", "osc"]),
 }).strict();
 
@@ -167,13 +176,28 @@ async function readStatusFile(path: string): Promise<z.infer<typeof StatusFileSc
 export interface HerdrStatusFact {
   status: string;
   message?: string;
-  reportedAt: string;
+  /** The core's own report time; null when it gave none (D58: never a read time). */
+  reportedAt: string | null;
+  turn?: number;
 }
 
 export interface HerdrStatusSource {
   /** Status of the Matrix-labelled terminals in these herdr workspaces, keyed by the store's pane id (`terminal_<n>`). */
   statuses(sessionNames: readonly string[]): Promise<ReadonlyMap<string, HerdrStatusFact>>;
+  /** Herdr-style agent facts of the same terminals (spec 2772 agent-status S1), keyed by pane id. */
+  agentFacts?(sessionNames: readonly string[]): Promise<ReadonlyMap<string, { facts: TerminalAgentWireFacts; parentPaneId?: string }>>;
 }
+
+/** One live tab's agent facts (spec 2772 agent-status S1). */
+export interface TerminalAgentFactsEntry {
+  ref: TerminalRef;
+  facts: TerminalAgentWireFacts;
+}
+
+export const TerminalAgentFactsEntrySchema = z.object({
+  ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
+  facts: TerminalAgentWireFactsSchema,
+}).strict();
 
 const HERDR_SESSION = /^matrix-h-[0-9a-f]{32}$/;
 
@@ -220,6 +244,38 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
 
     zellijStatus: (session: string, tab: StatusIndexTab) => zellijStatus(options.homePath, session, tab, true),
 
+    /**
+     * Agent facts of every live herdr tab: one bounded list per herdr workspace.
+     * A failed read throws, so the gateway keeps its last facts. Zellij tabs have
+     * none; their status still comes from `list`.
+     */
+    async agentFacts(): Promise<TerminalAgentFactsEntry[]> {
+      const read = options.herdr?.agentFacts?.bind(options.herdr);
+      if (!read) return [];
+      const tabs: Array<{ ref: TerminalRef; paneId: string }> = [];
+      const sessions = new Set<string>();
+      for (const workspace of await options.store.listRuntimeWorkspaces()) {
+        for (const [tabId, tab] of Object.entries(workspace.tabs)) {
+          const session = tabSessionName(workspace, tab);
+          if (!HERDR_SESSION.test(session) || tab.status === "exited" || tab.status === "failed" || !tab.zellijPaneId) continue;
+          sessions.add(session);
+          tabs.push({ ref: { workspaceId: workspace.id, tabId }, paneId: tab.zellijPaneId });
+        }
+      }
+      if (tabs.length === 0) return [];
+      const facts = await read([...sessions]);
+      const keyByPane = new Map(tabs.map(({ ref, paneId }) => [paneId, `${ref.workspaceId}:${ref.tabId}`]));
+      const entries: TerminalAgentFactsEntry[] = [];
+      for (const { ref, paneId } of tabs) {
+        if (entries.length >= TERMINAL_AGENT_STATUS_MAX_ENTRIES) break;
+        const fact = facts.get(paneId);
+        if (!fact) continue;
+        const parentKey = fact.parentPaneId ? keyByPane.get(fact.parentPaneId) : undefined;
+        entries.push({ ref, facts: { ...fact.facts, ...(parentKey ? { parentKey } : {}) } });
+      }
+      return entries;
+    },
+
     async list(): Promise<TerminalAgentStatusEntry[]> {
       const entries: TerminalAgentStatusEntry[] = [];
       // herdr reports status as facts: one bounded list call per herdr workspace, no status files.
@@ -257,7 +313,8 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
               ref: { workspaceId, tabId },
               status: status.data,
               ...(message ? { message } : {}),
-              reportedAt: fact.reportedAt,
+              ...(fact.reportedAt ? { reportedAt: fact.reportedAt } : {}),
+              ...(fact.turn !== undefined ? { turn: fact.turn } : {}),
               source: "osc",
             });
           }

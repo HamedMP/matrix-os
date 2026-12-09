@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { buildIntegrationSections, integrationAuthType, integrationDescription, type IntegrationCatalogItem } from "@matrix-os/contracts/integration-marketplace";
+import { StudioIntegrationList } from "./StudioIntegrationList.js";
 
 const muted = { color: "var(--text-tertiary, var(--muted-foreground))" };
 const pill = { background: "var(--bg-surface-hover, var(--muted))" };
@@ -22,10 +23,17 @@ export interface IntegrationRowPresentation {
 }
 
 
-export function IntegrationMarketplace<T extends IntegrationCatalogItem>({
-  services, connectedIds, connectingId, onConnect, renderService, rowPresentation, leadingSection, failedIds, lockWhileConnecting = true, addAccounts = true,
-  preselectId = null, onPreselectShown,
-}: {
+export function IntegrationMarketplace<T extends IntegrationCatalogItem>(props: MarketplaceProps<T>) {
+  // Studio Settings (Figma 3g.4) lists the same catalog as rows; the window and Get started keep the tile grid.
+  if (props.variant === "studio" && !props.renderService && !props.leadingSection) return <StudioIntegrationList {...props} />;
+  return <TileMarketplace {...props} />;
+}
+
+type MarketplaceProps<T extends IntegrationCatalogItem> = {
+  /** "studio": Studio Settings rows (Figma 3g.4). Default: the tile grid. */
+  variant?: "default" | "studio";
+  /** Studio only (Figma 3g.20): connected apps whose sign-in expired. */
+  expiredIds?: readonly string[];
   services: readonly T[];
   connectedIds: readonly string[];
   connectingId?: string | null;
@@ -50,7 +58,12 @@ export function IntegrationMarketplace<T extends IntegrationCatalogItem>({
   preselectId?: string | null;
   /** Called once the preselected row was shown, so the host can clear its request. */
   onPreselectShown?: (id: string) => void;
-}) {
+};
+
+function TileMarketplace<T extends IntegrationCatalogItem>({
+  services, connectedIds, connectingId, onConnect, renderService, rowPresentation, leadingSection, failedIds, lockWhileConnecting = true, addAccounts = true,
+  preselectId = null, onPreselectShown,
+}: MarketplaceProps<T>) {
   const [query, setQuery] = useState("");
   const [connectedOnly, setConnectedOnly] = useState(false);
   const [oauthOnly, setOauthOnly] = useState(false);

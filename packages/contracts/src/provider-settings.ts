@@ -143,6 +143,14 @@ export const ProviderManagedBudgetSchema = z.object({
   }
 });
 
+export const ProviderAllowanceWindowSchema = z.strictObject({
+  id: z.string().min(1).max(40).regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/),
+  label: z.string().min(1).max(40),
+  usedBasisPoints: z.number().int().min(0).max(10_000),
+  resetsAt: IsoTimestampSchema.nullable(),
+});
+export type ProviderAllowanceWindow = z.infer<typeof ProviderAllowanceWindowSchema>;
+
 export const ProviderUsageSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("managed_credit"),
@@ -196,6 +204,7 @@ export const ProviderUsageSchema = z.discriminatedUnion("kind", [
     usedBasisPoints: z.number().int().min(0).max(10_000),
     resetsAt: IsoTimestampSchema.nullable(),
     asOf: IsoTimestampSchema,
+    windows: z.array(ProviderAllowanceWindowSchema).min(1).max(12).optional(),
   }).strict(),
   z.object({
     kind: z.literal("unavailable"),

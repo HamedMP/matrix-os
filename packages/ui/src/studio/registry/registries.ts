@@ -77,11 +77,13 @@ export interface TabSurface extends Flagged {
 }
 
 /** The D68 metadata of the surface that renders `ref`. */
-export function tabSurfaceMeta(ref: StudioTabRef | null, list = tabSurfaces.list()): { railId: string | null; scope: string | null } {
+export function tabSurfaceMeta(ref: StudioTabRef | null, list = tabSurfaces.list()): { railId: string | null; scope: string | null; icon: LucideIcon | null } {
   const surface = ref ? resolveTabSurface(ref, list) : null;
-  if (!surface || !ref) return { railId: null, scope: null };
+  if (!surface || !ref) return { railId: null, scope: null, icon: null };
   const scope = surface.scopeLabel?.(ref) ?? null;
-  return { railId: surface.railId ?? null, scope: scope && scope.trim() ? scope.trim().slice(0, 32) : null };
+  // The tab shows its surface's own icon (Figma 3b.1/4.3), else its home rail item's.
+  const icon = surface.icon ?? (surface.railId ? railItems.get(surface.railId)?.icon : undefined) ?? null;
+  return { railId: surface.railId ?? null, scope: scope && scope.trim() ? scope.trim().slice(0, 32) : null, icon };
 }
 export const tabSurfaces = createRegistry<TabSurface>("tab-surfaces");
 /** Built-in surfaces must name a `__name__` path (retired `__workspace__` is refused); one surface per kind/path. */
@@ -114,7 +116,7 @@ export interface RightPanelContext {
   activeTab: StudioTabRef | null;
   openFile(path: string, at?: { line: number; column?: number }): void;
 }
-export interface RightPanelTab extends Flagged { id: string; label: string; icon: LucideIcon; component: ComponentType<{ context: RightPanelContext }>; order?: number }
+export interface RightPanelTab extends Flagged { id: string; label: string; icon: LucideIcon; component: ComponentType<{ context: RightPanelContext }>; order?: number; /** A hook: the number shown after the label (Figma 83.7 "Changes 3"); null hides it. */ useCount?: (context: RightPanelContext) => number | null }
 export const rightPanelTabs = createRegistry<RightPanelTab>("right-panel-tabs", (a, b) => (a.order ?? 100) - (b.order ?? 100));
 export const registerRightPanelTab = (tab: RightPanelTab) => rightPanelTabs.register(tab);
 
@@ -139,7 +141,8 @@ export const studioCommands = createRegistry<StudioCommand>("commands");
 export const registerStudioCommand = (command: StudioCommand) => studioCommands.register(command);
 
 // ── Create actions: the New… menu (R39) ─────────────────────────────────────
-export interface CreateAction extends Flagged { id: string; label: string; icon: LucideIcon; run: () => void; order?: number }
+/** `group` places it in Figma L7.1's sections: "create" (project, rabbit, app; the default) or "file" (doc, sheet, schedule, folder). */
+export interface CreateAction extends Flagged { id: string; label: string; icon: LucideIcon; run: () => void; order?: number; group?: "create" | "file" }
 export const createActions = createRegistry<CreateAction>("create-actions", (a, b) => (a.order ?? 100) - (b.order ?? 100));
 export const registerCreateAction = (action: CreateAction) => createActions.register(action);
 

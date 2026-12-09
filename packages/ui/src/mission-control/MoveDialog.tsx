@@ -124,7 +124,7 @@ export function MoveDialog({ client, nodeIds, onClose, onMoved }: MoveDialogProp
         <label className="mc-checkbox"><input type="checkbox" checked={handOff} onChange={(event) => setHandOff(event.target.checked)} />Auto-move at limit (Hand off)</label>
         <span className="sx-spacer" />
         <Button tone="studio" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-        <Button tone="studio" size="sm" disabled={!choice || state === "moving"} onClick={move}>
+        <Button tone="studio" size="sm" disabled={!choice || state === "moving" || options.status !== "ready"} onClick={move}>
           {moveLabel(state, choice)}
         </Button>
       </>}>

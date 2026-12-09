@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OwnedComputerSummary } from "../../packages/contracts/src/index.js";
 import { matrixComputerAvailabilityLabel, MatrixComputerListSchema } from "../../packages/contracts/src/index.js";
+import { createOwnedComputersFetchTransport } from "../../shell/src/lib/owned-computers-transport";
 import { OwnedComputersPanel } from "../../packages/ui/src/owned-computers/OwnedComputersPanel";
 import {
   OWNED_COMPUTER_INSTALL_COMMAND,
@@ -99,6 +100,57 @@ describe("owned computers model", () => {
 });
 
 describe("OwnedComputersPanel", () => {
+  it("elects the named online computer from Settings and preserves the existing host", async () => {
+    const devices = [computer(), computer({ machineId: ID_B, name: "Old laptop", status: "offline" })];
+    const api = transport(devices);
+    const originalGet = api.get;
+    const election = { machineId: ID_A, name: "Lab server", runtimeSlot: devices[0]!.runtimeSlot,
+      status: "online", path: "/vm/alice/~runtime/" + devices[0]!.runtimeSlot + "/" };
+    const get = vi.fn(async (path: string) => path === "/api/auth/workspace-host"
+      ? { host: null, setupUrl: "/connect?host=1" } : originalGet(path));
+    const put = vi.fn(async () => ({ host: election, setupUrl: "/connect?host=1" }));
+    render(<OwnedComputersPanel scope="owner" transport={{ ...api, get, put }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    await screen.findByText("Choose the host");
+    const make = await screen.findByRole("button", { name: "Make Lab server host" });
+    expect(screen.queryByRole("button", { name: "Make Old laptop host" })).toBeNull();
+    fireEvent.click(make);
+    expect(put).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this computer" }));
+    await screen.findByText("Host", { selector: "span" });
+    expect(put).toHaveBeenCalledWith("/api/auth/workspace-host", { machineId: ID_A });
+    expect(screen.queryByRole("button", { name: "Make Lab server host" })).toBeNull();
+  });
+
+  it("offers the browser election link only on the enrolled Web transport", async () => {
+    const get = async (path: string) => path.endsWith("workspace-host")
+      ? { host: null, setupUrl: "/connect?host=1" } : { computers: [computer()], limit: 3 };
+    const native = render(<OwnedComputersPanel scope="offline-client" transport={{ ...transport([computer()]), get }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    await screen.findByRole("list", { name: "Host computers" });
+    expect(screen.queryByRole("link", { name: "Sign in to choose your host" })).toBeNull();
+    native.unmount();
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async path => Response.json(await get(String(path))));
+    render(<OwnedComputersPanel scope="enrolled" transport={createOwnedComputersFetchTransport(null)} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    const link = await screen.findByRole("link", { name: "Sign in to choose your host" });
+    expect(link.getAttribute("href")).toBe("/connect?host=1");
+    expect(fetcher.mock.calls.every(([, options]) => options?.method === "GET")).toBe(true);
+  });
+
+  it("explains why a workspace already on Matrix cloud cannot elect another host", async () => {
+    const api = transport([computer()]);
+    const get = async (path: string) => path === "/api/auth/workspace-host"
+      ? { host: null, setupUrl: "/connect?host=1" } : api.get(path);
+    const put = vi.fn(async () => { throw Object.assign(new Error("Conflict"), { httpStatus: 409, detail: "workspace_on_cloud" }); });
+    render(<OwnedComputersPanel scope="owner" transport={{ ...api, get, put }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Host computer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make Lab server host" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use this computer" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Matrix cloud computer");
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
   it("lists computers with status, last seen and platform", async () => {
     render(<OwnedComputersPanel scope="a" transport={transport([computer(), computer({ machineId: ID_B, name: "Old laptop", status: "offline" })])} />);
     const list = await screen.findByRole("list", { name: "Connected computers" });

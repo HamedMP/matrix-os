@@ -19,8 +19,9 @@ export function AiUsageStudioPage() {
 
 function ClerkStudioUsage() {
   const { user, isLoaded } = useUser();
-  if (!isLoaded) return null;
-  return <StudioUsage owner={user?.id ?? null} />;
+  // Usage reads the computer's live index without an owner; the owner only unlocks the export fallback,
+  // so the page never waits (blank) on Clerk.
+  return <StudioUsage owner={isLoaded ? user?.id ?? null : null} />;
 }
 
 function StudioUsage({ owner }: { owner: string | null }) {
@@ -31,7 +32,7 @@ function StudioUsage({ owner }: { owner: string | null }) {
     return createBudgetsClient((path, init) => fetch(`${base}${path}`, { ...init, credentials: "include", cache: "no-store" }));
   }, []);
   return (
-    <div className="p-4">
+    <div>
       <AiUsagePage computers={COMPUTERS} load={load} />
       <BudgetsPanel client={budgets} />
       <WebChatUsageSettings />

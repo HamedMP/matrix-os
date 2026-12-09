@@ -1,6 +1,6 @@
 "use client";
 
-import { File as FileGlyph, Folder, X } from "lucide-react";
+import { ChevronRight, File as FileGlyph, Folder, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { FileEntry } from "@matrix-os/contracts";
 import { fileKindLabel, filePathCrumbs, formatFileSize, joinFilePath } from "./file-presentation";
@@ -9,6 +9,7 @@ import { FilePreviewBody } from "./FilePreviewBody";
 import { applySelectionGesture, type FileSelection } from "./selection-model";
 import { useFilesListing } from "./use-files-listing";
 import { RenameInput, type FileRenameState } from "./RenameInput";
+import { IconButton } from "../studio/primitives/IconButton";
 
 export const ICON_VIEW_LIMIT = 2_000;
 export const GALLERY_VIEW_LIMIT = 500;
@@ -40,7 +41,7 @@ export function FilesIconView({ entries, selection, onSelection, onOpen, renamin
   const shown = entries.slice(0, ICON_VIEW_LIMIT);
   return (
     <div className="min-h-0 flex-1 overflow-auto p-3" data-files-view="icons">
-      <div role="listbox" aria-label="Files" aria-multiselectable="true" className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))" }}>
+      <div role="listbox" aria-label="Files" aria-multiselectable="true" data-files-icon-grid="" className="grid gap-2" style={{ gridTemplateColumns: "var(--files-icon-columns, repeat(auto-fill, minmax(96px, 1fr)))" }}>
         {shown.map((entry) => {
           const selected = selection.selected.includes(entry.name);
           return (
@@ -51,15 +52,15 @@ export function FilesIconView({ entries, selection, onSelection, onOpen, renamin
               aria-selected={selected}
               data-file-tile={entry.name}
               className="flex flex-col items-center gap-1 rounded-lg p-2 text-[12px] outline-none focus-visible:ring-2"
-              style={{ background: selected ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}
+              style={{ background: selected ? "var(--files-tile-selected-bg, var(--bg-selected, rgba(0,0,0,.08)))" : undefined }}
               onClick={(event) => onSelection(applySelectionGesture(selection, order, { kind: "click", name: entry.name, toggle: event.metaKey || event.ctrlKey, range: event.shiftKey }))}
               onDoubleClick={() => onOpen(entry)}
               onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onOpen(entry); } }}
             >
-              <EntryGlyph entry={entry} size={40} />
+              <span data-file-thumb="" className="flex items-center justify-center"><EntryGlyph entry={entry} size={40} /></span>
               {renaming?.name === entry.name
                 ? <RenameInput name={entry.name} commit={renaming.commit} cancel={renaming.cancel} />
-                : <span className="line-clamp-2 max-w-full break-all text-center">{entry.name}</span>}
+                : <span data-file-tile-name="" className="line-clamp-2 max-w-full break-all text-center">{entry.name}</span>}
             </button>
           );
         })}
@@ -119,13 +120,14 @@ function Column({ computer, path, activeChild, current, renaming, onNavigate, on
   const listing = useFilesListing(computer.id, computer.provider, path);
   const entries = listing.status === "error" ? listing.cached ?? [] : listing.entries;
   return (
-    <ul aria-label={path || computer.name} className="w-[220px] shrink-0 overflow-y-auto border-r py-1" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+    <ul aria-label={path || computer.name} data-files-column="" className="w-[220px] shrink-0 overflow-y-auto border-r py-1" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
       {entries.slice(0, COLUMN_VIEW_LIMIT).map((entry) => (
         <li key={entry.name}>
           <button
             type="button"
             data-column-entry={joinFilePath(path, entry.name)}
             {...(current ? { "data-file-tile": entry.name } : {})}
+            data-active={activeChild === entry.name || undefined}
             className="flex h-7 w-full items-center gap-2 px-2 text-left text-[13px]"
             style={{ background: activeChild === entry.name ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}
             onClick={() => entry.type === "directory" ? onNavigate(joinFilePath(path, entry.name)) : onOpenFile(entry, path)}
@@ -134,7 +136,7 @@ function Column({ computer, path, activeChild, current, renaming, onNavigate, on
             {current && renaming?.name === entry.name
               ? <RenameInput name={entry.name} commit={renaming.commit} cancel={renaming.cancel} />
               : <span className="min-w-0 flex-1 truncate">{entry.name}</span>}
-            {entry.type === "directory" ? <span aria-hidden="true" className="opacity-40">›</span> : null}
+            {entry.type === "directory" ? <ChevronRight size={12} aria-hidden="true" className="shrink-0 opacity-40" /> : null}
           </button>
         </li>
       ))}
@@ -174,7 +176,7 @@ export function FilesColumnView({ computer, folder, selectedFile, renaming, onNa
         />
       ))}
       {selectedFile ? (
-        <div className="w-[300px] shrink-0 p-3">
+        <div data-files-column-preview="" className="w-[300px] shrink-0 p-3">
           <p className="truncate text-[13px] font-semibold">{selectedFile.name}</p>
           <p className="mb-2 text-[12px] opacity-60">{fileKindLabel(selectedFile)} · {formatFileSize(selectedFile.size, selectedFile.type)}</p>
           <FilePreviewBody provider={computer.provider} path={joinFilePath(folder, selectedFile.name)} name={selectedFile.name} />
@@ -188,11 +190,11 @@ export function FilesColumnView({ computer, folder, selectedFile, renaming, onNa
 export function FilesQuickLook({ computer, folder, entry, onClose }: { computer: FilesComputer; folder: string; entry: FileEntry; onClose: () => void }) {
   return (
     <div className="absolute inset-0 z-20 flex items-center justify-center p-6" style={{ background: "rgba(0,0,0,.35)" }} data-files-quick-look>
-      <div role="dialog" aria-label={`Quick Look: ${entry.name}`} className="flex max-h-full w-full max-w-[860px] flex-col overflow-hidden rounded-xl shadow-2xl" style={{ background: "var(--bg-surface, #fff)" }}>
+      <div role="dialog" aria-label={`Quick Look: ${entry.name}`} data-quick-look-panel="" className="flex max-h-full w-full max-w-[860px] flex-col overflow-hidden rounded-xl shadow-2xl" style={{ background: "var(--bg-surface, #fff)" }}>
         <div className="flex items-center gap-2 border-b px-3 py-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{entry.name}</span>
-          <span className="text-[12px] opacity-60">{fileKindLabel(entry)} · {formatFileSize(entry.size, entry.type)}</span>
-          <button type="button" aria-label="Close Quick Look" onClick={onClose} className="rounded p-1"><X size={14} /></button>
+          <span data-quick-look-title="" className="min-w-0 truncate text-[13px] font-medium">{entry.name}</span>
+          <span data-quick-look-hint="" className="min-w-0 flex-1 truncate text-[12px] opacity-60">{fileKindLabel(entry)} · {formatFileSize(entry.size, entry.type)} · Space to close</span>
+          <IconButton icon={X} label="Close Quick Look" onClick={onClose} />
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-4">
           {entry.type === "file"

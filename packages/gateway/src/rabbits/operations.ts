@@ -12,7 +12,7 @@ import { invokeRabbitRoute } from "./routes.js";
 import type { RabbitService } from "./service.js";
 
 type RabbitOperation = Extract<AppOsCallName, `rabbits.${string}`>;
-type NativeOperation = Exclude<RabbitOperation, "rabbits.needs.approve">;
+type NativeOperation = Exclude<RabbitOperation, "rabbits.needs.approve" | `rabbits.employees.${string}`>;
 type RouteCall = { path: string; method: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown };
 type NativeRoutes = { [N in NativeOperation]: (input: AppOsInput<N>) => RouteCall };
 
@@ -30,6 +30,11 @@ const write = (method: "POST" | "PATCH" | "DELETE", suffix: string, body?: unkno
 const nativeRoutes: NativeRoutes = {
   "rabbits.list": (input) => read("", input),
   "rabbits.get": ({ rabbitId }) => read(`/${id(rabbitId)}`),
+  "rabbits.mailbox.state": ({ rabbitId, organizationId }) => read(`/${id(rabbitId)}/mailbox`, { organizationId }),
+  "rabbits.mailbox.accounts": ({ rabbitId, organizationId }) => read(`/${id(rabbitId)}/mailbox/accounts`, { organizationId }),
+  "rabbits.mailbox.identities": ({ rabbitId, key, organizationId }) => read(`/${id(rabbitId)}/mailbox/identities`, { key, organizationId }),
+  "rabbits.mailbox.inbox": ({ rabbitId, organizationId }) => read(`/${id(rabbitId)}/mailbox/inbox`, { organizationId }),
+  "rabbits.mailbox.update": ({ rabbitId, organizationId, ...body }) => ({ ...read(`/${id(rabbitId)}/mailbox`, { organizationId }), method: "POST", body }),
   "rabbits.profile": ({ rabbitId }) => read(`/${id(rabbitId)}/profile`),
   "rabbits.update": ({ rabbitId, patch }) => write("PATCH", `/${id(rabbitId)}`, patch),
   "rabbits.pause": ({ rabbitId, ...body }) => write("POST", `/${id(rabbitId)}/pause`, body),
@@ -98,7 +103,7 @@ interface OperationServices {
 }
 
 async function approve(
-  services: OperationServices, principal: RequestPrincipal, input: AppOsInput<"rabbits.needs.approve">, signal?: AbortSignal,
+  services: OperationServices, principal: RequestPrincipal, input: AppOsInput<"rabbits.needs.approve" | `rabbits.employees.${string}`>, signal?: AbortSignal,
 ): Promise<AppOsCallReply> {
   const { approval, getInteraction, rabbits } = services;
   if (!approval) return appOsFailure("unavailable");

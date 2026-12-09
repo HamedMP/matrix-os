@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, FileText, GitPullRequest, LayoutList, Network } from "lucide-react";
+import { ChevronRight, FileText, GitPullRequest, LayoutList, Network, Plus } from "lucide-react";
 import type { GoalSummary, GoalsListResponse, ProgramSummary } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -29,13 +29,14 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
   const tone = ALERT_STATES.has(goal.state) ? goal.state : undefined;
   const stale = goal.stamp.stale;
   return (
-    <tr data-tone={tone} data-testid="board-row">
+    // Figma 85.1: the whole row opens the goal (chevron rows); the title button keeps it reachable by keyboard.
+    <tr data-tone={tone} data-testid="board-row" className="mc-board-row" onClick={(event) => { if (!(event.target as HTMLElement).closest("button")) onOpen(); }}>
       <td>
-        <button type="button" className="mc-goal-button" onClick={onOpen}>
+        <button type="button" className="mc-goal-button" data-mc-sheet-toggle="" onClick={onOpen}>
           <Status status={GOAL_STATE_STATUS[goal.state]} stale={stale} />
-          <span>{goal.title}</span>
+          <span className="mc-truncate">{goal.title}</span>
         </button>
-        <div className="sx-meta">{goal.subtitle}</div>
+        <div className="sx-meta mc-truncate mc-goal-sub">{goal.subtitle}</div>
       </td>
       <td><span className="mc-inline sx-meta"><FileText aria-hidden />{SPEC_TEXT[goal.specState]}</span></td>
       <td><LayersCell goal={goal} /></td>
@@ -45,14 +46,18 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
       </td>
       <td className={goal.state === "failed" && goal.findingsLine ? "mc-alert-text" : undefined}>{goal.findingsLine ?? "0 open"}</td>
       <td><Pill tone={QA_TONE[goal.qa]}>{QA_TEXT[goal.qa]}</Pill></td>
-      <td className="mc-last">{goal.lastActivity}</td>
-      <td>{goal.needsYouCount > 0 ? <Pill tone="needs-you">{goal.needsYouCount} needs you</Pill> : null}</td>
-      <td aria-hidden><ChevronRight size={14} /></td>
+      <td className="mc-last">
+        <span className="mc-last-line">
+          <span className="mc-truncate">{goal.lastActivity}</span>
+          {goal.needsYouCount > 0 ? <Pill tone="needs-you">{goal.needsYouCount} needs you</Pill> : null}
+        </span>
+      </td>
+      <td aria-hidden className="mc-chevron"><ChevronRight size={16} /></td>
     </tr>
   );
 }
 
-function ProgramHeader({ program, programs, onProgram }: { program: ProgramSummary; programs: readonly ProgramSummary[]; onProgram: (id: string) => void }) {
+function ProgramHeader({ program, programs, onProgram, onNewGoal }: { program: ProgramSummary; programs: readonly ProgramSummary[]; onProgram: (id: string) => void; onNewGoal?: () => void }) {
   return (
     <div className="mc-program">
       <Network aria-hidden size={16} strokeWidth={1.75} />
@@ -66,6 +71,7 @@ function ProgramHeader({ program, programs, onProgram }: { program: ProgramSumma
           <SelectContent>{programs.map((entry) => <SelectItem key={entry.id} value={entry.id}>{entry.name}</SelectItem>)}</SelectContent>
         </Select>
       ) : null}
+      {onNewGoal ? <Button tone="studio" variant="outline" onClick={onNewGoal}><Plus aria-hidden />New goal</Button> : null}
     </div>
   );
 }
@@ -74,17 +80,19 @@ export interface MissionBoardProps {
   data: GoalsListResponse;
   onOpenGoal: (goalId: string) => void;
   onProgram: (programId: string) => void;
+  /** Opens New goal (93.8); omitted while the host has no create path. */
+  onNewGoal?: () => void;
   now?: Date;
 }
 
 /** Agents › Board (Figma 85.1, 85.12 dark, 85.13): program header and goal rows, worst first, then a summary footer. */
-export function MissionBoard({ data, onOpenGoal, onProgram, now = new Date() }: MissionBoardProps) {
+export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, now = new Date() }: MissionBoardProps) {
   const [expanded, setExpanded] = useState(false);
   if (!data.program || data.goals.length === 0) {
     return (
       <>
         {/* The program picker stays, so an empty program never strands the owner (85.13). */}
-        {data.program ? <ProgramHeader program={data.program} programs={data.programs} onProgram={onProgram} /> : null}
+        {data.program ? <ProgramHeader program={data.program} programs={data.programs} onProgram={onProgram} onNewGoal={onNewGoal} /> : null}
         <EmptyState icon={LayoutList} title={data.program ? "No goals in this program" : "No goals yet"} description="Group agents into a program to track goals"
           actions={<span className="sx-meta sx-mono">matrix agents goal add &lt;title&gt; --space &lt;s&gt;</span>} />
       </>
@@ -97,14 +105,16 @@ export function MissionBoard({ data, onOpenGoal, onProgram, now = new Date() }: 
   const newest = data.goals.reduce((latest, goal) => (goal.stamp.observedAt > latest ? goal.stamp.observedAt : latest), data.goals[0]!.stamp.observedAt);
   return (
     <>
-      <ProgramHeader program={program} programs={data.programs} onProgram={onProgram} />
+      <ProgramHeader program={program} programs={data.programs} onProgram={onProgram} onNewGoal={onNewGoal} />
       <div className="mc-table-wrap">
         <table className="sx-table mc-board-table" aria-label="Goals">
+          {/* Column widths from Figma 85.1 (Goal 266 · Spec 112 · Layers 166 · PR 266 · Findings 146 · QA 72 · Last activity · chevron). */}
+          <colgroup><col style={{ width: "20%" }} /><col style={{ width: "8%" }} /><col style={{ width: "11%" }} /><col style={{ width: "22%" }} /><col style={{ width: "8%" }} /><col style={{ width: "8%" }} /><col /><col style={{ width: "32px" }} /></colgroup>
           <thead>
             <tr>
               <th>Goal</th><th>Spec</th><th>Layers</th>
               <th>{program.githubConnected ? "PR stack · review · CI" : <span className="mc-inline">PR stack · <span className="mc-alert-text">Connect GitHub</span><InfoTip label="Run gh auth login in a terminal on this program's computer." /></span>}</th>
-              <th>Findings</th><th>Visual QA</th><th>Last activity</th><th><span className="sr-only">Needs you</span></th><th><span className="sr-only">Open</span></th>
+              <th>Findings</th><th>Visual QA</th><th>Last activity</th><th className="mc-chevron"><span>Open</span></th>
             </tr>
           </thead>
           <tbody>{rows.map((goal) => <GoalRow key={goal.id} goal={goal} now={now} onOpen={() => onOpenGoal(goal.id)} />)}</tbody>

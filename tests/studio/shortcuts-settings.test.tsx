@@ -32,4 +32,13 @@ describe("shortcut views share one registry", () => {
     expect(inPage.length).toBe(STUDIO_CORE_SHORTCUTS.length + 1);
     expect(screen.getByRole("region", { name: "Brain" })).toBeInTheDocument();
   });
+
+  // Figma 3b.12: one Kbd per key; off macOS, Ctrl+Meta reads "Ctrl Super", never "Ctrl Ctrl".
+  it("draws one key per Kbd and names the Super key off macOS", () => {
+    const sheet = render(<ShortcutSheet open onClose={() => undefined} isFlagOn={() => true} />);
+    const row = [...sheet.baseElement.querySelectorAll(".st-shortcut-row")].find((el) => el.textContent?.startsWith("Switch to Desktop"))!;
+    const keys = [...row.querySelectorAll(".st-kbd")].map((el) => el.textContent);
+    expect(keys).toHaveLength(3);
+    if (!/mac/i.test(navigator.platform)) expect(keys).toEqual(["Ctrl", "Super", "1"]);
+  });
 });

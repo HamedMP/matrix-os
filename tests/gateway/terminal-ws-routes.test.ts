@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import type { UpgradeWebSocket, WSEvents, WSContext } from "hono/ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { registerTerminalWebSocketRoutes } from "../../packages/gateway/src/server/terminal-ws-routes.js";
+import { registerTerminalWebSocketRoutes, terminalCreditEnabled } from "../../packages/gateway/src/server/terminal-ws-routes.js";
 import { createShellClient } from "../../packages/sync-client/src/cli/shell-client.js";
 
 const WORKSPACE_ID = "tws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -171,6 +171,21 @@ describe("terminal WebSocket route registration", () => {
       ...(expected ? { capabilities: expected } : {}),
     });
     if (!expected) expect(JSON.parse(peer.sent[0]!)).not.toHaveProperty("capabilities");
+  });
+
+  // credit-v1 stays off until it is qualified: asking for it changes nothing without the switch.
+  it("offers no credit-v1 without MATRIX_TERMINAL_CREDIT_V1", async () => {
+    const routes = authorizedRoutes({ accessScope: "owner" });
+    const peer = await openTab(routes, "&creditCapability=credit-v1", "electron");
+    await vi.waitFor(() => expect(routes.attach).toHaveBeenCalledOnce());
+    routes.attach.mock.calls[0]![0].onFrame({
+      type: "attached", terminalRef: TERMINAL_REF, revision: 1, canonicalSize: { cols: 120, rows: 36 }, nextSeq: 0,
+    });
+    const attached = JSON.parse(peer.sent[0]!);
+    expect(attached).not.toHaveProperty("credit");
+    expect(attached).not.toHaveProperty("capabilities");
+    expect(terminalCreditEnabled({})).toBe(false);
+    expect(terminalCreditEnabled({ MATRIX_TERMINAL_CREDIT_V1: "1" })).toBe(true);
   });
 
   it("keeps the tab route mounted and returns upgrade-required on retired paths", async () => {

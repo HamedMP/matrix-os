@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { useRunActions } from "../browser-runs/use-run-actions";
+import { useFocusedBrowserRun } from "../browser-runs/run-focus";
 import type { ControlBarProps } from "../browser-runs/ControlBar";
 
 /** Runs that hold a window on their computer; queued, first-use and finished runs don't drive a tab. */
 const HOLDS_WINDOW = new Set<BrowserRun["state"]>(["browsing", "waiting_approval", "handoff", "owner_control"]);
 const LIST_LIMIT = 100;
+const STAY_HERE = (): void => {};
 /** Stands in for useRunActions while no host has bound a client; runFor returns null then, so it is never called. */
 const UNBOUND = new Proxy({}, { get: () => () => Promise.reject(new Error("unbound")) }) as BrowserRunsClient;
 
@@ -44,12 +46,16 @@ export function useBrowserTabRuns(client: BrowserRunsClient | null, refreshMs = 
     const timer = refreshMs > 0 ? setInterval(load, refreshMs) : undefined;
     return () => { controller.abort(); if (timer) clearInterval(timer); };
   }, [client, refreshMs, revision]);
-  const actions = useRunActions(client ?? UNBOUND, () => setRevision((value) => value + 1), () => {});
+  const focused = useFocusedBrowserRun();
+  // This Browser is the run's window, so Take control here only hands the page over: there is nothing else to open.
+  const actions = useRunActions(client ?? UNBOUND, () => setRevision((value) => value + 1), () => {}, { openRunWindow: STAY_HERE });
   return {
     runFor(computerId) {
       // Runs belong to the client that listed them; a changed or missing binding shows none.
       if (!client || runs.client !== client) return null;
-      const run = runs.runs.find((candidate) => computerId === null || candidate.computerId === computerId);
+      const here = runs.runs.filter((candidate) => computerId === null || candidate.computerId === computerId);
+      // Take control names its run (focusBrowserRun); show that one when it drives a window here.
+      const run = here.find((candidate) => candidate.runId === focused) ?? here[0];
       return run ? { run, client, onAction: (action, target) => actions.run(action, target) } : null;
     },
   };

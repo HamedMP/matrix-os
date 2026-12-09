@@ -1,5 +1,6 @@
 import { createFixtureSourceControlPort, registerSourceControlStudio } from "@matrix-os/ui";
 import type { StudioHost } from "@matrix-os/ui/studio";
+import { webAgentsInbox } from "@/components/agents/shared";
 
 /**
  * WS-5 Studio Source control on Web (program D22): the right-panel Changes tab (Figma 83.7) and the Source
@@ -7,5 +8,6 @@ import type { StudioHost } from "@matrix-os/ui/studio";
  */
 export function registerWebSourceControlStudio(host: StudioHost): void {
   // swarm-stub: source-control backend (WS-5, D22) — wire to gateway git routes after the skeleton
-  registerSourceControlStudio(host, () => createFixtureSourceControlPort());
+  // 3h.4: diff-line comments are batched to this computer's live agents through the Agents inbox.
+  registerSourceControlStudio(host, () => createFixtureSourceControlPort(), { store: () => webAgentsInbox.store() });
 }

@@ -1,3 +1,4 @@
+import { EMPLOYEE_MAIL_READS, EMPLOYEE_MAIL_WRITES } from "./employee-mail.js";
 import { GMAIL_COMPOSE_READ_ACTIONS, GMAIL_COMPOSE_WRITE_ACTIONS } from "./gmail-compose.js";
 import { GOOGLE_CALENDAR_SCHEDULING_READ_ACTIONS, GOOGLE_CALENDAR_SCHEDULING_WRITE_ACTIONS } from "./google-calendar-scheduling.js";
 import type { ServiceAction } from "./types.js";
@@ -26,12 +27,13 @@ function byService(risk: "read" | "write", maps: ActionsByService[]): ActionsByS
 
 /** Mail and Calendar writes; merged by `integrationWriteActions`, all listed in `MANAGED_WRITE_ACTIONS`. */
 export const OFFICE_WRITE_ACTIONS: ActionsByService = byService("write", [
+  EMPLOYEE_MAIL_WRITES,
   GMAIL_COMPOSE_WRITE_ACTIONS,
   GOOGLE_CALENDAR_SCHEDULING_WRITE_ACTIONS,
 ]);
 
 /** Mail and Calendar reads, keyed by the service they extend. */
-export const OFFICE_READ_ACTIONS: ActionsByService = byService("read", [{
+export const OFFICE_READ_ACTIONS: ActionsByService = byService("read", [EMPLOYEE_MAIL_READS, {
   gmail: GMAIL_COMPOSE_READ_ACTIONS,
   google_calendar: GOOGLE_CALENDAR_SCHEDULING_READ_ACTIONS,
 }]);

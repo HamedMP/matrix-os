@@ -3,6 +3,8 @@
 import { useRef, useState } from "react";
 import type { McpServerSummary } from "@matrix-os/contracts/public-api/mcp";
 import { canRetry, describeMcpServer, MCP_REASON_COPY, redactLogLines } from "./model";
+import { codingAgentArtworkSrc } from "../coding-agent-artwork.js";
+import { Pill } from "../studio/primitives/Pill.js";
 
 const PRIMARY = "var(--text-primary, var(--foreground, #171717))";
 const SECONDARY = "var(--text-secondary, var(--muted-foreground, #737373))";
@@ -32,20 +34,27 @@ export function McpServerStatus({ coreToolCount, servers, error, logs, onRetry }
   const [seenServers, setSeenServers] = useState(servers);
   if (seenServers !== servers) { setSeenServers(servers); setGeneration((value) => value + 1); }
   return (
-    <section aria-label="MCP status" style={{ display: "grid", gap: 12 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: 12, border: `1px solid ${LINE}`, borderRadius: 10 }}>
-        <Dot color={coreToolCount === null ? SECONDARY : OK} />
-        <div style={{ flex: 1 }}>
-          <div style={{ color: PRIMARY, fontWeight: 600, fontSize: 14 }}>Matrix (Core MCP)</div>
-          <div style={{ color: SECONDARY, fontSize: 12 }}>Chats, terminals, views and themes for any agent you connect.</div>
+    <section aria-label="Matrix MCP" className="mx-mcp">
+      <header className="mx-mcp__head">
+        <h3>Matrix MCP</h3>
+        <p>Built-in tools · available to every harness.</p>
+      </header>
+      <div className="mx-settings-card mx-mcp__card">
+        <div className="mx-mcp__row">
+          <span className="mx-mcp__mark" aria-hidden><img alt="" src={codingAgentArtworkSrc("/matrix-logo.svg")} /></span>
+          <div className="mx-mcp__text">
+            <span className="mx-mcp__name">matrix-core <code>built-in</code></span>
+            <small>Chats, terminals, views and themes{coreToolCount === null ? null : <> · <span>{coreToolCount} tools</span></>}</small>
+          </div>
+          <Pill tone={coreToolCount === null ? "neutral" : "done"}>{coreToolCount === null ? "Unavailable" : "Running"}</Pill>
         </div>
-        <span style={{ color: SECONDARY, fontSize: 12 }}>{coreToolCount === null ? "Unavailable" : `${coreToolCount} tools`}</span>
+        {/* The list below is connected servers; failing to read it says nothing about Core MCP. */}
+        {error ? <p role="status" className="mx-mcp__note">Connected servers didn't load right now.</p> : null}
+        {servers === null && !error ? <p className="mx-mcp__note">Loading connected servers…</p> : null}
+        {servers?.map((server) => (
+          <ServerRow key={`${generation}:${server.id}`} server={server} logs={logs?.[server.id]} onRetry={onRetry} />
+        ))}
       </div>
-      {error ? <p role="alert" style={{ color: DANGER, fontSize: 13, margin: 0 }}>{error}</p> : null}
-      {servers === null && !error ? <p style={{ color: SECONDARY, fontSize: 13, margin: 0 }}>Loading servers…</p> : null}
-      {servers?.map((server) => (
-        <ServerRow key={`${generation}:${server.id}`} server={server} logs={logs?.[server.id]} onRetry={onRetry} />
-      ))}
     </section>
   );
 }
@@ -76,14 +85,14 @@ function ServerRow({ server: listed, logs, onRetry }: { server: McpServerSummary
   }
 
   return (
-    <div data-testid={`mcp-server-${server.id}`} style={{ padding: 12, border: `1px solid ${view.failed ? DANGER : LINE}`, borderRadius: 10, display: "grid", gap: 8 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+    <div data-testid={`mcp-server-${server.id}`} className="mx-mcp__server" data-failed={view.failed ? "" : undefined}>
+      <div className="mx-mcp__row">
         <Dot color={view.tone === "ok" ? OK : view.tone === "failed" ? DANGER : SECONDARY} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ color: PRIMARY, fontWeight: 600, fontSize: 14 }}>{server.name}</div>
-          {server.host ? <div style={{ color: SECONDARY, fontSize: 12 }}>{server.host}</div> : null}
+        <div className="mx-mcp__text">
+          <span className="mx-mcp__name">{server.name}</span>
+          {server.host ? <small>{server.host}</small> : null}
         </div>
-        <span style={{ color: view.failed ? DANGER : SECONDARY, fontSize: 12 }}>{view.label}</span>
+        <span className="mx-mcp__label">{view.label}</span>
       </div>
       {view.failed ? (
         <FailureDetails server={server} lines={lines} retrying={retrying} retryError={retryError} onRetry={() => { void retry(); }} />

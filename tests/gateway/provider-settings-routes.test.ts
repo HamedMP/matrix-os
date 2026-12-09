@@ -521,6 +521,23 @@ describe("provider Settings reserved-credit negotiation", () => {
   });
 });
 
+it("returns detailed allowance windows only on an owner-negotiated Settings read", async () => {
+  const windows = [{ id: "seven_day", label: "Weekly", usedBasisPoints: 1200, resetsAt: null }];
+  const value = structuredClone(snapshot);
+  value.accessSources[0]!.usage = { kind: "subscription_allowance", authority: "provider_allowance", state: "current",
+    scope: "account", usedBasisPoints: 1200, resetsAt: null, asOf: snapshot.refreshedAt, windows };
+  let owner = true;
+  const app = createProviderSettingsRoutes({ store: {getSnapshot: async () => structuredClone(value),
+    mutate: async () => ({kind: "snapshot", snapshot: value})}, getPrincipal: () => ({userId: "owner"}),
+    canReadNativeAccountMetadata: () => owner });
+  const read = async (query: string) => (await (await app.request("/provider-settings" + query)).json()).accessSources[0].usage;
+  expect(await read("")).not.toHaveProperty("windows");
+  expect(await read("?includeAllowanceWindows=true")).toHaveProperty("windows", windows);
+  expect((await app.request("/provider-settings?includeAllowanceWindows=all")).status).toBe(400);
+  owner = false;
+  expect(await read("?includeAllowanceWindows=true")).not.toHaveProperty("windows");
+});
+
 it("negotiates owner OpenAI metadata on both read and mutation responses", async () => {
  const connection = { connectionId: "matrix_openai_api" as const, providerId: "openai" as const, executionKind: "direct_pi" as const, billingKind: "api_key" as const,
  revision: 0, enabled: false, credentialGeneration: null, sourceCredentialGeneration: null, state: "disconnected" as const,

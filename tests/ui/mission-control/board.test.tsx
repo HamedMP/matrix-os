@@ -39,6 +39,16 @@ describe("85.1 Board · program rows, stalls stand out", () => {
     fireEvent.click(screen.getByRole("button", { name: "+9 goals · 2 done" }));
     expect(screen.getAllByTestId("board-row")).toHaveLength(17);
   });
+
+  it("opens a goal from anywhere on its row, with the needs-you pill in Last activity (85.1 chevron rows)", async () => {
+    render(<MissionControlApp client={client()} now={NOW} />);
+    const rows = await screen.findAllByTestId("board-row");
+    const ws4 = rows.find((row) => within(row).queryByText("WS-4 Agents orchestration"))!;
+    expect(within(ws4).getByText("1 needs you").closest("td")?.className).toContain("mc-last");
+    expect(screen.queryByRole("columnheader", { name: "Needs you" })).toBeNull();
+    fireEvent.click(within(ws4).getByText("2 P2"));
+    expect(await screen.findByTestId("goal-drawer")).toBeTruthy();
+  });
 });
 
 describe("85.13 Board · stale GitHub data, an unreachable computer and an empty program", () => {

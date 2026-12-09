@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { KeyRound, Lock, Plus } from "lucide-react";
 import { Button } from "../../Button.js";
-import { Input } from "../../Input.js";
+import { SidebarSearch } from "../../studio/primitives/SidebarSearch.js";
 import { Pill } from "../../studio/primitives/Pill.js";
 import { orgApps, type OrgAppPreview } from "./catalog-fixtures.js";
 import { OrgAppCover } from "./OrgAppCover.js";
@@ -14,7 +14,7 @@ export function OrgAppCatalog({ onSelect, onNew }: { onSelect: (app: OrgAppPrevi
   const visible = orgApps.filter(app => [app.name, app.group, app.owner].some(value => value.toLowerCase().includes(search)));
   return <section className="org-app-catalog" aria-label="Org apps">
     <header className="org-app-toolbar"><h1>Org apps</h1><span>Acme Studio · {orgApps.length} apps</span>
-      <Input tone="studio" type="search" aria-label="Search org apps" placeholder="Search org apps" value={query} onChange={event => setQuery(event.target.value)} />
+      <div className="org-app-search"><SidebarSearch placeholder="Search org apps" shortcut="" value={query} onChange={setQuery} /></div>
       <Button tone="studio" size="sm" onClick={onNew}><Plus />New app</Button>
     </header>
     <div className="org-app-groups">{(["Finance", "Ops"] as const).map(group => {

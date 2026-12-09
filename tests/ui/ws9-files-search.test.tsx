@@ -92,7 +92,8 @@ describe("WS-9 B4 search in the explorer", () => {
     const build = await screen.findByRole("region", { name: "Results on Build box" });
     await waitFor(() => expect(within(main).getByText("roadmap.md")).toBeTruthy());
     await waitFor(() => expect(within(build).getByText("roadmap-old.md")).toBeTruthy());
-    expect(within(build).getByText("Build box · roadmap-old.md")).toBeTruthy();
+    // Figma 36.4: the source path reads "computer › folder"; a file at the root shows the computer alone.
+    expect(build.querySelector("[data-search-result-path]")?.textContent).toBe("Build box");
     fireEvent.click(within(build).getByText("roadmap-old.md"));
     await waitFor(() => expect(document.querySelector("[data-file-row='roadmap-old.md'][aria-selected='true']")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Build box, online" }).hasAttribute("data-active")).toBe(true);

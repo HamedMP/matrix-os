@@ -33,7 +33,7 @@ export function PermissionCard({ client, approval, onChanged }: PermissionCardPr
     action.run(`rule:${scope}`, () => client.permissionRules.create({ approvalId: approval.approvalId, scope, matchPrefix }), "Couldn't make the rule. Nothing was approved.", onChanged);
   const busy = action.busy !== null;
   return (
-    <article className="mc-approval" aria-label={`${approval.agentLabel} wants to run ${approval.command}`}>
+    <article className="mc-approval ph-no-capture" aria-label={`${approval.agentLabel} wants to run ${approval.command}`}>
       <div className="mc-row sx-meta">
         <ShieldCheck aria-hidden />
         <span>{approval.agentLabel} · {approval.harness} · {approval.computerName}</span>
@@ -57,7 +57,7 @@ export function PermissionCard({ client, approval, onChanged }: PermissionCardPr
                 sections={[
                   {
                     id: "scope", label: `Always allow "${kind}"`, items: [
-                      { id: "agent", label: `For ${approval.agentLabel} only`, icon: ShieldCheck, shortcut: "mod+enter", onSelect: () => allow("agent") },
+                      { id: "agent", label: `For ${approval.agentLabel} only`, icon: ShieldCheck, shortcut: "Enter", onSelect: () => allow("agent") },
                       { id: "project", label: `All agents in ${approval.projectLabel}`, icon: Users, onSelect: () => allow("project") },
                       { id: "edit", label: "Edit the match…", icon: Pencil, onSelect: () => setEditing(true) },
                     ],
@@ -151,18 +151,18 @@ export function ActivityPanels({ client, activity, onChanged, onMove, onOpenRule
       <div className="mc-layout">
         <div className="sx-body">
           {activity.approvals.length > 0 ? (
-            <section className="mc-panel" aria-label="Permission prompts">
+            <section className="mc-panel ph-no-capture" aria-label="Permission prompts">
               {activity.approvals.map((approval) => <PermissionCard key={approval.approvalId} client={client} approval={approval} onChanged={onChanged} />)}
             </section>
           ) : null}
           {structured.length > 0 ? (
-            <section className="sx-body" aria-label="Needs you">
+            <section className="sx-body ph-no-capture" aria-label="Needs you">
               <h2 className="mc-group-label"><Status status="needs-you" />Needs you <span className="mc-tab-count">{structured.length + activity.approvals.length}</span></h2>
               <ul className="mc-panel sx-list">{structured.map((item) => <NeedsYouRow key={item.id} item={item} onMove={onMove} onAct={() => undefined} />)}</ul>
             </section>
           ) : null}
           {guesses.length > 0 ? (
-            <section className="sx-body" aria-label="Maybe blocked">
+            <section className="sx-body ph-no-capture" aria-label="Maybe blocked">
               <h2 className="mc-group-label">Maybe blocked <InfoTip label="Guessed from screen output. Never pings, never counts in Needs you, and never types into the agent." /></h2>
               <ul className="mc-panel sx-list mc-dim">{guesses.map((item) => <NeedsYouRow key={item.id} item={item} onMove={onMove} onAct={() => setDismissed((prev) => [...prev, item.id])} />)}</ul>
             </section>

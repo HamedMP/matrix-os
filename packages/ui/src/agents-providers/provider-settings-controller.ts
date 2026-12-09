@@ -46,6 +46,7 @@ export class ProviderSettingsTransportError extends Error {
 }
 
 export interface ProviderSettingsTransport {
+  getProgressiveSnapshot?(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void): Promise<ProviderSettingsSnapshot>;
   getManagedCredit?(signal: AbortSignal): Promise<unknown>;
   getSnapshot(signal: AbortSignal, options?: { refresh?: boolean }): Promise<unknown>;
   mutate(mutation: ProviderSettingsMutation, signal: AbortSignal): Promise<unknown>;
@@ -62,6 +63,8 @@ export interface ProviderSettingsControllerState {
   error: string | null;
   /** The snapshot shown is the last verified one from an earlier open; a read has not replaced it yet. */
   snapshotFromCache: boolean;
+  /** Saved routes are visible while the first inventory for this computer is still running. */
+  discoveryPending: boolean;
 }
 
 /**
@@ -144,6 +147,7 @@ export interface ProviderSettingsControllerOptions {
   /** Shows the identity's last verified snapshot on open and shares plain reads. */
   snapshotCache?: ProviderSettingsSnapshotCache;
   identityKey: string;
+  progressiveDiscovery?: boolean;
   automaticCreditRefreshEnabled?: boolean;
   automaticNativeAuthRefreshEnabled?: boolean;
   transport: ProviderSettingsTransport;
@@ -227,6 +231,7 @@ export class ProviderSettingsController {
       busy: false,
       error: null,
       snapshotFromCache: cached !== null,
+      discoveryPending: false,
     };
   }
 
@@ -318,7 +323,14 @@ export class ProviderSettingsController {
       request.signal.throwIfAborted();
       const previous = this.state.snapshot;
       const cache = this.options.snapshotCache;
-      const raw = cache && !refresh && !nativeAuthOnly
+      const progressive = this.options.progressiveDiscovery && !refresh && !nativeAuthOnly
+        ? this.options.transport.getProgressiveSnapshot : undefined;
+      const raw = progressive ? await progressive(request.signal, preview => {
+        if (!this.disposed && !request.signal.aborted && operationId === this.operationClock && !this.state.snapshot
+          && preview.access.mode === "read_only" && !preview.supportedActions.length) {
+          this.update({ snapshot: preview, discoveryPending: true });
+        }
+      }) : cache && !refresh && !nativeAuthOnly
         ? await cache.read(this.options.identityKey, request.signal,
           shared => this.options.transport.getSnapshot(shared, { refresh: false }))
         : await this.options.transport.getSnapshot(request.signal, { refresh });
@@ -346,7 +358,10 @@ export class ProviderSettingsController {
     } catch (error) {
       if (request.signal.aborted) return false;
       console.warn("[provider-settings] Provider settings refresh failed:", error instanceof Error ? error.name : typeof error);
-      if (!this.disposed && operationId >= this.appliedOperationId) this.update({ error: LOAD_ERROR });
+      if (!this.disposed && operationId >= this.appliedOperationId) {
+        this.update({ error: LOAD_ERROR, ...(this.state.discoveryPending && operationId === this.operationClock
+          ? { snapshot: null, discoveryPending: false } : {}) });
+      }
       return false;
     } finally {
       signal?.removeEventListener("abort", abort);
@@ -462,7 +477,8 @@ export class ProviderSettingsController {
         || observedCodexSignIn(previousSnapshot) !== observedCodexSignIn(snapshot));
     const capabilityRefreshRevision = this.state.capabilityRefreshRevision
       + (options.refreshCapabilities || connectionChoicesChanged ? 1 : 0);
-    this.update({ snapshot, selectedHarnessId, connectionAttempt, capabilityRefreshRevision, error: null, snapshotFromCache: false });
+    this.update({ snapshot, selectedHarnessId, connectionAttempt, capabilityRefreshRevision, error: null,
+      snapshotFromCache: false, discoveryPending: false });
     this.options.snapshotCache?.set(this.options.identityKey, snapshot);
     return true;
   }
@@ -539,13 +555,13 @@ export function useProviderSettingsController(
       controller: new ProviderSettingsController(options),
       effectGeneration: 0,
     }),
-    [options.identityKey, options.transport, options.onCatalogChanged, options.snapshotCache],
+    [options.identityKey, options.transport, options.onCatalogChanged, options.snapshotCache, options.progressiveDiscovery],
   );
   const controller = lifecycle.controller;
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
 
   useNativeAuthRefresh(controller, options.automaticNativeAuthRefreshEnabled === true);
-  useManagedCreditRefresh(controller, options.automaticCreditRefreshEnabled === true && state.snapshot !== null);
+  useManagedCreditRefresh(controller, options.automaticCreditRefreshEnabled === true && state.snapshot !== null && !state.discoveryPending);
 
   useEffect(() => {
     const effectGeneration = ++lifecycle.effectGeneration;

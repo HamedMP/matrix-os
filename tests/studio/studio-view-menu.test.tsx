@@ -108,4 +108,28 @@ describe("Studio titlebar view picker (Figma 21.6)", () => {
     await waitFor(() => expect(screen.queryByRole("listbox", { name: "Switch view" })).toBeNull());
     expect(document.activeElement).toBe(trigger());
   });
+
+  // Outcome (Hamed, asked twice): the titlebar shows exactly one rabbit. With the Matrix agent on, the live agent
+  // rabbit takes the brand spot and the "Matrix" label alone opens the View picker.
+  // Fault detected: a static Matrix mark beside "Matrix" plus a second agent rabbit beside the sidebar toggle.
+  it("shows one rabbit: the agent mark replaces the static mark, and the label still opens the picker", async () => {
+    const { RabbitMark } = await import("@matrix-os/ui/matrix-agent");
+    const store = createMatrixAgentStore();
+    const { container } = render(
+      <MatrixAgentStoreProvider store={store}>
+        <Titlebar signedIn brand={<StudioViewMenu currentView="studio" onViewChange={vi.fn()} onManageViews={vi.fn()} agentMark={<RabbitMark />} />} />
+      </MatrixAgentStoreProvider>,
+    );
+    expect(container.querySelectorAll(".st-titlebar-mark-slot")).toHaveLength(0);
+    expect(container.querySelectorAll("[data-matrix-agent-trigger]")).toHaveLength(1);
+    expect(trigger()).not.toContainElement(container.querySelector("[data-matrix-agent-trigger]") as HTMLElement);
+    fireEvent.click(trigger());
+    expect(await screen.findByRole("listbox", { name: "Switch view" })).toBeInTheDocument();
+  });
+
+  it("keeps the static Matrix mark inside the picker trigger when the agent is off", () => {
+    const { container } = render(<Titlebar signedIn brand={<StudioViewMenu currentView="studio" onViewChange={vi.fn()} onManageViews={vi.fn()} />} />);
+    expect(container.querySelectorAll(".st-titlebar-mark-slot")).toHaveLength(1);
+    expect(trigger()).toContainElement(container.querySelector(".st-titlebar-mark-slot") as HTMLElement);
+  });
 });

@@ -20,6 +20,7 @@ export class RabbitsClientError extends Error {
 export type RabbitMutation = { ok: true; profile: RabbitProfile } | { ok: false; conflict: RabbitProfile };
 
 export interface RabbitsClient {
+  mailbox?: ComputerClient["rabbits"]["mailbox"];
   list(query?: Partial<RabbitListQuery>, signal?: AbortSignal): Promise<RabbitListResponse>;
   get(rabbitId: string, signal?: AbortSignal): Promise<RabbitSummary>;
   profile(rabbitId: string, signal?: AbortSignal): Promise<RabbitProfile>;
@@ -121,6 +122,7 @@ export function createRabbitsClient(rabbits: ComputerClient["rabbits"], timeoutM
     list: (query = {}, signal) => call(rabbits.list, query, signal),
     get: async (rabbitId, signal) => (await call(rabbits.get, { rabbitId }, signal)).rabbit,
     profile,
+    mailbox: rabbits.mailbox,
     update: (rabbitId, patch) => mutate(rabbitId, () => call(rabbits.update, { rabbitId, patch })),
     pause: (rabbitId, baseRevision, until) => mutate(rabbitId, () => call(rabbits.pause, { rabbitId, baseRevision, until })),
     setAutonomy: (rabbitId, input) => mutate(rabbitId, () => call(rabbits.autonomy.set, { rabbitId, ...input })),

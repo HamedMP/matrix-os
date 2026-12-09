@@ -1,7 +1,15 @@
 import { useState } from "react";
 import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
+import { ChatNoticeCard } from "../../chat/ChatNoticeCard.js";
+import { ChatDiffCard } from "../../chat/ChatDiffCard.js";
+import { ChatPlanCard } from "../../chat/ChatPlanCard.js";
+import { ChatRunOnMenu } from "../../chat/composer/ChatRunOnMenu.js";
+import { ComputerMark } from "../primitives/ComputerMark.js";
+import { StudioModelPickerContent } from "../../chat/composer/StudioModelPicker.js";
+import { STUDIO_PICKER_FIXTURE } from "./studio-picker-fixture.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
+import { useStudioActiveViewMarker } from "../use-studio-flags.js";
 
 const STEPS: WorkStep[] = [
   { id: "read", verb: "Read", icon: "read", detail: "packages/gateway/src/terminal/reconnect.ts", meta: "0.1s", state: "completed" },
@@ -13,6 +21,8 @@ const STEPS: WorkStep[] = [
 /** Figma 3b.3 `3036:1861` (working, open) and 4.2 `3064:23175` (worked, closed): one 720 px thread column. */
 export function ChatWorkGallery() {
   const [startedAt] = useState(() => Date.now() - 48_000);
+  // The transcript styles are Studio-view only; the board previews them as Studio would.
+  useStudioActiveViewMarker(true);
   return (
     <section className="st-gallery-board" aria-label="Chat work steps">
       <h3>Chat work steps</h3>
@@ -23,11 +33,46 @@ export function ChatWorkGallery() {
         </div>
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+        <ChatPlanCard title="Reconnect fix" estimate="about 25 min" onApprove={() => undefined} onEdit={() => undefined} onKeepPlanning={() => undefined} steps={[
+          "Reproduce the race with a 2 s close delay in a test",
+          "Make reconnect wait for the close event, not a timer",
+          "Add a regression test for attach after reconnect",
+          "Run the gateway suite and the flaky attach test 20 times",
+          "Open a PR against main with a short write-up",
+        ]} />
+        <ChatDiffCard path="packages/gateway/src/terminal/reconnect.ts" additions={2} deletions={1} onOpen={() => undefined} hunks={[{ header: "@@ -41,4 +41,5 @@", lines: [
+          { kind: "context", oldLine: 41, newLine: 41, text: "  const socket = connect(url);" },
+          { kind: "del", oldLine: 42, newLine: null, text: "  setTimeout(reconnect, 2000);" },
+          { kind: "add", oldLine: null, newLine: 42, text: "  const timer = deps.timer ?? setTimeout;" },
+          { kind: "add", oldLine: null, newLine: 43, text: "  socket.once(\"close\", () => timer(reconnect, 2000));" },
+          { kind: "context", oldLine: 43, newLine: 44, text: "  return socket;" },
+        ] }]} />
+        <ChatDiffCard path="packages/gateway/src/terminal/retry.ts" state="loading" />
+        <ChatNoticeCard label="Agent work failed" failed actions={[{ key: "retry", label: "Retry" }]} onAction={() => undefined}>
+          The model stopped before finishing. Your message is saved.
+        </ChatNoticeCard>
         <SupervisedToolApprovalCard
           approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, allowForChat: true, decline: true }}
           context="in matrix-os · Main computer"
           onDecision={() => undefined}
         />
+        <div style={{ width: 360, alignSelf: "flex-end", border: "1px solid var(--studio-border-default)", borderRadius: 12, background: "var(--studio-surface-raised)", boxShadow: "var(--studio-shadow-dialog)" }}>
+          <ChatRunOnMenu selectedId="mac" onSelect={() => undefined} localLabel="this Mac" computers={[
+            { id: "mac", name: "This Mac", harnesses: ["Claude", "Codex", "Pi"], mark: <ComputerMark identity={{ emoji: "💻", color: "cyan" }} /> },
+            { id: "main", name: "Main computer", harnesses: ["Matrix AI", "Claude"], mark: <ComputerMark identity={{ emoji: "🐇", color: "violet" }} /> },
+            { id: "build", name: "build-server", harnesses: ["Codex", "OpenCode"], mark: <ComputerMark identity={{ emoji: "🛠", color: "lime" }} /> },
+            { id: "laptop", name: "old-laptop", harnesses: [], disabledReason: "Offline", mark: <ComputerMark identity={{ emoji: "📦", color: "slate" }} /> },
+          ]} localHarnesses={[
+            { id: "claude", name: "Claude", agent: "claude", state: "signed_in" },
+            { id: "codex", name: "Codex", agent: "codex", state: "signed_in" },
+            { id: "pi", name: "Pi", agent: "pi", state: "token_shared" },
+            { id: "opencode", name: "OpenCode", agent: "opencode", state: "sign_in", onSignIn: () => undefined },
+          ]} />
+        </div>
+        <div style={{ width: 380, alignSelf: "flex-end", border: "1px solid var(--studio-border-default)", borderRadius: 14, background: "var(--studio-surface-raised)", boxShadow: "var(--studio-shadow-float)" }}>
+          <StudioModelPickerContent {...STUDIO_PICKER_FIXTURE} selected={STUDIO_PICKER_FIXTURE.choices[0]!} onSelect={() => undefined}
+            computerLabel="Main computer" paidThrough="Claude Max · hamed@" effort={{ value: "high", options: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }], onChange: () => undefined }} />
+        </div>
       </div>
     </section>
   );

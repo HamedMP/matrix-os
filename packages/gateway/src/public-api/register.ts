@@ -11,6 +11,7 @@ import { createViewKillListClient } from "../views/kill-list.js";
 import { registerViewOperations } from "../views/operations.js";
 import { registerThemeOperations } from "../themes/operations.js";
 import { registerBrowserRunOperations } from "../browser-runs/operations.js";
+import type { BrowserRunLifecycle } from "../browser-runs/run-lifecycle.js";
 import type { Kysely } from "kysely";
 import { ExternalActionLog } from "./external-action-log.js";
 import { createRevocationRoutes, REVOCATION_PATH } from "./revocation.js";
@@ -45,6 +46,8 @@ export interface PublicApiRegistration {
   close(): Promise<void>;
   /** External agent activity (22.3); null until the owner database is up. */
   auditLog: () => Promise<ExternalActionLog | null>;
+  /** The agent side of browser runs (section 84) for the shared Chrome broker's run ledger; null without a database. */
+  browserRunLifecycle: () => Promise<BrowserRunLifecycle | null>;
 }
 
 /**

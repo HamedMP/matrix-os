@@ -1,3 +1,5 @@
+import { createJobComputerService } from "./job-computers.js";
+import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
@@ -16,7 +18,7 @@ export const DEFAULT_HEAVY_SLOTS = 2;
 export const HEAVY_SLOT_HOLD_MS = 10 * 60_000;
 const MOVE_TERMINAL = ["done", "failed", "cancelled"] as const;
 const MOVE_CANCELLABLE = ["requested", "summarizing", "approvals_cancelled", "starting", "verifying"];
-const QUOTE_TTL_MS = 15 * 60_000;
+
 
 /** Where computer health and account usage come from (WS-3 computers, WS-15 `system.capacity` and `usage.summary`). */
 export interface FleetSource {
@@ -33,6 +35,26 @@ export interface MoveRunner {
 /** Prices a temporary job computer with WS-15 sizes and the owner's budget; never provisions. */
 export interface JobComputerPricer {
   quote(ownerId: string, input: { goalId: string; jobLabel: string }): Promise<Omit<JobComputerQuote, "quoteId" | "expiresAt">>;
+}
+
+/** Upper bound for the program-totals read (state counts across all active goals). */
+const PROGRAM_TOTALS_MAX = 5_000;
+
+function encodeGoalCursor(cursor: { updatedAt: string; id: string }): string {
+  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+/** An opaque Board cursor; anything else is `invalid_request`, never a silent first page. */
+function decodeGoalCursor(cursor: string): { updatedAt: string; id: string } {
+  try {
+    const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { updatedAt?: unknown; id?: unknown };
+    if (typeof value.updatedAt === "string" && !Number.isNaN(Date.parse(value.updatedAt)) && typeof value.id === "string" && value.id.length <= 128) {
+      return { updatedAt: value.updatedAt, id: value.id };
+    }
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  throw new AgentsError("invalid_request");
 }
 
 function iso(value: Date | string | null): string | null {
@@ -106,6 +128,7 @@ export interface BoardServiceDeps {
   fleet: FleetSource;
   moveRunner?: MoveRunner | null;
   pricer?: JobComputerPricer | null;
+  provisioner?: WorkComputerProvisioner | null;
   heavySlots?: number;
   now?: () => Date;
 }
@@ -113,6 +136,7 @@ export interface BoardServiceDeps {
 export function createBoardService(deps: BoardServiceDeps) {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
+  const jobs = createJobComputerService(db, now, deps.provisioner, deps.pricer);
   const slots = deps.heavySlots ?? DEFAULT_HEAVY_SLOTS;
 
   async function goalRow(ownerId: string, goalId: string) {
@@ -139,16 +163,31 @@ export function createBoardService(deps: BoardServiceDeps) {
         .where("owner_id", "=", ownerId).where("archived_at", "is", null).groupBy(["program_id", "program_name"]).orderBy("program_name").limit(50).execute();
       const programId = input.programId ?? programs[0]?.program_id;
       if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
-      const rows = await db.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null)
-        .orderBy("updated_at", "desc").limit(Math.min(input.limit ?? 50, 100)).execute();
+      const limit = Math.min(input.limit ?? 50, 100);
+      const after = input.cursor ? decodeGoalCursor(input.cursor) : null;
+      let page = db.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null);
+      // Keyset paging on (updated_at, id), newest first, so no goal is skipped or repeated between pages.
+      if (after) page = page.where(sql<boolean>`(updated_at, id) < (${after.updatedAt}::timestamptz, ${after.id})`);
+      const rows = await page.orderBy("updated_at", "desc").orderBy("id", "desc").limit(limit + 1).execute();
       const at = now();
-      const goals = rows.map((row) => toSummary(row, at));
-      const toProgram = (entry: (typeof programs)[number]) => ({
-        id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: entry.agents ?? 0, computerCount: entry.computers,
-        counts: Object.fromEntries(GOAL_ROW_STATES.map((state) => [state, entry.program_id === programId ? goals.filter((goal) => goal.state === state).length : 0])) as Record<GoalRowState, number>,
-        githubConnected: entry.program_id !== programId || rows.some((row) => row.github_observed_at !== null),
-      });
-      return { programs: programs.map(toProgram), program: programs.filter((entry) => entry.program_id === programId).map(toProgram)[0] ?? null, goals, nextCursor: null };
+      const goals = rows.slice(0, limit).map((row) => toSummary(row, at));
+      const last = rows.length > limit ? rows[limit - 1]! : null;
+      // Program totals cover every active goal, not just this page (bounded read of the fields the state needs).
+      const all = await db.selectFrom("mission_goals").select(["program_id", "ci", "findings", "needs_you_count", "stall", "layers", "planned_layers", "github_observed_at"])
+        .where("owner_id", "=", ownerId).where("archived_at", "is", null).limit(PROGRAM_TOTALS_MAX).execute();
+      const toProgram = (entry: (typeof programs)[number]) => {
+        const mine = all.filter((row) => row.program_id === entry.program_id);
+        const counts = Object.fromEntries(GOAL_ROW_STATES.map((state) => [state, 0])) as Record<GoalRowState, number>;
+        for (const row of mine) counts[deriveGoalState(row)] += 1;
+        return {
+          id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: entry.agents ?? 0, computerCount: entry.computers, counts,
+          githubConnected: mine.length === 0 || mine.some((row) => row.github_observed_at !== null),
+        };
+      };
+      return {
+        programs: programs.map(toProgram), program: programs.filter((entry) => entry.program_id === programId).map(toProgram)[0] ?? null, goals,
+        nextCursor: last ? encodeGoalCursor({ updatedAt: new Date(last.updated_at).toISOString(), id: last.id }) : null,
+      };
     },
 
     async getGoal(ownerId: string, goalId: string): Promise<GoalDetail> {
@@ -161,8 +200,7 @@ export function createBoardService(deps: BoardServiceDeps) {
         layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
         children: (row.children as GoalDetail["children"]).slice(0, 50),
         sources: { layers: goal.stamp, findings: "review", qa: null, agentsAt: iso(row.updated_at) },
-        // The verified archive manifest comes from the WS-15 job-computer lifecycle; until it exists none is claimed.
-        archive: null,
+        archive: await jobs.archive(ownerId, goalId),
       };
     },
 
@@ -293,12 +331,13 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async capacity(ownerId: string): Promise<CapacityOverview> {
-      const [reclaim, jobs] = await Promise.all([
+      await jobs.expire(ownerId);
+      const [reclaim, jobRows] = await Promise.all([
         db.selectFrom("mission_reclaim").selectAll().where("owner_id", "=", ownerId).where("state", "in", ["proposed", "approved"]).orderBy("created_at", "desc").limit(64).execute(),
         db.selectFrom("mission_job_computers").selectAll().where("owner_id", "=", ownerId).orderBy("created_at", "desc").limit(32).execute(),
       ]);
       return {
-        reclaim: reclaim.map(toReclaim), jobComputers: jobs.map((job) => ({ id: job.id, goalId: job.goal_id, label: job.label, state: job.state as JobComputer["state"], archiveExpiresAt: iso(job.archive_expires_at) })),
+        reclaim: reclaim.map(toReclaim), jobComputers: jobRows.map((job) => ({ id: job.id, goalId: job.goal_id, label: job.label, state: job.state as JobComputer["state"], archiveExpiresAt: iso(job.archive_expires_at) })),
         pausedComputerIds: [...new Set(reclaim.filter((row) => row.pressure === "critical").map((row) => row.computer_id))], plan: null,
       };
     },
@@ -325,40 +364,25 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async quoteJobComputer(ownerId: string, input: { goalId: string; jobLabel: string }): Promise<JobComputerQuote> {
-      if (!deps.pricer) throw new AgentsError("unavailable");
       await goalRow(ownerId, input.goalId);
-      const priced = await deps.pricer.quote(ownerId, input);
-      const quote: JobComputerQuote = { ...priced, quoteId: `quote-${randomUUID()}`, expiresAt: new Date(now().getTime() + QUOTE_TTL_MS).toISOString() };
-      await db.insertInto("mission_job_quotes").values({ id: quote.quoteId, owner_id: ownerId, goal_id: input.goalId, quote: JSON.stringify(quote), expires_at: quote.expiresAt, created_at: now() }).execute();
-      return quote;
+      return jobs.quote(ownerId, input);
     },
 
-    async createJobComputer(ownerId: string, input: { quoteId: string; clientRequestId: string }): Promise<JobComputer> {
-      const quote = await db.selectFrom("mission_job_quotes").selectAll().where("owner_id", "=", ownerId).where("id", "=", input.quoteId).where("expires_at", ">", now()).executeTakeFirst();
-      if (!quote) throw new AgentsError("not_found");
-      const priced = quote.quote as JobComputerQuote;
-      if (priced.estimateMinor > priced.budgetCapMinor || priced.budgetCapMinor > priced.budgetLeftMinor) throw new AgentsError("conflict");
-      // Records the owner's approval only; WS-15 provisions from `requested` rows under its own budget checks.
-      const inserted = await db.insertInto("mission_job_computers").values({
-        id: `job-${randomUUID()}`, owner_id: ownerId, goal_id: quote.goal_id, quote_id: quote.id, client_request_id: input.clientRequestId,
-        label: `job · ${priced.jobLabel}`.slice(0, 64), state: "requested", archive_expires_at: null, resume: "null", created_at: now(),
-      }).onConflict((oc) => oc.columns(["owner_id", "client_request_id"]).doNothing()).returningAll().executeTakeFirst();
-      const row = inserted ?? await db.selectFrom("mission_job_computers").selectAll().where("owner_id", "=", ownerId).where("client_request_id", "=", input.clientRequestId).executeTakeFirstOrThrow();
-      return { id: row.id, goalId: row.goal_id, label: row.label, state: row.state as JobComputer["state"], archiveExpiresAt: iso(row.archive_expires_at) };
-    },
+    createJobComputer: jobs.create,
 
     async resumeArchive(ownerId: string, input: { jobComputerId: string; computerId: string; clientRequestId: string }): Promise<{ queued: true }> {
       const computers = await deps.fleet.computers(ownerId);
       // Bounded to the owner's own computers that are online.
       if (!computers.some((computer) => computer.computerId === input.computerId && computer.state !== "offline")) throw new AgentsError("not_found");
       const row = await db.updateTable("mission_job_computers").set({ resume: JSON.stringify({ computerId: input.computerId, clientRequestId: input.clientRequestId, requestedAt: now().toISOString() }) })
-        .where("owner_id", "=", ownerId).where("id", "=", input.jobComputerId).where("state", "=", "destroyed").returning("id").executeTakeFirst();
+        .where("owner_id", "=", ownerId).where("id", "=", input.jobComputerId).where("state", "=", "destroyed").where(sql<boolean>`approved_terms ->> 'provider' IS DISTINCT FROM 'development'`).returning("id").executeTakeFirst();
       if (!row) throw new AgentsError("not_found");
       return { queued: true };
     },
 
     async keepArchive(ownerId: string, jobComputerId: string): Promise<JobComputer> {
-      const row = await db.updateTable("mission_job_computers").set({ archive_expires_at: null }).where("owner_id", "=", ownerId).where("id", "=", jobComputerId).returningAll().executeTakeFirst();
+      const row = await db.updateTable("mission_job_computers").set({ archive_expires_at: null }).where("owner_id", "=", ownerId).where("id", "=", jobComputerId)
+        .where(eb => eb.or([eb("archive_expires_at", "is", null), eb("archive_expires_at", ">", now())])).returningAll().executeTakeFirst();
       if (!row) throw new AgentsError("not_found");
       return { id: row.id, goalId: row.goal_id, label: row.label, state: row.state as JobComputer["state"], archiveExpiresAt: null };
     },

@@ -24,6 +24,8 @@ export interface ComputerInboxState {
   connection: InboxConnection;
   /** When this computer last answered (ms). */
   answeredAt: number | null;
+  /** First failed list in this uninterrupted period of unavailability. */
+  unavailableSince?: number;
   /** Elapsed time of the last successful Activity list, including its pages. */
   latencyMs?: number;
   /** Spawned agents (A4): the same stream keeps them fresh. */
@@ -58,7 +60,7 @@ export function applyInboxPage(state: ComputerInboxState, items: readonly Activi
     if (!current || current.revision <= item.revision) next[item.id] = item;
   }
   return {
-    ...state, status: "ready", errorCode: null, items: capped(next), counts,
+    ...state, status: "ready", errorCode: null, unavailableSince: undefined, items: capped(next), counts,
     // A replacing page is the authoritative snapshot (after resync the log may have been reset to
     // a lower seq); a merged page only moves the cursor forward.
     cursor: replace ? counts.seq : Math.max(state.cursor, counts.seq), answeredAt: now,
@@ -166,6 +168,7 @@ const ERROR_COPY: Record<string, string> = {
   feature_disabled: "Activity is turned off on this computer.",
   unavailable: "Activity unavailable",
   network: "Can't reach this computer",
+  timeout: "The computer didn’t answer in time. Select Retry to check again.",
   not_found: "Activity unavailable",
 };
 

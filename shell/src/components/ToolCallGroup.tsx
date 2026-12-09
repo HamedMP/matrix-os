@@ -70,7 +70,7 @@ function toolStep(tool: ChatMessage): WorkStep {
 function OrdinaryToolCallGroup({ tools }: ToolCallGroupProps) {
   if (tools.length === 0) return null;
   const steps = tools.map(toolStep);
-  const running = steps.some((step) => step.state === "running");
+  const running = steps.some((step) => step.state === "running") || tools.some((tool) => tool.metadata?.runActive === true);
   const completedAt = tools.map((tool) => tool.metadata?.runCompletedAt).find((value): value is number => typeof value === "number");
   return <WorkSteps steps={steps} running={running} startedAt={tools[0]!.timestamp || undefined} endedAt={completedAt} />;
 }

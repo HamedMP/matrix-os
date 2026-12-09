@@ -27,7 +27,7 @@ function AgentsWithRabbits(props: PageProps) {
 }
 
 /** `__agents__` for Web Desktop and Web Canvas windows and the Studio tab (spec 2782 surface matrix). */
-export function AgentsWindow({ windowId }: { windowId?: string; tabId?: string } = {}) {
+export function AgentsWindow({ windowId, onBack }: { windowId?: string; tabId?: string; /** Full-page mode: return to the app. */ onBack?: () => void } = {}) {
   const generation = useAgentsSourceGeneration(webAgentsSource);
   const flag = useShellFlagLookup();
   const tabRegistered = useRegistry(tabSurfaces).some(surface => surface.path === "__computers__");
@@ -39,7 +39,7 @@ export function AgentsWindow({ windowId }: { windowId?: string; tabId?: string }
   };
   const props: PageProps = {
     store: webAgentsInbox.store(), onOpen: open, device: "web",
-    onOpenComputers: canOpenComputers ? openComputers : undefined, windowTitled: windowId !== undefined,
+    onOpenComputers: canOpenComputers ? openComputers : undefined, windowTitled: windowId !== undefined, onBack,
   };
   return <div key={generation} className="h-full overflow-hidden" style={{ background: "var(--bg-surface, var(--background))", color: "var(--text-primary, var(--foreground))" }}>
     {flag("studio_v2_rabbits") ? <AgentsWithRabbits {...props} /> : <AgentsPage {...props} />}

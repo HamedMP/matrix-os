@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Check, Cloud, GitBranch, Globe, HardDrive, Info, Lock, Terminal, X } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
-import type { JobComputer, PlacementPlan, ReclaimProposal } from "@matrix-os/contracts/agents-mission";
+import type { JobComputer, JobComputerQuote, PlacementPlan, ReclaimProposal } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
 import { randomUUID } from "../random-uuid.js";
 import { Pill } from "../studio/primitives/Pill.js";
@@ -129,6 +129,12 @@ export function PlacementPanel({ plan, onReviewJobComputer }: PlacementPanelProp
   );
 }
 
+/** A quote kept from an earlier request is never shown or approved for this one. */
+function currentQuote(status: string, quote: JobComputerQuote | null, request: { goalId: string; jobLabel: string } | null): JobComputerQuote | null {
+  if (status !== "ready" || !quote || !request) return null;
+  return quote.goalId === request.goalId && quote.jobLabel === request.jobLabel ? quote : null;
+}
+
 export interface JobComputerDialogProps {
   client: AgentsMissionClient;
   request: { goalId: string; jobLabel: string } | null;
@@ -143,16 +149,15 @@ export function JobComputerDialog({ client, request, onClose, onCreated }: JobCo
     `quote:${request?.goalId ?? ""}:${request?.jobLabel ?? ""}`,
   );
   const action = useMissionAction();
-  // A quote kept from an earlier request is never shown or approved for this one.
-  const data = quote.status === "ready" && quote.data && request && quote.data.goalId === request.goalId && quote.data.jobLabel === request.jobLabel ? quote.data : null;
+  const data = currentQuote(quote.status, quote.data, request);
   return (
     <StudioDialog open={request !== null} onClose={onClose} title={`Job computer · ${request?.jobLabel ?? ""}`}
       footer={<>
-        <span className="sx-meta">{data ? `~${money(data.estimateMinor)} · ${money(data.budgetLeftMinor)} left · requires approval` : ""}</span>
+        <span className="sx-meta">{data?.development ? `Development VM · estimated ${money(data.estimateMinor)} · no charge` : data ? `~${money(data.estimateMinor)} · ${money(data.budgetLeftMinor)} left · requires approval` : ""}</span>
         <span className="sx-spacer" />
         <Button tone="studio" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
         <Button tone="studio" size="sm" disabled={!data || action.busy !== null}
-          onClick={() => data && action.run("create", () => client.capacity.createJobComputer({ quoteId: data.quoteId, clientRequestId: randomUUID() }).then(onCreated), "Couldn't create the job computer. Nothing was charged.")}>
+          onClick={() => data && action.run("create", () => client.capacity.createJobComputer({ quoteId: data.quoteId, clientRequestId: randomUUID() }).then(onCreated), "Couldn't confirm the job computer. Retry to check its status.")}>
           Approve and create
         </Button>
       </>}>
@@ -185,7 +190,7 @@ export function JobComputerDialog({ client, request, onClose, onCreated }: JobCo
               <span className="sx-spacer" />
               <InfoTip label="Only the rows marked kept are archived automatically. The archive is findable from the goal's page." />
             </div>
-            <span className="mc-inline sx-meta"><Cloud aria-hidden />Archived and destroyed when the jobs finish or it sits idle.</span>
+            <span className="mc-inline sx-meta"><Cloud aria-hidden />{data.development ? "The development computer expires at its shutdown time. The allocation receipt stays with the goal." : "Archived and destroyed when the jobs finish or it sits idle."}</span>
           </>
         ) : null}
         {action.error ? <p role="alert" className="sx-meta">{action.error}</p> : null}

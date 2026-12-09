@@ -1,5 +1,8 @@
 import { registerUsageStatusSegment } from "@matrix-os/ui/settings";
+import { registerAllowanceStatusSegment } from "@matrix-os/ui/ai-accounts";
+import { studioHost } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
+import { createProviderSettingsTransport } from "@/lib/provider-settings-transport";
 
 let registered = false;
 
@@ -17,4 +20,7 @@ export function ensureShellUsageSegment(): void {
     if (!response.ok) throw new Error(`Usage summary unavailable (${response.status})`);
     return response.json();
   });
+  // Subscription windows (Claude, Codex…) from this computer's provider snapshot; opens Agents & providers.
+  const providers = createProviderSettingsTransport();
+  registerAllowanceStatusSegment((signal) => providers.getSnapshot(signal), () => studioHost.host.openSettings("agents-providers"));
 }

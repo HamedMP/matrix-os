@@ -33,3 +33,37 @@ it.each([
   expect(screen.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByText("fix-ci · 2 ahead of main")).toBeTruthy();
 });
+
+// Fault: the host's Agents inbox never reaches the Source control tab, so 3h.4 line comments can't be made;
+// or a computer the inbox can't reach still shows a Comment action that goes nowhere.
+it("offers line comments in the Source control tab only when the Agents inbox has a client for the computer", async () => {
+  const { registerSourceControlStudio } = await import("../../../packages/ui/src/source-control/register-source-control-studio.js");
+  const { createFixtureSourceControlPort } = await import("../../../packages/ui/src/source-control/source-control-port.js");
+  const snapshot = [{ computerId: "local", nodes: { n1: { id: "n1", name: "fix-ci", harness: "claude", state: "live" } } }];
+  const client = { reviewBatches: { create: vi.fn(), add: vi.fn(), get: vi.fn(), send: vi.fn() } };
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, clientFor: (id: string) => (id === "local" ? client : null) };
+  registerSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() }, () => createFixtureSourceControlPort(), { store: () => store as never });
+  const Tab = resolveTabSurface(ref)!.component;
+  const { unmount } = render(<Tab tabRef={ref} />);
+  expect((await screen.findAllByRole("button", { name: /^Comment on line \d+$/ })).length).toBeGreaterThan(0);
+  unmount();
+  render(<Tab tabRef={{ ...ref, computerId: "elsewhere" }} />);
+  await screen.findByText("No PR yet for fix-ci");
+  expect(screen.queryByRole("button", { name: /^Comment on line \d+$/ })).toBeNull();
+});
+
+// Fault (Figma 83.7 "Changes 3"): the right-panel strip never says how many files changed until the tab is opened,
+// or the count goes stale after a commit.
+it("shows the changed-file count after Changes, before and after the tab is opened", async () => {
+  const { registerSourceControlStudio } = await import("../../../packages/ui/src/source-control/register-source-control-studio.js");
+  const { createFixtureSourceControlPort, SOURCE_CONTROL_PANEL_FIXTURE_STATUS } = await import("../../../packages/ui/src/source-control/source-control-port.js");
+  const port = createFixtureSourceControlPort({ status: SOURCE_CONTROL_PANEL_FIXTURE_STATUS });
+  registerSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() }, () => port);
+  const { fireEvent, waitFor } = await import("@testing-library/react");
+  const { rerender } = render(<RightPanelHost tabId="other" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...context, computerId: "count-a" }} />);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("Changes3"));
+  rerender(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...context, computerId: "count-a" }} />);
+  fireEvent.change(await screen.findByRole("textbox", { name: "Commit message" }), { target: { value: "Wait for close" } });
+  fireEvent.click(screen.getByRole("button", { name: "Commit 3 files" }));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("Changes"));
+});

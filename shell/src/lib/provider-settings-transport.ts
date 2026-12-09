@@ -7,8 +7,9 @@ import {
   TerminalTabIdSchema,
   TerminalWorkspaceIdSchema,
   type ProviderHarnessKind,
+  type ProviderSettingsSnapshot,
 } from "@matrix-os/contracts";
-import { openProviderAgentSetup, canonicalChatProviderCatalogPath } from "@matrix-os/ui";
+import { readProviderSettingsStream, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath } from "@matrix-os/ui";
 import { terminalRefKey } from "../components/terminal/terminal-session-id";
 import { getGatewayUrl } from "./gateway";
 import { PROVIDER_SETTINGS_CHANGED_EVENT } from "./canonical-provider-setup";
@@ -19,7 +20,10 @@ export { ProviderSettingsTransportError } from "@matrix-os/ui/provider-settings-
 
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-export type ProviderSettingsTransport = ValidatedSettingsTransport;
+// The unbound Web transport also streams the progressive snapshot; a computer-bound one reads the plain snapshot.
+export type ProviderSettingsTransport = ValidatedSettingsTransport & {
+  getProgressiveSnapshot?(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void): Promise<ProviderSettingsSnapshot>;
+};
 
 function requestSignal(signal?: AbortSignal, timeoutMs = REQUEST_TIMEOUT_MS): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -53,8 +57,16 @@ export function createBoundWebProviderSettingsTransport(binding: ComputerBinding
 }
 
 export function createProviderSettingsTransport(options: { fetcher?: Fetcher; gatewayUrl?: string } = {}): ProviderSettingsTransport {
-  return validatedSettingsTransport((path, init) => fetchJson(options.fetcher ?? fetch, path, init, options.gatewayUrl),
-    notifyProviderSettingsChanged);
+  const fetcher = options.fetcher ?? fetch;
+  return {
+    ...validatedSettingsTransport((path, init) => fetchJson(fetcher, path, init, options.gatewayUrl), notifyProviderSettingsChanged),
+    async getProgressiveSnapshot(signal, show) {
+      const lifetime = requestSignal(signal, 150_000);
+      const url = (options.gatewayUrl ?? getGatewayUrl()) + providerSettingsSnapshotPath();
+      const response = await fetcher(url, { cache: "no-store", headers: { Accept: "text/event-stream" }, signal: lifetime });
+      return readProviderSettingsStream(response, lifetime, show);
+    },
+  };
 }
 
 export async function openWebProviderTerminalCommand(

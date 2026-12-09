@@ -7,7 +7,7 @@ import { FixIssuesView, type HostIssueAction } from "./FixIssuesView.js";
 import { PairingPanel, type ImportHint } from "./PairingPanel.js";
 
 export type ComputeStep = "add" | "computers" | "issues";
-type View = { step: ComputeStep } | { step: "pair"; pending: PendingEnrollment };
+type View = { step: ComputeStep; initialTransport?: "ssh" } | { step: "pair"; pending: PendingEnrollment };
 
 const CRUMBS: Record<ComputeStep | "pair", readonly string[]> = {
   add: ["Computers", "Add"], pair: ["Computers", "Pair"], computers: ["Computers"], issues: ["Computers", "Diagnostics"],
@@ -35,10 +35,10 @@ export function ComputeOnboardingFlow({ client, initial = "add", showCrumbs = tr
   const go = (step: ComputeStep) => setView({ step });
 
   if (view.step === "pair") {
-    return <PairingPanel client={client} pending={view.pending} crumbs={crumbs} embedded={embedded} loadImportHint={loadImportHint}
-      onBack={() => go("add")} onDone={() => go("computers")} />;
+    return <PairingPanel key={view.pending.userCode + view.pending.fingerprint} client={client} pending={view.pending} crumbs={crumbs} embedded={embedded} loadImportHint={loadImportHint}
+      onBack={() => go("add")} onStartSsh={() => setView({ step: "add", initialTransport: "ssh" })} onDone={() => go("computers")} onFixes={() => go("issues")} />;
   }
   if (view.step === "computers") return <ComputeNodesList client={client} crumbs={crumbs} embedded={embedded} onAdd={() => go("add")} onFix={() => go("issues")} />;
   if (view.step === "issues") return <FixIssuesView client={client} crumbs={crumbs} embedded={embedded} onHostAction={onHostAction} onBack={() => go("computers")} />;
-  return <AddComputerView client={client} crumbs={crumbs} embedded={embedded} onPending={(pending) => setView({ step: "pair", pending })} />;
+  return <AddComputerView client={client} initialTransport={view.initialTransport} crumbs={crumbs} embedded={embedded} onPending={(pending) => setView({ step: "pair", pending })} />;
 }

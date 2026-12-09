@@ -62,8 +62,8 @@
 .matrix-terminal-icon-button:focus-visible,
 .matrix-terminal-button:focus-visible,
 .matrix-terminal-shortcuts :is(input, select):focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
+  outline: var(--studio-focus-outline, 2px solid currentColor);
+  outline-offset: var(--studio-focus-offset, 2px);
 }
 .matrix-terminal-icon-button:disabled,
 .matrix-terminal-button:disabled {

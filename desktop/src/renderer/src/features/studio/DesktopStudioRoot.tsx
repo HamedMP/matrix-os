@@ -1,7 +1,8 @@
+import { StudioUpdateButton } from "../updates/StudioUpdateButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -10,6 +11,9 @@ import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
+import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
+import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "./terminal-row-menu";
+import { presenceBadge, terminalPresence } from "./terminal-presence";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
@@ -33,6 +37,7 @@ import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, use
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
+import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
@@ -95,6 +100,20 @@ function useCurrentComputerData() {
   // `name` is the terminal address (the open key); the user's name for it is `subtitle`.
   const namedSessions = useMemo(() => sessions.map((s) => ({ ...s, title: s.subtitle })), [sessions]);
   return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, projects, connected: Boolean(api) };
+}
+
+/** This Mac and SSH terminals run in the local engine; renaming them goes through the Terminal window for now. */
+function isLocalSessionName(name: string | undefined): boolean {
+  return !name || name.startsWith("local:") || name.startsWith("ssh:") || name.startsWith("herdr:");
+}
+
+/** Herdr F2 on a current-computer terminal: optimistic rename through the shared sessions store. */
+function renameCurrentComputerTerminal(sessionName: string, name: string): void {
+  const api = useConnection.getState().api;
+  if (!api) return;
+  void useShellSessions.getState().rename(api, sessionName, name).then((ok) => {
+    if (!ok) console.warn("[studio] terminal rename was refused");
+  });
 }
 
 export interface DesktopStudioRootProps {
@@ -165,6 +184,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   const computerId = `computer:${data.runtimeSlot}`;
   useEffect(() => { useStudioTarget.getState().setCurrentComputer(computerId); }, [computerId]);
+  // Figma L10.2: right-click a terminal row (Open, Rename, Copy resume command, Stop agent, Delete).
+  useEffect(() => { setTerminalRowMenuComputer(computerId); registerTerminalRowMenu(); }, [computerId]);
   const currentEntry = fleet.computers[computerId];
   const connection = !data.connected ? "offline" as const : currentEntry?.connection === "reconnecting" || currentEntry?.connection === "offline" ? currentEntry.connection : "connected" as const;
   const computer = useMemo(() => buildCurrentComputer({
@@ -178,9 +199,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computerIds = computers.map((entry) => entry.id).join("\n");
   const identities = useMemo(() => assignComputerIdentities(computerIds.split("\n")), [computerIds]);
   const computerMarks = useMemo(() => [...identities.values()], [identities]);
+  // Herdr presence per terminal tab: agent mark + status on the tab, and in its pane header.
+  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
+  const presenceOf = useCallback((sessionName: string | undefined) => terminalPresence(sessionName, data.namedSessions, localFacts, eventTabs), [data.namedSessions, localFacts, eventTabs]);
   const tabViews = useMemo(
-    () => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id)),
-    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers],
+    () => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection, identity: identities.get(computerId) }, localComputers, (id) => identities.get(id), (tab) => {
+      const presence = presenceOf(tab.sessionName);
+      return presence ? { agent: presence.agent, badge: presenceBadge(presence.status) } : null;
+    }),
+    [visibleTabs, data.label, data.kind, connection, identities, computerId, localComputers, presenceOf],
   );
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
@@ -201,11 +228,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     if (row.type === "computer") setSelection(row.computer.id);
     else openStudioRow(row, computerId);
   };
+  // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
+  useTerminalNavigationKeys(rows, sidebarKeyForTab(activeTabEntry, computerId), openRow);
+  // Herdr F2 rename, Cmd+F find, Cmd+P picker (the sidebar search) and Cmd+Shift+W hide pane, also from a focused terminal.
+  const activeTerminalTabId = activeTabEntry?.kind === "terminal" && activeTabEntry.sessionName ? activeTabEntry.id : null;
+  const terminalKeys = useStudioTerminalKeys(activeTerminalTabId, {
+    picker: () => document.querySelector<HTMLInputElement>(".st-sidebar-search input")?.focus(),
+    hide: closeStudioTab,
+  });
 
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
   const addProject = () => useUi.getState().setCreateProjectOpen(true);
+  // Figma L7.1 New… menu on the tab-strip +.
+  const newMenu = useNewMenuSections({ isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T" }, newProject: { run: addProject } });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   // Live Figma 3a.9: each Set up Matrix row carries its action ("Manage" once done).
   const checklistActions = {
@@ -226,6 +263,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onActivate={activateStudioTab}
         onClose={closeStudioTab}
         onNew={newTerminal}
+        newMenu={newMenu}
         onMove={(id, to) => useTabs.setState((state) => {
           // `to` indexes the visible strip; hidden Chat/Files tabs keep their place in the full list.
           const target = visibleTabs[to];
@@ -256,7 +294,18 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 </StudioSurfaceChrome>
               ) : tab.kind === "terminal" && tab.sessionName ? (
                 <StudioTerminalPane
-                  title={tab.title}
+                  tabId={tab.id}
+                  presence={presenceOf(tab.sessionName)}
+                  describe={(terminal) => {
+                    const pane = presenceOf(terminal);
+                    const session = data.namedSessions.find((candidate) => candidate.name === terminal);
+                    const view = tabViews.find((candidate) => candidate.id === tab.id);
+                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, agent: pane?.agent, status: pane?.status, activity: pane?.activity };
+                  }}
+                  title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
+                  renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
+                  findRequest={terminalKeys.tabId === tab.id ? terminalKeys.find : 0}
+                  onRename={isLocalSessionName(tab.sessionName) ? undefined : (name) => renameCurrentComputerTerminal(tab.sessionName!, name)}
                   cwd={data.namedSessions.find((session) => session.name === tab.sessionName)?.cwd}
                   computer={tabViews.find((view) => view.id === tab.id)?.computer ?? { name: data.label, kind: data.kind, connection }}
                   onClose={() => closeStudioTab(tab.id)}
@@ -275,6 +324,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     </>
   );
 
+  const agentEnabled = useDesktopMatrixAgentEnabled();
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
@@ -286,8 +336,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           <Titlebar
             trafficLights={desktopTrafficLights()}
             signedIn={status === "signed-in"}
-            agentSlot={<DesktopRabbitMark />}
-            brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} />}
+            actions={<StudioUpdateButton api={api} activeAgents={local.state.status === "ready"
+              ? localFacts.filter(fact => fact.agent && !fact.finished && (fact.status === "working" || fact.status === "blocked")).length : null} />}
+            agentSlot={<DesktopRabbitMark part="talk" />}
+            brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} agentMark={agentEnabled ? <DesktopRabbitMark part="rabbit" /> : undefined} />}
             sidebarCollapsed={layout.sidebarCollapsed}
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />

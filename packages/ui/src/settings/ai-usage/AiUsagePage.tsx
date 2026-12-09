@@ -7,6 +7,7 @@ import { useFleetUsage } from "./use-fleet-usage.js";
 import { UsageSelect } from "../../ai-usage/UsageSelect.js";
 import { Button } from "../../Button.js";
 import { SettingsSegmented } from "../SettingsSegmented.js";
+import { RefreshCw } from "lucide-react";
 
 type View = "cost" | "tokens";
 const ALL = "all";
@@ -119,9 +120,13 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
           // One computer is all the host can read today: name it, never claim "All computers".
           <span className="mx-usage-sub">Usage on {computers[0].label}</span>
         ) : null}
-        <SettingsSegmented<View> label="Measure" value={view} options={MEASURES} onChange={setView} />
-        <SettingsSegmented<UsageRange> label="Range" value={range} options={USAGE_RANGES} onChange={setRange} />
-        <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">↻</Button>
+        <div className="mx-usage-controls">
+          <SettingsSegmented<View> label="Measure" value={view} options={MEASURES} onChange={setView} />
+          <SettingsSegmented<UsageRange> label="Range" value={range} options={USAGE_RANGES} onChange={setRange} />
+          <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">
+            <RefreshCw aria-hidden size={14} strokeWidth={1.75} />
+          </Button>
+        </div>
       </div>
       {noneAnswered ? null : stale.map((row) => (
         <p key={row.computerId} className="mx-usage-stale" role="status">

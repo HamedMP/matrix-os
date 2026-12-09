@@ -138,7 +138,7 @@
   font-size: 12px;
   font-weight: 500;
 }
-.matrix-agent-peek-open:focus-visible { outline: 2px solid var(--matrix-agent-working, #3ba55d); outline-offset: 2px; }
+.matrix-agent-peek-open:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--matrix-agent-working, #3ba55d)); outline-offset: var(--studio-focus-offset, 2px); }
 
 @media (prefers-reduced-motion: reduce) {
   .matrix-agent-bubble { transition: none; }
@@ -203,8 +203,8 @@
 .matrix-agent-pill:hover, .matrix-agent-icon-button:hover { background: rgba(0, 0, 0, 0.05); }
 .matrix-agent-pill:focus-visible, .matrix-agent-icon-button:focus-visible, .matrix-agent-send:focus-visible,
 .matrix-agent-quickstart:focus-visible, .matrix-agent-link:focus-visible, .matrix-agent-chip-remove:focus-visible {
-  outline: 2px solid var(--matrix-agent-working, #3ba55d);
-  outline-offset: 1px;
+  outline: var(--studio-focus-outline, 2px solid var(--matrix-agent-working, #3ba55d));
+  outline-offset: var(--studio-focus-offset, 1px);
 }
 .matrix-agent-body {
   display: flex;
@@ -376,7 +376,7 @@
 .matrix-talk-notice { border-radius: 999px; padding: 3px 8px; background: #fbecea; color: #9f3f2c; font-size: 11px; }
 .matrix-talk-icon { display: inline-flex; width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 999px; color: var(--text-secondary, #5c5a4f); }
 .matrix-talk-icon:hover { background: rgba(0, 0, 0, 0.05); }
-.matrix-talk-icon:focus-visible, .matrix-talk-chip:focus-within { outline: 2px solid #3ba55d; outline-offset: 1px; }
+.matrix-talk-icon:focus-visible, .matrix-talk-chip:has(:focus-visible) { outline: var(--studio-focus-outline, 2px solid #3ba55d); outline-offset: var(--studio-focus-offset, 1px); }
 @media (prefers-reduced-motion: reduce) {
   .matrix-talk-wave > span { transition: none; }
 }
@@ -395,7 +395,7 @@
 .matrix-voice-hello-primary { border-radius: 8px; padding: 6px 12px; background: #0d0c0c; color: #fff; font-size: 13px; font-weight: 500; }
 .matrix-voice-hello[data-theme="dark"] .matrix-voice-hello-primary { background: #f1f2e8; color: #0d0c0c; }
 .matrix-voice-hello-secondary { border-radius: 8px; border: 1px solid var(--border-subtle, #dcd9cc); padding: 6px 12px; background: #fff; font-size: 13px; }
-.matrix-voice-hello-primary:focus-visible, .matrix-voice-hello-secondary:focus-visible { outline: 2px solid #3ba55d; outline-offset: 2px; }
+.matrix-voice-hello-primary:focus-visible, .matrix-voice-hello-secondary:focus-visible { outline: var(--studio-focus-outline, 2px solid #3ba55d); outline-offset: var(--studio-focus-offset, 2px); }
 .matrix-voice-hello-privacy { color: var(--text-tertiary, #7a7768); font-size: 11px; }
 .matrix-voice-noted { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
 .matrix-voice-noted-label { color: var(--text-tertiary, #7a7768); }
@@ -456,7 +456,7 @@ dialog.matrix-dialog-overlay:has(> .matrix-agent-sheet)::backdrop {
 .matrix-talk-confirm-hint { flex: 1; color: var(--text-tertiary, #7a7768); font-size: 12px; }
 .matrix-talk-confirm-cancel { border-radius: 8px; padding: 4px 10px; font-size: 12px; }
 .matrix-talk-confirm-primary { border-radius: 8px; padding: 4px 10px; background: #0d0c0c; color: #fff; font-size: 12px; font-weight: 500; }
-.matrix-talk-confirm button:focus-visible { outline: 2px solid #3ba55d; outline-offset: 2px; }
+.matrix-talk-confirm button:focus-visible { outline: var(--studio-focus-outline, 2px solid #3ba55d); outline-offset: var(--studio-focus-offset, 2px); }
 .matrix-talk-result { color: var(--text-secondary, #5c5a4f); font-size: 12px; }
 /* Hitstop: an 80 ms settle and one accent pulse when a risky action is accepted; never under reduced motion. */
 .matrix-talk-accepted { animation: matrix-talk-accept 400ms ease-out 80ms 1 both; }

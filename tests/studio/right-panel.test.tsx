@@ -59,4 +59,22 @@ describe("RightPanelHost", () => {
     expect(onWidthChange).toHaveBeenCalledTimes(1);
     expect(onWidthChange).toHaveBeenCalledWith(560);
   });
+
+  // Fault (Figma 83.7): no way to close the panel from its strip, or the Changes count never shows.
+  it("closes from the strip's X and shows a tab's count after its label", () => {
+    registerRightPanelTab({ id: "changes", label: "Changes", icon: Folder, order: 1, component: () => <p>changes</p>, useCount: (c) => (c.computerId === "local" ? 3 : null) });
+    registerRightPanelTab({ id: "search", label: "Search", icon: Search, order: 2, component: () => <p>search</p> });
+    const onClose = vi.fn();
+    render(<RightPanelHost tabId="changes" onTabChange={vi.fn()} width={380} isFlagOn={on} context={context} onClose={onClose} />);
+    const changes = screen.getByRole("tab", { name: "Changes" });
+    expect(changes).toHaveTextContent("Changes3");
+    expect(screen.getByRole("tab", { name: "Search" })).toHaveTextContent(/^Search$/);
+    fireEvent.click(screen.getByRole("button", { name: "Close right panel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens at Figma's 380 px by default", async () => {
+    const { STUDIO_RIGHT_PANEL_WIDTH } = await import("@matrix-os/contracts/studio");
+    expect(STUDIO_RIGHT_PANEL_WIDTH.default).toBe(380);
+  });
 });

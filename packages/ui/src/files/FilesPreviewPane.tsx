@@ -6,6 +6,7 @@ import type { FileEntry, FileVersionsResponse } from "@matrix-os/contracts";
 import { fileKindLabel, formatFileSize, formatModified } from "./file-presentation";
 import type { FilesComputer } from "./files-provider";
 import { FilePreviewBody } from "./FilePreviewBody";
+import { Button } from "../Button";
 
 type VersionsState =
   | { status: "idle" }
@@ -94,31 +95,28 @@ export function FilesPreviewPane({ computer, path, entry, onOpen, onAskAgent, on
   // A restore changes the file's bytes under the same path: re-read the preview.
   const [contentRevision, setContentRevision] = useState(0);
   return (
-    <aside aria-label={`Preview of ${entry.name}`} className="flex w-[300px] shrink-0 flex-col gap-2 overflow-y-auto border-l p-4" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-      <p className="truncate text-[15px] font-semibold">{entry.name}</p>
-      <p className="text-[12px] opacity-60">{fileKindLabel(entry)} · {formatFileSize(entry.size, entry.type)} · {computer.name}</p>
+    <aside aria-label={`Preview of ${entry.name}`} data-files-preview="" className="flex shrink-0 flex-col gap-2 overflow-y-auto border-l p-4" style={{ width: 320, minWidth: 0, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+      <p data-files-preview-title="" className="truncate text-[15px] font-semibold leading-5">{entry.name}</p>
+      <p data-files-preview-meta="" className="text-[12px] opacity-60">{fileKindLabel(entry)} · {formatFileSize(entry.size, entry.type)} · {computer.name}</p>
       {entry.type === "file" ? <FilePreviewBody key={contentRevision} provider={computer.provider} path={path} name={entry.name} /> : null}
-      <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 text-[12px]">
+      {entry.type === "directory" ? (
+        <Button tone="studio" variant="outline" size="sm" className="self-start" onClick={onOpen}>Open folder</Button>
+      ) : null}
+      {onAskAgent ? (
+        <Button tone="studio" variant="outline" size="sm" className="self-start" onClick={onAskAgent}>
+          <Sparkles size={12} aria-hidden="true" />Ask agent about this file
+        </Button>
+      ) : null}
+      {onOpenTerminal ? (
+        <Button tone="studio" variant="ghost" size="sm" className="self-start" onClick={onOpenTerminal}>
+          <SquareTerminal size={12} aria-hidden="true" />Open terminal here
+        </Button>
+      ) : null}
+      <dl data-files-preview-facts="" className="mt-2 grid grid-cols-[72px_1fr] gap-x-2 gap-y-1 border-t pt-3 text-[12px]" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
         <dt className="opacity-55">Where</dt><dd className="min-w-0 break-all">{computer.name} · {path}</dd>
         <dt className="opacity-55">Modified</dt><dd>{formatModified(entry.modified)}</dd>
         {entry.created ? <><dt className="opacity-55">Created</dt><dd>{formatModified(entry.created)}</dd></> : null}
       </dl>
-      <button type="button" className="self-start rounded-md border px-3 py-1 text-[13px]" onClick={onOpen}>
-        {entry.type === "directory" ? "Open folder" : "Open"}
-      </button>
-      {onAskAgent ? (
-        <button type="button" onClick={onAskAgent}
-          className="inline-flex h-6 items-center gap-1.5 self-start rounded-lg border px-2 text-[12px] font-medium"
-          style={{ background: "var(--bg-surface, var(--background, #fff))", borderColor: "var(--border-strong, rgba(0,0,0,.16))" }}>
-          <Sparkles size={12} aria-hidden="true" />Ask agent about this file
-        </button>
-      ) : null}
-      {onOpenTerminal ? (
-        <button type="button" onClick={onOpenTerminal}
-          className="inline-flex h-6 items-center gap-1.5 self-start rounded-lg px-2 text-[12px] font-medium hover:bg-[var(--bg-hover,rgba(0,0,0,.05))]">
-          <SquareTerminal size={12} aria-hidden="true" />Open terminal here
-        </button>
-      ) : null}
       {entry.type === "file" ? <FileVersionsSection computer={computer} path={path} onRestored={() => setContentRevision((revision) => revision + 1)} /> : null}
     </aside>
   );

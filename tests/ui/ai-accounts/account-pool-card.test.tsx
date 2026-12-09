@@ -59,7 +59,7 @@ describe("AccountPoolCard", () => {
     expect(within(accounts).getByText("In use · 4 agents")).toBeTruthy();
     expect(within(accounts).getByText("OpenCode, Pi · API key")).toBeTruthy();
     expect(within(accounts).getByText("Claude Code · subscription")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: /Switch account, same model/ }));
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-switch for new runs" }));
     await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ harness: "claude", onLimit: "switch", baseRevision: 3 }));
   });
 
@@ -124,4 +124,41 @@ it("logs malformed conflict JSON and preserves the generic save error", async ()
   } finally {
     warn.mockRestore();
   }
+});
+
+// Revised 34.11 (Hamed 15:10, figma-additions-92): auto-switch is opt-in, for new runs only, and turning it off
+// returns the pool to asking. Fault: a radio offered handoff/switch as peers with no clear "off".
+describe("Revised 34.11 auto-switch", () => {
+  it("is off for an asking pool and turns back to asking", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), onLimit: "switch" as const })) });
+    render(<AccountPoolCard client={api} />);
+    const toggle = await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Order for new runs. Running sessions never switch.")).toBeTruthy();
+    fireEvent.click(toggle);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "ask" }));
+  });
+});
+
+// Revised 34.11 run preferences (WS-15 ae04355683): offer resume and ask before pay-as-you-go save per harness, and
+// stay hidden on a gateway that does not report them. Faults: a toggle with no saved preference behind it; a policy
+// write that resets the other preference.
+describe("Revised 34.11 run preferences", () => {
+  it("binds both toggles where the gateway reports them and writes only the changed one", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), offerResumeOnAnotherAccount: true, askBeforePayAsYouGo: true })) });
+    render(<AccountPoolCard client={api} />);
+    const resume = await screen.findByRole("switch", { name: "Offer resume on another account" });
+    expect(resume.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Ask before using pay-as-you-go" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(resume);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ offerResumeOnAnotherAccount: false }));
+    expect(api.updates[0]).not.toHaveProperty("askBeforePayAsYouGo");
+  });
+
+  it("hides them on an older gateway", async () => {
+    render(<AccountPoolCard client={client()} />);
+    await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(screen.queryByRole("switch", { name: "Offer resume on another account" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Ask before using pay-as-you-go" })).toBeNull();
+  });
 });

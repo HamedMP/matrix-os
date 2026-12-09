@@ -131,6 +131,17 @@ beforeEach(() => {
 });
 
 describe("desktop provider settings transport", () => {
+  it("opens discovery on the selected runtime and applies both gateway frames", async () => {
+    const preview = { ...snapshot(1), access: { mode: "read_only", reason: "runtime_unavailable" }, supportedActions: [] };
+    const source = `event: preview\r\ndata: ${JSON.stringify(preview)}\r\n\r\nevent: snapshot\r\ndata: ${JSON.stringify(snapshot(2))}\r\n\r\n`;
+    const fetchFn = vi.fn(async () => new Response(source, { headers: { "content-type": "text/event-stream" } }));
+    const client = createApiClient({ baseUrl: "https://runtime.example.test", getRuntimeSlot: () => "primary", fetchFn });
+    const show = vi.fn();
+    const transport = createDesktopProviderSettingsTransport(client);
+    expect((await transport.getProgressiveSnapshot!(new AbortController().signal, show)).revision).toBe(2);
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, supportedActions: [] }));
+    expect(fetchFn.mock.calls[0]).toEqual(expect.arrayContaining([expect.stringContaining("runtime.example.test")]));
+  });
   it("extends actual snapshot dispatch while leaving auth and mutation defaults at ten seconds", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     try {
@@ -155,8 +166,9 @@ describe("desktop provider settings transport", () => {
     const abort = new AbortController();
 
     await expect(transport.getSnapshot(abort.signal)).resolves.toEqual(snapshot());
-    expect(get).toHaveBeenCalledWith("/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true", {
+    expect(get).toHaveBeenCalledWith("/api/ai/provider-settings?includeCapabilities=true&includeFundingState=true&includeChatFunding=true&includeModelCapabilities=true&includeMatrixModelInventory=true&includeAccountDetails=true&includeMatrixAnthropicConnection=true&includeMatrixOpenAiConnection=true&includeClaudeAccountDetails=true&includeUpstreamPreference=true&includeAllowanceWindows=true", {
       maxBytes: 1024 * 1024,
+      headers: { Accept: "application/json" },
       signal: abort.signal,
       timeoutMs: 32_000,
     });

@@ -1,12 +1,13 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Activity, ArrowLeft, ArrowRight, BookOpen, Download, PanelLeft, RotateCw } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, BookOpen, Download, Globe, Lock, PanelLeft, RotateCw } from "lucide-react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab } from "@matrix-os/contracts";
 import { Input } from "../Input";
 import type { BrowserLibraryTab } from "./BrowserLibrary";
 
-export const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
+/** Browser icon buttons; under Studio, browser-app.css makes them the 24 px Figma Icon button `3030:129`. */
+export const iconButton = "browser-icon-btn rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
 
 function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: string) => void }) {
   const [draft, setDraft] = useState<{ tabId: string; url: string; value: string } | null>(null);
@@ -50,11 +51,14 @@ export function BrowserToolbar({ tab, via, onNavigate, network, library, extras 
   extras?: ReactNode;
 }) {
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+    <div data-browser-toolbar="" className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
       <button type="button" aria-label="Back" className={iconButton} disabled><ArrowLeft size={14} /></button>
       <button type="button" aria-label="Forward" className={iconButton} disabled><ArrowRight size={14} /></button>
       <button type="button" aria-label="Reload" className={iconButton} disabled={tab.mode === "streamed"}><RotateCw size={14} /></button>
-      <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
+      <div data-browser-urlbar="" className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
+        {tab.url.startsWith("https://") || tab.url.startsWith("http://localhost") || tab.url.startsWith("http://127.")
+          ? <Lock size={14} aria-hidden="true" className="shrink-0 opacity-60" />
+          : <Globe size={14} aria-hidden="true" className="shrink-0 opacity-60" />}
         {tab.mode === "streamed" ? (
           <span className="min-w-0 flex-1 truncate opacity-70" data-browser-url>
             {tab.url || "Type the address in the streamed browser below"}

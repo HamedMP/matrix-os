@@ -35,7 +35,7 @@ it("joins a pool member's canonical account reference to the correct Settings al
     candidates: async () => candidates, update: vi.fn(), remove: vi.fn(),
   }} /></ProviderPoolObservations>);
   const accounts = within(await screen.findByRole("region", { name: "Accounts" }));
-  expect(await accounts.findByText("Allowance 33% used")).toBeTruthy();
-  expect(accounts.getByRole("progressbar", { name: "Work Allowance" }).getAttribute("aria-valuenow")).toBe("33.33");
+  expect(await accounts.findByText(/^Allowance 33% · resets in/)).toBeTruthy();
+  expect(accounts.getByRole("progressbar", { name: "Work Allowance" }).getAttribute("aria-valuenow")).toBe("33");
   expect(accounts.getAllByRole("progressbar")).toHaveLength(1);
 });

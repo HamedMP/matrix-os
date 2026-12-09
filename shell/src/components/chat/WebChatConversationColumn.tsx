@@ -266,7 +266,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
       <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)}>
       <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
       <Conversation className={setupView ? "min-h-0" : undefined}>
-        <ConversationContent className={setupView
+        <ConversationContent data-chat-thread={setupView ? undefined : ""} className={setupView
           ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
           : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
           <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onOpenChat} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />

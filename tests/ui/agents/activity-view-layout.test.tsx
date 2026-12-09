@@ -4,11 +4,48 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityInboxItemSchema, AgentNodeSchema } from "@matrix-os/contracts/agents-orchestration";
+import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { applyNodeList, emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
 import type { AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 
 afterEach(cleanup);
+
+it("opens the full page on Running and explains why New agent is unavailable", () => {
+  const computers = [emptyComputerInbox("main", "Main computer")];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
+    clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  render(<AgentsPage store={store} device="web" onOpen={vi.fn()} onBack={vi.fn()} />);
+  expect(screen.getByRole("tab", { name: /Running/, selected: true })).toBeVisible();
+  const grouping = within(screen.getByRole("group", { name: "Group agents by" }));
+  expect(grouping.getByRole("button", { name: "Status", pressed: true })).toBeVisible();
+  expect(grouping.getByRole("button", { name: "Machine" })).toBeVisible();
+  expect(grouping.getByRole("button", { name: "Project" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "All computers" })).toBeVisible();
+  const launch = screen.getByRole("button", { name: "New agent" });
+  expect(launch).toBeDisabled();
+  expect(launch).toHaveAccessibleDescription("Connect a computer to start an agent.");
+  fireEvent.click(launch);
+  expect(screen.queryByRole("dialog", { name: "New task" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+  expect(screen.getByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Group agents by" })).toBeNull();
+});
+
+it("offers New agent when a later computer has a launch client", () => {
+  const computers = [emptyComputerInbox("main", "Main computer"), emptyComputerInbox("build", "Build server")];
+  const client = createAgentsClient({ request: vi.fn(), socketUrl: vi.fn() });
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
+    clientFor: id => id === "build" ? client : null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  render(<AgentsPage store={store} device="electron" onOpen={vi.fn()} onBack={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "New agent" })).toBeEnabled();
+});
 
 it("keeps the connected Rabbits view selected as its inventory count changes", () => {
   const computers = [emptyComputerInbox("main", "Main computer")];
@@ -54,6 +91,13 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" windowTitled />);
   expect(screen.queryByRole("heading", { name: "Agents" })).toBeNull();
   expect(screen.getByRole("region", { name: "Agents" }).style.background).toBe("var(--studio-surface-base, var(--card))");
+  // Activity shows agent terminal text: the page stays out of session replay.
+  expect(screen.getByRole("region", { name: "Agents" })).toHaveClass("ph-no-capture");
+  // Full-page presentation (Figma 4.3): the host passes onBack and the header shows Back to app.
+  const back = vi.fn();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" onBack={back} />);
+  fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+  expect(back).toHaveBeenCalledOnce();
 
   const at = "2026-12-08T10:00:00.000Z";
   const item = ActivityInboxItemSchema.parse({
@@ -66,8 +110,10 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   const preview = screen.getByRole("article", { name: "ux-pass" });
   expect(preview).toBeVisible();
   expect(screen.queryByText("You're all caught up")).not.toBeInTheDocument();
-  expect(screen.getByTestId("agents-inbox-row").style.background).toBe("var(--studio-sidebar-selected, var(--accent))");
-  expect(within(preview).getByText("Wants to edit 3 files").style.background).toBe("var(--studio-tint-needs-you, var(--muted))");
+  // Figma 3c.3: the first row is selected and its waiting prompt is tinted in the pane.
+  expect(screen.getByTestId("agents-inbox-row")).toHaveAttribute("aria-current", "true");
+  expect(preview).toHaveAttribute("data-tone", "needs-you");
+  expect(within(preview).getByText("Wants to edit 3 files").closest(".agents-pane-prompt")).toHaveAttribute("data-tone", "needs-you");
   expect(screen.getByRole("tab", { name: "Activity 1" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
   expect(store.markAllRead).toHaveBeenCalledWith("test");
@@ -98,7 +144,8 @@ it("groups Running cards by the attention their agents need across computers", (
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" computerCount={2} />);
   fireEvent.click(screen.getByRole("tab", { name: "Running 2" }));
-  expect(screen.getByText("across 2 computers")).toBeVisible();
+  // Figma 3c.1 subtitle: "<running> across <n> computers".
+  expect(screen.getByText("2 across 2 computers")).toBeVisible();
   const sections = screen.getAllByRole("list", { name: /Needs you|Working/ });
   expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual(["Needs you", "Working"]);
   expect(within(sections[0]!).getByText("ux-pass")).toBeVisible();

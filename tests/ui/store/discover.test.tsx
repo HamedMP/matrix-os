@@ -151,6 +151,17 @@ describe("StoreView Discover (79.1)", () => {
     await screen.findByRole("heading", { name: "Categories" });
   });
 
+  it("the detail page's back link names the page it returns to (79.4 '← Money')", async () => {
+    const { port } = gatewayPort();
+    render(<StoreView port={port} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Money" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Folio details" }));
+    await screen.findByRole("heading", { name: "Folio" });
+    expect(screen.queryByRole("search")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Money" }));
+    await screen.findByRole("heading", { name: "Money" });
+  });
+
   it("the detail page hides 'N of M connected' when the inventory is unknown", async () => {
     const { port } = gatewayPort({ connectionsStatus: 503 });
     render(<StoreView port={port} />);

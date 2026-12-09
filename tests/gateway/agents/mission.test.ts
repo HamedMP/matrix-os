@@ -75,7 +75,7 @@ describe("CommandKindClassifier (MC-5.1)", () => {
 describe("permission rules (MC-5)", () => {
   it("makes a rule from a pending prompt, approves it once through the decision port, and matches the next prompt", async () => {
     await addNode("node-ux", "ux-pass");
-    const approvalId = await addApproval("node-ux", "pnpm vitest run tests/ui/agents");
+    const approvalId = await addApproval("node-ux", "Bash: pnpm vitest run tests/ui/agents");
     const decide = vi.fn().mockResolvedValue({});
     const rules = createRulesService({ db, decisions: { decide }, now });
     const rule = await rules.create(OWNER, { approvalId, scope: "agent" }, "studio");
@@ -102,7 +102,7 @@ describe("permission rules (MC-5)", () => {
 
   it("removes the rule again when the approval could not be decided", async () => {
     await addNode("node-ux", "ux-pass");
-    const approvalId = await addApproval("node-ux", "pnpm lint");
+    const approvalId = await addApproval("node-ux", "Bash: pnpm lint");
     const rules = createRulesService({ db, decisions: { decide: vi.fn().mockRejectedValue(new Error("stale")) }, now });
     await expect(rules.create(OWNER, { approvalId, scope: "agent" }, "studio")).rejects.toThrow("stale");
     expect((await rules.list(OWNER)).rules).toHaveLength(0);
@@ -111,11 +111,11 @@ describe("permission rules (MC-5)", () => {
   it("revokes only at the revision the caller saw, and expires idle rules", async () => {
     await addNode("node-ux", "ux-pass");
     const rules = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now });
-    const rule = await rules.create(OWNER, { approvalId: await addApproval("node-ux", "pnpm lint"), scope: "agent" }, "studio");
+    const rule = await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm lint"), scope: "agent" }, "studio");
     await expect(rules.revoke(OWNER, { ruleId: rule.id, baseRevision: 3 })).rejects.toMatchObject({ code: "stale_revision" });
     expect((await rules.revoke(OWNER, { ruleId: rule.id, baseRevision: 0 })).rules).toHaveLength(0);
     const later = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now: () => new Date(NOW.getTime() + 31 * 86_400_000) });
-    await rules.create(OWNER, { approvalId: await addApproval("node-ux", "pnpm build"), scope: "agent" }, "studio");
+    await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm build"), scope: "agent" }, "studio");
     expect(await later.expire(OWNER)).toBe(1);
   });
 });
@@ -184,6 +184,24 @@ describe("heavy queue (MC-6)", () => {
 });
 
 describe("capacity and job computers", () => {
+  it("allocates exactly one simulated machine per approved quote and exposes its expiry receipt on the goal", async () => {
+    const { developmentWorkComputerProvider } = await import("../../../packages/gateway/src/work-computers/provider.js");
+    const provider = developmentWorkComputerProvider({ NODE_ENV: "development" })!;
+    const allocate = vi.spyOn(provider, "allocate");
+    let time = +NOW;
+    const board = createBoardService({ db, fleet: localFleetSource("primary"), provisioner: provider, now: () => new Date(time) });
+    await db.insertInto("mission_goals").values({ id: "job-goal", owner_id: OWNER, program_id: "p", program_name: "P",
+      title: "Test goal", computer_id: "primary", created_at: NOW, updated_at: NOW } as never).execute();
+    const quote = await board.quoteJobComputer(OWNER, { goalId: "job-goal", jobLabel: "Checks" });
+    expect(allocate).not.toHaveBeenCalled();
+    const jobs = await Promise.all([randomUUID(), randomUUID()].map(clientRequestId =>
+      board.createJobComputer(OWNER, { quoteId: quote.quoteId, clientRequestId })));
+    expect(jobs[0]).toMatchObject({ state: "running" });
+    expect(jobs[1]).toEqual(jobs[0]);
+    expect(allocate).toHaveBeenCalledTimes(1);
+    time += 3600_001;
+    expect((await board.getGoal(OWNER, "job-goal")).archive).toMatchObject({ jobComputerId: jobs[0]!.id, verified: true, costMinor: 0 });
+  });
   it("approves only proven reclaim items at the seen revision, and records a job computer without provisioning", async () => {
     await db.insertInto("mission_reclaim").values({
       id: "rc-1", owner_id: OWNER, computer_id: "mac", computer_name: "This Mac", pressure: "critical", signal: "PSI 14%",

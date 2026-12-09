@@ -3,19 +3,21 @@ import { useAuth } from "@clerk/nextjs";
 import {
   OwnedComputersPanel,
   ownedComputersAvailability,
-  type OwnedComputersTransport,
 } from "@matrix-os/ui/owned-computers";
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
-const REQUEST_TIMEOUT_MS = 10_000;
+import { createOwnedComputersFetchTransport } from "@/lib/owned-computers-transport";
+
 const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
 const readRuntime = () => ownedComputersAvailability({ selfHosted: isSelfHostedRuntime(), substrate: runtimeSubstrate() })
   + (isSelfHostedRuntime() ? ":self" : ":hosted");
 
 function SectionFrame({ children }: { children: React.ReactNode }) {
+  // Studio Settings (Figma 3g.8): the breadcrumb names the page and the 720 column frames it.
+  if (useContext(StudioFrame)) return <div>{children}</div>;
   return (
     <div className="mx-auto w-full max-w-2xl p-5 sm:p-8">
       <h2 className="hidden text-xl font-semibold md:block">Computers</h2>
@@ -27,40 +29,14 @@ function SectionFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-/**
- * Same-origin platform transport. Hosted shells add the Clerk bearer; an
- * enrolled owned computer has no Clerk provider and relies on the
- * app.matrix-os.com session cookie that routed this page.
- */
-function createOwnedComputersFetchTransport(getBearer: (() => Promise<string | null>) | null): OwnedComputersTransport {
-  async function send(path: string, init: RequestInit & { signal?: AbortSignal }): Promise<Response> {
-    const bearer = getBearer ? await getBearer() : null;
-    if (getBearer && !bearer) throw new Error("Sign in required");
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const response = await fetch(path, {
-      ...init,
-      credentials: "include",
-      cache: "no-store",
-      redirect: "error",
-      headers: { accept: "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...init.headers },
-      signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error("Owned computers request failed");
-    }
-    return response;
-  }
-  return {
-    async get(path, init) { return (await send(path, { method: "GET", signal: init?.signal })).json(); },
-    async patch(path, body) {
-      return (await send(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } })).json();
-    },
-    async remove(path) { await (await send(path, { method: "DELETE" })).body?.cancel(); },
-  };
+const StudioFrame = createContext(false);
+
+/** `studio`: rendered as a Studio Settings page (Figma 3g.8) instead of the Settings window. */
+export function ComputersSection({ studio = false }: { studio?: boolean } = {}) {
+  return <StudioFrame.Provider value={studio}><ComputersContent /></StudioFrame.Provider>;
 }
 
-export function ComputersSection() {
+function ComputersContent() {
   const runtime = useSyncExternalStore(subscribeRuntime, readRuntime, serverRuntime);
   if (runtime === null) return <SectionFrame><p className="text-sm">Checking connection…</p></SectionFrame>;
   if (runtime.startsWith("hosted-account")) {

@@ -446,7 +446,7 @@ function MessagingProviders({
       variant="outline"
       disabled={busy}
       onClick={() => onOpenTerminal(terminalAction)}
-      aria-label="Configure Openclaw provider"
+      aria-label="Configure OpenClaw provider"
     >
       <TerminalIcon className="size-3.5" /> Configure OpenClaw
     </Button>

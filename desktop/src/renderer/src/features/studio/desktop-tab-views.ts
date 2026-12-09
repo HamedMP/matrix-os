@@ -20,17 +20,22 @@ export function desktopTabViews(
   computer: StudioComputerChip,
   localComputers: readonly TreeComputer[] = [],
   identityFor: (computerId: string) => ComputerIdentity | undefined = () => undefined,
+  /** A terminal tab's agent and status (Herdr presence), for its mark and badge. */
+  presenceFor: (tab: Tab) => { agent: string | null; badge: TabView["badge"] } | null = () => null,
 ): TabView[] {
   return tabs.map((tab) => {
     const localId = tab.kind === "terminal" && tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? tab.sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length) : null;
     const machine = localId?.includes("/") ? `ssh:${localId.slice(0, localId.indexOf("/"))}` : "local";
     const local = localId ? localComputers.find((candidate) => candidate.id === machine) : undefined;
+    const presence = tab.kind === "terminal" ? presenceFor(tab) : null;
     return {
       id: tab.id,
       title: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
       kind: tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
-      badge: "none",
+      badge: presence?.badge ?? "none",
+      agent: presence?.agent ?? null,
       scope: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).scope : null,
+      icon: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).icon : null,
       computer: local ? { name: local.label, kind: local.kind, connection: local.connection, identity: identityFor(local.id) } : computer,
     };
   });

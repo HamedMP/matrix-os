@@ -42,12 +42,9 @@
     "./herdr-sessions": "./src/herdr-sessions/index.ts",
     "./speech": "./src/speech/index.ts",
     "./computers": "./src/computers/computer-binding.ts",
-<<<<<<< HEAD
     "./speech/chat-dictation": "./src/speech/chat-dictation.tsx",
     "./chat/dictation": "./src/chat/dictation.ts",
-=======
     "./provider-settings-transport": "./src/agents-providers/bound-settings-transport.ts",
->>>>>>> f9cd4368a2 (feat(desktop): bind hosted Settings to the selected computer (ENG-771))
     "./matrix-agent": "./src/matrix-agent/index.ts",
     "./voice": "./src/voice/index.ts",
     "./voice-settings": "./src/voice-settings/index.ts",
@@ -82,6 +79,8 @@
     "./routine-destination": "./src/routine-destination/index.ts",
     "./routine-action": "./src/routine-action/index.ts",
     "./terminal-launch": "./src/terminal/agent-launch.ts",
+    "./terminal-webgl": "./src/terminal/webgl-pool.ts",
+    "./terminal-credit": "./src/terminal/credit-acker.ts",
     "./routine-origin": "./src/chat/routine-origin.ts",
     "./random-uuid": "./src/random-uuid.ts",
     "./project-board": "./src/project-board/index.ts",

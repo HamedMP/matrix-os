@@ -1,6 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
+import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
+import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
 import { isHerdrRefKey } from "./herdr-shell-session";
 import type { TerminalPaneOwnership } from "./terminal-pane-types";
@@ -26,8 +30,10 @@ interface PaneGridProps {
 }
 
 export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds = [], onRecoverSession, onSessionEnded }: PaneGridProps) {
+  const studioChrome = useContext(StudioPaneChromeContext);
   return (
-    <div className="flex-1 min-h-0 min-w-0 overflow-hidden">
+    // In Studio the 8 px between pane cards is the Studio surface, never the Terminal app's dark body (Figma 3b.1/4.1).
+    <div className={studioChrome ? "flex-1 min-h-0 min-w-0 overflow-hidden st-pane-grid" : "flex-1 min-h-0 min-w-0 overflow-hidden"}>
       <PaneNodeRenderer
         node={paneTree}
         theme={theme}
@@ -67,22 +73,80 @@ interface PaneNodeRendererProps {
   onSessionEnded?: (sessionId: string) => void;
 }
 
+/** "projects" → "~/projects"; absolute paths stay as they are. */
+function paneDirectory(cwd: string | undefined): string | null {
+  if (!cwd) return null;
+  return cwd.startsWith("/") || cwd.startsWith("~") ? cwd : `~/${cwd}`;
+}
+
+/** Figma 3b.1: in Studio each pane carries the shared pane header; its controls portal into the header slot. */
+function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: { chrome: StudioPaneChrome; paneId: string; sessionId?: string; cwd?: string; focused: boolean; children: ReactNode }) {
+  const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  // Rename requests: F2 on the focused pane (chrome) or this pane's own menu, one counter for the header.
+  const [renameRequest, setRenameRequest] = useState(0);
+  const chromeRename = chrome.renameRequest ?? 0;
+  const [seenChromeRename, setSeenChromeRename] = useState(chromeRename);
+  if (chromeRename !== seenChromeRename) {
+    setSeenChromeRename(chromeRename);
+    if (focused && chromeRename > seenChromeRename) setRenameRequest((n) => n + 1);
+  }
+  const canRename = Boolean(chrome.rename && sessionId);
+  const presence = chrome.presenceOf?.(sessionId) ?? null;
+  // Figma 19.5 pane menu on right-click (and Shift+F10): this pane's own actions.
+  const menu = terminalPaneMenuSections({
+    splitRight: () => dispatchTerminalPaneAction(paneId, { type: "split", direction: "right" }),
+    splitDown: () => dispatchTerminalPaneAction(paneId, { type: "split", direction: "down" }),
+    rename: canRename ? () => setRenameRequest((n) => n + 1) : undefined,
+    clearScrollback: () => window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "clear" } })),
+    close: () => dispatchTerminalPaneAction(paneId, { type: "close" }),
+  });
+  // Herdr Cmd+F: a new request opens the focused pane's find bar (the pane listens for its own input events).
+  const findRequest = chrome.findRequest ?? 0;
+  const seenFind = useRef(findRequest);
+  useEffect(() => {
+    if (findRequest <= seenFind.current) { seenFind.current = findRequest; return; }
+    seenFind.current = findRequest;
+    if (!focused) return;
+    window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "search" } }));
+  }, [findRequest, focused, paneId]);
+  return (
+    <div className="st-terminal-pane st-pane-card" data-focused={focused ? "true" : undefined}>
+      <StudioPaneHeader
+        title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
+        onRename={canRename ? (name) => chrome.rename!(sessionId!, name) : undefined}
+        renameRequest={renameRequest}
+        agent={presence?.agent} status={presence && (presence.agent || presence.status !== "idle") ? presence.status : undefined} activity={presence?.activity}
+      />
+      <PaneControlsHostContext.Provider value={controlsHost}>
+        <ContextMenu sections={menu} label="Pane">
+          <div className="st-terminal-pane-body">{children}</div>
+        </ContextMenu>
+      </PaneControlsHostContext.Provider>
+    </div>
+  );
+}
+
 function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: PaneNodeRendererProps) {
+  const studioChrome = useContext(StudioPaneChromeContext);
   if (node.type === "pane") {
     const focused = focusedPaneId === node.id;
+    const frame = (content: ReactNode) => (studioChrome
+      ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused}>{content}</StudioPaneFrame>
+      : content);
     return (
       <div
         key={node.id}
         className="h-full w-full min-h-0 min-w-0"
         data-terminal-session={node.sessionId}
         style={{
-          boxShadow: focused
+          // In Studio the pane card draws its own border and focus (Figma 3b.1 / 4.1).
+          boxShadow: studioChrome ? undefined : focused
             ? "inset 0 0 0 2px var(--primary), inset 0 0 0 3px color-mix(in srgb, var(--background) 68%, transparent)"
             : "inset 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent)",
           position: "relative",
         }}
       >
-        {node.sessionId && unavailableSessionIds.includes(node.sessionId) && isHerdrRefKey(node.sessionId) ? (
+        {frame(node.sessionId && unavailableSessionIds.includes(node.sessionId) && isHerdrRefKey(node.sessionId) ? (
           <EndedHerdrSessionPane />
         ) : node.sessionId && unavailableSessionIds.includes(node.sessionId) ? (
           <RecoverableSessionPane
@@ -112,7 +176,7 @@ function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFo
             ownership={ownership}
             canvasZoom={canvasZoom}
           />
-        )}
+        ))}
       </div>
     );
   }

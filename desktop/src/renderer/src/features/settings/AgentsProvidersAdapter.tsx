@@ -115,7 +115,7 @@ function ConnectedAgentsProvidersAdapter({
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
   }, [identityKey]);
   const controller = useProviderSettingsController({ identityKey: binding ? computerBindingKey(binding) : identityKey,
-    transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache, automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled });
+    progressiveDiscovery: studioRoutes === true, transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache, automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled });
   const [actionError, setActionError] = useState<string | null>(null);
   const checkoutLifetime = useRef<AbortController | null>(null);
   const synchronizedInitialSnapshot = useRef(false);
@@ -137,13 +137,13 @@ function ConnectedAgentsProvidersAdapter({
   );
   useEffect(() => {
     // A snapshot shown from an earlier open is not authoritative yet; wait for this open's read.
-    if (controller.snapshot === null || controller.snapshotFromCache || synchronizedInitialSnapshot.current || !isIdentityCurrent()) return;
+    if (controller.snapshot === null || controller.discoveryPending || controller.snapshotFromCache || synchronizedInitialSnapshot.current || !isIdentityCurrent()) return;
     // Settings can discover a CLI login that happened after Chat prewarmed its
     // catalog. Revalidate once when the first authoritative snapshot arrives so
     // the two surfaces cannot disagree until the user presses Refresh manually.
     synchronizedInitialSnapshot.current = true;
     onCatalogChanged();
-  }, [controller.snapshot, controller.snapshotFromCache, isIdentityCurrent, onCatalogChanged]);
+  }, [controller.snapshot, controller.discoveryPending, controller.snapshotFromCache, isIdentityCurrent, onCatalogChanged]);
   const workflowClient = useMemo(() => createDesktopProviderWorkflowClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
   const chatUsageClient = useMemo(() => createDesktopChatUsageClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
   const matrixAnthropicClient = useMemo(() => createDesktopMatrixAnthropicClient(runtimeApi, isIdentityCurrent), [runtimeApi, isIdentityCurrent]);
@@ -214,6 +214,7 @@ function ConnectedAgentsProvidersAdapter({
       studioDefaults={studioRoutes && <Suspense fallback={null}><DesktopChatDefaults key={controller.capabilityRefreshRevision}
         api={runtimeApi} authGeneration={authGeneration} runtimeSlot={runtimeSlot} isIdentityCurrent={isIdentityCurrent} /></Suspense>}
       snapshot={controller.snapshot}
+      discoveryPending={controller.discoveryPending}
       capabilityRefreshRevision={controller.capabilityRefreshRevision}
       selectedHarnessId={controller.selectedHarnessId}
       connectionAttempt={controller.connectionAttempt}

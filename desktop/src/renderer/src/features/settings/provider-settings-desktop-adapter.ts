@@ -15,7 +15,7 @@ import {
   type ProviderSettingsSnapshot,
   type ProviderHarnessKind,
 } from "@matrix-os/contracts";
-import { githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
+import { readProviderSettingsStream, githubDeveloperDisconnectCommand, openProviderAgentSetup, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
 import type {
   ProviderSettingsTransport,
   ProviderSettingsTransportErrorCode,
@@ -62,6 +62,15 @@ export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<Pro
   mutate(mutation: ProviderSettingsMutation, signal: AbortSignal): Promise<ProviderSettingsMutationResponse>;
 } {
   return {
+    ...(typeof api.openStream === "function" && {
+      async getProgressiveSnapshot(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void) {
+        const lifetime = AbortSignal.any([signal, AbortSignal.timeout(150_000)]);
+        const response = await api.openStream(providerSettingsSnapshotPath(), {
+          accept: "text/event-stream", timeoutMs: 150_000, signal: lifetime,
+        });
+        return readProviderSettingsStream(response, lifetime, show);
+      },
+    }),
     async getManagedCredit(signal) {
       try {
         const value = await api.get<unknown>(providerSettingsManagedCreditPath, {
@@ -81,7 +90,7 @@ export function createDesktopProviderSettingsTransport(api: ApiClient): Omit<Pro
     async getSnapshot(signal, options = {}) {
       try {
         const value = await api.get<unknown>(providerSettingsSnapshotPath(options.refresh), {
-          maxBytes: MAX_RESPONSE_BYTES,
+          maxBytes: MAX_RESPONSE_BYTES, headers: { Accept: "application/json" },
           signal,
           timeoutMs: FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs,
         });
