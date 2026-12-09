@@ -75,6 +75,34 @@ function serviceName(service: string): string {
   return getService(service)?.name ?? service;
 }
 
+/** What the owner reads when asked to approve a write or send: the whole call, in one fixed shape. */
+export function integrationApprovalPreview(args: Pick<CallArgs, "service" | "action" | "params">, accountLabel: string): string {
+  return `${serviceName(args.service)}: ${args.action} on "${accountLabel}" with ${canonicalJson(args.params)}`;
+}
+
+/**
+ * Reads a stored approval back into the call it was asked for (the reverse of `integrationApprovalPreview`), or null
+ * when it is not one. The service and the account label come from the approval itself, so the preview is matched
+ * against those exact words and nothing in the parameters can be read as the action.
+ */
+export function integrationCallFromApproval(approval: { account?: { service: string; label: string }; preview: string }):
+  Pick<CallArgs, "service" | "action" | "params"> | null {
+  if (!approval.account) return null;
+  const { service, label } = approval.account;
+  const head = `${serviceName(service)}: `;
+  if (!approval.preview.startsWith(head)) return null;
+  const rest = approval.preview.slice(head.length);
+  const action = /^[A-Za-z0-9_.-]{1,128}/.exec(rest)?.[0];
+  const middle = ` on "${label}" with `;
+  if (!action || !rest.startsWith(middle, action.length) || !getAction(service, action)) return null;
+  try {
+    return { service, action, params: JSON.parse(rest.slice(action.length + middle.length)) as CallArgs["params"] };
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 export function createBotIntegrationTools(deps: {
   client: BotIntegrationClient;
   homePath?: string;
@@ -90,6 +118,11 @@ export function createBotIntegrationTools(deps: {
    * with only the provider call after it. It refuses with a BotBrokerActionError.
    */
   assertEffect?: (binding: BotRuntimeBinding, args: CallArgs, signal?: AbortSignal) => Promise<void>;
+  /**
+   * Whether the owner's standing rule for this rabbit already allows this call (R.10 "Grant and continue"), so it is
+   * not asked about again. Every other check still runs, the final effect guard included.
+   */
+  standing?: (binding: BotRuntimeBinding, args: CallArgs) => Promise<boolean>;
   now?: () => Date;
 }) {
   const now = () => deps.now?.() ?? new Date();
@@ -324,8 +357,8 @@ export function createBotIntegrationTools(deps: {
         if (binding.group) throw new BotBrokerActionError("not_granted");
         return text(await deps.transact(binding.ownerId, (tx) => requestAccess(tx, binding, args.service, declared, connected)));
       }
-      if (effect !== "read") {
-        const preview = `${serviceName(args.service)}: ${args.action} on "${grant.accountLabel}" with ${canonicalJson(args.params)}`;
+      if (effect !== "read" && !(await deps.standing?.(binding, args))) {
+        const preview = integrationApprovalPreview(args, grant.accountLabel);
         if (preview.length > MAX_PREVIEW_CHARS) throw new BotBrokerActionError("invalid_arguments");
         const decision = await approved(binding, args, grant, preview);
         if (!decision.approved) return text(decision.message);

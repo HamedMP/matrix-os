@@ -100,6 +100,29 @@ it("recipe Bot persists exact action approval and requires a fresh approval when
   expect(host.execute).toHaveBeenCalledOnce();
 });
 
+it("recipe Bot does not ask again for an action the owner's standing rule allows, and still asks for every other action", async () => {
+  const { db, destroy } = await createBotStateDatabase(); cleanup.push(destroy);
+  await insertChat(db, managed.chatId);
+  await createBotBindingsRepository(db).bindDirect({ ownerId: OWNER, botId: BOT, chatId: managed.chatId, now: new Date().toISOString() });
+  const task = await createBotTasksRepository(db).create({ ownerId: OWNER, botId: BOT, chatId: managed.chatId, now: new Date().toISOString() });
+  const binding = { ...managed, botId: BOT, taskId: task.taskId } as unknown as BotRuntimeBinding;
+  delete (binding as unknown as Record<string, unknown>).kind;
+  const transact = createBotStateTransactions(new ChatRepository(db as never));
+  const standing = vi.fn(async (_binding: unknown, call: { args: { action: string } }) => call.args.action === "push");
+  const host = service(); const tools = createBotGithubDeveloperTools({ service: host, transact, standing, authorizeManaged: async () => { throw new Error("Not Chat"); } });
+  const push = request({ action: "push", path: "repo", expectedHead: "a".repeat(40) });
+  await tools.prepare(binding, "/owned", push, signal());
+  await tools.dispatch(binding, "/owned", push, signal(), async () => undefined);
+  expect(host.execute).toHaveBeenCalledOnce();
+  expect(standing).toHaveBeenCalledWith(binding, push);
+  // Nothing was put in front of the owner for the push.
+  expect(await db.selectFrom("bot_approvals").selectAll().execute()).toHaveLength(0);
+  expect(await db.selectFrom("bot_interactions").selectAll().execute()).toHaveLength(0);
+  await expect(tools.prepare(binding, "/owned", clone(), signal())).rejects.toMatchObject({ code: "approval_required" });
+  expect(await db.selectFrom("bot_approvals").selectAll().execute()).toHaveLength(1);
+  expect(host.execute).toHaveBeenCalledOnce();
+});
+
 // The owner's Deny or Pause can be saved after the broker's last check, while the approved action re-reads the
 // repository. Real dispatcher, tools, service and Git; only the network commands (push, ls-remote, gh) are recorded.
 it.each([
