@@ -6,14 +6,15 @@ import { z } from "zod/v4";
  * Phase 1 serves fixtures; the producers (integrations + WS-4 agent runs) fill it later.
  */
 const Text = (max: number) => z.string().trim().min(1).max(max);
-const Id = z.string().regex(/^[A-Za-z0-9_:#.-]{1,64}$/);
+const Id = z.string().regex(/^[A-Za-z0-9_:#.-]{1,140}$/);
 
 export const TASK_LIMITS = { sourcesMax: 20, tasksMax: 200 } as const;
 
 export const TaskSourceSchema = z.strictObject({
   id: Id,
-  kind: z.enum(["linear", "github"]),
-  /** "Linear · ENG", "GitHub · matrix-os". */
+  /** `board`: a Matrix project board task with no linked issue. */
+  kind: z.enum(["linear", "github", "board"]),
+  /** "Linear · ENG", "GitHub · matrix-os", "Board · kiki". */
   label: Text(60),
 });
 export type TaskSource = z.infer<typeof TaskSourceSchema>;
@@ -34,6 +35,8 @@ export const TaskSchema = z.strictObject({
   /** The source's own state words: "In progress", "Todo", "Open", "Backlog". */
   state: Text(40),
   agent: TaskAgentSchema.nullable(),
+  /** The task's own chat, which Open shows. */
+  chatId: z.string().regex(/^chat_[A-Za-z0-9_-]{1,128}$/).nullable().optional(),
 });
 export type Task = z.infer<typeof TaskSchema>;
 

@@ -1,0 +1,114 @@
+// Outcome: Studio Schedules (3e.2–3e.4) shows the owner's real schedules: bot routines from WS-4's
+// /api/bot-routines (with their own time zone, pause and fire history) and gateway cron jobs (/api/cron),
+// and New schedule (3e.3) creates a gateway cron job in the chosen time zone.
+// Faults detected: routine fields mapped wrong (timing, pause state, next run, last fire outcome), archived
+// routines shown, a run without its routine's chat, a stale switch that overwrites someone else's change instead
+// of reporting the conflict, one failing source hiding the other, cron jobs offered a switch they can't honour,
+// a created job without its zone, and raw gateway errors reaching the page.
+import { describe, expect, it, vi } from "vitest";
+import { createStudioScheduleGateway } from "@matrix-os/client";
+import { BotRoutineCenterResponseSchema, BotRoutineDetailResponseSchema } from "@matrix-os/contracts";
+import { ScheduleConflictError } from "@matrix-os/contracts/schedules";
+import { createLiveScheduleClient } from "../../../packages/ui/src/schedules/live-client.js";
+
+const HEX = "0123456789abcdef01234567";
+const routine = (n: number, patch: Record<string, unknown> = {}) => ({
+  routineId: `rt_${HEX.slice(0, 23)}${n}`, botId: "bot_abcdef12", chatId: `chat_routine${n}`,
+  proposal: {
+    name: n === 1 ? "Weekday repo audit" : "Morning brief", prompt: "Check dependencies and list risky PRs.",
+    schedule: n === 1 ? { kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" } : { kind: "cron", expr: "30 7 * * *", tz: "Europe/Berlin" },
+    selection: { instanceId: "matrix_chatgpt_plan", model: "gpt-5" }, authorizedEffects: ["read"],
+  },
+  computerId: null, status: "active", revision: 3, nextFireAt: "2026-12-10T08:00:00.000Z",
+  requiresReview: false, targetAvailable: true, sourceAvailable: true,
+  lastFire: {
+    fireId: `fire_${HEX.slice(0, 23)}${n}`, taskId: `task_${HEX.slice(0, 23)}${n}`, scheduledFor: "2026-12-09T08:00:00.000Z",
+    status: n === 1 ? "completed" : "failed", attempts: 1, failureCode: n === 1 ? null : "model_unavailable", updatedAt: "2026-12-09T08:03:00.000Z",
+  },
+  ...patch,
+});
+const center = (items: unknown[]) => BotRoutineCenterResponseSchema.parse({ items, pending: [], nextCursor: null });
+const AUDIT_ID = routine(1).routineId;
+const cronJob = { id: "1b4e28ba-2fa1-11d2-883f-0016d3cca427", name: "Nightly soak test", message: "Run the soak suite.", schedule: { type: "cron", cron: "0 2 * * *" }, createdAt: "2026-12-01T10:00:00.000Z", lastRunAt: "2026-12-09T01:00:00.000Z" };
+
+function gateway(routes: Record<string, (init: RequestInit | undefined) => Response | Promise<Response>>) {
+  const calls: { path: string; init?: RequestInit }[] = [];
+  const request = vi.fn(async (path: string, init?: RequestInit) => {
+    calls.push({ path, init });
+    const key = `${init?.method ?? "GET"} ${path.split("?")[0]}`;
+    const handler = routes[key];
+    if (!handler) return new Response(JSON.stringify({ code: "not_found" }), { status: 404 });
+    return handler(init);
+  });
+  return { request, calls };
+}
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const computer = { computerId: "local", label: "Main computer", kind: "matrix" as const, online: true, alwaysOn: true };
+
+describe("live schedule client", () => {
+  it("maps bot routines and cron jobs into the shared schedule model, skipping archived routines", async () => {
+    const { request } = gateway({
+      "GET /api/bot-routines": () => json(center([routine(1), routine(2, { status: "paused" }), routine(3, { status: "archived" })])),
+      "GET /api/cron": () => json([cronJob]),
+    });
+    const { items } = await createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer }).list();
+    expect(items.map((s) => s.name)).toEqual(["Weekday repo audit", "Morning brief", "Nightly soak test"]);
+    const [audit, brief, soak] = items;
+    expect(audit).toMatchObject({ trigger: { kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" }, enabled: true, revision: 3, nextAt: "2026-12-10T08:00:00.000Z", runsOn: { label: "Main computer" } });
+    expect(audit!.lastRun).toMatchObject({ status: "succeeded", durationMs: 180_000, chatId: "chat_routine1" });
+    expect(brief).toMatchObject({ enabled: false });
+    expect(brief!.lastRun).toMatchObject({ status: "failed", summary: "Failed: model unavailable" });
+    expect(soak).toMatchObject({ trigger: { kind: "cron", expr: "0 2 * * *" }, enabled: true, pausable: false, target: { label: "Matrix" } });
+    expect(soak!.lastRun).toMatchObject({ startedAt: "2026-12-09T01:00:00.000Z", summary: "Sent to Matrix" });
+  });
+
+  it("still lists one source when the other is down", async () => {
+    const { request } = gateway({ "GET /api/bot-routines": () => json({ code: "unavailable" }, 503), "GET /api/cron": () => json([cronJob]) });
+    expect((await createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer }).list()).items.map((s) => s.name)).toEqual(["Nightly soak test"]);
+  });
+
+  it("fails with generic copy when every source is down", async () => {
+    const { request } = gateway({ "GET /api/bot-routines": () => json({ message: "pg: relation missing at /srv" }, 500), "GET /api/cron": () => json({}, 500) });
+    await expect(createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer }).list()).rejects.toThrow("Schedules are unavailable right now.");
+  });
+
+  it("pauses a routine on its revision and reports someone else's newer change as a conflict", async () => {
+    let controlBody: unknown;
+    const { request } = gateway({
+      [`POST /api/bot-routines/${AUDIT_ID}/control`]: (init) => { controlBody = JSON.parse(String(init?.body)); return json({ code: "conflict" }, 409); },
+      [`GET /api/bot-routines/${AUDIT_ID}`]: () => json(BotRoutineDetailResponseSchema.parse({ routine: routine(1, { status: "paused", revision: 5 }), history: [] })),
+    });
+    const client = createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer });
+    const failure = await client.setEnabled(AUDIT_ID, { enabled: false, baseRevision: 3 }).catch((e: unknown) => e);
+    expect(controlBody).toEqual({ status: "paused", baseRevision: 3 });
+    expect(failure).toBeInstanceOf(ScheduleConflictError);
+    expect((failure as ScheduleConflictError).current).toMatchObject({ enabled: false, revision: 5 });
+  });
+
+  it("lists recent runs from routine fire history, newest first, each tied to its routine and chat", async () => {
+    const fire = (i: number, status: string) => ({ fireId: `fire_${HEX.slice(0, 22)}9${i}`, taskId: `task_${HEX.slice(0, 22)}9${i}`, scheduledFor: `2026-12-0${i}T08:00:00.000Z`, status, attempts: 1, failureCode: null, updatedAt: `2026-12-0${i}T08:00:40.000Z` });
+    const { request } = gateway({
+      "GET /api/bot-routines": () => json(center([routine(1)])),
+      "GET /api/cron": () => json([]),
+      [`GET /api/bot-routines/${AUDIT_ID}`]: () => json(BotRoutineDetailResponseSchema.parse({ routine: routine(1), history: [fire(7, "completed"), fire(8, "dispatched")] })),
+    });
+    const { items } = await createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer }).runs();
+    expect(items.map((r) => [r.scheduleName, r.status, r.startedAt])).toEqual([
+      ["Weekday repo audit", "running", "2026-12-08T08:00:00.000Z"],
+      ["Weekday repo audit", "succeeded", "2026-12-07T08:00:00.000Z"],
+    ]);
+    expect(items[1]).toMatchObject({ scheduleId: AUDIT_ID, durationMs: 40_000, chatId: "chat_routine1", open: "chat" });
+  });
+
+  it("creates a gateway cron job in the chosen zone, and refuses triggers cron can't run", async () => {
+    let posted: unknown;
+    const { request } = gateway({ "POST /api/cron": (init) => { posted = JSON.parse(String(init?.body)); return json({ ...cronJob, id: "9b4e28ba-2fa1-11d2-883f-0016d3cca427", name: "Weekday repo audit", schedule: { type: "cron", cron: "0 9 * * 1-5", timezone: "Europe/Berlin" } }, 201); } });
+    const client = createLiveScheduleClient({ gateway: createStudioScheduleGateway(request), computer });
+    const created = await client.create({ name: "Weekday repo audit", prompt: "Check deps.", trigger: { kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" }, project: null, computerId: "local", agent: "matrix", notify: true });
+    expect(posted).toEqual({ name: "Weekday repo audit", message: "Check deps.", schedule: { type: "cron", cron: "0 9 * * 1-5", timezone: "Europe/Berlin" } });
+    expect(created).toMatchObject({ name: "Weekday repo audit", trigger: { kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/Berlin" } });
+    await expect(client.create({ name: "x", prompt: "y", trigger: { kind: "event", source: "email", description: "When mail arrives" }, project: null, computerId: "local", agent: "matrix", notify: true })).rejects.toThrow();
+    expect(client.runNow).toBeUndefined();
+    expect(client.runOnce).toBeUndefined();
+  });
+});

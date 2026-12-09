@@ -54,6 +54,7 @@ export function SchedulesPage({ client, onBack, onOpenRun, now = () => new Date(
   const canEdit = options.kind === "ready";
 
   const runNow = async (schedule: Schedule) => {
+    if (!client.runNow) return;
     try {
       await client.runNow(schedule.id);
       refresh();
@@ -67,7 +68,7 @@ export function SchedulesPage({ client, onBack, onOpenRun, now = () => new Date(
   const schedulesView = empty
     ? <ScheduleTemplates templates={templates.kind === "ready" ? templates.data.items : []} disabled={!canEdit} onPick={(seed) => setEditor({ seed })} />
     : <ScheduleTable client={client} schedules={shownSchedules} loading={list.kind === "loading"} time={time} laptop={laptop}
-        onRunNow={(schedule) => { void runNow(schedule); }} onShowRuns={(schedule) => { setQuery(schedule.name); setTab("runs"); }} />;
+        onRunNow={client.runNow ? (schedule) => { void runNow(schedule); } : null} onShowRuns={(schedule) => { setQuery(schedule.name); setTab("runs"); }} />;
   const runsView = runs.kind === "error" ? <SimpleLoadError what="Runs" offline={runs.offline} onRetry={refresh} /> : (
     <table className="sch-table sch-runs" aria-label="Runs" aria-busy={runs.kind === "loading"}>
       <tbody>{shownRuns.map((r) => <RunRow key={r.runId} run={r} time={time} onOpen={onOpenRun} />)}</tbody>
@@ -99,7 +100,7 @@ export function SchedulesPage({ client, onBack, onOpenRun, now = () => new Date(
 /** Figma 3e.2 table, its no-match line and the laptop note. */
 function ScheduleTable({ client, schedules, loading, time, laptop, onRunNow, onShowRuns }: {
   client: ScheduleClient; schedules: readonly Schedule[]; loading: boolean; time: TimeContext; laptop: ScheduleComputer | undefined;
-  onRunNow: (schedule: Schedule) => void; onShowRuns: (schedule: Schedule) => void;
+  onRunNow: ((schedule: Schedule) => void) | null; onShowRuns: (schedule: Schedule) => void;
 }) {
   return (
     <>

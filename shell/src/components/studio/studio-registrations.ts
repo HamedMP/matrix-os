@@ -21,6 +21,7 @@ import { registerBrainStudio } from "@/components/brain/brain-registrations";
 import { registerStoreStudio } from "@/components/store/store-studio-registrations";
 import { registerTeamStudio } from "@/components/organization/team-studio"; // WS-11 Team
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
+import { registerSchedulesWebStudio } from "@/components/schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
@@ -50,6 +51,7 @@ if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "
 registerAgentsStudio(host);
 registerRabbitsWebStudio(host); // WS-6
 registerDiscoveryWebStudio(host);
+registerSchedulesWebStudio(host); // WS-12 Schedules (3e.1-3e.4) + Tasks (3e.5)
 registerVoiceStudio(host);
 registerChatMemoryStudio(host);
 registerWebSourceControlStudio(host);

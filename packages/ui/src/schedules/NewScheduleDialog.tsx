@@ -95,7 +95,7 @@ export function NewScheduleDialog({ client, options, seed, now, timeZone, onClos
   const runsNote = computer ? (computer.alwaysOn ? "runs offline" : `runs while ${computer.label} is awake`) : "";
 
   const runOnce = async () => {
-    if (!body) return;
+    if (!body || !client.runOnce) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -134,7 +134,7 @@ export function NewScheduleDialog({ client, options, seed, now, timeZone, onClos
           <textarea id={`${ids}-prompt`} className="st-input sch-prompt" value={prompt} maxLength={4096} rows={4} onChange={(e) => setPrompt(e.target.value)} />
         </div>
         <div className="sch-row3">
-          <SelectField label="Project" value={project} onChange={setProject} items={options.projects.map((p) => ({ value: p, label: p }))} />
+          {options.projects.length ? <SelectField label="Project" value={project} onChange={setProject} items={options.projects.map((p) => ({ value: p, label: p }))} /> : null}
           <SelectField label="Runs on" value={computerId} onChange={setComputerId} items={options.computers.map((c) => ({ value: c.computerId, label: c.label }))} />
           <SelectField label="Agent" value={agent} onChange={setAgent} items={options.agents.map((a) => ({ value: a.id, label: a.detail ? `${a.label} ${a.detail}` : a.label }))} />
         </div>
@@ -146,7 +146,7 @@ export function NewScheduleDialog({ client, options, seed, now, timeZone, onClos
         {message ? <p className="sch-message" role={message.tone === "error" ? "alert" : "status"} data-tone={message.tone}>{message.text}</p> : null}
       </div>
       <div className="sch-editor-foot">
-        <Button tone="studio" variant="ghost" disabled={!body || busy} onClick={() => { void runOnce(); }}><Play size={14} aria-hidden /> Run once now</Button>
+        {client.runOnce ? <Button tone="studio" variant="ghost" disabled={!body || busy} onClick={() => { void runOnce(); }}><Play size={14} aria-hidden /> Run once now</Button> : null}
         <span className="sch-header-spacer" />
         <Button tone="studio" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button tone="studio" disabled={!body || busy} onClick={() => { void create(); }}>Create schedule</Button>

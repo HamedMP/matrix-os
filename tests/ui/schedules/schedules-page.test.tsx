@@ -148,3 +148,27 @@ describe("No schedules yet (3e.1) and New schedule (3e.3)", () => {
     expect(within(dialog).getByRole("status")).toHaveTextContent("Started on Main computer.");
   });
 });
+
+describe("capabilities of the live schedulers", () => {
+  it("shows a read-only switch for schedules that can't pause, and hides actions the client can't do", async () => {
+    const fixture = createFixtureScheduleClient("studio");
+    const client = {
+      ...fixture,
+      runNow: undefined,
+      runOnce: undefined,
+      list: async () => ({ items: (await fixture.list()).items.map((s) => (s.id === "soak" ? { ...s, pausable: false } : s)) }),
+      options: async () => ({ ...(await fixture.options()), projects: [] }),
+    };
+    renderPage(client);
+    expect(within(await rowFor("Nightly soak test")).getByRole("switch", { name: "Nightly soak test" })).toBeDisabled();
+    expect(within(await rowFor("Morning brief")).getByRole("switch", { name: "Morning brief" })).toBeEnabled();
+    fireEvent.pointerDown(within(await rowFor("Morning brief")).getByRole("button", { name: "More actions for Morning brief" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Show runs" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Run now" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "New schedule" }));
+    const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+    expect(within(dialog).queryByRole("button", { name: "Run once now" })).toBeNull();
+    expect(within(dialog).queryByText("Project")).toBeNull();
+  });
+});

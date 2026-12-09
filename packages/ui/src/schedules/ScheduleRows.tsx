@@ -45,13 +45,13 @@ function lastRunText(run: NonNullable<Schedule["lastRun"]>, time: TimeContext): 
 
 /** Figma 3e.2 row: switch, name and target, when, computer, last run, next, ⋯. */
 export function ScheduleRow({ client, initial, time, onRunNow, onShowRuns }: {
-  client: ScheduleClient; initial: Schedule; time: TimeContext; onRunNow: (schedule: Schedule) => void; onShowRuns: (schedule: Schedule) => void;
+  client: ScheduleClient; initial: Schedule; time: TimeContext; onRunNow: ((schedule: Schedule) => void) | null; onShowRuns: (schedule: Schedule) => void;
 }) {
   const { confirmed: s, enabled, conflict, failed, toggle, keepMine, takeTheirs } = useScheduleToggle(client, initial);
   const last = s.lastRun;
   return (
     <tr className="sch-row" aria-label={s.name} data-enabled={enabled}>
-      <td className="sch-col-switch"><Switch checked={enabled} label={s.name} onCheckedChange={toggle} /></td>
+      <td className="sch-col-switch"><Switch checked={enabled} label={s.name} onCheckedChange={toggle} disabled={s.pausable === false} /></td>
       <td className="sch-col-name">
         <strong>{s.name}</strong>
         <span>{targetLine(s)}</span>
@@ -74,7 +74,7 @@ export function ScheduleRow({ client, initial, time, onRunNow, onShowRuns }: {
       <td className="sch-col-menu">
         <Menu label={`${s.name} actions`} align="end"
           sections={[{ id: "run", items: [
-            { id: "run-now", label: "Run now", onSelect: () => onRunNow(s) },
+            ...(onRunNow ? [{ id: "run-now", label: "Run now", onSelect: () => onRunNow(s) }] : []),
             { id: "show-runs", label: "Show runs", onSelect: () => onShowRuns(s) },
           ] }]}
           trigger={<IconButton icon={Ellipsis} label={`More actions for ${s.name}`} />} />

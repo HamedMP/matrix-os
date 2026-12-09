@@ -56,6 +56,8 @@ export const ScheduleRunSchema = z.strictObject({
   exitCode: z.number().int().nullable(),
   /** What "Open" opens: a chat, a terminal tab, or the logs. */
   open: z.enum(["chat", "terminal", "logs"]),
+  /** The chat a run reported to, when the scheduler knows it (bot routines). */
+  chatId: z.string().regex(/^chat_[A-Za-z0-9_-]{1,128}$/).nullable().optional(),
 });
 export type ScheduleRun = z.infer<typeof ScheduleRunSchema>;
 
@@ -69,6 +71,8 @@ export const ScheduleSchema = z.strictObject({
   target: ScheduleTargetSchema,
   runsOn: ScheduleComputerSchema,
   enabled: z.boolean(),
+  /** False when its scheduler can't pause it yet (gateway cron); the switch is then read-only. */
+  pausable: z.boolean().optional(),
   notify: z.boolean(),
   revision: z.number().int().positive(),
   lastRun: ScheduleRunSchema.omit({ scheduleName: true }).nullable(),
@@ -117,8 +121,8 @@ export interface ScheduleClient {
   setEnabled(id: string, body: z.infer<typeof SetScheduleEnabledSchema>): Promise<Schedule>;
   options(signal?: AbortSignal): Promise<ScheduleOptions>;
   create(body: CreateSchedule): Promise<Schedule>;
-  /** Run an existing schedule now (row menu). */
-  runNow(id: string): Promise<ScheduleRun>;
-  /** "Run once now" in the New schedule dialog: runs the draft without saving it. */
-  runOnce(body: CreateSchedule): Promise<ScheduleRun>;
+  /** Run an existing schedule now (row menu). Absent when no scheduler supports it; the action is hidden. */
+  runNow?(id: string): Promise<ScheduleRun>;
+  /** "Run once now" in the New schedule dialog: runs the draft without saving it. Absent: hidden. */
+  runOnce?(body: CreateSchedule): Promise<ScheduleRun>;
 }
