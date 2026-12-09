@@ -3,6 +3,7 @@ import { FileText, GitBranch, Info, MessageSquare, ShieldCheck, Users } from "lu
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { Move, MoveOption, MoveOptionsResponse } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
+import { Checkbox } from "../Checkbox.js";
 import { randomUUID } from "../random-uuid.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { Pill } from "../studio/primitives/Pill.js";
@@ -121,7 +122,7 @@ export function MoveDialog({ client, nodeIds, onClose, onMoved }: MoveDialogProp
   return (
     <StudioDialog open={nodeIds !== null} onClose={onClose} title={dialogTitle(nodeIds, data.agentLabel)}
       footer={<>
-        <label className="mc-checkbox"><input type="checkbox" checked={handOff} onChange={(event) => setHandOff(event.target.checked)} />Auto-move at limit (Hand off)</label>
+        <label className="mc-checkbox"><Checkbox tone="studio" checked={handOff} onCheckedChange={(value) => setHandOff(value === true)} />Auto-move at limit (Hand off)</label>
         <span className="sx-spacer" />
         <Button tone="studio" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
         <Button tone="studio" size="sm" disabled={!choice || state === "moving" || options.status !== "ready"} onClick={move}>
