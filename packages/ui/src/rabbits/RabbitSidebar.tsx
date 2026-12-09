@@ -66,7 +66,9 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   );
 }
 
-export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount }: {
+export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTemplates, onHatchByChat, warrens = [], onOpenWarren, onNewWarren, templateCount, currentAction }: {
+  /** Which navigation row is the open page (R.5b New rabbit, 34.1 Rabbit templates). */
+  currentAction?: "new" | "templates";
   /** Size of the template catalog (R.1 "Rabbit templates · 24"); omitted until it loads. */
   templateCount?: number;
   warrens?: readonly WarrenSummary[];
@@ -107,7 +109,7 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
           style={{ background: "var(--bg-hover, var(--secondary))", border: 0, borderRadius: 8, height: 28, padding: "0 8px 0 28px", fontSize: 13 }} />
       </div>}
       {onNewRabbit ? <div className="matrix-rabbits-new">
-        <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbits-navigation-action" onClick={onNewRabbit}>
+        <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbits-navigation-action" aria-current={currentAction === "new" ? "page" : undefined} onClick={onNewRabbit}>
           <Plus aria-hidden="true" size={14} />New rabbit
         </Button>
         {onHatchByChat ? <Button variant="ghost" size="sm" onClick={onHatchByChat}>hatch by chat</Button> : null}
@@ -119,7 +121,7 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onTempl
       {org.length ? <><h2 className="matrix-rabbits-sidebar-heading">Org rabbits</h2><ul>{org.map(row)}</ul></> : null}
       {onTemplates ? <>
         <h2 className="matrix-rabbits-sidebar-heading">Templates</h2>
-        <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbits-navigation-action" onClick={onTemplates}>
+        <Button variant="ghost" size="sm" tone={studio ? "studio" : undefined} className="matrix-rabbits-navigation-action" aria-current={currentAction === "templates" ? "page" : undefined} onClick={onTemplates}>
           <LayoutGrid aria-hidden="true" size={14} />Rabbit templates{templateCount ? ` · ${templateCount}` : ""}
         </Button>
       </> : null}

@@ -85,6 +85,17 @@ describe("Rabbits computer ownership", () => {
     expect(screen.queryByText(/this draft/)).toBeNull();
   });
 
+  it("marks the sidebar's Rabbit templates row as the current page while templates are open (34.1)", async () => {
+    const client = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    render(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client }]} />);
+    const sidebar = await screen.findByRole("navigation", { name: "Rabbits" });
+    const row = within(sidebar).getByRole("button", { name: /Rabbit templates/ });
+    expect(row.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(row);
+    await waitFor(() => expect(within(sidebar).getByRole("button", { name: /Rabbit templates/ }).getAttribute("aria-current")).toBe("page"));
+    expect(within(sidebar).getByRole("button", { name: /New rabbit/ }).getAttribute("aria-current")).toBeNull();
+  });
+
   it("passes the profile's owning computer and chat ID to the host", async () => {
     const onOpenChat = vi.fn();
     const client = profileClient(async () => [{

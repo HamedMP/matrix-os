@@ -200,6 +200,7 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
   const onTemplates = recordComputer ? () => setView({ kind: "templates", computerId: recordComputer.id }) : undefined;
   const templateCount = useTemplateCount(navigation === "none" ? undefined : recordComputer?.client);
   const sidebar = <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen}
+    {...(view.kind === "hatch" ? { currentAction: "new" as const } : view.kind === "templates" ? { currentAction: "templates" as const } : {})}
     onNewRabbit={onNewRabbit} onTemplates={onTemplates} {...(templateCount ? { templateCount } : {})}
     warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
     onNewWarren={recordComputer ? async (name) => {
