@@ -720,7 +720,7 @@ pub fn command(
             policy_allows(ctx.env)?;
             // A running node may already hold the daemon; otherwise one is
             // started for the sign-in and the node starts its own later.
-            let _own = match status(&cli, Some(&ts.socket())) {
+            let own = match status(&cli, Some(&ts.socket())) {
                 Some(_) => None,
                 None => Some(Daemon::start(&programs, &ts)?),
             };
@@ -746,6 +746,17 @@ pub fn command(
                     && run_with_timeout(&mut resume, Duration::from_secs(30))
                         .is_ok_and(|output| output.success)
             };
+            // A key goes only to a daemon this command started, after the
+            // checks above. One that was already running may still hold a
+            // server its policy named when it started, even if that
+            // policy file has since been removed.
+            if own.is_none() && ((managed && !resumed) || typed_key.is_some()) {
+                return Err(Error::local(
+                    "matrix-node's Tailscale is already running and needs to sign in again. Run \
+                     `matrix-node tailscale off`, wait a minute for the running node to stop it, then run \
+                     `matrix-node tailscale on` again. No key was sent.",
+                ));
+            }
             // Asked for only now, after the owner agreed and with the
             // daemon up: the key is good for two minutes and one machine.
             let typed_key = match (&server, managed && !resumed) {

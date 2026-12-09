@@ -283,9 +283,22 @@ pub fn dir_is_unreplaceable(dir: &Path, uid: u32) -> bool {
         walked.push(component);
         match fs::symlink_metadata(&walked) {
             Ok(meta) if meta.file_type().is_symlink() && meta.uid() != 0 => return false,
+            // The path as given is the one that gets opened: a directory
+            // on it that someone else can write to lets them swap the
+            // entry (or root's link) that comes next.
+            Ok(meta)
+                if meta.is_dir()
+                    && !((meta.uid() == 0 || meta.uid() == uid)
+                        && (meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0)) =>
+            {
+                return false
+            }
             Ok(_) => {}
             Err(_) => return false,
         }
+    }
+    if crate::acl::grants_access(&dir.ancestors().collect::<Vec<_>>()) {
+        return false;
     }
     let Ok(real) = dir.canonicalize() else {
         return false;

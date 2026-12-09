@@ -139,14 +139,16 @@ pub fn cpu_reports_hypervisor(cpuinfo: &str) -> bool {
         .any(|line| line.split_whitespace().any(|flag| flag == "hypervisor"))
 }
 
-/// A Mac with a battery is a laptop; one that says it is virtual is.
-pub fn classify_mac(virtual_machine: bool, pmset_batt: &str) -> MachineType {
-    if virtual_machine {
-        MachineType::Virtual
-    } else if pmset_batt.contains("InternalBattery") {
-        MachineType::Laptop
-    } else {
-        MachineType::Desktop
+/// A Mac that says it is virtual is; otherwise one with a battery is a
+/// laptop and one without a desktop. `None` for a question that could not
+/// be asked: a Mac is only called a laptop or a desktop once it is known
+/// not to be virtual.
+pub fn classify_mac(virtual_machine: Option<bool>, pmset_batt: Option<&str>) -> Option<MachineType> {
+    match (virtual_machine, pmset_batt) {
+        (Some(true), _) => Some(MachineType::Virtual),
+        (Some(false), Some(batt)) if batt.contains("InternalBattery") => Some(MachineType::Laptop),
+        (Some(false), Some(_)) => Some(MachineType::Desktop),
+        _ => None,
     }
 }
 
@@ -214,10 +216,10 @@ mod macos {
     pub fn collect() -> Machine {
         let os_label =
             output_of("/usr/bin/sw_vers", &["-productVersion"]).and_then(|text| os_label_from_sw_vers(&text));
-        let virtual_machine = output_of("/usr/sbin/sysctl", &["-n", "kern.hv_vmm_present"])
-            .is_some_and(|text| text.trim() == "1");
+        let virtual_machine =
+            output_of("/usr/sbin/sysctl", &["-n", "kern.hv_vmm_present"]).map(|text| text.trim() == "1");
         let machine_type =
-            output_of("/usr/bin/pmset", &["-g", "batt"]).map(|batt| classify_mac(virtual_machine, &batt));
+            classify_mac(virtual_machine, output_of("/usr/bin/pmset", &["-g", "batt"]).as_deref());
         Machine { os_label, machine_type }
     }
 }
@@ -309,9 +311,17 @@ mod tests {
     #[test]
     fn a_mac_with_a_battery_is_a_laptop() {
         let batt = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged\n";
-        assert_eq!(classify_mac(false, batt), MachineType::Laptop);
-        assert_eq!(classify_mac(false, "Now drawing from 'AC Power'\n"), MachineType::Desktop);
-        assert_eq!(classify_mac(true, batt), MachineType::Virtual);
+        assert_eq!(classify_mac(Some(false), Some(batt)), Some(MachineType::Laptop));
+        assert_eq!(
+            classify_mac(Some(false), Some("Now drawing from 'AC Power'\n")),
+            Some(MachineType::Desktop)
+        );
+        assert_eq!(classify_mac(Some(true), Some(batt)), Some(MachineType::Virtual));
+        // A virtual Mac is known as one even when the battery cannot be asked about.
+        assert_eq!(classify_mac(Some(true), None), Some(MachineType::Virtual));
+        // Not known to be real: no guess.
+        assert_eq!(classify_mac(None, Some(batt)), None);
+        assert_eq!(classify_mac(Some(false), None), None);
     }
 
     #[cfg(not(target_os = "macos"))]

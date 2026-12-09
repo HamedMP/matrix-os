@@ -286,18 +286,16 @@ fn read_checked(path: &Path, owner_uid: u32, format: Format, above: Option<&Path
 /// True when every directory above `dir`, from `top` down, that exists belongs to root or
 /// `owner_uid`, is closed to other writers (or sticky, like `/tmp`), and
 /// carries no rule that lets anyone else change it. A link on the way
-/// counts only if root made it.
+/// makes the answer no: the policy paths have none on a normal system.
 fn way_is_closed(dir: &Path, top: &Path, owner_uid: u32) -> bool {
     let mut above = Vec::new();
     for ancestor in dir.ancestors().skip(1).filter(|ancestor| ancestor.starts_with(top)) {
         match std::fs::symlink_metadata(ancestor) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return false,
-            Ok(meta) if meta.file_type().is_symlink() => {
-                if meta.uid() != ROOT_UID {
-                    return false;
-                }
-            }
+            // Not even root's: what is behind a link is another set of
+            // directories, and none of them would be looked at here.
+            Ok(meta) if meta.file_type().is_symlink() => return false,
             Ok(meta) => {
                 let ours = meta.uid() == ROOT_UID || meta.uid() == owner_uid;
                 let closed = meta.mode() & 0o022 == 0 || meta.mode() & 0o1000 != 0;
