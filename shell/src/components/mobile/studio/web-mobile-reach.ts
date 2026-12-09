@@ -1,5 +1,6 @@
 import {
   MobileFleetSnapshotSchema,
+  alwaysAllowRequest,
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
   moveRequestFor,
@@ -17,7 +18,8 @@ import {
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
-  type MobileNeedsYouItem,
+  type MobileMissionActivity,
+  type MobilePendingPermission,
   type RabbitRow,
   type StoreCard,
   type StoreHomeView,
@@ -67,6 +69,11 @@ export async function captureToBrain(computer: StudioComputer, text: string, fet
   return Ws7CaptureSchema.parse(await call(endpoint(computer.baseUrl, "/api/brain/captures"), { method: "POST", body }, fetchImpl));
 }
 
+/** M17.4 Always allow: a standing rule from a pending permission (WS-4 `agents.rules.create`; swarm-stub, draft #4264). */
+export async function createRule(computer: StudioComputer, pending: MobilePendingPermission, scope: "agent" | "project", fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, "/api/v1/agents.rules.create"), { method: "POST", body: alwaysAllowRequest(pending, scope) }, fetchImpl);
+}
+
 /** M17.3 where an agent can move (WS-4 `agents.moves.options`; swarm-stub, draft #4264). */
 export async function readMoveOptions(computer: StudioComputer, nodeId: string, fetchImpl: typeof fetch = fetch): Promise<MobileMoveOptions> {
   return MobileMoveOptionsSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.moves.options"), { method: "POST", body: { nodeId } }, fetchImpl));
@@ -78,11 +85,11 @@ export async function startMove(computer: StudioComputer, nodeId: string, option
 }
 
 /**
- * M17.1 Needs you from mission control (WS-4 `agents.activity.get` → `needsYou`).
+ * M17.1 Needs you and M17.4 pending permissions from mission control (WS-4 `agents.activity.get`).
  * swarm-stub: WS-4 mission control, draft #4264, served as `POST /api/v1/agents.activity.get`.
  */
-export async function readMissionNeedsYou(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileNeedsYouItem[]> {
-  return MobileMissionActivitySchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.activity.get"), { method: "POST", body: {} }, fetchImpl)).needsYou;
+export async function readMissionActivity(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileMissionActivity> {
+  return MobileMissionActivitySchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.activity.get"), { method: "POST", body: {} }, fetchImpl));
 }
 
 /**

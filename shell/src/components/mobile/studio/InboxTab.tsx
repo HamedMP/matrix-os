@@ -8,11 +8,14 @@ import {
   needsYouCategory,
   needsYouCount,
   optionLabel,
+  pendingPermissionFor,
   primaryAction,
   type ApprovalOption,
   type DecisionView,
   type InboxSegment,
   type MergedInboxItem,
+  type MobilePendingPermission,
+  type StudioComputer,
 } from "@matrix-os/contracts/mobile";
 
 import { Button } from "@/components/ui/button";
@@ -22,9 +25,10 @@ import type { WebMobileData } from "./use-web-mobile-data";
 import type { useWebDecide } from "./use-web-mobile-data";
 import { WebSegmented } from "./WebSegmented";
 import { WebFleetScreen, WebFleetStrip } from "./WebFleetScreen";
-import { missionCategory, NeedsYouFilters, useMissionNeedsYou, WebMissionRow, type NeedsYouFilter } from "./WebNeedsYou";
+import { missionCategory, NeedsYouFilters, useMissionActivity, WebMissionRow, type NeedsYouFilter } from "./WebNeedsYou";
 import { Settings } from "@/components/Settings";
 import { WebMoveSheet } from "./WebMoveSheet";
+import { WebAlwaysAllowSheet } from "./WebAlwaysAllowSheet";
 import { homeComputer } from "./web-mobile-reach";
 
 function outcome(view: DecisionView | undefined): string | null {
@@ -92,7 +96,8 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   const [moving, setMoving] = useState<string | null>(null);
   const queryClient = useQueryClient();
   // M17.1: mission control adds only the kinds the inbox does not carry, so nothing shows twice.
-  const mission = useMissionNeedsYou(home);
+  const activity = useMissionActivity(home);
+  const mission = activity.needsYou;
   const total = count + mission.length;
   const categories = [...inbox.needsYou.map((item) => needsYouCategory(item.kind)), ...mission.map(missionCategory)];
   const shownInbox = filter === "all" ? inbox.needsYou : inbox.needsYou.filter((item) => needsYouCategory(item.kind) === filter);
@@ -119,7 +124,10 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
 
   if (fleetOpen && home) return <WebFleetScreen home={home} onBack={() => setFleetOpen(false)} />;
 
-  if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
+  if (openItem) {
+    const pending = open?.approval ? pendingPermissionFor(activity.approvals, open.approval.approvalId) : null;
+    return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} home={home} pending={pending} />;
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -173,7 +181,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   );
 }
 
-function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSession }: {
+function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSession, home, pending }: {
   item: MergedInboxItem | undefined;
   view: DecisionView | undefined;
   offline: boolean;
@@ -181,8 +189,12 @@ function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSess
   onBack: () => void;
   decisions: ReturnType<typeof useWebDecide>;
   onOpenSession: (computerId: string, sessionRef: string) => void;
+  home: StudioComputer | null;
+  /** M17.4: the pending permission behind this approval, when mission control knows it. */
+  pending: MobilePendingPermission | null;
 }) {
   const [undoFailed, setUndoFailed] = useState(false);
+  const [alwaysAllow, setAlwaysAllow] = useState(false);
   const undoWithNotice = async (target: MergedInboxItem) => {
     setUndoFailed(false);
     if ((await decisions.undo(target)) === "failed") setUndoFailed(true);
@@ -200,6 +212,12 @@ function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSess
           {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
             <WebApprovalCard item={item} busy={view?.phase === "sending"} offline={offline} now={now} onDecide={(option) => void decisions.decide(item, option)} />
           ) : item.preview ? <p>{item.preview}</p> : null}
+          {item.approval && pending && home && !offline && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
+            <Button variant="ghost" className="min-h-11" onClick={() => setAlwaysAllow(true)}>Always allow…</Button>
+          ) : null}
+          {alwaysAllow && pending && home ? (
+            <WebAlwaysAllowSheet home={home} pending={pending} open onOpenChange={setAlwaysAllow} onDone={() => { setAlwaysAllow(false); onBack(); }} />
+          ) : null}
           {/* Questions, stalls and approvals that need the pane are answered in the session. */}
           {item.sessionRef ? (
             <Button variant="outline" className="min-h-11" onClick={() => onOpenSession(item.computerId, item.sessionRef as string)}>Open the session</Button>

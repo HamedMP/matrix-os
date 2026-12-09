@@ -8,26 +8,27 @@ import {
   needsYouFilterChips,
   needsYouMeta,
   type MobileNeedsYouItem,
+  type MobilePendingPermission,
   type NeedsYouCategory,
   type StudioComputer,
 } from "@matrix-os/contracts/mobile";
 
 import { WebInboxRow } from "../m/InboxRow";
 import { WebFeatureUnsupportedError } from "./web-mobile-data";
-import { readMissionNeedsYou } from "./web-mobile-reach";
+import { readMissionActivity } from "./web-mobile-reach";
 
 export type NeedsYouFilter = "all" | NeedsYouCategory;
 
-/** Mission control's blocked states the WS-4 inbox does not carry (M17.1); empty until the home computer serves them. */
-export function useMissionNeedsYou(home: StudioComputer | null): MobileNeedsYouItem[] {
+/** Mission control on the home computer: blocked states the WS-4 inbox does not carry (M17.1) and pending permissions (M17.4); empty until it serves them. */
+export function useMissionActivity(home: StudioComputer | null): { needsYou: MobileNeedsYouItem[]; approvals: MobilePendingPermission[] } {
   const activity = useQuery({
     queryKey: ["web-mobile-mission-needs-you", home?.id ?? ""],
-    queryFn: () => readMissionNeedsYou(home!),
+    queryFn: () => readMissionActivity(home!),
     enabled: home !== null,
     refetchInterval: 30_000,
     retry: (failures: number, error: unknown) => !(error instanceof WebFeatureUnsupportedError) && failures < 1,
   });
-  return activity.data ? missionOnlyNeedsYou(activity.data) : [];
+  return { needsYou: activity.data ? missionOnlyNeedsYou(activity.data.needsYou) : [], approvals: activity.data?.approvals ?? [] };
 }
 
 /** M17.1 kind filters: All N, then the kinds present. */

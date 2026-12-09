@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  alwaysAllowRequest,
   alwaysAllowView,
+  MobileMissionActivitySchema,
+  pendingPermissionFor,
   MobileMoveOptionsSchema,
   MobilePendingPermissionSchema,
   moveRequestFor,
@@ -61,5 +64,18 @@ describe("M17.4 Always allow (Figma 3327:219876)", () => {
   it("never offers a rule for a hard-deny kind, and says when the rule cap is reached", () => {
     expect(alwaysAllowView({ ...pending, commandKind: null, hardDeny: "git_force_push" }).blocked).toBe("This can't become a rule. Approve it each time.");
     expect(alwaysAllowView({ ...pending, ruleCapReached: true }).blocked).toBe("You have too many rules. Remove one in Settings first.");
+  });
+});
+
+describe("M17.4 entry from the approval card", () => {
+  it("reads pending permissions from agents.activity.get and finds the one behind an approval", () => {
+    const activity = MobileMissionActivitySchema.parse({
+      needsYou: [],
+      approvals: [{ approvalId: "apr_1", agentLabel: "ux-pass", harness: "antigravity", computerName: "Main", projectLabel: "matrix-os", command: "pnpm vitest", commandKind: "run_tests", hardDeny: null, detail: "", suggestedPrefix: [], ruleCapReached: false }],
+    });
+    expect(pendingPermissionFor(activity.approvals, "apr_1")?.agentLabel).toBe("ux-pass");
+    expect(pendingPermissionFor(activity.approvals, "apr_2")).toBeNull();
+    expect(MobileMissionActivitySchema.parse({ needsYou: [] }).approvals).toEqual([]);
+    expect(alwaysAllowRequest(activity.approvals[0]!, "project")).toEqual({ approvalId: "apr_1", scope: "project" });
   });
 });
