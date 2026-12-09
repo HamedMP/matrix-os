@@ -11,6 +11,7 @@ import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
+import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "./terminal-row-menu";
 import { presenceBadge, terminalPresence } from "./terminal-presence";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
@@ -182,6 +183,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   const computerId = `computer:${data.runtimeSlot}`;
   useEffect(() => { useStudioTarget.getState().setCurrentComputer(computerId); }, [computerId]);
+  // Figma L10.2: right-click a terminal row (Open, Rename, Copy resume command, Stop agent, Delete).
+  useEffect(() => { setTerminalRowMenuComputer(computerId); registerTerminalRowMenu(); }, [computerId]);
   const currentEntry = fleet.computers[computerId];
   const connection = !data.connected ? "offline" as const : currentEntry?.connection === "reconnecting" || currentEntry?.connection === "offline" ? currentEntry.connection : "connected" as const;
   const computer = useMemo(() => buildCurrentComputer({
