@@ -223,6 +223,23 @@ describe("capacity and job computers", () => {
 });
 
 describe("agent pages, mentions and backlinks (block model)", () => {
+  it("returns the stored child approval context on a parent page and keeps older approvals readable", async () => {
+    await addNode("parent", "Coordinator");
+    const base = { owner_id: OWNER, lineage_id: "parent", parent_block_id: null, kind: "approval", revision: 1, created_at: NOW, archived_at: null };
+    const legacy = { approvalId: "legacy", title: "Use tool", state: "pending" };
+    const child = { approvalId: "child-request", title: "Install dependencies", state: "pending",
+      command: "pnpm install --frozen-lockfile", where: { project: "worker-project", computerName: "Build computer" } };
+    await db.insertInto("agent_blocks").values([
+      { ...base, id: "b-old", position: "a1", content: JSON.stringify(legacy) },
+      { ...base, id: "b-child", position: "a2", content: JSON.stringify(child) },
+    ]).execute();
+    const pages = createPagesService({ db, send: vi.fn(), decisions: { decide: vi.fn() }, now });
+    const { blocks } = await pages.page(OWNER, "parent");
+    expect(blocks).toMatchObject([{ kind: "approval", ...legacy }, { kind: "approval", ...child }]);
+    expect(blocks[0]).not.toHaveProperty("command");
+    expect(blocks[0]).not.toHaveProperty("where");
+  });
+
   it("shows breadcrumbs up the parent chain, sends a message with a bounded ref, and lists the backlink", async () => {
     await addNode("node-co", "coordinator");
     await addNode("node-br", "ws9-d1-broker", { parent: "node-co", harness: "codex" });

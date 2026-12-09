@@ -17,6 +17,18 @@ const goal = {
 const program = { id: "p1", name: "Studio v2 launch", goalCount: 1, agentCount: 4, computerCount: 2, counts: { on_track: 0, stalled: 1, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
 
 describe("agents-mission contracts", () => {
+  it("accepts bounded approval commands and location independently on existing page blocks", () => {
+    const approval = { id: "b-approval", position: "a1", revision: 1, createdAt: at,
+      kind: "approval", approvalId: "a1", title: "Install dependencies", state: "pending" };
+    const where = { project: "matrix-os", computerName: "Main computer" };
+    for (const fields of [{}, { command: "pnpm install --frozen-lockfile" }, { where }, { command: "a".repeat(2000), where }]) {
+      expect(AgentBlockSchema.parse({ ...approval, ...fields })).toEqual({ ...approval, ...fields });
+    }
+    for (const fields of [{ command: "a".repeat(2001) }, { where: { project: "matrix-os" } }, { where: { ...where, computerName: "" } }]) {
+      expect(AgentBlockSchema.safeParse({ ...approval, ...fields }).success).toBe(false);
+    }
+  });
+
   it("accepts each result block kind on a mention and preserves legacy targets", () => {
     const target = { kind: "result", lineageId: "agent-1", blockId: "b-r", label: "Result", detail: "", archived: false };
     expect(MentionTargetSchema.parse(target)).toEqual(target);

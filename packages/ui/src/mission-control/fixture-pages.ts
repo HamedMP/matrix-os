@@ -21,7 +21,8 @@ function coordinatorBlocks(now: Clock): AgentBlock[] {
     { ...at(6), kind: "child_agent", child: UI, state: "working", computerName: "Main computer", summary: "building Run card…" },
     { ...at(7), kind: "message", author: "envelope", from: BROKER, relation: "child", headline: "finished · delivered at idle turn 13:42", text: "Result: PR #4201 \"window leases + risk classifier\" · Greptile 5/5 · CI ✓\nHandoff: handoff/ws9-d1-result.md · 2 follow-ups · branch hamed/ws9-d1" },
     { ...at(8), kind: "embed", target: BROKER, blockId: "b-br-8", status: "live", snapshot: "#4201 · Window leases + risk classifier · Greptile 5/5 · CI ✓", lastSeenAt: minutesAgo(now, 0) },
-    { ...at(9), kind: "approval", approvalId: "apr-runs-1", title: "ws9-d2-runs wants to run pnpm install", state: "pending" },
+    { ...at(9), kind: "approval", approvalId: "apr-runs-1", title: "ws9-d2-runs wants to run pnpm install", state: "pending",
+      command: "pnpm install --frozen-lockfile", where: { project: "matrix-os", computerName: "Main computer" } },
     { ...at(10), kind: "note", text: "Restack D2a on @ws9-d1-broker/result before review." },
   ];
 }
