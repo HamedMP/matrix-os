@@ -2,6 +2,7 @@ import type { ScheduleTrigger } from "@matrix-os/contracts/schedules";
 
 const DAY_PLURAL = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 const DAY_ONE = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const ONCE_FORMAT = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
 
 type Days = { kind: "every" } | { kind: "weekdays" } | { kind: "one"; day: number } | null;
 
@@ -31,8 +32,7 @@ export function describeTrigger(trigger: ScheduleTrigger, style: "compact" | "se
   if (trigger.kind === "event") return trigger.description;
   if (trigger.kind === "interval") return interval(trigger.everyMs);
   if (trigger.kind === "once") {
-    const at = new Date(trigger.at);
-    return `Once, ${new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(at)}`;
+    return `Once, ${ONCE_FORMAT.format(new Date(trigger.at))}`;
   }
   const [minute, hour, dayOfMonth, month, weekday] = trigger.expr.trim().split(/\s+/);
   const days = dayOfMonth === "*" && month === "*" ? parseDays(weekday!) : null;

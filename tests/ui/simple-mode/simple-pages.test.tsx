@@ -6,7 +6,7 @@
 // a conflict, a chart that highlights the wrong bar, and nav rows that don't report the current page.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScheduleConflictError } from "@matrix-os/contracts/schedules";
 import { createFixtureScheduleClient } from "../../../packages/ui/src/schedules/fixture-client.js";
@@ -114,12 +114,94 @@ describe("Simple Automations (31.2) on the shared schedule model", () => {
     fireEvent.submit(input.closest("form")!);
     expect(onDescribe).toHaveBeenCalledWith("Auto-approve refunds under $50");
   });
+
+  it("keeps the latest choice when the person toggles again before the first save returns", async () => {
+    const real = createFixtureScheduleClient("simple");
+    const calls: { enabled: boolean; baseRevision: number }[] = [];
+    const pending: (() => Promise<void>)[] = [];
+    const client = { ...real, setEnabled: (id: string, body: { enabled: boolean; baseRevision: number }) => {
+      calls.push(body);
+      return new Promise<Awaited<ReturnType<typeof real.setEnabled>>>((resolve, reject) => {
+        pending.push(() => real.setEnabled(id, body).then(resolve, reject));
+      });
+    } };
+    render(<SimpleAutomations client={client} onNew={() => undefined} onDescribe={() => undefined} />);
+    const row = (await screen.findByText("Chase unpaid invoices")).closest("li")!;
+    const toggle = within(row).getByRole("switch", { name: "Chase unpaid invoices" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(calls).toHaveLength(1);
+    await act(async () => { await pending.shift()!(); });
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls).toEqual([{ enabled: true, baseRevision: 1 }, { enabled: false, baseRevision: 2 }]);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await act(async () => { await pending.shift()!(); });
+    expect(within(row).queryByRole("button", { name: "Keep mine" })).toBeNull();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect((await real.list()).items.find((a) => a.id === "chase-unpaid")).toMatchObject({ enabled: false, revision: 3 });
+  });
+
+  it("rolls back to the saved value, not the opposite of the last click, when a save fails", async () => {
+    const real = createFixtureScheduleClient("simple");
+    const fails: (() => void)[] = [];
+    const client = { ...real, setEnabled: () => new Promise<never>((_resolve, reject) => { fails.push(() => reject(new Error("offline"))); }) };
+    render(<SimpleAutomations client={client} onNew={() => undefined} onDescribe={() => undefined} />);
+    const row = (await screen.findByText("Chase unpaid invoices")).closest("li")!;
+    const toggle = within(row).getByRole("switch", { name: "Chase unpaid invoices" });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    // Every in-flight save fails, oldest first: the row ends on the saved value (off).
+    await act(async () => { for (const fail of fails) fail(); });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(within(row).getByRole("alert")).toHaveTextContent("Couldn’t save. Try again.");
+  });
+
+  it("never shows the empty state while the list is arriving", async () => {
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => { if (document.body.textContent?.includes("No automations yet")) seen.push("empty"); });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    render(<SimpleAutomations client={createFixtureScheduleClient("simple")} onNew={() => undefined} onDescribe={() => undefined} />);
+    await screen.findByText("Chase unpaid invoices");
+    observer.disconnect();
+    expect(seen).toEqual([]);
+  });
+
+  it("says how much time a short automation saves without rounding it up to an hour", async () => {
+    const real = createFixtureScheduleClient("simple");
+    const client = { ...real, list: async () => ({ items: (await real.list()).items.map((a) => a.id === "chase-unpaid" ? { ...a, savedMinutesPerWeek: 20 } : a) }) };
+    render(<SimpleAutomations client={client} onNew={() => undefined} onDescribe={() => undefined} />);
+    const row = (await screen.findByText("Chase unpaid invoices")).closest("li")!;
+    expect(within(row).getByText("20 min saved / week")).toBeInTheDocument();
+  });
+});
+
+describe("Simple mode load failures", () => {
+  it("offers Retry when a page can't load, and recovers", async () => {
+    const real = createFixtureScheduleClient("simple");
+    let failures = 1;
+    const client = { ...real, list: async () => { if (failures-- > 0) throw new Error("unreachable"); return real.list(); } };
+    render(<SimpleAutomations client={client} onNew={() => undefined} onDescribe={() => undefined} />);
+    expect(await screen.findByRole("heading", { name: "Automations didn’t load" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Chase unpaid invoices")).toBeInTheDocument();
+  });
+
+  it("says the person is offline instead of a generic failure", async () => {
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    const client = { ...createFixtureSimpleModeClient(), home: async () => { throw new TypeError("Failed to fetch"); } };
+    render(<SimpleHome client={client} now={() => new Date("2026-12-09T08:00:00")} composer={null} onSuggest={() => undefined} onReview={() => undefined} />);
+    expect(await screen.findByRole("heading", { name: "You’re offline" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    online.mockRestore();
+  });
 });
 
 describe("Simple result (31.4)", () => {
   it("shows the summary, a labelled chart with the best day highlighted, and the sources", async () => {
     render(<SimpleResultView client={createFixtureSimpleModeClient()} resultId="weekly-sales" onShare={() => undefined} onFollowUp={() => undefined} />);
-    expect(await screen.findByRole("heading", { name: /Weekly sales summary/ })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Weekly sales summary" })).toBeInTheDocument();
     expect(screen.getByText("Done")).toHaveAttribute("data-tone", "done");
     const chart = screen.getByRole("img", { name: /Mon \$12k.*Fri \$24k/ });
     const bars = chart.querySelectorAll("[data-bar]");

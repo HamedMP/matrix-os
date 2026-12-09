@@ -1,22 +1,38 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-export type SimpleLoad<T> = { kind: "loading" } | { kind: "ready"; data: T } | { kind: "error" };
+export type SimpleLoad<T> =
+  | { kind: "loading" }
+  /** `stale`: a retry failed, so this is the last data that loaded for the same read. */
+  | { kind: "ready"; data: T; stale: boolean }
+  | { kind: "error"; offline: boolean };
 
-/** Loads one Simple mode read; aborts on unmount or when `load` changes. Errors show generic copy. */
-export function useSimpleData<T>(load: (signal: AbortSignal) => Promise<T>): SimpleLoad<T> {
+const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+
+/**
+ * Loads one Simple mode read; aborts on unmount or when `load` changes. `reload` retries the same read;
+ * if that fails after data loaded, the data stays and is marked stale. A different `load` (another
+ * result id, another client) starts from loading, so one item's data never shows for another.
+ * Errors show generic copy, never the raw error.
+ */
+export function useSimpleData<T>(load: (signal: AbortSignal) => Promise<T>): SimpleLoad<T> & { reload: () => void } {
   const [state, setState] = useState<SimpleLoad<T>>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const lastLoad = useRef(load);
   useEffect(() => {
     const controller = new AbortController();
-    setState({ kind: "loading" });
+    const sameRead = lastLoad.current === load;
+    lastLoad.current = load;
+    setState((current) => (sameRead && current.kind === "ready" ? current : { kind: "loading" }));
     load(controller.signal).then(
-      (data) => { if (!controller.signal.aborted) setState({ kind: "ready", data }); },
+      (data) => { if (!controller.signal.aborted) setState({ kind: "ready", data, stale: false }); },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("[simple-mode] load failed", error instanceof Error ? error.name : "UnknownError");
-        setState({ kind: "error" });
+        setState((current) => (current.kind === "ready" ? { ...current, stale: true } : { kind: "error", offline: isOffline() }));
       },
     );
     return () => controller.abort();
-  }, [load]);
-  return state;
+  }, [load, attempt]);
+  const reload = useCallback(() => setAttempt((value) => value + 1), []);
+  return { ...state, reload };
 }

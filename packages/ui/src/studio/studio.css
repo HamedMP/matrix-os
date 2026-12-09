@@ -192,21 +192,29 @@ button.st-status-item:hover { background: var(--studio-sidebar-hover); color: va
 }
 
 /* Info tip (Figma 88 Studio/Info tip 3386:236729): (i) trigger, raised detail bubble, "Details ▸" disclosure */
+.st-infotip { display: inline-flex; vertical-align: middle; }
 .st-infotip-trigger {
-  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
   border: 0; border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help;
 }
+/* The icon is 16 px in Figma; the hit area is 24 px (WCAG 2.5.8). */
+.st-infotip-trigger::before { content: ""; position: absolute; inset: -4px; }
 .st-infotip-trigger svg { width: 14px; height: 14px; }
 .st-infotip-trigger:hover, .st-infotip-trigger:focus-visible { color: var(--studio-text-primary); }
 .st-infotip-trigger:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
-.st-infotip .st-tooltip {
-  padding: 6px 10px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
-  background: var(--studio-surface-raised); color: var(--studio-text-primary); font: 400 11px/15px var(--studio-font-sans);
+/* Portaled to the body; above Studio menus and dialogs (1000), below toasts (1100) in shell.css. */
+.st-infotip-bubble {
+  position: fixed; z-index: 1050; padding: 6px 10px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-raised); color: var(--studio-text-primary); font: var(--studio-text-small);
   box-shadow: var(--studio-shadow-float); white-space: normal; width: max-content; max-width: 260px;
 }
+.st-infotip-bubble[hidden] { display: none; }
 .st-disclosure-trigger {
+  display: inline-flex; align-items: center; gap: 2px;
   padding: 0; border: 0; background: none; color: var(--studio-text-muted); font: var(--studio-text-caption-medium); cursor: pointer;
 }
+.st-disclosure-trigger svg { width: 12px; height: 12px; }
+.st-disclosure-body[hidden] { display: none; }
 .st-disclosure-trigger:hover { color: var(--studio-text-primary); }
 .st-disclosure-trigger:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: var(--studio-radius-sm); }
 .st-disclosure-body { margin-top: 6px; color: var(--studio-text-muted); font: var(--studio-text-small); }

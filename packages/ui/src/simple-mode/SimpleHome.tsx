@@ -4,6 +4,7 @@ import type { SimpleHome as SimpleHomeData, SimpleItemKind, SimpleModeClient } f
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { SIMPLE_ITEM_ICONS } from "./icons.js";
+import { SimpleLoadError, SimpleStaleNote } from "./SimpleLoadStates.js";
 import { useSimpleData } from "./use-simple-data.js";
 import { greetingFor, savedLabel } from "./simple-home-model.js";
 
@@ -61,7 +62,7 @@ export function SimpleHome({ client, now = () => new Date(), composer, onSuggest
   onReview: (id: string) => void;
 }) {
   const home = useSimpleData(useCallback((signal: AbortSignal) => client.home(signal), [client]));
-  if (home.kind === "error") return <div className="sm-page"><p className="sm-empty">Home could not load. Try again in a moment.</p></div>;
+  if (home.kind === "error") return <SimpleLoadError what="Home" offline={home.offline} onRetry={home.reload} />;
   if (home.kind === "loading") return <div className="sm-page" aria-busy="true" />;
   const data = home.data;
   return (
@@ -70,6 +71,7 @@ export function SimpleHome({ client, now = () => new Date(), composer, onSuggest
         <h2>{greetingFor(now())}, {data.firstName}</h2>
         <p>{data.needApproval} need approval · {data.doneYesterday} done yesterday.</p>
       </header>
+      {home.stale ? <SimpleStaleNote onRetry={home.reload} /> : null}
       {composer}
       {data.suggestions.length ? (
         <div className="sm-suggestions">

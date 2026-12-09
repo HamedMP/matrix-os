@@ -3,6 +3,7 @@ import { Sparkles } from "lucide-react";
 import type { SimpleModeClient, SimpleResult } from "@matrix-os/contracts/simple-mode";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
+import { SimpleLoadError, SimpleStaleNote } from "./SimpleLoadStates.js";
 import { useSimpleData } from "./use-simple-data.js";
 
 const STATUS: Record<SimpleResult["status"], { label: string; tone: "done" | "working" | "failed" }> = {
@@ -24,7 +25,7 @@ function BarChart({ chart }: { chart: NonNullable<SimpleResult["chart"]> }) {
   return (
     <div className="sm-chart" role="img" aria-label={`${description}. Best: ${best.label}.`}>
       {chart.points.map((point) => (
-        <div key={point.label} className="sm-bar-col" title={`${point.label}: ${formatValue(point.value, chart.unit)}`}>
+        <div key={point.label} className="sm-bar-col">
           <div className="sm-bar-track">
             <div className="sm-bar" data-bar={point.label} {...(point === best ? { "data-best": "true" } : {})} style={{ height: `${(point.value / max) * 100}%` }} />
           </div>
@@ -39,19 +40,20 @@ function BarChart({ chart }: { chart: NonNullable<SimpleResult["chart"]> }) {
 /** Figma 31.4 Simple mode: a result with its summary, chart and sources. */
 export function SimpleResultView({ client, resultId, onShare, onFollowUp }: { client: SimpleModeClient; resultId: string; onShare: () => void; onFollowUp: () => void }) {
   const result = useSimpleData(useCallback((signal: AbortSignal) => client.result(resultId, signal), [client, resultId]));
-  if (result.kind === "error") return <div className="sm-page"><p className="sm-empty">This result could not load. Try again in a moment.</p></div>;
+  if (result.kind === "error") return <SimpleLoadError what="This result" offline={result.offline} onRetry={result.reload} />;
   if (result.kind === "loading") return <div className="sm-page" aria-busy="true" />;
   const data = result.data;
   const status = STATUS[data.status];
   return (
     <div className="sm-page">
       <header className="sm-page-head">
-        <h2>{data.title} <Pill tone={status.tone}>{status.label}</Pill></h2>
+        <span className="sm-title-row"><h2>{data.title}</h2><Pill tone={status.tone}>{status.label}</Pill></span>
         <span className="sm-head-actions">
           <Button tone="studio" variant="outline" size="sm" onClick={onShare}>Share</Button>
           <Button tone="studio" size="sm" onClick={onFollowUp}><Sparkles size={12} aria-hidden /> Ask a follow-up</Button>
         </span>
       </header>
+      {result.stale ? <SimpleStaleNote onRetry={result.reload} /> : null}
       <p className="sm-summary">{data.summary}</p>
       {data.chart && data.chart.points.length ? <BarChart chart={data.chart} /> : null}
       {data.sources.length ? (

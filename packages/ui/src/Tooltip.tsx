@@ -8,8 +8,6 @@ export interface TooltipProps extends Omit<HTMLAttributes<HTMLDivElement>, "cont
   delay?: number;
   /** "studio": Studio tooltip tokens. */
   tone?: "studio";
-  /** The bubble's id, so a trigger can point `aria-describedby` at it. */
-  tooltipId?: string;
 }
 
 const tooltipStyle: React.CSSProperties = {
@@ -41,7 +39,6 @@ export function Tooltip({
   position = "top",
   delay = 300,
   tone,
-  tooltipId,
   className,
   ...rest
 }: TooltipProps) {
@@ -49,14 +46,7 @@ export function Tooltip({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const show = () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => setVisible(true), delay);
-  };
-  // Keyboard focus shows at once; the delay only stops pointer flicker.
-  const showNow = () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    timerRef.current = null;
-    setVisible(true);
   };
 
   const hide = () => {
@@ -71,15 +61,12 @@ export function Tooltip({
       style={{ position: "relative", display: "inline-flex" }}
       onMouseEnter={show}
       onMouseLeave={hide}
-      onFocus={showNow}
+      onFocus={show}
       onBlur={hide}
-      // WCAG 1.4.13: Escape dismisses the tooltip without moving the pointer or focus.
-      onKeyDown={(event) => { if (event.key === "Escape") hide(); }}
       {...rest}
     >
       {children}
       <div
-        id={tooltipId}
         className={tone === "studio" ? "matrix-tooltip st-tooltip" : "matrix-tooltip"}
         role="tooltip"
         style={{
