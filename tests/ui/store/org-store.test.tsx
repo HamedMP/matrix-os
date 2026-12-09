@@ -10,7 +10,7 @@ import { createStoreClient, StoreRequestError, type StorePort } from "../../../p
 beforeAll(() => { HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); }; });
 afterEach(cleanup);
 
-function fixture(role: "admin" | "member", overrides: Partial<StoreOrgStore> = {}, serverPolicyRevision?: number, decision: unknown = {}) {
+function fixture(role: "admin" | "member", overrides: Partial<StoreOrgStore> = {}, serverPolicyRevision?: number, decision: unknown = {}, decideError?: string) {
   let store: StoreOrgStore = {
     org: { id: "org_acme", name: "Acme Studio" }, role, memberCount: 12, policy: "low_risk_instant", policyRevision: 3,
     queue: [{ id: "6a1b2c3d-1111-4222-8333-444455556666", listingId: "abc:mail-zero", listingName: "Mail Zero", requester: "maya", reason: "Invoices go out from here", versionId: "abc:mail-zero@1", version: "1.0.0", scopes: ["gmail.send_email"], scopesDigest: "a".repeat(64), current: true, status: "pending", revision: 1, createdAt: "2026-12-08T03:00:00.000Z" }],
@@ -21,6 +21,7 @@ function fixture(role: "admin" | "member", overrides: Partial<StoreOrgStore> = {
     orgStore: async () => store,
     orgAction: async (_org: string, action: StoreOrgAction) => {
       actions.push(action);
+      if (action.type === "decide" && decideError) throw new StoreRequestError(decideError as never);
       if (action.type === "decide") store = { ...store, queue: [], approved: action.decision === "approved" ? [{ listingId: "abc:mail-zero", name: "Mail Zero", enabled: true, revision: 1 }] : [] };
       if (action.type === "set_policy" && action.baseRevision !== (serverPolicyRevision ?? store.policyRevision)) throw new StoreRequestError("conflict");
       return action.type === "decide" ? decision : {};
@@ -60,6 +61,14 @@ describe("Org store approvals name the release and its whole scope set (Codex r7
     expect(await screen.findByRole("button", { name: "Decline" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.getByText("This request doesn't say which version. Decline it and ask for a new one.")).toBeTruthy();
+  });
+
+  // Codex r8 P2-1: past the cap the platform refuses rather than drop approved access; the admin is told how to reset.
+  it("an approval that would keep too much access says how to start over", async () => {
+    const { client } = fixture("admin", { queue: [request({})] }, undefined, {}, "too_large");
+    render(<OrgStore client={client} orgId="org_acme" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This app already has a lot of approved access. Switch it off under Approved by you, then approve this request again.");
   });
 
   it("after approving an earlier release, it says the live release is still blocked", async () => {

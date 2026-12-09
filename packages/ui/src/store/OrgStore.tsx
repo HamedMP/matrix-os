@@ -17,6 +17,13 @@ type OrgRequest = StoreOrgStore["queue"][number];
 /** Called with the action's answer; a returned string becomes the notice. */
 type Describe = (answer: unknown) => string | null;
 
+/** A refused org action in words; an approval past the cap says how the admin starts over (Codex r8 P2-1). */
+function orgActionFailure(action: OrgAction, code: string): string {
+  if (code === "conflict") return "Changed elsewhere · Review";
+  if (code === "too_large" && action.type === "decide") return "This app already has a lot of approved access. Switch it off under Approved by you, then approve this request again.";
+  return storeErrorCopy(code);
+}
+
 const scopeLabel = (scope: string) => scope.replace(".", ": ").replace(/_/g, " ");
 
 /** A coverage note after approving: the live release may still ask for more than what was approved. */
@@ -35,7 +42,7 @@ export function OrgStore({ client, orgId }: { client: StoreClient; orgId: string
   const act = async (action: OrgAction, describe?: Describe) => {
     setBusy(true); setNotice(null);
     try { const answer = await client.orgAction(orgId, action); setNotice(describe?.(answer) ?? null); }
-    catch (error) { const code = codeOf(error); setNotice(code === "conflict" ? "Changed elsewhere · Review" : storeErrorCopy(code)); }
+    catch (error) { setNotice(orgActionFailure(action, codeOf(error))); }
     finally { setBusy(false); reload(); }
   };
   if (state.status === "loading") return <div className="mxst-pending" aria-busy="true" />;
