@@ -11,7 +11,6 @@ import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
-import { EndTerminalDialog } from "./EndTerminalDialog";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { useUi } from "../../stores/ui";
@@ -281,6 +280,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 </StudioSurfaceChrome>
               ) : tab.kind === "terminal" && tab.sessionName ? (
                 <StudioTerminalPane
+                  tabId={tab.id}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
                   findRequest={terminalKeys.tabId === tab.id ? terminalKeys.find : 0}
@@ -373,7 +373,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           />
         )} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
       />
-      <EndTerminalDialog onEnded={closeStudioTab} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useUi.getState().requestSettingsSection("shortcuts"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
     </div>
   );

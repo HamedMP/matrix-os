@@ -370,6 +370,11 @@
 /* Web Studio split panes: separate rounded cards 8 px apart (Figma 3b.1 "Panes" `3035:639`, Dark 4.1). */
 .st-pane-card { box-sizing: border-box; width: calc(100% - 8px); height: calc(100% - 8px); margin: 4px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); overflow: hidden; background: var(--studio-surface-base); }
 .st-pane-card[data-focused="true"] { border-color: var(--studio-text-faint); }
+/* Cmd+W "End?" in the pane (non-blocking; Figma toast/card language) */
+.st-pane-confirm { position: absolute; top: 8px; right: 8px; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 8px 8px 8px 12px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); }
+.st-pane-confirm-text { display: flex; flex-direction: column; min-width: 0; margin-right: 4px; }
+.st-pane-confirm-title { font: var(--studio-text-body-medium); color: var(--studio-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-pane-confirm-desc { font: var(--studio-text-caption); color: var(--studio-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-terminal-pane-body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 
 /* Studio Chat tab subheader (D38, Figma 3b.2 `3036:826`): overlaid like the OSWindow top bar */

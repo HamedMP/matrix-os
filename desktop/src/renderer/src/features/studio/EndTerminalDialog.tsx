@@ -1,15 +1,15 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { create } from "zustand";
 import { Button } from "@matrix-os/ui";
-import { StudioDialog, formatShortcut } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
-import { useShellSessions } from "../../stores/shell-sessions";
+import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
 
-interface PendingEnd { tabId: string; sessionName: string; title: string }
+interface PendingEnd { tabId: string; sessionName: string; title: string; program: string | null }
 
 /**
- * Herdr Cmd+W on a terminal ends that terminal, asking first (spec 2706 "Shortcuts (macOS)"); Cmd+Shift+W only
- * hides it. The request lives in a store so the main-process shortcut path (`runStudioShortcut`) can raise it.
+ * Herdr Cmd+W ends the focused terminal, asking first only while a program runs (spec 2706 "Shortcuts (macOS)");
+ * Cmd+Shift+W only hides it. The request lives in a store so the main-process shortcut path can raise it; the
+ * pane shows it in place (non-blocking), never as a modal.
  */
 export const useEndTerminalRequest = create<{ pending: PendingEnd | null; request: (pending: PendingEnd) => void; clear: () => void }>()((set) => ({
   pending: null,
@@ -17,34 +17,48 @@ export const useEndTerminalRequest = create<{ pending: PendingEnd | null; reques
   clear: () => set({ pending: null }),
 }));
 
-export function EndTerminalDialog({ onEnded }: { onEnded: (tabId: string) => void }) {
-  const pending = useEndTerminalRequest((s) => s.pending);
+/** The program a terminal is running that ending it would stop: its agent while one works or waits. */
+export function runningProgram(session: Pick<ShellSessionSummary, "agent" | "agentVisualStatus" | "visualStatus">): string | null {
+  const state = session.agentVisualStatus ?? session.visualStatus;
+  if (session.agent && state !== "finished" && state !== "idle") return session.agent;
+  return state === "running" || state === "waiting" ? "a program" : null;
+}
+
+/** Ends a current-computer terminal; true once the computer confirms. */
+export async function endTerminal(sessionName: string): Promise<boolean> {
+  const api = useConnection.getState().api;
+  if (!api) return false;
+  return useShellSessions.getState().deleteSession(api, sessionName);
+}
+
+/** The in-pane confirm (Figma toast/card language): Enter ends, Escape keeps it running, other tabs stay usable. */
+export function EndTerminalConfirm({ tabId, onEnded }: { tabId: string; onEnded: () => void }) {
+  const pending = useEndTerminalRequest((s) => (s.pending?.tabId === tabId ? s.pending : null));
   const clear = useEndTerminalRequest((s) => s.clear);
   const [ending, setEnding] = useState(false);
   const [failed, setFailed] = useState(false);
-  const close = () => { setFailed(false); clear(); };
+  if (!pending) return null;
+  const cancel = () => { setFailed(false); clear(); };
   const end = async () => {
-    const api = useConnection.getState().api;
-    if (!pending || !api) return;
     setEnding(true);
-    const ok = await useShellSessions.getState().deleteSession(api, pending.sessionName);
+    const ok = await endTerminal(pending.sessionName);
     setEnding(false);
     if (!ok) { setFailed(true); return; }
-    onEnded(pending.tabId);
-    close();
+    clear();
+    onEnded();
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel(); }
   };
   return (
-    <StudioDialog
-      open={pending !== null}
-      onClose={close}
-      title={pending ? `End ${pending.title}?` : "End terminal?"}
-      description={failed ? "The terminal could not be ended. Try again." : `Its program stops. ${formatShortcut("Mod+Shift+W")} hides it and keeps it running.`}
-      footer={(
-        <>
-          <Button tone="studio" variant="ghost" size="sm" onClick={close}>Cancel</Button>
-          <Button tone="studio" variant="destructive" size="sm" disabled={ending} onClick={() => void end()}>End terminal</Button>
-        </>
-      )}
-    />
+    <div className="st-pane-confirm" role="alertdialog" aria-label={`End ${pending.title}?`} onKeyDown={onKeyDown}>
+      <div className="st-pane-confirm-text">
+        <span className="st-pane-confirm-title">{`End ${pending.title}?`}</span>
+        <span className="st-pane-confirm-desc">{failed ? "It could not be ended. Try again." : `${pending.program ?? "A program"} is still running.`}</span>
+      </div>
+      <Button tone="studio" variant="ghost" size="sm" onClick={cancel}>Keep</Button>
+      {/* Focus lands on End, so Enter ends and Escape keeps it. */}
+      <Button tone="studio" variant="destructive" size="sm" disabled={ending} autoFocus onClick={() => void end()}>End</Button>
+    </div>
   );
 }
