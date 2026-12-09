@@ -2,7 +2,7 @@
 import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button";
-import { ChevronRight, Crown, Plus, RefreshCw, Server } from "lucide-react";
+import { ChevronRight, Ellipsis, Plus, Server } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
 import { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 import { ComputerDetailView, RemoveComputerDialog } from "./ComputerDetailView";
@@ -255,9 +255,12 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
           <h3>Your computers</h3>
         </div>
         <div className="mx-computers__actions">
-          {/* Figma 3g.8 shows only Add; host choice and refresh stay one quiet icon away. */}
-          <IconButton icon={Crown} label="Host computer" onClick={() => setShowHost(true)} />
-          <IconButton icon={RefreshCw} label="Refresh" onClick={() => load("background")} />
+          {/* Figma 3g.8's header has only Add computer; host choice and refresh share one overflow menu. */}
+          <Menu label="More computer actions" align="end" trigger={<IconButton icon={Ellipsis} label="More computer actions" />}
+            sections={[{ id: "more", items: [
+              { id: "host", label: "Choose host computer", onSelect: () => setShowHost(true) },
+              { id: "refresh", label: "Refresh", onSelect: () => load("background") },
+            ] }]} />
           {onPairNode ? (
             // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
             <Menu label="Add computer" align="end" trigger={
@@ -266,7 +269,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
               { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
               { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
             ] }]} />
-          ) : list.computers.length > 0 || trailingRows.length > 0 ? (
+          ) : list.computers.length > 0 || trailingRows.length > 0 || leadingRow ? (
             <Button
               tone="studio"
               variant="outline"
@@ -290,8 +293,9 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
       {list.computers.length === 0 ? (
         <>
           {hostRows}
-          {/* Paired nodes count as computers: no "use your own computer" pitch then. */}
-          {trailingRows.length > 0 ? null : <EmptyState />}
+          {/* Any listed computer (Main computer, paired nodes) means no pitch card: Add computer covers installing
+              (Figma keeps that flow on Add a computer 87.1). The pitch is for a page with no computers at all. */}
+          {trailingRows.length > 0 || leadingRow ? null : <EmptyState />}
         </>
       ) : (
         <>
