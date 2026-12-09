@@ -35,6 +35,26 @@ export interface JobComputerPricer {
   quote(ownerId: string, input: { goalId: string; jobLabel: string }): Promise<Omit<JobComputerQuote, "quoteId" | "expiresAt">>;
 }
 
+/** Upper bound for the program-totals read (state counts across all active goals). */
+const PROGRAM_TOTALS_MAX = 5_000;
+
+function encodeGoalCursor(cursor: { updatedAt: string; id: string }): string {
+  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+/** An opaque Board cursor; anything else is `invalid_request`, never a silent first page. */
+function decodeGoalCursor(cursor: string): { updatedAt: string; id: string } {
+  try {
+    const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { updatedAt?: unknown; id?: unknown };
+    if (typeof value.updatedAt === "string" && !Number.isNaN(Date.parse(value.updatedAt)) && typeof value.id === "string" && value.id.length <= 128) {
+      return { updatedAt: value.updatedAt, id: value.id };
+    }
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  throw new AgentsError("invalid_request");
+}
+
 function iso(value: Date | string | null): string | null {
   return value === null ? null : new Date(value).toISOString();
 }
@@ -139,16 +159,31 @@ export function createBoardService(deps: BoardServiceDeps) {
         .where("owner_id", "=", ownerId).where("archived_at", "is", null).groupBy(["program_id", "program_name"]).orderBy("program_name").limit(50).execute();
       const programId = input.programId ?? programs[0]?.program_id;
       if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
-      const rows = await db.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null)
-        .orderBy("updated_at", "desc").limit(Math.min(input.limit ?? 50, 100)).execute();
+      const limit = Math.min(input.limit ?? 50, 100);
+      const after = input.cursor ? decodeGoalCursor(input.cursor) : null;
+      let page = db.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId).where("program_id", "=", programId).where("archived_at", "is", null);
+      // Keyset paging on (updated_at, id), newest first, so no goal is skipped or repeated between pages.
+      if (after) page = page.where(sql<boolean>`(updated_at, id) < (${after.updatedAt}::timestamptz, ${after.id})`);
+      const rows = await page.orderBy("updated_at", "desc").orderBy("id", "desc").limit(limit + 1).execute();
       const at = now();
-      const goals = rows.map((row) => toSummary(row, at));
-      const toProgram = (entry: (typeof programs)[number]) => ({
-        id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: entry.agents ?? 0, computerCount: entry.computers,
-        counts: Object.fromEntries(GOAL_ROW_STATES.map((state) => [state, entry.program_id === programId ? goals.filter((goal) => goal.state === state).length : 0])) as Record<GoalRowState, number>,
-        githubConnected: entry.program_id !== programId || rows.some((row) => row.github_observed_at !== null),
-      });
-      return { programs: programs.map(toProgram), program: programs.filter((entry) => entry.program_id === programId).map(toProgram)[0] ?? null, goals, nextCursor: null };
+      const goals = rows.slice(0, limit).map((row) => toSummary(row, at));
+      const last = rows.length > limit ? rows[limit - 1]! : null;
+      // Program totals cover every active goal, not just this page (bounded read of the fields the state needs).
+      const all = await db.selectFrom("mission_goals").select(["program_id", "ci", "findings", "needs_you_count", "stall", "layers", "planned_layers", "github_observed_at"])
+        .where("owner_id", "=", ownerId).where("archived_at", "is", null).limit(PROGRAM_TOTALS_MAX).execute();
+      const toProgram = (entry: (typeof programs)[number]) => {
+        const mine = all.filter((row) => row.program_id === entry.program_id);
+        const counts = Object.fromEntries(GOAL_ROW_STATES.map((state) => [state, 0])) as Record<GoalRowState, number>;
+        for (const row of mine) counts[deriveGoalState(row)] += 1;
+        return {
+          id: entry.program_id, name: entry.program_name, goalCount: entry.goals, agentCount: entry.agents ?? 0, computerCount: entry.computers, counts,
+          githubConnected: mine.length === 0 || mine.some((row) => row.github_observed_at !== null),
+        };
+      };
+      return {
+        programs: programs.map(toProgram), program: programs.filter((entry) => entry.program_id === programId).map(toProgram)[0] ?? null, goals,
+        nextCursor: last ? encodeGoalCursor({ updatedAt: new Date(last.updated_at).toISOString(), id: last.id }) : null,
+      };
     },
 
     async getGoal(ownerId: string, goalId: string): Promise<GoalDetail> {

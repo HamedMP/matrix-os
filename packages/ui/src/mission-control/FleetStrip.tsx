@@ -48,7 +48,7 @@ export function FleetStrip({ fleet, onOpen, onMoveAgents, now = new Date() }: Fl
       })}
       <span className="sx-spacer" />
       {limit && onMoveAgents ? <Button tone="studio" variant="secondary" size="sm" onClick={() => onMoveAgents(limit.nodeIds)}>Move {limit.nodeIds.length} agents…</Button> : null}
-      <Button tone="studio" variant="ghost" size="sm" onClick={onOpen}>Open fleet</Button>
+      <Button tone="studio" variant="ghost" size="sm" data-mc-sheet-toggle="" onClick={onOpen}>Open fleet</Button>
     </div>
   );
 }
