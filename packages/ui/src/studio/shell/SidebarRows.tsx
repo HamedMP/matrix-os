@@ -5,6 +5,7 @@ import { Status } from "../primitives/Status.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
+import { Menu, type MenuSection } from "./Menu.js";
 
 interface RowBase {
   selected?: boolean;
@@ -52,13 +53,15 @@ export interface ComputerRowProps extends RowBase {
   /** Tree variant shows the chevron and a + on hover; the top pane does not. */
   tree?: boolean;
   onNew?: () => void;
+  /** The "+" opens this New… menu (Figma L7.1) for the computer instead of running `onNew`. */
+  newMenu?: readonly MenuSection[];
   /** With several computers, the computer's mark (Figma section 89) replaces the kind icon. */
   identity?: ComputerIdentity;
   indent?: number;
 }
 
 /** A computer row: dot, name, one meta word ("7 running", "local", "ssh", "retry 3", "3d ago"). */
-export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, identity, indent = 0, ...base }: ComputerRowProps) {
+export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, ...base }: ComputerRowProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
   return (
@@ -70,7 +73,17 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
       {tree ? null : <span className="st-row-spacer" aria-hidden />}
       <span className="st-row-meta" data-tone={connection === "reconnecting" ? "working" : undefined}>{meta}</span>
       {tree ? <span className="st-row-spacer" aria-hidden /> : null}
-      {onNew ? (
+      {newMenu && newMenu.length > 0 ? (
+        // The "+" and its menu belong to the menu: React bubbles the portaled items' clicks and keys through this row,
+        // so they stop here and never open, select or toggle the row.
+        <span className="st-row-menu-boundary" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+          <Menu sections={newMenu} label={`New in ${label}`} trigger={
+            <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={`New in ${label}`}>
+              <Plus aria-hidden strokeWidth={1.75} />
+            </button>
+          } />
+        </span>
+      ) : onNew ? (
         <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={`New in ${label}`} onClick={(event) => { event.stopPropagation(); onNew(); }}>
           <Plus aria-hidden strokeWidth={1.75} />
         </button>

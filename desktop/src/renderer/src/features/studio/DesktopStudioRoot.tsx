@@ -6,6 +6,7 @@ import {
   StudioPageBackContext, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTreeRows,
   useSidebarCollapsed,
+  scopeNewMenu,
 } from "@matrix-os/ui/studio";
 import { createWs5ChatClient, useMasterChats } from "@matrix-os/ui";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -411,6 +412,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggle={toggleCollapsed}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
+            // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal starts on that computer.
+            newMenuFor={(id) => scopeNewMenu(newMenu, { "new-terminal": () => { void openNewStudioTerminal(id); } })}
             onAddComputer={openComputersPage}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}

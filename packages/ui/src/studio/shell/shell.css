@@ -621,3 +621,6 @@
 .st-sidebar-dock > .st-vlist { flex: 0 1 auto; }
 /* L10.1: a submenu entry ("Move to project ›") ends with a chevron. */
 .st-menu-item-chevron { margin-left: auto; width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
+
+/* Wraps a row's New… "+" so its menu's events stay out of the row; no box of its own. */
+.st-row-menu-boundary { display: contents; }

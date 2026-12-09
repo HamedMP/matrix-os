@@ -489,7 +489,9 @@ describe("Web Studio", () => {
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     openNewWebTerminal.mockClear();
-    fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
+    // Hamed 2026-12-09: the computer "+" opens the New… menu; New terminal is in it.
+    fireEvent.pointerDown(screen.getAllByRole("button", { name: /^New in / })[0]!, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ }));
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
     // New terminal starts a new terminal in the Terminal tab instead of reattaching the last one.
     expect(openNewWebTerminal).toHaveBeenCalledOnce();

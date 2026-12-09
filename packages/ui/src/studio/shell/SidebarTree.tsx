@@ -6,6 +6,7 @@ import type { SidebarRow } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
 import { ComputerRow, ProjectRow, SessionRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
+import type { MenuSection } from "./Menu.js";
 
 export const SIDEBAR_ROW_HEIGHT = 28;
 
@@ -18,6 +19,8 @@ export interface SidebarTreeProps {
   /** Hover intent (prefetch after 120 ms is the host's job). */
   onHover?: (row: SidebarRow | null) => void;
   onNewInComputer?: (computerId: string) => void;
+  /** The computer "+" opens this New… menu (Figma L7.1) scoped to that computer; wins over `onNewInComputer`. */
+  newMenuFor?: (computerId: string) => readonly MenuSection[];
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
@@ -49,7 +52,7 @@ function nearestFocusable(rows: readonly SidebarRow[], from: number, direction: 
   return -1;
 }
 
-export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
+export function SidebarTree({ rows, selectedKey, label = "Computers and chats", onOpen, onToggle, onHover, onNewInComputer, newMenuFor, wrapRow, sectionActions, initialHeight }: SidebarTreeProps) {
   const [focusIndex, setFocusIndex] = useState(0);
   const clampedIndex = Math.min(focusIndex, Math.max(0, rows.length - 1));
   // Headings and the cap message are never focus targets (they have no row id or action).
@@ -108,7 +111,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
     let element: RowElement;
     switch (row.type) {
       case "computer":
-        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} />;
+        element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} />;
         break;
       case "project":
         element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} />;

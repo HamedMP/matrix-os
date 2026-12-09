@@ -608,11 +608,16 @@ describe("Electron Studio root", () => {
       try {
         render(<DesktopStudioRoot onViewChange={vi.fn()} />);
         const newOnThisDevice = screen.queryAllByRole("button", { name: /^New in This (Mac|Computer)$/ });
+        // Hamed 2026-12-09: the "+" opens the New… menu; its New terminal starts on that row's computer.
+        const newTerminalFrom = async (plus: HTMLElement) => {
+          await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+          await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New terminal/ })); });
+        };
         if (newOnThisDevice.length) {
-          await act(async () => { fireEvent.click(newOnThisDevice[0]!); });
+          await newTerminalFrom(newOnThisDevice[0]!);
           expect(localCalls()).toHaveLength(1);
         }
-        await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!); });
+        await newTerminalFrom(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!);
         expect(vpsCreate).toHaveBeenCalledTimes(1);
       } finally { restore(); }
     });
