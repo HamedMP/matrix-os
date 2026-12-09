@@ -6,11 +6,12 @@ import type { StudioHost } from "@matrix-os/ui/studio";
 
 const env = import.meta.env as Record<string, unknown>;
 
-export function registerResearchDesktopStudio(
+export function registerOfficeResearchStudio(
   host: StudioHost,
   options: { flags?: string; dev?: boolean } = { flags: env.VITE_MATRIX_FLAGS as string | undefined, dev: env.DEV === true },
 ): () => void {
-  // swarm-stub: brain.ask from WS-7 (t1j1) replaces the fixture client and its availability check.
+  // swarm-stub: brain.ask from WS-7 (t1j1) replaces the fixture client and its availability check:
+  // `{ available, ask: (request) => brainClient.ask(request) }` with the Electron Brain client.
   const client = createFixtureResearchClient({ available: researchFixtureAvailable(options.flags, options.dev === true) });
   return registerResearchStudio(host, {
     client,

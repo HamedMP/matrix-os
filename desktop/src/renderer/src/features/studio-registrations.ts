@@ -28,7 +28,7 @@ import { registerRabbitsDesktopStudio } from "./rabbits/rabbits-registrations"; 
 import { registerBrainStudio } from "./brain/brain-registrations";
 import { registerStoreStudio } from "./store/store-studio-registrations";
 import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
-import { registerResearchDesktopStudio } from "./office/research-registrations"; // WS-10 Research (38.7)
+import { registerOfficeResearchStudio } from "./office/research-registrations"; // WS-10 Research (38.7)
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 
@@ -48,7 +48,7 @@ void host;
 registerBrainStudio(host);
 registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
-registerResearchDesktopStudio(host); // WS-10 Research (38.7)
+registerOfficeResearchStudio(host); // WS-10 Research (38.7)
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1
