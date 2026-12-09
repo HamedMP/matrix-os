@@ -33,6 +33,7 @@ import { AGENT_APPROVALS_PORT, createAgentApprovalsPort, gateAgentApprovalsPort 
 import { createWaitObserver } from "../agents/wait-observer.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
+import { missionServicesFactory, registerMissionOperations } from "../agents/mission/operations.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
@@ -261,6 +262,8 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   ctx.terminalAgents.setOrchestration(createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)));
   // App OS operations (agents.* in public-api/domains/agents.ts): the SDK, CLI and MCP path.
   registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
+  // Swarm mission control (agents-mission domain), behind `agents_mission_control` on top of WS-4's gate.
+  registerMissionOperations({ services: missionServicesFactory({ db: ctx.kysely, agents: () => mount.services() }), ownerIds: ctx.ownerIds, env: ctx.env });
   // With the flag off or startup failed, the routes still answer 503, never 404.
   mount.mountRoutes();
   return {

@@ -1,0 +1,75 @@
+import type { Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAgentsMissionClient } from "../../../packages/client/src/agents/mission-client.js";
+import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import { createBoardService } from "../../../packages/gateway/src/agents/mission/board-service.js";
+import { bootstrapMissionDatabase, type MissionDatabase } from "../../../packages/gateway/src/agents/mission/database.js";
+import { localFleetSource, registerMissionOperations, type MissionServices } from "../../../packages/gateway/src/agents/mission/operations.js";
+import { createPagesService } from "../../../packages/gateway/src/agents/mission/pages-service.js";
+import { createRulesService } from "../../../packages/gateway/src/agents/mission/rules-service.js";
+import { clearOperationHandlers, createOperationHandlerLookup } from "../../../packages/gateway/src/public-api/operation-handlers.js";
+import { createAgentsTestDb, OWNER } from "./support.js";
+
+// Fault detected: mission control reachable without both flags or the owner gate, or an app/token
+// starting work on another computer, spending money or approving a prompt.
+describe("agents mission App OS operations", () => {
+  let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
+  let flags = new Set(["studio_v2_agents", "agents_mission_control"]);
+  const call = (operation: string, input: unknown, principal: { userId: string; source: string } = { userId: OWNER, source: "jwt" }) =>
+    createOperationHandlerLookup({ isEnabled: async (flag) => flags.has(flag) })(operation as never)!(principal as never, input);
+
+  beforeEach(async () => {
+    fixture = await createAgentsTestDb();
+    flags = new Set(["studio_v2_agents", "agents_mission_control"]);
+    const db = fixture.db as unknown as Kysely<MissionDatabase>;
+    await bootstrapAgentsDatabase(fixture.db);
+    await bootstrapMissionDatabase(db);
+    const decisions = { decide: vi.fn() };
+    const services: MissionServices = {
+      ownerId: OWNER,
+      board: createBoardService({ db, fleet: localFleetSource("primary") }),
+      rules: createRulesService({ db, decisions }),
+      pages: createPagesService({ db, decisions, send: vi.fn() }),
+    };
+    clearOperationHandlers();
+    registerMissionOperations({ services: async () => services, ownerIds: [OWNER], env: { NODE_ENV: "production" } });
+  });
+  afterEach(async () => {
+    clearOperationHandlers();
+    await fixture.close();
+  });
+
+  it("serves the owner, refuses everyone else, and is unavailable unless both flags are on", async () => {
+    expect(await call("agents.goals.list", {})).toMatchObject({ ok: true, result: { program: null, goals: [] } });
+    expect(await call("agents.fleet.get", {})).toMatchObject({ ok: true, result: { computers: [{ name: "This computer" }] } });
+    expect(await call("agents.goals.list", {}, { userId: "someone_else", source: "jwt" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    flags.delete("agents_mission_control");
+    expect(await call("agents.goals.list", {})).toMatchObject({ ok: false, error: { code: "unavailable" } });
+  });
+
+  it("keeps approve-scoped operations to an interactive owner session and maps errors to App OS codes", async () => {
+    const token = { userId: OWNER, source: "api-token" };
+    const move = { nodeIds: ["n1"], to: { harness: "codex", accountId: "a" }, clientRequestId: "6f1c3b9e-2b7a-4c1e-9d55-1b2a3c4d5e6f" };
+    expect(await call("agents.moves.start", move, token)).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await call("agents.capacity.createJobComputer", { quoteId: "q", clientRequestId: move.clientRequestId }, token)).toMatchObject({ ok: false, error: { code: "denied" } });
+    // No move runner wired yet: nothing starts.
+    expect(await call("agents.moves.start", move)).toMatchObject({ ok: false, error: { code: "unavailable" } });
+    expect(await call("agents.goals.get", { goalId: "nope" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+});
+
+describe("createAgentsMissionClient", () => {
+  it("adapts the generated agents namespace, unwrapping list results, once per client", async () => {
+    const agents = {
+      moves: { list: vi.fn().mockResolvedValue({ moves: [{ id: "m1" }] }) },
+      refs: { search: vi.fn().mockResolvedValue({ targets: [{ label: "x" }] }) },
+      heavyQueue: { list: vi.fn().mockResolvedValue({ items: [] }) },
+    };
+    const computer = { agents } as never;
+    const client = createAgentsMissionClient(computer);
+    expect(createAgentsMissionClient(computer)).toBe(client);
+    expect(await client.moves.list()).toEqual([{ id: "m1" }]);
+    expect(await client.refs.search({ q: "ws9" })).toEqual([{ label: "x" }]);
+    expect(agents.refs.search).toHaveBeenCalledWith({ q: "ws9" }, undefined);
+  });
+});
