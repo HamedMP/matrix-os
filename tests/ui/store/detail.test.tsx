@@ -112,6 +112,20 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
   });
 
   // Codex r5 (r4 P1-7 still open). Fault: a blocked listing that only describes where to update Matrix.
+  // Codex r6 P1-6. Fault: the featured card had its own Get, so an incompatible release opened an
+  // install dialog with directions only.
+  it("a featured release this computer is too old for offers the system update instead of Get", async () => {
+    const incompatible = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
+    const updateSystem = vi.fn();
+    const blocked = { ...notInstalled, incompatible };
+    render(<StoreView port={port({ updateSystem, home: async () => ({ ...home([installed, blocked]), featured: blocked }) })} />);
+    const hero = (await screen.findByRole("heading", { name: "Notes", level: 2 })).closest("section")!;
+    expect(within(hero).queryByRole("button", { name: "Get" })).toBeNull();
+    expect(within(hero).getByText("Needs Matrix 2026.12.2 or newer · this computer runs 2026.12.1.")).toBeTruthy();
+    fireEvent.click(within(hero).getByRole("button", { name: "Open system update" }));
+    expect(updateSystem).toHaveBeenCalledOnce();
+  });
+
   it("a blocked listing offers this computer's system update where the host has one", async () => {
     const incompatible = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
     const updateSystem = vi.fn();

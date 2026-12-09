@@ -146,7 +146,7 @@ function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl,
   return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} fetchMore={fetchMore} />;
 }
 
-type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void; onUpdateSystem?(): void };
 
 function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, iconUrl, actions, listingRevision }: {
   route: Route; setRoute(route: Route): void; client: StoreClient; port: StorePort; home: Loadable<StoreHome & { offline?: boolean }>;
@@ -172,9 +172,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
     case "category":
       return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} actions={actions} />;
     case "listing":
-      // R-ER-4: a listing this computer is too old for offers the host's system update, when it has one.
-      return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl}
-        actions={port.updateSystem ? { ...actions, onUpdateSystem: () => port.updateSystem?.() } : actions} />;
+      return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl} actions={actions} />;
     default: {
       const exhaustive: never = route;
       return exhaustive;
@@ -229,6 +227,8 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
     onSelect: select,
     onGet: (listing: StoreListingView) => setInstalling(listing),
     onOpen: (listing: StoreListingView) => { if (listing.launchPath) port.openApp(listing.launchPath, listing.name); },
+    // R-ER-4: a release this computer is too old for offers the host's system update, when it has one.
+    ...(port.updateSystem ? { onUpdateSystem: () => port.updateSystem?.() } : {}),
   };
 
   return (

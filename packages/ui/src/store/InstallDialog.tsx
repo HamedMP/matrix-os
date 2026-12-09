@@ -23,7 +23,7 @@ const POLL_HEALTHY: { failures: number; stalled: boolean } = { failures: 0, stal
 export interface InstallDialogProps {
   listing: StoreListingView;
   client: StoreClient;
-  port: Pick<StorePort, "connect" | "iconUrl">;
+  port: Pick<StorePort, "connect" | "iconUrl" | "updateSystem">;
   inventory: StoreConnection[] | null | undefined;
   refreshInventory(): void;
   onInstalled(job: StoreInstallJob): void;
@@ -211,8 +211,10 @@ function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpe
   );
 }
 
-function InstallBody({ client, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen }: {
+function InstallBody({ client, planError, plan, step, steps, job, stalled, inventory, skipped, gate, connect, starting, onRetryPlan, onConnect, onRetryInventory, onSkip, onStep, onInstall, onClose, onRetryInstall, onCheckAgain, onOpen, onUpdateSystem }: {
   client: StoreClient;
+  /** The host's system update (StorePort.updateSystem), for a release this computer is too old for. */
+  onUpdateSystem?(): void;
   planError: string | null; plan: StoreInstallPlan | null; step: InstallStep | null; steps: InstallStep[]; job: StoreInstallJob | null; stalled: boolean;
   inventory: InstallDialogProps["inventory"]; skipped: StoreWorksWith[]; gate: InventoryGate; connect: ConnectState; starting: boolean;
   onRetryPlan(): void; onConnect(service: string): void; onRetryInventory(): void; onSkip(): void; onStep(step: InstallStep): void; onInstall(): void; onClose(): void;
@@ -238,7 +240,13 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
   }
   if (plan.org?.decision === "approval_required") return <OrgApprovalRequest client={client} plan={{ ...plan, org: plan.org }} />;
   if (plan.incompatible) {
-    return <div className="mxst-banner" role="alert">Needs Matrix {plan.incompatible.minVersion} or newer · {plan.computer.name} runs {plan.incompatible.currentVersion}. Update {plan.computer.name} from Settings → System.</div>;
+    // Codex r6 P1-6: the host's system update where it has one, otherwise where to find it.
+    return (
+      <div className="mxst-banner" role="alert">
+        Needs Matrix {plan.incompatible.minVersion} or newer · {plan.computer.name} runs {plan.incompatible.currentVersion}.
+        {onUpdateSystem ? <Button variant="secondary" size="sm" onClick={onUpdateSystem}>Open system update</Button> : ` Update ${plan.computer.name} from Settings › System.`}
+      </div>
+    );
   }
   return (
     <>
@@ -388,7 +396,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
         <div><h2 className="mxst-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxst-muted">Installs on {plan.computer.name}</p> : null}</div>
         <Button variant="ghost" size="sm" className="mxst-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
-      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
+      <InstallBody client={client} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
         onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkip={skip} onStep={goToStep} onInstall={install} onClose={close}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
