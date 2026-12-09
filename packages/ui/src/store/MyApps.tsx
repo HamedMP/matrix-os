@@ -123,14 +123,20 @@ function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates
         </>
       )}
       {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
-      {undo ? (
-        <div className="mxst-toast" role="status">
-          {undo.status === "failed" ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
-          {undo.status === "failed"
-            ? <Button variant="ghost" size="sm" onClick={onDismissUndo}>Dismiss</Button>
-            : <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button>}
-        </div>
-      ) : null}
+      {undo ? <UndoToast undo={undo} restore={restore} onDismiss={onDismissUndo} /> : null}
     </section>
+  );
+}
+
+/** R-MY-4: "moved to Trash" with Undo; a failed restore says so and can be dismissed. */
+function UndoToast({ undo, restore, onDismiss }: { undo: Undo; restore(undo: Undo): void; onDismiss(): void }) {
+  const failed = undo.status === "failed";
+  return (
+    <div className="mxst-toast" role="status">
+      {failed ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
+      {failed
+        ? <Button variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button>
+        : <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button>}
+    </div>
   );
 }

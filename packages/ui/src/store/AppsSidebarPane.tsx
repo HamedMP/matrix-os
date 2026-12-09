@@ -1,12 +1,9 @@
-import { useMemo, useState, type ComponentType, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { LayoutGrid, Plus } from "lucide-react";
 import { SidebarSearch } from "../studio/primitives/SidebarSearch.js";
 import { SidebarItem } from "../studio/shell/SidebarRows.js";
 import { SectionHeader } from "../studio/shell/SectionHeader.js";
-import { registerSidebarPane, sidebarPanes } from "../studio/registry/registries.js";
-import type { StudioHost } from "../studio/registry/studio-host.js";
 import { Button } from "../Button.js";
-import { openMatrixStore, STORE_STUDIO_FLAG } from "./studio-registrations.js";
 
 export interface AppsPaneApp {
   id: string;
@@ -84,14 +81,4 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
       </div>
     </div>
   );
-}
-
-/**
- * Registers the Apps pane on the Apps rail (both hosts call railPane.select("apps") on a rail click),
- * behind the Store flag. Idempotent for HMR: a second call returns a no-op.
- */
-export function registerStoreAppsPane(host: StudioHost, source: AppsPaneSource): () => void {
-  if (sidebarPanes.get("apps")) return () => undefined;
-  const component: ComponentType = () => <AppsSidebarPane source={source} onOpenStore={() => openMatrixStore(host)} />;
-  return registerSidebarPane({ id: "apps", railId: "apps", title: "Apps", flag: STORE_STUDIO_FLAG, component });
 }
