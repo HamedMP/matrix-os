@@ -7,12 +7,12 @@ import { itemDetail, itemPill, runHeadline, runOutcome, runPercent } from "./set
 import type { PillTone } from "../studio/primitives/primitive-model.js";
 
 type RowId = "live" | "projects" | "skills" | "mcp" | "history";
-const ROWS: ReadonlyArray<{ id: RowId; title: string; kinds: ReadonlyArray<ImportRunItem["kind"]> }> = [
-  { id: "live", title: "Live panes", kinds: ["live_pane"] },
-  { id: "projects", title: "Projects & worktrees", kinds: ["project", "worktree"] },
-  { id: "skills", title: "Skills & agents", kinds: ["skill", "agent", "rabbit"] },
-  { id: "mcp", title: "MCPs & config", kinds: ["mcp", "config"] },
-  { id: "history", title: "History archive", kinds: ["transcript_batch"] },
+const ROWS: ReadonlyArray<{ id: RowId; title: string; kinds: ReadonlySet<ImportRunItem["kind"]> }> = [
+  { id: "live", title: "Live panes", kinds: new Set(["live_pane"]) },
+  { id: "projects", title: "Projects & worktrees", kinds: new Set(["project", "worktree"]) },
+  { id: "skills", title: "Skills & agents", kinds: new Set(["skill", "agent", "rabbit"]) },
+  { id: "mcp", title: "MCPs & config", kinds: new Set(["mcp", "config"]) },
+  { id: "history", title: "History archive", kinds: new Set(["transcript_batch"]) },
 ];
 
 const sum = (items: readonly ImportRunItem[]) => items.reduce((total, item) => total + item.count, 0);
@@ -48,7 +48,7 @@ function ImportRow({ row, run, busy, onUndo, onControl }: {
   onUndo: (itemIds: string[]) => void;
   onControl: (action: ControlAction) => void;
 }) {
-  const items = run.items.filter((item) => row.kinds.includes(item.kind) && !item.rejected);
+  const items = run.items.filter((item) => row.kinds.has(item.kind) && !item.rejected);
   if (items.length === 0) return null;
   const pill = rowPill(items);
   const undoable = items.filter((item) => item.status === "imported").map((item) => item.id);

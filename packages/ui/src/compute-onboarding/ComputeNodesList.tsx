@@ -116,21 +116,39 @@ export function ComputeNodesList({ client, crumbs, onAdd, onFix, embedded = fals
   return (
     <div className="cx-page" data-embedded={embedded ? "true" : undefined} data-testid="computers">
       <PageHero crumbs={crumbs} title={list ? `Computers (${list.length})` : "Computers"} subtitle="20% RAM kept free. Compute nodes are free."
-        actions={(
-          <>
-            {issueCount > 0 && onFix ? <Button tone="studio" variant="secondary" size="sm" onClick={onFix}>Fix issues ({issueCount})</Button> : null}
-            <Button tone="studio" variant="secondary" size="sm" onClick={nodes.reload}>Health check</Button>
-            {onAdd ? <Button tone="studio" size="sm" onClick={onAdd}>+ Add</Button> : null}
-          </>
-        )} />
+        actions={<HeaderActions issueCount={issueCount} onFix={onFix} onCheck={nodes.reload} onAdd={onAdd} />} />
       {error ? <p role="alert" className="cx-meta">{error}</p> : null}
-      {!list && nodes.status === "error" ? <SectionError title="Computers unavailable" onRetry={nodes.reload} /> : null}
-      {!list && nodes.status !== "error" ? <SectionLoading slow={nodes.slow} label="Loading computers" /> : null}
-      {list?.length === 0 ? <EmptyState icon={Server} title="No computers yet" description="Add an old laptop, a server or a Pi." actions={onAdd ? <Button tone="studio" size="sm" onClick={onAdd}>Add a computer</Button> : undefined} /> : null}
-      {list?.map((node) => <NodeCard key={node.id} node={node} open={panel?.nodeId === node.id ? panel.kind : null} onToggle={(kind) => toggle(node.id, kind)} actions={actions} />)}
-      {list && list.length > 0 ? (
-        <div className="cx-card" data-tone="muted"><div className="cx-card-head"><span className="cx-meta">Updates keep sessions. Remove revokes keys only.</span><span className="cx-spacer" /><InfoTip label="matrix-node updates hand running terminals over to the new version. Removing a computer never deletes its files, repos or transcripts." /></div></div>
-      ) : null}
+      {list ? (
+        <NodeCards list={list} panel={panel} onToggle={toggle} actions={actions} onAdd={onAdd} />
+      ) : nodes.status === "error" ? <SectionError title="Computers unavailable" onRetry={nodes.reload} /> : <SectionLoading slow={nodes.slow} label="Loading computers" />}
     </div>
+  );
+}
+
+function HeaderActions({ issueCount, onFix, onCheck, onAdd }: { issueCount: number; onFix?: () => void; onCheck: () => void; onAdd?: () => void }) {
+  return (
+    <>
+      {issueCount > 0 && onFix ? <Button tone="studio" variant="secondary" size="sm" onClick={onFix}>Fix issues ({issueCount})</Button> : null}
+      <Button tone="studio" variant="secondary" size="sm" onClick={onCheck}>Health check</Button>
+      {onAdd ? <Button tone="studio" size="sm" onClick={onAdd}>+ Add</Button> : null}
+    </>
+  );
+}
+
+function NodeCards({ list, panel, onToggle, actions, onAdd }: {
+  list: readonly ComputeNode[];
+  panel: { kind: PanelKind; nodeId: string } | null;
+  onToggle: (nodeId: string, kind: PanelKind) => void;
+  actions: NodeActions;
+  onAdd?: () => void;
+}) {
+  if (list.length === 0) {
+    return <EmptyState icon={Server} title="No computers yet" description="Add an old laptop, a server or a Pi." actions={onAdd ? <Button tone="studio" size="sm" onClick={onAdd}>Add a computer</Button> : undefined} />;
+  }
+  return (
+    <>
+      {list.map((node) => <NodeCard key={node.id} node={node} open={panel?.nodeId === node.id ? panel.kind : null} onToggle={(kind) => onToggle(node.id, kind)} actions={actions} />)}
+      <div className="cx-card" data-tone="muted"><div className="cx-card-head"><span className="cx-meta">Updates keep sessions. Remove revokes keys only.</span><span className="cx-spacer" /><InfoTip label="matrix-node updates hand running terminals over to the new version. Removing a computer never deletes its files, repos or transcripts." /></div></div>
+    </>
   );
 }
