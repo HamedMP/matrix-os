@@ -62,9 +62,35 @@ async function request<T>(path: string, schema: z.ZodType<T>, init: { method?: s
 
 const SNAPSHOT_QUERY = "includeAllowanceWindows=true&includeCapabilities=true&includeAccountDetails=true&includeClaudeAccountDetails=true&includeFundingState=true";
 
+const OBSERVATION_STATES = new Set(["present_unverified", "absent", "unknown"]);
+
+/**
+ * Contract drift (reported in studio-next-gaps.md): newer gateways send observation states this
+ * branch's contract doesn't list yet (e.g. "not_required"). Read them as "unknown" so one new enum
+ * value never blanks the whole Accounts page; everything else stays strictly validated.
+ */
+export function tolerateSnapshot(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  const sources = (value as { accessSources?: unknown }).accessSources;
+  if (!Array.isArray(sources)) return value;
+  return {
+    ...value,
+    accessSources: sources.map((source: unknown) => {
+      const observation = source && typeof source === "object" ? (source as { localObservation?: { state?: unknown } }).localObservation : undefined;
+      if (!observation || typeof observation !== "object" || OBSERVATION_STATES.has(observation.state as string)) return source;
+      return { ...(source as object), localObservation: { ...observation, state: "unknown" } };
+    }),
+  };
+}
+const TolerantSnapshot = z.preprocess(tolerateSnapshot, ProviderSettingsSnapshotSchema) as unknown as z.ZodType<ProviderSettingsSnapshot>;
+const TolerantMutationResponse = z.preprocess(
+  (value: unknown) => (value && typeof value === "object" && "snapshot" in value ? { ...value, snapshot: tolerateSnapshot((value as { snapshot: unknown }).snapshot) } : value),
+  ProviderSettingsMutationResponseSchema,
+) as unknown as typeof ProviderSettingsMutationResponseSchema;
+
 /** V3 snapshot with allowance windows. A cold call can take a while (native usage probes), so 45 s. */
 export function fetchProviderSettings(refresh = false): Promise<ProviderSettingsSnapshot> {
-  return request(`/api/ai/provider-settings?${SNAPSHOT_QUERY}${refresh ? "&refresh=true" : ""}`, ProviderSettingsSnapshotSchema, { timeoutMs: 45_000 });
+  return request(`/api/ai/provider-settings?${SNAPSHOT_QUERY}${refresh ? "&refresh=true" : ""}`, TolerantSnapshot, { timeoutMs: 45_000 });
 }
 
 export type MutationInput = ProviderSettingsMutation extends infer M ? M extends unknown ? Omit<M, "expectedRevision" | "idempotencyKey"> : never : never;
@@ -72,7 +98,7 @@ export type MutationInput = ProviderSettingsMutation extends infer M ? M extends
 /** One revision-checked provider mutation; returns the new snapshot (and a login attempt when there is one). */
 export function mutateProviderSettings(snapshot: ProviderSettingsSnapshot, mutation: MutationInput) {
   const body = { ...mutation, expectedRevision: snapshot.revision, idempotencyKey: `studio-${crypto.randomUUID()}` };
-  return request(`/api/ai/provider-settings/actions?includeCapabilities=true&includeFundingState=true`, ProviderSettingsMutationResponseSchema, { method: "POST", body, timeoutMs: 30_000 });
+  return request(`/api/ai/provider-settings/actions?includeCapabilities=true&includeFundingState=true`, TolerantMutationResponse, { method: "POST", body, timeoutMs: 30_000 });
 }
 
 export function fetchPool(harness: PoolHarness): Promise<AccountPool> {
