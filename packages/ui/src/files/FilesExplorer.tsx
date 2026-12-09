@@ -131,7 +131,7 @@ const GIT_MARKERS: Readonly<Record<string, { letter: string; label: string; colo
   modified: { letter: "M", label: "Modified", color: "var(--warning-text)" },
   added: { letter: "A", label: "Added", color: "var(--success-text)" },
   untracked: { letter: "U", label: "Untracked", color: "var(--success-text)" },
-  renamed: { letter: "R", label: "Renamed", color: "var(--accent, #2563eb)" },
+  renamed: { letter: "R", label: "Renamed", color: "var(--info-text)" },
   deleted: { letter: "D", label: "Deleted", color: "var(--danger-text)" },
 };
 
