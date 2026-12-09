@@ -1,6 +1,26 @@
 import { authorizeSharedBrowserAction, type SharedBrowserSupervisedPolicy } from "./approval-policy.js";
 import { BrowserRunAccessDenied, type SharedBrowserRunLedger } from "./run-ledger.js";
-import type { TargetFacts } from "./risk-rules.js";
+import { classifyBrowserRisk, type RiskVerdict, type TargetFacts } from "./risk-rules.js";
+import type { SharedBrowserApprovalRequest } from "./approval-policy.js";
+import type { RiskyStepInput } from "../browser-runs/store.js";
+import type { BrowserRiskClass } from "@matrix-os/contracts/browser-runs";
+
+/** Actions that can change something; reads (snapshot, tabs, status) and waits are never gated. */
+const GATED_ACTIONS = new Set(["navigate", "tab_new", "click", "type", "select", "download"]);
+const HARNESS_LABEL = { pi: "pi", openclaw: "openclaw", hermes: "hermes", codex: "codex", claude_code: "claude" } as const;
+const CURRENCY_SIGN: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
+const RISK_PHRASE: Record<BrowserRiskClass, string> = {
+  credentials: "enter a password or code", sign_in: "sign in", upload: "upload a file", permission: "change a permission",
+  purchase: "make a purchase", delete: "delete something", send: "send a message", submit: "submit a form",
+  download: "download a file", unknown: "take an action on this page",
+};
+/** The server-written title and last-step phrase for the approval card ("pay $412.30", "submit a form"). */
+function riskPhrase(risk: RiskVerdict): string {
+  if (risk.riskClass === "purchase" && risk.amountMinor !== undefined && risk.currency) {
+    return `pay ${CURRENCY_SIGN[risk.currency] ?? `${risk.currency} `}${(risk.amountMinor / 100).toFixed(2)}`;
+  }
+  return risk.riskClass ? RISK_PHRASE[risk.riskClass] : "continue";
+}
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserActionSchema, SharedBrowserControlSchema, type SharedBrowserAction,
   type SharedBrowserActionResult, type SharedBrowserControl, type SharedBrowserState } from "@matrix-os/contracts";
@@ -32,7 +52,7 @@ export class SharedBrowserError extends Error {
  * The base code is `browser_changed`, so callers never mistake it for a stale run.
  */
 export class SharedBrowserGateError extends SharedBrowserError {
-  constructor(readonly gate: "queued" | "no_access" | "approval_unavailable", message: string, readonly retryable: boolean) {
+  constructor(readonly gate: "queued" | "no_access" | "approval_unavailable" | "skipped" | "owner_control" | "handed_back" | "stopped" | "waiting_approval", message: string, readonly retryable: boolean) {
     super("browser_changed");
     this.message = message;
     this.name = "SharedBrowserGateError";
@@ -98,6 +118,39 @@ export function createSharedBrowserBroker(options: {
     catch(error){reportLedger(error);throw new SharedBrowserGateError("approval_unavailable","Browser approvals are unavailable right now. Try this step again.",true);}
     if(verdict==="pending")throw new SharedBrowserGateError("queued",`Waiting for the owner to allow the browser on ${ledger.computerName}`,true);
     if(verdict==="stopped")throw denied();
+  }
+  /**
+   * Section 84 answers §3: an effectful action passes the run's risky-step gate before it reaches the page.
+   * Returns null without a ledger run (today's path); otherwise the gate's allow for the Chat check, or throws.
+   */
+  async function gateAction(row:Registered,action:SharedBrowserAction,signal:AbortSignal):Promise<{riskClass:BrowserRiskClass|null;decision:NonNullable<SharedBrowserApprovalRequest["gateDecision"]>}|null>{
+    if(!ledger || !row.ledgerId || !GATED_ACTIONS.has(action.action))return null;
+    const ledgerId=await row.ledgerId.catch(()=>null);
+    if(!ledgerId)return null;
+    const unavailable=()=>new SharedBrowserGateError("approval_unavailable","Browser approvals are unavailable right now. Try this step again.",true);
+    const target=await currentDriver().describeTarget?.(action,signal) ?? {facts:null,origin:"",page:""};
+    const risk=classifyBrowserRisk(action,target.facts);
+    const actionDigest=createHash("sha256").update(`matrix-browser-action:v1\0${JSON.stringify(action)}`).digest("hex");
+    const phrase=riskPhrase(risk);
+    const input:RiskyStepInput={riskClass:risk.riskClass,actionDigest,why:null,origin:target.origin,
+      title:`${HARNESS_LABEL[row.binding.harness]} wants to ${phrase}`,lastStep:`${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}${target.origin?` · ${target.origin}`:""}`.slice(0,200),
+      ...(target.page?{page:target.page.slice(0,80)}:{}),
+      ...(risk.amountMinor!==undefined && risk.currency?{amountMinor:risk.amountMinor,currency:risk.currency}:{})};
+    let verdict:Awaited<ReturnType<SharedBrowserRunLedger["gate"]>>;
+    try{verdict=await ledger.gate(ledgerId,input);}catch(error){reportLedger(error);throw unavailable();}
+    const allowed=(approvalId:string|null)=>({riskClass:risk.riskClass,decision:{verdict:"allow" as const,actionDigest,approvalId}});
+    if(verdict.kind==="allow")return allowed(null);
+    if(verdict.kind==="denied")throw new SharedBrowserGateError("skipped","The owner skipped this step",false);
+    let outcome:Awaited<ReturnType<SharedBrowserRunLedger["awaitDecision"]>>;
+    try{outcome=await ledger.awaitDecision(ledgerId,verdict.approvalId,signal);}catch(error){reportLedger(error);throw unavailable();}
+    switch(outcome.kind){
+      case "allow":return allowed(verdict.approvalId);
+      case "denied":throw new SharedBrowserGateError("skipped","The owner skipped this step",false);
+      case "owner_control":throw new SharedBrowserGateError("owner_control","The owner has control",true);
+      case "handed_back":throw new SharedBrowserGateError("handed_back","The owner finished this step; take a new snapshot",true);
+      case "stopped":throw new SharedBrowserGateError("stopped","The owner stopped this run",false);
+      default:throw new SharedBrowserGateError("waiting_approval","Waiting for the owner's approval",true);
+    }
   }
   const status=():SharedBrowserState=>({phase,revision,needsObservation,run:active?{chatId:active.binding.chatId,runId:active.binding.runId,harness:active.binding.harness}:null,...(handoff?{handoff}:{})});
   const currentDriver=()=>active?.publicDriver ?? options.driver;
@@ -256,15 +309,18 @@ export function createSharedBrowserBroker(options: {
         if(parsed.data.action==="download" && row.artifacts.length>=64)throw new SharedBrowserError("browser_busy");
         let value:SharedBrowserDriverResult;
         try {
+          const gateRevision=revision;
+          const gated=await gateAction(row,parsed.data,AbortSignal.any([signal,row.signal,row.controller.signal,actionControl.controller.signal]));
+          if(gated && (registered(binding,signal)!==row || revision!==gateRevision || phase!=="agent"))throw new SharedBrowserError("browser_changed");
           if(policy){
             const approvalRevision=revision;
-            await authorizeSharedBrowserAction(policy,{binding:row.binding,action:parsed.data,
+            await authorizeSharedBrowserAction(policy,{binding:row.binding,action:parsed.data,...(gated?{gateDecision:gated.decision}:{}),
               signal:AbortSignal.any([signal,row.signal,row.controller.signal,actionControl.controller.signal,AbortSignal.timeout(5*60_000)])});
             if(registered(binding,signal)!==row || revision!==approvalRevision || phase!=="agent")throw new SharedBrowserError("browser_changed");
           }
           const startedAt=now();
           value=await currentDriver().execute(parsed.data,AbortSignal.any([signal,row.signal,row.controller.signal,actionControl.controller.signal,AbortSignal.timeout(30_000)]));
-          const stepOutcome={success:value.success,durationMs:Math.max(0,now()-startedAt)};
+          const stepOutcome={success:value.success,durationMs:Math.max(0,now()-startedAt),riskClass:gated?.riskClass ?? null};
           const stepAction=parsed.data;
           ledgerRecord(row,(id,runLedger)=>runLedger.step(id,stepAction,stepOutcome));
         } catch(error) {

@@ -25,6 +25,8 @@ function fakeLedger(overrides: Partial<SharedBrowserRunLedger> = {}): SharedBrow
     computerName: "Main computer",
     start: vi.fn(async () => "brun_1"),
     awaitBrowsing: vi.fn(async () => "browsing" as const),
+    gate: vi.fn(async () => ({ kind: "allow" as const })),
+    awaitDecision: vi.fn(async () => ({ kind: "pending" as const })),
     step: vi.fn(async () => {}),
     finish: vi.fn(async () => {}),
     ...overrides,

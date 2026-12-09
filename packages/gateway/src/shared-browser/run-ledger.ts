@@ -1,6 +1,7 @@
 import type { SharedBrowserAction } from "@matrix-os/contracts";
-import type { BrowserRunLifecycle } from "../browser-runs/run-lifecycle.js";
-import { BrowserRunsError } from "../browser-runs/store.js";
+import type { BrowserRiskClass } from "@matrix-os/contracts/browser-runs";
+import type { BrowserRunLifecycle, DecisionOutcome, GateVerdict } from "../browser-runs/run-lifecycle.js";
+import { BrowserRunsError, type RiskyStepInput } from "../browser-runs/store.js";
 import type { SharedBrowserBinding } from "./broker.js";
 
 /**
@@ -14,7 +15,10 @@ export interface SharedBrowserRunLedger {
   start(binding: SharedBrowserBinding): Promise<string | null>;
   /** Waits (bounded) while the run is in first use or queued (section 84 answers §1). */
   awaitBrowsing(ledgerRunId: string, signal: AbortSignal): Promise<"browsing" | "pending" | "stopped">;
-  step(ledgerRunId: string, action: SharedBrowserAction, outcome: { success: boolean; durationMs: number }): Promise<void>;
+  /** Section 84 answers §3: the run's risky-step gate and the bounded wait for the owner's answer. */
+  gate(ledgerRunId: string, input: RiskyStepInput): Promise<GateVerdict>;
+  awaitDecision(ledgerRunId: string, approvalId: string, signal: AbortSignal): Promise<DecisionOutcome>;
+  step(ledgerRunId: string, action: SharedBrowserAction, outcome: { success: boolean; durationMs: number; riskClass?: BrowserRiskClass | null }): Promise<void>;
   finish(ledgerRunId: string, outcome: { ok: true } | { failed: string }): Promise<void>;
 }
 
@@ -64,6 +68,16 @@ export function browserRunLedger(
       if (!runs) throw new Error("ledger_unavailable");
       return (await runs.awaitBrowsing(ledgerRunId, { signal })).kind;
     },
+    async gate(ledgerRunId, input) {
+      const runs = await lifecycle();
+      if (!runs) throw new Error("ledger_unavailable");
+      return runs.gateRiskyStep(ledgerRunId, input);
+    },
+    async awaitDecision(ledgerRunId, approvalId, signal) {
+      const runs = await lifecycle();
+      if (!runs) throw new Error("ledger_unavailable");
+      return runs.awaitDecision(ledgerRunId, approvalId, { signal });
+    },
     async start(binding) {
       const runs = await lifecycle();
       if (!runs) return null;
@@ -89,7 +103,7 @@ export function browserRunLedger(
         verb: action.action.slice(0, 32),
         targetLabel: targetLabel(action),
         state: outcome.success ? "done" : "failed",
-        riskClass: null,
+        riskClass: outcome.riskClass ?? null,
         durationMs: Math.max(0, Math.round(outcome.durationMs)),
       });
     },
