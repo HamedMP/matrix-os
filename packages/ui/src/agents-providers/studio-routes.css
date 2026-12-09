@@ -43,6 +43,9 @@
 .matrix-ap-route:has([aria-expanded="true"]) { background: var(--studio-selected-bg, var(--matrix-ap-sunken)); }
 .matrix-ap-route td:nth-child(2) { color: var(--matrix-ap-muted); }
 .matrix-ap-route td small { display: block; color: var(--matrix-ap-muted); font-size: 11px; }
+/* Figma 3g.1/4.5: one-line model cell (44 px rows); the provider follows the model, muted. */
+.matrix-ap-route td[id$="-model"] small:first-of-type { display: inline; font-size: 12px; }
+.matrix-ap-route td[id$="-model"] small:first-of-type::before { content: " · "; }
 .matrix-ap-route-editor > td { padding: 0; }
 .matrix-ap-route td:last-child { text-align: right; padding-right: 18px; }
 .matrix-ap-route td:last-child::after {
@@ -57,7 +60,8 @@
 .matrix-ap-route .matrix-ap-status-chip i { display: none; }
 .matrix-ap-route-accounts > summary { cursor: pointer; font-size: 14px; font-weight: 500; }
 .matrix-ap-route-accounts .matrix-ap-refresh { margin-block: 12px; flex-wrap: wrap; }
-.matrix-ap-routes .matrix-ap-agent-details { padding: 8px 4px; }
+/* 4.5/3g.1: the expanded editor lines up with the row text (16 px). */
+.matrix-ap-routes .matrix-ap-agent-details { padding: 8px 16px; }
 .matrix-ap-routes { container-type: inline-size; }
 .matrix-agents-providers[data-studio-routes] .matrix-ap-credit-row {
   min-height: 0; padding: 12px 16px; border-radius: 12px;
