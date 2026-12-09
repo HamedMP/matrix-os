@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-// Outcome: Figma L5.1/L5.2 New project, from a repo or from scratch, on the computer the user is on.
+// Outcome: Figma L5.1/L5.2 New project, from a repo or from scratch, on the computer the user picked (preselected from
+// the "+" that opened it).
 // Faults detected: a GitHub link in a common form rejected or sent unnormalized, a double submit, the
-// dialog closing mid-request, a failed request with no way forward, raw server text reaching the user.
+// dialog closing mid-request, a failed request with no way forward, raw server text reaching the user, a project
+// created on the current computer when another one was chosen, a submit to a computer that cannot take one.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -16,7 +18,7 @@ afterEach(cleanup);
 
 function setup(overrides: Partial<React.ComponentProps<typeof NewProjectDialog>> = {}) {
   const props = {
-    computer: { name: "Main computer", kind: "matrix" as const },
+    computers: [{ id: "computer:primary", name: "Main computer", kind: "matrix" as const, connection: "connected" as const }],
     onClone: vi.fn(async () => ({ ok: true as const })),
     onCreate: vi.fn(async () => ({ ok: true as const })),
     onClose: vi.fn(),
@@ -49,7 +51,7 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clone and open" }));
     fireEvent.click(screen.getByRole("button", { name: "Cloning…" }));
     expect(onClone).toHaveBeenCalledTimes(1);
-    expect(onClone).toHaveBeenCalledWith({ url: "https://github.com/northwind/billing-api" });
+    expect(onClone).toHaveBeenCalledWith({ url: "https://github.com/northwind/billing-api", computerId: "computer:primary" });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(props.onClose).not.toHaveBeenCalled();
     await act(async () => { resolve({ ok: true }); });
@@ -70,7 +72,7 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "pricing-site" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(props.onCreate).toHaveBeenCalledWith({ name: "pricing-site" });
+    expect(props.onCreate).toHaveBeenCalledWith({ name: "pricing-site", computerId: "computer:primary" });
     expect(props.onClose).toHaveBeenCalled();
   });
 
@@ -84,5 +86,46 @@ describe("New project (L5.1/L5.2)", () => {
     onClone.mockResolvedValueOnce({ ok: false, message: "x".repeat(400) });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Clone and open" })); });
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn't create the project. Try again.");
+  });
+
+  const fleet = [
+    { id: "computer:primary", name: "Main computer", kind: "matrix" as const, connection: "connected" as const },
+    { id: "computer:kiki", name: "kiki-staging", kind: "owned" as const, connection: "connected" as const },
+    { id: "local", name: "This Mac", kind: "local" as const, connection: "connected" as const, unavailable: "New projects go on a Matrix computer for now." },
+  ];
+
+  it("starts on the computer whose + opened it, and the chips switch the target", async () => {
+    const props = setup({ computers: fleet, computerId: "computer:kiki" });
+    const chip = (name: RegExp) => screen.getByRole("button", { name });
+    expect(chip(/^kiki-staging/)).toHaveAttribute("aria-pressed", "true");
+    expect(chip(/^Main computer/)).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
+    expect(props.onCreate).toHaveBeenLastCalledWith({ name: "notes", computerId: "computer:kiki" });
+    cleanup();
+    const again = setup({ computers: fleet, computerId: "computer:kiki" });
+    fireEvent.click(screen.getByRole("button", { name: /^Main computer/ }));
+    expect(screen.getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByRole("textbox", { name: "Repository" }), { target: { value: "northwind/billing-api" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Clone and open" })); });
+    expect(again.onClone).toHaveBeenCalledWith({ url: "https://github.com/northwind/billing-api", computerId: "computer:primary" });
+  });
+
+  it("a computer that cannot take a project says why and cannot be submitted to", () => {
+    const props = setup({ computers: fleet, computerId: "local" });
+    expect(screen.getByRole("button", { name: /^This Mac/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("New projects go on a Matrix computer for now.")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Repository" }), { target: { value: "northwind/billing-api" } });
+    expect(screen.getByRole("button", { name: "Clone and open" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /^Main computer/ }));
+    expect(screen.queryByText("New projects go on a Matrix computer for now.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Clone and open" })).toBeEnabled();
+    expect(props.onClone).not.toHaveBeenCalled();
+  });
+
+  it("an unknown target falls back to the first computer that can take a project", () => {
+    setup({ computers: [fleet[2]!, fleet[0]!], computerId: "computer:gone" });
+    expect(screen.getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
   });
 });

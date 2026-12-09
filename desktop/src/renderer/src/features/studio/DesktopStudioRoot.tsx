@@ -16,6 +16,7 @@ import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
+import { openStudioNewProject } from "../board/studio-new-project-target";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer } from "./terminal-row-menu";
@@ -278,7 +279,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
-  const addProject = () => useUi.getState().setCreateProjectOpen(true);
+  const addProject = () => openStudioNewProject();
   // Figma L7.1 New… menu on the tab-strip +.
   const newMenu = useNewMenuSections({ isFlagOn, newChat: { run: newChat }, newTerminal: { run: newTerminal, shortcut: "Mod+T" }, newProject: { run: addProject } });
   const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
@@ -412,8 +413,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggle={toggleCollapsed}
             onNew={newTerminal}
             onNewInComputer={(id) => { void openNewStudioTerminal(id); }}
-            // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal starts on that computer.
-            newMenuFor={(id) => scopeNewMenu(newMenu, { "new-terminal": () => { void openNewStudioTerminal(id); } })}
+            // Hamed 2026-12-09: the computer "+" opens the New… menu; its New terminal and New project target that computer.
+            newMenuFor={(id) => scopeNewMenu(newMenu, {
+              "new-terminal": () => { void openNewStudioTerminal(id); },
+              "new-project": () => {
+                const row = computers.find((entry) => entry.id === id);
+                openStudioNewProject(row ? { id: row.id, name: row.label, kind: row.kind } : null);
+              },
+            })}
             onAddComputer={openComputersPage}
             selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}

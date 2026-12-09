@@ -572,6 +572,19 @@ describe("Web Studio", () => {
     expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
   });
 
+  // fid-shell: a computer row's "+" New project ignored the row; it now opens on that row's computer.
+  it("a computer row's New… > New project opens New project on that computer", async () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const plus = screen.getByRole("button", { name: "New in Main computer" });
+    await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+    await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
+    const dialog = screen.getByRole("dialog", { name: "New project" });
+    expect(within(dialog).getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("finds and opens Studio from the command palette", async () => {
     const list = HTMLElement.prototype;
     const previousScrollTo = list.scrollTo;

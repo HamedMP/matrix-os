@@ -3,7 +3,8 @@
 // terminal in that project's own workspace, the same journey as Electron.
 // Faults detected: a clone sent to the generic route or without its request id, a scratch create sent as a clone,
 // raw gateway error text shown to the user, a malformed answer treated as a project, the terminal opened before
-// (or without) the project, a missing terminal reported as a failed create, and the sidebar list not refreshed.
+// (or without) the project, a missing terminal reported as a failed create, the sidebar list not refreshed, and a
+// node computer's "+" creating on this computer instead of saying it can't (fid-shell).
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -72,12 +73,14 @@ describe("createWebProject", () => {
 });
 
 describe("WebStudioNewProject", () => {
-  async function renderDialog() {
+  const THIS = { id: "computer:primary", label: "Main computer", kind: "matrix" as const, connection: "connected" as const };
+  const NODE = { id: "node:studio-box", label: "studio-box", kind: "ssh" as const, connection: "connected" as const };
+  async function renderDialog(props: { computers?: Array<typeof THIS | typeof NODE>; computerId?: string } = {}) {
     const { WebStudioNewProject } = await import("../../shell/src/components/studio/WebStudioNewProject");
     const client = new QueryClient();
     const invalidate = vi.spyOn(client, "invalidateQueries");
     const onClose = vi.fn();
-    render(<QueryClientProvider client={client}><WebStudioNewProject computerName="Main computer" onClose={onClose} /></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><WebStudioNewProject computers={props.computers ?? [THIS]} thisComputerId={THIS.id} {...(props.computerId ? { computerId: props.computerId } : {})} onClose={onClose} /></QueryClientProvider>);
     return { invalidate, onClose };
   }
 
@@ -115,5 +118,19 @@ describe("WebStudioNewProject", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("A project with that name already exists. Choose a different name.");
     expect(openWebTerminalInProject).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a node computer's + preselects it, says projects go on this computer, and Main computer still works", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ project: { slug: "notes" } }, { status: 201 })));
+    openWebTerminalInProject.mockResolvedValue("tws_a:tt_b");
+    const { onClose } = await renderDialog({ computers: [THIS, NODE], computerId: NODE.id });
+    expect(screen.getByRole("button", { name: /^studio-box/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("From the web, new projects go on Main computer for now.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.change(screen.getByPlaceholderText("pricing-site"), { target: { value: "notes" } });
+    expect((screen.getByRole("button", { name: "Create project" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^Main computer/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });

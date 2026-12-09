@@ -622,6 +622,21 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
+    // fid-shell: New project from another computer's "+" opened on the current computer; it now preselects that row.
+    it("a computer row's New project opens New project on that row's computer", async () => {
+      const { restore } = await setup({ status: "ready", id: "t9" });
+      const { useStudioNewProjectTarget } = await import("@desktop/renderer/src/features/board/studio-new-project-target");
+      const { useUi } = await import("@desktop/renderer/src/stores/ui");
+      try {
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        const plus = screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!;
+        await act(async () => { fireEvent.pointerDown(plus, { button: 0, ctrlKey: false, pointerType: "mouse" }); });
+        await act(async () => { fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: /New project/ })); });
+        expect(useUi.getState().createProjectOpen).toBe(true);
+        expect(useStudioNewProjectTarget.getState().target).toMatchObject({ id: expect.stringMatching(/^computer:/), name: plus.getAttribute("aria-label")!.slice("New in ".length) });
+      } finally { restore(); useUi.getState().setCreateProjectOpen(false); useStudioNewProjectTarget.setState({ target: null }); }
+    });
+
     it("a This Mac start that fails stays on This Mac: no VPS fallback, no tab", async () => {
       const { vpsCreate, useStudioTarget, restore } = await setup({ status: "unavailable" });
       vi.mocked(invoke).mockClear();

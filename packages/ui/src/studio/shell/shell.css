@@ -583,6 +583,15 @@
 .st-new-project-hint { margin: 0; font: var(--studio-text-caption); color: var(--studio-text-muted); }
 .st-new-project-hint[data-invalid] { color: var(--studio-status-failed); }
 .st-new-project-error { margin: 0; font: var(--studio-text-small); color: var(--studio-status-failed); }
+/* L5.1 Computer chips: the target is a soft selected fill with a stronger border; unavailable ones read muted. */
+.st-new-project-computers { display: flex; flex-wrap: wrap; gap: 8px; }
+.st-new-project-computer { padding: 0; border: 0; background: none; border-radius: var(--studio-radius-full); cursor: pointer; }
+.st-new-project-computer .st-machine-chip { height: 24px; cursor: inherit; }
+.st-new-project-computer:hover .st-machine-chip { background: var(--studio-sidebar-hover); }
+.st-new-project-computer[aria-pressed="true"] .st-machine-chip { background: var(--studio-sidebar-selected); border-color: var(--studio-border-strong); }
+.st-new-project-computer[data-unavailable] .st-machine-chip { color: var(--studio-text-muted); }
+.st-new-project-computer:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
+.st-new-project-computer:disabled { cursor: default; }
 .st-new-project .st-dialog-footer { margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--studio-border-default); }
 /* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
 .st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }

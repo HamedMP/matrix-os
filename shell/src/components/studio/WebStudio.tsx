@@ -335,8 +335,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     void openWebTerminalInProject(match).then((ref) => { if (!ref) toast.error("Couldn't start a terminal in this project. Try again."); });
   };
   // Figma L5.1/L5.2: New project clones or creates on this computer, then opens a terminal in it.
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const newProject = () => setNewProjectOpen(true);
+  // The computer whose "+" opened it (null = closed); the tab-strip New… and home Add project target this computer.
+  const [newProjectFor, setNewProjectFor] = useState<string | null>(null);
+  const newProject = () => setNewProjectFor(COMPUTER_ID);
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
   const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" }, newProject: { run: newProject } });
   const agentEnabled = useShellMatrixAgentEnabled();
@@ -401,7 +402,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
-            newMenuFor={(_computerId, project) => (project ? scopeNewMenu(newMenu, { "new-terminal": () => newTerminalInProject(project) }) : newMenu)}
+            newMenuFor={(computerId, project) => scopeNewMenu(newMenu, {
+              "new-project": () => setNewProjectFor(computerId),
+              ...(project ? { "new-terminal": () => newTerminalInProject(project) } : {}),
+            })}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
@@ -471,7 +475,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       <OnboardingWidgetHost chatOnly accountId={startup.cacheScope?.userId ?? null} onOpenChat={openOnboardingChat} onOpenSettings={openSettings} />
       <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
-      {newProjectOpen ? <WebStudioNewProject computerName={COMPUTER_LABEL} onClose={() => setNewProjectOpen(false)} /> : null}
+      {newProjectFor ? <WebStudioNewProject computers={computers} thisComputerId={COMPUTER_ID} computerId={newProjectFor} onClose={() => setNewProjectFor(null)} /> : null}
     </div>
     {/* Desktop.tsx registers the shared notification host; Studio replaces Desktop, so it registers its own. */}
     <ShellNotificationStack placement="studio" />

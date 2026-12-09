@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Outcome: Electron Studio's New project clones or creates through the Desktop dialog's submit path and
 // opens the project. Faults detected: the clone sent without the parsed URL/slug or request id, the dialog
-// closing on a failure, a result that settled on another computer treated as success.
+// closing on a failure, a result that settled on another computer treated as success, a project created on the
+// current computer when another computer's "+" opened the dialog (fid-shell), a submit to This Mac.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -12,6 +13,10 @@ const submit = vi.hoisted(() => ({
   folder: vi.fn(async (ctx: { close: () => void }) => { ctx.close(); }),
 }));
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
+const fleet = vi.hoisted(() => ({ refreshComputer: vi.fn(async () => {}) }));
+vi.mock("@desktop/renderer/src/stores/studio/computers", () => ({ desktopComputersStore: fleet }));
 vi.mock("@desktop/renderer/src/features/board/add-project-submit", () => ({
   submitClone: (ctx: { close: () => void }, input: unknown) => submit.clone(ctx, input),
   submitNewFolder: (ctx: { close: () => void }, input: unknown) => submit.folder(ctx, input),
@@ -19,6 +24,7 @@ vi.mock("@desktop/renderer/src/features/board/add-project-submit", () => ({
 
 import { StudioNewProject } from "@desktop/renderer/src/features/board/StudioNewProject";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useRuntimeComputers } from "@desktop/renderer/src/stores/runtime-computers";
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -71,5 +77,60 @@ describe("Electron Studio New project", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Your computer changed");
     expect(onClose).not.toHaveBeenCalled();
     useConnection.setState({ runtimeSlot: "primary" } as never);
+  });
+
+  describe("target computer (fid-shell: another computer's + created on the current one)", () => {
+    const computer = (runtimeSlot: string, label: string, kind: "hosted" | "owned" = "hosted") => ({
+      handle: "ava", runtimeSlot, label, kind, availability: "available", gatewayPath: `/vm/ava/~runtime/${runtimeSlot}`, capabilities: [],
+    });
+    function otherComputerApi(post: ReturnType<typeof vi.fn>) {
+      const forRuntime = vi.fn(() => ({ post }));
+      useConnection.setState({ api: { forRuntime } as never });
+      return forRuntime;
+    }
+    afterEach(() => {
+      useConnection.setState({ api: {} as never, runtimeSlot: "primary" } as never);
+      useRuntimeComputers.setState({ computers: [] } as never);
+      toast.success.mockClear();
+      fleet.refreshComputer.mockClear();
+    });
+
+    it("creates on the computer whose + opened it, through that computer's client, and stays on this one", async () => {
+      useRuntimeComputers.setState({ computers: [computer("primary", "Main computer"), computer("owned-kiki1", "kiki-staging", "owned")] } as never);
+      const post = vi.fn(async () => ({ project: { slug: "notes", name: "notes" } }));
+      const forRuntime = otherComputerApi(post);
+      const onClose = vi.fn();
+      render(<StudioNewProject onClose={onClose} target={{ id: "computer:owned-kiki1", name: "kiki-staging", kind: "owned" }} />);
+      expect(screen.getByRole("button", { name: /^kiki-staging/ })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
+      expect(forRuntime).toHaveBeenCalledWith("owned-kiki1");
+      expect(post).toHaveBeenCalledWith("/api/projects", expect.objectContaining({ name: "notes", mode: "scratch", clientRequestId: expect.stringMatching(/^req_/) }), expect.anything());
+      expect(submit.folder).not.toHaveBeenCalled();
+      expect(fleet.refreshComputer).toHaveBeenCalledWith("computer:owned-kiki1");
+      expect(toast.success).toHaveBeenCalledWith("Created notes on kiki-staging.");
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("clones on another computer through its clone route", async () => {
+      useRuntimeComputers.setState({ computers: [computer("primary", "Main computer"), computer("owned-kiki1", "kiki-staging", "owned")] } as never);
+      const post = vi.fn(async () => ({ project: { slug: "billing-api" } }));
+      otherComputerApi(post);
+      render(<StudioNewProject onClose={vi.fn()} target={{ id: "computer:owned-kiki1", name: "kiki-staging", kind: "owned" }} />);
+      await clone("northwind/billing-api");
+      expect(post).toHaveBeenCalledWith("/api/projects/clone", expect.objectContaining({ url: "https://github.com/northwind/billing-api", name: "billing-api" }), expect.anything());
+      expect(submit.clone).not.toHaveBeenCalled();
+    });
+
+    it("This Mac's + preselects This Mac, says why, and offers the Matrix computers", () => {
+      useRuntimeComputers.setState({ computers: [computer("primary", "Main computer")] } as never);
+      render(<StudioNewProject onClose={vi.fn()} target={{ id: "local", name: "This Mac", kind: "local" }} />);
+      expect(screen.getByRole("button", { name: /^This Mac/ })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByText("New projects go on a Matrix computer for now.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Clone and open" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: /^Main computer/ }));
+      expect(screen.getByRole("button", { name: "Clone and open" })).toBeEnabled();
+    });
   });
 });

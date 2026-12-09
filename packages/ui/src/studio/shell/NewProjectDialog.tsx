@@ -4,16 +4,28 @@ import { Button } from "../../Button.js";
 import { Dialog } from "../../Dialog.js";
 import type { StudioComputerIconKind } from "../icon-map.js";
 import { MachineChip } from "../primitives/MachineChip.js";
+import type { MachineConnection } from "../primitives/primitive-model.js";
 import { PageTabs } from "../primitives/PageTab.js";
 
 export type NewProjectResult = { ok: true } | { ok: false; message: string };
 
+export interface NewProjectComputer {
+  id: string;
+  name: string;
+  kind: StudioComputerIconKind;
+  connection: MachineConnection;
+  /** Why this computer cannot take a new project from here; its chip stays visible but Create is off. */
+  unavailable?: string;
+}
+
 export interface NewProjectDialogProps {
-  /** The computer the project is created on (the one the user is on). */
-  computer: { name: string; kind: StudioComputerIconKind };
+  /** The computers a project could go on, as the sidebar lists them (Figma L5.1 Computer chips). */
+  computers: readonly NewProjectComputer[];
+  /** Preselected target: the computer whose "+" opened the dialog. Unknown ids fall back to the first available one. */
+  computerId?: string;
   /** `url` is always `https://github.com/<owner>/<repo>`. The host clones, opens the project, and returns bounded copy on failure. */
-  onClone(input: { url: string }): Promise<NewProjectResult>;
-  onCreate(input: { name: string }): Promise<NewProjectResult>;
+  onClone(input: { url: string; computerId: string }): Promise<NewProjectResult>;
+  onCreate(input: { name: string; computerId: string }): Promise<NewProjectResult>;
   onClose(): void;
 }
 
@@ -37,12 +49,20 @@ function safeMessage(message: string): string {
 const MODES = [{ id: "repo", label: "From a repo" }, { id: "scratch", label: "From scratch" }] as const;
 type Mode = (typeof MODES)[number]["id"];
 
+function initialTarget(computers: readonly NewProjectComputer[], wanted: string | undefined): string {
+  if (wanted && computers.some((computer) => computer.id === wanted)) return wanted;
+  return (computers.find((computer) => !computer.unavailable) ?? computers[0])?.id ?? "";
+}
+
 /**
- * Figma L5.1 New project · from a repo `3184:122504` and L5.2 · from scratch `3184:123223`. Templates, other
- * computers, clone progress (L5.3) and the first-task board (L5.4) are not offered until they exist.
+ * Figma L5.1 New project · from a repo `3184:122504` and L5.2 · from scratch `3184:123223`. Templates, the Folder
+ * and Worktree fields, clone progress (L5.3) and the first-task board (L5.4) are not offered until they exist.
  */
-export function NewProjectDialog({ computer, onClone, onCreate, onClose }: NewProjectDialogProps) {
+export function NewProjectDialog({ computers, computerId, onClone, onCreate, onClose }: NewProjectDialogProps) {
   const [mode, setMode] = useState<Mode>("repo");
+  const [target, setTarget] = useState(() => initialTarget(computers, computerId));
+  const targetComputer = computers.find((computer) => computer.id === target);
+  const blocked = !targetComputer || Boolean(targetComputer.unavailable);
   const [repo, setRepo] = useState("");
   const [name, setName] = useState("");
   const [attempted, setAttempted] = useState(false);
@@ -56,14 +76,14 @@ export function NewProjectDialog({ computer, onClone, onCreate, onClose }: NewPr
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || blocked) return;
     setAttempted(true);
     if (mode === "repo" ? !url : name.trim().length === 0) return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
-      const result = mode === "repo" ? await onClone({ url: url! }) : await onCreate({ name: name.trim() });
+      const result = mode === "repo" ? await onClone({ url: url!, computerId: target }) : await onCreate({ name: name.trim(), computerId: target });
       if (result.ok) onClose();
       else setError(safeMessage(result.message));
     } catch (failure: unknown) {
@@ -102,13 +122,21 @@ export function NewProjectDialog({ computer, onClone, onCreate, onClose }: NewPr
           </div>
         )}
         <div className="st-new-project-field">
-          <span className="st-new-project-label">Computer</span>
-          <div><MachineChip name={computer.name} kind={computer.kind} connection="connected" /></div>
+          <span className="st-new-project-label" id="st-new-project-computer">Computer</span>
+          <div className="st-new-project-computers" role="group" aria-labelledby="st-new-project-computer">
+            {computers.map((computer) => (
+              <button key={computer.id} type="button" className="st-new-project-computer" aria-pressed={computer.id === target}
+                data-unavailable={computer.unavailable ? "true" : undefined} disabled={busy} onClick={() => { setTarget(computer.id); setError(null); }}>
+                <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} />
+              </button>
+            ))}
+          </div>
+          {targetComputer?.unavailable ? <p className="st-new-project-hint">{targetComputer.unavailable}</p> : null}
         </div>
         {error ? <p className="st-new-project-error" role="alert">{error}</p> : null}
         <div className="st-dialog-footer">
           <Button tone="studio" variant="ghost" size="sm" type="button" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button tone="studio" variant="primary" size="sm" type="submit" aria-busy={busy}>
+          <Button tone="studio" variant="primary" size="sm" type="submit" aria-busy={busy} disabled={blocked}>
             {mode === "repo" ? <Download aria-hidden /> : <Plus aria-hidden />}
             {mode === "repo" ? (busy ? "Cloning…" : "Clone and open") : busy ? "Creating…" : "Create project"}
           </Button>
