@@ -107,7 +107,7 @@ const PAGES: SettingsPage[] = [
     load: async () => {
       const { ChatImportSection } = await import("./sections/ChatImportSection");
       return function ImportPage({ context }) {
-        return <ChatImportSection onOpenChat={ctx(context).onOpenImportedChat} />;
+        return <ChatImportSection studio onOpenChat={ctx(context).onOpenImportedChat} />;
       };
     },
   },
@@ -120,7 +120,7 @@ const PAGES: SettingsPage[] = [
     load: async () => {
       const { NotificationsSection } = await import("./sections/NotificationsSection");
       return function NotificationsPage({ context }) {
-        return <NotificationsSection mobile={ctx(context).mobile} />;
+        return <NotificationsSection studio mobile={ctx(context).mobile} />;
       };
     },
   },

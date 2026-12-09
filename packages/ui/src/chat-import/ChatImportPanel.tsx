@@ -81,12 +81,14 @@ function SourcesV2({ library, deviceLabel, chatgptUpload, onOpenChats, onImportL
     </>;
 }
 
-export function ChatImportPanel({ transport, native, onOpenChat, sourcesV2 = false, deviceLabel, chatgptUpload, onOpenChats }: {
+export function ChatImportPanel({ transport, native, onOpenChat, sourcesV2 = false, deviceLabel, chatgptUpload, onOpenChats, hideTitle = false }: {
     transport?: ImportTransport; native?: NativeChatImportAdapter; onOpenChat?: (chatId: string, title: string) => void;
     /** Studio v2 growth (spec 2793 D1): the 3g.7 source list with per-source counts. */
     sourcesV2?: boolean; deviceLabel?: string;
     /** D2: uploads a ChatGPT export to the Main computer; without it the export rows say "coming soon". */
     chatgptUpload?: ChatGptUploadTransport; onOpenChats?: () => void;
+    /** Studio Settings: the breadcrumb already names the page, so only the description shows. */
+    hideTitle?: boolean;
 }) {
     const state = useChatImport({ native, transport });
     const inputId = useId();
@@ -96,7 +98,7 @@ export function ChatImportPanel({ transport, native, onOpenChat, sourcesV2 = fal
     const { ready, failed, imported, batchComplete, canImport, full } = derivePanel(state, discovers);
     return <section className="matrix-chat-import" aria-label="Import chats">
         {sourcesV2 ? <SourcesV2 library={discovers ? state.library : null} deviceLabel={deviceLabel} chatgptUpload={chatgptUpload} onOpenChats={onOpenChats}
-            onImportLocal={busy ? undefined : value => { state.setHarness(value); setShowAll(false); }}/> : <header className="matrix-import-header"><h2>Import chats</h2><p>Bring your Claude Code and Codex conversations together in Matrix. Each conversation becomes its own private chat.</p></header>}
+            onImportLocal={busy ? undefined : value => { state.setHarness(value); setShowAll(false); }}/> : <header className="matrix-import-header">{hideTitle ? null : <h2>Import chats</h2>}<p>Bring your Claude Code and Codex conversations together in Matrix. Each conversation becomes its own private chat.</p></header>}
         <div className="matrix-import-sources" role="group" aria-label="Chat tool" hidden={sourcesV2}>
             {(["codex", "claude"] as const).map(value => <button key={value} type="button" aria-label={value === "codex" ? "Codex" : "Claude Code"} aria-pressed={harness === value && (!discovers || !showAll)} disabled={Boolean(busy)} onClick={() => { state.setHarness(value); setShowAll(false); }} className="matrix-import-source">
                 <span className="matrix-import-source-mark" aria-hidden="true"><ChatImportSourceIcon harness={value} size={24} imported={false}/></span>
