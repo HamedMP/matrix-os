@@ -1,7 +1,7 @@
-import type { AccountPool, PoolHarness, PoolMember } from "@matrix-os/contracts/ai-accounts";
+import { isAutoSwitchTarget, type AccountPool, type PoolHarness, type PoolMember } from "@matrix-os/contracts/ai-accounts";
 import { GripVertical, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { AgentMark, Button, Icon, IconButton, InfoTip, Menu, MenuItem, Pill, SettingsRow, Switch, cx } from "@matrix-os/studio-ui";
+import { AgentMark, Button, Icon, IconButton, InfoTip, Menu, MenuItem, Pill, Select, SettingsRow, Switch, cx } from "@matrix-os/studio-ui";
 import { notify } from "@/platform/notifications";
 import { FIGMA_POOL, type PoolRowView } from "../fixtures";
 import { useLocalPrefs } from "../data/local-prefs";
@@ -24,6 +24,7 @@ export function AccountPoolPage({ harness }: { harness: string }) {
   const load = usePools((state) => state.load);
   const save = usePools((state) => state.save);
   const prefs = useLocalPrefs();
+  const openPage = useSettings((state) => state.open);
   const [offerResume, setOfferResume] = useState(true);
   const supported = isPoolHarness(harness);
   const entry = supported ? pools[harness] : undefined;
@@ -53,7 +54,20 @@ export function AccountPoolPage({ harness }: { harness: string }) {
 
   return (
     <>
-      <Section title={`Account pool · ${name}`} description="Order for new runs. Running sessions never switch.">
+      <section aria-label={`Account pool · ${name}`} className="flex flex-col gap-2">
+        <div className="flex flex-col gap-0.5">
+          <h2 className="type-heading m-0 flex items-center text-text-primary">
+            Account pool ·
+            <Select
+              label="Harness"
+              value={harness}
+              options={(view.routes.length ? view.routes : [{ harness, name }]).map((candidate) => ({ value: candidate.harness, label: candidate.name }))}
+              onChange={(next) => openPage("agents-providers", next)}
+              className="type-heading! ml-1 border-transparent! bg-transparent! pr-1! pl-0! hover:text-text-muted"
+            />
+          </h2>
+          <p className="type-small m-0 text-text-muted">Order for new runs. Running sessions never switch.</p>
+        </div>
         <Card label={`${name} account order`}>
           {!view.fixture && supported && (!entry || entry.status === "loading") ? <SkeletonRows count={2} height={60} /> : null}
           {!supported ? <p className="type-small m-0 px-4 py-4 text-text-muted">{name} uses one account. Pools come later for it.</p> : null}
@@ -64,7 +78,7 @@ export function AccountPoolPage({ harness }: { harness: string }) {
           ))}
         </Card>
         {supported || view.fixture ? <AddToOrder harness={harness} pool={pool} fixture={view.fixture} onAdd={(candidate) => void write((current) => ({ members: [...membersOf(current), { ...candidate, enabled: true }] }), `${candidate.label} added`)} /> : null}
-      </Section>
+      </section>
       <Section title="Behavior" className="mt-7">
         <Card>
           <SettingsRow title="Auto-switch for new runs" description="Off by default. Team seats, API keys or credit only."
@@ -180,6 +194,8 @@ function poolRows(pool: AccountPool, accounts: readonly AccountRowView[]): PoolR
     if (!member.enabled) status = { label: "Paused", tone: "neutral" };
     else if (account && !account.signedIn) status = { label: "Signed out", tone: "neutral" };
     else if (limited) status = { label: "Limit reached", tone: "failed" };
+    // Personal subscriptions are never an auto-switch target (revised 34.11): you pick them by hand.
+    else if (!isAutoSwitchTarget(member.kind)) status = { label: "Manual only", tone: "neutral" };
     else if (!nextGiven) { nextGiven = true; status = { label: "Next", tone: "info" }; }
     else status = { label: "Standby", tone: "neutral" };
     const reset = window?.caption.match(/resets (.*)$/)?.[1];
@@ -189,6 +205,7 @@ function poolRows(pool: AccountPool, accounts: readonly AccountRowView[]): PoolR
       sub: limited && reset ? `resets in ${reset}` : KIND_LABEL[member.kind],
       usage: window ? window.caption.replace(/ · resets .*$/, "") : "",
       status,
+      resettable: limited,
     };
   });
 }
