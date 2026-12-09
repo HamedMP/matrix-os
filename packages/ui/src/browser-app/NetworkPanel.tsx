@@ -45,7 +45,7 @@ export function NetworkPanel({ load, viaName, onOpenDevTools }: {
 
   const shown = (entries ?? []).slice().reverse();
   return (
-    <section aria-label="Network" className="flex h-[40%] min-h-[120px] shrink-0 flex-col border-t text-[12px]" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+    <section aria-label="Network" data-browser-network="" className="flex h-[40%] min-h-[120px] shrink-0 flex-col border-t text-[12px]" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
       <div className="flex items-center gap-2 border-b px-2 py-1" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
         <span className="font-medium">Network</span>
         <span className="opacity-60">via {viaName} · last {Math.min(shown.length, 500)}</span>

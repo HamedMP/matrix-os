@@ -11,13 +11,16 @@ export type DesktopMenuItem =
   | { kind: "submenu"; id: string; label: string; items: DesktopMenuItem[] }
   | { kind: "separator"; id: string };
 
-/** Shortcuts follow program decision 41: ⌘⇧N stays "New folder", so "Open in new window" is ⌘⌥N. */
+/**
+ * Shortcuts follow program decision 41: Mod+Shift+N stays "New folder", so "Open in new window" is
+ * Mod+Alt+N. Tokens, shown per platform by `formatShortcut` (⌘⌥N on macOS, Ctrl+Alt+N elsewhere).
+ */
 export const DESKTOP_MENU_SHORTCUTS = Object.freeze({
-  openInNewWindow: "⌘⌥N",
-  fullScreen: "⌘⇧F",
-  getInfo: "⌘I",
-  newFolder: "⌘⇧N",
-  paste: "⌘V",
+  openInNewWindow: "Mod+Alt+N",
+  fullScreen: "Mod+Shift+F",
+  getInfo: "Mod+I",
+  newFolder: "Mod+Shift+N",
+  paste: "Mod+V",
 });
 
 export interface AppMenuHandlers {

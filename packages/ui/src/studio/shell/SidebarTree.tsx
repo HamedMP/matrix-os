@@ -112,13 +112,13 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} />;
         break;
       case "project":
-        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} />;
+        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} />;
         break;
       case "workspace":
-        element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={26} />;
+        element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={14} />;
         break;
       case "session":
-        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 40 : 26} dim={row.session.status === "offline"} />;
+        element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 28 : 14} dim={row.session.status === "offline"} />;
         break;
       case "chat": {
         const Icon = STUDIO_KIND_ICONS.chat;
@@ -126,7 +126,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         break;
       }
       case "section":
-        return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} actions={sectionActions?.(row.section)} /></div>;
+        return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.section} actions={sectionActions?.(row.section)} /></div>;
       case "cap":
         return <div key={row.key} style={style} className="st-row-cap" role="status">{`Showing ${row.shown.toLocaleString("en-US")} · refine search`}</div>;
       default: {

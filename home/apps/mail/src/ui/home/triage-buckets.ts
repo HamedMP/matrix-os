@@ -61,16 +61,22 @@ export function triage(threads: readonly ThreadSummary[], ownAddresses: readonly
   return { buckets, basedOn: threads.length };
 }
 
-/** "6 need a reply, 3 are waiting on others, 12 newsletters." Counts come from code, never from a model. */
+/** "6 to reply · 3 waiting · 12 newsletters." (Figma H.3). Counts come from code, never from a model. */
 export function triageSentence(summary: TriageSummary): string {
   if (summary.basedOn === 0) return "";
   const { needsReply, waitingOn, newsletters } = summary.buckets;
   const parts = [
-    needsReply.length === 0 ? "Nothing needs a reply" : `${needsReply.length} ${needsReply.length === 1 ? "needs" : "need"} a reply`,
-    `${waitingOn.length} ${waitingOn.length === 1 ? "is" : "are"} waiting on others`,
+    needsReply.length === 0 ? "Nothing to reply to" : `${needsReply.length} to reply`,
+    `${waitingOn.length} waiting`,
     `${newsletters.length} ${newsletters.length === 1 ? "newsletter" : "newsletters"}`,
   ];
-  return `${parts.join(", ")}.`;
+  return `${parts.join(" · ")}.`;
+}
+
+/** "2 days" since the owner's last message, for a Waiting on row (Figma H.3). */
+export function waitingAge(thread: ThreadSummary, now: number): string {
+  const days = Math.max(1, Math.floor((now - Date.parse(thread.lastMessageAt)) / (24 * 60 * 60 * 1000)));
+  return days === 1 ? "1 day" : `${days} days`;
 }
 
 export function greeting(now: Date): string {

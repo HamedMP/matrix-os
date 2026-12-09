@@ -3,6 +3,11 @@ import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 /** SPN-6: at most six child cards show; the rest are "+N". */
 export const CHILD_STRIP_MAX_CARDS = 6;
 
+/** LIV-1 marks a status stale once its last progress report is over a minute old. */
+export function isStaleProgress(lastProgressAt: string, now: number): boolean {
+  return now - Date.parse(lastProgressAt) > 60_000;
+}
+
 export type NodeAttention = "needs_you" | "working" | "failed" | "done" | "idle";
 
 /** Where a node sits in Running (INB-7): Needs you → Working → Failed → Done today. */
@@ -85,4 +90,3 @@ export function treeRows(nodes: readonly AgentNode[]): TreeRow[] {
   visit(null, 0);
   return rows;
 }
-

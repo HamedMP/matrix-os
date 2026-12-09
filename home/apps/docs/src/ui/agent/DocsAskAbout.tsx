@@ -100,6 +100,7 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
   }, [cardOpen]);
 
   const open = useCallback(() => {
+    if (cardOpen) return;
     const live = editor?.getSnapshot().selection ?? null;
     const target = live !== null && !live.collapsed ? { start: live.start, end: live.end } : chipShown;
     if (!editor || !target) return;
@@ -112,7 +113,7 @@ export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, 
       ...(access !== "available" && access !== "checking"
         ? { status: "failed" as const, question: "", result: null, failure: aiAccessMessage(access, "Docs", "docs") }
         : { status: "idle" as const, question: "", result: null, failure: null }) });
-  }, [chipShown, editor, anchorOf, access]);
+  }, [cardOpen, chipShown, editor, anchorOf, access]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

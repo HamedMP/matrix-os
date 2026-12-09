@@ -4,7 +4,7 @@ import { AppearanceControls, type AppearancePreferences } from '@matrix-os/ui/ap
 import { appearanceFromWebTheme, updateWebTheme } from '@matrix-os/brand/themes/web-theme';
 import { AppearanceConflictError, saveTheme, useThemeState } from '@/hooks/useTheme';
 
-export function ThemeSettings() {
+export function ThemeSettings({ showThemePickers = true }: { showThemePickers?: boolean }) {
   const { theme, loaded, loadError, writePending } = useThemeState();
   const value = appearanceFromWebTheme(theme);
   const [pending, setPending] = useState(false);
@@ -29,5 +29,5 @@ export function ThemeSettings() {
     setPending(false);
   }
   if (!loaded) return <p role={loadError ? 'alert' : 'status'}>{loadError ? 'Could not load appearance. Reload before making changes.' : 'Loading appearance…'}</p>;
-  return <AppearanceControls value={value} resolvedMode={value.mode === 'system' ? systemDark ? 'dark' : 'light' : value.mode} pending={pending || writePending || !loaded || loadError} error={error ?? (loadError ? 'Could not load appearance. Reload before making changes.' : null)} onChange={change} />;
+  return <AppearanceControls showThemePickers={showThemePickers} value={value} resolvedMode={value.mode === 'system' ? systemDark ? 'dark' : 'light' : value.mode} pending={pending || writePending || !loaded || loadError} error={error ?? (loadError ? 'Could not load appearance. Reload before making changes.' : null)} onChange={change} />;
 }

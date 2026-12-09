@@ -10,6 +10,7 @@ import { createSystemDescriber } from "./system.js";
 import { createViewKillListClient } from "../views/kill-list.js";
 import { registerViewOperations } from "../views/operations.js";
 import { registerThemeOperations } from "../themes/operations.js";
+import { registerBrowserRunOperations } from "../browser-runs/operations.js";
 import type { Kysely } from "kysely";
 import { ExternalActionLog } from "./external-action-log.js";
 import { createRevocationRoutes, REVOCATION_PATH } from "./revocation.js";
@@ -62,6 +63,10 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   homePath?: string;
   watcher?: Watcher;
   terminalEvents?: TerminalEventHub;
+  /** The live view's ticket issuer (`browser.stream.open`); absent until the view is wired. */
+  browserViewTicket?: Parameters<typeof registerBrowserRunOperations>[0]["viewTicket"];
+  /** The shared Chrome broker's Take control / Hand back for a ledger run (V2b). */
+  browserBrokerControl?: Parameters<typeof registerBrowserRunOperations>[0]["brokerControl"];
 }): PublicApiRegistration {
   const gate = deps.gate ?? createGatewayHostFeatureGate(deps.env, deps.fetch);
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
@@ -108,6 +113,8 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   });
   const closeTerminalEvents = deps.terminalEvents ? registerTerminalEventsSource(deps.terminalEvents, deps.terminalOwnerIds) : undefined;
   const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
+  const browserRuns = registerBrowserRunOperations({ kysely: ownerDb, ...(deps.browserViewTicket ? { viewTicket: deps.browserViewTicket } : {}),
+    ...(deps.browserBrokerControl ? { brokerControl: deps.browserBrokerControl } : {}) });
   // 90 days or 100k rows, and crash-left `pending` rows become `unknown` (spec 2773 K5).
   const sweep = setInterval(() => {
     void auditLog().then((log) => log?.sweep()).catch((error: unknown) => {
@@ -117,11 +124,14 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   sweep.unref?.();
   return {
     gate, describeSystem, handle, operationHandler, auditLog,
+    /** The agent side of browser runs (section 84) for the shared Chrome broker's run ledger. */
+    browserRunLifecycle: () => browserRuns.lifecycle(),
     async close() {
       clearInterval(sweep);
       await handle.closeStreams();
       closeTerminalEvents?.();
       themes.close();
+      await browserRuns.close();
       await views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
     },
   };

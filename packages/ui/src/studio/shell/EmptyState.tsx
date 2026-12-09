@@ -19,7 +19,7 @@ export function EmptyState({ icon: Icon, title, description, actions, align = "c
         <h2 className="st-empty-title">{title}</h2>
         {description ? <p className="st-empty-desc">{description}</p> : null}
       </div>
-      {actions ? <div className="st-empty-actions">{actions}</div> : null}
+      {actions ? <div className="st-empty-actions" data-studio-nav="">{actions}</div> : null}
       {children}
     </section>
   );

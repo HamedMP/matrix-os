@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, overlayTalkAction, useMatrixAgentInboxFeed, type AgentInboxTarget } from "@matrix-os/ui/matrix-agent";
 import { OWNED_SHORTCUT_EVENT } from "../mission-control/shortcuts";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
@@ -28,14 +28,19 @@ function openTarget(target: AgentInboxTarget | undefined): void {
  * top-bar rabbit, the minimized rabbit and the overlay all read, and renders the
  * minimized rabbit.
  */
-export default function DesktopMatrixAgentHost({ showMinimizedRabbit = true }: { showMinimizedRabbit?: boolean }) {
+interface HostProps {
+  showMinimizedRabbit?: boolean;
+  onboardingContent?: ReactNode;
+}
+
+export default function DesktopMatrixAgentHost({ showMinimizedRabbit = true, onboardingContent }: HostProps) {
   const enabled = useDesktopMatrixAgentEnabled();
   const generation = useConnection((state) => state.authGeneration);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  return enabled ? <EnabledHost key={`${generation}:${runtimeSlot}`} generation={generation} runtimeSlot={runtimeSlot} showMinimizedRabbit={showMinimizedRabbit} /> : null;
+  return enabled ? <EnabledHost key={`${generation}:${runtimeSlot}`} generation={generation} runtimeSlot={runtimeSlot} showMinimizedRabbit={showMinimizedRabbit} onboardingContent={onboardingContent} /> : null;
 }
 
-function EnabledHost({ generation, runtimeSlot, showMinimizedRabbit }: { generation: number; runtimeSlot: string; showMinimizedRabbit: boolean }) {
+function EnabledHost({ generation, runtimeSlot, showMinimizedRabbit, onboardingContent }: HostProps & { generation: number; runtimeSlot: string }) {
   const terminalTabs = useTerminalAgentEvents((state) => state.tabs);
   const mode = useNativeDesktopMode((state) => state.mode);
   const load = useCallback(() => {
@@ -70,7 +75,7 @@ function EnabledHost({ generation, runtimeSlot, showMinimizedRabbit }: { generat
   const startTalk = useMemo(() => overlayTalkAction(talk, () => matrixAgentStore.close()), [talk]);
   return <>
     {showMinimizedRabbit ? <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} /> : null}
-    <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} onChangeModel={openProviderSettings} onTalk={startTalk} talkNotice={talkNotice} />
+    <MatrixAgentOverlay port={desktopMatrixAgentPort} onboardingContent={onboardingContent} zIndex={DESKTOP_Z_INDEX.matrixAgent} onChangeModel={openProviderSettings} onTalk={startTalk} talkNotice={talkNotice} />
     <DesktopTalkLayer />
   </>;
 }

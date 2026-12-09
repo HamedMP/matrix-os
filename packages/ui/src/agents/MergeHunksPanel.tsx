@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { MergeRaceResult, Race, RaceDiff, RaceDiffHunk } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
-import { conflictKeys, hunkLabel, hunkLineStyle, pickKey, racerLabels } from "./merge-model.js";
+import { conflictKeys, hunkLabel, hunkLineStyle, keyedLines, pickKey, racerLabels } from "./merge-model.js";
 import { muted, border } from "./agent-styles.js";
 
 const LINE: Record<"add" | "del" | "ctx", CSSProperties> = {
@@ -17,10 +17,8 @@ function HunkRow({ label, path, hunk, checked, conflict, onToggle }: {
       <span className="font-medium">{label}</span>
       <span style={muted}>line {hunk.oldStart} · {hunkLabel(hunk)}</span>
     </label>
-    <pre className="overflow-x-auto font-mono text-[11px] leading-4">{hunk.lines.map((line, index) =>
-      // Lines repeat inside a hunk; the position is the identity here.
-      // eslint-disable-next-line react/no-array-index-key
-      <div key={index} style={LINE[hunkLineStyle(line)]}>{line}</div>)}{hunk.truncated ? <div style={muted}>…</div> : null}</pre>
+    <pre className="overflow-x-auto font-mono text-[11px] leading-4">{keyedLines(hunk.lines).map(({ key, line }) =>
+      <div key={key} style={LINE[hunkLineStyle(line)]}>{line}</div>)}{hunk.truncated ? <div style={muted}>…</div> : null}</pre>
   </li>;
 }
 

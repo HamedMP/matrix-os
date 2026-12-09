@@ -82,7 +82,7 @@ describe("Team settings panel: invites (spec 2789 A2)", () => {
     let release!: (value: { status: number; body: unknown }) => void;
     const { transport } = server({ [`POST /api/organizations/${org}/invites`]: () => new Promise((resolve) => { release = resolve; }) });
     render(<TeamSettingsPanel client={createTeamClient(transport)} organizationId={org} organizationName="Northwind" linksEnabled={false} />);
-    fireEvent.click(await screen.findByText("+ Invite person"));
+    fireEvent.click(await screen.findByRole("button", { name: "Invite person" }));
     const input = screen.getByPlaceholderText("name@example.com");
     fireEvent.change(input, { target: { value: "ava@northwind.test, leo2@northwind.test" } });
     fireEvent.click(screen.getByText("Send 2 invites"));
@@ -113,13 +113,13 @@ describe("Team settings panel: invites (spec 2789 A2)", () => {
     render(<TeamSettingsPanel client={createTeamClient(transport)} organizationId={org} organizationName="Northwind" linksEnabled={false} />);
     await screen.findByText("Rosa");
     await waitFor(() => expect(screen.queryByText("Invites")).toBeNull());
-    expect(screen.queryByText("+ Invite person")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Invite person" })).toBeNull();
   });
 
   it("never shows a server message outside the allowlist", async () => {
     const { transport } = server({ [`POST /api/organizations/${org}/invites`]: () => ({ status: 503, body: { error: "Clerk upstream responded 500 at /v1/x" } }) });
     render(<TeamSettingsPanel client={createTeamClient(transport)} organizationId={org} organizationName="Northwind" linksEnabled={false} />);
-    fireEvent.click(await screen.findByText("+ Invite person"));
+    fireEvent.click(await screen.findByRole("button", { name: "Invite person" }));
     fireEvent.change(screen.getByPlaceholderText("name@example.com"), { target: { value: "ava@northwind.test" } });
     fireEvent.click(screen.getByText("Send 1 invite"));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Invites are unavailable right now"));
@@ -167,7 +167,10 @@ describe("Team Studio registration (D12/D13)", () => {
       expect(host.openSettings).not.toHaveBeenCalled();
       const Surface = tabSurfaces.get("builtin:__team__")!.component;
       render(<Surface tabId="team" tabRef={tabRef} active />);
-      expect(screen.getByRole("heading", { name: "Choose or join an organization" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "No organization" })).toBeTruthy();
+      expect(screen.getByText("Open an invite link to join.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Choose organization" }));
+      expect(host.openSettings.mock.calls).toEqual([["organization"]]);
       expect(transport).not.toHaveBeenCalled();
     } finally {
       dispose();

@@ -25,14 +25,25 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
+        <textarea aria-label={`Input for ${win.title}`} />
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
       </div>
     );
   }
   return { WebTabSurface };
 });
-vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection }: { open: boolean; defaultSection?: string }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span></div> : null) }));
+vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection, studioSlots }: { open: boolean; defaultSection?: string; studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null } }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span><span>{studioSlots?.sidebar && studioSlots.main ? "studio slots" : "window"}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+// The sidebar lists this computer's real terminal tabs (GET /api/terminal/workspaces); one fixed tab here.
+const terminalSessions = [
+  { name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const },
+  { name: "tws_a:tt_web", title: "web", status: "active" as const, visualStatus: "idle" as const },
+];
+const openWebTerminalRef = vi.fn();
+vi.mock("@/components/studio/use-web-studio-terminals", () => ({
+  useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
+  openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
+}));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
@@ -69,6 +80,33 @@ async function pickView(title: string) {
 }
 
 describe("Web Studio", () => {
+  // Keep the real WebStudio/window-manager/tab boundary; only pane content is a fixture.
+  // Fault: Web tab activation/closing changes the selected panel without handing focus to its input.
+  it("focuses the active Web pane on mount, a numbered shortcut and closing the active tab", () => {
+    useWindowManager.setState({ windows: [
+      { id: "t1", title: "First", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 },
+      { id: "t2", title: "Second", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 2 },
+    ], focusedWindowId: "t2" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for Second" }));
+    const first = screen.getByRole("tab", { name: /First/ });
+    first.focus();
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for First" }));
+    fireEvent.input(document.activeElement!, { target: { value: "unsent web draft" } });
+    expect(screen.getByRole("textbox", { name: "Input for First" })).toHaveValue("unsent web draft");
+    fireEvent.keyDown(document.activeElement!, { key: "2", code: "Digit2", ctrlKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for Second" }));
+    const previousInput = document.activeElement!;
+    fireEvent.keyDown(previousInput, { key: "1", code: "Digit1", ctrlKey: true });
+    expect(useWindowManager.getState().focusedWindowId).toBe("t1");
+    expect(previousInput.closest("[role=tabpanel]")).toHaveAttribute("hidden");
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for First" }));
+    act(() => { useWindowManager.getState().closeWindow("t1"); });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Input for Second" }));
+  });
+
   it("renders Desktop until Studio is chosen, then only Studio", () => {
     render(<WebViewHost />);
     expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
@@ -154,7 +192,7 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getByRole("button", { name: "apps page" }));
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
   });
 
   it("Settings opens the real Settings overlay, and the Apps page keeps tabs mounted", () => {
@@ -166,6 +204,25 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
     expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+  });
+
+  // Figma 3g.1: with the lifecycle Settings frame, Settings replaces the session sidebar and covers the tabs;
+  // the rail gear toggles it. Fault: Web Studio floated the legacy Settings window over Studio.
+  it("hands Settings the sidebar and main pane, and the gear toggles it", () => {
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_lifecycle");
+    try {
+      useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(screen.getByText("studio slots")).toBeInTheDocument();
+      expect(screen.getByTestId("surface").closest("[inert]")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(screen.queryByText("settings open")).toBeNull();
+      expect(screen.getByTestId("surface").closest("[inert]")).toBeNull();
+    } finally {
+      vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
+    }
   });
 
   it.each(["desktop", "canvas"] as const)("opens Organization settings from Team with no active org on Web %s", async (mode) => {
@@ -211,6 +268,40 @@ describe("Web Studio", () => {
     }
   });
 
+  // Fault (P1 on 215a05d947): Web palettes read the shell command store, so commands registered in
+  // studioCommands (Team's "Open Team") showed "No commands found" on Web Desktop, Canvas and Studio.
+  it.each([false, true])("the Web palette lists registered Studio commands, flag-aware (Studio view %s)", async (inStudio) => {
+    const { registerStudioCommand } = await import("@matrix-os/ui/studio");
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    const run = vi.fn();
+    const undoOn = registerStudioCommand({ id: "team.open", title: "Open Team", group: "Team", keywords: ["people"], flag: "studio_v2", run });
+    const undoOff = registerStudioCommand({ id: "hidden.cmd", title: "Hidden", group: "X", flag: "studio_v2_never", run: vi.fn() });
+    try {
+      useWebStudioShell.setState({ active: inStudio });
+      const view = render(<WebViewHost />);
+      await waitFor(() => expect(useCommandStore.getState().commands.has("studio:team.open")).toBe(true));
+      expect(useCommandStore.getState().commands.has("studio:hidden.cmd")).toBe(false);
+      act(() => { useCommandStore.getState().commands.get("studio:team.open")!.execute(); });
+      expect(run).toHaveBeenCalledTimes(1);
+      view.unmount();
+      expect(useCommandStore.getState().commands.has("studio:team.open")).toBe(false);
+    } finally {
+      undoOn();
+      undoOff();
+    }
+  });
+
+  // Hamed P0 (215a05d947): no way back to Studio from Desktop; ⌘K "Studio" found nothing.
+  it("⌘K offers Switch to Studio from Web Desktop and Canvas, and it opens Studio", async () => {
+    const { useCommandStore } = await import("../../shell/src/stores/commands");
+    render(<WebViewHost />);
+    await waitFor(() => expect(useCommandStore.getState().commands.has("view:studio")).toBe(true));
+    expect(useCommandStore.getState().commands.get("view:studio")!.label).toBe("Switch to Studio");
+    act(() => { useCommandStore.getState().commands.get("view:studio")!.execute(); });
+    expect(screen.getByTestId("web-studio")).toBeInTheDocument();
+    expect(useCommandStore.getState().commands.has("view:studio")).toBe(false);
+  });
+
   // Faults: Studio's palette loses the built-ins, and their launch links do nothing (Greptile #4105).
   // Faults: Terminal focusing a setup Terminal (typing goes to the wrong session); Connect Apps opening the wrong page.
   it("the palette's Terminal skips a setup Terminal, and Connect Apps opens Integrations", async () => {
@@ -231,6 +322,8 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
+    // Visual QA (studio-palette-no-files): typing "Files" must find Files.
+    expect(useCommandStore.getState().commands.get("app:__file-browser__")?.label).toBe("Files");
     act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
     expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
     act(() => { useCommandStore.getState().commands.get("app:__settings__")!.execute(); });
@@ -323,9 +416,23 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
+    expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    fireEvent.click(screen.getByRole("button", { name: "New…" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+  });
+
+  // Herdr keymap (spec 2706): Cmd+] opens the next terminal in sidebar order (Ctrl+Shift+] off macOS), even from a terminal.
+  it("Cmd+] / Ctrl+Shift+] opens the next real terminal in sidebar order", () => {
+    openWebTerminalRef.mockClear();
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const mac = /mac/i.test(navigator.platform);
+    fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: mac, ctrlKey: !mac, shiftKey: !mac });
+    expect(openWebTerminalRef).toHaveBeenLastCalledWith("tws_a:tt_api");
+    fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: mac, ctrlKey: !mac, shiftKey: !mac, altKey: true });
+    expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
   });
 
   // Fault: the palette focusing an already-open app left the Apps page covering it.

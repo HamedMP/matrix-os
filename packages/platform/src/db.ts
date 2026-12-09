@@ -922,6 +922,7 @@ export interface PlatformDatabase extends StoreTables {
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   free_tier_admission_refusals: import('./free-tier/admission-refusals.js').FreeTierAdmissionRefusalsTable;
   billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
+  workspace_hosts: { clerk_user_id: string; machine_id: string };
   owned_machine_links: import('./owned-machines/types.js').OwnedMachineLinksTable;
   owned_machine_enrollments: import('./owned-machines/types.js').OwnedMachineEnrollmentsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;
@@ -964,6 +965,9 @@ export interface PlatformDatabase extends StoreTables {
   growth_milestone_receipts: import('./database/migrations/growth.js').GrowthMilestoneReceiptsTable;
   growth_milestone_analytics_outbox: import('./database/migrations/growth.js').GrowthMilestoneAnalyticsOutboxTable;
   growth_run_shares: import('./database/migrations/growth.js').GrowthRunSharesTable;
+  academy_public_certificates: import('./database/migrations/academy.js').AcademyPublicCertificatesTable;
+  academy_org_assignments: import('./database/migrations/academy.js').AcademyOrgAssignmentsTable;
+  academy_org_assignees: import('./database/migrations/academy.js').AcademyOrgAssigneesTable;
   growth_referral_codes: import('./database/migrations/growth.js').GrowthReferralCodesTable;
   growth_referrals: import('./database/migrations/growth.js').GrowthReferralsTable;
   host_bundle_releases: HostBundleReleasesTable;

@@ -43,6 +43,26 @@ describe("Desktop navigation header", () => {
     expect(navigator.platform).toBe(pristinePlatform);
   });
 
+  // WS-14 (3733739f2b Linux): with Studio shown, the legacy header stayed mounted under it, so assistive tech
+  // found a second Talk mic and the Desktop tabs. Studio's own titlebar is the only header then.
+  it("renders nothing while Studio is the shown view, and returns when Desktop is", async () => {
+    const { useStudioShell } = await import("../../desktop/src/renderer/src/stores/studio/studio-shell");
+    const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
+    setPlatform("Linux x86_64");
+    useDesktopStudioGate.setState({ shell: true });
+    useStudioShell.setState({ hydrated: true, active: true });
+    try {
+      const { rerender } = render(<Tooltip.Provider><NavigationHeader /></Tooltip.Provider>);
+      expect(screen.queryByRole("banner")).toBeNull();
+      useStudioShell.setState({ active: false });
+      rerender(<GettingStartedVisibilityProvider scope="header-test"><Tooltip.Provider><NavigationHeader /></Tooltip.Provider></GettingStartedVisibilityProvider>);
+      expect(screen.getByRole("banner")).toBeTruthy();
+    } finally {
+      useDesktopStudioGate.setState({ shell: null });
+      useStudioShell.setState({ hydrated: false, active: false });
+    }
+  });
+
   it("removes sidebar-only chrome for the native desktop shell", () => {
     setPlatform("MacIntel");
     render(<Tooltip.Provider><NavigationHeader /></Tooltip.Provider>);
@@ -111,6 +131,22 @@ describe("Desktop navigation header", () => {
     expect(screen.getByRole("banner").classList.contains("titlebar-drag")).toBe(true);
     expect(screen.getByRole("tablist", { name: "Workspace tabs" })
       .classList.contains("titlebar-drag")).toBe(true);
+  });
+
+  // Hamed P0 (215a05d947): no way back to Studio from Desktop. The view menu lives in NavigationHeader, a
+  // sibling of DesktopViewHost, so a context provided by DesktopViewHost never reached it.
+  it("offers the Studio view row when a view host publishes Studio, even from outside its tree", async () => {
+    const { usePublishStudioViewMenu } = await import("@matrix-os/ui/studio");
+    const openStudio = vi.fn();
+    function ViewHost() {
+      usePublishStudioViewMenu(openStudio);
+      return null;
+    }
+    render(<Tooltip.Provider><NavigationHeader /><ViewHost /></Tooltip.Provider>);
+    const trigger = await screen.findByRole("tab", { name: "Desktop" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Studio view" }));
+    expect(openStudio).toHaveBeenCalledTimes(1);
   });
 
   it("uses compact native top-bar controls with an accessible mode switcher", async () => {

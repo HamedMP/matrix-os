@@ -1,0 +1,53 @@
+.org-app-catalog { box-sizing: border-box; container-type: inline-size; min-height: 580px; color: var(--studio-text-primary); background: var(--studio-surface-base); font: var(--studio-text-body); }
+.org-app-catalog *, .org-app-catalog *::before { box-sizing: border-box; }
+.org-app-toolbar, .org-app-pair, .org-app-audience, .org-app-avatars { display: flex; align-items: center; gap: 8px; }
+.org-app-toolbar { flex-wrap: wrap; min-height: 48px; padding: 8px 12px 8px 20px; border-bottom: 1px solid var(--studio-border-default); }
+.org-app-toolbar h1, .org-app-catalog h2 { margin: 0; font: var(--studio-text-body-strong); }
+.org-app-toolbar > span, .org-app-card > span, .org-app-audience { color: var(--studio-text-muted); }
+/* A.1 (3145:91937): a 236 px Studio search field with its icon, right-aligned before New app. */
+.org-app-toolbar > .org-app-search { margin-left: auto; width: min(236px, 100%); }
+.org-app-search .st-sidebar-search { height: 28px; }
+.org-app-groups { padding: 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 20px; }
+.org-app-groups > section { width: 100%; }
+.org-app-groups h2 { margin-bottom: 10px; font: var(--studio-text-title); }
+.org-app-cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.org-app-card { width: min(248px, 100%); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 10px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); }
+.org-app-cover { width: 100%; height: 96px; display: grid; place-items: center; border-radius: var(--studio-radius-lg); background: color-mix(in srgb, var(--cover-color) 20%, var(--studio-surface-base)); }
+.org-app-cover i { width: 44px; height: 44px; background: var(--cover-image) center / contain no-repeat; }
+.org-app-cover[data-app="expense"] { --cover-color: var(--studio-status-done); --cover-image: url("./covers/v3-expense-tracker.png"); }
+.org-app-cover[data-app="budget"] { --cover-color: var(--studio-avatar-purple, var(--studio-status-working)); --cover-image: url("./covers/v3-calculator.png"); }
+.org-app-cover[data-app="supplier"] { --cover-color: var(--studio-status-working); --cover-image: url("./covers/supplier.png"); }
+.org-app-cover[data-app="bookings"] { --cover-color: var(--studio-status-needs-you); --cover-image: url("./covers/v3-calendar.png"); }
+.org-app-cover[data-app="onboarding"] { --cover-color: var(--studio-status-failed); --cover-image: url("./covers/v3-todo.png"); }
+.org-app-pair { width: 100%; justify-content: space-between; }
+.org-app-pair strong { font: var(--studio-text-body-medium); }
+.org-app-pair > svg { color: var(--studio-text-muted); }
+.org-app-audience { gap: 6px; font: var(--studio-text-caption); }
+.org-app-avatars { gap: 0; }
+.org-app-avatars i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--studio-tint-info); color: var(--studio-tint-text-info); font: var(--studio-text-caption); }
+.org-app-avatars i:first-child { background: var(--studio-tint-done); color: var(--studio-tint-text-done); }
+.org-app-avatars i + i { margin-left: -2px; }
+.org-app-detail { padding: 24px; }
+.org-app-detail-header { display: flex; align-items: center; gap: 8px; margin: 14px 0; }
+.org-app-detail-header h1 { font: var(--studio-text-heading); margin: 0; }
+.org-app-detail-header > button, .org-app-detail-header > [role="status"] { margin-left: auto; }
+.org-app-detail p, .org-app-detail dt, .org-app-releases li > span { color: var(--studio-text-muted); }
+.org-app-detail dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 16px; }
+.org-app-detail dl > div, .org-app-releases { border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); padding: 12px; }
+.org-app-detail dd { margin: 6px 0 0; }
+.org-app-releases { padding: 16px; margin-bottom: 12px; }
+.org-app-releases ul { padding: 0; margin: 8px 0 0; list-style: none; }
+.org-app-releases li, .org-app-request footer { display: flex; align-items: center; gap: 8px; }
+.org-app-releases li + li { margin-top: 6px; }
+.org-app-releases .st-pill { margin-left: auto; }
+.org-app-request { z-index: 1; width: min(380px, calc(100vw - 24px)); padding: 16px; color: var(--studio-text-primary); background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); box-shadow: var(--studio-shadow-float); }
+.org-app-request form { display: grid; gap: 10px; }
+.org-app-request h2 { margin: 0; font: var(--studio-text-body-strong); }
+.org-app-request p { margin: 0; color: var(--studio-text-muted); font: var(--studio-text-small); }
+/* A.2 (3145:92450): 12 px between the description, the three facts and Releases; Releases is a section heading. */
+.org-app-detail > p { margin: 0 0 12px; }
+.org-app-detail > dl { margin: 0 0 12px; gap: 12px; }
+.org-app-releases h2 { margin: 0; font: var(--studio-text-heading); }
+.org-app-releases li + li { margin-top: 8px; }
+.org-app-request input { width: 100%; }
+.org-app-request footer { justify-content: flex-end; }

@@ -201,6 +201,44 @@ describe("CommandPalette", () => {
     expect(input.className).toContain("focus-visible:shadow-none");
   });
 
+  // Hamed P0 (item 15): in Studio, the palette's Open Terminal must start on the selected computer like ⌘T.
+  it("Open Terminal in Studio starts on the selected computer (This Mac → local shell)", async () => {
+    const { useStudioTabsView, useStudioTarget } = await import("../../desktop/src/renderer/src/features/studio/studio-actions");
+    const invoke = vi.mocked(window.operator.invoke);
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === "local-terminal:create") return { status: "ready", id: "t7" } as never;
+      if (channel === "state:set") return { ok: true } as never;
+      throw new Error(`unexpected channel ${channel}`);
+    });
+    useStudioTabsView.setState({ mounted: true });
+    useStudioTarget.setState({ selection: "local" });
+    try {
+      render(<CommandPalette />);
+      await act(async () => { fireEvent.click(screen.getByText("Open Terminal")); });
+      await waitFor(() => expect(useTabs.getState().openTab).toHaveBeenCalledWith({ kind: "terminal", title: "Terminal", sessionName: "local:t7" }));
+      expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30 });
+      expect(useTabs.getState().openTab).not.toHaveBeenCalledWith({ kind: "terminals", title: "Terminal" });
+    } finally {
+      useStudioTabsView.setState({ mounted: false });
+      useStudioTarget.setState({ selection: "all" });
+    }
+  });
+
+  // Visual QA P1 (bugs/ux-shortcuts-focus-215a05d947.md): Escape closed the palette but left focus on <body>.
+  it("Escape returns focus to where it was before the palette opened", async () => {
+    useUi.setState({ paletteOpen: false });
+    const before = document.createElement("textarea");
+    document.body.appendChild(before);
+    before.focus();
+    render(<CommandPalette />);
+    act(() => { useUi.setState({ paletteOpen: true }); });
+    const input = screen.getByPlaceholderText("Type a command or search…");
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(before));
+    before.remove();
+  });
+
   it("provides the categorized command-center design without losing command behavior", async () => {
     useBoard.setState({
       activeProjectSlug: null,
@@ -338,6 +376,15 @@ describe("CommandPalette", () => {
     render(<CommandPalette />);
 
     expect(screen.queryByText("Open Agents")).toBeNull();
+  });
+
+  // Visual QA bugs/studio-palette-no-files-197e0661bb.md: typing "Files" found nothing.
+  it("offers Open Files, which opens the Files tab", () => {
+    render(<CommandPalette />);
+
+    fireEvent.click(screen.getByText("Open Files"));
+
+    expect(useTabs.getState().openTab).toHaveBeenCalledWith({ kind: "files", title: "Files", slug: "files", closable: false });
   });
 
   it("opens the native App Launcher without creating an Apps tab", () => {

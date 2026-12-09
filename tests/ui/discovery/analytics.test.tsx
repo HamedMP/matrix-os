@@ -28,7 +28,7 @@ describe("Interviews analytics (78.8)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Analytics" }));
     expect((await screen.findByLabelText("Scope") as HTMLSelectElement).value).toBe("all");
-    expect(screen.getByText("All programmes · last 6 weeks")).toBeTruthy();
+    expect(screen.getByText("All programs · last 6 weeks")).toBeTruthy();
     expect(screen.getByText("no target yet")).toBeTruthy();
     expect(screen.getByText("0 of 0")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Sessions" }));

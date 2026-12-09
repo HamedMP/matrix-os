@@ -20,4 +20,11 @@ describe("useShortcutSheet", () => {
     act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", cancelable: true })); });
     expect(screen.queryByText("Show shortcuts")).toBeNull();
   });
+
+  it("keeps the shortcut sheet open while the key repeats", () => {
+    render(<Host />);
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", cancelable: true })); });
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", repeat: true, cancelable: true })); });
+    expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+  });
 });

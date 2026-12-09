@@ -18,11 +18,17 @@ async function fixture(clock: () => Date = () => now) {
  const read = createClaudeNativeUsageReader({homePath:home, now:clock, fetch:fetcher});
  return {home,path,credentials,fetcher,read};
 }
-it("normalizes only real five-hour allowance and reset", () => {
- expect(normalizeClaudeNativeUsage(raw,now)).toEqual({kind:"subscription_allowance",authority:"provider_allowance",state:"current",scope:"account",usedBasisPoints:300,resetsAt:"2026-10-07T20:10:00.152Z",asOf:now.toISOString()});
- expect(normalizeClaudeNativeUsage({...raw,five_hour:null},now)).toBeUndefined();
- expect(normalizeClaudeNativeUsage({...raw,five_hour:{utilization:101,resets_at:raw.five_hour.resets_at}},now)).toBeUndefined();
- expect(normalizeClaudeNativeUsage({...raw,five_hour:{utilization:3,resets_at:now.toISOString()}},now)).toBeUndefined();
+it("preserves the five-hour summary and publishes independently validated weekly and model windows", () => {
+ const observation = normalizeClaudeNativeUsage({ ...raw, seven_day_opus: { utilization: 0, resets_at: null },
+   seven_day_sonnet: { utilization: 21, resets_at: now.toISOString() }, extra_usage: { used_credits: 17 } }, now);
+ expect(observation).toEqual({kind:"subscription_allowance",authority:"provider_allowance",state:"current",scope:"account",usedBasisPoints:300,resetsAt:"2026-10-07T20:10:00.152Z",asOf:now.toISOString(), windows:[
+   { id:"five_hour", label:"5h", usedBasisPoints:300, resetsAt:"2026-10-07T20:10:00.152Z" },
+   { id:"seven_day", label:"Weekly", usedBasisPoints:1400, resetsAt:"2026-10-12T13:00:00.000Z" },
+   { id:"seven_day_opus", label:"Opus weekly", usedBasisPoints:0, resetsAt:null },
+ ]});
+ expect(normalizeClaudeNativeUsage({...raw,five_hour:null},now)?.windows?.map(window => window.id)).toEqual(["seven_day"]);
+ expect(normalizeClaudeNativeUsage({five_hour:{utilization:101,resets_at:raw.five_hour.resets_at}},now)).toBeUndefined();
+ expect(normalizeClaudeNativeUsage({five_hour:{utilization:3,resets_at:now.toISOString()}},now)).toBeUndefined();
 });
 it("reads a fresh inference credential only with the native inference scope", async () => {
  const f = await fixture();

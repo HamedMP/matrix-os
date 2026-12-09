@@ -170,6 +170,8 @@ describe("local terminal host against a scripted core", () => {
         cores.push(core);
         return core.socket;
       },
+      // The user's shell finds every agent unless a test says otherwise; no real login shell runs here.
+      detectAgents: async () => ({ agents: { claude: true, codex: true, opencode: true, pi: true }, folders: {} }),
       ...overrides,
     };
     return { host: createLocalTerminalHost(opts, sink), sink, opts, cores, root };
@@ -471,6 +473,30 @@ describe("local terminal host against a scripted core", () => {
     await expect(host.create({ cols: 100, rows: 30 }, { folder: "escape" })).rejects.toThrow("not a folder in your home");
     await expect(host.create({ cols: 100, rows: 30 }, { folder: "missing" })).rejects.toThrow("not a folder in your home");
     expect(runs).toHaveLength(1);
+  });
+
+  // Fault detected: Pi installed under another fnm Node version opens as "command not found: pi".
+  it("starts an agent found only in a version manager's folder with that folder first on its PATH", async () => {
+    const runs: Call[] = [];
+    const pi = "/home/me/Library/Application Support/fnm/node-versions/v24.13.1/installation/bin";
+    let detection: Promise<unknown> = Promise.resolve({ agents: { claude: true, codex: true, opencode: true, pi: true }, folders: { pi } });
+    const { host } = start((core, call) => {
+      if (call.method === "terminal.run") { runs.push(call); core.reply(call.id, { result: { address: `t${runs.length}` } }); }
+    }, { detectAgents: () => detection as never });
+    await host.create({ cols: 100, rows: 30 }, { agent: "pi" });
+    let argv = runs[0]!.params.argv as string[];
+    expect(argv.slice(-6)).toEqual(["/bin/sh", "-c", '"$1" -l -i -c "$2"; exec "$1" -l', "matrix-agent", "/bin/zsh", 'PATH="$MATRIX_AGENT_DIR:$PATH" pi']);
+    expect((runs[0]!.params.env as Record<string, string>).MATRIX_AGENT_DIR).toBe(pi);
+    await host.create({ cols: 100, rows: 30 }, { agent: "codex" });
+    argv = runs[1]!.params.argv as string[];
+    expect(argv.at(-1)).toBe("codex --no-daemon");
+    expect(runs[1]!.params.env).not.toHaveProperty("MATRIX_AGENT_DIR");
+    await expect(host.agents()).resolves.toEqual({ claude: true, codex: true, opencode: true, pi: true });
+    // A failed check still starts the agent as before.
+    detection = Promise.reject(new Error("shell timed out"));
+    await host.create({ cols: 100, rows: 30 }, { agent: "pi" });
+    expect((runs[2]!.params.argv as string[]).at(-1)).toBe("pi");
+    expect(runs[2]!.params.env).not.toHaveProperty("MATRIX_AGENT_DIR");
   });
 
   it("renames through a label that wins over the program's title, and puts pasted files beside the terminal", async () => {

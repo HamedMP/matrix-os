@@ -2,13 +2,14 @@
 
 import type { ComponentProps } from "react";
 import { useEffect } from "react";
-import { StudioViewMenuContext, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { Desktop } from "@/components/Desktop";
-import { useCommandStore } from "@/stores/commands";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { setWebStudioAvailable } from "@/lib/web-desktop-app-launch";
 import { WebStudio } from "./WebStudio";
-import { useShellStudioFlags } from "./use-shell-studio-flags";
+import { useShellFlagLookup, useShellStudioFlags } from "./use-shell-studio-flags";
+import { useWebStudioCommands } from "@/hooks/useWebStudioCommands";
+import { consumeAgentTerminalHandoff } from "@/lib/agent-terminal-open";
 
 const openStudio = () => useWebStudioShell.getState().setView("studio");
 
@@ -21,18 +22,17 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
   const active = useWebStudioShell((s) => s.active);
   const setView = useWebStudioShell((s) => s.setView);
   useStudioRootAttributes(flags.shell === true);
+  usePublishStudioViewMenu(flags.shell === true ? openStudio : null);
+  const isFlagOn = useShellFlagLookup();
+  useWebStudioCommands({ available: flags.shell === true, studioActive: active, isFlagOn, openStudio });
 
   useEffect(() => {
     setWebStudioAvailable(flags.shell === true);
   }, [flags.shell]);
 
-  useEffect(() => {
-    if (flags.shell !== true || active) return;
-    const { register, unregister } = useCommandStore.getState();
-    const commandId = "view:studio";
-    register([{ id: commandId, label: "Switch to Studio", group: "View", keywords: ["studio", "view"], execute: openStudio }]);
-    return () => unregister([commandId]);
-  }, [flags.shell, active]);
+  // D63: a terminal handed off from another computer's Agents row opens once on arrival. Parent effects run
+  // after the view's own, so its open-terminal listener is already attached.
+  useEffect(() => { consumeAgentTerminalHandoff(); }, []);
 
   useEffect(() => {
     if (flags.shell !== true || active) return;

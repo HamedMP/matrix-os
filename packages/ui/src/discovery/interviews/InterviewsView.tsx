@@ -24,10 +24,10 @@ type DetailTab = (typeof ADMIN_TABS)[number]["id"];
 
 /** Interviews for one programme: list, 78.2 create/edit, 78.3 invite. `N` starts a new interview. */
 /** `changeSeq` bumps when the programme's events report changes: the list (never an open draft) reloads. */
-export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0 }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number; changeSeq?: number }) {
+export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0, startNewInterview = false }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number; changeSeq?: number; startNewInterview?: boolean }) {
   const [items, setItems] = useState<Interview[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>({ kind: "list" });
+  const [mode, setMode] = useState<Mode>(() => isAdmin && startNewInterview ? { kind: "edit", interview: null } : { kind: "list" });
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -75,7 +75,7 @@ export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0 
   if (error) return <p className="mdisc-error" role="alert">{error}</p>;
   if (items === null) return null;
   if (items.length === 0) {
-    return <div className="mdisc-tile-wrap"><EmptyTile kind="interviews" {...(isAdmin ? { onAction: startNew } : {})} actionDisabledReason="Only programme admins plan interviews" /></div>;
+    return <div className="mdisc-tile-wrap"><EmptyTile kind="interviews" {...(isAdmin ? { onAction: startNew } : {})} actionDisabledReason="Only program admins plan interviews" /></div>;
   }
   return <InterviewList items={isAdmin ? items : items.filter((item) => item.status === "published")} isAdmin={isAdmin} onNew={startNew} onAnalytics={() => setMode({ kind: "analytics" })} onOpen={(item) => setMode(item.status === "draft" && isAdmin ? { kind: "edit", interview: item } : { kind: "detail", interviewId: item.id })} />;
 }
@@ -137,6 +137,6 @@ function DetailTabBody({ tab, client, programme, interview, isAdmin, now, change
   }
   if (tab === "results") return isAdmin ? <ResultsView client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
   if (tab === "responses") return isAdmin ? <SharedTranscripts client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
-  if (!isAdmin) return <p className="mdisc-muted">Only programme admins manage invitations.</p>;
+  if (!isAdmin) return <p className="mdisc-muted">Only program admins manage invitations.</p>;
   return <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} changeSeq={changeSeq} />;
 }

@@ -1,6 +1,7 @@
 import { authorizeDeletedBrainOwnerData, ownerDataScopeAvailable, type BrainOwnerAvailability } from "./owner-data.js";
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
+import { SLACK_BRAIN_THREAD_CONTEXT_MARKER } from "@matrix-os/contracts";
 import { SlackBridgeEnvelopeSchema } from "@matrix-os/contracts/slack-bridge";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import type { AuthorizedCollaborationContext, CollaborationAction, CollaborationAuthority } from "../collaboration/authority.js";
@@ -290,6 +291,8 @@ export class CompanyBrainService {
     const rows = await this.options.db.selectFrom("company_brain_documents").selectAll().where("scope_id", "=", scopeId)
       .select(sql<string>`ts_headline('english',text,${terms},'MaxWords=150,MinWords=20,StartSel="",StopSel=""')`.as("matched_excerpt"))
       .where("deleted_at", "is", null)
+      // Filter pre-upgrade Slack documents before extracting a fragment that no longer carries its provenance.
+      .where(sql<boolean>`NOT (provenance = 'slack_thread' AND position(${SLACK_BRAIN_THREAD_CONTEXT_MARKER} in text) > 0)`)
       .where(sql<boolean>`to_tsvector('english', title || ' ' || text) @@ ${terms}`)
       .orderBy(sql<number>`ts_rank_cd(to_tsvector('english',title || ' ' || text),${terms})`,"desc")
       .orderBy("updated_at", "desc").orderBy("source_id", "asc").limit(query.limit).execute();

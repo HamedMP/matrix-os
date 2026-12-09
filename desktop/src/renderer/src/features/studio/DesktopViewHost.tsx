@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StudioViewMenuContext, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { StudioViewMenuContext, usePublishStudioViewMenu, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
 import { useClientViewMode, useStudioShell } from "../../stores/studio/studio-shell";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
@@ -17,6 +17,8 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
   const currentView = useClientViewMode(studioAvailable);
   const setView = useStudioShell((s) => s.setView);
   useStudioRootAttributes(studioAvailable);
+  // The Desktop view menu renders in NavigationHeader, outside this tree.
+  usePublishStudioViewMenu(studioAvailable ? openStudio : null);
 
   useEffect(() => {
     void useStudioShell.getState().load();

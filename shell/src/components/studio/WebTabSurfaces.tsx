@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback } from "react";
-import { EmptyState, PaneErrorBoundary, resolveTabSurface, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
 import { AppViewer } from "@/components/AppViewer";
@@ -17,12 +18,14 @@ import { STUDIO_DESTINATION_PATH } from "@/lib/web-desktop-app-launch";
 import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebChatSurface } from "./WebChatSurface";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
+import { webWindowRef } from "./web-studio-model";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 
 function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean }) {
   const surfaces = useRegistry(tabSurfaces);
   const isFlagOn = useShellFlagLookup();
-  const ref = { kind: "builtin" as const, computerId: "local", path: win.path };
+  // The ref this window was opened with keeps its params (Factory run ticketId, Team organizationId).
+  const ref = webWindowRef(win.path, "local") ?? { kind: "builtin" as const, computerId: "local", path: win.path };
   const surface = resolveTabSurface(ref, surfaces);
   if (!surface || (surface.flag && !isFlagOn(surface.flag))) {
     return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
@@ -47,13 +50,20 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
   }, [openWindow]);
   if (win.path.startsWith("__terminal__")) {
     return (
+      <div className="st-terminal-pane">
+      <div className="st-terminal-pane-body">
       <TerminalApp
         sharedScopeId={win.sharedTerminalScopeId ?? null}
         launchTargetId={win.id}
         layoutId={win.terminalLayoutId}
         persistence={win.terminalPersistence ?? "durable"}
         embeddedChrome
+        sessionList={false}
       />
+      </div>
+      {/* Figma 3b.1 pane hints: the Herdr pane keys under the panes. */}
+      <StudioPaneHints summary={win.title} extra={webStudioTerminalHints(isMacPlatform())} />
+      </div>
     );
   }
   if (win.path === "__file-browser__") return <FileBrowser windowId={win.id} />;

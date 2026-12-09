@@ -200,18 +200,20 @@ export async function fileDelete(
       // Recovery is recorded first. A stopped operation with no destination
       // file leaves an invisible reservation that the next mutation drops.
       await writeManifest(trashDir, [...manifest, entry]);
-      const publish = async (lock?: OwnerFileLockHandle) => {
+      // D46: every move publishes under the source's cross-process lock, so sync
+      // cannot replace the file between this final check and the rename.
+      const publish = async (lock: OwnerFileLockHandle) => {
         const liveSource = await statIfPresent(resolved);
         if (liveSource?.ino !== info.ino || liveSource.dev !== info.dev
           || resolveWritableFileApiPath(homePath, requestedPath) !== resolved
           || (hashed && !sameRevision(hashed, liveSource))) {
           return SOURCE_CHANGED;
         }
-        await lock?.assertHeld();
+        await lock.assertHeld();
         await rename(resolved, join(homePath, trashPath));
         return { ok: true, trashPath, ...(entryId ? { entryId } : {}) };
       };
-      return hashed ? await withOwnerFilePublishLock(homePath, resolved, publish) : await publish();
+      return await withOwnerFilePublishLock(homePath, resolved, publish);
     });
   } catch (error) {
     return unavailable("Move to Trash", error);
@@ -266,10 +268,15 @@ export async function trashRestore(
         }
         return { ok: false, error: "Invalid restore path" };
       }
-      if (await statIfPresent(restorePath)
-        || !await restoreWithoutReplacing(resolve(homePath), basename(source), originalPath)) {
-        return { ok: false, error: "Destination already exists", status: 409 };
-      }
+      // D46: the final check and the no-replace move run under the destination's
+      // cross-process lock, so they serialize with sync. A conflict, a busy lock
+      // or a lost lock leaves the manifest, and with it the Undo entry, unchanged.
+      const moved = await withOwnerFilePublishLock(homePath, restorePath, async (lock) => {
+        if (await statIfPresent(restorePath)) return false;
+        await lock.assertHeld();
+        return restoreWithoutReplacing(resolve(homePath), basename(source), originalPath);
+      });
+      if (!moved) return { ok: false, error: "Destination already exists", status: 409 };
       try {
         await writeManifest(trashDir, manifest.filter((item) => item.trashPath !== normalized));
       } catch (error) {

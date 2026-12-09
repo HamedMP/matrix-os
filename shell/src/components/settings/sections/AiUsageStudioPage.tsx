@@ -1,4 +1,5 @@
 "use client";
+import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { useCallback, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
 import { AiUsagePage, BudgetsPanel, createBudgetsClient } from "@matrix-os/ui/settings";
@@ -18,8 +19,9 @@ export function AiUsageStudioPage() {
 
 function ClerkStudioUsage() {
   const { user, isLoaded } = useUser();
-  if (!isLoaded) return null;
-  return <StudioUsage owner={user?.id ?? null} />;
+  // Usage reads the computer's live index without an owner; the owner only unlocks the export fallback,
+  // so the page never waits (blank) on Clerk.
+  return <StudioUsage owner={isLoaded ? user?.id ?? null : null} />;
 }
 
 function StudioUsage({ owner }: { owner: string | null }) {
@@ -33,6 +35,7 @@ function StudioUsage({ owner }: { owner: string | null }) {
     <div className="p-4">
       <AiUsagePage computers={COMPUTERS} load={load} />
       <BudgetsPanel client={budgets} />
+      <WebChatUsageSettings />
     </div>
   );
 }

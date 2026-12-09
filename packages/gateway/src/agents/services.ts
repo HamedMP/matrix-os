@@ -7,7 +7,7 @@ import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approva
 import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
 import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
-import { startWatchdog, type Watchdog } from "./watchdog.js";
+import { startWatchdog, type ProgressProbe, type Watchdog } from "./watchdog.js";
 import { createSessionsService, type SessionsService } from "./sessions-service.js";
 import type { AgentsAnalytics } from "./analytics.js";
 import { createDecisionsService, type DecisionsService } from "./decisions-service.js";
@@ -18,7 +18,8 @@ import { createProjectTestsService, type ProjectTestsService } from "./project-t
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
-import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
+import { createTabSerializer, createTerminalStatusInboxSource, serializeApprovalRegistration } from "./sources/terminal-status.js";
+import { fenceAgentsError } from "./terminal-errors.js";
 import type { GatewayInboxSource } from "./sources/types.js";
 import { AgentsError } from "./errors.js";
 
@@ -68,8 +69,18 @@ export async function createAgentOrchestrationServices(options: {
   worktrees?: RaceWorktrees;
   git?: RaceGit;
   testRunner?: Parameters<typeof createRaceService>[0]["testRunner"];
+  /**
+   * The project execution fence for work that starts no terminal (terminal-agent `admitted`):
+   * race worktrees and test commands by project, the Tests tab's runs by folder.
+   */
+  projectAdmission?: {
+    forProject<T>(projectId: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
+    forPath<T>(path: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
+  };
   /** Spec 2782 product events (enums and counts only); none when absent. */
   analytics?: AgentsAnalytics;
+  /** LIV-1: a tab's screen and latest hook report, so the watchdog sees a busy agent move. */
+  progressProbe?: ProgressProbe;
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -80,58 +91,86 @@ export async function createAgentOrchestrationServices(options: {
   await bootstrapAgentsDatabase(db);
   const stream = createAgentsStreamHub({ db, ...(options.now ? { now: () => options.now!().getTime() } : {}) });
   const inbox = createInboxService({ db, ...(options.now ? { now: options.now } : {}), onChange: (change) => stream.notify(change.ownerId) });
-  const approvals = createApprovalsService({ ...(options.analytics ? { analytics: options.analytics } : {}),
+  const approvalsService = createApprovalsService({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
+  // One queue per tab for the terminal's "blocked" item and an approval registering on that tab.
+  const serializeTab = createTabSerializer();
+  const approvals = serializeApprovalRegistration(approvalsService, serializeTab);
   const spawn = createSpawnService({ ...(options.analytics ? { analytics: options.analytics } : {}),
-    db, homePath: options.homePath ?? "/nonexistent", computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
+    db, inbox, homePath: options.homePath ?? "/nonexistent", computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     onChange: (owner) => stream.notify(owner),
     runner: options.runner ?? { run: async () => { throw new AgentsError("unavailable"); } },
   });
+  // Spawns a previous gateway never finished: end their terminals and free their request ids.
+  await spawn.reconcile(ownerId).catch((error: unknown) => {
+    console.warn("[agents] spawn reconcile failed:", error instanceof Error ? error.name : "unknown_error");
+  });
   const unavailable = async () => { throw new AgentsError("unavailable"); };
+  // A fenced or shared project refuses the terminal call: a typed 409 for every caller, never a 503.
+  const fenced = <A extends unknown[]>(call: (...args: A) => Promise<void>) => async (...args: A): Promise<void> => {
+    try {
+      await call(...args);
+    } catch (error: unknown) {
+      throw fenceAgentsError(error);
+    }
+  };
+  const sendText = options.sendText ? fenced(options.sendText) : undefined;
+  const terminate = options.terminate ? fenced(options.terminate) : undefined;
+  const interrupt = options.interrupt ? fenced(options.interrupt) : undefined;
   const nodes = createNodesService({
-    db, sendText: options.sendText ?? unavailable, terminate: options.terminate ?? unavailable, envelope: terminalAgentEnvelope,
-    ...(options.interrupt ? { interrupt: options.interrupt } : {}),
+    db, sendText: sendText ?? unavailable, terminate: terminate ?? unavailable, envelope: terminalAgentEnvelope,
+    ...(interrupt ? { interrupt } : {}),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   const waitGraph = createWaitGraphService({ ...(options.analytics ? { analytics: options.analytics } : {}), db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const watchdog = startWatchdog({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, inbox, waitGraph, ownerId, computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     ...(options.watchdogAutostart === false ? { autostart: false } : {}),
+    ...(options.progressProbe ? { progressProbe: options.progressProbe } : {}), onChange: (owner) => stream.notify(owner),
   });
   const races = createRaceService({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, spawn, nodes, worktrees: options.worktrees ?? { create: async () => ({ ok: false }) },
     ...(options.homePath ? { homePath: options.homePath } : {}),
     ...(options.testRunner ? { testRunner: options.testRunner } : {}),
+    ...(options.projectAdmission ? { admitProject: (projectId, kind, operation) => options.projectAdmission!.forProject(projectId, kind, operation) } : {}),
     ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   await races.reconcile(ownerId);
   const decisions = createDecisionsService({
-    db, inbox, computerId: options.computerId, envelope: terminalAgentEnvelope, ...(options.sendText ? { sendText: options.sendText } : {}),
+    db, inbox, computerId: options.computerId, envelope: terminalAgentEnvelope, ...(sendText ? { sendText } : {}),
+    waitGraph, waitParty: (owner, tab) => spawn.forTab(owner, tab),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   const broadcasts = createBroadcastService({ db, nodes, ...(options.now ? { now: options.now } : {}) });
   const reviewBatches = createReviewBatchesService({ db, nodes, spawn, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const handoffs = createHandoffsService({ db, inbox, nodes, spawn, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
-  const projectTests = createProjectTestsService({ homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}) });
+  const projectTests = createProjectTestsService({
+    homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}),
+    ...(options.projectAdmission ? { admit: (dir, operation) => options.projectAdmission!.forPath(dir, "run", operation) } : {}),
+  });
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
-    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
+    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, serializeTab, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
   }
   for (const factory of options.inboxSources ?? []) sources.push(factory({ inbox, ownerId }));
   for (const source of sources) source.start();
 
   const maintenance = setInterval(() => {
-    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId), decisions.sweep(ownerId)]).catch((error: unknown) => {
+    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId)]).catch((error: unknown) => {
       console.warn("[agents] maintenance sweep failed:", error instanceof Error ? error.name : "unknown_error");
     });
   }, MAINTENANCE_MS);
   maintenance.unref?.();
-  // Holds pass even when no bridge polls (a killed hook): expire them so nothing waits forever (LIV).
+  // Holds and decision deadlines pass even when nobody polls (a killed hook, an unread gate):
+  // expire them within seconds so nothing waits on a dead card (LIV, ORC-3).
   const holdSweep = setInterval(() => {
     void approvals.sweep(ownerId).catch((error: unknown) => {
       console.warn("[agents] approval sweep failed:", error instanceof Error ? error.name : "unknown_error");
+    });
+    void decisions.sweep(ownerId).catch((error: unknown) => {
+      console.warn("[agents] decision sweep failed:", error instanceof Error ? error.name : "unknown_error");
     });
   }, 5_000);
   holdSweep.unref?.();

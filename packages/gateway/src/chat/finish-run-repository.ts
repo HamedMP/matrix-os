@@ -6,7 +6,7 @@ import { sql } from "kysely";
 import { z } from "zod/v4";
 import type { AssistantDeltaDependencies, AssistantDeltaExecutor } from "./assistant-delta-repository.js";
 import { ChatConflictError, ChatNotFoundError, ChatRunNotActiveError, ChatBusyError } from "./errors.js";
-import { jsonb, messageAttribution, messageSearchText, toMessage, toRun, withChatFollowUpSuggestion, type ChatOwner, type ChatOutboxEventType } from "./records.js";
+import { currentRunActivitySeq, jsonb, messageAttribution, messageSearchText, toMessage, toRun, withChatFollowUpSuggestion, type ChatOwner, type ChatOutboxEventType } from "./records.js";
 import { ChatRunFailureDiagnosticSchema, type ChatRunFailureDiagnostic } from "./failure-diagnostic.js";
 const ACTIVE_RUNS = ["accepted", "running", "waiting_for_approval", "waiting_for_input"] as const;
 const encoded = new TextEncoder();
@@ -113,6 +113,7 @@ export async function finishRun(deps: AssistantDeltaDependencies, ownerInput: Ch
           search_text: interview ? "" : messageSearchText(output),
           ...messageAttribution(output),
           created_at: output.createdAt,
+          run_activity_seq: currentRunActivitySeq(input.runId),
         }).execute();
         finalizedOutput = output;
         insertedOutput = true;

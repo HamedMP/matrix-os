@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 import { ACCENT_SWATCHES, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
 import { ACCENT_NAMES, checkCustomAccent, themeGallerySections } from "./model.js";
+import { ModePreview } from "./ModePreview.js";
 
 export interface ThemeGalleryProps {
   themes: ThemeList | null;
@@ -17,11 +18,12 @@ export interface ThemeGalleryProps {
 const PRIMARY = "var(--text-primary, var(--foreground, #171717))";
 const SECONDARY = "var(--text-secondary, var(--muted-foreground, #737373))";
 const LINE = "var(--border-default, #e5e5e5)";
+const TILE_GRID = "grid grid-cols-1 gap-[10px] @min-[350px]:grid-cols-2 @min-[530px]:grid-cols-3 @min-[710px]:grid-cols-4";
 
 function Heading({ title, detail }: { title: string; detail?: string }) {
   return (
     <div className="mb-2">
-      <h3 className="text-[14px] font-semibold" style={{ color: PRIMARY }}>{title}</h3>
+      <h3 className="text-[15px] leading-5 font-semibold" style={{ color: PRIMARY }}>{title}</h3>
       {detail ? <p className="text-[12px]" style={{ color: SECONDARY }}>{detail}</p> : null}
     </div>
   );
@@ -35,18 +37,18 @@ function ThemeTile({ theme, selected, disabled, onPick }: { theme: ThemeSummary;
       aria-label={`Theme: ${theme.name}${selected ? ", applied" : ""}`}
       disabled={disabled}
       onClick={onPick}
-      className="flex w-[148px] flex-col gap-1.5 rounded-lg border p-1.5 text-left disabled:opacity-60"
+      className="flex min-w-0 flex-col gap-2 rounded-[14px] border p-2 text-left aria-pressed:border-2 disabled:opacity-60"
       style={{ borderColor: selected ? PRIMARY : LINE }}
     >
-      <span className="flex h-9 overflow-hidden rounded">
+      <span className="flex h-10 overflow-hidden rounded-md">
         <span className="flex-1" style={{ background: theme.preview.background }} />
         <span className="flex-1" style={{ background: theme.preview.foreground }} />
         <span className="flex-1" style={{ background: theme.preview.accent }} />
       </span>
-      <span className="flex items-center justify-between px-0.5 text-[12px]" style={{ color: PRIMARY }}>
+      <span className="flex items-center justify-between text-[12px] leading-4 font-medium" style={{ color: PRIMARY }}>
         <span className="truncate">{theme.name}</span>
         {theme.source !== "builtin" ? <span className="rounded px-1 text-[10px] font-medium" style={{ background: "rgba(59,130,246,0.12)", color: "#2563eb" }}>{theme.source === "file" ? "File" : "App"}</span> : null}
-        {selected ? <Check size={12} aria-hidden="true" /> : null}
+        {selected ? <Check size={14} aria-hidden="true" /> : null}
       </span>
     </button>
   );
@@ -64,13 +66,13 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="@container flex flex-col gap-6">
       {offline ? <p role="status" className="text-[12px]" style={{ color: SECONDARY }}>Reconnect to change themes</p> : null}
       {active?.fellBack ? <p role="status" className="text-[12px]" style={{ color: SECONDARY }}>Your theme file is gone, so Matrix is showing.</p> : null}
 
       <section>
         <Heading title="Mode" />
-        <div role="radiogroup" aria-label="Mode" className="flex gap-2">
+        <div role="radiogroup" aria-label="Mode" className="grid grid-cols-3 gap-[12px]">
           {(["light", "dark", "system"] as const).map((mode) => (
             <button
               key={mode}
@@ -79,10 +81,14 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
               aria-checked={active?.mode === mode}
               disabled={disabled}
               onClick={() => onApply({ mode })}
-              className="flex-1 rounded-lg border px-3 py-2 text-left text-[13px] capitalize disabled:opacity-60"
+              className="flex min-w-0 flex-col gap-2 rounded-[14px] border p-2 text-left text-[13px] leading-[18px] font-medium capitalize aria-checked:border-[1.5px] disabled:opacity-60"
               style={{ borderColor: active?.mode === mode ? PRIMARY : LINE, color: PRIMARY }}
             >
-              {mode}
+              <ModePreview mode={mode} />
+              <span className="flex items-center gap-1.5 px-1">
+                {mode}
+                {active?.mode === mode ? <Check size={14} aria-hidden="true" /> : null}
+              </span>
             </button>
           ))}
         </div>
@@ -90,7 +96,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
 
       <section>
         <Heading title="Themes" detail="Data only: base, canvas and accent generate the full palette. Contrast is checked." />
-        <div className="flex flex-wrap gap-2">
+        <div className={TILE_GRID}>
           {sections.primary.map(tile)}
           {sections.files.map(tile)}
         </div>
@@ -99,7 +105,7 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
             <button type="button" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} className="text-[12px] underline" style={{ color: SECONDARY }}>
               {showMore ? "Fewer themes" : `More themes (${sections.more.length})`}
             </button>
-            {showMore ? <div className="mt-2 flex flex-wrap gap-2">{sections.more.map(tile)}</div> : null}
+            {showMore ? <div className={`mt-2 ${TILE_GRID}`}>{sections.more.map(tile)}</div> : null}
           </div>
         ) : null}
         {sections.rejected.length > 0 ? (

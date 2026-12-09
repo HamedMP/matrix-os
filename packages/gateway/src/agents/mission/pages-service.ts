@@ -1,0 +1,199 @@
+import { randomUUID } from "node:crypto";
+import { sql, type Kysely } from "kysely";
+import {
+  AgentBlockSchema, MENTION_INJECT_MAX_BYTES, type AgentBlock, type AgentPage, type AgentRef, type Backlink, type MentionTarget, type MissionActivity,
+  type NeedsYouItem, type PageSendRequest,
+} from "@matrix-os/contracts/agents-mission";
+import { AgentsError } from "../errors.js";
+import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
+import { classifyCommand } from "./command-kind.js";
+import type { MissionDatabase } from "./database.js";
+
+const PAGE_LIMIT = 200;
+const MAX_DEPTH = 16;
+const SUGGEST_AFTER = 3;
+const DAY_MS = 86_400_000;
+/** Inbox kinds that land in Needs you, mapped to MC-7 kinds; anything else stays in WS-4's own Activity. */
+const NEEDS_YOU_KIND: Record<string, NeedsYouItem["kind"]> = {
+  question: "question", decision: "question", stalled: "stalled", deadlock: "deadlock", "agents.auth": "auth", "agents.out_of_usage": "out_of_usage", "agents.maybe_input": "maybe_input",
+};
+
+/** Sends text to a running agent (WS-4 `nodes.send`). */
+export type NodeSender = (ownerId: string, nodeId: string, text: string) => Promise<void>;
+
+function truncateBytes(text: string, max: number): string {
+  const bytes = Buffer.from(text, "utf8");
+  return bytes.length <= max ? text : `${bytes.subarray(0, max - 3).toString("utf8")}…`;
+}
+
+export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: NodeSender; decisions: ApprovalDecisionPort; now?: () => Date }) {
+  const { db } = deps;
+  const now = deps.now ?? (() => new Date());
+
+  async function node(ownerId: string, id: string) {
+    return db.selectFrom("agent_nodes").select(["id", "name", "harness", "parent_node_id", "computer_id", "workspace_id", "deleted_at"])
+      .where("owner_id", "=", ownerId).where("id", "=", id).executeTakeFirst();
+  }
+
+  async function blocksFor(ownerId: string, lineageId: string): Promise<AgentBlock[]> {
+    const rows = await db.selectFrom("agent_blocks").selectAll().where("owner_id", "=", ownerId).where("lineage_id", "=", lineageId).where("archived_at", "is", null)
+      .orderBy("position", "asc").limit(PAGE_LIMIT).execute();
+    // A block a newer harness wrote in a shape this gateway doesn't know shows as a marker, never a crash.
+    return rows.map((row) => {
+      const parsed = AgentBlockSchema.safeParse({ ...(row.content as object), id: row.id, position: row.position, revision: row.revision, createdAt: new Date(row.created_at).toISOString(), kind: row.kind });
+      return parsed.success ? parsed.data : { id: row.id, position: row.position, revision: row.revision, createdAt: new Date(row.created_at).toISOString(), kind: "marker" as const, text: "Unsupported block" };
+    });
+  }
+
+  return {
+    async page(ownerId: string, lineageId: string): Promise<AgentPage> {
+      const me = await node(ownerId, lineageId);
+      if (!me || me.deleted_at) throw new AgentsError("not_found");
+      const chain: AgentRef[] = [];
+      let cursor = me.parent_node_id;
+      // Breadcrumbs walk parents inside the owner's own nodes only, bounded by depth.
+      while (cursor && chain.length < MAX_DEPTH - 1) {
+        const parent = await node(ownerId, cursor);
+        if (!parent) break;
+        chain.unshift({ lineageId: parent.id, label: parent.name, harness: parent.harness });
+        cursor = parent.parent_node_id;
+      }
+      const agent: AgentRef = { lineageId: me.id, label: me.name, harness: me.harness };
+      return {
+        agent, computerName: me.computer_id, location: me.workspace_id, parent: chain.at(-1) ?? null, breadcrumbs: [...chain, agent],
+        blocks: await blocksFor(ownerId, lineageId), nextCursor: null, catchingUp: false,
+      };
+    },
+
+    async send(ownerId: string, input: PageSendRequest): Promise<{ sent: true; blockId: string }> {
+      const target = await node(ownerId, input.lineageId);
+      if (!target || target.deleted_at) throw new AgentsError("not_found");
+      // Refs resolve only inside this owner's agents; each injected copy is capped (BM-4) and the whole message too.
+      const refs: Array<{ lineageId: string; blockId: string | null; text: string }> = [];
+      for (const ref of input.refs) {
+        const source = await node(ownerId, ref.lineageId);
+        if (!source || source.deleted_at) throw new AgentsError("not_found");
+        const block = ref.blockId
+          ? await db.selectFrom("agent_blocks").select(["content"]).where("owner_id", "=", ownerId).where("lineage_id", "=", ref.lineageId).where("id", "=", ref.blockId).where("archived_at", "is", null).executeTakeFirst()
+          : null;
+        if (ref.blockId && !block) throw new AgentsError("not_found");
+        const content = block ? JSON.stringify(block.content) : `agent ${source.name}`;
+        refs.push({ ...ref, text: truncateBytes(content, MENTION_INJECT_MAX_BYTES) });
+      }
+      const blockId = `b-${input.clientRequestId.replaceAll("-", "").slice(0, 24)}`;
+      const inserted = await db.transaction().execute(async (trx) => {
+        const position = await trx.selectFrom("agent_blocks").select(sql<string>`coalesce(max(position), '')`.as("max")).where("owner_id", "=", ownerId).where("lineage_id", "=", input.lineageId).executeTakeFirstOrThrow();
+        const row = await trx.insertInto("agent_blocks").values({
+          id: blockId, owner_id: ownerId, lineage_id: input.lineageId, parent_block_id: null, kind: "message", position: `${position.max}z`.slice(-64),
+          content: JSON.stringify({ author: "user", from: null, relation: null, headline: null, text: input.text }), revision: 0, created_at: now(), archived_at: null,
+        }).onConflict((oc) => oc.columns(["owner_id", "id"]).doNothing()).returning("id").executeTakeFirst();
+        if (!row) return false;
+        if (refs.length > 0) {
+          await trx.insertInto("agent_refs").values(refs.map((ref) => ({
+            id: randomUUID(), owner_id: ownerId, from_lineage_id: input.lineageId, from_block_id: blockId, to_lineage_id: ref.lineageId, to_block_id: ref.blockId,
+            kind: "mention", excerpt: input.text.slice(0, 280), created_at: now(),
+          }))).execute();
+        }
+        return true;
+      });
+      // Idempotent on clientRequestId: a replay neither re-sends nor duplicates the block.
+      if (inserted) {
+        const appendix = refs.map((ref) => `\n[ref ${ref.lineageId}${ref.blockId ? `/${ref.blockId}` : ""}]\n${ref.text}`).join("");
+        await deps.send(ownerId, input.lineageId, truncateBytes(`${input.text}${appendix}`, 16_384));
+      }
+      return { sent: true, blockId };
+    },
+
+    async search(ownerId: string, q: string): Promise<MentionTarget[]> {
+      const needle = `%${q.replaceAll(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const [agents, results] = await Promise.all([
+        db.selectFrom("agent_nodes").select(["id", "name", "harness", "state", "computer_id"]).where("owner_id", "=", ownerId).where("deleted_at", "is", null)
+          .where("name", "ilike", needle).orderBy("created_at", "desc").limit(15).execute(),
+        db.selectFrom("agent_blocks").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_blocks.lineage_id").onRef("agent_nodes.owner_id", "=", "agent_blocks.owner_id"))
+          .select(["agent_blocks.id", "agent_blocks.lineage_id", "agent_blocks.content", "agent_nodes.name"]).where("agent_blocks.owner_id", "=", ownerId)
+          .where("agent_blocks.kind", "=", "result").where("agent_blocks.archived_at", "is", null)
+          .where((eb) => eb.or([eb("agent_nodes.name", "ilike", needle), sql<boolean>`agent_blocks.content->>'title' ILIKE ${needle}`]))
+          .orderBy("agent_blocks.created_at", "desc").limit(15).execute(),
+      ]);
+      return [
+        ...results.map((row) => ({ kind: "result" as const, lineageId: row.lineage_id, blockId: row.id, label: `${row.name}/result · ${String((row.content as { title?: string }).title ?? "").slice(0, 80)}`.slice(0, 120), detail: String((row.content as { resultKind?: string }).resultKind ?? "result"), archived: false })),
+        ...agents.map((row) => ({ kind: "agent" as const, lineageId: row.id, blockId: null, label: row.name.slice(0, 120), detail: [row.harness, row.state, row.computer_id].filter(Boolean).join(" · ").slice(0, 120), archived: false })),
+      ].slice(0, 30);
+    },
+
+    async backlinks(ownerId: string, lineageId: string): Promise<Backlink[]> {
+      const rows = await db.selectFrom("agent_refs").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_refs.from_lineage_id").onRef("agent_nodes.owner_id", "=", "agent_refs.owner_id"))
+        .select(["agent_refs.from_lineage_id", "agent_refs.from_block_id", "agent_refs.kind", "agent_refs.excerpt", "agent_refs.created_at", "agent_nodes.name", "agent_nodes.harness"])
+        .where("agent_refs.owner_id", "=", ownerId).where("agent_refs.to_lineage_id", "=", lineageId).where("agent_nodes.deleted_at", "is", null)
+        .orderBy("agent_refs.created_at", "desc").limit(100).execute();
+      return rows.map((row) => ({
+        from: { lineageId: row.from_lineage_id, label: row.name, harness: row.harness }, blockId: row.from_block_id, kind: row.kind as Backlink["kind"],
+        excerpt: row.excerpt, at: new Date(row.created_at).toISOString(),
+      }));
+    },
+
+    async activity(ownerId: string, rules: { count: number; uses: number }): Promise<MissionActivity> {
+      const since = new Date(now().getTime() - DAY_MS);
+      const [pending, recent, inbox] = await Promise.all([
+        db.selectFrom("agent_approvals").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_approvals.node_id").onRef("agent_nodes.owner_id", "=", "agent_approvals.owner_id"))
+          .select(["agent_approvals.id", "agent_approvals.action_summary", "agent_approvals.harness", "agent_approvals.workspace_id", "agent_approvals.expires_at", "agent_nodes.name", "agent_nodes.computer_id"])
+          .where("agent_approvals.owner_id", "=", ownerId).where("agent_approvals.state", "=", "pending").orderBy("agent_approvals.created_at", "asc").limit(50).execute(),
+        db.selectFrom("agent_approvals").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_approvals.node_id").onRef("agent_nodes.owner_id", "=", "agent_approvals.owner_id"))
+          .select(["agent_approvals.action_summary", "agent_approvals.decision", "agent_approvals.harness", "agent_nodes.name"])
+          .where("agent_approvals.owner_id", "=", ownerId).where("agent_approvals.created_at", ">", since).limit(500).execute(),
+        db.selectFrom("agent_inbox_items").select(["id", "kind", "title", "preview", "harness", "computer_id", "target", "created_at"])
+          .where("owner_id", "=", ownerId).where("resolved_at", "is", null).orderBy("created_at", "desc").limit(100).execute(),
+      ]);
+      const approvals = pending.map((row) => {
+        const classified = classifyCommand(row.action_summary);
+        const left = Math.max(0, Math.round((new Date(row.expires_at).getTime() - now().getTime()) / 1000));
+        return {
+          approvalId: row.id, agentLabel: row.name, harness: row.harness, computerName: row.computer_id ?? "This computer", projectLabel: row.workspace_id,
+          command: row.action_summary.slice(0, 240), commandKind: classified.hardDeny ? null : classified.kind, hardDeny: classified.hardDeny,
+          detail: classified.hardDeny ? "hard deny · approve once only" : `bound · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left`,
+          suggestedPrefix: classified.argv.slice(0, 3), ruleCapReached: false,
+        };
+      });
+      const byAgent = new Map<string, { harness: string; total: number; kinds: Map<string, number>; denied: number }>();
+      for (const row of recent) {
+        const entry = byAgent.get(row.name) ?? { harness: row.harness, total: 0, kinds: new Map(), denied: 0 };
+        const kind = classifyCommand(row.action_summary).kind ?? "unknown";
+        entry.total += 1;
+        entry.kinds.set(kind, (entry.kinds.get(kind) ?? 0) + 1);
+        if (row.decision === "deny") entry.denied += 1;
+        byAgent.set(row.name, entry);
+      }
+      // MC-5.3: counts only, no model call; the hint points at a pending prompt of the repeated kind.
+      const suggestion = approvals.map((approval) => ({ approval, count: approval.commandKind && approval.commandKind !== "unknown" ? byAgent.get(approval.agentLabel)?.kinds.get(approval.commandKind) ?? 0 : 0 }))
+        .filter((entry) => entry.count >= SUGGEST_AFTER).sort((a, b) => b.count - a.count)[0];
+      return {
+        suggestion: suggestion ? { approvalId: suggestion.approval.approvalId, agentLabel: suggestion.approval.agentLabel, commandKind: suggestion.approval.commandKind!, count: suggestion.count } : null,
+        approvals,
+        today: [...byAgent].slice(0, 20).map(([agentLabel, entry]) => ({ agentLabel, harness: entry.harness, summary: `${entry.total} asked${entry.denied ? ` · ${entry.denied} denied` : ""}` })),
+        ruleCount: rules.count, ruleUses: rules.uses,
+        needsYou: inbox.flatMap((row) => {
+          const kind = NEEDS_YOU_KIND[row.kind];
+          if (!kind) return [];
+          const target = row.target as { nodeId?: string };
+          return [{
+            id: row.id, kind, nodeId: target?.nodeId ?? row.id, agentLabel: row.title.slice(0, 80), harness: row.harness ?? "agent", computerName: row.computer_id ?? "This computer",
+            title: row.title.slice(0, 160), detail: (row.preview ?? "").slice(0, 160), actionTarget: null, at: new Date(row.created_at).toISOString(),
+          }];
+        }),
+      };
+    },
+
+    async decide(ownerId: string, approvalId: string, decision: "allow_once" | "allow_session" | "deny"): Promise<{ decided: true }> {
+      const approval = await db.selectFrom("agent_approvals").select(["id", "revision", "action_digest", "session_generation", "state", "action_summary"])
+        .where("owner_id", "=", ownerId).where("id", "=", approvalId).executeTakeFirst();
+      if (!approval) throw new AgentsError("not_found");
+      if (approval.state !== "pending") throw new AgentsError("stale_approval");
+      // A hard-deny prompt can be approved once, never for the session.
+      if (decision === "allow_session" && classifyCommand(approval.action_summary).hardDeny) throw new AgentsError("invalid_request");
+      await deps.decisions.decide({ approvalId, revision: approval.revision, decision, actionDigest: approval.action_digest, sessionGeneration: approval.session_generation, clientRequestId: randomUUID(), actor: { kind: "human", via: "studio" } });
+      return { decided: true };
+    },
+  };
+}
+
+export type PagesService = ReturnType<typeof createPagesService>;

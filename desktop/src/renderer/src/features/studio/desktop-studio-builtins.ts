@@ -1,7 +1,7 @@
 import { Copy, Layers, Monitor, PanelsTopLeft, RefreshCw, Server } from "lucide-react";
 import { openComputer, registerSidebarRowMenu, registerStudioCommand, registerTabSurface, sidebarRowMenus, studioCommands, tabSurfaces } from "@matrix-os/ui/studio";
 import { desktopComputersStore } from "../../stores/studio/computers";
-import { useStudioShell } from "../../stores/studio/studio-shell";
+import { openStudioView } from "../window/open-studio-view";
 import { DesktopComputerTab } from "./DesktopComputerTab";
 import { DesktopComputersPage } from "./DesktopComputersPage";
 
@@ -14,7 +14,7 @@ export function registerDesktopStudioBuiltins(): void {
       group: "Views",
       keywords: ["studio", "view"],
       icon: Layers,
-      run: () => useStudioShell.getState().setView("studio"),
+      run: openStudioView,
     });
   }
   if (!tabSurfaces.get("computers")) registerTabSurface({ id: "computers", kind: "builtin", path: "__computers__", title: "Computers", icon: Server, component: DesktopComputersPage });

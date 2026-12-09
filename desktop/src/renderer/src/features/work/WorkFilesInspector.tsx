@@ -86,6 +86,17 @@ function startTerminalSummaryRefresh(
   };
 }
 
+/**
+ * A host's request to open the inspector on a tab (Studio Chat header, Figma 3b.2). A new object
+ * acts once: `files` selects Files, `new-terminal` runs the inspector's own New terminal path.
+ * Focus moves into the inspector only for a request.
+ */
+export type WorkInspectorShowTabRequest = { id: number; tab: "files" | "new-terminal" };
+
+// Requests already acted on, by identity, so a remount (the inspector is keyed by scope and
+// computer) never repeats one, e.g. creating a second terminal. Weak: no growth.
+const handledShowTabRequests = new WeakSet<WorkInspectorShowTabRequest>();
+
 export function WorkFilesInspector({
   detail,
   scope,
@@ -98,7 +109,9 @@ export function WorkFilesInspector({
   onClose,
   closeLabel = "Hide inspector",
   closeButtonRef,
+  showTabRequest,
 }: {
+  showTabRequest?: WorkInspectorShowTabRequest;
   detail?: CanonicalChatDetailResponse;
   scope?: WorkFilesScope;
   projects: readonly Project[];
@@ -131,6 +144,7 @@ export function WorkFilesInspector({
       onClose={onClose}
       closeLabel={closeLabel}
       closeButtonRef={closeButtonRef}
+      showTabRequest={showTabRequest}
     />
   );
 }
@@ -147,7 +161,9 @@ function WorkInspectorContent({
   onClose,
   closeLabel,
   closeButtonRef,
+  showTabRequest,
 }: {
+  showTabRequest?: WorkInspectorShowTabRequest;
   detail?: CanonicalChatDetailResponse;
   scope: WorkFilesScope;
   layoutKey: string | null;
@@ -431,6 +447,36 @@ function WorkInspectorContent({
     setTabs(current => current.some(tab => tab.id === target.id) ? current : [...current, target]);
     setSelectedId(target.id);
   };
+  // Host requests (WS-5 Chat header): act once per request, then focus the tab it selected.
+  const asideRef = useRef<HTMLElement | null>(null);
+  // The tab a request is waiting to focus; a ref, because focusing is a DOM effect, not render state.
+  const pendingFocusRef = useRef<{ kind: "files" | "terminal"; from: string } | null>(null);
+  const handleShowTabRequest = useEffectEvent((request: WorkInspectorShowTabRequest) => {
+    if (handledShowTabRequests.has(request)) return;
+    handledShowTabRequests.add(request);
+    const kind = request.tab === "files" ? "files" : "terminal";
+    pendingFocusRef.current = { kind, from: selectedId };
+    chooseTool(kind);
+  });
+  // react-doctor-disable-next-line react-doctor/no-pass-live-state-to-parent -- showTabRequest is a one-shot command from the host (WS-5 header); the effect runs it locally and passes nothing back up.
+  useEffect(() => {
+    if (showTabRequest) handleShowTabRequest(showTabRequest);
+  }, [showTabRequest]);
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (pending.kind === "terminal" && terminalCreateStatus === "error") {
+      pendingFocusRef.current = null;
+      return;
+    }
+    // A new terminal has landed only once a different terminal tab is selected.
+    const landed = pending.kind === "files"
+      ? selectedId === FILES_TAB.id
+      : selectedId.startsWith("terminal:") && selectedId !== pending.from;
+    if (!landed) return;
+    pendingFocusRef.current = null;
+    asideRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }, [selectedId, terminalCreateStatus]);
   const handleToolShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || !active || event.repeat) return;
     const target = event.target;
@@ -450,6 +496,7 @@ function WorkInspectorContent({
   return (
     <Tooltip.Provider>
       <aside
+        ref={asideRef}
         aria-label="Chat inspector"
         data-work-files-inspector=""
         className={`flex min-h-0 flex-col overflow-hidden border-l ${className}`}
@@ -544,7 +591,7 @@ function WorkInspectorContent({
                 background: "var(--bg-surface)",
               }}
             >
-              <InspectorFilesPanel rootLabel={selectedFile?.kind !== "home" && scope.kind === "project" ? scope.projectId : "Matrix Home"} scope={selectedFile?.kind === "home" ? { kind: "home", chatId: scope.chatId } : scope} selectedFile={selectedFile} browserOnly forceList allowTrash={allowTrash} onFileMovedToTrash={removeTrashedPreview} onOpenFile={openFile} />
+              <InspectorFilesPanel rootLabel={selectedFile?.kind !== "home" && scope.kind === "project" ? scope.projectId : "Matrix home"} scope={selectedFile?.kind === "home" ? { kind: "home", chatId: scope.chatId } : scope} selectedFile={selectedFile} browserOnly forceList allowTrash={allowTrash} onFileMovedToTrash={removeTrashedPreview} onOpenFile={openFile} />
             </section>
           ) : null}
           {selected.kind === "files" && selectedFile && fileTreeVisible ? (

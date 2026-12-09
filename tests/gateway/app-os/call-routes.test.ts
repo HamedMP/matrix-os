@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { TerminalRuntimeError, TerminalRuntimeSocketClient, TerminalWorkspaceStore } from "@matrix-os/terminal-runtime";
-import { APP_OS_ERROR_MESSAGES, AppOsDescriptionSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
+import { APP_OS_ERROR_MESSAGES, APP_OS_OPERATIONS, AppOsDescriptionSchema, type AppOsCallReply } from "@matrix-os/contracts/app-os";
 import { encodeSocketFrame } from "../../../packages/terminal-runtime/src/socket-framing";
 import { authorizeAppOs } from "../../../packages/gateway/src/app-os/authorize";
 import { createAppOsGrantStore } from "../../../packages/gateway/src/app-os/grant-store";
@@ -400,6 +400,24 @@ describe("os.describe", () => {
     return Object.fromEntries(AppOsDescriptionSchema.parse(answer.result).operations
       .filter(({ name }) => ENG_635_OPERATIONS.includes(name)).map(({ name, state }) => [name, state]));
   }
+
+  it("describes every registered operation and keeps section 87 authorizations distinct", async () => {
+    await installApp(home, "term", { permissions: ["terminal.list", "computeNodes.read"] });
+    const gateway = createGateway(home, { terminal: null });
+    const answer = await reply(gateway.call("os.describe"));
+    if (!answer.ok) throw new Error(answer.error.code);
+    const { operations } = AppOsDescriptionSchema.parse(answer.result);
+    expect(operations.map(({ name }) => name).sort()).toEqual(Object.keys(APP_OS_OPERATIONS).sort());
+    expect(Object.fromEntries(operations.map(({ name, state }) => [name, state]))).toMatchObject({
+      "terminal.tabs.list": "unavailable",
+      "computeNodes.list": "available",
+      "computeNodes.enrollments.decide": "denied",
+      "setupImport.targets": "undeclared",
+      "setupImport.runs.apply": "denied",
+    });
+    expect(await reply(gateway.call("computeNodes.unknown"))).toEqual(failure("not_found"));
+    expect(await reply(gateway.call("computeNodes.enrollments.decide", { userCode: "K7M4-P9Q2", decision: "approve" }))).toEqual(failure("denied"));
+  });
 
   it("reports denied, undeclared, approval and availability without needing a scope", async () => {
     const gateway = createGateway(home, { streams: true });

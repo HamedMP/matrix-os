@@ -30,6 +30,8 @@ export function useShowReopenedHiddenTab(activeTabId: string | null): void {
   }, [activeTabId]);
 }
 
+export { useFocusActivePane } from "@matrix-os/ui/studio";
+
 /** Checklist facts come only from what really happened (R38); the store loads before anything is recorded. */
 export function useChecklistObservation({ status, connected, tabs, sessions, hydrated }: {
   status: string;

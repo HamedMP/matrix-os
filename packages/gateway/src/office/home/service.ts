@@ -11,7 +11,7 @@
  */
 import { stat } from "node:fs/promises";
 import {
-  OFFICE_HOME_LIST_TIMEOUT_MS,
+  OFFICE_HOME_LIST_TIMEOUT_MS, OFFICE_HOME_TIMEOUT_MS,
   type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeChangedEvent, type OfficeHomeCounts,
   type OfficeHomeItem, type OfficeHomeListResponse, type OfficeHomeTouchIntent, type OfficeHomeView, type OfficeSource, type OfficeThumbnail,
 } from "@matrix-os/contracts/office-home";
@@ -79,6 +79,25 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: 
   return results;
 }
 
+/**
+ * Serialized UTF-8 bytes the items of one list reply may take. Both bridge
+ * adapters refuse a reply over `OFFICE_HOME_REPLY_MAX_BYTES` (262,144), and a
+ * path of 4,096 characters can take 24 KB once JSON-escaped, so a page is cut
+ * by bytes as well as by rows. The rest is room for the reply's other fields.
+ */
+export const OFFICE_HOME_LIST_ITEMS_MAX_BYTES = 200 * 1024;
+
+/** The leading rows whose items fit the reply; always at least one, so a list always advances. */
+function withinListReply(records: readonly OfficeHomeRecord[]): readonly OfficeHomeRecord[] {
+  let bytes = 0;
+  for (let index = 0; index < records.length; index++) {
+    // Sized with the longer state, plus the comma between items.
+    bytes += Buffer.byteLength(JSON.stringify(withState(records[index] as OfficeHomeRecord, "missing"))) + 1;
+    if (bytes > OFFICE_HOME_LIST_ITEMS_MAX_BYTES && index > 0) return records.slice(0, index);
+  }
+  return records;
+}
+
 export class OfficeHomeService {
   private readonly clock: () => Date;
   private readonly listTimeoutMs: number;
@@ -92,6 +111,15 @@ export class OfficeHomeService {
     return OfficeDeadline.after(this.listTimeoutMs);
   }
 
+  /**
+   * The deadline of a write (touch, pin, remove, restore, import). The
+   * repository gets it too: it starts no write and commits none once it has
+   * passed, and bounds every statement in the database.
+   */
+  writeDeadline(): OfficeDeadline {
+    return OfficeDeadline.after(OFFICE_HOME_TIMEOUT_MS);
+  }
+
   async list(ownerId: string, input: OfficeHomeListInput, deadline = this.listDeadline()): Promise<OfficeHomeListResponse> {
     // Shared with me, Org and Trash come from WS-11 and WS-9 (plan layer O4).
     // Until those sources exist the views are unavailable and their counts
@@ -101,10 +129,14 @@ export class OfficeHomeService {
     return withinOfficeHomeDeadline(deadline, async () => {
       const [page, pinned] = await Promise.all([
         this.options.repository.page(ownerId, input.app, input.view as "recent" | "pinned", { limit: input.limit, ...(after ? { after } : {}), ...(input.source ? { source: input.source } : {}) }),
-        this.options.repository.countPinned(ownerId, input.app),
+        this.options.repository.pinState(ownerId, input.app),
         this.requireHome(),
       ]);
-      const checked = await mapLimited(page.records, STAT_CONCURRENCY, async (record) => {
+      // Only as many rows as fit the reply: the next page starts right after the last one kept.
+      const records = withinListReply(page.records);
+      const tail = records.length < page.records.length ? records.at(-1) : undefined;
+      const last = tail ? { at: (input.view === "pinned" ? tail.pinnedAt : tail.lastOpenedAt) as string, id: tail.id } : page.last;
+      const checked = await mapLimited(records, STAT_CONCURRENCY, async (record) => {
         if (deadline.remainingMs() <= 0) throw new OfficeHomeError("unavailable");
         return { record, file: await this.fileState(record.path) };
       });
@@ -113,8 +145,8 @@ export class OfficeHomeService {
       const unknown = checked.filter(({ file }) => file.state === "unknown");
       if (unknown.length > 0) console.warn("[office-home] file state unknown", { files: unknown.length, reason: unknown[0]?.file.reason });
       const items = checked.map(({ record, file }) => withState(record, LISTED_STATE[file.state]));
-      const counts: OfficeHomeCounts = { pinned, shared: null, org: null, trash: null };
-      return { items, nextCursor: page.last ? encodeOfficeHomeCursor(page.last) : null, counts, asOf: this.clock().toISOString() };
+      const counts: OfficeHomeCounts = { pinned: pinned.count, shared: null, org: null, trash: null };
+      return { items, nextCursor: last ? encodeOfficeHomeCursor(last) : null, counts, pinsVersion: pinned.version, asOf: this.clock().toISOString() };
     });
   }
 
@@ -123,7 +155,11 @@ export class OfficeHomeService {
    * see `OfficeHomeTouchIntentSchema`. The file must be there: `not_found` only
    * when it is confirmed gone, `unavailable` when that cannot be told.
    */
-  async touch(ownerId: string, input: OfficeHomeTouchInput): Promise<OfficeHomeItem> {
+  async touch(ownerId: string, input: OfficeHomeTouchInput, deadline = this.writeDeadline()): Promise<OfficeHomeItem> {
+    return withinOfficeHomeDeadline(deadline, () => this.recordTouch(ownerId, input, deadline));
+  }
+
+  private async recordTouch(ownerId: string, input: OfficeHomeTouchInput, deadline: OfficeDeadline): Promise<OfficeHomeItem> {
     await this.requireHome();
     const file = await this.fileState(input.path);
     if (file.state === "forbidden") throw new OfficeHomeError("forbidden");
@@ -137,37 +173,45 @@ export class OfficeHomeService {
       throw new OfficeHomeError("not_found");
     }
     const { editedAt, ...rest } = input;
-    const record = await this.options.repository.touch({ ownerId, ...rest, ...(editedAt ? { editedAt: new Date(editedAt) } : {}) });
+    const record = await this.options.repository.touch({ ownerId, ...rest, ...(editedAt ? { editedAt: new Date(editedAt) } : {}) }, deadline);
     this.changed(input.app, record.revision);
     return withState(record, "ok");
   }
 
-  async pin(ownerId: string, input: { app: OfficeApp; id: string; pinned: boolean; baseRevision: number }): Promise<OfficeHomeItem> {
-    const record = await this.options.repository.pin(ownerId, input.app, input.id, input.pinned, input.baseRevision);
-    this.changed(input.app, record.revision);
-    return withState(record, "ok");
+  async pin(ownerId: string, input: { app: OfficeApp; id: string; pinned: boolean; baseRevision: number }, deadline = this.writeDeadline()): Promise<OfficeHomeItem> {
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const record = await this.options.repository.pin(ownerId, input.app, input.id, input.pinned, input.baseRevision, deadline);
+      this.changed(input.app, record.revision);
+      return withState(record, "ok");
+    });
   }
 
-  async remove(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }): Promise<{ removed: true; revision: number }> {
-    const revision = await this.options.repository.remove(ownerId, input.app, input.id, input.baseRevision);
-    this.changed(input.app, revision);
-    return { removed: true, revision };
+  async remove(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }, deadline = this.writeDeadline()): Promise<{ removed: true; revision: number }> {
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const revision = await this.options.repository.remove(ownerId, input.app, input.id, input.baseRevision, deadline);
+      this.changed(input.app, revision);
+      return { removed: true, revision };
+    });
   }
 
-  async restore(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }): Promise<OfficeHomeItem> {
-    const record = await this.options.repository.restore(ownerId, input.app, input.id, input.baseRevision);
-    this.changed(input.app, record.revision);
-    return withState(record, "ok");
+  async restore(ownerId: string, input: { app: OfficeApp; id: string; baseRevision: number }, deadline = this.writeDeadline()): Promise<OfficeHomeItem> {
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const record = await this.options.repository.restore(ownerId, input.app, input.id, input.baseRevision, deadline);
+      this.changed(input.app, record.revision);
+      return withState(record, "ok");
+    });
   }
 
-  async import(ownerId: string, input: { app: OfficeApp; entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[] }): Promise<{ imported: number }> {
+  async import(ownerId: string, input: { app: OfficeApp; entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[] }, deadline = this.writeDeadline()): Promise<{ imported: number }> {
     // Old slots may name files that are gone, so only the name is checked
     // here; `list` marks a gone file `missing`.
     const entries = input.entries.filter((entry) => resolveWithinHome(this.options.homePath, entry.path) !== null
       && !isLexicallyDeniedFileApiPath(this.options.homePath, entry.path));
-    const imported = await this.options.repository.import(ownerId, input.app, entries);
-    if (imported > 0) this.changed(input.app, 1);
-    return { imported };
+    return withinOfficeHomeDeadline(deadline, async () => {
+      const imported = await this.options.repository.import(ownerId, input.app, entries, deadline);
+      if (imported > 0) this.changed(input.app, 1);
+      return { imported };
+    });
   }
 
   async thumbnail(path: string, deadline?: OfficeDeadline): Promise<{ thumbnail: OfficeThumbnail }> {

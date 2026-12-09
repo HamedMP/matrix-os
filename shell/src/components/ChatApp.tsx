@@ -1,14 +1,11 @@
 "use client";
-import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
-import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
-import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
-import { routeBtw } from "./chat/web-btw-requests"; import { useWebRecoveryFork } from "./chat/use-web-row-fork";
-import { sendWithWebReply } from "./chat/web-reply-target";
+import { useWebRecoveryFork } from "./chat/use-web-row-fork";
+import { WebChatConversationColumn, type WebChatComposerProps } from "./chat/WebChatConversationColumn";
+import { WebStudioContextRow } from "./chat/WebStudioComposerParts";
 import { useWebArchiveStudio } from "./chat/use-web-archive-studio";
-import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
-import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
-import { BrowserPermissionReviewProvider, BrowserPermissionReminder } from "@matrix-os/ui";
+import { useRoutineOrigin, routineApprovalPlacement, routineOriginChatEligible } from "@matrix-os/ui";
+import { BrowserPermissionReviewProvider } from "@matrix-os/ui";
 import { shellChatAttachmentPolicy } from "./chat/attachment-policy";
 import { useWebChatRailOrder } from "./chat/useWebChatRailOrder";
 import { WebChatRailControls } from "./chat/WebChatRailControls";
@@ -22,27 +19,22 @@ import { WebChatInspector } from "./chat/WebChatInspector";
 import { useWebChatInspectorVisibility } from "./chat/useWebChatInspector";
 import type { SideChatClient } from "@matrix-os/ui";
 import { WebBotAttention, useWebBotDraftNavigation } from "./chat/WebBotNavigation";
-import { EmptyState, AssistantBubble } from "./chat/ChatAppContentViews";
+import { EmptyState } from "./chat/ChatAppContentViews";
 import type { BrowserPermissionClient } from "@matrix-os/ui";
 import type { BrowserPermissionChoice } from "@matrix-os/contracts";
 import type { ChatAgentDraftRequest, ChatCollaborationView, ProjectChatSlashScope, StartAgentChat } from "@matrix-os/ui";
 
-import { ChatComposerColumn, ChatNewChatContent, useChatReadState, CanonicalChatInputForm, SupervisedToolApprovalBar } from "@matrix-os/ui";
-import type { CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
-import { supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
+import { useChatReadState } from "@matrix-os/ui";
+import type { CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
 
 import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode } from "react";
 import { WebChatQueuedTurns } from "./chat/WebChatQueuedTurns";
 import { WebChatProjectPicker } from "./chat/WebChatProjectPicker";
 import { WebChatComposerControls } from "./chat/WebChatComposerControls";
-import { CanonicalChatFailureMessage } from "./chat/CanonicalChatFailureMessage";
-import { canonicalFailureInput } from "@/lib/canonical-chat-terminal-notices";
-import { ChatContextReceipt } from "@matrix-os/ui";
-import { ChatRunContextSchema, type CanonicalChatQueuedTurn } from "@matrix-os/contracts";
-import { ChatInput } from "./chat/ChatInput";
+import type { CanonicalChatQueuedTurn } from "@matrix-os/contracts";
 import { useChatComposerDraft, type PreparedChatSubmission, type WebChatSubmitOptions } from "./chat/useChatComposerDraft";
 import { appendSideChatAnswer } from "./chat/useWebChatHistory";
-import { BotModelRecoveryProvider, BotModelFailureNotice, useDirectBotBinding, useBotExecution, BotBindingStatus, BotDraftRecoveryPanel, useBotConversationSummaries, BotChatPanel, BotComposerControls, ChatAgentsRailSection, ChatAgentsWorkspace, ChatAgentsContent, createAgentProviderCatalogSource, useChatAgentsNavigation, useCloseAgentsOnDraftRequest, type ChatAgentClient } from "@matrix-os/ui";
+import { BotModelRecoveryProvider, useDirectBotBinding, useBotExecution, BotBindingStatus, BotDraftRecoveryPanel, useBotConversationSummaries, BotChatPanel, BotComposerControls, ChatAgentsRailSection, ChatAgentsWorkspace, ChatAgentsContent, createAgentProviderCatalogSource, useChatAgentsNavigation, useCloseAgentsOnDraftRequest, type ChatAgentClient } from "@matrix-os/ui";
 import type { ChatSubmitOptions } from "@/hooks/useChatState";
 import { ChatSharing } from "./chat/ChatSharing";
 import { OrganizationDrivesNav } from "./chat/OrganizationDrivesNav";
@@ -56,31 +48,18 @@ import { toGatewayProjectFileResource, projectChats, useWebProjects, type WebPro
 import { getGatewayUrl } from "@/lib/gateway";
 import { SharedWithMeNav } from "./chat/SharedWithMeNav";
 import { ShellChatCollaboration } from "./chat/ShellChatCollaboration";
-import { ChatAttachments, ChatContextMenu } from "@matrix-os/ui";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { normalizeChatFileReference, type FileResourceRef, resolveChatMessageLink } from "@matrix-os/contracts";
-import { ChatFilePanel, loadChatFile } from "./chat/ChatFilePanel";
+import { ChatFilePanel } from "./chat/ChatFilePanel";
 import type {
   CanonicalChatApprovalDecision,
   CanonicalChatModelSelection,
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { botTranscriptPlacement, BotTranscriptRunState, BotTranscriptFallback, BotTranscriptMessages, BotTranscriptLayout, BotScheduledInputText } from "./BotTranscriptState";
-import {RoutineMessageMeta,RoutineMessageReadNotice,ScheduledMessageMeta} from "@matrix-os/ui";
+import { botTranscriptPlacement, BotTranscriptFallback, BotTranscriptLayout } from "./BotTranscriptState";
+import { RoutineMessageReadNotice } from "@matrix-os/ui";
 import { type ChatMessage, groupMessages } from "@/lib/chat";
-import {
-  Conversation,
-  ConversationContent,
-  ConversationScrollButton,
-} from "@/components/ai-elements/conversation";
-import {
-  Message,
-  MessageContent,
-} from "@/components/ai-elements/message";
-import { SuggestionChips } from "@/components/ai-elements/suggestions";
-import { getMessageSuggestions } from "@/components/ai-elements/suggestions-utils";
-import { ToolCallGroup } from "@/components/ToolCallGroup";
 import { Button } from "@/components/ui/button";
 import { ShellNotificationCard } from "@/components/ShellNotificationCard";
 import { useNotificationChatPresence } from "@/components/notifications/NotificationChatPresence";
@@ -99,12 +78,8 @@ import {
   WebProviderDriverIcon,
   useChatProviderState,
 } from "./chat-app-provider-setup";
+import { WebChatSessionHeader, useWebChatTabChrome, type WebChatSessionHeaderActions, type WebChatSessionHeaderState } from "./chat/WebChatSessionHeader";
 import {
-  CanonicalApprovalMessage,
-  canonicalApproval,
-} from "./chat/CanonicalApprovalMessage";
-import {
-  ChatTitleEditor,
   RenameableConversationRow,
   type RenameableConversation,
 } from "./chat/ChatTitleRename";
@@ -121,12 +96,6 @@ import {
 
 type ConversationMeta = RenameableConversation;
 const MAX_REMEMBERED_DELETIONS = 200;
-
-function loadShellChatImage(src: string) {
-  const path = new URL(src, "https://matrix.invalid").searchParams.get("path");
-  if (!path) return Promise.reject(new Error("InvalidChatImage"));
-  return loadChatFile(path);
-}
 
 const HERMES_SETUP_STORAGE_KEY = "matrix:hermes-setup";
 
@@ -247,6 +216,8 @@ interface ChatAppProps {
     action: CanonicalProviderSetupAction,
   ) => void;
   mobile?: boolean;
+  /** A Web Studio Chat tab (Figma 3b.2): Studio's sidebar owns navigation, so no rail, and the Studio composer. */
+  studioTab?: { computerLabel?: string };
 }
 
 export function ChatApp(props: ChatAppProps) {
@@ -286,7 +257,7 @@ function ChatAppContent({
   composerDraftRequest,
   onComposerDraftConsumed,
   onProviderSetupAction,
-  mobile = false,
+  mobile = false, studioTab,
   // react-doctor-disable-next-line react-doctor/prefer-useReducer -- these useState fields are independent UI concerns with separate update sites and lifecycles, not one related state machine.
 }: ChatAppProps) {
   // Explicit computer changes take effect immediately. The fallback is fixed
@@ -348,7 +319,7 @@ function ChatAppContent({
   const botDraftNavigation = useWebBotDraftNavigation({client:summaryClient,identityKey:authorityKey ?? projectGatewayUrl,scope:composerScope,sourceChatId:sessionId,newChatSequence,seed:composer.seedChatDraft,open:onSwitchConversation,
     restore:source=>{ agentsNavigation?.close(); if(source.chatId) switchConversation(source.chatId); else {setNewChatSequence(source.sequence);setAgentDraftRequest(null);createChat();} },
   });
-  const [sidebarOpen, setSidebarOpen] = useState(!mobile);
+  const [sidebarOpen, setSidebarOpen] = useState(!mobile && !studioTab);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchCenter, setSearchCenter] = useState<number>();
   const [searchBounds, setSearchBounds] = useState<{left:number;right:number}>();
@@ -410,7 +381,6 @@ function ChatAppContent({
   };
   const [sourceFilter, setSourceFilter] = useState<ChatImportSourceFilterValue>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
   const [providerSetupError, setProviderSetupError] = useState<string | null>(null);
   const collaborationViewKey = collaborationView ? JSON.stringify(collaborationView) : null;
   const [sharedMetadata, setSharedMetadata] = useState<{
@@ -461,7 +431,7 @@ function ChatAppContent({
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
-  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls }); const recoveryFork = useWebRecoveryFork(sessionId, onSwitchConversation);
+  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls, projectId: chatProjectId }); const recoveryFork = useWebRecoveryFork(sessionId, onSwitchConversation);
   const agentProviderCatalog = useMemo(() => createAgentProviderCatalogSource({
     catalog: providerState.catalog,
     hasTrustedCatalog: providerState.hasTrustedCatalog,
@@ -500,13 +470,6 @@ function ChatAppContent({
   const touchIcon = mobile ? "size-9" : "size-8";
   const grouped = groupMessages(messages);
   const botTranscript = botTranscriptPlacement(grouped);
-  const waitingTool = grouped.flatMap((group) => {
-    if (group.type !== "message") return [];
-    const approval = canonicalApproval(group.message);
-    if (!approval || approval.browserApproval) return [];
-    const view = supervisedToolApproval(approval);
-    return view?.kind === "waiting" ? [{ id: approval.approvalId, bar: view.bar }] : [];
-  })[0] ?? null;
   const approvalPermissionMode = directBotId ? botPresentation?.permissionMode : providerState.selected?.permissionMode;
   const onApprovalPermissionMode = !directBotId && providerState.selected?.permissionModes.includes("full_access")
     ? providerState.selectPermissionMode
@@ -627,16 +590,12 @@ function ChatAppContent({
   const projectRefreshVersion = JSON.stringify([projectArchiveVersion, navigationUpdatedAt, chatChangeRevision, chatRunStatusChange?.revision, sessionId, activeRunId]);
   const renderRailRow = (conv: ConversationMeta) => <ChatRailOrderItem key={conv.id} id={conv.id} kind="chat" group={webChatLifecycleGroup(conv)}>{renderConversationRow(conv)}</ChatRailOrderItem>;
 
-  useWebChatRowShortcuts({ active: active && !mobile && !searchOpen && !archivesOpen, record: conversations.find(conv => conv.id === sessionId),
+  useWebChatRowShortcuts({ active: active && !mobile && !studioTab && !searchOpen && !archivesOpen, record: conversations.find(conv => conv.id === sessionId),
     archive: onArchiveConversation ? archiveChat : undefined,
     pin: chatRowActions ? conv => { void chatRowActions.pin(conv.id, !conv.canonicalRecord?.chat.userState?.pinned).then(done => { if (done) historyChanged(); }); } : undefined,
     rename: onRenameConversation ? conv => setEditingChat({id:conv.id,source:"rail"}) : undefined,
     read: onUpdateReadState ? conv => { void onUpdateReadState(conv.id, conv.readState?.unread ? {type:"mark_read",throughSeq:conv.readState.latestIncomingSeq,baseVersion:conv.readState.version} : {type:"mark_unread"}); } : undefined,
   });
-  const suggestions = getMessageSuggestions(messages);
-  const latestReply = messages.findLast(message => !message.tool && (message.role === "user" || message.role === "assistant"));
-  const followUp = latestReply?.role === "assistant" && latestReply.suggestedFollowUp
-    ? { messageId: latestReply.id, text: latestReply.suggestedFollowUp } : undefined;
 
   const setupAnswer = Boolean(projectSetup.introduction || projectSetup.active);
   const setupView = setupAnswer || Boolean(projectSetup.draft);
@@ -662,23 +621,52 @@ function ChatAppContent({
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} chatId={sessionId} studio={Boolean(studioTab)} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
-  const sidebarToggle = mobile && sidebarOpen ? null : (
+  // A Studio tab has no rail: Studio's sidebar holds the Chats and New chat.
+  const sidebarToggle = studioTab || (mobile && sidebarOpen) ? null : (
     <Button variant="ghost" size="icon" aria-label={sidebarOpen ? "Close Chat sidebar" : "Open Chat sidebar"} aria-expanded={sidebarOpen}
       className={`${touchIcon} shrink-0 text-muted-foreground hover:text-foreground`} onClick={() => setSidebarOpen(!sidebarOpen)}>
       {sidebarOpen ? <PanelLeftOpenIcon className="size-4" /> : <PanelLeftCloseIcon className="size-4" />}
     </Button>
   );
+  const headerNewChat = !sidebarOpen && !studioTab
+    ? <Button variant="ghost" size="icon" className={`${touchIcon} text-muted-foreground hover:text-foreground`} onClick={onNewChat} title="New chat"><PlusIcon className="size-4" /></Button>
+    : null;
   const projectControl = onSetChatProject && !collaborationView && !directBotId
     ? <WebChatProjectPicker projectId={chatProjectId} projects={webProjects} connected={connected} disabled={Boolean(activeRunId)} onSelect={onSetChatProject} />
     : undefined;
   const queuePanel = <WebChatQueuedTurns key={`queue:${sessionId ?? "new"}`} turns={queuedTurns} canSteer={canSteerQueuedTurns}
     onCancel={onCancelQueuedTurn} onSteer={onSteerQueuedTurn} />;
+  const chatProject = webProjects.projects.find(project => project.id === chatProjectId || project.slug === chatProjectId);
+  const composerProps: WebChatComposerProps = { leadingControls: studioTab ? undefined : projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope,
+    driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
+    ...(studioTab ? { studio: { contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
+      providerState={composerToolbar ? providerState : undefined} /> } } : {}) };
+  const sessionHeader: WebChatSessionHeaderState = { mobile, chatId: sessionId, title: activeConversationTitle,
+    setup: setupAnswer && (!sessionId || !activeConversationTitle), editing: editingChat?.source === "header" && editingChat.id === sessionId,
+    renamePending, canRename: Boolean(onRenameConversation), connected, inspector: Boolean(!mobile && !collaborationView && sessionId && sideChatClient),
+    inspectorOpen, sharedView: Boolean(collaborationView), sharedTitle: activeSharedMetadata?.title, sharedRole: activeSharedMetadata?.role };
+  const sessionHeaderActions: WebChatSessionHeaderActions = {
+    startRename: () => { if (sessionId && activeConversationTitle) setEditingChat({ id: sessionId, source: "header" }); },
+    cancelRename: () => setEditingChat(null),
+    commitRename: (title) => {
+      if (!sessionId || !onRenameConversation || renamePending) return;
+      setRenamePending(true);
+      void onRenameConversation(sessionId, title, version => rememberRenamedTitle(sessionId, title, version)).then((saved) => {
+        if (saved) { setEditingChat(null); setSearchRefreshVersion(version => version + 1); }
+      }).catch((error: unknown) => {
+        console.warn("[chat] Rename failed:", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => setRenamePending(false));
+    },
+    toggleInspector: () => setInspectorOpen(value => !value),
+  };
+  const sessionHeaderHosted = useWebChatTabChrome({ enabled: Boolean(studioTab), state: sessionHeader, actions: sessionHeaderActions,
+    collaborationSlot: setCollaborationHeaderContainer, projectName: chatProject?.name ?? focusedProject?.name, computerLabel: studioTab?.computerLabel });
 
   return (
-    <div ref={rootRef} data-chat-notification-host className="chat-web-design relative flex h-full bg-background antialiased" onClickCapture={(event) => {
+    <div ref={rootRef} data-chat-notification-host className={`chat-web-design relative flex h-full antialiased ${studioTab ? "" : "bg-background"}`} onClickCapture={(event) => {
       const element = event.target instanceof Element ? event.target : null;
       const anchor = element?.closest("a");
       const code = element?.closest("code");
@@ -702,7 +690,7 @@ function ChatAppContent({
         </ShellNotificationPortal>
       )}
       {/* Sidebar */}
-      <ChatRailOrderContext.Provider value={{manual:!mobile,move:railOrder.move,chatIds:railOrder.manualIds,scopeKey:railOrder.scopeKey}}><aside data-rail-order-root aria-busy={navigationFresh===false}
+      {studioTab ? null : <ChatRailOrderContext.Provider value={{manual:!mobile,move:railOrder.move,chatIds:railOrder.manualIds,scopeKey:railOrder.scopeKey}}><aside data-rail-order-root aria-busy={navigationFresh===false}
         className={`z-20 flex flex-col border-r border-sidebar-border bg-background text-foreground backdrop-blur transition-all duration-200 ease-out ${
           sidebarOpen
             ? mobile ? "absolute inset-y-0 left-0 w-[min(86vw,320px)] shadow-2xl" : "w-[240px]"
@@ -789,7 +777,7 @@ function ChatAppContent({
           </div>
         </ScrollArea>
         <DeleteChatDialog {...deleteChat.dialog} />
-      </aside></ChatRailOrderContext.Provider>
+      </aside></ChatRailOrderContext.Provider>}
 
       {!mobile && searchOpen ? <WebChatSearchDialog key={JSON.stringify([authorityKey, projectGatewayUrl])} client={pageClient} search={searchConversations}
         recent={conversations.flatMap(item => item.canonicalRecord ? [item.canonicalRecord] : [])} projects={webProjects.projects} centerX={searchCenter} bounds={searchBounds}
@@ -801,74 +789,9 @@ function ChatAppContent({
       <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
         providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
       <main ref={setBotDetailsContainer} className="matrix-bot-chat-layout @container/bot-chat relative flex flex-1 flex-col min-w-0" style={{ display: archivesOpen && !mobile ? "none" : undefined }}>
-        {/* Top bar */}
-        {(!directBotId || collaborationView) ? <header data-slot="chat-session-header" className={`flex items-center gap-2 px-3 ${mobile ? "surface-glass min-h-14 border-b" : "min-h-12"}`}>
-          {windowControls}{sidebarToggle}
-          {!sidebarOpen && (
-            <>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={`${touchIcon} text-muted-foreground hover:text-foreground`}
-                onClick={onNewChat}
-                title="New chat"
-              >
-                <PlusIcon className="size-4" />
-              </Button>
-            </>
-          )}
-          {/* Electron Desktop's pane title: the Chat name on the left; the model lives in the composer. */}
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center">
-              <div className="min-w-0 flex-1 text-left text-[15px] font-medium text-foreground">
-                {collaborationView ? (
-                  <span className="block truncate px-1.5">
-                    {activeSharedMetadata?.title ?? "Chat"}
-                  </span>
-                ) : setupAnswer && (!sessionId || !activeConversationTitle) ? (
-                  <span className="block truncate px-1.5">Project setup</span>
-                ) : editingChat?.source === "header" && editingChat.id === sessionId && activeConversationTitle ? (
-                  <ChatTitleEditor
-                    title={activeConversationTitle}
-                    pending={renamePending}
-                    onCancel={() => setEditingChat(null)}
-                    onCommit={(title) => {
-                      if (!sessionId || !onRenameConversation || renamePending) return;
-                      setRenamePending(true);
-                      void onRenameConversation(sessionId, title, version => rememberRenamedTitle(sessionId, title, version)).then((saved) => {
-                        if (saved) { setEditingChat(null); setSearchRefreshVersion(version => version + 1); }
-                      }).catch((error: unknown) => {
-                        console.warn("[chat] Rename failed:", error instanceof Error ? error.name : "UnknownError");
-                      }).finally(() => setRenamePending(false));
-                    }}
-                  />
-                ) : sessionId && activeConversationTitle ? (
-                  <button
-                    type="button"
-                    aria-label={`Rename ${activeConversationTitle}`}
-                    title={activeConversationTitle}
-                    disabled={!onRenameConversation || renamePending}
-                    className={`max-w-full truncate rounded px-1.5 py-0.5 text-left text-[15px] font-medium text-foreground outline-none enabled:hover:bg-[var(--bg-hover)] enabled:focus-visible:ring-2 enabled:focus-visible:ring-primary/40 ${mobile ? "min-h-11 py-2" : ""}`}
-                    onClick={() => sessionId && activeConversationTitle && setEditingChat({ id: sessionId, source: "header" })}
-                  >
-                    {activeConversationTitle}
-                  </button>
-                ) : null}
-                {collaborationView ? (
-                  <p className="truncate px-1.5 text-[10px] leading-3 text-muted-foreground">
-                    {activeSharedMetadata ? `Shared · ${activeSharedMetadata.role}` : "Shared session"}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          </div>
-          {!collaborationView && sessionId ? <ChatSharing key={sessionId} chatId={sessionId} /> : null}
-          {!mobile && !collaborationView && sessionId && sideChatClient ? <Button type="button" variant="ghost" size="sm" aria-label="Toggle chat inspector" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(value => !value)}><PanelLeftCloseIcon className="size-4 rotate-180"/></Button> : null}
-          {collaborationView ? <div ref={setCollaborationHeaderContainer} className="flex shrink-0 items-center" /> : null}
-          {!connected && (
-            <span className="text-[10px] text-destructive font-medium">Offline</span>
-          )}
-        </header> : null}
+        {/* Top bar; a Studio host shows it in its own subheader instead. */}
+        {(!directBotId || collaborationView) && !sessionHeaderHosted ? <WebChatSessionHeader leading={<>{windowControls}{sidebarToggle}{headerNewChat}</>}
+          state={sessionHeader} actions={sessionHeaderActions} collaborationSlot={setCollaborationHeaderContainer} /> : null}
         {botIdentityUnknown ? <BotBindingStatus loading={botBinding.loading || botExecution.loading} retry={() => { botBinding.retry(); botExecution.retry(); }}/> : null}
 
         {collaborationView ? (
@@ -878,10 +801,7 @@ function ChatAppContent({
         ) : <>
         {projectSetup.header}
         <BotChatPanel key={JSON.stringify([authorityKey, sessionId])} chatId={sessionId} client={agentClient} directBotId={directBotId} visible={visible} detailsContainer={botDetailsContainer}
-          headerLeading={<>
-            {windowControls}{sidebarToggle}
-            {!sidebarOpen ? <Button variant="ghost" size="icon" className={`${touchIcon} text-muted-foreground hover:text-foreground`} onClick={onNewChat} title="New chat"><PlusIcon className="size-4" /></Button> : null}
-          </>}
+          headerLeading={<>{windowControls}{sidebarToggle}{headerNewChat}</>}
           headerActions={<>
             {sessionId ? <ChatSharing key={sessionId} chatId={sessionId} /> : null}
             {!mobile && sessionId && sideChatClient ? <Button type="button" variant="ghost" size="sm" aria-label="Toggle chat inspector" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(value => !value)}><PanelLeftCloseIcon className="size-4 rotate-180"/></Button> : null}
@@ -897,8 +817,8 @@ function ChatAppContent({
         {/* Empty state or conversation */}
         <BotTranscriptLayout empty={isEmpty}>{showEmpty=>showEmpty ? (
           <><div className="mx-auto w-full max-w-[720px] px-4"><BotTranscriptFallback placement={botTranscript}/><RoutineMessageReadNotice/></div><EmptyState
-            composerProps={{ leadingControls: projectControl, toolbarControls: composerToolbar, queue: queuePanel, attachmentPolicy: attachmentPolicy.error, matrixGatewayUrl, slashInstance, slashCatalogLoading, projectSlash, isCurrentAuthority, botControls: botComposerControls, botContext: Boolean(directBotId), composer, agentClient, onOpenBotMention: botDraftNavigation.openBotMention, scope: composerScope, driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised" }}
-            composerKey={composerKey}
+            composerProps={composerProps} composerKey={composerKey}
+            studioProject={chatProject && !directBotId ? { name: chatProject.name, ...(onSetChatProject ? { onStartWithoutProject: () => onSetChatProject(null) } : {}) } : undefined}
             onSubmit={submitWithHermesSetup}
             connected={connected}
             pending={projectSetup.pending}
@@ -918,156 +838,17 @@ function ChatAppContent({
             projectHomeFullBleed={projectHome !== undefined && projectHomeView === "board"}
           /></>
         ) : (
-          <div className="relative flex flex-1 flex-col min-h-0">
-            <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too. */}
-            <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)}>
-            <Conversation className={setupView ? "min-h-0" : undefined}>
-              <ConversationContent className={setupView
-                ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
-                : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
-                <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onSwitchConversation} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
-                <BotTranscriptMessages groups={grouped}>{(group, groupIndex, scheduled) => {
-                  const id = group.type === "tool_group" ? group.messages[0]!.id : group.message.id;
-                  const inlineApprovals = routineApprovals.after.get(id);
-                  const review = inlineApprovals ? <div className="mt-5"><RoutineOriginApprovals state={routineOrigin} items={inlineApprovals} notices={false}/></div> : null;
-                  if (group.type === "tool_group") {
-                    return <div key={`tg-${id}`}><ToolCallGroup tools={group.messages} /><BotTranscriptRunState placement={botTranscript} index={groupIndex}/>{review}</div>;
-                  }
-                  const msg = group.message;
-                  const setupControls = msg.id === projectSetup.messageId ? projectSetup.controls : null;
-                  const setupReply = setupControls && projectSetup.active && projectSetup.draft?.interview && msg.role === "assistant";
-                  return (
-                    <div key={msg.id} className="group/ws5msg">
-                      {msg.id === projectSetup.messageId ? projectSetup.note : null}
-                      {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onSwitchConversation}/> : msg.role === "user" || msg.scheduledMessage ? (
-                        <Message from="user">
-                          {scheduled?<RoutineMessageMeta occurrence={scheduled}/>:msg.scheduledMessage?<ScheduledMessageMeta {...msg.scheduledMessage}/>:null}
-                          {msg.attachments?.length ? <ChatAttachments attachments={msg.attachments} open={path => openMessageFile(path, true)} loadImage={loadShellChatImage} /> : null}
-                          {msg.content.trim() ? <MessageContent className="group-[.is-user]:rounded-2xl leading-relaxed">
-                            <BotScheduledInputText text={msg.content} scheduled={Boolean(scheduled || msg.scheduledMessage)}/>
-                          </MessageContent> : null}
-                        </Message>
-                      ) : msg.metadata?.canonicalInput ? (
-                        <CanonicalChatInputForm
-                          key={`${sessionId}:${msg.id}`}
-                          request={msg.metadata.canonicalInput as CanonicalChatInputView}
-                          onSubmit={async (input) => {
-                            const request = msg.metadata!.canonicalInput as CanonicalChatInputView;
-                            return onSubmitInput ? onSubmitInput(request.runId, request.requestId, input) : false;
-                          }}
-                        />
-                      ) : directBotId && msg.role === "system" && msg.metadata?.canonicalFailureCode === "model_unavailable" ? <BotModelFailureNotice/> : msg.role === "system" && canonicalFailureInput(msg) ? (
-                        <CanonicalChatFailureMessage failure={canonicalFailureInput(msg)!} catalog={providerState.catalog} handlers={{
-                          retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
-                          open_setup_terminal: collaborationView ? undefined : openProviderSettings,
-                          select_provider: composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined,
-                          fork_chat: recoveryFork, start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
-                        }} />
-                      ) : msg.role === "system" ? (
-                        <CanonicalApprovalMessage
-                          chatId={sessionId}
-                          message={msg}
-                          browserPermissions={browserPermissions}
-                          onOpenPermissionMode={!directBotId && !collaborationView ? () => setPermissionModeRequest(value => value + 1) : undefined}
-                          submitting={(() => {
-                            const approval = canonicalApproval(msg);
-                            return approval !== null
-                              && submittingApprovalId === `${approval.runId}\0${approval.approvalId}`;
-                          })()}
-                          permissionMode={approvalPermissionMode}
-                          onPermissionMode={onApprovalPermissionMode}
-                          onTryAgain={(prompt) => { composer.setText(supervisedToolRetryDraft(composer.text, prompt)); document.querySelector<HTMLTextAreaElement>("[data-slot=chat-composer] textarea")?.focus(); }}
-                          onSubmit={onSubmitApproval ? async (runId, approvalId, decision, browserChoice) => {
-                            const submissionId = `${runId}\0${approvalId}`;
-                            setSubmittingApprovalId(submissionId);
-                            return onSubmitApproval(runId, approvalId, decision, browserChoice).then(done => { if (!done) throw new Error("ApprovalUnavailable"); }).finally(() => setSubmittingApprovalId(null));
-                          } : undefined}
-                        />
-                      ) : setupReply ? null : (
-                    <AssistantBubble
-                      content={msg.content}
-                      attachments={msg.attachments}
-                      openAttachment={path => openMessageFile(path, true)}
-                      openFile={openMessageFile}
-                      loadImage={loadShellChatImage}
-                      onAction={submitWithHermesSetup}
-                    />
-                      )}
-                    {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
-                    {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} messageText={msg.content} onOpenChat={onSwitchConversation} /> : null}
-                    <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
-                    <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
-                    {review}
-                    </div>
-                  );
-                }}</BotTranscriptMessages>
-
-                {projectSetup.introductionContent ?? (projectSetup.awaitingMessage ? (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {messages.length === 0 ? "Preparing the first question…" : "Updating project setup…"}
-                  </p>
-                ) : null)}
-                <BotTranscriptFallback placement={botTranscript}/>
-                {busy && <ChatBusyIndicator />}
-                <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.currentChanges} notices={false} label="Pending schedule changes" />
-                <RoutineOriginApprovals state={routineOrigin} items={[]} />
-              </ConversationContent>
-              <ConversationScrollButton />
-            </Conversation>
-            </WebChatBranchingScope>
-            </ChatContextMenu>
-
-            {/* Suggestions + Input */}
-            <div className={setupView ? PROJECT_SETUP_COMPOSER_CLASS :
-              `mx-auto w-full max-w-[808px] shrink-0 pt-2 ${mobile ? "px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" : "px-6 pb-5"}`}>
-              {mobile && !setupAnswer && !busy && suggestions.length > 0 && (
-                <div className="pb-3">
-                  <SuggestionChips
-                    suggestions={suggestions}
-                    onSelect={(text) => submitWithHermesSetup(text)}
-                  />
-                </div>
-              )}
-              <BrowserPermissionReminder/>
-              {waitingTool ? (
-                <SupervisedToolApprovalBar
-                  label={`Waiting for you · ${waitingTool.bar}`}
-                  onReview={() => document.getElementById(`tool-approval-${waitingTool.id}`)?.scrollIntoView({ block: "center" })}
-                />
-              ) : null}
-              <ChatInput
-                followUp={visible && sessionId && !directBotId && !waitingTool ? followUp : undefined}
-                leadingControls={projectControl}
-                toolbarControls={composerToolbar}
-                queue={queuePanel}
-                attachmentPolicy={attachmentPolicy.error}
-                matrixGatewayUrl={matrixGatewayUrl}
-                slashInstance={slashInstance}
-                slashCatalogLoading={slashCatalogLoading}
-                projectSlash={projectSlash}
-                isCurrentAuthority={isCurrentAuthority}
-                botContext={Boolean(directBotId)}
-                botControls={botComposerControls}
-                driveContextEnabled={!botIdentityUnknown && !directBotId && providerState.selected?.supportsCompanyDriveContext === true}
-                onOpenBotMention={botDraftNavigation.openBotMention}
-                key={composerKey} composer={composer} agentClient={agentClient} scope={composerScope} botConsentResources={botExecution.consentResources} botRequiresFullAccess={botPresentation?.requiresFullAccess} permissionMode={directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised"}
-                connected={connected && (setupAnswer ? projectSetup.canAnswer : providerReady)}
-                busy={busy || projectSetup.pending}
-                activeRunId={activeRunId}
-                onAbortCurrent={onAbortCurrent}
-                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : sendWithWebReply(sessionId, options, (prepared) => submitWithHermesSetup(text, files, prepared))}
-                draftRequest={activeDraftRequest}
-                onDraftConsumed={consumeDraftRequest}
-                setupAnswer={setupAnswer}
-                placeholder={projectSetup.placeholder}
-                unavailablePlaceholder={!setupAnswer && !providerState.loading && !providerReady
-                  ? "Write or dictate a draft — connect a harness to send"
-                  : undefined}
-                attachmentsEnabled={!botIdentityUnknown && attachmentPolicy.enabled && !setupAnswer}
-              />
-            </div>
-          </div>
+          <WebChatConversationColumn sessionId={sessionId} messages={messages} grouped={grouped} busy={busy} visible={visible} mobile={mobile}
+            connected={connected} activeRunId={activeRunId} onAbortCurrent={onAbortCurrent} composerProps={composerProps} composerKey={composerKey}
+            draftRequest={activeDraftRequest} onDraftConsumed={consumeDraftRequest} providerReady={providerReady} providerLoading={providerState.loading}
+            catalog={providerState.catalog} attachmentsEnabled={!botIdentityUnknown && attachmentPolicy.enabled} botIdentityUnknown={botIdentityUnknown}
+            directBotId={directBotId} projectSetup={projectSetup} setupView={setupView} setupAnswer={setupAnswer} botTranscript={botTranscript}
+            routineOrigin={routineOrigin} routineApprovals={routineApprovals} submit={submitWithHermesSetup} onOpenChat={onSwitchConversation}
+            openMessageFile={openMessageFile} browserPermissions={browserPermissions} onSubmitInput={onSubmitInput} onSubmitApproval={onSubmitApproval}
+            onRetryTurn={onRetryTurn} recoveryFork={recoveryFork} onStartNewChat={() => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id))}
+            onSelectProvider={composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined}
+            onOpenPermissionMode={() => setPermissionModeRequest(value => value + 1)}
+            approvalPermissionMode={approvalPermissionMode} onApprovalPermissionMode={onApprovalPermissionMode} />
         )}</BotTranscriptLayout>
         </BotChatPanel>
         </>}

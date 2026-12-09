@@ -4,7 +4,8 @@ import { createPreviewStartupAcknowledgement } from "./preview-pair-startup-ack"
 import { acknowledgeReopenedPreview } from "./preview-pair-reopen";
 import { createPreviewWindowReopener } from "./preview-pair-window";
 import { initializeDesktopPreview } from "./preview-pair-startup";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, MessageChannelMain, nativeTheme, Notification, safeStorage, screen, session, shell, webContents, type IpcMainInvokeEvent } from "electron";
+import { applyWindowAppearance } from "./platform/window-appearance";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { createDesktopNotificationRuntime } from "./notification-runtime";
@@ -198,6 +199,7 @@ let installedAppsDrained = false;
 let drainingInstalledApps = false;
 let disposeNotifications: (() => void) | null = null;
 let closeCodingAgentThreadEvents: (() => void) | null = null;
+let readyToInstallUpdate: (() => boolean) | undefined;
 let handleUpdateBeforeQuit: ((event: { preventDefault(): void }) => void) | null = null;
 let handleAnalyticsBeforeQuit: ((event: { preventDefault(): void }) => boolean) | null = null;
 let completePendingAnalyticsFlush: (() => void) | null = null;
@@ -622,6 +624,8 @@ if (!gotLock) {
         })("matrix-browser", { url: "/api/apps/browser-lab/session", init: { method: "POST", body: "{}" } }, "browser-lab"),
       });
       const updater = createUpdater({
+        drainForUpdate: () => chatgptPlan?.drainForUpdate(),
+        resumeAfterUpdateFailure: () => chatgptPlan?.resumeAfterUpdateFailure(),
         onAvailable: (version) => {
           console.info(`[updates] downloading Matrix OS ${version}`);
         },
@@ -640,6 +644,7 @@ if (!gotLock) {
           });
         },
       }, { previewContext: previewContext ?? undefined });
+      readyToInstallUpdate = () => updater.status() === "ready" || updater.isInstallStarted();
       handleUpdateBeforeQuit = createUpdateAwareBeforeQuit({
         status: () => updater.status(),
         isInstallStarted: () => updater.isInstallStarted(),
@@ -930,6 +935,7 @@ if (!gotLock) {
           if (mainWindow.isMaximized()) mainWindow.unmaximize();
           else mainWindow.maximize();
         },
+        setWindowAppearance: (appearance) => applyWindowAppearance(appearance, { nativeTheme, windows: () => BrowserWindow.getAllWindows() }),
         setTitlebarOverlay: (colors) => {
           if (process.platform !== "win32" || !mainWindow || mainWindow.isDestroyed()) return;
           mainWindow.setTitleBarOverlay({ ...colors, height: WINDOWS_TITLEBAR_HEIGHT });
@@ -1166,7 +1172,9 @@ if (!gotLock) {
       event.preventDefault();
       if (!drainingPlan) {
         drainingPlan = true;
-        void chatgptPlan.dispose().catch((error: unknown) => logMainError("subscription cleanup failed", error))
+        const service = chatgptPlan;
+        const drain = readyToInstallUpdate?.() ? service.drainForUpdate() : Promise.resolve();
+        void drain.then(() => service.dispose()).catch((error: unknown) => logMainError("subscription cleanup failed", error))
           .finally(() => { planDrained = true; app.quit(); });
       }
       return;

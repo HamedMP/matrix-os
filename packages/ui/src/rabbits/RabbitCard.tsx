@@ -36,7 +36,7 @@ export function RabbitCard({ rabbit, now, stale = false, onOpen, onIntent, menu 
       <button type="button" className="matrix-rabbit-card-open" aria-label={label} disabled={!onOpen}
         onClick={() => onOpen?.(rabbit)} onPointerEnter={startIntent} onPointerLeave={cancelIntent} onFocus={startIntent} onBlur={cancelIntent} />
       <header className="matrix-rabbit-card-head">
-        <RabbitAvatar look={rabbit.look} size={48} />
+        <RabbitAvatar look={rabbit.look} size={56} />
         <div className="matrix-rabbit-card-title">
           <span className="matrix-rabbit-card-name">{rabbit.name}</span>
           <span className="matrix-rabbit-card-role">{rabbit.career}</span>

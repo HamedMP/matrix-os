@@ -1,6 +1,7 @@
 import fc from "fast-check";
+import { sql } from "kysely";
 import { describe, expect, it } from "vitest";
-import type { ApprovalDecision, ApprovalState } from "@matrix-os/contracts/agents-orchestration";
+import { APPROVAL_HOOK_LEASE_MS, type ApprovalDecision, type ApprovalState } from "@matrix-os/contracts/agents-orchestration";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { createInboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
 import { createApprovalsService } from "../../../packages/gateway/src/agents/approvals-service.js";
@@ -10,7 +11,8 @@ import { createAgentsTestDb, OWNER } from "./support.js";
  * Model-based test of the real approvals service against the TLA+ model
  * (specs/2782-agents-orchestration/models/ApprovalLifecycle.tla): random
  * interleavings of reads, decisions from three surfaces, replays, the hold
- * passing, the pane answering, the bridge applying and the sweep. After every
+ * passing, the hook's lease lapsing and being renewed by a poll, the pane
+ * answering, the bridge applying and the sweep. After every
  * step the service must agree with the model and keep its invariants.
  */
 const SURFACES = ["studio", "phone", "channel"] as const;
@@ -20,6 +22,7 @@ type Command =
   | { kind: "decide"; surface: Surface; decision: ApprovalDecision }
   | { kind: "replay"; surface: Surface }
   | { kind: "holdPasses" }
+  | { kind: "leaseLapses" }
   | { kind: "pane" }
   | { kind: "bridge" }
   | { kind: "sweep" }
@@ -30,6 +33,7 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   fc.record({ kind: fc.constant("decide" as const), surface: fc.constantFrom(...SURFACES), decision: fc.constantFrom<ApprovalDecision>("allow_once", "allow_session", "deny") }),
   fc.record({ kind: fc.constant("replay" as const), surface: fc.constantFrom(...SURFACES) }),
   fc.constant({ kind: "holdPasses" as const }),
+  fc.constant({ kind: "leaseLapses" as const }),
   fc.constant({ kind: "pane" as const }),
   fc.constant({ kind: "bridge" as const }),
   fc.constant({ kind: "sweep" as const }),
@@ -46,7 +50,7 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
       const fixture = await createAgentsTestDb();
       try {
         await bootstrapAgentsDatabase(fixture.db);
-        let clock = Date.parse("2026-12-08T03:00:00Z");
+        let clock = Date.now();
         const now = () => new Date(clock);
         const service = createApprovalsService({ db: fixture.db, inbox: createInboxService({ db: fixture.db, now }), computerId: "main", now });
         const approval = await service.register(OWNER, { ...TAB, title: "Claude Code" }, {
@@ -60,7 +64,11 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
         let winner: Surface | null = null;
         const base = new Map<Surface, number>();
         let bridgeRevision = 0;
-        let holdPassed = false;
+        // The hold and the hook lease are deadlines on the model's clock; a poll renews the lease.
+        const holdUntil = clock + 60_000;
+        let leaseUntil = clock + APPROVAL_HOOK_LEASE_MS;
+        const holdPassed = () => clock >= holdUntil;
+        const due = () => holdPassed() || clock >= leaseUntil;
         for (const step of commands) {
           const current = await service.get(OWNER, approval.id);
           if (TERMINAL.has(state)) expect(current.state).toBe(state);
@@ -72,7 +80,14 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
               const seen = base.get(step.surface);
               if (seen === undefined) break;
               const request = { decision: step.decision, actionDigest: DIGEST, sessionGeneration: "g", revision: seen, clientRequestId: `client-${step.surface}`, device: step.surface };
-              const shouldWin = state === "pending" && seen === current.revision && !holdPassed;
+              const shouldWin = state === "pending" && seen === current.revision && !due();
+              if (state === "pending" && due()) {
+                // The decision write uses the database clock, so reflect elapsed model
+                // time on the persisted deadline as well as in the application clock.
+                await fixture.db.updateTable("agent_approvals")
+                  .set({ hook_lease_until: sql<Date>`clock_timestamp() - interval '1 second'` })
+                  .where("id", "=", approval.id).execute();
+              }
               const result = await service.decide(OWNER, approval.id, request, { kind: "human", via: "studio", device: step.surface }).then(
                 (value) => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, error }));
               if (shouldWin) {
@@ -85,6 +100,8 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
               } else {
                 expect(result.ok).toBe(false);
                 if (!result.ok) expect(result.error).toMatchObject({ code: "stale_approval" });
+                // Refused because the hold passed or the hook stopped waiting: the card says so at once.
+                if (state === "pending" && due()) state = "expired";
               }
               break;
             }
@@ -95,15 +112,21 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
               }
               break;
             case "holdPasses":
-              if (!holdPassed) { clock += 61_000; holdPassed = true; }
+              if (!holdPassed()) clock += 61_000;
+              break;
+            case "leaseLapses":
+              // No poll for longer than the lease (the hook is gone, or only slow).
+              clock += APPROVAL_HOOK_LEASE_MS + 1_000;
               break;
             case "pane":
-              await service.paneResolved(OWNER, TAB, "g");
+              await service.paneResolved(OWNER, TAB, "g", [approval.requestId]);
               if (state === "pending") state = "resolved_elsewhere";
               break;
             case "bridge": {
               const answer = await service.await(OWNER, approval.id, { ...TAB, requestId: "model" }, 0);
-              if (state === "pending" && holdPassed) state = "expired";
+              if (state === "pending" && holdPassed()) state = "expired";
+              // A poll within the hold is the hook's proof of life, even after its lease lapsed.
+              else if (state === "pending") leaseUntil = clock + APPROVAL_HOOK_LEASE_MS;
               if (answer.state === "decided" && answer.decision) {
                 bridgeRevision = answer.revision;
                 await service.applied(OWNER, approval.id, { ...TAB, requestId: "model" }, bridgeRevision);
@@ -113,10 +136,10 @@ describe("approvals service matches the TLA+ approval lifecycle", () => {
             }
             case "sweep":
               await service.sweep(OWNER);
-              if (state === "pending" && holdPassed) state = "expired";
+              if (state === "pending" && due()) state = "expired";
               break;
             case "decidedExpires":
-              clock += 31 * 60_000; holdPassed = true;
+              clock += 31 * 60_000;
               await service.sweep(OWNER);
               if (state === "decided") state = "stale";
               if (state === "pending") state = "expired";

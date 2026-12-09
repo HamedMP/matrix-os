@@ -5,6 +5,11 @@ export interface SharedBrowserApprovalRequest {
   binding: SharedBrowserBinding;
   action: SharedBrowserAction;
   signal: AbortSignal;
+  /**
+   * Section 84: the broker's record that the run's gate allowed exactly this action (set by the broker from
+   * `gateRiskyStep` / `awaitDecision`, never from tool input). With it the Chat control skips only its prompt.
+   */
+  gateDecision?: { verdict: "allow"; actionDigest: string; approvalId: string | null };
 }
 /** Created by the Gateway at lease registration, never by browser tool input. */
 export interface SharedBrowserSupervisedPolicy {

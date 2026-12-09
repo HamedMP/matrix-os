@@ -86,7 +86,7 @@ it("keeps Claude's official browser flow in its independent native card and out 
  await waitFor(()=>expect(client.capabilities).toHaveBeenCalled());
  expect(within(subscriptions).queryByText(/Claude/)).toBeNull();
  expect(within(subscriptions).queryByRole("button",{name:"Connect Claude"})).toBeNull();
- expect(within(subscriptions).queryByRole("region",{name:"Claude Code Bot authorization"})).toBeNull();
+ expect(within(subscriptions).queryByRole("region",{name:"Claude Code rabbit permissions"})).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:/^Claude Code/}));
  fireEvent.click(screen.getByRole("button",{name:/Claude account · Sign in in browser/}));
  await waitFor(()=>expect(client.startConnection).toHaveBeenCalledWith(expect.objectContaining({harnessInstanceId:"claude",optionId:option.id}),expect.any(AbortSignal)));
@@ -100,7 +100,7 @@ it("does not promise excluded Matrix ChatGPT consent or offer read-only subscrip
  const subscriptions=screen.getByRole("region",{name:"Your subscriptions"});
  expect(within(subscriptions).queryByRole("button",{name:"Connect Codex"})).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:/^Codex/}));
- expect(screen.queryByText("Use for Bots")).toBeNull();
+ expect(screen.queryByText("Use for rabbits")).toBeNull();
  expect(client.botConnections.connections).not.toHaveBeenCalled();
 });
 it("rejects late previous-Computer capabilities rather than reintroducing Connect", async () => {

@@ -7,11 +7,13 @@ import type {
   CanonicalProviderInstanceDescriptor,
   CanonicalProviderSetupAction,
 } from "@matrix-os/contracts";
-import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
 import { ChatEffortControl, findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
 import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
+import { useDesktopChatDictation } from "./use-desktop-chat-dictation";
+import { ChatDictationEditorSlot, ChatDictationMicButton } from "@matrix-os/ui/chat/dictation";
 import * as Popover from "@radix-ui/react-popover";
 import { AtSign } from "lucide-react";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
@@ -221,8 +223,9 @@ export function SharedChatComposer({
   const editorRef = useRef<ComposerPromptEditorHandle>(null);
   const [cursor, setCursor] = useState(value.length);
   const speechDraft = useConnectedDesktopSpeechInput(speech);
-  const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
   const studioChat = useDesktopStudioV2Chat() === true;
+  const dictation = useDesktopChatDictation({ studioChat: studioChat && !setupAnswer, disabled, editorRef });
+  const speechActive = (speechDraft ? platformSpeechControlState(speechDraft).active : false) || Boolean(dictation?.active);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const computerLabel = useRuntimeComputers((state) => studioChat
     ? state.computers.find((computer) => computer.runtimeSlot === runtimeSlot)?.label
@@ -598,7 +601,7 @@ export function SharedChatComposer({
         maxLength={maxLength}
         placeholder={composerPlaceholder}
         ariaLabel={ariaLabel}
-        editor={(
+        editor={(<ChatDictationEditorSlot dictation={dictation}>
           <ChatFollowUpEditor suggestion={suggestion}>
             <ComposerPromptEditor
               ref={editorRef}
@@ -619,7 +622,7 @@ export function SharedChatComposer({
               focusRequestId={focusRequestId}
             />
           </ChatFollowUpEditor>
-        )}
+        </ChatDictationEditorSlot>)}
         attachments={attachments || projectSkillDraft.paths.length || btw?.reply ? (
           <>
             {btw?.reply ? <div className="pt-2"><ReplyChip label={btw.reply.label} onClear={btw.reply.clear} /></div> : null}
@@ -631,7 +634,7 @@ export function SharedChatComposer({
         ) : null}
         footer={footer || btw?.sheet ? <>{footer}{btw?.sheet}</> : undefined}
         status={speechDraft ? <ChatSpeechQuotaStatus speech={speechDraft} /> : undefined}
-        controls={(
+        controls={dictation?.active ? null : (
           <>
             {canAttach || (studioChat && onAttach) ? <ChatComposerAttachButton studio={studioChat} disabled={disabled || !canAttach}
               title={canAttach ? undefined : selection ? "Attachments are unavailable in this chat" : "Choose a model to attach files"}
@@ -642,7 +645,7 @@ export function SharedChatComposer({
             {studioChat ? null : leadingControls}
           </>
         )}
-        trailingControls={(
+        trailingControls={dictation?.active ? null : (
           <>
             {!studioChat && speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
             {runActions}
@@ -663,7 +666,9 @@ export function SharedChatComposer({
             <ChatComposerOptionControls controls={optionControls} openRequest={permissionModeRequest} menuSide={menuSide} />
             {planControl}
             {memorySwitch}
-            {studioChat && speechDraft ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : null}
+            {dictation ? <ChatDictationMicButton dictation={dictation} disabled={disabled || busy} />
+              : studioChat ? speechDraft && chatSpeechControlVisible(speechDraft)
+              ? <ChatSpeechInputButton speech={speechDraft} disabled={disabled || busy} /> : <DictationUnavailableButton /> : null}
           </>
         )}
       />

@@ -13,6 +13,8 @@ export interface RabbitDetailRow {
   action_overrides: Record<string, { rule: "allow" | "ask" | "deny"; thresholdMicroUsd?: number }>;
 }
 
+export const RABBIT_DETAIL_COLUMNS = sql`pronouns, purpose, aspirations, trait_chips, sliders, autonomy, action_overrides, work_hours`;
+
 export interface RabbitProfileFields {
   pronouns?: string | null;
   career?: string;
@@ -73,8 +75,8 @@ export class RabbitProfileRepository {
 
   async detail(ownerId: string, rabbitId: string): Promise<RabbitDetailRow | null> {
     const result = await sql<RabbitDetailRow>`
-      SELECT pronouns, purpose, aspirations, trait_chips, sliders, autonomy, action_overrides, work_hours FROM rabbit_profiles
-      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL`.execute(this.db);
+      SELECT ${RABBIT_DETAIL_COLUMNS} FROM rabbit_profiles
+      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND scope = 'personal' AND archived_at IS NULL`.execute(this.db);
     return result.rows[0] ?? null;
   }
 
@@ -127,20 +129,22 @@ export class RabbitProfileRepository {
     ].filter((value) => value !== null);
     const result = await sql<{ revision: number | string }>`
       UPDATE rabbit_profiles SET ${sql.join(sets)}
-      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL AND revision = ${baseRevision}
+      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND scope = 'personal' AND archived_at IS NULL AND revision = ${baseRevision}
       RETURNING revision`.execute(db);
     if (result.rows[0]) return { kind: "ok", row: { revision: Number(result.rows[0].revision) } };
     return (await this.exists(ownerId, rabbitId, db)) ? { kind: "conflict" } : { kind: "not_found" };
   }
 
   async exists(ownerId: string, rabbitId: string, db: Kysely<unknown> | Transaction<unknown> = this.db): Promise<boolean> {
-    const result = await sql`SELECT 1 FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL`.execute(db);
+    const result = await sql`SELECT 1 FROM rabbit_profiles
+      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND scope = 'personal' AND archived_at IS NULL`.execute(db);
     return result.rows.length > 0;
   }
 
   async revision(ownerId: string, rabbitId: string): Promise<number | null> {
     const result = await sql<{ revision: string | number }>`
-      SELECT revision FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL`.execute(this.db);
+      SELECT revision FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId}
+        AND scope = 'personal' AND archived_at IS NULL`.execute(this.db);
     return result.rows[0] ? Number(result.rows[0].revision) : null;
   }
 
@@ -148,10 +152,16 @@ export class RabbitProfileRepository {
   async consumeRevision(ownerId: string, rabbitId: string, baseRevision: number, now: string): Promise<"ok" | "conflict" | "not_found"> {
     const result = await sql<{ revision: string | number }>`
       UPDATE rabbit_profiles SET revision = revision + 1, updated_at = ${now}
-      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL AND revision = ${baseRevision}
+      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND scope = 'personal' AND archived_at IS NULL AND revision = ${baseRevision}
       RETURNING revision`.execute(this.db);
     if (result.rows.length > 0) return "ok";
     return await this.revision(ownerId, rabbitId) === null ? "not_found" : "conflict";
+  }
+
+  async isOrganizationRabbit(ownerId: string, rabbitId: string): Promise<boolean> {
+    const result = await sql`SELECT 1 FROM rabbit_profiles
+      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND scope = 'org'`.execute(this.db);
+    return result.rows.length > 0;
   }
 
   async instructionSync(ownerId: string, rabbitId: string): Promise<RabbitInstructionSync | null> {

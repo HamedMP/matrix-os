@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TeamRosterPageSchema, type TeamRosterPage } from "../../../packages/contracts/src/team-org.js";
 import { createTeamClient, TeamClientError, type TeamTransport } from "../../../packages/ui/src/team/team-client.js";
@@ -44,6 +44,27 @@ function membershipEvents() {
     emit: (membershipEpoch: number) => listeners.forEach((listener) => listener({ organizationId: org, membershipEpoch })),
   };
 }
+
+it("windows loaded people and keeps later pages reachable by scrolling", async () => {
+  const names = Array.from({ length: 100 }, (_, index) => `Person${index}`);
+  const first = rosterPage(names, { nextCursor: "another-page" });
+  first.organization.memberCount = names.length + 1;
+  const second = rosterPage(["Last"], { organization: first.organization });
+  const { transport } = transportReturning([first, second]);
+  render(<TeamView client={createTeamClient(transport)} organizationId={org} />);
+  await screen.findByText("Person0");
+  expect(screen.getAllByTestId("team-member").length).toBeLessThan(40);
+  fireEvent.click(screen.getByText("Show more people"));
+  const list = screen.getByRole("list", { name: "People" });
+  expect(list.tabIndex).toBe(0);
+  await waitFor(() => expect(screen.queryByText("Show more people")).toBeNull());
+  const lastOffset = Number.parseFloat((list.firstElementChild as HTMLElement).style.height) - 600;
+  fireEvent.scroll(list, { target: { scrollTop: lastOffset } });
+  const last = await within(list).findByText("Last");
+  expect(last.closest('[role="listitem"]')?.getAttribute("aria-posinset")).toBe("101");
+  expect(within(list).queryByText("Person0")).toBeNull();
+  expect(screen.getAllByTestId("team-member").length).toBeLessThan(40);
+});
 
 describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
   it("shows the L6.2 invite empty state for a one-person org, never a roster or '0 AI employees'", async () => {

@@ -9,7 +9,7 @@ import { ChatAgentsWorkspace, ChatAgentsContent, useChatAgentsNavigation } from 
 import { ChatSharingButton } from "../chat/ChatSharingButton";
 import { ChatFileNavigationProvider } from "./ChatFileNavigation";
 import { CanonicalChatClientProvider } from "../chat/CanonicalChatClientContext";
-import { ArrowLeft, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen } from "@renderer/lib/hugeicons";
+import { ArrowLeft, FileText, PanelLeftCloseIcon, PanelRightCloseIcon, PanelRightOpen, SquareTerminal } from "@renderer/lib/hugeicons";
 import {
   useCallback,
   useEffect,
@@ -43,7 +43,7 @@ import ProjectsIndex from "../project/ProjectsIndex";
 import { WorkRail } from "./WorkRail";
 import { useDesktopRowFork } from "../chat/use-desktop-row-fork";
 import { WorkArchiveProvider, WorkArchiveOutlet, useWorkArchiveNavigation } from "./WorkSurfaceRuntime";
-import { WorkFilesInspector } from "./WorkFilesInspector";
+import { WorkFilesInspector, type WorkInspectorShowTabRequest } from "./WorkFilesInspector";
 import { BotHeaderBindingContext, BotHeaderContext, useSurfaceChromeHost } from "../desktop-shell/SurfaceChrome";
 import { useWorkBotHeaderBinding } from "./use-work-bot-header-binding";
 import { OS_WINDOW_GESTURE_HEIGHT, OS_WINDOW_PANE_TRIGGER_CLASS_NAME } from "../desktop-shell/OSWindow";
@@ -77,6 +77,7 @@ export function ResponsiveWorkInspector({
   initialTerminal,
   resolveDraftChatId,
   onDraftTerminalCreated,
+  showTabRequest,
 }: {
   detail?: CanonicalChatDetailResponse;
   scope?: WorkFilesScope;
@@ -98,6 +99,7 @@ export function ResponsiveWorkInspector({
   initialTerminal?: { chatId: string; session: TerminalSessionSummary };
   resolveDraftChatId?: () => Promise<string | null>;
   onDraftTerminalCreated?: (chatId: string, session: TerminalSessionSummary) => void;
+  showTabRequest?: WorkInspectorShowTabRequest;
 }) {
   return <>
     <div
@@ -120,6 +122,7 @@ export function ResponsiveWorkInspector({
         initialTerminal={initialTerminal}
         resolveDraftChatId={resolveDraftChatId}
         onDraftTerminalCreated={onDraftTerminalCreated}
+        {...(showTabRequest ? { showTabRequest } : {})}
         active={active && visible}
         className="h-full w-full"
         onClose={showInlineControls ? onClose : undefined}
@@ -380,6 +383,15 @@ function WorkTabContent({
       ? { ...current, inspectorOpen: true, narrowPane: "inspector", narrowPaneRouteKey: routeKey }
       : { ...current, inspectorOpen: true, ...(layout === "medium" ? { navigationOpen: false } : {}) });
   }, [hostedChrome, layout, routeKey]);
+  // Figma 3b.2 header Files and Terminal (D38): a new request object per click; the inspector focuses the tab it opens.
+  const [showTabRequest, setShowTabRequest] = useState<WorkInspectorShowTabRequest | undefined>(undefined);
+  const showTabRequestSeq = useRef(0);
+  const openInspectorTab = useCallback((tab: WorkInspectorShowTabRequest["tab"]) => {
+    openInspector();
+    pendingFocusRef.current = null;
+    showTabRequestSeq.current += 1;
+    setShowTabRequest({ id: showTabRequestSeq.current, tab });
+  }, [openInspector]);
   const closeInspector = useCallback(() => {
     pendingFocusRef.current = showToolsRef;
     setResponsive((current) => layout === "narrow"
@@ -643,6 +655,7 @@ function WorkTabContent({
       regionRef={inspectorRegionRef}
       showInlineControls={!hostedChrome}
       initialTerminal={draftTerminalLaunch?.chatId === detail.record.chat.id ? draftTerminalLaunch : undefined}
+      showTabRequest={showTabRequest}
     />
   );
   const draftScope = useMemo<WorkFilesScope>(() => {
@@ -672,6 +685,7 @@ function WorkTabContent({
       showInlineControls={!hostedChrome}
       resolveDraftChatId={resolveDraftChatId}
       onDraftTerminalCreated={handleDraftTerminalCreated}
+      showTabRequest={showTabRequest}
     />
   ) : null;
   const canonicalInspector = initialChatId ? renderInspector : undefined;
@@ -763,6 +777,12 @@ function WorkTabContent({
     rightActions: archiveNavigation?.open || agentsOpen ? null : hasInspector ? (
       <div className="flex items-center gap-1">
         {sharedChromeSlot}
+        <PaneButton label="Files" controls="work-inspector" compact onClick={() => openInspectorTab("files")}>
+          <FileText size={15} aria-hidden />
+        </PaneButton>
+        <PaneButton label="New terminal" controls="work-inspector" compact onClick={() => openInspectorTab("new-terminal")}>
+          <SquareTerminal size={15} aria-hidden />
+        </PaneButton>
         <PaneButton
           buttonRef={showToolsRef}
           label={inspectorVisible ? "Hide inspector" : "Show inspector"}
@@ -777,7 +797,7 @@ function WorkTabContent({
         </PaneButton>
       </div>
     ) : sharedChromeSlot,
-  }), [archiveNavigation?.open, agentsOpen, agentsNavigation?.opened?.title, headerAgentId, sharedChromeSlot, chromeTitle, closeInspector, hasInspector, hostedChrome, inspectorVisible, inspectorWidth, layout, navigationVisible, openInspector]);
+  }), [archiveNavigation?.open, agentsOpen, agentsNavigation?.opened?.title, headerAgentId, sharedChromeSlot, chromeTitle, closeInspector, hasInspector, hostedChrome, inspectorVisible, inspectorWidth, layout, navigationVisible, openInspector, openInspectorTab]);
 
   useLayoutEffect(() => {
     if (!surfaceChromeHost) return;

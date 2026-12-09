@@ -1,11 +1,11 @@
 import {
-  STUDIO_RAIL_ICONS, railItems, registerRailItem, registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
+  STUDIO_RAIL_ICONS, railItems, useAgentsSourceGeneration, registerRailItem, registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type StudioHost,
 } from "@matrix-os/ui/studio";
 import { TestsCiIcon, useAgentsNeedsYou } from "@matrix-os/ui/agents";
 import { TestsCiPanel } from "./TestsCiPanel";
 import { AgentsWindow } from "./AgentsWindow";
-import { webAgentsInbox } from "./shared";
+import { webAgentsInbox, webAgentsSource } from "./shared";
 
 const FLAG = "studio_v2_agents";
 /** The gateway this page talks to; WS-3's computers store names it once it lands. */
@@ -15,7 +15,7 @@ const THIS_COMPUTER = "computer:primary";
 export function registerAgentsStudio(host: StudioHost): void {
   const openAgents = () => host.openTab({ kind: "builtin", computerId: THIS_COMPUTER, path: "__agents__" }, { title: "Agents", focus: true });
   if (!railItems.get("agents")) {
-    registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => useAgentsNeedsYou(webAgentsInbox) });
+    registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => { useAgentsSourceGeneration(webAgentsSource); return useAgentsNeedsYou(webAgentsInbox); } });
   }
   if (!tabSurfaces.get("builtin:__agents__")) {
     registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", title: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, component: AgentsWindow });

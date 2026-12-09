@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect } from "react";
+import { toast } from "sonner";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useCommandStore } from "@/stores/commands";
 import { enqueueTerminalLaunch, type TerminalLaunchAction } from "@/lib/terminal-launch";
 import { enqueueExistingProviderTerminal } from "@/lib/provider-terminal-session";
+import { gatewayIsThisComputer } from "@/lib/terminal-computer";
 import { OPEN_PROVIDER_SETTINGS_EVENT, OPEN_PROVIDER_TERMINAL_EVENT, providerTerminalSessionFromEvent } from "@/lib/canonical-provider-setup";
 import { useOpenTerminalSession } from "@/components/terminal/useOpenTerminalSession";
 import { openWebStudioApp, useWebStudioApps } from "./use-web-studio-apps";
@@ -22,8 +24,23 @@ function focusTerminalForHandoff(handoff: (targetId: string | undefined) => void
 }
 
 export interface WebStudioIntegration {
-  openSetupTerminal(action: TerminalLaunchAction): void;
-  openExistingProviderTerminal(sessionId: string): void;
+  openSetupTerminal(action: TerminalLaunchAction, target?: TerminalComputerTarget): void;
+  openExistingProviderTerminal(sessionId: string, target?: TerminalComputerTarget): void;
+}
+
+/** The computer a terminal was created on (`/vm/<handle>[?runtime=<slot>]`); omitted means this document. */
+export interface TerminalComputerTarget { gateway: string }
+
+/**
+ * requests/ws15-web-terminal-computer-handoff.md: the terminal queue reads the document's gateway when it drains,
+ * so a terminal from another computer would be looked up here and dropped as missing. Until WS-1's queue keeps
+ * the gateway per entry, refuse it with a message instead.
+ */
+function onThisComputer(target: TerminalComputerTarget | undefined): boolean {
+  if (!target || gatewayIsThisComputer(target.gateway)) return true;
+  console.warn("[studio] terminal handoff for another computer was not queued");
+  toast.error("That terminal is on another computer.");
+  return false;
 }
 
 /**
@@ -33,10 +50,12 @@ export interface WebStudioIntegration {
  */
 export function useWebStudioIntegration({ openSettings, openApp }: { openSettings: (section?: "integrations") => void; openApp: (name: string, path: string) => void }): WebStudioIntegration {
   useOpenTerminalSession(0);
-  const openSetupTerminal = useCallback((action: TerminalLaunchAction) => {
+  const openSetupTerminal = useCallback((action: TerminalLaunchAction, target?: TerminalComputerTarget) => {
+    if (!onThisComputer(target)) return;
     focusTerminalForHandoff((targetId) => enqueueTerminalLaunch(action, targetId));
   }, []);
-  const openExistingProviderTerminal = useCallback((sessionId: string) => {
+  const openExistingProviderTerminal = useCallback((sessionId: string, target?: TerminalComputerTarget) => {
+    if (!onThisComputer(target)) return;
     focusTerminalForHandoff((targetId) => { if (targetId) enqueueExistingProviderTerminal(sessionId, targetId); });
   }, []);
 

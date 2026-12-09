@@ -107,6 +107,18 @@ describe("Supervised tool approval card", () => {
     expect(onPermissionMode).not.toHaveBeenCalled();
   });
 
+  it("carries the Studio head pill and an optional run context caption (Figma 4.2 Studio/Approval)", () => {
+    const view = render(<SupervisedToolApprovalCard approval={waiting} onDecision={vi.fn()} context="in matrix-os · Main computer" />);
+    expect(screen.getByRole("group", { name: "Needs your approval" })).toBeTruthy();
+    expect(screen.getByText("Needs you")).toBeTruthy();
+    expect(screen.getByText("in matrix-os · Main computer")).toBeTruthy();
+    view.rerender(<SupervisedToolApprovalCard approval={waiting} onDecision={vi.fn()} />);
+    expect(screen.queryByText("in matrix-os · Main computer")).toBeNull();
+    view.rerender(<SupervisedToolApprovalCard approval={{ kind: "expired", title: "Search the web", summary: "No answer within 10 minutes." }} />);
+    expect(screen.getByText("Expired")).toBeTruthy();
+    expect(screen.queryByText("Needs you")).toBeNull();
+  });
+
   it("replaces an expired request with Try again and no allow buttons", () => {
     const onTryAgain = vi.fn();
     render(<SupervisedToolApprovalCard approval={{

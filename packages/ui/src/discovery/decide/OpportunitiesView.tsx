@@ -59,7 +59,7 @@ export function OpportunitiesView({ client, programme, isAdmin, focusId }: { cli
   const selected = ideas.find((i) => i.id === selectedId) ?? null;
   const form = editing ? <IdeaForm initial={editing === "new" ? null : editing.input} teams={programme.teams} busy={busy} onCancel={() => setEditing(null)} onSave={save} /> : null;
   if (!ideas.length) {
-    return <><div className="mdisc-tile-wrap"><EmptyTile kind="ideas" {...(isAdmin ? { onAction: () => setEditing("new") } : {})} actionDisabledReason="Only programme admins add ideas" /></div>{form}</>;
+    return <><div className="mdisc-tile-wrap"><EmptyTile kind="ideas" {...(isAdmin ? { onAction: () => setEditing("new") } : {})} actionDisabledReason="Only program admins add ideas" /></div>{form}</>;
   }
   return (
     <div className="mdisc-results">

@@ -19,7 +19,7 @@ describe("complete immutable Terminal generation", () => {
     await expect(validateTerminalClosure(f.dir, f.generation, { ...runtime, modules: "999" })).rejects.toThrow();
     await expect(validateTerminalClosure(f.dir, f.generation, { ...runtime, arch: "arm64" })).rejects.toThrow();
   });
-  it.each(["tampered", "missing", "symlink file", "symlink directory", "undeclared", "writable"])("rejects %s closure instead of searching mutable app dependencies", async fault => {
+  it.each(["tampered", "missing", "symlink file", "symlink directory", "undeclared", "writable", "group-writable directory"])("rejects %s closure instead of searching mutable app dependencies", async fault => {
     const f = await fixture(), target = join(f.dir, "node_modules/node-pty/lib/index.js");
     if (fault === "tampered") await writeFile(target, "mutable app require");
     if (fault === "missing") await rm(target);
@@ -27,6 +27,7 @@ describe("complete immutable Terminal generation", () => {
     if (fault === "symlink directory") { await rm(join(f.dir, "node_modules"), { recursive: true }); await symlink("/opt/matrix/app/node_modules", join(f.dir, "node_modules")); }
     if (fault === "undeclared") await writeFile(join(f.dir, "unhashed.mjs"), "export default true");
     if (fault === "writable") await chmod(target, 0o666);
+    if (fault === "group-writable directory") await chmod(join(f.dir, "node_modules/node-pty/lib"), 0o775);
     await expect(validateTerminalClosure(f.dir, f.generation)).rejects.toThrow();
   });
   it("preserves the exact old three-asset generation algorithm", async () => {

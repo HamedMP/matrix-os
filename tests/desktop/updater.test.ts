@@ -49,6 +49,22 @@ beforeEach(() => {
 });
 
 describe("createUpdater", () => {
+  it("waits for local agent replies before handing the app to the installer", async () => {
+    const work = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const updater = createUpdater({ onAvailable: vi.fn(), onReady: vi.fn(),
+      drainForUpdate: () => { started.resolve(); return work.promise; },
+    });
+    await updater.check();
+    updaterMock.handlers.get("update-downloaded")?.({ version: "1.2.3" });
+    const install = updater.install();
+    await Promise.race([started.promise, install]);
+    expect(updaterMock.autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+    work.resolve();
+    expect(await install).toBe(true);
+    expect(updaterMock.autoUpdater.quitAndInstall).toHaveBeenCalledOnce();
+  });
+
   it("replaces one-shot update listeners on each check", async () => {
     const onAvailable = vi.fn();
     const updater = createUpdater({ onAvailable, onReady: vi.fn() });

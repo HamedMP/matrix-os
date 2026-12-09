@@ -1,4 +1,6 @@
 import { useEffect, useId, useState } from "react";
+import { Delete02Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import type { MemoryItem, MemoryUsage } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { Dialog } from "../Dialog.js";
@@ -44,17 +46,19 @@ export function ForgetMemoryDialog({ item, loadUsages, onCancel, onForget }: {
         <span id={group} className="sr-only">How to forget</span>
         <label className="flex items-start gap-2">
           <input type="radio" name={group} checked={!suppress} onChange={() => setSuppress(false)} />
-          <span><strong>Forget this memory</strong><br /><span style={{ color: "var(--text-secondary)" }}>Matrix may learn it again.</span></span>
+          <span><strong>Forget this memory</strong><br /><span className="text-xs" style={{ color: "var(--text-secondary)" }}>May be re-learned if mentioned.</span></span>
         </label>
         <label className="flex items-start gap-2">
           <input type="radio" name={group} checked={suppress} onChange={() => setSuppress(true)} />
-          <span><strong>Forget and don't learn it again</strong></span>
+          <span><strong>Forget and don't learn it again</strong><br /><span className="text-xs" style={{ color: "var(--text-secondary)" }}>Adds a rule to keep forgotten.</span></span>
         </label>
       </div>
-      <p className="mt-4 text-xs" style={{ color: "var(--text-tertiary)" }}>Notes in your brain that mention this are not changed.</p>
+      <p className="mt-4 text-xs" style={{ color: "var(--text-tertiary)" }}>Brain notes stay untouched.</p>
       <DialogFooter>
-        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
-        <Button variant="destructive" onClick={() => onForget(item, suppress)}>Forget</Button>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button variant="destructive" onClick={() => onForget(item, suppress)}>
+          <HugeiconsIcon icon={Delete02Icon} size={14} strokeWidth={1.8} aria-hidden="true" />Forget
+        </Button>
       </DialogFooter>
     </Dialog>
   );

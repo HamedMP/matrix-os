@@ -7,7 +7,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/AppViewer", () => ({ AppViewer: ({ path, onOpenApp }: { path: string; onOpenApp?: (name: string, path: string) => void }) => <div>{`appviewer:${path}`}<button type="button" onClick={() => onOpenApp?.("Desktop", "__os-view-desktop__")}>open desktop</button></div> }));
-vi.mock("@/components/terminal/TerminalApp", () => ({ TerminalApp: () => <div>terminal</div> }));
+vi.mock("@/components/terminal/TerminalApp", () => ({ TerminalApp: ({ sessionList }: { sessionList?: boolean }) => <div data-session-list={String(sessionList)}>terminal</div> }));
 vi.mock("@/components/file-browser/FileBrowser", () => ({ FileBrowser: () => <div>files</div> }));
 vi.mock("@/components/preview-window/PreviewWindow", () => ({ PreviewWindow: () => <div>preview</div> }));
 vi.mock("@/components/system-activity/ActivityMonitorApp", () => ({ ActivityMonitorApp: () => <div>activity</div> }));
@@ -27,6 +27,12 @@ describe("Web Studio tab surfaces", () => {
     expect(screen.queryByText(/^appviewer:/)).toBeNull();
   });
 
+  // Fault: the Terminal tab repeated Studio's sidebar with its own session list (Figma 3b.1 has none).
+  it("a Studio Terminal tab hides the Terminal's own session list", () => {
+    render(<WebTabSurface win={win("__terminal__")} active />);
+    expect(screen.getByText("terminal")).toHaveAttribute("data-session-list", "false");
+  });
+
   it("a registered __name__ surface renders through the registry; an unknown one shows a designed state", () => {
     registerTabSurface({ id: "brain", kind: "builtin", path: "__brain__", component: () => <div>brain page</div> });
     render(<WebTabSurface win={win("__brain__")} active />);
@@ -35,6 +41,17 @@ describe("Web Studio tab surfaces", () => {
     render(<WebTabSurface win={win("__nobody__")} active />);
     expect(screen.getByText("This page isn't available")).toBeInTheDocument();
     expect(screen.queryByText(/^appviewer:/)).toBeNull();
+  });
+
+  // Fault: Web rebuilt the ref from the path alone, so a tab opened with params (Factory run's ticketId,
+  // Team's organizationId) rendered "Run unavailable" / the personal state.
+  it("a registered surface receives the params of the ref it was opened with", async () => {
+    const { rememberWebBuiltinRef } = await import("../../shell/src/components/studio/web-studio-model");
+    registerTabSurface({ id: "run", kind: "builtin", path: "__factory-run-preview__",
+      component: ({ tabRef }) => <div>{`ticket:${tabRef.kind === "builtin" ? String(tabRef.params?.ticketId ?? "") : ""}`}</div> });
+    rememberWebBuiltinRef({ kind: "builtin", computerId: "local", path: "__factory-run-preview__", params: { ticketId: "ENG-812" } });
+    render(<WebTabSurface win={win("__factory-run-preview__")} active />);
+    expect(screen.getByText("ticket:ENG-812")).toBeInTheDocument();
   });
 
   it("an installed app still uses AppViewer", () => {

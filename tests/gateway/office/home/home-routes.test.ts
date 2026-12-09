@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { Hono, type Context } from "hono";
 import { Kysely, sql } from "kysely";
 import {
-  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_MAX_PINNED, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
+  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_MAX_PINNED, OFFICE_HOME_REPLY_MAX_BYTES, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
 } from "../../../../packages/contracts/src/office-home";
 import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
 import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
 import { OfficeHomeService } from "../../../../packages/gateway/src/office/home/service.js";
 import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes, type OfficeHomeRouteOptions } from "../../../../packages/gateway/src/office/home/routes.js";
-import { officeHomeEnabled } from "../../../../packages/gateway/src/office/home/gate.js";
+import { createOfficeGate, officeHomeEnabled } from "../../../../packages/gateway/src/office/home/gate.js";
 import { createOfficeThumbnailer } from "../../../../packages/gateway/src/office/home/thumbnail.js";
 
 const OWNER = "user_owner";
@@ -153,6 +153,39 @@ describe("/api/office/home", () => {
     expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "shared" })).status).toBe(503);
   });
 
+  // Fault (Codex r9 P1 4): a schema-valid page of long, escape-heavy paths serialized past the 262,144-byte
+  // reply cap of both bridge adapters, so that Recent list failed on every retry.
+  it.each(["recent", "pinned"] as const)("keeps every %s page under the bridge reply cap and pages through every row once", async (view) => {
+    // Valid paths of 4,096 characters that take six bytes each once JSON-escaped.
+    const dirs = Array.from({ length: 20 }, () => "\u0001".repeat(200)).join("/");
+    const entries = Array.from({ length: 30 }, (_, i) => {
+      const tail = `-${String(i).padStart(2, "0")}.docx`;
+      return { path: `${dirs}/${"\u0001".repeat(4096 - dirs.length - 1 - tail.length)}${tail}`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() };
+    });
+    expect(entries.every((entry) => entry.path.length === 4096)).toBe(true);
+    // Straight into the table: one import request cannot carry this many bytes.
+    expect(await new OfficeHomeRepository(db).import(OWNER, "docs", entries)).toBe(30);
+    await sql`UPDATE office_home_items SET pinned_at = last_opened_at`.execute(db);
+    const seen: string[] = [];
+    const sizes: number[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 40; page++) {
+      const response = await bridge({ app: "docs", input: { kind: "home.list", view, limit: 50, ...(cursor ? { cursor } : {}) } });
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      sizes.push(Buffer.byteLength(text));
+      const reply = OfficeHomeListResponseSchema.parse(JSON.parse(text));
+      expect(reply.items.length).toBeGreaterThan(0);
+      seen.push(...reply.items.map((item) => item.path));
+      if (!reply.nextCursor) break;
+      cursor = reply.nextCursor;
+    }
+    expect(Math.max(...sizes)).toBeLessThan(OFFICE_HOME_REPLY_MAX_BYTES);
+    expect(sizes.length).toBeGreaterThan(1);
+    // Newest first, each row exactly once.
+    expect(seen).toEqual(entries.map((entry) => entry.path).reverse());
+  });
+
   // Fault: a pin past the pin cap is reported as "changed elsewhere" (409) or as a server fault, so the home offers a retry that can never work.
   it("maps a pin past the pin cap to 422 limit with a generic body", async () => {
     const repository = new OfficeHomeRepository(db);
@@ -165,6 +198,30 @@ describe("/api/office/home", () => {
     expect(await refused.json()).toEqual({ error: { code: "limit", message: OFFICE_HOME_ERROR_MESSAGES.limit } });
     const viaBridge = await bridge({ app: "docs", input: { kind: "home.pin", id: row.id, pinned: true, baseRevision: Number(row.revision) } });
     expect(viaBridge.status).toBe(422);
+  });
+
+  // Fault (Codex r9 P1 5): Show more pinned appended a page read after a pin swap, and the count still matched.
+  it("carries one pinsVersion on every view and page, and a new one after a pin swap that keeps the count", async () => {
+    await writeFile(join(home, "docs", "other.docx"), "x");
+    type Item = { id: string; revision: number };
+    const open = async (path: string) => ((await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path, edited: false })).json()) as { item: Item }).item;
+    const pin = async (item: Item, pinned: boolean) => ((await (await bridge({ app: "docs", input: { kind: "home.pin", id: item.id, pinned, baseRevision: item.revision } })).json()) as { item: Item }).item;
+    const list = async (input: Record<string, unknown>) => OfficeHomeListResponseSchema.parse(await (await bridge({ app: "docs", input: { kind: "home.list", ...input } })).json());
+    const [a, b] = [await open("docs/plan.docx"), await open("docs/other.docx")];
+    const pinnedA = await pin(a, true);
+    const first = await list({ view: "recent", limit: 1 });
+    expect(first.nextCursor).not.toBeNull();
+    const before = first.pinsVersion;
+    expect((await list({ view: "recent", limit: 1, cursor: first.nextCursor })).pinsVersion).toBe(before);
+    expect((await list({ view: "pinned" })).pinsVersion).toBe(before);
+    const rest = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "pinned" })).json());
+    expect(rest.pinsVersion).toBe(before);
+    await pin(pinnedA, false);
+    await pin(b, true);
+    const after = await list({ view: "pinned" });
+    expect(after.counts.pinned).toBe(rest.counts.pinned);
+    expect(after.pinsVersion).not.toBe(before);
+    expect((await list({ view: "recent", limit: 1, cursor: first.nextCursor })).pinsVersion).toBe(after.pinsVersion);
   });
 
   // Fault: a stale pin is accepted over the REST route.
@@ -201,7 +258,65 @@ describe("/api/bridge/office", () => {
     expect((await bridge({ app: "mail", input: { kind: "home.enabled" } })).status).toBe(200);
     expect((await bridge({ app: "calendar", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
     enabled = false;
-    expect((await bridge({ app: "calendar", input: { kind: "home.enabled" } })).status).toBe(503);
+    const off = await bridge({ app: "calendar", input: { kind: "home.enabled" } });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ enabled: false });
+  });
+
+  // Fault (Codex r8 P1 7): an explicit flag-off answer looked like a gateway outage, so apps could not
+  // tell "off" from a transient failure. Only home.enabled learns the decision; everything else stays 503.
+  it("answers an explicit off to home.enabled when the gate is off and refuses every other kind", async () => {
+    enabled = false;
+    const off = await bridge({ app: "docs", input: { kind: "home.enabled" } });
+    expect(off.status).toBe(200);
+    expect(await off.json()).toEqual({ enabled: false });
+    expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(503);
+    principal = "intruder";
+    expect((await bridge({ app: "docs", input: { kind: "home.enabled" } })).status).toBe(403);
+  });
+
+  // Fault (Codex r9 P1 2): a failed flag lookup answered `{ enabled: false }`, which the apps take as an
+  // explicit off and drop their cached Home for.
+  it("answers unavailable on every route, home.enabled included, when the flag lookup fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const failing of [
+      createOfficeGate(() => ({ isEnabled: async () => { throw new Error("flag source down"); } }), { MATRIX_FLAGS: "all" }),
+      () => { throw new Error("gate crashed"); },
+    ]) {
+      await build({ enabled: failing });
+      for (const response of [
+        await bridge({ app: "docs", input: { kind: "home.enabled" } }),
+        await bridge({ app: "calendar", input: { kind: "home.enabled" } }),
+        await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } }),
+        await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" }),
+      ]) {
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: { code: "unavailable", message: OFFICE_HOME_ERROR_MESSAGES.unavailable } });
+      }
+    }
+    warn.mockRestore();
+  });
+
+  // Fault (Codex r9 P1 2): with the Home database down, the kill switch or flag-off decision was hidden
+  // behind a 503, so the apps kept a Home the owner had switched off.
+  it("tells the owner the gate is off even when the Home service or home path is missing", async () => {
+    for (const missing of [{ service: null }, { homePath: null }]) {
+      await build({ ...missing, enabled: createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_OFFICE_HOME: "off" }) });
+      const killed = await bridge({ app: "docs", input: { kind: "home.enabled" } });
+      expect([killed.status, await killed.json()]).toEqual([200, { enabled: false }]);
+      await build({ ...missing, enabled: createOfficeGate(() => ({ isEnabled: async () => false }), {}) });
+      const off = await bridge({ app: "calendar", input: { kind: "home.enabled" } });
+      expect([off.status, await off.json()]).toEqual([200, { enabled: false }]);
+      // Nothing else is served, the REST routes stay unavailable, and only the owner learns the decision.
+      expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(503);
+      expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).status).toBe(503);
+      principal = "intruder";
+      expect((await bridge({ app: "docs", input: { kind: "home.enabled" } })).status).toBe(403);
+      principal = OWNER;
+      // On, with nothing to serve from: neither on nor off can be said.
+      await build({ ...missing, enabled: createOfficeGate(() => ({ isEnabled: async () => true }), {}) });
+      expect((await bridge({ app: "docs", input: { kind: "home.enabled" } })).status).toBe(503);
+    }
   });
 
   // Fault: an app names another app inside its input.
@@ -227,6 +342,12 @@ describe("/api/bridge/office", () => {
   it.each([
     [{ kind: "thumbnail", path: "docs/plan.docx" }, 5_000],
     [{ kind: "home.list", view: "recent" }, 10_000],
+    // Codex r8 P1 #2: the mutations had no deadline, so four held pins kept Home unavailable.
+    [{ kind: "home.pin", id: "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11", pinned: true, baseRevision: 1 }, 10_000],
+    [{ kind: "home.remove", id: "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11", baseRevision: 1 }, 10_000],
+    [{ kind: "home.restore", id: "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11", baseRevision: 1 }, 10_000],
+    [{ kind: "home.touch", path: "docs/plan.docx" }, 10_000],
+    [{ kind: "home.import", entries: [{ path: "docs/plan.docx", openedAt: "2026-12-01T00:00:00.000Z" }] }, 10_000],
   ])("releases bridge slots for %j when manifest admission outlives the deadline", async (input, budget) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const manifest = Promise.withResolvers<boolean>();
@@ -253,6 +374,40 @@ describe("/api/bridge/office", () => {
     }
   });
 
+  // Fault (Codex r8 P1 #2): a write stalled in storage holds its slot, or commits after its caller was told it failed.
+  it("charges manifest admission against a write's budget and stops the write at the same deadline", async () => {
+    const item = (await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json()).item;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const admitted = Promise.withResolvers<void>();
+    const writing = Promise.withResolvers<{ remainingMs(): number } | undefined>();
+    const storage = Promise.withResolvers<never>();
+    const repository = new OfficeHomeRepository(db);
+    vi.spyOn(repository, "pin").mockImplementation((...args) => { writing.resolve(args[5]); return storage.promise; });
+    await build({
+      service: new OfficeHomeService({ homePath: home, repository }),
+      appAllowed: () => { admitted.resolve(); return manifest.promise; },
+    });
+    let status: number | undefined;
+    const response = bridge({ app: "docs", input: { kind: "home.pin", id: item.id, pinned: true, baseRevision: item.revision } })
+      .then((reply) => { status = reply.status; });
+    try {
+      await admitted.promise;
+      await vi.advanceTimersByTimeAsync(8_000);
+      manifest.resolve(true);
+      const budget = await writing.promise;
+      expect(budget?.remainingMs()).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(status).toBe(503);
+      expect(budget?.remainingMs()).toBe(0);
+    } finally {
+      manifest.resolve(true);
+      storage.reject(new Error("storage stopped"));
+      vi.useRealTimers();
+      await response;
+    }
+  });
+
   it("charges manifest admission against the list query's budget", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const manifest = Promise.withResolvers<boolean>();
@@ -260,7 +415,7 @@ describe("/api/bridge/office", () => {
     const queried = Promise.withResolvers<void>();
     const query = Promise.withResolvers<void>();
     const repository = new OfficeHomeRepository(db);
-    vi.spyOn(repository, "countPinned").mockResolvedValue(0);
+    vi.spyOn(repository, "pinState").mockResolvedValue({ count: 0, version: "0:0" });
     vi.spyOn(repository, "page").mockImplementation(async () => {
       queried.resolve();
       await query.promise;

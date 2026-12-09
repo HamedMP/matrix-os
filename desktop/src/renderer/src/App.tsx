@@ -1,11 +1,12 @@
 import "./features/studio-registrations";
 import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
 import { DevRunBanner } from "./features/preview/DevRunBanner";
+import { NativeWindowAppearance } from "./features/window/use-native-window-appearance";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";
 import { NativeChatBadge } from "./features/chat/NativeChatBadge";
 import RuntimeCompatibilityGate from "./features/updates/RuntimeCompatibilityGate";
 import { MatrixBootScreen } from "@matrix-os/brand";
-import { GetStartedAnswersProvider, GettingStartedVisibilityProvider } from "@matrix-os/ui";
+import { GetStartedAnswersProvider, GettingStartedVisibilityProvider, OnboardingChatSlot } from "@matrix-os/ui";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { useEffect } from "react";
 import { Toaster } from "sonner";
@@ -70,7 +71,7 @@ export default function App() {
             <DesktopDefaultOrganization />
             <SharedAppDeepLinkOpener />
             <RuntimeCompatibilityGate key={scope}><MissionControl /></RuntimeCompatibilityGate>
-            <DesktopMatrixAgentHost showMinimizedRabbit={currentView !== "studio"} />
+            <DesktopMatrixAgentHost onboardingContent={<OnboardingChatSlot />} showMinimizedRabbit={currentView !== "studio"} />
           </>
         )}
       </div>
@@ -84,6 +85,7 @@ export default function App() {
       <AgentNotificationHost />
       <DesktopAccountEventsGate />
       <DesktopStudioFlagsBridge />
+      <NativeWindowAppearance />
       <Toaster
         position="bottom-right"
         toastOptions={{

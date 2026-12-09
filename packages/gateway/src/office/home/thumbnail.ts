@@ -4,6 +4,7 @@
  * carries no text. No lock is taken: a thumbnail reads one version of a file
  * and a later change only changes the cache key.
  */
+import { lstat } from "node:fs/promises";
 import { extname } from "node:path";
 import { OfficeThumbnailSchema, type OfficeThumbnail } from "@matrix-os/contracts/office-home";
 import { AppFileError, errnoCode } from "../../app-files/errors.js";
@@ -21,6 +22,8 @@ export const OFFICE_THUMBNAIL_MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 const DOCUMENT_EXTENSIONS = new Set([".docx"]);
 const SHEET_EXTENSIONS = new Set([".xlsx", ".xlsm", ".csv"]);
+
+const versionKey = (path: string, file: { mtimeNs: bigint; size: bigint }) => `${path}\u0000${file.mtimeNs}\u0000${file.size}`;
 
 /** LRU of at most {@link OFFICE_THUMBNAIL_CACHE_MAX} entries, each valid for {@link OFFICE_THUMBNAIL_TTL_MS}. */
 export class OfficeThumbnailCache {
@@ -75,9 +78,15 @@ export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): Offi
     };
     const build = async (): Promise<OfficeThumbnail> => {
       const absolute = await resolveExistingAppFilePath(options.homePath, path);
+      // A warm card is answered from the file's version alone (no follow, no read); only a
+      // miss reads the bytes, through one descriptor whose own version is the one cached.
+      const seen = await lstat(absolute, { bigint: true });
+      checkDeadline();
+      const warm = seen.isFile() ? cache.get(versionKey(path, seen)) : null;
+      if (warm) return warm;
       const { bytes, metadata } = await readBoundedAppFile(absolute, OFFICE_THUMBNAIL_MAX_FILE_BYTES, checkDeadline);
       checkDeadline();
-      const key = `${path}\u0000${metadata.mtimeNs}\u0000${metadata.size}`;
+      const key = versionKey(path, metadata);
       const cached = cache.get(key);
       if (cached) return cached;
       const raw = kind === "document"

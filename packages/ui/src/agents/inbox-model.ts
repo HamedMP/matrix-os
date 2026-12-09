@@ -24,12 +24,15 @@ export interface ComputerInboxState {
   connection: InboxConnection;
   /** When this computer last answered (ms). */
   answeredAt: number | null;
+  /** Elapsed time of the last successful Activity list, including its pages. */
+  latencyMs?: number;
   /** Spawned agents (A4): the same stream keeps them fresh. */
+  nodesStatus: InboxLoadStatus;
   nodes: Readonly<Record<string, AgentNode>>;
 }
 
 export function emptyComputerInbox(computerId: string, name: string): ComputerInboxState {
-  return { computerId, name, status: "idle", errorCode: null, items: {}, counts: null, cursor: 0, connection: "connecting", answeredAt: null, nodes: {} };
+  return { computerId, name, status: "idle", errorCode: null, items: {}, counts: null, cursor: 0, connection: "connecting", answeredAt: null, nodesStatus: "idle", nodes: {} };
 }
 
 const VISIBLE_STATES = new Set(["open"]);
@@ -56,7 +59,9 @@ export function applyInboxPage(state: ComputerInboxState, items: readonly Activi
   }
   return {
     ...state, status: "ready", errorCode: null, items: capped(next), counts,
-    cursor: Math.max(state.cursor, counts.seq), answeredAt: now,
+    // A replacing page is the authoritative snapshot (after resync the log may have been reset to
+    // a lower seq); a merged page only moves the cursor forward.
+    cursor: replace ? counts.seq : Math.max(state.cursor, counts.seq), answeredAt: now,
   };
 }
 
@@ -69,7 +74,7 @@ export function applyInboxItem(state: ComputerInboxState, item: ActivityInboxIte
   const items = { ...state.items };
   if (isVisible(stamped, now)) items[item.id] = stamped;
   else delete items[item.id];
-  return { ...state, items: capped(items), cursor, counts: recount(state.counts, items, cursor) };
+  return { ...state, items: capped(items), cursor, counts: recount(state.counts, Object.keys(state.items).length, items, cursor) };
 }
 
 export function applyReadMarks(state: ComputerInboxState, itemIds: readonly string[], readAt: string, device: string, seq: number): ComputerInboxState {
@@ -81,12 +86,14 @@ export function applyReadMarks(state: ComputerInboxState, itemIds: readonly stri
   return { ...state, items, cursor: Math.max(state.cursor, seq) };
 }
 
-function recount(previous: InboxCounts | null, items: Record<string, ActivityInboxItem>, seq: number): InboxCounts | null {
+function recount(previous: InboxCounts | null, previousVisible: number, items: Record<string, ActivityInboxItem>, seq: number): InboxCounts | null {
   if (!previous) return previous;
-  // Counts from the server cover rows we may not hold (paging); adjust only the needs-you total we can see.
+  // Counts from the server cover rows we may not hold (paging): move the open total by the change in
+  // the rows we hold (an item resolved lowers it), never below what we can see.
   const visible = Object.values(items);
   const needsYou = visible.filter((item) => isNeedsYou(item.kind)).length;
-  return { ...previous, needsYou: Math.max(needsYou, 0), open: Math.max(previous.open, visible.length), seq };
+  const open = Math.max(visible.length, previous.open + (visible.length - previousVisible));
+  return { ...previous, needsYou: Math.max(needsYou, 0), open, seq };
 }
 
 /** Needs-you first (INB-11), then newest. */
@@ -99,10 +106,24 @@ export interface InboxRowModel {
   item: ActivityInboxItem;
   computerId: string;
   computerName: string;
+  /** The last confirmed read while showing saved rows from an unavailable computer. */
+  lastSeenAt?: number;
+}
+
+/** An item's UUID is local to the computer that produced it. */
+export function inboxRowKey(row: { computerId: string; item: Pick<ActivityInboxItem, "id"> }): string {
+  return `${row.computerId}:${row.item.id}`;
+}
+
+export function inboxComputerUnavailable(computer: ComputerInboxState): boolean {
+  return computer.status === "error" || computer.connection === "offline";
 }
 
 export function inboxRows(computers: readonly ComputerInboxState[]): InboxRowModel[] {
-  return computers.flatMap((computer) => Object.values(computer.items).map((item) => ({ item, computerId: computer.computerId, computerName: computer.name })))
+  return computers.flatMap((computer) => Object.values(computer.items).map(item => ({
+    item, computerId: computer.computerId, computerName: computer.name,
+    lastSeenAt: inboxComputerUnavailable(computer) ? computer.answeredAt ?? undefined : undefined,
+  })))
     .sort((a, b) => compareInboxItems(a.item, b.item));
 }
 
@@ -123,19 +144,21 @@ export const INBOX_UNREACHABLE_GRACE_MS = 5_000;
 export function summarizeInbox(computers: readonly ComputerInboxState[]): InboxSummary {
   if (computers.length === 0) return { kind: "loading" };
   const rows = inboxRows(computers);
-  const answered = computers.filter((computer) => computer.status === "ready");
-  const failed = computers.filter((computer) => computer.status === "error");
-  const pending = computers.filter((computer) => computer.status === "loading" || computer.status === "idle");
-  const unreachable = failed.map((computer) => computer.name);
+  const answered = computers.filter((computer) => computer.status === "ready" && computer.connection !== "offline");
+  const unreachable = computers.filter(computer => computer.status !== "ready" || computer.connection === "offline").map(computer => computer.name);
   if (rows.length > 0) {
     return { kind: "items", needsYou: rows.filter((row) => isNeedsYou(row.item.kind)).length, total: rows.length, unreachable };
   }
-  if (answered.length === 0 && failed.length === 0) return { kind: "loading" };
-  if (computers.length === 1 && failed.length === 1) return { kind: "error", code: computers[0]!.errorCode ?? "unknown" };
-  if (failed.length > 0 || pending.length > 0) {
+  if (computers.every(computer => computer.status === "loading" || computer.status === "idle")) return { kind: "loading" };
+  if (computers.length === 1 && computers[0]?.status === "error") return { kind: "error", code: computers[0].errorCode ?? "unknown" };
+  // An answer from a computer that has since gone offline is stale: it is unreachable, not empty.
+  if (unreachable.length > 0) {
     // A computer still loading has not answered: it never counts as empty.
-    return { kind: "partial", answered: answered.length, total: computers.length, unreachable: [...unreachable, ...pending.map((computer) => computer.name)] };
+    const empty = answered.filter(computer => computer.counts?.open === 0);
+    return { kind: "partial", answered: empty.length, total: computers.length, unreachable };
   }
+  // The server says items are open that we have not loaded: never "caught up".
+  if (answered.some((computer) => (computer.counts?.open ?? 0) > 0)) return { kind: "loading" };
   return { kind: "caught_up", scope: computers.length === 1 ? "single" : "all" };
 }
 
@@ -160,6 +183,11 @@ export function formatAge(iso: string, now: number): string {
   return `${Math.floor(elapsed / (24 * 60 * MINUTE))}d`;
 }
 
+export function inboxLastSeen(timestamp: number, now: number): string {
+  const age = formatAge(new Date(timestamp).toISOString(), now);
+  return age === "now" ? "Last seen just now" : `Last seen ${age} ago`;
+}
+
 /** Applies a node from the list or the stream; an older revision never overwrites a newer one. */
 export function applyNode(state: ComputerInboxState, node: AgentNode, seq: number | null): ComputerInboxState {
   const cursor = seq === null ? state.cursor : Math.max(state.cursor, seq);
@@ -172,5 +200,12 @@ export function applyNode(state: ComputerInboxState, node: AgentNode, seq: numbe
 }
 
 export function applyNodeList(state: ComputerInboxState, nodes: readonly AgentNode[]): ComputerInboxState {
-  return { ...state, nodes: Object.fromEntries(nodes.slice(0, INBOX_CLIENT_MAX_ROWS).map((node) => [node.id, node])) };
+  return { ...state, nodesStatus: "ready", nodes: Object.fromEntries(nodes.slice(0, INBOX_CLIENT_MAX_ROWS).map((node) => [node.id, node])) };
+}
+
+export function runningInventory(computers: readonly ComputerInboxState[]) {
+  const unavailable = computers.filter((computer) => computer.nodesStatus === "error" || computer.connection === "offline" || computer.connection === "reconnecting");
+  const complete = computers.length > 0 && unavailable.length === 0 && computers.every((computer) => computer.nodesStatus === "ready");
+  const count = complete ? computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0) : null;
+  return { count, unavailable };
 }

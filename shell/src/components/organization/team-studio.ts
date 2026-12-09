@@ -4,12 +4,13 @@
  * Web Desktop / Web Canvas registration module for WS-11 Team (spec 2789 R-05, program D12/D13).
  * Imported once from `components/studio/studio-registrations.ts`.
  */
-import { useOrganization } from "@clerk/nextjs";
+import { useAuth, useOrganization } from "@clerk/nextjs";
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
 import { configureShareAccessRequests, configureShareAudienceLayout } from "@matrix-os/ui/share";
 import type { StudioHost } from "@matrix-os/ui/studio";
 import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useEffect, useMemo, useState } from "react";
+import { getShellMatrixClient, SHELL_DOCUMENT_SLOT } from "@/lib/matrix-client";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
 
@@ -45,8 +46,14 @@ function focusEvents(organizationId: string): OrgMembershipEventSource {
 
 export function registerTeamStudio(host: StudioHost): () => void {
   return registerTeamStudioWith(host, {
+    developmentPreviews: process.env.NODE_ENV === "development",
     client,
     useActiveOrganization,
+    useEmployeeRecordComputer(organizationId) {
+      const { userId, sessionId, orgId } = useAuth();
+      return organizationId && orgId === organizationId && userId && sessionId
+        ? { organizationId, sessionKey: sessionId, slot: SHELL_DOCUMENT_SLOT, client: getShellMatrixClient() } : null;
+    },
     getActiveOrganization: () => lastActive,
     useInviteLinksEnabled,
     useSidebarFlagLookup: useShellFlagLookup,

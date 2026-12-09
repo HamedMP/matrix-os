@@ -4,12 +4,13 @@
  * undo toast and the composer and agent slots.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { AlertCircle, Bot, Keyboard, Mail, PenSquare, RefreshCw, X } from "lucide-react";
-import { AppFrame, SplitPane, useToast } from "../../../_shared/office-ui";
+import { AlertCircle, Keyboard, Mail, PenLine, Rabbit, RefreshCw, X } from "lucide-react";
+import { AppFrame, SplitPane, askContextLabel, openIntegrationsSettings, useToast, type ConnectBridge } from "../../../_shared/office-ui";
 import type { MailAi } from "../agent/ai";
 import {
   selectActiveDraft,
   selectActiveView,
+  selectInboxUnread,
   selectVisibleThreadKeys,
   type MailAccountEntry,
   type MailCommandEffect,
@@ -20,6 +21,11 @@ import { BulkBar } from "./BulkBar";
 import { hostBridge, MailUiContext, type MailBridge, type MailUi } from "./context";
 import { DraftChips } from "./DraftChips";
 import { FolderRail } from "./FolderRail";
+import type { DraftProposal } from "../agent/proposals";
+import { useExternal } from "./agent/use-external";
+import { AccountSwitcher } from "./home/AccountSwitcher";
+import { MobileHeader } from "./MobileHeader";
+import { useCompact } from "./use-compact";
 import { MailHome } from "./home/MailHome";
 import { createLayoutStore, DEFAULT_LAYOUT, LAYOUT_LIMITS, type MailLayout } from "./layout-prefs";
 import { ReadingPane } from "./ReadingPane";
@@ -55,8 +61,10 @@ function runtimeZone(): string {
 }
 
 const defaultNow = () => Date.now();
+const NO_PROPOSALS: readonly DraftProposal[] = [];
+const NO_SOON: readonly string[] = [];
 
-export function MailWorkspace({ store, entries, bridge = hostBridge(), now = defaultNow, timeZone, ai, comingSoon = [] }: MailWorkspaceProps) {
+export function MailWorkspace({ store, entries, bridge = hostBridge(), now = defaultNow, timeZone, ai, comingSoon = NO_SOON }: MailWorkspaceProps) {
   const state = useMailState(store);
   const agent = useMailAgent(store, entries, ai);
   const toast = useToast();
@@ -68,6 +76,14 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
   const [homeOpen, setHomeOpen] = useState(false);
   const [askContext, setAskContext] = useState<string | null>(null);
   const [agentOpen, setAgentOpen] = useState(false);
+  // The mailbox the home and its nav show (H.3 account switcher).
+  const [homeAccountId, setHomeAccountId] = useState<string | undefined>(undefined);
+  // Phone width (M10.4): one column, a large title, review pills on rows with an agent draft.
+  const compact = useCompact();
+  const [mobileSearch, setMobileSearch] = useState(false);
+  const proposals = useExternal(agent?.context.proposals, (registry) => (registry as { list(): readonly DraftProposal[] }).list(), NO_PROPOSALS);
+  const waiting = useMemo(() => proposals.filter((proposal) => proposal.status === "proposed"), [proposals]);
+  const review = useMemo(() => new Set(waiting.flatMap((proposal) => (proposal.threadKey ? [proposal.threadKey as ThreadKey] : []))), [waiting]);
   const [layout, setLayout] = useState<MailLayout>(DEFAULT_LAYOUT);
   const [layoutStore] = useState(() => createLayoutStore(bridge));
   const zone = useMemo(() => timeZone ?? runtimeZone(), [timeZone]);
@@ -102,10 +118,18 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
       setAskContext(label);
       setAgentOpen(true);
     },
+    agentOpen,
     notify: (title, tone = "info", action) => {
       toast.show({ title, tone, action });
     },
-  }), [store, entries, bridge, now, zone, toast]);
+  }), [store, entries, bridge, now, zone, toast, agentOpen]);
+
+  // Cmd/Ctrl+J (M.3): pin the open conversation in the Assistant, or just open it.
+  const askAboutOpen = () => {
+    const open = store.getSnapshot().openThread?.thread;
+    if (open) ui.askAbout?.(askContextLabel({ kind: "message", text: open.subject.trim() || "(no subject)", anchor: { label: "", ref: "" } }));
+    else setAgentOpen(true);
+  };
 
   const closeAgent = () => {
     setAgentOpen(false);
@@ -123,7 +147,7 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
   const onEffect = (effect: MailCommandEffect) => {
     if (effect === "focusSearch") searchRef.current?.focus();
   };
-  useMailKeyboard({ store, onEffect, onHelp: () => setHelpOpen(true), enabled: !helpOpen });
+  useMailKeyboard({ store, onEffect, onHelp: () => setHelpOpen(true), onAsk: askAboutOpen, enabled: !helpOpen });
 
   const visible = selectVisibleThreadKeys(state, now(), zone);
   const view = selectActiveView(state);
@@ -141,24 +165,48 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
     </div>
   ) : undefined;
 
-  const titleActions = (
+  // One mailbox drives the home: its conversations, its saved draft, Open all and New message.
+  const homeAccount = homeAccountId ?? entries[0]?.account.id;
+  const scopeHome = entries.length > 1 && homeAccount !== undefined;
+  const openHomeInbox = () => {
+    setHomeOpen(false);
+    const inbox = scopeHome ? state.folders[homeAccount]?.find((folder) => folder.role === "inbox") : undefined;
+    void store.openView(inbox ? { kind: "folder", accountId: homeAccount, folderId: inbox.id } : { kind: "unified", role: "inbox" });
+  };
+  const newMessage = (
+    <button type="button" className="oui-button oui-button--primary" onClick={() => store.compose(homeOpen && scopeHome ? homeAccount : undefined)}>
+      <PenLine size={12} aria-hidden="true" /> New message
+    </button>
+  );
+  // H.3 header: the mailbox switcher and New message. M.1 header: New message, Refresh, Assistant, shortcuts.
+  const titleActions = homeOpen ? (
     <>
-      <button type="button" className="oui-button oui-button--primary" onClick={() => store.compose()}>
-        <PenSquare size={14} aria-hidden="true" /> New message
-      </button>
+      <AccountSwitcher
+        accounts={entries.map((entry) => entry.account)}
+        activeId={homeAccount ?? ""}
+        unread={selectInboxUnread(state)}
+        comingSoon={comingSoon}
+        onSelect={setHomeAccountId}
+        onAddAccount={() => void openIntegrationsSettings((window as unknown as { MatrixOS?: ConnectBridge }).MatrixOS, "gmail")}
+      />
+      {newMessage}
+    </>
+  ) : (
+    <>
+      {newMessage}
       <button type="button" className="oui-icon-button" aria-label="Refresh" title="Refresh" onClick={() => void store.refresh()}>
-        <RefreshCw size={15} className={view?.status === "loading" ? "mail-spin" : undefined} />
+        <RefreshCw size={16} className={view?.status === "loading" ? "mail-spin" : undefined} />
       </button>
       <button
         ref={agentToggleRef}
         type="button"
         className="oui-icon-button"
-        aria-label="Mail agent"
+        aria-label="Assistant"
         aria-pressed={agentOpen}
-        title="Mail agent"
+        title="Assistant (⌘J)"
         onClick={() => setAgentOpen((open) => !open)}
       >
-        <Bot size={16} />
+        <Rabbit size={16} />
       </button>
       <button type="button" className="oui-icon-button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setHelpOpen(true)}>
         <Keyboard size={16} />
@@ -173,19 +221,19 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
   return (
     <MailUiContext.Provider value={ui}>
       <AppFrame
-        className={state.openThread ? "mail-app has-thread" : "mail-app"}
+        className={["mail-app", state.openThread && "has-thread", homeOpen && "is-home", compact && "is-compact", compact && mobileSearch && "is-searching"].filter(Boolean).join(" ")}
         title="Mail"
-        titleIcon={<Mail size={18} />}
+        titleIcon={<Mail size={16} />}
         titleActions={titleActions}
-        toolbar={<SearchBar ref={searchRef} searching={view?.descriptor.kind === "search"} />}
+        toolbar={homeOpen ? undefined : <SearchBar ref={searchRef} searching={view?.descriptor.kind === "search"} />}
         banner={banner}
         rightPanel={agentOpen ? (
           <div className="mail-agent-dock" data-mail-keys="off" onKeyDown={onAgentKeyDown}>
             <MailAgentPanelSlot agent={agent} store={store} state={state} entries={entries} onClose={closeAgent} askContext={askContext} onClearAskContext={() => setAskContext(null)} />
           </div>
         ) : undefined}
-        rightPanelLabel="Mail agent"
-        statusBar={<span className="mail-status" aria-live="polite">{statusText}</span>}
+        rightPanelLabel="Assistant"
+        statusBar={homeOpen ? undefined : <span className="mail-status" aria-live="polite">{statusText}</span>}
       >
         <SplitPane
           className="mail-split"
@@ -194,11 +242,12 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
           minSize={LAYOUT_LIMITS.rail.min}
           maxSize={LAYOUT_LIMITS.rail.max}
           onSizeChange={(rail) => resize({ rail })}
-          first={<FolderRail state={state} homeActive={homeOpen} onHome={() => setHomeOpen(true)} comingSoon={comingSoon} />}
+          first={<FolderRail state={state} homeActive={homeOpen} onHome={() => setHomeOpen(true)} comingSoon={comingSoon} homeAccountId={homeAccountId} />}
           second={homeOpen ? (
             <section className="mail-home-pane" aria-label="Mail home">
               <MailHome
-                state={state} store={store} ownAddresses={ui.ownAddresses} now={now()} onOpenInbox={() => setHomeOpen(false)}
+                state={state} store={store} ownAddresses={ui.ownAddresses} now={now()} onOpenInbox={() => setHomeOpen(false)} onOpenAll={openHomeInbox}
+                {...(scopeHome ? { accountId: homeAccount } : {})}
                 {...(agent ? { onAskRabbit: (text: string) => { setAgentOpen(true); void agent.ask(text); } } : {})}
               />
             </section>
@@ -212,8 +261,20 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
               onSizeChange={(list) => resize({ list })}
               first={(
                 <section className="mail-list-pane" aria-label="Conversation list">
-                  <BulkBar state={state} visible={visible} />
-                  <ThreadList state={state} keys={visible} />
+                  {compact && (
+                    <MobileHeader
+                      address={entries[0]?.account.address}
+                      waiting={waiting.length}
+                      searching={mobileSearch}
+                      onSearch={() => {
+                        setMobileSearch((on) => !on);
+                        requestAnimationFrame(() => searchRef.current?.focus());
+                      }}
+                      onCompose={() => store.compose()}
+                    />
+                  )}
+                  {!compact && <BulkBar state={state} visible={visible} />}
+                  <ThreadList state={state} keys={visible} compact={compact} review={review} />
                 </section>
               )}
               second={<section className="mail-reading-pane" aria-label="Reading pane"><ReadingPane state={state} /></section>}

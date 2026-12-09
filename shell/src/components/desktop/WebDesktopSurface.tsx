@@ -140,7 +140,8 @@ export function desktopAppearanceForApp(app: AppEntry): DesktopIconAppearance {
   return DEFAULT_APPEARANCE;
 }
 
-function DesktopAppIcon({ app, className = "", unframed = false, style }: { app: AppEntry; className?: string; unframed?: boolean; style?: CSSProperties }) {
+/** An app's Desktop artwork; window headers use it too, so a window shows the icon its Desktop tile has. */
+export function DesktopAppIcon({ app, className = "", unframed = false, style }: { app: AppEntry; className?: string; unframed?: boolean; style?: CSSProperties }) {
   const appearance = desktopAppearanceForApp(app);
   const Glyph = appearance.icon;
   const iconUrl = osViewIconUrlForApp(app, getGatewayUrl());
@@ -192,6 +193,7 @@ function DesktopDestination({
       <button
         type="button"
         aria-label={app.name}
+        title={app.name}
         data-selected={selected || undefined}
         className="group absolute flex w-[76px] touch-none flex-col items-center gap-1.5 rounded-xl px-1 py-1.5 outline-none transition-colors hover:bg-white/10 focus-visible:bg-white/10 data-[selected]:bg-white/15"
         style={{ left: placement.x, top: placement.y + 38 }}
@@ -242,7 +244,7 @@ function DesktopDestination({
       />
       {badge ? <NewAppBadge /> : null}
       <span
-        className="max-w-full truncate text-[12px] font-medium text-white"
+        className="line-clamp-2 max-w-full break-words text-center text-[12px] leading-4 font-medium text-white"
         style={{ textShadow: "0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.8)" }}
       >
         {app.name}

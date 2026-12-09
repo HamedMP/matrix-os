@@ -1,7 +1,10 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
+import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowLeft } from "lucide-react";
 import Image from "next/image";
 import {
   Bell,
@@ -35,6 +38,7 @@ import { SystemSection } from "./settings/sections/SystemSection";
 import { AiUsageSection } from "./settings/sections/AiUsageSection";
 import { ChatImportSection } from "./settings/sections/ChatImportSection";
 import { BillingSection } from "./settings/sections/BillingSection";
+import { ComputersSection } from "./settings/sections/ComputersSection";
 import type { ComputerSetupSelection } from "./settings/sections/BillingPanel";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
 import { UserButton as AccountButton } from "./UserButton";
@@ -53,7 +57,7 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
-import { SettingsFrame as StudioSettingsFrame, useSettingsFlagReader } from "@matrix-os/ui/settings";
+import { SettingsFrame as StudioSettingsFrame, SettingsPageArea, SettingsRegistryNav, useSettingsFlagReader } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
 import { ensureShellUsageSegment } from "./settings/studio-status-usage";
 import { shellSettingsFlagSource, useStudioLifecycleEnabled } from "@/lib/billing";
@@ -85,6 +89,7 @@ const sections = [
   { id: "identity-personality", label: "Identity & personality", icon: UserIcon },
   { id: "security", label: "Security", icon: ShieldIcon },
   { id: "billing", label: "Billing", icon: CreditCardIcon },
+  { id: "computers", label: "Computers", icon: MonitorIcon },
   { id: "cron", label: "Cron", icon: ClockIcon },
   { id: "system", label: "System", icon: MonitorIcon },
 ] as const;
@@ -185,9 +190,14 @@ interface SettingsProps {
     freePlan?: boolean;
   };
   onOpenAgentTerminal?: (action: TerminalLaunchAction) => void;
-  onOpenProviderTerminalSession?: (sessionId: string) => void;
+  onOpenProviderTerminalSession?: OpenSettingsTerminal;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   onOpenImportedChat?: (chatId: string) => void;
+  /**
+   * Web Studio (Figma 3g.1 `3048:9886`): Settings takes over Studio's sidebar ("Back to app" + nav) and main pane
+   * (breadcrumb + ×) instead of floating a window. Onboarding, locked billing and Web Mobile keep the window.
+   */
+  studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null };
 }
 
 export function Settings({
@@ -232,6 +242,7 @@ function SettingsFrame({
   onOpenImportedChat,
   billingActive,
   showBillingSection,
+  studioSlots,
 }: SettingsFrameProps) {
   const studioLifecycle = useStudioLifecycleEnabled();
   const onboardingMode = onboardingDefaultInstalls !== undefined;
@@ -353,6 +364,35 @@ function SettingsFrame({
 
   useGettingStartedBlocker(open || mounted);
 
+  const studioContext = {
+    open, mobile, billingActive, billingMode,
+    onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
+    onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
+  };
+  if (studioFrame && !mobile && studioSlots) {
+    // Studio owns the slots; they mount with Settings, so wait for both (no window, no exit animation).
+    if (!open || !studioSlots.sidebar || !studioSlots.main) return null;
+    const close = () => { if (!closeDisabled) onOpenChange(false); };
+    return (
+      <>
+        {createPortal(
+          <div className="st-settings-sidebar">
+            <button type="button" className="st-settings-back" onClick={close}>
+              <ArrowLeft aria-hidden strokeWidth={1.75} />
+              Back to app
+            </button>
+            <SettingsRegistryNav activeId={studioSection} onNavigate={setStudioSection} flagOn={settingsFlagOn} studioSearch />
+          </div>,
+          studioSlots.sidebar,
+        )}
+        {createPortal(
+          <SettingsPageArea activeId={studioSection} context={studioContext} flagOn={settingsFlagOn} onClose={close} />,
+          studioSlots.main,
+        )}
+      </>
+    );
+  }
+
   if (!mounted) return null;
 
   const titleBarVariant = resolveTitleBarVariant(themeStyle);
@@ -435,11 +475,7 @@ function SettingsFrame({
                 onNavigate={setStudioSection}
                 flagOn={settingsFlagOn}
                 navFooter={<SettingsAccountFooter />}
-                context={{
-                  open, mobile, billingActive, billingMode,
-                  onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
-                  onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
-                }}
+                context={studioContext}
               />
             </div>
           ) : (
@@ -452,7 +488,7 @@ function SettingsFrame({
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
-              {activeSection === "appearance" && <AppearanceSection />}
+              {activeSection === "appearance" && <div className="mx-auto max-w-2xl p-6"><AppearanceSection /></div>}
               {activeSection === "views-plugins" && <ViewsPluginsSection />}
               {activeSection === "connect-agent" && (viewsPluginsEnabled ? <ConnectAgentSettingsSection /> : <ConnectAgentDisabled />)}
               {activeSection === "cli" && <div className="mx-auto max-w-2xl p-6"><CliSettings /></div>}
@@ -484,6 +520,7 @@ function SettingsFrame({
                 <DefaultInstallsStep {...onboardingDefaultInstalls} />
               ) : null}
               {activeSection === "plugins" && <PluginsSection />}
+              {activeSection === "computers" && <ComputersSection />}
               {activeSection === "system" && <SystemSection billingActive={billingActive !== false} />}
             </main>
             {showMobileAccountFooter && <SettingsAccountFooter />}

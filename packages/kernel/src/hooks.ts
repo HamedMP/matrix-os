@@ -221,6 +221,8 @@ export const MANAGED_WRITE_ACTIONS = new Set([
   ...Object.values(MANAGED_INTEGRATIONS).flatMap(service => Object.entries(service.actions)
     .filter(([, action]) => action.risk === "write").map(([action]) => `${service.id}/${action}`)),
   "gmail/send_email",
+  "gmail/send_employee_mail",
+  "microsoft_outlook/send_employee_mail",
   "gmail/create_draft",
   "gmail/create_label",
   "gmail/modify_message",

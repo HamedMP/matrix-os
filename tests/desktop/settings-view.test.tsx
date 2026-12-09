@@ -8,6 +8,8 @@ import { useConnection } from "../../desktop/src/renderer/src/stores/connection"
 import { useUi } from "../../desktop/src/renderer/src/stores/ui";
 import { useProjectLifecycle } from "../../desktop/src/renderer/src/stores/project-lifecycle";
 import { resolveShortcuts } from "@matrix-os/contracts/keyboard-shortcuts";
+import { WHATSAPP_SETTINGS_PATH } from "@matrix-os/contracts";
+import * as desktopFlags from "../../desktop/src/renderer/src/features/support/desktop-feature-flags";
 
 const EMPTY_SHORTCUT_DOCUMENT = { version: 1 as const, overrides: {} };
 
@@ -66,10 +68,21 @@ describe("SettingsView", () => {
     expect(screen.queryByRole("button", { name: "Agent (Hermes)" })).toBeNull();
   });
 
-  it.each(["https://x.test", "https://app.matrix-os.com"])("uses the authenticated %s authority for WhatsApp href and system-browser open", async (platformHost) => {
-    useConnection.setState({ platformHost, api: { get: vi.fn().mockResolvedValue({ connected: false, admission: "public" }) } as never });
+  it.each(["https://x.test", "https://app.matrix-os.com"])("uses the authenticated %s authority for WhatsApp href and system-browser open with Messaging V2 off", async (platformHost) => {
+    vi.spyOn(desktopFlags, "createDesktopFeatureFlagSource").mockReturnValue({
+      subscribe(key, listener) {
+        listener(key === "studio-v2");
+        return () => undefined;
+      },
+    });
+    const get = vi.fn(async (path: string) => {
+      if (path !== WHATSAPP_SETTINGS_PATH) throw new Error("Unexpected messaging endpoint");
+      return { connected: false, admission: "public" };
+    });
+    useConnection.setState({ platformHost, api: { get } as never });
     render(<SettingsView section="messaging" />);
     const link = await screen.findByRole("link", {name:"Connect WhatsApp"});
+    expect(get).toHaveBeenCalledWith(WHATSAPP_SETTINGS_PATH, { maxBytes: 4096 });
     expect(screen.queryByRole("link", {name:"Add to Slack"})).toBeNull();
     expect(link.getAttribute("href")).toBe(`${platformHost}/whatsapp/connect`);
     fireEvent.click(link);

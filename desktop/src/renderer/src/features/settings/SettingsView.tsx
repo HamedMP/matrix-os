@@ -164,6 +164,7 @@ export function SettingsSidebar({
           activeId={section}
           onNavigate={(id) => onSectionChange(id as SettingsSectionId)}
           flagOn={flagOn}
+          studioSearch
         />
       </div>
     );

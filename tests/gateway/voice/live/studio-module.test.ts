@@ -1,35 +1,106 @@
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { serve } from "@hono/node-server";
+import { WebSocket } from "ws";
+import { CreateVoiceSessionResponseSchema, VoiceServerFrameSchema, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
 import { createNodeWebSocket } from "@hono/node-ws";
+import { clearOperationHandlers } from "../../../../packages/gateway/src/public-api/operation-handlers.js";
 import { authMiddleware } from "../../../../packages/gateway/src/auth.js";
 import { getOptionalRequestPrincipal, requireRequestPrincipal } from "../../../../packages/gateway/src/request-principal.js";
 import { startVoiceStudio, VOICE_INTERVIEW_PORT } from "../../../../packages/gateway/src/voice/live/studio.js";
-import { runStudioV2Modules, STUDIO_V2_MODULES, type StudioV2StartupContext } from "../../../../packages/gateway/src/server/studio-v2-startup.js";
+import { startStudioV2, type StudioV2StartupContext } from "../../../../packages/gateway/src/server/studio-v2-startup.js";
 
 const savedEnv = { ...process.env };
 afterEach(() => { process.env = { ...savedEnv }; });
 
-describe("WS-14 Studio v2 module", () => {
-  it("is listed last, so it closes first, and mounts voice behind the flag", async () => {
-    expect(STUDIO_V2_MODULES.at(-1)?.id).toBe("ws14-voice");
-    const home = await mkdtemp(join(tmpdir(), "voice-studio-"));
+async function expectSessionDrained(
+  app: Hono, ws: ReturnType<typeof createNodeWebSocket>, token: string,
+  session: { ticket: string; sessionId: string; wsPath: string }, closeStudio: () => Promise<void>,
+) {
+  const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+  ws.injectWebSocket(server);
+  try {
+    if (!server.listening) await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test listener");
+    const url = new URL(session.wsPath, `ws://127.0.0.1:${address.port}`);
+    url.searchParams.set("ticket", session.ticket);
+    const client = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
     try {
-      const token = "s".repeat(48);
+      const frames: VoiceServerFrame[] = [];
+      client.on("message", data => frames.push(VoiceServerFrameSchema.parse(JSON.parse(String(data)))));
+      await once(client, "open");
+      client.send(JSON.stringify({ type: "start", turnMode: "hands_free", input: { codec: "pcm_s16le", sampleRateHz: 16000 } }));
+      await expect.poll(() => frames.find(frame => frame.type === "ready")).toMatchObject({ sessionId: session.sessionId });
+      await closeStudio();
+      await expect.poll(() => frames.at(-1)).toMatchObject({ type: "ended", reason: "server_shutdown" });
+    } finally {
+      client.terminate();
+    }
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+}
+
+describe("WS-14 Studio v2 module", () => {
+  it.each([
+    { studio: true, voice: true, status: 201 },
+    { studio: true, voice: false, status: 503 },
+    { studio: false, voice: true, status: 503 },
+    // The local override stays enabled after Studio clears the shared feature-gate port.
+    { studio: false, voice: false, devFlags: "studio_v2,studio_v2_voice", status: 201 },
+  ])("mounts the registered voice routes with studio=$studio, voice=$voice and expected status $status", async ({ studio, voice, devFlags, status }) => {
+    const home = await mkdtemp(join(tmpdir(), "voice-studio-"));
+    const token = "s".repeat(48);
+    const handle = "test-voice";
+    const platform = "https://platform.invalid";
+    const snapshotUrl = new URL(`/internal/containers/${handle}/feature-flags`, platform);
+    const snapshot = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      if (String(url) !== snapshotUrl.href) throw new Error("Unexpected request");
+      return Response.json({ flags: { studio_v2: studio, studio_v2_voice: voice } });
+    });
+    try {
       process.env.MATRIX_AUTH_TOKEN = token;
       process.env.MATRIX_USER_ID = "owner";
       const app = new Hono();
       app.use("*", authMiddleware(token));
       const ws = createNodeWebSocket({ app });
-      const ctx = { app, upgradeWebSocket: ws.upgradeWebSocket, env: { NODE_ENV: "test", MATRIX_FLAGS: "all" }, homePath: home, ownerId: "owner", ownerIds: ["owner"], requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal } as unknown as StudioV2StartupContext;
-      const started = await runStudioV2Modules(ctx, STUDIO_V2_MODULES.filter((module) => module.id === "ws14-voice"), { log: () => undefined });
-      expect(started.started).toEqual(["ws14-voice"]);
-      const response = await app.request("/api/voice/capabilities", { headers: { Authorization: `Bearer ${token}` } });
-      expect(response.status).toBe(200);
-      await started.close();
+      const ctx = {
+        app, upgradeWebSocket: ws.upgradeWebSocket, homePath: home, handle,
+        env: { NODE_ENV: "test", MATRIX_FLAGS: devFlags, PLATFORM_INTERNAL_URL: platform, UPGRADE_TOKEN: "test-only" },
+        ownerId: "owner", ownerIds: ["owner"], requirePrincipal: requireRequestPrincipal,
+        optionalPrincipal: getOptionalRequestPrincipal, kysely: null, chatKysely: null, ownerKysely: null,
+        pushAdapter: { setDecorator: vi.fn() },
+        terminalAgents: { agents: { observeWaits: () => () => undefined }, setOrchestration: vi.fn() },
+      } as unknown as StudioV2StartupContext;
+      const started = await startStudioV2(ctx, console.warn);
+      const createTalk = () => app.request("/api/voice/sessions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ turnMode: "hands_free", surface: "web_desktop" }),
+      });
+      try {
+        expect(started.started).toEqual(expect.arrayContaining(["ws2-public-api", "ws14-voice"]));
+        expect((await app.request("/api/voice/capabilities", { headers: { Authorization: `Bearer ${token}` } })).status)
+          .toBe(status === 201 ? 200 : 503);
+        const response = await createTalk();
+        expect(response.status).toBe(status);
+        if (status === 201) {
+          const session = CreateVoiceSessionResponseSchema.parse(await response.json());
+          await expectSessionDrained(app, ws, token, session, started.close);
+        }
+        expect(snapshot).toHaveBeenCalledWith(snapshotUrl, expect.anything());
+      } finally {
+        await started.close();
+      }
+      expect((await createTalk()).status).toBe(503);
     } finally {
+      clearOperationHandlers();
+      snapshot.mockRestore();
       await rm(home, { recursive: true, force: true });
     }
   });
@@ -49,6 +120,10 @@ describe("WS-14 Studio v2 module", () => {
       expect(provided!.openForRespondent({ principalId: "owner", briefId: "her-life" })).toMatchObject({ wsPath: "/ws/voice/session" });
       expect(() => provided!.registerBrief("../etc")).toThrow();
       await handle.close?.();
+      expect(() => {
+        provided!.registerBrief("late-interview");
+        provided!.openForRespondent({ principalId: "owner", briefId: "late-interview" });
+      }).toThrow(/unavailable/i);
     } finally {
       await rm(home, { recursive: true, force: true });
     }

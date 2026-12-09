@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { DELETE_CONFIRMATION, type ParticipantRow } from "@matrix-os/contracts/discovery";
-import { Dialog } from "../../Dialog.js";
+import { DiscoverDialog as Dialog } from "../primitives/DiscoverDialog.js";
 import { DialogFooter } from "../../DialogFooter.js";
 import { DialogTitle } from "../../DialogTitle.js";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
@@ -89,7 +89,7 @@ function EraseDialog({ name, onCancel, onConfirm }: { name: string; onCancel: ()
     <Dialog open onClose={onCancel} aria-label={`Delete ${name}'s data`} className="mdisc-dialog">
       <form onSubmit={(e) => { e.preventDefault(); onConfirm(confirm); }}>
         <DialogTitle>Delete {name}'s data?</DialogTitle>
-        <p className="mdisc-muted">Their transcripts, captures and quotes in this programme are deleted and findings are recounted. The consent record keeps its counts. This cannot be undone. Type {DELETE_CONFIRMATION} to confirm.</p>
+        <p className="mdisc-muted">Their transcripts, captures and quotes in this program are deleted and findings are recounted. The consent record keeps its counts. This cannot be undone. Type {DELETE_CONFIRMATION} to confirm.</p>
         <label className="mdisc-field"><span>Confirmation</span><input value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="Type DELETE to confirm" /></label>
         <DialogFooter>
           <button type="button" className="mdisc-button" onClick={onCancel}>Cancel</button>

@@ -7,7 +7,7 @@ import { ChevronDown, CircleCheck, Layers, LayoutGrid, MessageCircle, Monitor, R
 import { rabbitMarkSvg } from "@matrix-os/brand/marks";
 import { CLIENT_VIEW_MODE_SHORTCUTS, type ClientViewMode } from "@matrix-os/contracts/studio";
 import { formatShortcut } from "./studio/primitives/primitive-model.js";
-import { StudioViewMenuContext } from "./studio/shell/StudioViewMenuContext.js";
+import { StudioViewMenuContext, usePublishedStudioViewMenu } from "./studio/shell/StudioViewMenuContext.js";
 
 const colors: CSSProperties = {
   color: "var(--text-primary, var(--foreground))",
@@ -80,7 +80,8 @@ export function DesktopViewMenu({ mode, onModeChange, onShowDesktop, onStudio, s
   const [open, setOpen] = useState(false);
   useMenuOverlay(open, overlay);
   const openHostStudio = useContext(StudioViewMenuContext);
-  const openStudio = onStudio ?? openHostStudio;
+  const publishedStudio = usePublishedStudioViewMenu();
+  const openStudio = onStudio ?? openHostStudio ?? publishedStudio;
   const Icon = mode === "canvas" ? LayoutGrid : Monitor;
   if (openStudio) {
     return (

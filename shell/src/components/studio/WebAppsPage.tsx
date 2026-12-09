@@ -12,9 +12,11 @@ import { useWebStudioApps } from "./use-web-studio-apps";
  * apps as the palette and Web Desktop, built-ins included; a failed catalog request says so and offers a
  * retry instead of claiming there are no apps.
  */
-export function WebAppsPage({ onOpen, onBack }: { onOpen: (app: LauncherApp) => void; onBack: () => void }) {
+export function WebAppsPage({ onOpen, onBack, onBuild }: { onOpen: (app: LauncherApp) => void; onBack: () => void; onBuild?: () => void }) {
   const catalog = useQuery(appsQueryOptions());
-  const apps = useWebStudioApps();
+  // Figma 3b.8: a built-in (`__name__`) says "Built in". The catalog cannot yet tell Matrix's default apps from
+  // ones the owner built, so other cards carry no second line rather than a wrong one.
+  const apps = useWebStudioApps().map((app) => (app.path.startsWith("__") ? { ...app, detail: "Built in" } : app));
   return (
     <div className="st-full-page">
       <div className="st-full-page-back">
@@ -26,7 +28,7 @@ export function WebAppsPage({ onOpen, onBack }: { onOpen: (app: LauncherApp) => 
           <Button tone="studio" variant="outline" size="sm" onClick={() => { void catalog.refetch(); }}>Try again</Button>
         </div>
       ) : null}
-      <AppsLauncherGrid apps={apps} onOpen={onOpen} />
+      <AppsLauncherGrid apps={apps} onOpen={onOpen} onBuild={onBuild} />
     </div>
   );
 }

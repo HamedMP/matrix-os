@@ -97,10 +97,20 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
   it("the offline banner says installed apps still work and offers Try again; installed apps keep Open", async () => {
     const onRetry = vi.fn();
     render(<StoreDiscover home={{ ...home([installed, notInstalled]), stale: true, offline: true }} onRetry={onRetry} inventory={undefined} iconUrl={() => ""} onSelect={() => undefined} onCategory={() => undefined} onGet={() => undefined} onOpen={() => undefined} />);
-    expect(screen.getByText(/You're offline · Showing the store from .*Your installed apps still work\. Installing needs a connection\./)).toBeTruthy();
+    // Figma 79.27 (live copy pass): "You’re offline · Cached from 10:40 · installs require connection."
+    expect(screen.getByText(/^You’re offline · Cached from .+ · installs require connection\. Your apps work offline\.$/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("button", { name: "Open Folio" }).length).toBeGreaterThan(0);
+  });
+
+  it("names every connected integration Made for you uses, Oxford-comma style (79.1 live copy)", () => {
+    const service = (id: string, name: string) => ({ id, name, actions: ["read"] });
+    const planner: StoreListingView = { ...notInstalled, id: "matrix:planner", slug: "planner", name: "Planner",
+      worksWith: [service("gmail", "Gmail"), service("google_calendar", "Calendar"), service("github", "GitHub")] };
+    const inventory = ["gmail", "google_calendar", "github"].map(id => ({ service: id, status: "active" as const }));
+    render(<StoreDiscover home={{ ...home([]), forYouCandidates: [planner] }} inventory={inventory} iconUrl={() => ""} onSelect={() => undefined} onCategory={() => undefined} onGet={() => undefined} onOpen={() => undefined} />);
+    expect(screen.getByText("Ready with Gmail, Calendar, and GitHub")).toBeTruthy();
   });
 
   it("opens on the view a launch asks for (⌘K My apps, Publish an app, Search the Store)", async () => {

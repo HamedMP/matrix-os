@@ -9,10 +9,17 @@ import { createWebStorePort } from "./web-store-port";
 
 export const MATRIX_STORE_PATH = "__matrix-store__";
 
-/** Adds "Matrix Store" to the launcher only while `studio_v2 && studio_v2_store` is on (R-UI-1). */
+const LEGACY_GALLERY = /(^|\/)apps\/app-gallery(\/|$)/;
+
+/**
+ * Adds "Matrix Store" to the launcher only while `studio_v2 && studio_v2_store` is on (R-UI-1), and
+ * then hides the legacy App Gallery app: one name for one place to get apps (copy pass P1).
+ */
 export function withMatrixStoreEntry(apps: AppEntry[], enabled: boolean): AppEntry[] {
-  if (!enabled || apps.some(app => app.path === MATRIX_STORE_PATH)) return apps;
-  return [...apps, { name: "Matrix Store", path: MATRIX_STORE_PATH, iconUrl: gatewayAssetUrl("/icons/v3-app-gallery.png") }];
+  if (!enabled) return apps;
+  const visible = apps.filter(app => !LEGACY_GALLERY.test(app.path) && !("slug" in app && app.slug === "app-gallery"));
+  if (visible.some(app => app.path === MATRIX_STORE_PATH)) return visible;
+  return [...visible, { name: "Matrix Store", path: MATRIX_STORE_PATH, iconUrl: gatewayAssetUrl("/icons/v3-app-gallery.png") }];
 }
 
 export function useWebStoreEnabled(): boolean {

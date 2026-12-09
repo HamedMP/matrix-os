@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { FUNDED_AI_READINESS_TIMEOUTS } from "@matrix-os/contracts";
+import { createChatProviderRoutes } from "../../packages/gateway/src/chat/provider-routes";
+import { createChatProviderCatalogService } from "../../packages/gateway/src/chat/provider-catalog";
+import { disconnectedSnapshot } from "../ui/chat-provider-settings-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { githubDeveloperDisconnectCommand } from "../../packages/ui/src/integrations/GithubDeveloperAccess.js";
 import { openWebProviderAgentSetup, openWebProviderTerminalCommand } from "../../shell/src/lib/provider-settings-transport.js";
@@ -8,6 +11,60 @@ import { openDesktopGithubDeveloperDisconnect, openDesktopProviderAgentSetup } f
 
 describe("Settings catalog connection-label negotiation", () => {
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  it.each(["web", "electron"])("opens the installed OpenClaw setup command on %s when its saved route is unavailable", async host => {
+    const snapshot = disconnectedSnapshot();
+    snapshot.harnesses = [{...snapshot.harnesses[0]!, id:"harness_openclaw", harness:"openclaw", displayName:"OpenClaw",
+      enabled:true, configuredEnabled:true, enablementOrigin:"owner_configuration", accessSourceId:"src_gone",
+      authState:"authenticated", connectivity:"online"}];
+    const catalog = createChatProviderCatalogService({
+      codingProviders:{listProviders:async () => [], invalidate:() => undefined}, executableDriverKinds:["openclaw"],
+      harnessSettingsSource:{getSnapshot:async () => snapshot},
+      agentRuntimeSource:async () => ({runtime:{selected:"openclaw",transition:null,options:[{
+        id:"openclaw", displayName:"OpenClaw", installState:"installed", health:"stopped", selectionState:"action_required",
+        configured:false, capabilities:["provider_catalog","authentication"], setupAction:"open_terminal"}]},
+        providers:[], messaging:{runtime:"openclaw", provider:null, model:null, configured:false}}),
+    });
+    const app = createChatProviderRoutes({catalog,getPrincipal:() => ({userId:"owner",source:"jwt"})});
+    const setupPath = "/api/chat-providers?refresh=true&includeSettingsSetupActions=true";
+    const readCatalog = async (path:string) => {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const ordinary = await readCatalog("/api/chat-providers");
+    const findRuntime = (rows:{driverKind:string; setupActions:{command?:string}[]}[]) => rows.find(row=>row.driverKind === "openclaw");
+    expect(findRuntime(ordinary.instances)).toMatchObject({availability:"unavailable", models:[], setupActions:[]});
+    const command = findRuntime((await readCatalog(setupPath)).instances)?.setupActions[0]?.command;
+    expect(typeof command).toBe("string");
+    const workspaceId = `tws_${"1".repeat(32)}`;
+    const tab = {id:`tt_${"2".repeat(32)}`,revision:1,name:"OpenClaw setup",cwd:"projects",status:"running"};
+    const post = vi.fn(async (path:string, body:unknown) => {
+      if (path === "/api/terminal/workspaces/ensure") return {workspace:{id:workspaceId,revision:1}};
+      expect(path).toBe(`/api/terminal/workspaces/${workspaceId}/tabs`);
+      expect(body).toMatchObject({command:["sh","-lc",command]});
+      return {tab};
+    });
+    const get = async (path:string) => {
+      if (path.startsWith("/api/chat-providers?")) {
+        expect(new URL(path, "http://fixture.test").searchParams.get("includeSettingsSetupActions")).toBe("true");
+        return readCatalog(path);
+      }
+      expect(path).toContain("/api/terminal/workspaces");
+      return {workspaces:[{id:workspaceId,revision:1,tabs:[tab]}]};
+    };
+    if (host === "web") {
+      vi.stubGlobal("fetch", async (input:string, init?:RequestInit) => {
+        const url = new URL(input,"http://fixture.test");
+        return Response.json(init?.method === "POST" ? await post(url.pathname,JSON.parse(String(init.body))) : await get(url.pathname+url.search));
+      });
+      const open = vi.fn();
+      expect(await openWebProviderAgentSetup("openclaw",open)).toBe(true);
+      expect(open).toHaveBeenCalledExactlyOnceWith(`${workspaceId}:${tab.id}`);
+    } else {
+      expect(await openDesktopProviderAgentSetup({get,post} as never,"openclaw",() => true)).toBe(true);
+    }
+    expect(post).toHaveBeenCalledTimes(2);
+  });
   it("dispatches the GitHub account-bound disconnect argv through the Web Terminal once", async () => {
     const workspaceId = `tws_${"a".repeat(32)}`;
     const tabId = `tt_${"b".repeat(32)}`;

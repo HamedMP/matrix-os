@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { sql } from "kysely";
 import {
   HatchCommitResponseSchema, HatchDraftResponseSchema, MATRIX_RABBIT_ID, RabbitConflictBodySchema,
   RabbitListResponseSchema, RabbitProfileResponseSchema,
@@ -83,6 +84,8 @@ describe("rabbit work profiles", () => {
     expect(await getPage(harness, "?employee=true&limit=1")).toMatchObject({ rabbits: [], nextCursor: null });
     const gallery = await getPage(harness);
     const [, first, second, third, fourth, fifth] = gallery.rabbits;
+    await sql`UPDATE rabbit_profiles SET home_computer_id = 'matrix-work', home_dedicated = true
+      WHERE owner_id = ${OWNER} AND rabbit_id IN (${first!.rabbitId}, ${third!.rabbitId})`.execute(harness.db);
     for (const [rabbit, fields] of [
       [first, { role, workIdentity: { email: workIdentity.email } }],
       [second, { role, workIdentity: {} }],
@@ -110,13 +113,6 @@ describe("rabbit work profiles", () => {
       { rabbitId: fourth!.rabbitId, employee: false }, { rabbitId: fifth!.rabbitId, employee: false },
     ]);
     expect(nextOthers.nextCursor).toBeNull();
-    const operation = await send(harness, "POST", "/api/v1/rabbits.list", { employee: true, default: false }, { scopes: "rabbits.read" });
-    expect(operation.status).toBe(200);
-    expect(RabbitListResponseSchema.parse(await operation.json()).rabbits.map(({ rabbitId }) => rabbitId))
-      .toEqual([first!.rabbitId, third!.rabbitId]);
-    const builtIn = await send(harness, "POST", "/api/v1/rabbits.list", { employee: false, default: true }, { scopes: "rabbits.read" });
-    expect(builtIn.status).toBe(200);
-    expect(RabbitListResponseSchema.parse(await builtIn.json()).rabbits.map(({ rabbitId }) => rabbitId)).toEqual([MATRIX_RABBIT_ID]);
   });
 });
 

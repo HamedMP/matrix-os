@@ -10,6 +10,7 @@
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { Link2, Server, UserPlus, Users } from "lucide-react";
+import { Button } from "../Button.js";
 import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
 import { createInviteLinkShareSource } from "./invite-link-source.js";
@@ -18,6 +19,8 @@ import { registerRailItem, registerSidebarPane, registerStudioCommand, registerT
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import type { TeamClient } from "./team-client.js";
+import { registerFactoryPreviews } from "./factory/register-previews.js";
+import { TeamEmployeePanel, type TeamEmployeeRecordComputer } from "./TeamEmployeePanel.js";
 import { TeamSettingsPanel } from "./TeamSettingsPanel.js";
 import { TeamSidebar } from "./TeamSidebar.js";
 import type { OrgMembershipEventSource } from "./useTeamRoster.js";
@@ -52,6 +55,7 @@ export interface ActiveOrganization {
 }
 
 export interface TeamStudioEnvironment {
+  developmentPreviews?: boolean;
   client: TeamClient;
   /** Hook: the organization the Team pane shows (null without one). */
   useActiveOrganization(): ActiveOrganization | null;
@@ -59,6 +63,7 @@ export interface TeamStudioEnvironment {
   getActiveOrganization(): ActiveOrganization | null;
   /** Hook: whether invite links are on (`team_invite_links`). */
   useInviteLinksEnabled(): boolean;
+  useEmployeeRecordComputer?(organizationId: string | null): TeamEmployeeRecordComputer | null;
   useSidebarFlagLookup?(): (flag: string) => boolean;
   events?(organizationId: string): OrgMembershipEventSource;
   copyText?(text: string): void;
@@ -77,6 +82,7 @@ function readOrganizationId(ref: TabSurfaceProps["tabRef"]): string | null {
 
 export function registerTeamStudioWith(host: StudioHost, environment: TeamStudioEnvironment): () => void {
   const useSidebarFlagLookup = environment.useSidebarFlagLookup ?? (() => undefined);
+  const useEmployeeRecordComputer = environment.useEmployeeRecordComputer ?? (() => null);
   const openTeam = () => {
     host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
   };
@@ -95,20 +101,25 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
         {...(isFlagOn ? { isFlagOn } : {})}
         client={environment.client}
         organizationId={organization.organizationId}
+        organizationName={organization.name}
         onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId), { title: "Team" })}
         {...(environment.events ? { events: environment.events(organization.organizationId) } : {})}
       />
     );
   };
 
-  const TeamTab: ComponentType<TabSurfaceProps> = ({ tabRef }) => {
+  const TeamTab: ComponentType<TabSurfaceProps> = () => {
     const active = environment.useActiveOrganization();
     const linksEnabled = environment.useInviteLinksEnabled();
-    const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
-    if (!organizationId) return <EmptyState icon={Users} title="Choose or join an organization"
-      description="Switch to an organization to see its people and invites. If you have an invitation, open its link to join." />;
+    const organizationId = active?.organizationId ?? null;
+    const enabled = useSidebarFlagLookup()?.("studio_v2_rabbits") === true;
+    const source = useEmployeeRecordComputer(enabled ? organizationId : null);
+    if (!organizationId) return <EmptyState icon={Users} title="No organization"
+      description="Open an invite link to join."
+      actions={<Button tone="studio" size="sm" onClick={() => host.openSettings("organization")}>Choose organization</Button>} />;
     return (
-      <TeamSettingsPanel
+      <TeamSettingsPanel studio key={organizationId}
+        employeePanel={enabled && source?.organizationId === organizationId ? <TeamEmployeePanel key={JSON.stringify([organizationId, source.slot, source.sessionKey])} source={source} {...(environment.events ? { events: environment.events(organizationId) } : {})} /> : null}
         client={environment.client}
         organizationId={organizationId}
         organizationName={active?.organizationId === organizationId ? active.name : "your organization"}
@@ -145,6 +156,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     return <PayerSettingsSurface client={environment.client} organizationId={organizationId} />;
   };
   const disposers = [
+    ...(environment.developmentPreviews ? registerFactoryPreviews(host, TEAM_STUDIO_FLAG) : []),
     registerTabSurface({ id: "builtin:__fleet-payer__", kind: "builtin", path: FLEET_PAYER_TAB_PATH, title: "Who pays", icon: Server, component: PayerTab, flag: "fde_fleets" }),
     registerStudioCommand({ id: "fleet.payer", title: "Who pays for this customer", group: "Team", icon: Server, keywords: ["billing", "payer", "fde", "invoice"], flag: "fde_fleets",
       run: () => openForActiveOrg(FLEET_PAYER_TAB_PATH) }),

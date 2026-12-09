@@ -80,6 +80,7 @@ import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-conf
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
 import { registerGrowthRoutes } from './growth/register.js';
+import { academyCertificatesInstalled, createAcademyCertificateRoutes } from './academy/certificate-routes.js';
 import { createInternalGrowthClassifier } from './growth/internal-analytics.js';
 import { CLAIM_PATH, captureClaimArrival } from './growth/claim-routes.js';
 import { createJourneyLoader } from './journey-loader.js';
@@ -317,6 +318,7 @@ export function createApp(deps: {
   /** WS-11 org billing webhook branch (D7); null or absent when org billing is not wired. */
   orgBillingWebhook?: Parameters<typeof createBillingRoutes>[0]['orgBillingWebhook'];
   /** Matrix Core repo webhook, admin sync, and VPS tarball routes (spec 2691); platform-owned. */
+  assignedComputerRoutes?: Hono<any>;
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -350,6 +352,7 @@ export function createApp(deps: {
   /** Writes owners' plans to Clerk metadata and PostHog after entitlement writes commit (ENG-520). */
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
+  computeNetworkRoutes?: Hono;
   ownedMachineRoutes?: Hono;
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** PostHog runtime switches (the Store rollout switch reads it). */
@@ -559,6 +562,7 @@ export function createApp(deps: {
         platformUrl: deviceAuthPublicUrl,
         gatewayUrlForHandle: getGatewayUrlForHandle,
         ignoreLegacyContainers: Boolean(deps.customerVpsService),
+        ownHostSetup: Boolean(deps.ownedMachineRoutes),
         fetchUserProfile: (clerkUserId) => fetchDeviceDisplayProfile(clerkUserId, process.env),
         captureEvent: (event, properties) => {
           capturePlatformEvent(MATRIX_TELEMETRY_EVENTS.CLI_COMMAND_RUN, {
@@ -609,7 +613,9 @@ export function createApp(deps: {
   app.route('/', createApiTokenRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
+  if (deps.computeNetworkRoutes) app.route('/', deps.computeNetworkRoutes);
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
+  else app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({
@@ -774,6 +780,7 @@ export function createApp(deps: {
   deps.collaboration?.register(app);
   if (deps.orgMcpRoutes) app.route('/', deps.orgMcpRoutes);
   if (deps.teamOrgRoutes) app.route('/', deps.teamOrgRoutes);
+  if (deps.assignedComputerRoutes) app.route('/', deps.assignedComputerRoutes);
   if (deps.coreRepoRoutes) app.route('/', deps.coreRepoRoutes);
 
   registerFundedHostConfigRoutes(app, { db, platformSecret, env: appEnv });
@@ -798,9 +805,14 @@ export function createApp(deps: {
   if (deps.internalFundedAiOperatorRoutes) {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
-  registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
+  registerFreeTierOperatorRoutes(app, { db, platformSecret, env: appEnv, config: deps.freeTier?.config, releaseHolds: deps.freeTier?.capacity?.releaseInviteHolds });
   registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
     flags: deps.growthFlags, legacyPromotion: deps.growthLegacyPromotion, fundedRepository: deps.fundedAiRepository });
+  // WS-18 Academy verify pages: off unless MATRIX_ACADEMY_CERTIFICATES=on AND the owner's studio_v2_academy is on.
+  app.route('/', createAcademyCertificateRoutes({
+    db, platformSecret, installed: () => academyCertificatesInstalled(appEnv),
+    academyOn: async (clerkUserId) => (await studioGate.resolved(clerkUserId)).studio_v2_academy,
+  }));
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,

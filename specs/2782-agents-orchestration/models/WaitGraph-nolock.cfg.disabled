@@ -2,5 +2,8 @@
 SPECIFICATION Spec
 CONSTANTS
   Agents = {a, b}
+  Leases = {1}
   UseLock = FALSE
+  RenewExpired = FALSE
+  RenewUnderLock = TRUE
 INVARIANT Safety

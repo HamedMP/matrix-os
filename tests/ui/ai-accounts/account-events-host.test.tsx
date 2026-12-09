@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AccountEventsHost, exhaustedDialogOptions } from "../../../packages/ui/src/ai-accounts/AccountEventsHost";
 
 // Spec 2792 LC-19 (5.6, 5.6b). User outcome: a switch shows the toast with
@@ -10,6 +10,9 @@ import { AccountEventsHost, exhaustedDialogOptions } from "../../../packages/ui/
 // dialog offering credit the server did not offer, an answer sent twice, a
 // failed answer that hides the dialog.
 afterEach(cleanup);
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+});
 
 const NOW = new Date("2026-12-08T06:48:00.000Z");
 const prompt = (options: string[]) => ({

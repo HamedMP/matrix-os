@@ -2,9 +2,7 @@ import { PROJECT_SETUP_COLUMN_CLASS, BrowserPermissionCard, useRoutineMessageSta
 import { ConversationNotice } from "./notice";
 import { RoutineReceipt, BotRunMessageBody, BotUnassignedMessageBody, ChatContextReceipt, CanonicalChatInputForm, SupervisedToolApprovalCard } from "@matrix-os/ui";
 import { UserMessage } from "./user-message";
-import {
-  ChevronRight,
-} from "@renderer/lib/hugeicons";
+import { WorkHeader } from "@matrix-os/ui/studio";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Conversation,
@@ -13,7 +11,6 @@ import {
 } from "./conversation";
 import { ConversationActivityGroup } from "./activity";
 import { RequestApprovalOutcome, RequestStatusIcon } from "./request-outcome";
-import { Marker, MarkerContent } from "./marker";
 import { conversationTurnVisibility } from "./turn-visibility";
 import { ResponseMessage } from "./response-message";
 import type {
@@ -48,6 +45,7 @@ function TurnReceipt({
   expanded,
   canToggle,
   onToggle,
+  steps,
 }: {
   startedAt: number;
   endedAt: number;
@@ -55,6 +53,7 @@ function TurnReceipt({
   expanded: boolean;
   canToggle: boolean;
   onToggle: () => void;
+  steps: number;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -65,28 +64,10 @@ function TurnReceipt({
 
   const elapsed = active ? now - startedAt : endedAt - startedAt;
   const label = `${active ? "Working" : "Worked"} for ${formatTurnDuration(elapsed)}`;
+  // Figma Studio/Work header 3034:660 ("Working for 48s · 4 steps"), 14 px above the steps.
   return (
-    <ConversationItem messageId={`receipt:${startedAt}`} className="mb-3">
-      <Marker variant="border" className="min-h-10 pb-1">
-        {canToggle ? (
-          <button
-            type="button"
-            aria-label={label}
-            aria-expanded={expanded}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-1 font-medium hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            onClick={onToggle}
-          >
-            <MarkerContent>{label}</MarkerContent>
-            <ChevronRight
-              size={15}
-              aria-hidden
-              className={`shrink-0 transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
-            />
-          </button>
-        ) : (
-          <MarkerContent className="font-medium">{label}</MarkerContent>
-        )}
-      </Marker>
+    <ConversationItem messageId={`receipt:${startedAt}`} className="mb-3.5">
+      <WorkHeader label={label} count={steps} expanded={expanded || active} onToggle={canToggle ? onToggle : undefined} />
     </ConversationItem>
   );
 }
@@ -358,6 +339,7 @@ function ConversationTurn({
           expanded={showWork}
           canToggle={!turn.active && hasWork}
           onToggle={onToggle}
+          steps={turn.work.reduce((total, item) => total + (item.kind === "activity-group" ? item.activities.length : 0), 0)}
         />
       ) : null}
       {scheduledEvents.length?<ScheduledTurnContent turn={turn} callbacks={scopedCallbacks} visibility={visibility} occurrences={scheduledEvents} initialFinalIds={initialFinalIds}/>:<>{timeline ? (

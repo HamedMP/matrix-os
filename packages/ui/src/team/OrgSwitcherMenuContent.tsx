@@ -16,12 +16,12 @@ const ITEM = "flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2 t
 const TONES: Record<OrgSwitcherTone, { vars: CSSProperties; trigger: string; content: string }> = {
   web: {
     vars: { ["--org-switcher-hover" as string]: "color-mix(in srgb, currentColor 6%, transparent)" },
-    trigger: "flex h-7 max-w-[210px] items-center gap-2 rounded-lg border border-border/70 bg-card px-2 text-xs font-semibold shadow-sm outline-none transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring",
+    trigger: "flex h-7 max-w-[210px] items-center gap-2 rounded-lg border border-border/70 bg-card px-2 text-xs font-semibold shadow-sm outline-none transition-colors hover:bg-muted/70 focus-visible:ring-1 focus-visible:ring-ring",
     content: "w-[286px] rounded-2xl border border-border/60 bg-popover p-2 text-popover-foreground shadow-[0_24px_70px_rgba(50,53,46,0.28)]",
   },
   electron: {
     vars: { ["--org-switcher-hover" as string]: "var(--bg-hover)", background: "var(--bg-overlay)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-2)", color: "var(--text-primary)" },
-    trigger: "no-drag flex h-8 max-w-[220px] items-center gap-2 rounded-md border border-transparent bg-[var(--bg-hover)] px-2 text-xs font-semibold outline-none transition-colors hover:brightness-[0.98] focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+    trigger: "no-drag flex h-8 max-w-[220px] items-center gap-2 rounded-md border border-transparent bg-[var(--bg-hover)] px-2 text-xs font-semibold outline-none transition-colors hover:brightness-[0.98] focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
     content: "w-[280px] rounded-xl border p-1.5 outline-none",
   },
 };

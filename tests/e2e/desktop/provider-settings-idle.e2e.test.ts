@@ -242,7 +242,7 @@ suite("Electron Desktop combined signup fixes (synthetic gateway)", () => {
       await claude().click();
       await settings().getByRole("button", { name: /Claude account.*Use your Claude plan/ }).waitFor();
       expect(await settings().getByRole("button", { name: "Change account", exact: true }).count()).toBe(0);
-      expect(await settings().getByText("Chat credit unavailable", { exact: true }).count()).toBe(0);
+      expect(await settings().getByText("Credit unavailable", { exact: true }).count()).toBe(0);
       expect(mutations).toBe(0);
       expect(gateway.workflowEvents).toEqual(["agent-enabled"]);
       await page.screenshot({ path: join(captures.path, "01-legacy-claude-slow-clock-credit.png") });

@@ -1,12 +1,23 @@
-/** Three-dot "assistant is working" indicator under the Web transcript. */
+"use client";
+
+import { useEffect, useState } from "react";
+import { WorkHeader, formatWorkDuration } from "@matrix-os/ui/studio";
+
+/**
+ * "Working for 2s" under the Web transcript while a run has not reported a step yet (Figma 3b.3 Work header).
+ * Studio hides it once a live tool group shows its own header (chat-transcript.css). The accessible name stays
+ * fixed so screen readers aren't told every second.
+ */
 export function ChatBusyIndicator() {
+  const [startedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(startedAt);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
   return (
-    <div className="flex items-center gap-2.5 text-sm text-muted-foreground py-1">
-      <div className="flex gap-1">
-        <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "0ms" }} />
-        <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "150ms" }} />
-        <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "300ms" }} />
-      </div>
+    <div role="status" aria-label="Agent is working" className="chat-busy">
+      <WorkHeader label={`Working for ${formatWorkDuration(now - startedAt)}`} expanded />
     </div>
   );
 }

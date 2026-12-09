@@ -37,8 +37,11 @@ const flags = {
   // WS-3 Studio shell
   studio_v2_shell: ws(3),
   studio_v2_first_run: ws(3),
+  // Spec 2798: bring your own computers (WS-3 frames 87.1-87.4)
+  studio_v2_compute_nodes: ws(3),
   // WS-4 agents
   studio_v2_agents: ws(4, { killEnv: "MATRIX_STUDIO_V2_AGENTS" }),
+  agents_mission_control: sub("studio_v2_agents", 4),
   // WS-5 chat and memory
   studio_v2_chat: ws(5, { killEnv: "MATRIX_CHAT_BRANCHING" }),
   chat_memory_learning: sub("studio_v2_chat", 5, { killEnv: "MATRIX_MEMORY_LEARNING" }),
@@ -63,6 +66,7 @@ const flags = {
   studio_v2_ws9: ws(9),
   ws9_routed_browser_kill: sub("studio_v2_ws9", 9),
   ws9_file_transfer_kill: sub("studio_v2_ws9", 9),
+  browser_agent_runs: sub("studio_v2_ws9", 9),
   // WS-10 office
   studio_v2_office: ws(10, { killEnv: "MATRIX_OFFICE_HOME" }),
   // WS-11 team and org
@@ -95,12 +99,18 @@ const flags = {
   // WS-16 growth
   studio_v2_growth: ws(16),
   gmail_public_access: sub("studio_v2_growth", 16, { posthogKey: "gmail-public-access" }),
+  // Spec 2798: bring your setup (WS-16 frames 87.5-87.8)
+  studio_v2_setup_import: ws(16),
   // WS-17 mobile
   studio_v2_mobile: ws(17),
   ws17_push_actions: sub("studio_v2_mobile", 17),
   ws17_live_activities: sub("studio_v2_mobile", 17),
   ws17_widgets: sub("studio_v2_mobile", 17),
   ws17_watch: sub("studio_v2_mobile", 17),
+  // WS-18 Matrix Academy (spec 2796)
+  studio_v2_academy: ws(18),
+  studio_v2_academy_teams: sub("studio_v2_academy", 18),
+  studio_v2_academy_workshops: sub("studio_v2_academy", 18),
 } as const satisfies Record<string, { parent: string | null; workstream: number; killEnv?: string; posthogKey?: string }>;
 
 export type StudioV2Flag = keyof typeof flags;

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
@@ -30,6 +31,27 @@ function mount(children: React.ReactNode = <MatrixAgentOverlay port={port} zInde
 }
 
 describe("MatrixAgentOverlay", () => {
+  it("hosts the setup action once in the open rabbit, preserving its handler and chat draft when docked", () => {
+    const resume = vi.fn();
+    const onboardingContent = <button type="button" onClick={resume}>Resume setup</button>;
+    mount(<><MatrixAgentOverlay port={port} zIndex={665} onboardingContent={onboardingContent} />
+      <MatrixAgentPanel port={port} onboardingContent={onboardingContent} /></>);
+    expect(screen.queryByRole("button", { name: "Resume setup" })).toBeNull();
+    act(() => store.open());
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "my draft" } });
+    const action = () => screen.getByRole("button", { name: "Resume setup" });
+    expect(screen.getByRole("dialog")).toContainElement(action());
+    fireEvent.click(action());
+    act(() => store.setSurface("panel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("region", { name: "Matrix" })).toContainElement(action());
+    fireEvent.click(action());
+    expect(resume).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("textbox", { name: "Message Matrix" })).toHaveValue("my draft");
+    act(() => store.close());
+    expect(screen.queryByRole("button", { name: "Resume setup" })).toBeNull();
+  });
+
   it("renders nothing until opened, then the greeting, chips, quick starts and model line", () => {
     mount();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -155,6 +177,43 @@ describe("MatrixAgentOverlay", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(store.getSnapshot().open).toBe(false);
     expect(opener).toHaveFocus();
+  });
+
+  it("closes on an unhandled Escape from a shell-owned portal and restores focus", () => {
+    let consume: "stop" | "prevent" | null = "stop";
+    function Shell() {
+      const [outlet, setOutlet] = React.useState<HTMLDivElement | null>(null);
+      return <>
+        <MatrixAgentOverlay port={port} zIndex={665} onboardingContent={<div ref={setOutlet} />} />
+        {outlet && createPortal(<input aria-label="Search apps" onKeyDown={(event) => {
+          if (consume === "stop") event.stopPropagation();
+          if (consume === "prevent") event.preventDefault();
+        }} />, outlet)}
+      </>;
+    }
+    mount(<Shell />);
+    const opener = screen.getByRole("button", { name: "opener" });
+    opener.focus();
+    act(() => store.open());
+    const search = screen.getByRole("textbox", { name: "Search apps" });
+    search.focus();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(store.getSnapshot().open).toBe(true);
+    consume = "prevent";
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(store.getSnapshot().open).toBe(true);
+    consume = null;
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(store.getSnapshot().open).toBe(false);
+    expect(opener).toHaveFocus();
+  });
+
+  it("lets a nested React control consume Escape inside the ordinary chat body", () => {
+    mount(<MatrixAgentOverlay port={port} zIndex={665}
+      onboardingContent={<input aria-label="Nested search" onKeyDown={(event) => event.preventDefault()} />} />);
+    act(() => store.open());
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Nested search" }), { key: "Escape" });
+    expect(store.getSnapshot().open).toBe(true);
   });
 
   it("toggles with ⌘J (and Ctrl+J off Mac), and ignores it while a terminal has focus", () => {

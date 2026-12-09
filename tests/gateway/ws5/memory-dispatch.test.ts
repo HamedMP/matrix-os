@@ -121,12 +121,12 @@ it("never sends memory text found in stored run context, and keeps runs for othe
   await memory.remember(h.owner(), { content: "Prefers tea", kind: "preference", source, state: "active" });
   const stale = { version: 1 as const, requestHash: "a".repeat(64), chats: [],
     memory: { items: [{ content: "Lives at 12 Old Street", kind: "fact" as const, pinned: false }], truncated: false } };
-  const run = { chatId, instanceId: "codex_default", context: stale };
+  const run = { id: "run_dispatch_stored", chatId, instanceId: "codex_default", context: stale };
   const input = { shared: false, requestHash: () => "b".repeat(64), recordUsage: false };
   expect((await chatDispatchContext(agentContext, h.owner(), run, input))?.memory?.items.map((item) => item.content)).toEqual(["Prefers tea"]);
   expect((await chatDispatchContext(agentContext, h.owner(), run, { ...input, shared: true }))?.memory).toBeUndefined();
   expect((await chatDispatchContext(undefined, h.owner(), run, input))?.memory).toBeUndefined();
-  expect(await chatDispatchContext(agentContext, h.owner(), { chatId, instanceId: "codex_default" }, input))
+  expect(await chatDispatchContext(agentContext, h.owner(), { id: run.id, chatId, instanceId: "codex_default" }, input))
     .toEqual({ version: 1, requestHash: "b".repeat(64), chats: [], memory: { items: [{ content: "Prefers tea", kind: "preference", pinned: false }], truncated: false } });
   const agent = { id: "bot_0123456789abcdef", revision: 1, name: "Helper", instructions: "Help." };
   expect((await chatDispatchContext(agentContext, h.owner(), { ...run, context: { ...stale, agent } }, input))?.memory).toBeUndefined();
@@ -145,10 +145,10 @@ it("records usage only when memories fit alongside stored references in the disp
   const context = ChatRunContextSchema.parse({ version: 1, requestHash: input.requestHash(),
     chats: [snapshot("chat_ref_1"), snapshot("chat_ref_2"), snapshot("chat_ref_3")], history: snapshot(crowded) });
   const instanceId = "codex_default";
-  const normalRun = { chatId: normal, instanceId };
+  const normalRun = { id: "run_dispatch_normal", chatId: normal, instanceId };
   const expectedItems = [{ content, kind: "preference", pinned: false }];
 
-  expect(await chatDispatchContext(agentContext, h.owner(), { chatId: crowded, instanceId, context }, input)).toEqual(context);
+  expect(await chatDispatchContext(agentContext, h.owner(), { id: "run_dispatch_crowded", chatId: crowded, instanceId, context }, input)).toEqual(context);
   expect((await chatDispatchContext(agentContext, h.owner(), normalRun, { ...input, recordUsage: false }))?.memory?.items)
     .toEqual(expectedItems);
   expect((await chatDispatchContext(agentContext, h.owner(), normalRun, input))?.memory?.items).toEqual(expectedItems);

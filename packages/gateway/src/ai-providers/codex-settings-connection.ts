@@ -1,3 +1,4 @@
+import { timeSettingsStage } from "./settings-timing.js";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { buildAgentRuntimeEnvironment } from "../agent-launcher.js";
@@ -33,7 +34,7 @@ export function createCodexSettingsConnection(options: { homePath: string; profi
   const checkVersion = async ({ command, env }: { command: string; env: Record<string, string> }) => {
     let result;
     try {
-      result = await run(command, ["--version"], { cwd: options.homePath, env, encoding: "utf8", timeout: 5000, maxBuffer: 8192, windowsHide: true });
+      result = await timeSettingsStage("codex_version", () => run(command, ["--version"], { cwd: options.homePath, env, encoding: "utf8", timeout: 5000, maxBuffer: 8192, windowsHide: true }));
     } catch (error) {
       const stdout = error instanceof Error && "stdout" in error ? error.stdout : undefined;
       return reportQualificationFailure("version_process_failed", error, stdout);

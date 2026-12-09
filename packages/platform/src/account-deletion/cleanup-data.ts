@@ -206,9 +206,11 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
       'onboarding_journey_events','onboarding_guardian_state','onboarding_guardian_messages','onboarding_guardian_incidents',
       'growth_outbox','growth_waitlist_holds','growth_waitlist_entries','growth_waitlist_rejoin_positions',
       'ai_funded_promotion_claims','growth_owner_milestones','growth_milestone_receipts','growth_milestone_analytics_outbox',
-      'growth_run_shares','growth_referral_codes','growth_gmail_grants','device_codes'] as const) {
+      'growth_run_shares','growth_referral_codes','growth_gmail_grants','academy_public_certificates','device_codes'] as const) {
       await trx.executor.deleteFrom(table).where('clerk_user_id','=',owner).execute();
     }
+    // Academy for teams: a deleted person's progress rows on assigned tracks go with them.
+    await trx.executor.deleteFrom('academy_org_assignees').where('actor_id','=',owner).execute();
     await trx.executor.deleteFrom('growth_referrals').where((eb) => eb.or([eb('referee_clerk_user_id','=',owner), eb('referrer_clerk_user_id','=',owner)])).execute();
     await sql`UPDATE user_machines SET access_clerk_user_ids = array_remove(access_clerk_user_ids, ${owner})
       WHERE ${owner} = ANY(access_clerk_user_ids)`.execute(trx.executor);

@@ -1,0 +1,10 @@
+\* Red half of the red/green proof: run by hand with RenewExpired = TRUE; TLC must report NoCycle violated
+\* (A->B expires, B->A is admitted, renewing A->B revives it beside B->A).
+SPECIFICATION Spec
+CONSTANTS
+  Agents = {a, b}
+  Leases = {1}
+  UseLock = TRUE
+  RenewExpired = TRUE
+  RenewUnderLock = TRUE
+INVARIANT Safety

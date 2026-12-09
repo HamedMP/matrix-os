@@ -58,6 +58,7 @@ export function createVoiceSessionRegistry({ max = MAX_GATEWAY_VOICE_SESSIONS, i
     get: (sessionId: string): VoiceSessionHost | undefined => sessions.get(sessionId),
     sweep,
     size: () => sessions.size,
+    isClosing: () => closing,
     /** Stops admitting, ends every session with server_shutdown and clears the sweep. */
     shutdown(): void {
       closing = true;

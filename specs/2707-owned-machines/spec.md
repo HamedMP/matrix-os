@@ -619,3 +619,53 @@ Where the build differs from the design above, or defers part of it:
   files without world-writable dirs, and browser use must run in the owner's
   account session (display, keyring, Chrome profile) rather than a system
   user. PR 4 reuses those fixes, it does not re-solve them.
+
+## Studio workspace host (ENG-756, 2798)
+
+A fresh signed-in owner can install a full host and elect it before choosing paid
+hosting. Keep the platform-issued machine UUID and owned runtime slot stable.
+The host owns the home, Postgres, gateway and shell. A lightweight node becomes
+eligible after full-host installation, owner enrollment and a fresh healthy
+heartbeat. Web, Electron and phone clients open the same slot. Sleep shows the
+host offline. A different machine requires an explicit transfer with the old
+writer fenced and its data recovered. Initial election never replaces a host.
+
+| Operation | Authority | Result |
+| --- | --- | --- |
+| GET /api/auth/workspace-host | Verified owner session | Elected machine and explicit runtime path, or null |
+| PUT /api/auth/workspace-host | Explicit owner bearer | Elect the owner's online full host, idempotently |
+| /connect?host=1 | Public setup page, Clerk for owner operations | Install, approve, choose host, open workspace |
+
+Use the owned-enrollment rate and body limits, UUID validation, and Postgres
+uniqueness per owner. Validate owner, revocation and readiness in the same
+transaction as election. Never switch to a different writer on heartbeat loss.
+Test simultaneous claims, retries, foreign IDs, offline hosts, fresh sign-in
+without an entitlement, and a second client resolving the same route.
+
+### Update acceptance
+
+- Host bundle apply and rollback must drain active in-process turns before
+  stopping their owner. Keep independent terminal keepers running.
+- A planned gateway restart waits for admitted turns and queued work to finish,
+  then closes admission atomically when idle.
+  Preserve the caller connection and terminal holder through the drain.
+- A matrix-node update or rollback can restart the node manager while its
+  separately supervised gateway, database and terminal programs continue.
+- Compatible herdr-core handover must reattach the same PTY program. Keep an
+  incompatible core serving its sessions.
+- Electron update detaches its client and reopens the existing machine and
+  terminal. A live test must observe the same child PID, continued output
+  and a completed agent turn across each replacement.
+
+#### Linux update verification
+
+| Path | Exercised boundary | Remaining qualification |
+| --- | --- | --- |
+| Host bundle apply and rollback | Both use `stop_runtime_services`. Run `bash tests/deploy/customer-vps/gateway-restart-survival.sh bundle` against a user systemd instance. The shared stop function drains a real provider child and an independent Zellij shell continues writing with the same PID. | Full archive install and failure-driven rollback on a disposable installed host. A pre-drain gateway needs a separate idle maintenance window for its first upgrade. |
+| Gateway restart | Run the same script without arguments. Systemd replaces the gateway service while the provider finishes and the terminal continues. The production dispatcher, restart coordinator and signal handler run with a local provider. | External service workers and older Symphony installations need separate workload qualification. |
+| Matrix-node | ENG-781 has signed upgrade, supervised restart and unhealthy rollback tests. Its generated systemd unit has a child-survival test including a negative control for an old control-group unit. | Run a signed full-profile node upgrade and rollback with the elected gateway and terminal attached. Qualify launchd on macOS. |
+| Herdr-core | The real two-binary test in `tests/desktop/local-terminals-host.test.ts` compares the PTY program PID, retained screen, session ID and shell environment after a compatible handover. | Each newly supported core/protocol pair needs the same check. |
+| Electron updater | Run `xvfb-run -a node tests/desktop/fixtures/electron-update-survival.cjs` with `MATRIX_DESKTOP_HC_PREVIOUS_PATH` and `MATRIX_DESKTOP_HC_PATH` set to the old and new binaries. The Linux installer takes a staged test launcher, quits Electron, and starts a second Electron process that reattaches to the same program. A separate local-inference test holds the installer until the final reply. | Channel download, packaged artifact signatures and the macOS updater need release qualification. |
+
+Qualify on disposable local fixtures. Publish a companion site documentation
+PR for supported host platforms and the free onboarding flow after qualification.

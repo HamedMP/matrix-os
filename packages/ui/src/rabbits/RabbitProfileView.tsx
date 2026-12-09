@@ -14,6 +14,7 @@ import { NeedsYouList } from "./NeedsYouCard.js";
 import { NeedsYouFocus } from "./NeedsYouFocus.js";
 import { useNeedsYou } from "./use-needs-you.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
+import { EmployeeMailbox } from "./EmployeeMailbox.js";
 import { RabbitWorkSection } from "./RabbitWorkSection.js";
 import { AtSign, Cloud, Laptop, Mail, Server } from "lucide-react";
 import type { RabbitsClient } from "./rabbits-client.js";
@@ -213,6 +214,7 @@ function FullProfile({ profile, state, client, rabbitId, editing }: { profile: R
             <WorkScheduleFields profile={profile} client={client} edit={state.edit} />
           </RabbitWorkSection>
         ) : <ReadOnlyWork profile={profile} client={client} />}
+        {profile.employee && client.mailbox ? <EmployeeMailbox name={profile.name} key={rabbitId} api={client.mailbox} rabbitId={rabbitId} /> : null}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
           <h2 id="rabbit-skills">Skills</h2>
           <p className="matrix-rabbit-caption">Bars fill only from measured results</p>

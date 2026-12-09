@@ -7,7 +7,7 @@ import type { ChatState } from "../../../shell/src/hooks/useChatState";
 import { ShellMatrixAgentHost } from "../../../shell/src/components/matrix-agent/ShellMatrixAgentHost";
 
 vi.mock("@matrix-os/ui/matrix-agent", () => ({
-  MatrixAgentOverlay: () => <div data-testid="agent-overlay" />,
+  MatrixAgentOverlay: ({ onboardingContent }: { onboardingContent?: React.ReactNode }) => <div data-testid="agent-overlay">{onboardingContent}</div>,
   MinimizedRabbit: () => <div data-testid="minimized-rabbit" />,
   matrixAgentStore: {},
   overlayTalkAction: () => undefined,
@@ -37,7 +37,8 @@ it("keeps the Web Studio overlay available without a second floating rabbit", ()
   rerender(<ShellMatrixAgentHost view="canvas" {...props} />);
   expect(screen.getByTestId("minimized-rabbit")).toBeInTheDocument();
 
-  rerender(<ShellMatrixAgentHost view="studio" showMinimizedRabbit={false} {...props} />);
+  rerender(<ShellMatrixAgentHost view="studio" showMinimizedRabbit={false} onboardingContent={<button>Continue setup</button>} {...props} />);
   expect(screen.queryByTestId("minimized-rabbit")).toBeNull();
   expect(screen.getByTestId("agent-overlay")).toBe(overlay);
+  expect(overlay).toContainElement(screen.getByRole("button", { name: "Continue setup" }));
 });

@@ -4,6 +4,8 @@ import type { PlatformDB } from '../db.js';
 import { freeOwnerAdmissionExists, countFreeOwners } from '../free-tier/invites.js';
 import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS } from './hold-timing.js';
 import { getFreeRegion, type FreeRegion } from './regions-repository.js';
+import { releaseInviteHolds, releaseStaffInviteHolds } from './hold-release.js';
+import { readReservation, redeemReservation, type ReservationRedemption, type ReservationState } from './reservation-redemption.js';
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
 
@@ -14,16 +16,19 @@ export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
  * and the global ceiling are checked by the same serialized step.
  *
  * Only EU metal exists today (Q6), so every admitted free owner counts against
- * the default region. Unclaimed holds count against the cap too, except the
- * admitting owner's own hold, so a claim can never be refused as busy.
+ * the default region. Ordinary admission counts every active reservation.
+ * A matching reservation takes its promised place through transactional redemption.
  */
 export interface FreeCapacityPort {
+  releaseInviteHolds: typeof releaseInviteHolds;
+  releaseStaffInviteHolds(trx: PlatformDB, clerkUserId: string, at: Date): Promise<void>;
+  reservation(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<ReservationState>;
+  redeemReservation(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<ReservationRedemption>;
   /** Inside the admission transaction, after the capacity lock: 'busy' refuses the owner. */
   admit(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
   /**
-   * The same decision as `admit`, read-only: no lock, no writes, no hold taken.
-   * For offers (WS-15 /billing/offers) so the Free card never says open when
-   * admission would refuse. Only `admit` under the capacity lock is authoritative.
+   * Projects ordinary room or an existing owner reservation for the Free offer.
+   * Admission redeems a promised place under lock before writing the entitlement.
    */
   peek(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
@@ -52,13 +57,13 @@ export function liveHoldWindow(at: Date) {
  */
 export async function countActiveHolds(
   db: PlatformDB,
-  input: { regionId: string; at: Date; excludeOwner?: string; maxProvisionAttempts?: number },
+  input: { regionId?: string; at: Date; excludeOwner?: string; maxProvisionAttempts?: number },
 ): Promise<number> {
   let query = db.executor.selectFrom('growth_waitlist_holds as h')
     .select(sql<string>`count(*)`.as('count'))
-    .where('h.region_id', '=', input.regionId)
     .where(liveHoldWindow(input.at))
     .where(sql<boolean>`NOT ${freeOwnerAdmissionExists(db, input.at, 'h.clerk_user_id', input.maxProvisionAttempts)}`);
+  if (input.regionId !== undefined) query = query.where('h.region_id', '=', input.regionId);
   if (input.excludeOwner) query = query.where('h.clerk_user_id', '<>', input.excludeOwner);
   const row = await query.executeTakeFirstOrThrow();
   return Number(row.count);
@@ -80,9 +85,11 @@ export async function readRegionOccupancy(
 }
 
 export function createFreeCapacityPort(input: { regionId: string; maxProvisionAttempts?: number }): FreeCapacityPort {
-  async function decide(db: PlatformDB, clerkUserId: string, at: Date): Promise<'ok' | 'busy'> {
+  const reservation = (db: PlatformDB, owner: { clerkUserId: string; at: Date }) =>
+    readReservation(db, { ...owner, regionId: input.regionId });
+  async function ordinaryCapacity(db: PlatformDB, at: Date): Promise<'ok' | 'busy'> {
     const occupancy = await readRegionOccupancy(db, {
-      regionId: input.regionId, at, excludeOwner: clerkUserId,
+      regionId: input.regionId, at,
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
     });
     // A missing region row means growth is not configured: never refuse on that.
@@ -90,14 +97,19 @@ export function createFreeCapacityPort(input: { regionId: string; maxProvisionAt
     return occupancy.state === 'open' ? 'ok' : 'busy';
   }
   return {
-    async admit(trx, { clerkUserId, at }) {
+    releaseInviteHolds,
+    releaseStaffInviteHolds,
+    reservation,
+    redeemReservation: (trx, owner) => redeemReservation(trx, { ...owner, regionId: input.regionId }),
+    async admit(trx, { at }) {
       // Serialised with every other admission by the caller's capacity lock;
       // the row lock also orders this read after a concurrent cap edit.
       await sql`SELECT 1 FROM growth_free_regions WHERE region_id = ${input.regionId} FOR SHARE`.execute(trx.executor);
-      return decide(trx, clerkUserId, at);
+      return ordinaryCapacity(trx, at);
     },
     async peek(db, { clerkUserId, at }) {
-      return decide(db, clerkUserId, at);
+      if (await reservation(db, { clerkUserId, at }) === 'live') return 'ok';
+      return ordinaryCapacity(db, at);
     },
   };
 }

@@ -296,8 +296,8 @@
 }
 
 .mxo-gs button:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--mxo-ink) 30%, transparent);
-  outline-offset: 2px;
+  outline: var(--studio-focus-outline, 2px solid color-mix(in srgb, var(--mxo-ink) 30%, transparent));
+  outline-offset: var(--studio-focus-offset, 2px);
 }
 
 /* The step title takes focus for screen readers; it is not a control, so it draws no outline. */

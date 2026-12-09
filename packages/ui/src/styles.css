@@ -1,4 +1,5 @@
 @source "./notifications";
+@source "./theme-gallery";
 
 :root {
   --matrix-bg: #FAFAF9;

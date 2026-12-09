@@ -3,6 +3,16 @@
 import React from "react";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import { useStudioFlag } from "@/lib/matrix-client";
+const catalog = vi.hoisted(() => vi.fn(async () => ({ items: [], skipped: 0 })));
+
+vi.mock("@/lib/matrix-client", () => ({
+  useStudioFlag: vi.fn(() => false),
+  getShellMatrixClient: () => ({
+    themes: { list: catalog, active: async () => ({ themeId: "matrix", mode: "light", revision: 1, accent: null, fellBack: false }) },
+    subscribe: () => ({ close: vi.fn() }),
+  }),
+}));
 
 const shared = vi.hoisted(() => ({
   saveDesktopConfigMock: vi.fn(),
@@ -66,6 +76,7 @@ class FileReaderMock {
 
 describe("AppearanceSection warning logs", () => {
   beforeEach(() => {
+    vi.mocked(useStudioFlag).mockReturnValue(false);
     shared.saveDesktopConfigMock.mockReset();
     shared.saveDesktopConfigPatchMock.mockReset();
     shared.saveDesktopConfigPatchMock.mockResolvedValue(undefined);
@@ -98,6 +109,28 @@ describe("AppearanceSection warning logs", () => {
         expect.any(Error),
       );
     });
+  });
+
+  it("shows one gallery while keeping typography and desktop settings available", async () => {
+    vi.mocked(useStudioFlag).mockReturnValue(true);
+    const { getByRole, queryByRole, getByLabelText, getByAltText } = render(<AppearanceSection />);
+    await waitFor(() => expect(getByAltText("forest.png")).toBeTruthy());
+    expect(getByRole("radiogroup", { name: "Mode" })).toBeTruthy();
+    expect(queryByRole("region", { name: "Color mode" })).toBeNull();
+    expect(queryByRole("radiogroup", { name: "Theme" })).toBeNull();
+    expect(getByLabelText("Interface font")).toBeTruthy();
+    expect(queryByRole("button", { name: "Edit custom theme" })).toBeNull();
+    expect(getByRole("heading", { name: "Dock" })).toBeTruthy();
+  });
+
+  it("keeps the existing pickers usable when the theme catalog fails to load", async () => {
+    vi.mocked(useStudioFlag).mockReturnValue(true);
+    catalog.mockRejectedValueOnce(new Error("unavailable"));
+    const { getByRole, queryByRole, findByAltText } = render(<AppearanceSection />);
+    await findByAltText("forest.png");
+    expect(queryByRole("radiogroup", { name: "Mode" })).toBeNull();
+    expect(getByRole("button", { name: "Dark" })).toHaveProperty("disabled", false);
+    expect(getByRole("radiogroup", { name: "Theme" })).toBeTruthy();
   });
 
   it("renders the design picker instead of the old global theme presets", async () => {

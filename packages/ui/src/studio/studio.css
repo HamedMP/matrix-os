@@ -1,6 +1,10 @@
 /* Studio primitives (spec 2781 R4). Figma 03 Components `3030:3`. Only --studio-* tokens; no raw colors. */
 @import "@matrix-os/brand/studio/tokens.css";
 @import "./shell/shell.css";
+@import "./primitives/work-steps.css";
+@import "./primitives/chat-transcript.css";
+@import "../files/files.css";
+@import "../browser-app/browser-app.css";
 
 .st-root {
   font: var(--studio-text-body);
@@ -9,19 +13,53 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* Focus and selection, one treatment for every Studio surface (Figma 3030:163: "Focus swaps the border to ring;
+   no inner glow"). Fields shift their 1px border to the ring. Everything else shows a 1px ring on keyboard focus
+   only (:focus-visible), never on a mouse click. Selected rows use a soft background, never a ring.
+   Component CSS writes `outline: var(--studio-focus-outline, <legacy>)` so non-Studio shells keep their own. */
+[data-studio-v2] {
+  --studio-focus-color: var(--studio-ring);
+  --studio-focus-outline: 1px solid var(--studio-focus-color);
+  --studio-focus-offset: 1px;
+  --studio-selected-bg: var(--studio-surface-hover); /* selected rows on cards; sidebars keep --studio-sidebar-selected */
+}
+/* Theme scripts set --ring inline on <html>; body re-scopes the shadcn and legacy ring names to the Studio ring. */
+[data-studio-v2] body {
+  --ring: var(--studio-focus-color);
+  --matrix-ring: var(--studio-focus-color);
+  --focus-ring: var(--studio-focus-color);
+  --sidebar-ring: var(--studio-focus-color);
+}
+/* Safety net for rules not yet on the token: thin, Studio-coloured, keyboard only. */
+[data-studio-v2] body :focus-visible { outline-width: 1px; outline-color: var(--studio-focus-color); }
+[data-studio-v2] body :focus:not(:focus-visible) { outline: none; }
+[data-studio-v2] body :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select):focus-visible {
+  outline: none;
+  border-color: var(--studio-focus-color);
+}
+/* shadcn `focus-visible:ring-[3px] ring-ring/50` halos become the same 1px ring; unlayered, so it wins over utilities. */
+[data-studio-v2] body [class*="focus-visible:ring"]:focus-visible,
+[data-studio-v2] body [class*="focus:ring"]:focus-visible {
+  --tw-ring-offset-shadow: 0 0 #0000;
+  --tw-ring-shadow: 0 0 0 1px var(--studio-focus-color);
+}
+[data-studio-v2] body :is(input, textarea, select)[class*="ring"]:focus-visible { --tw-ring-shadow: 0 0 #0000; }
+[data-studio-v2] body [class*="focus:ring"]:focus:not(:focus-visible) { --tw-ring-offset-shadow: 0 0 #0000; --tw-ring-shadow: 0 0 #0000; }
+
 .st-focus:focus-visible,
 .st-btn:focus-visible,
 .st-icon-btn:focus-visible,
 .st-switch:focus-visible,
 .st-page-tab:focus-visible,
 .st-select:focus-visible {
-  outline: 2px solid var(--studio-ring);
-  outline-offset: 1px;
+  outline: var(--studio-focus-outline);
+  outline-offset: var(--studio-focus-offset);
 }
 
 /* Status glyph `3030:9` */
 .st-status { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; }
 .st-status svg { width: 12px; height: 12px; }
+.st-status svg.st-status-dot { width: 14px; height: 14px; }
 .st-status[data-status="working"] { color: var(--studio-status-working); }
 .st-status[data-status="working"] svg { animation: st-spin var(--studio-motion-spinner) linear infinite; }
 .st-status[data-status="needs-you"] { color: var(--studio-status-needs-you); }
@@ -38,7 +76,7 @@
 .st-dot { width: 6px; height: 6px; border-radius: var(--studio-radius-full); flex: none; background: var(--studio-status-idle); }
 .st-dot[data-state="connected"] { background: var(--studio-status-done); }
 .st-dot[data-state="reconnecting"] { background: var(--studio-status-working); }
-.st-dot[data-state="offline"], .st-dot[data-state="unavailable"] { background: var(--studio-status-failed); }
+.st-dot[data-state="offline"], .st-dot[data-state="unavailable"] { background: var(--studio-status-idle); }
 .st-dot[data-state="signed-out"] { background: var(--studio-status-idle); }
 .st-dot[data-stale="true"] { background: transparent; box-shadow: inset 0 0 0 1px var(--studio-status-idle); }
 
@@ -101,7 +139,7 @@
   font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking); outline: none;
 }
 .st-input::placeholder { color: var(--studio-text-faint); }
-.st-input:focus-visible { border-color: var(--studio-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--studio-ring) 25%, transparent); }
+.st-input:focus-visible { border-color: var(--studio-focus-color); }
 .st-input[aria-invalid="true"] { border-color: var(--studio-status-failed); }
 .st-input:disabled { background: var(--studio-surface-sunken); color: var(--studio-text-faint); cursor: not-allowed; }
 .st-field-label { display: block; margin-bottom: 4px; font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
@@ -115,7 +153,7 @@
 .st-sidebar-search svg { width: 14px; height: 14px; flex: none; }
 .st-sidebar-search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; color: var(--studio-text-primary); font: var(--studio-text-body); }
 .st-sidebar-search input::placeholder { color: var(--studio-text-muted); }
-.st-sidebar-search:focus-within { background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-ring); }
+.st-sidebar-search:focus-within { background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
 
 /* Switch `3030:199` */
 .st-switch {
@@ -128,6 +166,25 @@
   transition: transform var(--studio-motion-status) var(--studio-motion-easing);
 }
 .st-switch[aria-checked="true"]::after { transform: translateX(12px); }
+
+/* Info tip `3386:236729` (icon, hover, disclosure) */
+.st-info-tip {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0;
+  border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help; flex: none;
+}
+.st-info-tip svg { width: 14px; height: 14px; }
+.st-info-tip:hover { color: var(--studio-text-primary); }
+.st-info-tip:focus-visible, .st-info-disclosure-toggle:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+.st-info-tip-content {
+  max-width: 280px; padding: 6px 10px; border-radius: var(--studio-radius-sm); background: var(--studio-surface-raised);
+  border: 1px solid var(--studio-border-strong); box-shadow: var(--studio-shadow-float); z-index: 1100;
+  font: var(--studio-text-caption); line-height: 15px; color: var(--studio-text-primary);
+}
+.st-info-disclosure-toggle {
+  padding: 0; border: 0; background: none; cursor: pointer; font: var(--studio-text-caption-medium); color: var(--studio-text-muted);
+}
+.st-info-disclosure-toggle:hover { color: var(--studio-text-primary); }
+.st-info-disclosure-body { margin-top: 4px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
 .st-switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Select `3030:209` (Studio tone of the shared Select trigger) */
@@ -169,6 +226,42 @@
 .st-machine-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .st-machine-chip[data-state="offline"] { color: var(--studio-text-muted); }
 .st-machine-chip[data-compact="true"] { height: 18px; padding: 0 6px; gap: 4px; border: 0; background: var(--studio-action-secondary); }
+/* Tabs on one computer: dot + icon only, so the title keeps the room (Hamed P0 item 9) */
+.st-machine-chip[data-icon-only="true"] { height: 18px; padding: 0 2px; gap: 3px; border: 0; background: transparent; flex: none; }
+
+/* Computer identity (Figma section 89): mark `3431:237118` (tint tile, accent border) and the active tab's underline */
+[data-color="violet"], [data-accent="violet"] { --st-computer-accent: var(--studio-computer-violet); --st-computer-tint: var(--studio-computer-tint-violet); }
+[data-color="brown"], [data-accent="brown"] { --st-computer-accent: var(--studio-computer-brown); --st-computer-tint: var(--studio-computer-tint-brown); }
+[data-color="pink"], [data-accent="pink"] { --st-computer-accent: var(--studio-computer-pink); --st-computer-tint: var(--studio-computer-tint-pink); }
+[data-color="yellow"], [data-accent="yellow"] { --st-computer-accent: var(--studio-computer-yellow); --st-computer-tint: var(--studio-computer-tint-yellow); }
+[data-color="cyan"], [data-accent="cyan"] { --st-computer-accent: var(--studio-computer-cyan); --st-computer-tint: var(--studio-computer-tint-cyan); }
+[data-color="lime"], [data-accent="lime"] { --st-computer-accent: var(--studio-computer-lime); --st-computer-tint: var(--studio-computer-tint-lime); }
+[data-color="fuchsia"], [data-accent="fuchsia"] { --st-computer-accent: var(--studio-computer-fuchsia); --st-computer-tint: var(--studio-computer-tint-fuchsia); }
+[data-color="slate"], [data-accent="slate"] { --st-computer-accent: var(--studio-computer-slate); --st-computer-tint: var(--studio-computer-tint-slate); }
+.st-computer-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; border-radius: 4px;
+  background: var(--st-computer-tint); border: 1px solid color-mix(in srgb, var(--st-computer-accent) 45%, transparent);
+}
+.st-computer-mark[data-size="sm"] { width: 16px; height: 16px; font-size: 10px; }
+.st-computer-mark[data-size="lg"] { width: 28px; height: 28px; font-size: 16px; border-radius: 7px; }
+.st-tab[data-selected="true"][data-accent] { box-shadow: inset 0 -2px 0 var(--st-computer-accent); }
+/* Status bar · computers `3432:237192`: overlapping marks, then "N computers" */
+.st-mark-stack-row { display: inline-flex; align-items: center; gap: 6px; }
+.st-mark-stack { display: inline-flex; align-items: center; }
+.st-mark-stack > .st-computer-mark + .st-computer-mark { margin-left: -5px; }
+.st-mark-stack > .st-computer-mark { box-shadow: 0 0 0 1.5px var(--studio-surface-chrome); }
+/* Computer hover card `3432:237297` (portaled to <body>, so it stays above and outside the scrolling tab strip) */
+.st-computer-card {
+  position: fixed; z-index: 60; width: 280px; padding: 12px; display: flex; flex-direction: column; gap: 10px; pointer-events: none;
+  background: var(--studio-surface-raised); color: var(--studio-text-primary); border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-xl); box-shadow: var(--studio-shadow-float); font: var(--studio-text-body);
+}
+.st-computer-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.st-computer-card-who { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.st-computer-card-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-computer-card-kind { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-computer-card-tab { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--studio-border-default); min-width: 0; }
+.st-computer-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Status bar item `3031:635` */
 .st-status-item {

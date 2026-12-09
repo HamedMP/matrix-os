@@ -40,8 +40,16 @@ function nativeTransport(api: ApiClient): DesktopExtrasTransport {
  * document Web Desktop reads. The icon store reloads on every `os-view:changed`,
  * so its icons reference doubles as the reload signal.
  */
-export function useNativeDesktopExtras(api: ApiClient | null): DesktopExtrasHandle {
+export function useNativeDesktopExtras(
+  api: ApiClient | null,
+  { runtimeSlot, authGeneration }: Parameters<ApiClient["forSession"]>[0],
+): DesktopExtrasHandle {
   const reloadKey = useDesktopIcons((state) => state.icons);
-  const client = useMemo(() => api ? createDesktopExtrasClient(nativeTransport(api)) : null, [api]);
+  // One client per computer and sign-in: requests carry that session (the main process cancels
+  // stale ones), and a switch gives useDesktopExtras a new client, which starts fresh.
+  const client = useMemo(
+    () => api ? createDesktopExtrasClient(nativeTransport(api.forRuntime(runtimeSlot).forSession({ runtimeSlot, authGeneration }))) : null,
+    [api, authGeneration, runtimeSlot],
+  );
   return useDesktopExtras(client, reloadKey);
 }

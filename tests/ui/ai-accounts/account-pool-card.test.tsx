@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountPool, AccountPoolUpdate } from "@matrix-os/contracts/ai-accounts";
 import { AccountPoolCard, POOL_UNDO_MS } from "../../../packages/ui/src/ai-accounts/AccountPoolCard.js";
@@ -39,41 +39,61 @@ function client(overrides: Partial<AccountPoolClient> = {}): AccountPoolClient &
 describe("AccountPoolCard", () => {
   it("lists members in order and marks a personal subscription manual only", async () => {
     render(<AccountPoolCard client={client()} />);
-    expect(await screen.findByText("Personal · manual only")).toBeTruthy();
-    expect(screen.getAllByRole("listitem").map((row) => row.textContent?.slice(0, 6))).toEqual(["1key-a", "2perso"]);
+    expect(await screen.findByText("Manual only")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByRole("listitem").textContent).toContain("key-a");
+    expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+    const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
+    expect(shared.getAttribute("aria-checked")).toBe("true");
+    expect(shared.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("shows measured account windows and saves the limit rule for the selected harness", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} observations={{ "key-a": {
+      windows: [{ label: "5h", percent: 82, detail: "82% · resets in 1h 12m" }], inUseBy: 4, harnesses: ["opencode", "pi"],
+    } }} />);
+    const accounts = await screen.findByRole("region", { name: "Accounts" });
+    expect(within(accounts).getByRole("progressbar", { name: "key-a 5h" }).getAttribute("aria-valuenow")).toBe("82");
+    expect(within(accounts).getAllByRole("progressbar")).toHaveLength(1);
+    expect(within(accounts).getByText("In use · 4 agents")).toBeTruthy();
+    expect(within(accounts).getByText("OpenCode, Pi · API key")).toBeTruthy();
+    expect(within(accounts).getByText("Claude Code · subscription")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /Switch account, same model/ }));
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ harness: "claude", onLimit: "switch", baseRevision: 3 }));
   });
 
   it("reorders at once and saves with the current revision", async () => {
-    const api = client();
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "personal-max", "key-b"])) });
     render(<AccountPoolCard client={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Move personal-max up" }));
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
     await act(async () => undefined);
-    expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "personal-max" }, { accountRef: "key-a" }] });
+    expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "key-b" }, { accountRef: "personal-max" }, { accountRef: "key-a" }] });
   });
 
   it("keeps the owner's order on a conflict and offers Keep mine / Use theirs", async () => {
-    const api = client({ update: vi.fn().mockRejectedValueOnce(new PoolConflictError()).mockImplementation(async (update: AccountPoolUpdate) => pool(update.baseRevision + 1, update.members.map((m) => m.accountRef))) });
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "key-b"])), update: vi.fn().mockRejectedValueOnce(new PoolConflictError()).mockImplementation(async (update: AccountPoolUpdate) => pool(update.baseRevision + 1, update.members.map((m) => m.accountRef))) });
     render(<AccountPoolCard client={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Move personal-max up" }));
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
     expect(await screen.findByText(/Changed on another device/)).toBeTruthy();
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
     fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
     await vi.waitFor(() => expect(screen.queryByText(/Changed on another device/)).toBeNull());
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
   });
 
   it("waits 5 s before removing, and Undo cancels it", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
-    await screen.findByText("key-a");
+    await screen.findByRole("button", { name: "Remove key-a" });
     vi.useFakeTimers();
     fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
     expect(screen.queryByText("key-a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
     expect(api.remove).not.toHaveBeenCalled();
-    expect(screen.getByText("key-a")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove key-a" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
     await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
     expect(api.remove).toHaveBeenCalledWith(id(1));
@@ -82,8 +102,9 @@ describe("AccountPoolCard", () => {
   it("adds Matrix AI credit from the candidates", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
-    const select = await screen.findByRole("combobox", { name: "Add an account" });
-    fireEvent.change(select, { target: { value: "matrix-ai-credit" } });
+    const add = await screen.findByRole("button", { name: "Add account" });
+    fireEvent.keyDown(add, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Matrix AI credit" }));
     await act(async () => undefined);
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
   });

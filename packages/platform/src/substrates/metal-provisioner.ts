@@ -322,6 +322,12 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
   /** A preview's extra admission, run in the claim transaction before a new row is written. */
   type Admit = (trx: PlatformDB, host: MetalHost) => Promise<AdmitRefusal | null>;
 
+  class ClaimInsertConflict extends Error {
+    constructor(readonly existingMachineId?: string) {
+      super('Machine claim conflicted');
+    }
+  }
+
   /** Inserts the provisioning row under the owner's provisioning lock, or reports the runtime already in the slot. */
   async function claimSlot(row: {
     machineId: string;
@@ -405,11 +411,13 @@ export function createMetalProvisioner(deps: MetalProvisionerDeps) {
           .executeTakeFirst();
         if (inserted) return { created: true, attempt };
         const winner = await getActiveUserMachineByClerkId(trx, row.clerkUserId, row.runtimeSlot);
-        return winner?.substrate === 'metal' && winner.status !== 'failed'
-          ? { existing: winner.machineId }
-          : { error: 'unavailable' };
+        // Roll back reservation redemption and any retired retry row when this insert loses.
+        throw new ClaimInsertConflict(winner?.substrate === 'metal' && winner.status !== 'failed' ? winner.machineId : undefined);
       });
     } catch (error: unknown) {
+      if (error instanceof ClaimInsertConflict) {
+        return error.existingMachineId ? { existing: error.existingMachineId } : { error: 'unavailable' };
+      }
       if (!(error instanceof AccountDeletionAdmissionError)) {
         log('provision_claim_failed', { machineId: row.machineId, code: errorCode(error) });
       }

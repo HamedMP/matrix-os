@@ -1,9 +1,15 @@
-import { createMatrixClient, MatrixClientError, MAX_STREAM_MS, type ClientErrorCode, type ClientTransport, type MatrixClient } from "@matrix-os/client";
+import { computerAgentsSocketFor, createMatrixClient, type Computer, MatrixClientError, MAX_STREAM_MS, type ClientErrorCode, type ClientTransport, type MatrixClient } from "@matrix-os/client";
 import { AppError } from "../../../shared/app-error";
+import type { DesktopRequestSession } from "../../../shared/request-session";
 import type { ApiClient } from "./api";
 import { useEffect, useSyncExternalStore } from "react";
 import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
 import { useConnection } from "../stores/connection";
+
+/** The renderer session authenticates WebSocket upgrades at the trusted platform origin in main. */
+export function desktopAgentsSocketFor(platformHost: string, computer: Computer, signal: AbortSignal) {
+  return computerAgentsSocketFor(platformHost, computer, signal);
+}
 
 const STATUS_CODES: Record<number, ClientErrorCode> = {
   400: "invalid_request", 401: "unauthorized", 403: "denied", 404: "not_found", 409: "conflict",
@@ -14,13 +20,17 @@ const STATUS_CODES: Record<number, ClientErrorCode> = {
 export function apiClientTransport(api: ApiClient): ClientTransport {
   return {
     async call(operation, input, options) {
+      options?.signal?.throwIfAborted();
       try {
         const reply = await api.post<{ ok: boolean; result?: unknown }>(`/api/v1/${encodeURIComponent(operation)}`, input ?? {}, {
           ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+          ...(options?.signal ? { signal: options.signal } : {}),
         });
+        options?.signal?.throwIfAborted();
         if (!reply || reply.ok !== true) throw new MatrixClientError("unavailable");
         return reply.result;
       } catch (error: unknown) {
+        options?.signal?.throwIfAborted();
         if (error instanceof MatrixClientError) throw error;
         if (error instanceof AppError) {
           if (error.category === "offline") throw new MatrixClientError("offline");
@@ -84,17 +94,28 @@ export function electronFetch(api: ApiClient): typeof fetch {
   }) as typeof fetch;
 }
 
+function createDesktopMatrixClient(api: ApiClient, localSlot?: string): MatrixClient {
+  const transport = apiClientTransport(api);
+  return createMatrixClient({
+    // The app domain serves platform operations itself and forwards the rest to the computer.
+    platformUrl: "", gatewayUrl: "", auth: { kind: "session" }, fetch: electronFetch(api),
+    gatewayTransport: transport, platformTransport: transport,
+    ...(localSlot ? { localSlot } : {}),
+    capabilities: { localTerminals: true, embeds: true, routedBrowser: true },
+  });
+}
+
+/** A client pinned to the credential generation and runtime selected in the trusted core. */
+export function createSessionMatrixClient(api: ApiClient, session: DesktopRequestSession): MatrixClient {
+  return createDesktopMatrixClient(api.forSession(session), session.runtimeSlot);
+}
+
 const clients = new WeakMap<ApiClient, MatrixClient>();
 /** One client per ApiClient (a signed-in computer); dropped with it on sign-out or computer switch. */
 export function matrixClientFor(api: ApiClient): MatrixClient {
   let client = clients.get(api);
   if (!client) {
-    client = createMatrixClient({
-      // The app domain serves platform operations itself and forwards the rest to the computer.
-      platformUrl: "", gatewayUrl: "", auth: { kind: "session" }, fetch: electronFetch(api),
-      gatewayTransport: apiClientTransport(api), platformTransport: apiClientTransport(api),
-      capabilities: { localTerminals: true, embeds: true, routedBrowser: true },
-    });
+    client = createDesktopMatrixClient(api);
     clients.set(api, client);
   }
   return client;

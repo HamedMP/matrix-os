@@ -15,3 +15,10 @@ export function useNow(intervalMs = 30_000): number {
   }, [intervalMs]);
   return now;
 }
+
+export function useActivityReview(store: AgentsInboxStore) {
+  const snapshot = store.activityReview?.current ?? noReview;
+  return useSyncExternalStore(store.subscribe, snapshot, snapshot);
+}
+
+const noReview = () => null;

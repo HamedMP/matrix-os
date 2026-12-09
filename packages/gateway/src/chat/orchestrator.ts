@@ -87,7 +87,7 @@ import {
 } from "./queue-admission.js";
 import { reconcileOwnerChatRuns } from "./active-run-recovery.js";
 import { hasStoppingChatExecution } from "./dispatch-ownership.js";
-import { loadChatResumeState } from "./resume-checkpoint.js";
+import { loadChatResumeCheckpoint } from "./resume-checkpoint.js";
 import { boundedOperation } from "../bounded-operation.js";
 import { CHAT_RUN_CLEANUP_UNCONFIRMED_MESSAGE, diagnoseChatRunFailure, type ChatRunFailureDiagnostic } from "./failure-diagnostic.js";
 import {
@@ -215,6 +215,7 @@ export class CanonicalChatOrchestrator {
       | "reopenInputSubmission"
       | "getPendingApproval"
       | "getLatestAdapterStateForChat"
+      | "bindResumeCheckpoint"
       | "hasRetryRequest"
       | "getTurnRunContext"
       | "admitRetry"
@@ -293,6 +294,11 @@ export class CanonicalChatOrchestrator {
   /** Accepted admissions and claimed queue preparation have not registered active Runs yet. */
   get pendingCount(): number {
     return this.pendingDispatch.size + this.queueDispatches.size + this.sharedExecution.pendingCount;
+  }
+
+  get idleForRestart(): boolean {
+    return this.activeCount === 0 && this.pendingCount === 0
+      && this.reservedDispatch.size === 0 && this.dispatchesInFlight === 0;
   }
 
   private admissionBlocked(chatId?: string): boolean {
@@ -607,7 +613,7 @@ export class CanonicalChatOrchestrator {
                 throw new Error("Queued execution root provenance changed");
               }
             }
-            resumeState = claimed.run.context?.agent ? undefined : await loadChatResumeState({
+            const resume = claimed.run.context?.agent ? undefined : await loadChatResumeCheckpoint({
               ...claimed.run,
               repository: this.options.repository, owner, chatId, adapter,
               modelHistory: this.options.modelHistory,
@@ -615,6 +621,9 @@ export class CanonicalChatOrchestrator {
               executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
               mode: "follow_up",
             });
+            // Claimed before the load: bind the session's private-memory provenance now, or start fresh if it was invalidated.
+            resumeState = resume && await this.options.repository.bindResumeCheckpoint(owner,
+              { chatId, runId: claimed.run.id, sourceRunId: resume.sourceRunId }) ? resume.state : undefined;
             this.startDispatch(
               owner,
               claimed.message,

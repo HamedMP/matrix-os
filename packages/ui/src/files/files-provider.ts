@@ -17,6 +17,9 @@ import {
   FilesVersionRestoreResponseSchema,
   type FileVersionsResponse,
   type FilesListPage,
+  FilesTrashListResponseSchema,
+  type FilesTrashEntry,
+  type FilesTrashListResponse,
 } from "@matrix-os/contracts";
 
 // swarm-stub: `clientFor(computerId).files` from WS-3 on WS-2 `client.computer(slot)`.
@@ -105,6 +108,16 @@ export interface FilesProvider {
   /** F-11 changes; a computer without them shows a read-only menu. */
   mutate?: FilesMutations;
   jobs?: FilesJobs;
+  /** F-1 Trash on this computer: what was moved there, put back, and empty. */
+  trash?: {
+    list(): Promise<FilesTrashListResponse>;
+    /**
+     * "conflict": something already sits at the item's original place. "changed": that Trash entry
+     * was replaced since it was listed. Either way the item stays in Trash.
+     */
+    restore(entry: Pick<FilesTrashEntry, "trashPath" | "entryId">): Promise<"restored" | "conflict" | "changed">;
+    empty(): Promise<{ deleted: number }>;
+  };
   /** F-6 version history (`files.versions.*`); absent when the computer has none. */
   versions?: {
     list(path: string): Promise<FileVersionsResponse>;
@@ -352,6 +365,33 @@ export function createGatewayFilesProvider(
       },
       trashIfUnchanged: (path, expect, signal) => gatewayTrashIfUnchanged(fetchFn, gatewayUrl, path, expect, signal),
       restore: (receipt) => postJson(fetchFn, `${gatewayUrl}/api/files/trash/restore`, receipt).then(() => undefined),
+    },
+    trash: {
+      list: () => getJson(fetchFn, `${gatewayUrl}/api/files/trash`).then((body) => FilesTrashListResponseSchema.parse(body)),
+      async restore({ trashPath, entryId }) {
+        let response: Response;
+        try {
+          response = await fetchFn(`${gatewayUrl}/api/files/trash/restore`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ trashPath, ...(entryId ? { entryId } : {}) }),
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          });
+        } catch (error: unknown) {
+          console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
+          throw new FilesProviderError("offline");
+        }
+        if (response.status === 409) {
+          // The gateway answers 409 for an occupied original place and for a Trash entry replaced since listing.
+          const body = await response.json().catch(() => null) as { error?: unknown } | null;
+          return body?.error === "Trash entry changed" ? "changed" : "conflict";
+        }
+        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        return "restored";
+      },
+      empty: () => postJson(fetchFn, `${gatewayUrl}/api/files/trash/empty`, {}).then((body) => ({
+        deleted: typeof (body as { deleted?: unknown }).deleted === "number" ? (body as { deleted: number }).deleted : 0,
+      })),
     },
     versions: {
       async list(path) {

@@ -29,7 +29,9 @@ describe("WS-10 Studio v2 module", () => {
     });
     const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     expect((await post("/api/office/home/list", { app: "docs", view: "recent" })).status).toBe(503);
-    expect((await post("/api/bridge/office", { app: "calendar", input: { kind: "home.enabled" } })).status).toBe(503);
+    // The bridge admits an off gate only to say so to the owner; this request has no principal.
+    expect((await post("/api/bridge/office", { app: "calendar", input: { kind: "home.enabled" } })).status).toBe(403);
+    expect((await post("/api/bridge/office", { app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
     expect(notified).toEqual([]);
     handle.close();
   });
@@ -52,14 +54,14 @@ describe("WS-10 Studio v2 module", () => {
 });
 
 describe("createOfficeGate", () => {
-  // Fault: the env stub overrides the shared gate, or a failing gate opens the routes.
-  it("follows the shared gate when present, fails closed when it throws, and uses the stub only without it", async () => {
+  // Fault: the env stub overrides the shared gate, or a failing gate opens the routes or reads as an explicit off (Codex r9 P1 2).
+  it("follows the shared gate when present, is unavailable when it throws, and uses the stub only without it", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    expect(await createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_FLAGS: "" })()).toBe(true);
-    expect(await createOfficeGate(() => ({ isEnabled: async () => false }), { MATRIX_FLAGS: "all" })()).toBe(false);
-    expect(await createOfficeGate(() => ({ isEnabled: async () => { throw new Error("posthog down"); } }), { MATRIX_FLAGS: "all" })()).toBe(false);
-    expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all" })()).toBe(true);
-    expect(await createOfficeGate(() => null, {})()).toBe(false);
+    expect(await createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_FLAGS: "" })()).toBe("enabled");
+    expect(await createOfficeGate(() => ({ isEnabled: async () => false }), { MATRIX_FLAGS: "all" })()).toBe("disabled");
+    expect(await createOfficeGate(() => ({ isEnabled: async () => { throw new Error("posthog down"); } }), { MATRIX_FLAGS: "all" })()).toBe("unavailable");
+    expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all" })()).toBe("enabled");
+    expect(await createOfficeGate(() => null, {})()).toBe("disabled");
     warn.mockRestore();
   });
 
@@ -67,15 +69,15 @@ describe("createOfficeGate", () => {
   it("turns the home off on the host kill switch before any flag source is asked", async () => {
     for (const value of ["0", "off", "false", " OFF ", "False"]) {
       const isEnabled = vi.fn(async () => true);
-      expect(await createOfficeGate(() => ({ isEnabled }), { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(false);
+      expect(await createOfficeGate(() => ({ isEnabled }), { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe("disabled");
       expect(isEnabled).not.toHaveBeenCalled();
-      expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(false);
+      expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe("disabled");
     }
     // Any other value leaves the decision to the flag source.
     for (const value of ["1", "on", ""]) {
-      expect(await createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_OFFICE_HOME: value })()).toBe(true);
-      expect(await createOfficeGate(() => ({ isEnabled: async () => false }), { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(false);
-      expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe(true);
+      expect(await createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_OFFICE_HOME: value })()).toBe("enabled");
+      expect(await createOfficeGate(() => ({ isEnabled: async () => false }), { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe("disabled");
+      expect(await createOfficeGate(() => null, { MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: value })()).toBe("enabled");
     }
   });
 });

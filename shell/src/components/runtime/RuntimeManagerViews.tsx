@@ -19,6 +19,7 @@ import type { ReactNode } from "react";
 
 import { platformShellAssetPath } from "@/lib/platform-shell-assets";
 import type { JourneyState, OverviewState } from "./RuntimeManager";
+import { displayComputerName } from "@matrix-os/ui/studio";
 import { runtimeSlotTitle } from "./runtime-name";
 
 const MATRIX_SHIMMER =
@@ -165,7 +166,7 @@ function computerProfileStatus(computer: MatrixComputer): string {
 }
 
 function ComputerProfile({ computer, current }: { computer: MatrixComputer; current: boolean }) {
-  const title = computer.runtimeSlot === "primary" ? "Main Computer" : runtimeSlotTitle(computer.runtimeSlot);
+  const title = computer.runtimeSlot === "primary" ? "Main computer" : runtimeSlotTitle(computer.runtimeSlot);
   const available = computer.availability === "available";
   const status = computerProfileStatus(computer);
   const identity = computerIdentity(computer);
@@ -187,7 +188,7 @@ function ComputerProfile({ computer, current }: { computer: MatrixComputer; curr
         <strong className="block text-[15px] font-medium leading-5 tracking-[-0.015em] text-deep">{title}</strong>
         {current ? <span className="mt-1 inline-flex rounded-full bg-ember/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-ember">Current</span> : null}
       </span>
-      <span className="mt-1 truncate text-xs text-forest/50">{computer.label} · {status}</span>
+      <span className="mt-1 truncate text-xs text-forest/50">{displayComputerName(computer.label)} · {status}</span>
       <span className="mt-1 truncate text-[11px] text-forest/40">{computer.versionLabel ?? "Version pending"}</span>
       <code className="mt-2 block max-w-full truncate rounded-full bg-white/35 px-2 py-1 text-[9px] text-forest/35" title={computer.gatewayPath}>{computer.gatewayPath}</code>
     </a>

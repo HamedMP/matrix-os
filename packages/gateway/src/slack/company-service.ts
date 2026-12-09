@@ -212,7 +212,7 @@ export class SlackCompanyService {
     const pinned = await this.repository.bind(row, envelope, binding, text, revision, proofs, ingestion);
     const current = await this.chat(envelope, binding);
     const original = { clientRequestId: row.id, expectedRevision: pinned.expected_revision!, text: pinned.request_text! };
-    const request = { ...original, text: row.request_text === null ? original.text : sanitizePinnedSlackRequest(original.text, envelope.event.text) };
+    const request = { ...original, text: sanitizePinnedSlackRequest(original.text, envelope.event.text, pinned.verified_request_sha256) };
     const findAccepted = () => this.options.findAcceptedRequest?.({ ownerId: envelope.ownerId, scopeId: binding.scopeId,
       chatId: binding.chatId, actorId: envelope.actorId, clientRequestId: row.id });
     // The pinned payload stays unchanged until acceptance, so a crash after a legacy admission

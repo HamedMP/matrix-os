@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Kysely, Transaction } from "kysely";
 import { lockChatAgentOwner } from "../chat/agent-owner-lock.js";
 import type { ChatDatabase } from "../chat/database.js";
+import type { OrganizationPrecondition } from "../collaboration/organization-precondition.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { envRabbitFeatureGate, type RabbitFeatureGate } from "../rabbits/feature-gate.js";
 import { runRabbitMigrations } from "../rabbits/migrations.js";
@@ -16,18 +17,26 @@ import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/co
 import { HatchDraftRepository } from "../rabbits/drafts.js";
 import { RabbitHatchRefusedError, RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
 import { RabbitError } from "../rabbits/errors.js";
-import { BotInstantiationError, type BotInstantiation } from "../bots/instantiation.js";
+import { BotInstantiationError, ownerBotExecutor, type BotInstantiation } from "../bots/instantiation.js";
+import { createBotInteractionsRepository } from "../bots/repositories/interactions.js";
 import { RabbitWarrenService } from "../rabbits/warrens.js";
 import { RabbitRelationshipService } from "../rabbits/relationships.js";
+import { registerRabbitOperations, type RabbitOperationApproval } from "../rabbits/operations.js";
+import { bootstrapEmployeeComputers, EmployeeComputerService } from "../work-computers/employee-service.js";
+import { workComputerServices } from "../work-computers/platform-client.js";
+import { registerRabbitEmployeeReads } from "../rabbits/employee-operations.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
   service: RabbitService;
+  registerOperations(approval?: RabbitOperationApproval): void;
+  registerEmployeeReads(membership: Pick<OrganizationPrecondition, "require">): void;
   close(): Promise<void>;
 }
 
 export interface StartRabbitsOptions {
   ownerDb: Kysely<ChatDatabase>;
+  destination?: Parameters<typeof registerRabbitEmployeeReads>[0]["destination"];
   agents: RabbitAgentSource & Pick<ChatAgentStore, "get" | "update">;
   getPrincipal(context: Context): RequestPrincipal;
   env?: Record<string, string | undefined>;
@@ -38,6 +47,7 @@ export interface StartRabbitsOptions {
    */
   bots?: {
     instantiation?: Pick<BotInstantiation, "createHatched">;
+    mailboxes?: import("../rabbits/mailboxes.js").EmployeeMailboxes;
     rabbitInstructions?: Pick<RabbitInstructionAdmission, "connect">;
   };
   /** Test seam: replaces the schema migration step (single-flight either way). */
@@ -78,6 +88,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const env = options.env ?? process.env;
   const gate = options.featureGate ?? envRabbitFeatureGate(env);
   const db = options.ownerDb as unknown as Kysely<unknown>;
+  const assigned = workComputerServices(env);
   const repository = new RabbitRepository(db);
   const service = new RabbitService({
     repository,
@@ -130,7 +141,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   let ready: Promise<void> | null = null;
   const ensureReady = () => {
     // Single-flight: concurrent first requests share this promise; a failure clears it so the next request retries.
-    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => {
+    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => bootstrapEmployeeComputers(db)).then(() => {
       startSweeper();
       // After a restart: finish, in the background, the instruction syncs a crash or failed agent write left pending.
       void profiles.retryPendingInstructions();
@@ -156,6 +167,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const routes = createRabbitRoutes({
     service,
     profiles,
+    mailboxes: options.bots?.mailboxes,
     hatching,
     db,
     warrens,
@@ -163,11 +175,32 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     gate: requestGate,
     getPrincipal: options.getPrincipal,
   });
+  let releaseEmployeeReads: (() => void) | undefined;
+  let releaseOperations: (() => void) | undefined;
   const runtime: RabbitsRuntime = {
     routes,
     service,
+    registerOperations(approval) {
+      releaseOperations ??= registerRabbitOperations({
+        routes, rabbits: service, approval,
+        getInteraction: createBotInteractionsRepository(ownerBotExecutor(options.ownerDb)).get,
+        async ensureReady() {
+          if (!await requestGate.isEnabled("studio_v2_rabbits")) throw new RabbitError("unavailable");
+        },
+      });
+    },
+    registerEmployeeReads(membership) {
+      releaseEmployeeReads ??= registerRabbitEmployeeReads({
+        membership, rabbits: service, profiles, computers: new EmployeeComputerService(db, assigned.provider, undefined, assigned.move),
+        destination: options.destination, ready: () => requestGate.isEnabled("studio_v2_rabbits"),
+      });
+    },
     close: async () => {
       closed = true;
+      releaseOperations?.();
+      releaseOperations = undefined;
+      releaseEmployeeReads?.();
+      releaseEmployeeReads = undefined;
       // First, so run admission refuses instead of starting a sync against a database that is going away.
       disconnectRunAdmission?.();
       if (sweepTimer) clearInterval(sweepTimer);

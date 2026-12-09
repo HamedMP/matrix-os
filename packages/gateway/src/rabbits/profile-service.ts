@@ -3,12 +3,12 @@ import { ChatAgentInputFieldsSchema } from "@matrix-os/contracts";
 import {
   DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, isRabbitCharacterBlock, mergeRabbitInstructions, rabbitCharacterBlocks,
   RABBIT_PAUSED_INDEFINITELY, RabbitActionOverridesSchema, RabbitSlidersSchema, RabbitWorkHoursSchema,
-  type RabbitGraphRef, type RabbitInstructionInput, type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
+  type RabbitGraphRef, type RabbitInstructionInput, type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
 import type { Transaction } from "kysely";
 import { RabbitError } from "./errors.js";
 import { replaceReportsTo } from "./relationships.js";
-import type { RabbitCharacterEdit, RabbitInstructionSync, RabbitMemoryRow, RabbitProfileFields, RabbitProfileRepository, WriteOutcome } from "./profile-repository.js";
+import type { RabbitCharacterEdit, RabbitDetailRow, RabbitInstructionSync, RabbitMemoryRow, RabbitProfileFields, RabbitProfileRepository, WriteOutcome } from "./profile-repository.js";
 import type { RabbitService } from "./service.js";
 
 /** The agent file is the source of truth for whether a rabbit is live; retire archives it there first. */
@@ -112,6 +112,15 @@ export class RabbitProfileService {
     const summary = await this.options.rabbits.get(ownerId, rabbitId);
     const detail = await this.options.repository.detail(ownerId, rabbitId);
     if (!detail) throw new RabbitError("not_found");
+    return this.projectProfile(summary, detail);
+  }
+
+  async organizationEmployeeProfile(organizationId: string, rabbitId: string): Promise<RabbitProfile> {
+    const { summary, detail } = await this.options.rabbits.organizationEmployee(organizationId, rabbitId);
+    return this.projectProfile(summary, detail);
+  }
+
+  private projectProfile(summary: RabbitSummary, detail: RabbitDetailRow): RabbitProfile {
     const sliders = RabbitSlidersSchema.safeParse(detail.sliders);
     const pausedUntil = summary.status.state === "paused" ? summary.status.pausedUntil ?? null : null;
     const workHours = RabbitWorkHoursSchema.safeParse(detail.work_hours);
@@ -372,6 +381,7 @@ export class RabbitProfileService {
 
   /** Undo of Retire, and restore from the archive. */
   async unarchive(ownerId: string, rabbitId: string): Promise<RabbitProfile> {
+    if (await this.options.repository.isOrganizationRabbit(ownerId, rabbitId)) throw new RabbitError("not_found");
     const owner = { type: "personal" as const, ownerId };
     const agent = (await this.options.agents.listArchived(owner)).find((entry) => entry.id === rabbitId && entry.archived);
     if (!agent) throw new RabbitError("not_found");

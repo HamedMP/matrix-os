@@ -4,12 +4,13 @@ import { createCanonicalTerminalLaunch } from "../../../packages/gateway/src/ter
 import type { TerminalSourcePort, RetainedTerminalStartup } from "../../../packages/gateway/src/terminal/retained-binding.js";
 import { TerminalRuntime } from "../../../packages/terminal-runtime/src/runtime.js";
 import { TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/workspace-store.js";
+import { createTerminalTabCredentials, type TerminalCredentialEnvironment } from "../../../packages/gateway/src/terminal-agent/tab-credential.js";
 const principal = { userId: "clerk_actual", source: "jwt" as const }, generation = "gen_" + "b".repeat(64);
 const supervisor = { pid: 10, ppid: 1, uid: 501, gid: 20, start: "10" }, hostIdentity = { ...supervisor, pid: 20, ppid: 10, start: "20" }, root = { ...supervisor, pid: 30, ppid: 20, start: "30" };
 const closes: Array<() => Promise<unknown>> = [];
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); });
 async function fixture(limits: { maxTabsPerWorkspace?: number; maxTabsTotal?: number; maxObservers?: number } = {},
-  unavailable?: "computer" | "native-tab-support") {
+  unavailable?: "computer" | "native-tab-support", privateEnvironment = false) {
   const isShared = vi.fn(async (_ref: import("@matrix-os/contracts").TerminalRef, _incarnation: string) => false);
   const home = await mkdtemp("/tmp/t7join-"); closes.push(() => rm(home, { recursive: true, force: true }));
   const store = new TerminalWorkspaceStore({ homePath: home }); const channel = new AbortController(); let boundCurrent = true;
@@ -21,17 +22,39 @@ async function fixture(limits: { maxTabsPerWorkspace?: number; maxTabsTotal?: nu
     subscribeWorkspace: vi.fn(async () => ({ close: async () => {} })), openAttachment: vi.fn() };
   const runtime = new TerminalRuntime({ store, zellij, ...limits, nativeHosts: { attachCommand: async ref => ["/fixed/node", "/fixed/terminal-io-attach.mjs", ref.path], inspect: async () => ({ status: "running" }), stop: vi.fn() } }); closes.push(() => runtime.shutdown());
   const workspace = await runtime.ensureWorkspace(), path = home + "/matrix-terminal-" + "a".repeat(32) + "/io.sock";
-  const host = { start: vi.fn(async (input: { onPrepared?: (reference: { path: string }) => Promise<void>; onDispatchSettled?: () => void; onBound?: (value: RetainedTerminalStartup) => Promise<TerminalSourcePort | undefined> }) => { await input.onPrepared?.({ path }); port = await input.onBound?.(startup); input.onDispatchSettled?.(); return { reference: { path }, status: "running" as const }; }) };
+  const start = vi.fn(async (input: { onPrepared?: (reference: { path: string }) => Promise<void>; onDispatchSettled?: () => void; onBound?: (value: RetainedTerminalStartup) => Promise<TerminalSourcePort | undefined> }) => { await input.onPrepared?.({ path }); port = await input.onBound?.(startup); input.onDispatchSettled?.(); return { reference: { path }, status: "running" as const }; });
+  const credentials = createTerminalTabCredentials();
+  const lifetime = new AbortController();
+  let token = "";
+  const host = { start, ...(privateEnvironment ? {
+    async startWithEnvironment(input: Parameters<typeof start>[0], env: TerminalCredentialEnvironment) {
+      token = env.MATRIX_TERMINAL_TOKEN;
+      return { ...await start(input), lifetime: { signal: lifetime.signal, isCurrent: async () => true } };
+    },
+  } : {}) };
+  closes.push(async () => credentials.close());
   const register = vi.fn(async (_producer: import("../../../packages/gateway/src/bots/routine-action-source-registry.js").RoutineSourceProducer) => { void _producer; throw new Error("No synthetic positive source registration"); });
   const launchRuntime = unavailable === "native-tab-support"
     ? { listWorkspaces: runtime.listWorkspaces.bind(runtime), createTab: runtime.createTab.bind(runtime) }
     : runtime;
-  const coordinator = createCanonicalTerminalLaunch({ runtime: launchRuntime, host, launcher: { build: vi.fn(async () => ({ command: "/fixed/claude", args: [], cwd: home, env: { HOME: home, PATH: "/bin" }, inheritEnv: false as const })) },
+  const coordinator = createCanonicalTerminalLaunch({ runtime: launchRuntime, host, credentials, launcher: { build: vi.fn(async () => ({ command: "/fixed/claude", args: [], cwd: home, env: { HOME: home, PATH: "/bin" }, inheritEnv: false as const })) },
     generation, homePath: home, computerId: unavailable === "computer" ? "" : "computer-current", ownerIds: [principal.userId, "configured_platform_owner"],
     routines: { runtime: { register }, isShared, binPath: "/fixed/matrix.mjs", endpoint: "http://127.0.0.1:4000/api/routine-cli/execute" }, readProcess: async pid => [supervisor, hostIdentity, root].find(value => value.pid === pid)! }); closes.push(coordinator.close);
   const launch = () => coordinator.launch(principal, workspace.id, { name: "Claude", cwd: "", managedLaunch: { harness: "claude" } });
-  return { coordinator, register, isShared, store, runtime, zellij, host, launch, workspace, channel, startup, home, path, port: () => port, beforeJoin: () => beforeJoin, loseProof: () => { boundCurrent = false; channel.abort(); } };
+  return { coordinator, register, isShared, store, runtime, zellij, host, launch, workspace, channel, startup, home, path, credentials, token: () => token, port: () => port, beforeJoin: () => beforeJoin, loseProof: () => { boundCurrent = false; channel.abort(); } };
 }
+
+it("binds a privately delivered native credential to the final canonical tab and revokes it on exit", async () => {
+  const f = await fixture({}, undefined, true);
+  const tab = await f.launch();
+  const token = f.token();
+  expect(token).toMatch(/^mtt_[a-f0-9]{64}$/);
+  await expect(f.credentials.verify(token)).resolves.toEqual({ workspaceId: f.workspace.id, tabId: tab.id });
+  expect(f.host.start.mock.calls[0]?.[0]).not.toHaveProperty("launch.env.MATRIX_TERMINAL_TOKEN");
+  expect(JSON.stringify(await f.store.listWorkspaces())).not.toContain(token);
+  await f.store.markTabExited({ workspaceId: f.workspace.id, tabId: tab.id });
+  await expect(f.credentials.verify(token)).resolves.toBeUndefined();
+});
 it("call-before-join is denied without registration; source identity comes only from the actual canonical record", async () => {
   const f = await fixture(), tab = await f.launch();
   expect(f.beforeJoin()).toMatchObject({ error: { code: "unavailable" } }); expect(f.register).not.toHaveBeenCalled();

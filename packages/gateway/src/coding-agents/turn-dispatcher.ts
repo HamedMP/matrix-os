@@ -146,6 +146,7 @@ export function createCodingAgentTurnDispatcher(options: CodingAgentTurnDispatch
   }
 
   return {
+    get idle() { return active.size === 0; },
     reserve(): CodingAgentTurnDispatchReservation | null {
       if (closed) return null;
       sweepExpired();

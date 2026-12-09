@@ -1,32 +1,26 @@
-// swarm-stub: client.computer(slot).rabbits from WS-2 (@matrix-os/client). The integrator
-// swaps this transport for the SDK; the namespace shape matches spec 2784 "SDK".
-import { z } from "zod/v4";
-import {
-  RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitNeedGrantResponseSchema, RabbitNeedSnoozeResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
-  RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
-  HatchCommitResponseSchema, HatchDraftListResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
-  RabbitTemplateListResponseSchema, RabbitRelationshipListResponseSchema, RabbitRoutineDayResponseSchema, type RabbitRoutineBlock, type RabbitRoutineSummary, RabbitRelationshipSchema, WarrenCardSchema,
-  type RabbitRelationship, type RabbitRelationshipKind, WarrenListResponseSchema, WarrenResponseSchema,
-  type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
-  type RabbitNeedsYouItem, type RabbitRun, type RabbitRunDetail, RabbitRunDetailSchema, type RabbitSkill, type RabbitTemplateSummary,
-  type HatchCommitRequest, type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
-  type RabbitErrorCode, type RabbitLifeEvent, type RabbitListQuery, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
-  type RabbitProfile, type RabbitSummary,
+import { MatrixClientError, type CallOptions, type ComputerClient } from "@matrix-os/client";
+import type {
+  HatchCommitRequest, HatchCommitResponse, HatchDraft, HatchDraftPayload, HatchStep,
+  RabbitErrorCode, RabbitLifeEvent, RabbitListQuery, RabbitListResponse, RabbitMemoryItem, RabbitNeedsYouItem,
+  RabbitPatchRequest, RabbitProfile, RabbitRelationship, RabbitRelationshipKind, RabbitRoutineBlock, RabbitRoutineSummary,
+  RabbitRun, RabbitRunDetail, RabbitSkill, RabbitSummary, RabbitTemplateSummary,
+  Warren, WarrenCard, WarrenColumn, WarrenMember, WarrenSummary,
 } from "@matrix-os/contracts/rabbits";
 
 export const RABBITS_REQUEST_TIMEOUT_MS = 5_000;
 
 export class RabbitsClientError extends Error {
-  constructor(readonly code: RabbitErrorCode | "network" | "timeout", readonly current?: RabbitProfile) {
+  constructor(readonly code: RabbitErrorCode | "network" | "timeout") {
     super(code);
     this.name = "RabbitsClientError";
   }
 }
 
-/** A mutation either succeeds or reports the server's current profile for "Use mine / Use theirs". */
+/** A mutation either succeeds or fetches the latest profile for "Use mine / Use theirs". */
 export type RabbitMutation = { ok: true; profile: RabbitProfile } | { ok: false; conflict: RabbitProfile };
 
 export interface RabbitsClient {
+  mailbox?: ComputerClient["rabbits"]["mailbox"];
   list(query?: Partial<RabbitListQuery>, signal?: AbortSignal): Promise<RabbitListResponse>;
   get(rabbitId: string, signal?: AbortSignal): Promise<RabbitSummary>;
   profile(rabbitId: string, signal?: AbortSignal): Promise<RabbitProfile>;
@@ -63,7 +57,7 @@ export interface RabbitsClient {
     removeCard(warrenId: string, cardId: string, baseRevision: number): Promise<void>;
     addMemory(warrenId: string, text: string): Promise<Warren>;
   };
-  /** One-click approve (FR-15) through the existing bot interaction route; it admits the continuation once. */
+  /** One-click approve (FR-15) through the canonical interaction resolver. */
   approve(item: { chatId: string; interactionId: string; baseRevision: number }): Promise<void>;
   /**
    * R.10 "Grant and continue": saves the standing Allow the server derives from this pending approval, on the rabbit's
@@ -95,238 +89,100 @@ export interface RabbitsClient {
   };
 }
 
-/** Sends a mutation; a 409 resolves to the server's current profile rather than throwing. */
-export type RabbitsSender = (method: "POST" | "PATCH" | "DELETE", path: string, body: unknown) => Promise<unknown>;
-
-/** Sends a GET for a gateway path and resolves its parsed JSON body; throws RabbitsClientError. */
-export type RabbitsTransport = (path: string, signal?: AbortSignal) => Promise<unknown>;
-
-const ArchivedSchema = z.strictObject({ archived: z.literal(true) });
-const RelationshipResponseSchema = z.strictObject({ relationship: RabbitRelationshipSchema });
-const CardResponseSchema = z.strictObject({ card: WarrenCardSchema });
-const LifeEventsSchema = z.strictObject({ events: z.array(RabbitLifeEventSchema).max(32) });
-
-export function createRabbitsClient(options: {
-  baseUrl?: string;
-  fetch?: typeof fetch;
-  headers?: () => Record<string, string>;
-  timeoutMs?: number;
-  /** A host transport (e.g. Electron's authenticated gateway client) instead of fetch. */
-  transport?: RabbitsTransport;
-  /** A host sender for mutations; required with `transport`. */
-  sender?: RabbitsSender;
-} = {}): RabbitsClient {
-  const fetchSender: RabbitsSender = async (method, path, body) => {
-    let response: Response;
+/** Adapts the selected computer's SDK namespace to the UI's view models and error states. */
+export function createRabbitsClient(rabbits: ComputerClient["rabbits"], timeoutMs = RABBITS_REQUEST_TIMEOUT_MS): RabbitsClient {
+  async function call<Input, Output>(
+    method: (input: Input, options?: CallOptions) => Promise<Output>, input: Input, signal?: AbortSignal,
+  ): Promise<Output> {
+    signal?.throwIfAborted();
     try {
-      response = await (options.fetch ?? fetch)(`${options.baseUrl ?? ""}${path}`, {
-        method,
-        headers: { accept: "application/json", "content-type": "application/json", ...(options.headers?.() ?? {}) },
-        credentials: "include",
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(options.timeoutMs ?? RABBITS_REQUEST_TIMEOUT_MS),
-      });
+      const output = await method(input, { timeoutMs, ...(signal ? { signal } : {}) });
+      signal?.throwIfAborted();
+      return output;
     } catch (error: unknown) {
-      throw new RabbitsClientError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network");
+      signal?.throwIfAborted();
+      if (!(error instanceof MatrixClientError)) throw error;
+      switch (error.code) {
+        case "invalid_request":
+        case "not_found":
+        case "conflict":
+        case "timeout":
+          throw new RabbitsClientError(error.code);
+        case "busy": throw new RabbitsClientError("capacity");
+        case "denied": throw new RabbitsClientError("forbidden");
+        case "offline": throw new RabbitsClientError("network");
+        default: throw new RabbitsClientError("unavailable");
+      }
     }
-    const payload: unknown = await response.json().catch((error: unknown) => {
-      console.warn("[rabbits] response was not JSON", error instanceof Error ? error.name : "UnknownError");
-      return null;
-    });
-    if (response.status === 409) {
-      const conflict = RabbitConflictBodySchema.safeParse(payload);
-      throw new RabbitsClientError("conflict", conflict.success ? conflict.data.current : undefined);
-    }
-    if (!response.ok) {
-      const parsed = RabbitErrorBodySchema.safeParse(payload);
-      throw new RabbitsClientError(parsed.success ? parsed.data.code : "unavailable");
-    }
-    return payload;
-  };
-  const send = options.sender ?? fetchSender;
-  const deleteRequest = (path: string) => send("DELETE", path, {});
-  const id = (value: string) => encodeURIComponent(value);
-  const parse = <S extends z.ZodType>(schema: S, value: unknown): z.infer<S> => {
-    const parsed = schema.safeParse(value);
-    if (!parsed.success) throw new RabbitsClientError("unavailable");
-    return parsed.data;
-  };
-  const mutate = async (rabbitId: string, method: "POST" | "PATCH", path: string, body: unknown): Promise<RabbitMutation> => {
+  }
+  const profile = async (rabbitId: string, signal?: AbortSignal) => (await call(rabbits.profile, { rabbitId }, signal)).profile;
+  async function mutate(rabbitId: string, run: () => Promise<{ profile: RabbitProfile }>): Promise<RabbitMutation> {
     try {
-      return { ok: true, profile: parse(RabbitProfileResponseSchema, await send(method, path, body)).profile };
+      return { ok: true, profile: (await run()).profile };
     } catch (error: unknown) {
       if (!(error instanceof RabbitsClientError) || error.code !== "conflict") throw error;
-      // Some host transports drop the 409 body; read the current profile instead.
-      const current = error.current ?? parse(RabbitProfileResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/profile`)).profile;
-      return { ok: false, conflict: current };
+      // The public error envelope carries only the conflict code. Read the selected computer again.
+      return { ok: false, conflict: await profile(rabbitId) };
     }
-  };
-  const fetchTransport: RabbitsTransport = async (path, signal) => {
-    const timeout = AbortSignal.timeout(options.timeoutMs ?? RABBITS_REQUEST_TIMEOUT_MS);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    let response: Response;
-    try {
-      response = await (options.fetch ?? fetch)(`${options.baseUrl ?? ""}${path}`, {
-        headers: { accept: "application/json", ...(options.headers?.() ?? {}) },
-        credentials: "include",
-        signal: combined,
-      });
-    } catch (error: unknown) {
-      if (timeout.aborted) throw new RabbitsClientError("timeout");
-      if (error instanceof DOMException && error.name === "AbortError") throw error;
-      throw new RabbitsClientError("network");
-    }
-    const body: unknown = await response.json().catch((error: unknown) => {
-      console.warn("[rabbits] response was not JSON", error instanceof Error ? error.name : "UnknownError");
-      return null;
-    });
-    if (!response.ok) {
-      const parsed = RabbitErrorBodySchema.safeParse(body);
-      throw new RabbitsClientError(parsed.success ? parsed.data.code : "unavailable");
-    }
-    return body;
-  };
-  const request = options.transport ?? fetchTransport;
+  }
   return {
-    async list(query = {}, signal) {
-      const params = new URLSearchParams();
-      if (query.cursor) params.set("cursor", query.cursor);
-      if (query.limit) params.set("limit", String(query.limit));
-      if (query.default) params.set("default", "true");
-      if (query.employee !== undefined) params.set("employee", String(query.employee));
-      const suffix = params.size ? `?${params}` : "";
-      const parsed = RabbitListResponseSchema.safeParse(await request(`/api/rabbits${suffix}`, signal));
-      if (!parsed.success) throw new RabbitsClientError("unavailable");
-      return parsed.data;
-    },
-    async profile(rabbitId, signal) {
-      return parse(RabbitProfileResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/profile`, signal)).profile;
-    },
-    update: (rabbitId, patch) => mutate(rabbitId, "PATCH", `/api/rabbits/${id(rabbitId)}`, patch),
-    pause: (rabbitId, baseRevision, until) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/pause`, until ? { baseRevision, until } : { baseRevision }),
-    setAutonomy: (rabbitId, input) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/autonomy`, input),
-    resume: (rabbitId, baseRevision) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/resume`, { baseRevision }),
-    async archive(rabbitId, baseRevision) {
-      parse(ArchivedSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/archive`, { baseRevision }));
-    },
-    async unarchive(rabbitId) {
-      return parse(RabbitProfileResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/unarchive`, {})).profile;
-    },
+    list: (query = {}, signal) => call(rabbits.list, query, signal),
+    get: async (rabbitId, signal) => (await call(rabbits.get, { rabbitId }, signal)).rabbit,
+    profile,
+    mailbox: rabbits.mailbox,
+    update: (rabbitId, patch) => mutate(rabbitId, () => call(rabbits.update, { rabbitId, patch })),
+    pause: (rabbitId, baseRevision, until) => mutate(rabbitId, () => call(rabbits.pause, { rabbitId, baseRevision, until })),
+    setAutonomy: (rabbitId, input) => mutate(rabbitId, () => call(rabbits.autonomy.set, { rabbitId, ...input })),
+    resume: (rabbitId, baseRevision) => mutate(rabbitId, () => call(rabbits.resume, { rabbitId, baseRevision })),
+    async archive(rabbitId, baseRevision) { await call(rabbits.archive, { rabbitId, baseRevision }); },
+    unarchive: async (rabbitId) => (await call(rabbits.unarchive, { rabbitId })).profile,
     relationships: {
-      async list(signal) {
-        return parse(RabbitRelationshipListResponseSchema, await request("/api/rabbits/relationships", signal)).relationships;
-      },
+      list: async (signal) => (await call(rabbits.relationships.list, {}, signal)).relationships,
       async add(input) {
-        return parse(RelationshipResponseSchema, await send("POST", "/api/rabbits/relationships",
-          { from: { kind: "rabbit", ref: input.fromRabbitId }, to: { kind: "rabbit", ref: input.toRabbitId }, kind: input.kind })).relationship;
+        return (await call(rabbits.relationships.add, {
+          from: { kind: "rabbit", ref: input.fromRabbitId }, to: { kind: "rabbit", ref: input.toRabbitId }, kind: input.kind,
+        })).relationship;
       },
-      async remove(relationshipId) {
-        await deleteRequest(`/api/rabbits/relationships/${id(relationshipId)}`);
-      },
+      async remove(relationshipId) { await call(rabbits.relationships.remove, { relationshipId }); },
     },
     warrens: {
-      async list(signal) {
-        return parse(WarrenListResponseSchema, await request("/api/rabbits/warrens", signal)).warrens;
-      },
-      async create(input) {
-        return parse(WarrenResponseSchema, await send("POST", "/api/rabbits/warrens", input)).warren;
-      },
-      async get(warrenId, signal) {
-        return parse(WarrenResponseSchema, await request(`/api/rabbits/warrens/${id(warrenId)}`, signal)).warren;
-      },
-      async remove(warrenId, baseRevision) {
-        await send("DELETE", `/api/rabbits/warrens/${id(warrenId)}`, { baseRevision });
-      },
-      async addMember(warrenId, baseRevision, member) {
-        return parse(WarrenResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/members`, { baseRevision, member })).warren;
-      },
-      async addCard(warrenId, input) {
-        return parse(CardResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/cards`, input)).card;
-      },
-      async moveCard(warrenId, cardId, input) {
-        return parse(CardResponseSchema, await send("PATCH", `/api/rabbits/warrens/${id(warrenId)}/cards/${id(cardId)}`, input)).card;
-      },
-      async removeCard(warrenId, cardId, baseRevision) {
-        await send("DELETE", `/api/rabbits/warrens/${id(warrenId)}/cards/${id(cardId)}`, { baseRevision });
-      },
-      async addMemory(warrenId, text) {
-        return parse(WarrenResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/memory`, { text })).warren;
-      },
+      list: async (signal) => (await call(rabbits.warrens.list, {}, signal)).warrens,
+      create: async (input) => (await call(rabbits.warrens.create, input)).warren,
+      get: async (warrenId, signal) => (await call(rabbits.warrens.get, { warrenId }, signal)).warren,
+      async remove(warrenId, baseRevision) { await call(rabbits.warrens.remove, { warrenId, baseRevision }); },
+      addMember: async (warrenId, baseRevision, member) => (await call(rabbits.warrens.members.add, { warrenId, baseRevision, member })).warren,
+      addCard: async (warrenId, input) => (await call(rabbits.warrens.cards.add, { warrenId, ...input })).card,
+      moveCard: async (warrenId, cardId, patch) => (await call(rabbits.warrens.cards.move, { warrenId, cardId, patch })).card,
+      async removeCard(warrenId, cardId, baseRevision) { await call(rabbits.warrens.cards.remove, { warrenId, cardId, baseRevision }); },
+      addMemory: async (warrenId, text) => (await call(rabbits.warrens.memory.add, { warrenId, text })).warren,
     },
     async routineDay(date, tz, signal) {
-      const day = parse(RabbitRoutineDayResponseSchema, await request(`/api/rabbits/routine?date=${encodeURIComponent(date)}&tz=${encodeURIComponent(tz)}`, signal));
-      return { blocks: day.blocks, frequent: day.frequent };
+      const { blocks, frequent } = await call(rabbits.routine.day, { date, tz }, signal);
+      return { blocks, frequent };
     },
-    async templates(signal) {
-      return parse(RabbitTemplateListResponseSchema, await request("/api/rabbits/templates", signal)).templates;
-    },
-    async needsYou(rabbitId, signal) {
-      return parse(RabbitNeedsYouResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/needs/items`, signal)).items;
-    },
-    async approve(item) {
-      await send("POST", `/api/chats/${id(item.chatId)}/interactions/${id(item.interactionId)}/resolve`,
-        { kind: "approval", baseRevision: item.baseRevision, decision: "approve" });
-    },
-    async grantNeed(rabbitId, itemId, baseRevision) {
-      try {
-        return { ok: true, profile: parse(RabbitNeedGrantResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/needs/items/${id(itemId)}/grant`, { baseRevision })).profile };
-      } catch (error: unknown) {
-        if (!(error instanceof RabbitsClientError) || error.code !== "conflict") throw error;
-        const current = error.current ?? parse(RabbitProfileResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/profile`)).profile;
-        return { ok: false, conflict: current };
-      }
-    },
-    async snoozeNeed(rabbitId, itemId) {
-      return parse(RabbitNeedSnoozeResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/needs/items/${id(itemId)}/snooze`, {}));
-    },
-    async skills(rabbitId, signal) {
-      return parse(RabbitSkillsResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/skills`, signal)).skills;
-    },
-    async activity(rabbitId, cursor, signal) {
-      return parse(RabbitActivityResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal));
-    },
-    async runDetail(rabbitId, taskId, signal) {
-      return parse(RabbitRunDetailSchema, await request(`/api/rabbits/${id(rabbitId)}/activity/${id(taskId)}`, signal));
-    },
-    async lifeEvents(rabbitId, signal) {
-      return parse(LifeEventsSchema, await request(`/api/rabbits/${id(rabbitId)}/life-events`, signal)).events;
-    },
+    templates: async (signal) => (await call(rabbits.templates.list, {}, signal)).templates,
+    needsYou: async (rabbitId, signal) => (await call(rabbits.needs.items, { rabbitId }, signal)).items,
+    async approve({ chatId, interactionId, baseRevision }) { await call(rabbits.needs.approve, { chatId, interactionId, baseRevision }); },
+    grantNeed: (rabbitId, itemId, baseRevision) => mutate(rabbitId, () => call(rabbits.needs.grant, { rabbitId, itemId, baseRevision })),
+    snoozeNeed: (rabbitId, itemId) => call(rabbits.needs.snooze, { rabbitId, itemId }),
+    skills: async (rabbitId, signal) => (await call(rabbits.skills.list, { rabbitId }, signal)).skills,
+    activity: (rabbitId, cursor, signal) => call(rabbits.activity.list, { rabbitId, cursor }, signal),
+    runDetail: (rabbitId, taskId, signal) => call(rabbits.activity.get, { rabbitId, taskId }, signal),
+    lifeEvents: async (rabbitId, signal) => (await call(rabbits.life_events.list, { rabbitId }, signal)).events,
     drafts: {
-      async create(input) {
-        return parse(HatchDraftResponseSchema, await send("POST", "/api/rabbits/drafts", { source: "blank", ...input })).draft;
-      },
-      async update(draftId, input) {
-        return parse(HatchDraftResponseSchema, await send("PATCH", `/api/rabbits/drafts/${id(draftId)}`, input)).draft;
-      },
-      async hatch(draftId, input) {
-        return parse(HatchCommitResponseSchema, await send("POST", `/api/rabbits/drafts/${id(draftId)}/hatch`, input));
-      },
-      async list(signal, query) {
-        const suffix = query?.templateId ? `?templateId=${encodeURIComponent(query.templateId)}` : "";
-        return parse(HatchDraftListResponseSchema, await request(`/api/rabbits/drafts${suffix}`, signal)).drafts;
-      },
-      async get(draftId, signal) {
-        return parse(HatchDraftResponseSchema, await request(`/api/rabbits/drafts/${id(draftId)}`, signal)).draft;
-      },
-      async discard(draftId, baseRevision) {
-        await send("DELETE", `/api/rabbits/drafts/${id(draftId)}`, { baseRevision });
-      },
+      create: async (input) => (await call(rabbits.drafts.create, input)).draft,
+      update: async (draftId, patch) => (await call(rabbits.drafts.update, { draftId, patch })).draft,
+      hatch: (draftId, input) => call(rabbits.drafts.hatch, { draftId, ...input }),
+      list: async (signal, query = {}) => (await call(rabbits.drafts.list, query, signal)).drafts,
+      get: async (draftId, signal) => (await call(rabbits.drafts.get, { draftId }, signal)).draft,
+      async discard(draftId, baseRevision) { await call(rabbits.drafts.discard, { draftId, baseRevision }); },
     },
     memory: {
-      async list(rabbitId, signal) {
-        return parse(RabbitMemoryListResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/memory`, signal)).items;
-      },
+      list: async (rabbitId, signal) => (await call(rabbits.memory.list, { rabbitId }, signal)).items,
       async pin(rabbitId, itemId, baseRevision, pinned) {
-        return parse(RabbitMemoryItemResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/memory/${id(itemId)}/${pinned ? "pin" : "unpin"}`, { baseRevision })).item;
+        return (await call(pinned ? rabbits.memory.pin : rabbits.memory.unpin, { rabbitId, itemId, baseRevision })).item;
       },
-      async edit(rabbitId, itemId, baseRevision, content) {
-        return parse(RabbitMemoryItemResponseSchema, await send("PATCH", `/api/rabbits/${id(rabbitId)}/memory/${id(itemId)}`, { baseRevision, content })).item;
-      },
-    },
-    async get(rabbitId, signal) {
-      const parsed = RabbitGetResponseSchema.safeParse(await request(`/api/rabbits/${encodeURIComponent(rabbitId)}`, signal));
-      if (!parsed.success) throw new RabbitsClientError("unavailable");
-      return parsed.data.rabbit;
+      edit: async (rabbitId, itemId, baseRevision, content) => (await call(rabbits.memory.edit, { rabbitId, itemId, baseRevision, content })).item,
     },
   };
 }

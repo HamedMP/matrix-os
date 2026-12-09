@@ -444,6 +444,19 @@ describe("calendar store: scheduling assistant and proposals", () => {
     ]);
   });
 
+  // Fault (Codex r9 P1 8): Undo of a decline lost the proposal when a newer batch had replaced the list.
+  it("brings a declined proposal back on Undo even after a newer batch replaced the list", async () => {
+    const { store } = setup();
+    await store.init();
+    const [declined] = store.receiveProposals([{ start: "2026-11-24T15:00:00Z", end: "2026-11-24T16:00:00Z", title: "Kickoff" }], "agent");
+    expect(store.reserveDecline(declined!)).toBe(true);
+    store.receiveProposals([{ start: "2026-11-25T15:00:00Z", end: "2026-11-25T16:00:00Z", title: "Review" }], "agent");
+    expect(store.getSnapshot().proposals.map((proposal) => proposal.title)).toEqual(["Review"]);
+    store.undoDecline(declined!.id);
+    expect(store.getSnapshot().proposals.map((proposal) => proposal.title).sort()).toEqual(["Kickoff", "Review"]);
+    expect(store.getSnapshot().proposalDeclines).toEqual([]);
+  });
+
   it("notifies subscribers and stops after unsubscribe", async () => {
     const { store } = setup();
     let calls = 0;

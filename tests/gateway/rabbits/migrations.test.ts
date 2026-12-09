@@ -131,6 +131,16 @@ describe("rabbit schema ledger", () => {
     await expect(bootstrapBotDatabase(harness.db)).resolves.toEqual({ applied: [] });
   });
 
+  it("adds an explicit organization binding without sharing any legacy rabbit", async () => {
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 11)) });
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await gallery(harness);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [12], mode: "current" });
+    const result = await sql`SELECT scope, organization_id FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness.db);
+    expect(result.rows).toEqual([{ scope: "personal", organization_id: null }]);
+    await expect(sql`UPDATE rabbit_profiles SET organization_id = 'org_alpha' WHERE rabbit_id = ${pixel.id}`.execute(harness.db)).rejects.toThrow();
+  });
+
   it("lets the bot runner boot after rabbit tables exist (host-bundle rollback)", async () => {
     harness = await createRabbitHarness();
     await harness.createAgent(OWNER, "Pixel", 1);

@@ -14,6 +14,7 @@ export const DECLINE_UNDO_MS = 5_000;
 export interface PendingDeclines {
   /** Proposal ids declined and still undoable, oldest first. */
   declining: string[];
+  limitReached: boolean;
   start(proposal: Proposal): void;
   /** Takes back the newest pending Decline. */
   undo(): void;
@@ -24,39 +25,43 @@ interface PendingDecline {
   timer: ReturnType<typeof setTimeout>;
 }
 
-export function usePendingDeclines(onDecline: CalendarStore["dismissProposal"]): PendingDeclines {
+export function usePendingDeclines({ dismissProposal, reserveDecline, undoDecline }: Pick<CalendarStore, "dismissProposal" | "reserveDecline" | "undoDecline">): PendingDeclines {
   const [declining, setDeclining] = useState<string[]>([]);
+  const [limitReached, setLimitReached] = useState(false);
   const pending = useRef<PendingDecline[]>([]);
-  const onDeclineRef = useRef(onDecline);
-  useEffect(() => { onDeclineRef.current = onDecline; }, [onDecline]);
   useEffect(() => {
     return () => {
       for (const { proposal, timer } of pending.current.splice(0)) {
         clearTimeout(timer);
-        void onDeclineRef.current(proposal);
+        void dismissProposal(proposal);
       }
     };
-  }, []);
+  }, [dismissProposal]);
 
   const start = useCallback((proposal: Proposal) => {
     const { id } = proposal;
     if (pending.current.some((entry) => entry.proposal.id === id)) return;
+    const reserved = reserveDecline(proposal);
+    setLimitReached(!reserved);
+    if (!reserved) return;
     // A later Assistant answer can replace the proposal before the Undo window closes.
     const timer = setTimeout(() => {
       pending.current = pending.current.filter((entry) => entry.proposal.id !== id);
-      void onDeclineRef.current(proposal);
+      void dismissProposal(proposal);
       setDeclining((list) => list.filter((proposalId) => proposalId !== id));
     }, DECLINE_UNDO_MS);
     pending.current.push({ proposal, timer });
     setDeclining((list) => [...list, id]);
-  }, []);
+  }, [dismissProposal, reserveDecline]);
 
   const undo = useCallback(() => {
     const latest = pending.current.pop();
     if (!latest) return;
     clearTimeout(latest.timer);
+    undoDecline(latest.proposal.id);
+    setLimitReached(false);
     setDeclining((list) => list.filter((id) => id !== latest.proposal.id));
-  }, []);
+  }, [undoDecline]);
 
-  return { declining, start, undo };
+  return { declining, limitReached, start, undo };
 }

@@ -46,7 +46,7 @@ vi.mock("../../shell/src/components/settings/sections/AppearanceSection.js", () 
   AppearanceSection: () => <div>Appearance settings</div>,
 }));
 vi.mock("../../shell/src/components/settings/sections/AgentSection.js", () => ({
-  AgentSection: ({ automaticCreditRefreshEnabled }: { automaticCreditRefreshEnabled: boolean }) => <div data-testid="credit-refresh-scope" data-enabled={String(automaticCreditRefreshEnabled)}>Agents and providers settings</div>,
+  AgentSection: ({ automaticCreditRefreshEnabled, studioRoutes }: { automaticCreditRefreshEnabled: boolean; studioRoutes?: boolean }) => <div data-testid="credit-refresh-scope" data-routes={String(studioRoutes)} data-enabled={String(automaticCreditRefreshEnabled)}>Agents and providers settings</div>,
 }));
 vi.mock("../../shell/src/components/settings/sections/IdentityPersonalitySection.js", () => ({
   IdentityPersonalitySection: () => <div>Identity and personality settings</div>,
@@ -99,7 +99,7 @@ describe("Settings panel with the Studio v2 frame", () => {
   it("lists registered pages in 18.9 groups and never the hidden sections", { timeout: 60_000 }, async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
     render(<Settings open onOpenChange={() => {}} />);
-    expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
+    expect((await screen.findByText("Agents and providers settings")).dataset.routes).toBe("true");
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getByRole("button", { name: "Agents & providers" })).toBeTruthy();
     for (const hidden of ["Channels", "Skills", "Security", "Cron", "Plugins"]) {
@@ -159,6 +159,27 @@ describe("Settings panel with the Studio v2 frame", () => {
     vi.resetModules();
     const again = await import("../../shell/src/components/settings/studio-settings-pages.js");
     expect(() => { pages.ensureShellSettingsPages(); again.ensureShellSettingsPages(); }).not.toThrow();
+  });
+
+  // Figma 3g.1 `3048:9886` on Web Studio: Settings takes over Studio's sidebar ("Back to app" + nav) and the main
+  // pane (breadcrumb + ×) instead of opening a floating window. Fault: Web Studio showed the legacy modal window.
+  it("takes over Studio's sidebar and main pane when Studio gives it slots", async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    const sidebar = document.createElement("div");
+    const main = document.createElement("div");
+    document.body.append(sidebar, main);
+    const onOpenChange = vi.fn();
+    render(<Settings open onOpenChange={onOpenChange} studioSlots={{ sidebar, main }} />);
+    expect(await within(main).findByText("Agents and providers settings")).toBeTruthy();
+    expect(within(sidebar).getByRole("navigation", { name: "Settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull();
+    fireEvent.click(within(sidebar).getByRole("button", { name: /^AI\s*\d/ }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Back to app" }));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(within(main).getByRole("button", { name: "Close Settings" }));
+    expect(onOpenChange).toHaveBeenCalledTimes(2);
+    sidebar.remove();
+    main.remove();
   });
 
   it("keeps today's frame while the lifecycle flag is off", async () => {

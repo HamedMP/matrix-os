@@ -55,7 +55,7 @@ export function QuestionnairesView({ client, programme, isAdmin, desktopCapable 
   if (error) return <p className="mdisc-error" role="alert">{error}</p>;
   if (items === null) return null;
   if (!items.length) {
-    return <div className="mdisc-tile-wrap"><EmptyTile kind="responses" {...(isAdmin ? { onAction: () => setMode({ kind: "templates" }) } : {})} actionDisabledReason="Only programme admins create questionnaires" /></div>;
+    return <div className="mdisc-tile-wrap"><EmptyTile kind="responses" {...(isAdmin ? { onAction: () => setMode({ kind: "templates" }) } : {})} actionDisabledReason="Only program admins create questionnaires" /></div>;
   }
   return (
     <div className="mdisc-interviews">
