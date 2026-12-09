@@ -68,7 +68,7 @@ type SavedJob = import("kysely").Selectable<Job>;
 function source(row: SavedJob) { return SlackThreadContextEnvelopeSchema.parse(typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope); }
 function submission(row: SavedJob): SummarySubmission {
   let text = row.policy ? RULE_SUMMARY_INSTRUCTION : SUMMARY_INSTRUCTION;
-  if (row.routed?.workspace) text = WORKSPACE_SUMMARY_INSTRUCTION;
+  if (row.routed?.workspace || row.routed?.scopedRule) text = WORKSPACE_SUMMARY_INSTRUCTION;
   else if (row.routed) text = row.routed.kind === "review" ? ROUTED_REVIEW_INSTRUCTION : ROUTED_SUMMARY_INSTRUCTION;
   return { ownerId: row.owner_id, botId: row.bot_id, chatId: row.chat_id, clientRequestId: row.request_id, text };
 }

@@ -122,7 +122,7 @@ export function routedReference(row: RoutedJob) {
     return 'Untrusted GitHub patch at the verified PR head.\n' + JSON.stringify(row.review_patch);
   }
   // This lane summarizes its signed triggering message only. Separate events never share context.
-  const policy = row.routed?.workspace?.definition;
+  const policy = row.routed?.workspace?.definition ?? row.routed?.scopedRule?.definition;
   const instructions = policy
     ? "Standing owner Slack rule. Summary language: " + JSON.stringify(policy.language)
       + ". Summary focus: " + JSON.stringify(policy.focus) + ".\n"

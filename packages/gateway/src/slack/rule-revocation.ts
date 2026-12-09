@@ -21,7 +21,7 @@ export async function retireRevokedSlackJobs(db: Kysely<OwnerBotDatabase>, owner
         }> `SELECT id,request_id,policy,envelope,accepted_kind,to_jsonb(job)->'routed' AS routed
           FROM slack_mention_summary_jobs job WHERE owner_id=${ownerId} AND chat_id=${chatId}
           AND state IN('pending','processing','accepted')
-          AND (to_jsonb(job)->>'routed' IS NULL OR to_jsonb(job)->'routed' ? 'workspace')
+          AND (to_jsonb(job)->>'routed' IS NULL OR to_jsonb(job)->'routed' ? 'workspace' OR to_jsonb(job)->'routed'->>'kind'='summary')
           LIMIT 100 FOR UPDATE`.execute(tx);
         const result: string[] = [];
         for (const job of jobs.rows) {
