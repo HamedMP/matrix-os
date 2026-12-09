@@ -31,7 +31,7 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, children, on
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
   return (
     <div className="st-terminal-pane">
-      <StudioPaneHeader title={title} path={cwd} computer={computer} controlsRef={setControlsHost} onClose={onClose} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presence?.activity} />
+      <StudioPaneHeader title={title} path={cwd} computer={computer} controlsRef={setControlsHost} onClose={onClose} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presence?.activity} children={presence?.children} />
       <StudioPaneControlsHostContext.Provider value={controlsHost}>
         <StudioPaneFindRequestContext.Provider value={findRequest}>
           <div className="st-terminal-pane-body">

@@ -28,6 +28,8 @@ export interface StudioPaneHeaderProps {
   agent?: string | null;
   /** What it is doing now (Herdr status line, last action), faint after the path. */
   activity?: string | null;
+  /** Terminals its agents started (Herdr children): a quiet "2 agents" chip that names them. */
+  children?: ReadonlyArray<{ id: string; title: string; status: StudioStatusKind }>;
 }
 
 /** "claude-code" (Herdr's app name) and "claude" both mean Claude. */
@@ -85,7 +87,7 @@ function PaneTitle({ title, onRename, renameRequest = 0 }: Pick<StudioPaneHeader
 }
 
 /** Figma Pane header `3034:845` (3b.1): status, title, path, computer chip, pane controls, close. */
-export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity }: StudioPaneHeaderProps) {
+export function StudioPaneHeader({ title, path, status, computer, controlsRef, focused, onClose, onRename, renameRequest, agent, activity, children }: StudioPaneHeaderProps) {
   return (
     <div className="st-pane-header" role="group" aria-label={`${title} pane`} data-focused={focused ? "true" : undefined}>
       {status ? <Status status={status} /> : agentKind(agent) ? null : <SquareTerminal className="st-pane-header-glyph" aria-hidden strokeWidth={1.75} />}
@@ -93,6 +95,12 @@ export function StudioPaneHeader({ title, path, status, computer, controlsRef, f
       <PaneTitle title={title} onRename={onRename} renameRequest={renameRequest} />
       {path || activity ? <span className="st-pane-header-context">{[path, activity].filter(Boolean).join(" · ")}</span> : null}
       <span className="st-pane-header-spacer" />
+      {children && children.length > 0 ? (
+        <span className="st-pane-children" title={children.map((child) => `${child.title} · ${child.status}`).join("\n")} aria-label={`${children.length} started here: ${children.map((child) => child.title).join(", ")}`}>
+          {children.slice(0, 3).map((child) => <Status key={child.id} status={child.status} />)}
+          {`${children.length} ${children.length === 1 ? "agent" : "agents"}`}
+        </span>
+      ) : null}
       {computer ? <MachineChip name={computer.name} kind={computer.kind} connection={computer.connection} /> : null}
       <span className="st-pane-header-controls" ref={controlsRef} />
       {onClose ? <IconButton icon={X} label="Close pane" onClick={onClose} /> : null}

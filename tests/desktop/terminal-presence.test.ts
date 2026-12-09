@@ -11,6 +11,12 @@ describe("terminalPresence", () => {
     expect(terminalPresence("local:t3", [], facts)).toEqual({ agent: "claude", status: "working", activity: "Running tests" });
   });
 
+  it("lists the terminals its agents started (Herdr children) with their status", () => {
+    const withChild = [...facts, { id: "t9", title: "tests", status: "done", statusAt: 1, turn: 1, seenTurn: 1, finished: false, parent: "t3" }] as never[];
+    expect(terminalPresence("local:t3", [], withChild)?.children).toEqual([{ id: "t9", title: "tests", status: "done" }]);
+    expect(terminalPresence("local:t3", [], facts)?.children).toBeUndefined();
+  });
+
   it("reads current-computer terminals from sessions, with no agent claim for a plain shell", () => {
     const sessions = [
       { name: "tws_a:tt_1", agent: "codex", agentVisualStatus: "waiting", lastAction: "Approve rm -rf dist?" },
