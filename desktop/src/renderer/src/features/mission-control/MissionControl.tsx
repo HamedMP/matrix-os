@@ -10,6 +10,8 @@ import NavigationHeader from "./NavigationHeader";
 import Composer from "../threads/Composer";
 import CommandPalette from "../palette/CommandPalette";
 import CreateProjectDialog from "../board/CreateProjectDialog";
+import { StudioNewProject } from "../board/StudioNewProject";
+import { useStudioShell } from "../../stores/studio/studio-shell";
 import QuickOpen from "../files/QuickOpen";
 import { useGlobalShortcuts } from "./shortcuts";
 import { invoke } from "../../lib/operator";
@@ -37,6 +39,7 @@ export default function MissionControl() {
   const loadNativeDesktopMode = useNativeDesktopMode((s) => s.load);
   const createProjectOpen = useUi((s) => s.createProjectOpen);
   const setCreateProjectOpen = useUi((s) => s.setCreateProjectOpen);
+  const studioActive = useStudioShell((s) => s.active);
   const rendererOverlayOpen = useUi(
     (s) =>
       s.paletteOpen ||
@@ -163,7 +166,12 @@ export default function MissionControl() {
       <CommandPalette />
       <QuickOpen />
       <RemoteTerminalAttention />
-      <CreateProjectDialog onProjectReady={moveChatToCreatedProject} open={createProjectOpen} onClose={() => setCreateProjectOpen(false)} />
+      {studioActive ? (
+        // Studio's New project (Figma L5.1/L5.2) over the same submit path; Desktop and Canvas keep their dialog.
+        createProjectOpen ? <StudioNewProject onProjectReady={moveChatToCreatedProject} onClose={() => setCreateProjectOpen(false)} /> : null
+      ) : (
+        <CreateProjectDialog onProjectReady={moveChatToCreatedProject} open={createProjectOpen} onClose={() => setCreateProjectOpen(false)} />
+      )}
     </div>
   );
 }
