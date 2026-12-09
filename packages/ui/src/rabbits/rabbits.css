@@ -496,3 +496,32 @@
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-autonomy-levels button,
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-autonomy .matrix-rabbit-overrides,
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-autonomy .matrix-rabbit-overrides li { border-color: var(--studio-border-default); }
+/* Live Figma 3d.1 (3043:6398): the Agents Rabbits tab's compact cards and its "Start from a template" strip. */
+.matrix-rabbits-gallery[data-compact] { gap: 0; }
+.matrix-rabbits-grid-compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; }
+.matrix-rabbit-compact { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border, var(--border-subtle)); border-radius: 10px;
+  background: var(--card, var(--bg-raised, var(--background))); font-size: 12px; }
+.matrix-rabbit-compact[data-stale] { opacity: 0.72; }
+.matrix-rabbit-compact > header { display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.matrix-rabbit-compact > header .matrix-rabbit-menu-trigger { pointer-events: auto; opacity: 0; transition: opacity 120ms ease; }
+.matrix-rabbit-compact:hover .matrix-rabbit-menu-trigger, .matrix-rabbit-compact:focus-within .matrix-rabbit-menu-trigger,
+.matrix-rabbit-compact .matrix-rabbit-menu-trigger[data-state="open"] { opacity: 1; }
+@media (hover: none) { .matrix-rabbit-compact .matrix-rabbit-menu-trigger { opacity: 1; } }
+.matrix-rabbit-compact-title { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.matrix-rabbit-compact-title .matrix-rabbit-card-name { font-size: 13px; line-height: 16px; }
+.matrix-rabbit-compact-title .matrix-rabbit-caption { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.matrix-rabbit-compact-career { margin: 0; color: var(--muted-foreground); pointer-events: none; }
+.matrix-rabbit-compact > footer { display: flex; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border, var(--border-subtle));
+  color: var(--muted-foreground); font-size: 11px; pointer-events: none; }
+.matrix-rabbit-template-strip { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
+.matrix-rabbit-template-strip h2 { margin: 0; font-size: 13px; font-weight: 600; }
+.matrix-rabbit-template-strip ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-template-strip button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 72px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--card, var(--background)); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.matrix-rabbit-template-strip button:hover { background: var(--bg-hover, var(--secondary)); }
+.matrix-rabbit-template-strip button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.matrix-rabbit-template-strip-group { font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-foreground); }
+.matrix-rabbit-template-strip-name { font-size: 13px; font-weight: 500; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-compact,
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-compact > footer,
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-template-strip button { border-color: var(--studio-border-default); }

@@ -8,6 +8,7 @@ import { WarrenView } from "./warren/WarrenView.js";
 import { RelationshipsGraph } from "./relationships/RelationshipsGraph.js";
 import { DailyRoutine } from "./routine/DailyRoutine.js";
 import { WorldView } from "./world/WorldView.js";
+import { TemplateStrip } from "./templates/TemplateStrip.js";
 import { useWarrens } from "./use-warrens.js";
 import { RabbitProfileView } from "./RabbitProfileView.js";
 import { RabbitSidebar } from "./RabbitSidebar.js";
@@ -71,7 +72,9 @@ function useRabbitActions(computers: readonly RabbitComputerSource[], refresh: (
   };
 }
 
-function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onOpen, onRetire, onNewRabbit, onTemplates, onOpenChat, actions, warrens }: {
+function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onOpen, onRetire, onNewRabbit, onTemplates, onOpenChat, actions, warrens, embedded }: {
+  /** Inside a host that owns navigation (the Agents Rabbits tab, 3d.1). */
+  embedded: boolean;
   view: HomeView;
   setView: (view: HomeView) => void;
   recordComputer: RabbitComputerSource | undefined;
@@ -135,7 +138,10 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
       return unreachable;
     }
   }
+  const templateStrip = embedded && recordComputer ? <TemplateStrip client={recordComputer.client}
+    onPick={(template) => setView({ kind: "hatch", computerId: recordComputer.id, templateId: template.templateId })} /> : null;
   return <RabbitGallery slices={slices} rabbits={visible} onRetry={refresh} onOpen={onOpen} onNewRabbit={onNewRabbit} onTemplates={onTemplates}
+    compact={embedded} templateStrip={templateStrip}
     menu={{ onOpen, onPauseToggle: actions.onPauseToggle, onRetire }}
     onWorld={() => setView({ kind: "world" })}
     {...(client ? { onRelationships: () => setView({ kind: "relationships" }), onRoutine: () => setView({ kind: "routine" }) } : {})} />;
@@ -219,7 +225,7 @@ function RabbitsHomeBody({ computers, inventory, source, navigation = "sidebar",
           {navigation === "none" ? null : navigationTarget ? createPortal(sidebar, navigationTarget) : sidebar}
           <div className="matrix-rabbits-main">
             <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
-              onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onTemplates={onTemplates} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />
+              onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onTemplates={onTemplates} onOpenChat={onOpenChat} actions={actions} warrens={warrens} embedded={navigation === "none"} />
             <Toasts undo={actions.retire.toast ? { label: actions.retire.toast.label, run: () => actions.retire.undo(actions.retire.toast!.key) } : null}
               error={actions.error} onDismiss={actions.dismiss} />
           </div>

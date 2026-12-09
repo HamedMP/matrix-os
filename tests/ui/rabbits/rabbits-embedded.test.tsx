@@ -20,7 +20,7 @@ const theRabbit = rabbit({ rabbitId: MATRIX_RABBIT_ID, handle: "the-rabbit", nam
 const pixel = rabbit({});
 
 function client(list: RabbitsClient["list"] = async () => ({ rabbits: [theRabbit, pixel], nextCursor: null, asOf: now })) {
-  return { list: vi.fn(list), warrens: { list: vi.fn(async () => []) } } as unknown as RabbitsClient & { list: ReturnType<typeof vi.fn> };
+  return { list: vi.fn(list), warrens: { list: vi.fn(async () => []) }, templates: vi.fn(async () => []) } as unknown as RabbitsClient & { list: ReturnType<typeof vi.fn> };
 }
 
 afterEach(() => { cleanup(); });
@@ -48,6 +48,35 @@ describe("rabbitInventoryCount (Agents badge)", () => {
   it("is unavailable when no computer answered and nothing is known, never a confident zero", () => {
     expect(rabbitInventoryCount(inventory([slice({ state: "error", error: "unavailable", asOf: null })]))).toEqual({ state: "unavailable", count: 0 });
     expect(rabbitInventoryCount(inventory([]))).toEqual({ state: "unavailable", count: 0 });
+  });
+});
+
+describe("Agents Rabbits tab (3d.1, live Figma 3043:6398)", () => {
+  const template = (templateId: string, group: string, name: string) => ({ templateId, group, name, description: `${name} does its job`, trigger: "Manual",
+    icon: "mail", technical: false, look: { colour: "sky", ears: "up", eyes: "pill", accessory: "none" } });
+  it("shows compact cards under the host's header and the first four templates, each opening Hatch", async () => {
+    const templates = vi.fn(async () => [template("inbox-triage", "everyday", "Inbox triage"), template("pr-reviewer", "coding", "PR reviewer"),
+      template("standup", "planning", "Standup writer"), template("topic-watcher", "ops", "Topic watcher"), template("fifth", "ops", "Fifth")]);
+    const main = Object.assign(client(), { templates, hatchDrafts: { list: vi.fn(async () => []) } });
+    const view = render(<RabbitsHome computers={[{ id: "main", label: "Main", client: main }]} navigation="none" />);
+    const card = (await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ })).closest("article")!;
+    expect(card.className).toBe("matrix-rabbit-compact");
+    expect(card.textContent).toContain("Main");
+    // Agents owns the header: no second "Your rabbits" title inside the tab.
+    expect(view.container.querySelector(".matrix-rabbits-gallery .matrix-rabbits-header")).toBeNull();
+    const strip = await screen.findByRole("region", { name: "Start from a template" });
+    expect([...strip.querySelectorAll(".matrix-rabbit-template-strip-name")].map((name) => name.textContent))
+      .toEqual(["Inbox triage", "PR reviewer", "Standup writer", "Topic watcher"]);
+    fireEvent.click(screen.getByRole("button", { name: /^PR reviewer:/ }));
+    await waitFor(() => expect(view.container.querySelector(".matrix-rabbit-template-strip")).toBeNull());
+  });
+
+  it("keeps the full R.1 cards and header in the Rabbits app", async () => {
+    const view = render(<RabbitsHome computers={[{ id: "main", label: "Main", client: client() }]} />);
+    const card = (await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ })).closest("article")!;
+    expect(card.className).toBe("matrix-rabbit-card");
+    expect(view.container.querySelector(".matrix-rabbits-gallery .matrix-rabbits-header h1")?.textContent).toBe("Your rabbits");
+    expect(screen.queryByRole("region", { name: "Start from a template" })).toBeNull();
   });
 });
 
