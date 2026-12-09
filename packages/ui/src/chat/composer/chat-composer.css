@@ -74,9 +74,9 @@
   border-radius: var(--studio-radius-xl, 16px);
   box-shadow: none;
 }
+/* Figma 3b.2 / 4.2: the composer is focused nearly always, so focus is only a hairline shift, never the ring colour. */
 .matrix-chat-composer[data-studio-chat] .prompt-card:focus-within {
-  border-color: var(--studio-focus-color, var(--composer-focus, var(--accent)));
-  box-shadow: var(--shadow-2);
+  border-color: var(--studio-border-strong, var(--composer-focus, var(--accent)));
 }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-content"] { min-height: 44px; padding: 12px 14px 6px; }
 .matrix-chat-composer[data-studio-chat] [data-slot="prompt-input-placeholder"] { inset: 12px 14px auto; }
