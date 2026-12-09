@@ -8,7 +8,7 @@ import { registry } from "@/platform/registry";
 import { useComputers } from "@/platform/use-computers";
 import { useWorkspace } from "@/platform/workspace";
 import { ComputerMark, Dot, Icon, IconButton, MenuItem, MenuLabel, MenuSeparator, Popover } from "@matrix-os/studio-ui";
-import { useRunCommand } from "./commands";
+import { hasCommand, useRunCommand } from "./commands";
 import { useComputerFilter } from "./computer-filter";
 
 /** Studio/Titlebar (Figma 3b.13): traffic lights, brand + computer picker, agent, voice, sidebar, back. */
@@ -28,10 +28,12 @@ export function Titlebar({ width }: { width: number | "full" }) {
       <BrandPicker />
       <div className="min-w-0 flex-1" />
       <div className="app-no-drag flex items-center gap-1.5">
-        <IconButton label="Matrix agent" onClick={() => runNamed("agent.open")}>
+        {/* The Matrix agent overlay (Phase 3) falls back to the Matrix master chat, which is the same agent. */}
+        <IconButton label="Matrix agent" onClick={() => runNamed(hasCommand("agent.open") ? "agent.open" : "chat.master")}>
           <img src={mascotUrl} alt="" className="size-3.5" draggable={false} />
         </IconButton>
-        <IconButton icon={Mic} label="Voice" onClick={() => runNamed("voice.toggle")} />
+        {/* Voice shows once a feature handles it: no dead buttons. */}
+        {hasCommand("voice.toggle") ? <IconButton icon={Mic} label="Voice" onClick={() => runNamed("voice.toggle")} /> : null}
         <IconButton icon={PanelLeft} label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} onClick={toggleSidebar} />
         <IconButton icon={ArrowLeft} label="Back" onClick={() => runNamed("navigate.back")} />
       </div>

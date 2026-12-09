@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { restoreTab, restoreWorkspace, useWorkspace } from "./workspace";
+import { goBack, restoreTab, restoreWorkspace, useWorkspace } from "./workspace";
 
 const tab = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "terminal", title: id, computer: "primary", params: { workspaceId: "w1", tabId: id }, ...extra });
 
@@ -67,6 +67,21 @@ describe("workspace tabs", () => {
     activateTab("a");
     closeTab("a");
     expect(useWorkspace.getState().recent.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+
+  it("goes back through rail destinations and tabs, skipping tabs that closed", () => {
+    while (goBack()) { /* drain history from earlier tests */ }
+    const workspace = useWorkspace.getState();
+    workspace.setRail("studio");
+    workspace.openTab(tab("a"));
+    workspace.openTab(tab("b"));
+    useWorkspace.getState().setRail("agents");
+    expect(goBack()).toBe(true);
+    expect(useWorkspace.getState()).toMatchObject({ rail: "studio", activeTabId: "b" });
+    useWorkspace.getState().closeTab("a");
+    // "a" is gone, so Back skips it and lands where the app started this test.
+    expect(goBack()).toBe(true);
+    expect(useWorkspace.getState().activeTabId).not.toBe("a");
   });
 
   it("ignores no-op tab patches so a surface reporting the same status doesn't re-render the shell", () => {

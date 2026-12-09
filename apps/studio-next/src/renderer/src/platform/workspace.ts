@@ -206,6 +206,43 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 export const selectActiveTab = (state: WorkspaceState): Tab | null =>
   state.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
 
+// ---- Back (titlebar ←): where you were before, across rail destinations and tabs --------------
+
+interface Place { rail: string; activeTabId: string | null }
+const MAX_HISTORY = 50;
+const history: Place[] = [];
+let going = false;
+let here: Place = { rail: useWorkspace.getState().rail, activeTabId: useWorkspace.getState().activeTabId };
+
+useWorkspace.subscribe((state) => {
+  if (state.rail === here.rail && state.activeTabId === here.activeTabId) return;
+  if (!going) {
+    history.push(here);
+    if (history.length > MAX_HISTORY) history.shift();
+  }
+  here = { rail: state.rail, activeTabId: state.activeTabId };
+});
+
+export const canGoBack = (): boolean => history.length > 0;
+
+/** Returns to the previous place, skipping tabs that have closed since. False when there is nowhere to go. */
+export function goBack(): boolean {
+  const state = useWorkspace.getState();
+  while (history.length) {
+    const place = history.pop()!;
+    const tabGone = place.activeTabId !== null && !state.tabs.some((tab) => tab.id === place.activeTabId);
+    if (tabGone || (place.rail === here.rail && place.activeTabId === here.activeTabId)) continue;
+    going = true;
+    try {
+      useWorkspace.setState({ rail: place.rail, activeTabId: place.activeTabId, sidebarOpen: true });
+    } finally {
+      going = false;
+    }
+    return true;
+  }
+  return false;
+}
+
 if (restoring && typeof window !== "undefined") {
   const save = debouncedWriter(SAVE_KEY);
   let previous: SavedWorkspace | null = null;

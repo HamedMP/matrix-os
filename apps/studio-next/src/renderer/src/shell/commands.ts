@@ -1,5 +1,5 @@
 import type { MatrixClient } from "@matrix-os/client";
-import { Bell, Command, Keyboard, Monitor, Moon, PanelLeft, PanelRight, RefreshCw, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, Bell, Command, Keyboard, Monitor, Moon, PanelLeft, PanelRight, RefreshCw, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect } from "react";
 import { useClient } from "@/platform/client";
 import type { CommandDefinition, ShellContext } from "@/platform/feature";
@@ -9,7 +9,7 @@ import { useSessionRowsStore } from "@/platform/session-rows";
 import { shellContext } from "@/platform/shell-context";
 import { resolvedTheme, useAppearance } from "@/platform/theme";
 import { useComputersStore } from "@/platform/use-computers";
-import { useWorkspace } from "@/platform/workspace";
+import { goBack, useWorkspace } from "@/platform/workspace";
 import { askConfirm } from "./confirm";
 
 /** Closes a tab, asking first when its surface wants a confirm (⌘W on a live terminal). */
@@ -59,6 +59,10 @@ export const SHELL_COMMANDS: readonly (CommandDefinition & { featureId: string }
       if (!reopened) ctx.notify({ id: "reopen-none", tone: "info", title: "No closed tabs to reopen" });
     },
   },
+  {
+    featureId: "shell", id: "navigate.back", title: "Back", group: "General", icon: ArrowLeft,
+    run: (ctx) => { if (!goBack()) ctx.notify({ id: "back-none", tone: "info", title: "Nowhere to go back to" }); },
+  },
   { featureId: "shell", id: "sidebar.toggle", title: "Toggle sidebar", keys: "mod+b", group: "General", icon: PanelLeft, run: () => useWorkspace.getState().toggleSidebar() },
   { featureId: "shell", id: "panel.toggle", title: "Toggle right panel", keys: "mod+j", group: "General", icon: PanelRight, run: (ctx) => ctx.toggleRightPanel() },
   { featureId: "shell", id: "panel.toggle-alt", title: "Toggle right panel", keys: "mod+alt+b", group: "General", hidden: true, run: (ctx) => ctx.toggleRightPanel() },
@@ -102,6 +106,9 @@ export function allCommands(): readonly (CommandDefinition & { featureId: string
     ...SHELL_COMMANDS.filter((command) => !ids.has(command.id) && !(command.keys && keys.has(command.keys.toLowerCase()))),
   ];
 }
+
+/** True when some feature (or the shell) handles the id. The registry is fixed at build time. */
+export const hasCommand = (id: string): boolean => allCommands().some((command) => command.id === id);
 
 export function runCommand(command: CommandDefinition, ctx: ShellContext, input?: { query: string }): void {
   if (command.enabled && !command.enabled(ctx)) return;
