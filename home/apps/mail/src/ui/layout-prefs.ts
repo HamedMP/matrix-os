@@ -11,7 +11,7 @@ export interface MailLayout {
 }
 
 export const LAYOUT_KEY = "mail-layout";
-export const DEFAULT_LAYOUT: MailLayout = Object.freeze({ rail: 232, list: 400 }) as MailLayout;
+export const DEFAULT_LAYOUT: MailLayout = Object.freeze({ rail: 226, list: 400 }) as MailLayout;
 export const LAYOUT_LIMITS = Object.freeze({ rail: { min: 160, max: 480 }, list: { min: 280, max: 900 } });
 const SAVE_DELAY_MS = 400;
 
