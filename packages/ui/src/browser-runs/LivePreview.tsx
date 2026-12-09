@@ -1,10 +1,6 @@
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
+import { displayUrl } from "./format.js";
 import { handoffNoun } from "./run-copy.js";
-
-/** Strips the scheme for display: "united.com/en/us/fsr/choose-flights". */
-export function displayUrl(url: string | null): string | null {
-  return url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "") : null;
-}
 
 function liveMode(run: BrowserRun): "agent" | "owner" | "hidden" | "still" {
   if (run.state === "handoff") return "hidden";

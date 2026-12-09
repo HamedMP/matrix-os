@@ -2,7 +2,7 @@ import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
-import { displayUrl } from "./LivePreview.js";
+import { displayUrl } from "./format.js";
 import { runCardCopy } from "./run-copy.js";
 
 function tilePill(run: BrowserRun): string {

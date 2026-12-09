@@ -2,6 +2,7 @@ import {
   ACTIVE_BROWSER_RUN_STATES, type BrowserApproval, type BrowserDecision, type BrowserRun, type BrowserRunState,
 } from "@matrix-os/contracts/browser-runs";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
+import { formatMoney } from "./format.js";
 
 /** Actions a run card can offer; the card renders them in this order. */
 export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake";
@@ -59,7 +60,7 @@ export function runWhere(run: BrowserRun): string {
 /** "$412.30", or null when the approval carries no amount. */
 export function approvalAmount(approval: BrowserApproval): string | null {
   if (approval.amountMinor === undefined || !approval.currency) return null;
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: approval.currency }).format(approval.amountMinor / 100);
+  return formatMoney(approval.amountMinor, approval.currency);
 }
 
 /** What the owner is asked to do on a hand-off: "2FA", "CAPTCHA", "Sign-in" or "Verification". */

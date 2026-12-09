@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Globe } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import type { BrowserAgentAccess, BrowserRun } from "@matrix-os/contracts/browser-runs";
+
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
@@ -9,17 +10,11 @@ import { ApprovalCard } from "./ApprovalCard.js";
 import { LiveTile } from "./LiveTile.js";
 import { RunCard } from "./RunCard.js";
 import { groupRunsByComputer, hasActiveRun, type ComputerRunGroup } from "./run-copy.js";
+import { groupCapacityLine } from "./format.js";
 import { useFocusedBrowserRun } from "./run-focus.js";
 import { StepList } from "./StepList.js";
 import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh } from "./use-live-refresh.js";
 import { useRunActions, type RunActions } from "./use-run-actions.js";
-
-/** "2 of 2 browser windows · Starter" from the computer's agent access, else the live count. */
-export function groupCapacityLine(group: ComputerRunGroup, access: BrowserAgentAccess | undefined): string {
-  if (!access) return `${group.live.filter((run) => run.state !== "done").length} browsing`;
-  const kind = access.computerKind ? ` · ${access.computerKind}` : "";
-  return `${access.windowsInUse} of ${access.windowCap} browser windows${kind}`;
-}
 
 function ComputerGroup({ group, access, onOpen }: { group: ComputerRunGroup; access?: BrowserAgentAccess; onOpen: (run: BrowserRun) => void }) {
   return (

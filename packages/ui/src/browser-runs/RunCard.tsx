@@ -32,6 +32,7 @@ function cardWhere(run: BrowserRun): string {
  */
 export function RunCard({ run, computerOnline, busy, frameUrl, onAction, omit }: RunCardProps) {
   const copy = runCardCopy(run, { computerOnline });
+  const hidden = omit && omit.length > 0 ? new Set(omit) : null;
   return (
     <article className="bu-card" data-testid="browser-run-card" data-state={run.state} data-attention={copy.attention ? "true" : undefined} aria-label={cardTitle(run)}>
       <div className="bu-head">
@@ -45,7 +46,7 @@ export function RunCard({ run, computerOnline, busy, frameUrl, onAction, omit }:
       {copy.live ? <LivePreview run={run} frameUrl={frameUrl} /> : null}
       <div className="bu-foot">
         <span className="bu-line">{copy.line}</span>
-        <RunActionButtons run={run} actions={omit ? copy.actions.filter((action) => !omit.includes(action)) : copy.actions} busy={busy} onAction={onAction} />
+        <RunActionButtons run={run} actions={hidden ? copy.actions.filter((action) => !hidden.has(action)) : copy.actions} busy={busy} onAction={onAction} />
       </div>
     </article>
   );

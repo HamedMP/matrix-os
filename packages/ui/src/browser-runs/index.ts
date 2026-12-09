@@ -1,5 +1,6 @@
 export * from "./run-copy.js";
 export * from "./run-focus.js";
+export * from "./format.js";
 export * from "./fixture-client.js";
 export * from "./RunCard.js";
 export * from "./RunActions.js";

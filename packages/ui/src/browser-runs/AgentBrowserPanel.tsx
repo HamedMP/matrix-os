@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Globe } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
-import type { BrowserRun, BrowserRunStep } from "@matrix-os/contracts/browser-runs";
+import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { SectionError, SectionLoading, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { ControlBar } from "./ControlBar.js";
-import { displayUrl, LivePage } from "./LivePreview.js";
+import { cursorLabel, displayUrl } from "./format.js";
+import { LivePage } from "./LivePreview.js";
 import { followedRun, hasActiveRun } from "./run-copy.js";
 import { StepList } from "./StepList.js";
 import { useLiveRefresh, BROWSER_RUNS_REFRESH_MS } from "./use-live-refresh.js";
@@ -19,15 +20,6 @@ export interface AgentBrowserPanelProps {
   /** Promote to a full Browser tab (⌘↵). */
   onOpenInBrowser?: (url: string) => void;
   refreshMs?: number;
-}
-
-/** "codex clicks “Select”": the running step as a cursor label on the live page. */
-export function cursorLabel(run: BrowserRun, steps: readonly BrowserRunStep[]): string | null {
-  const running = [...steps].reverse().find((step) => step.state === "running");
-  if (!running) return null;
-  const target = running.targetLabel.split(" · ")[0];
-  const verb = running.verb.toLowerCase();
-  return `${run.actorLabel} ${/(ed|s)$/.test(verb) ? verb : `${verb}s`} ${target}`;
 }
 
 function FollowedRun({ client, run, actions, refreshMs }: { client: BrowserRunsClient; run: BrowserRun; actions: RunActions; refreshMs: number }) {

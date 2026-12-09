@@ -1,41 +1,16 @@
 import { useState } from "react";
 import { Globe } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
-import type { BrowserAgentAccess, BrowserPreapprovalGroup, RoutineBrowserPreapproval } from "@matrix-os/contracts/browser-runs";
 import { Button } from "../Button.js";
 import { SettingsSegmented } from "../settings/SettingsSegmented.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
+import { computerAccessLine, preapprovalLine } from "./format.js";
 
 export interface AgentAccessSettingsProps {
   client: BrowserRunsClient;
-}
-
-/** "Starter · 2/2 windows · 1 queued", "Your machine (8 GB) · 1 window · offline". */
-export function computerAccessLine(row: BrowserAgentAccess): string {
-  const parts: string[] = [];
-  if (row.computerKind) parts.push(row.computerKind);
-  const plural = row.windowCap === 1 ? "window" : "windows";
-  parts.push(row.windowsInUse > 0 ? `${row.windowsInUse}/${row.windowCap} ${plural}` : `${row.windowCap} ${plural}`);
-  if (row.online === false) parts.push("offline");
-  else if (row.queued) parts.push(`${row.queued} queued`);
-  if (row.state === "unset") parts.push("not asked yet");
-  return parts.join(" · ");
-}
-
-const PREAPPROVAL_VERBS: Record<RoutineBrowserPreapproval["actionClass"], string> = {
-  submit: "Submit forms on", send: "Send on", download: "Download from", delete: "Delete on", purchase: "Buy on",
-};
-
-/** "Submit forms on web.dev · Download from vercel.com". */
-export function preapprovalLine(group: BrowserPreapprovalGroup): string {
-  return group.items.map((item) => {
-    const cap = item.actionClass === "purchase" && item.maxAmountMinor !== undefined && item.currency
-      ? ` up to ${new Intl.NumberFormat("en-US", { style: "currency", currency: item.currency }).format(item.maxAmountMinor / 100)}` : "";
-    return `${PREAPPROVAL_VERBS[item.actionClass]} ${item.origin}${cap}`;
-  }).join(" · ");
 }
 
 /**

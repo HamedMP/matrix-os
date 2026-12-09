@@ -1,5 +1,6 @@
 import { Check, Info, Loader, Lock, X, type LucideIcon } from "lucide-react";
 import type { BrowserRunStep } from "@matrix-os/contracts/browser-runs";
+import { stepTime } from "./format.js";
 
 const STEP_ICONS: Record<BrowserRunStep["state"], { icon: LucideIcon; label: string }> = {
   done: { icon: Check, label: "Done" },
@@ -8,13 +9,6 @@ const STEP_ICONS: Record<BrowserRunStep["state"], { icon: LucideIcon; label: str
   failed: { icon: X, label: "Failed" },
   hidden: { icon: Lock, label: "Hidden: sensitive page" },
 };
-
-/** "0.9s", "1.4s"; "now" while running; "—" when the step has no time (waiting, hidden). */
-export function stepTime(step: Pick<BrowserRunStep, "state" | "durationMs">): string {
-  if (step.state === "running") return "now";
-  if (step.durationMs === null) return "—";
-  return `${(Math.round(step.durationMs / 100) / 10).toFixed(1)}s`;
-}
 
 export interface StepListProps {
   steps: readonly BrowserRunStep[];
