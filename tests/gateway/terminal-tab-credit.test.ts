@@ -16,7 +16,8 @@ afterEach(async () => { for (const close of cleanup.splice(0)) await close(); })
 
 type Handlers = { onFrame(frame: unknown): void; onClose(): void; onError(error: Error): void; fromSeq: number };
 
-async function viewer(ownership: ReturnType<typeof createTerminalLiveOwnership>, homePath: string, credit: boolean) {
+async function viewer(ownership: ReturnType<typeof createTerminalLiveOwnership>, homePath: string, credit: boolean, incarnation: string | undefined = "inc_1") {
+  const admissions = vi.fn((_o: string, _w: string, _a: string, run: () => Promise<unknown>) => run());
   const streams: Array<{ send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }> = [];
   const attach = vi.fn((_input: Handlers) => {
     const stream = { send: vi.fn(), close: vi.fn() };
@@ -26,12 +27,12 @@ async function viewer(ownership: ReturnType<typeof createTerminalLiveOwnership>,
   const sink = { send: vi.fn(), close: vi.fn() };
   const session = createTerminalTabSession({
     homePath,
-    terminalWorkspaceRuntime: { listWorkspaces: async () => [{ id: REF.workspaceId, tabs: [{ id: REF.tabId, accessScope: "owner" }] }], attach } as never,
+    terminalWorkspaceRuntime: { listWorkspaces: async () => [{ id: REF.workspaceId, tabs: [{ id: REF.tabId, accessScope: "owner", ...(incarnation ? { incarnation } : {}) }] }], attach } as never,
     terminalLiveOwnership: ownership,
     workspaceSessionRuntimeBridge: { consumeSessionAttachment: vi.fn() } as never,
     terminalRuntimeOwnerIds: [OWNER],
     chatRepository: null,
-    terminalWorkspaceProjectAdmission: { withWorkspace: (_o: string, _w: string, _a: string, run: () => Promise<unknown>) => run() } as never,
+    terminalWorkspaceProjectAdmission: { withWorkspace: admissions } as never,
     telemetry: { attachRequest: vi.fn(), inputOverflow: vi.fn(), runtimeError: vi.fn(), close: vi.fn() },
     logBestEffortFailure: vi.fn(),
     logUnexpectedWsSendFailure: vi.fn(),
@@ -44,14 +45,14 @@ async function viewer(ownership: ReturnType<typeof createTerminalLiveOwnership>,
   const emit = (index: number, type: string, extra: object = {}) => attach.mock.calls[index]![0].onFrame({ type, terminalRef: REF, revision: 1, ...extra });
   const frames = () => sink.send.mock.calls.map(([frame]) => frame as Record<string, unknown>);
   const offer = () => frames().find((frame) => frame.type === "attached")?.credit as { attachment: string } | undefined;
-  return { session, attach, streams, sink, emit, frames, offer };
+  return { session, attach, streams, sink, emit, frames, offer, admissions };
 }
 
 async function fixture() {
   const homePath = await mkdtemp(join(tmpdir(), "tab-credit-"));
   const ownership = createTerminalLiveOwnership();
   cleanup.push(async () => { ownership.close(); await rm(homePath, { recursive: true, force: true }); });
-  return { make: (credit = true) => viewer(ownership, homePath, credit) };
+  return { make: (credit = true, incarnation?: string) => viewer(ownership, homePath, credit, incarnation) };
 }
 
 const chunk = "x".repeat(64 * KIB);
@@ -97,9 +98,13 @@ describe("terminal tab credit (credit-v1)", () => {
     v.emit(0, "attached", { canonicalSize: { cols: 80, rows: 24 }, nextSeq: 0 });
     for (let seq = 0; seq < 4 + 16 + 1; seq += 1) v.emit(0, "output", { seq, data: chunk });
     v.session.receive({ type: "resize", terminalRef: REF, size: { cols: 100, rows: 30 }, mode: "soft" });
+    await vi.waitFor(() => expect(v.streams[0]!.send).toHaveBeenCalled());
+    const admittedBefore = v.admissions.mock.calls.length;
     v.session.receive({ type: "credit", terminalRef: REF, attachment: v.offer()!.attachment, generation: 0, consumed: 256 * KIB });
-    expect(v.attach).toHaveBeenCalledTimes(2);
-    expect(v.attach.mock.calls[1]![0]).toMatchObject({ fromSeq: Number.MAX_SAFE_INTEGER, size: { cols: 100, rows: 30 } });
+    // Admitted again, and bound to the program this viewer attached to.
+    await vi.waitFor(() => expect(v.attach).toHaveBeenCalledTimes(2));
+    expect(v.admissions).toHaveBeenCalledTimes(admittedBefore + 1);
+    expect(v.attach.mock.calls[1]![0]).toMatchObject({ fromSeq: Number.MAX_SAFE_INTEGER, size: { cols: 100, rows: 30 }, expectedIncarnation: "inc_1" });
     expect(v.streams[0]!.close).toHaveBeenCalled();
 
     v.emit(0, "output", { seq: 99, data: "stale" });
@@ -117,5 +122,15 @@ describe("terminal tab credit (credit-v1)", () => {
     v.session.receive({ type: "input", terminalRef: REF, data: "q" });
     await vi.waitFor(() => expect(v.streams[1]!.send).toHaveBeenCalled());
     expect(v.sink.close).not.toHaveBeenCalled();
+  });
+
+  it("without the tab's incarnation it never resyncs blind: the viewer reconnects instead", async () => {
+    const v = await (await fixture()).make(true, "");
+    v.emit(0, "attached", { canonicalSize: { cols: 80, rows: 24 }, nextSeq: 0 });
+    for (let seq = 0; seq < 4 + 16 + 1; seq += 1) v.emit(0, "output", { seq, data: chunk });
+    v.session.receive({ type: "credit", terminalRef: REF, attachment: v.offer()!.attachment, generation: 0, consumed: 256 * KIB });
+    expect(v.attach).toHaveBeenCalledTimes(1);
+    expect(v.sink.close).toHaveBeenCalled();
+    expect(v.frames().at(-1)).toMatchObject({ type: "error", code: "runtime_unavailable" });
   });
 });

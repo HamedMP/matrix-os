@@ -283,12 +283,13 @@ export function createTerminalTabSession(
      * live tail and retires the first: frames of a retired stream are dropped,
      * so nothing from before the new screen can follow it.
      */
-    const openStream = (fromSeq: number, resync?: TerminalCreditResyncReason) => {
+    const openStream = (fromSeq: number, resync?: TerminalCreditResyncReason, expectedIncarnation?: string) => {
       // Only the newest stream's frames count; a retired one's late frames are dropped.
       const token = ++streamToken;
       const current = () => token === streamToken;
       const opened = terminalWorkspaceRuntime.attach({
         ref: terminalRef,
+        ...(expectedIncarnation ? { expectedIncarnation } : {}),
         viewerId: `${client}:${randomUUID()}`,
         fromSeq,
         mode,
@@ -344,13 +345,49 @@ export function createTerminalTabSession(
       });
       return opened;
     };
+    // A resync attaches to the same program the viewer was admitted to: the tab's
+    // incarnation when this viewer attached. Without it there is no safe resync.
+    const incarnation = relay
+      ? (await terminalWorkspaceRuntime.listWorkspaces().catch((error: unknown) => {
+        logBestEffortFailure("Terminal tab incarnation unavailable", error);
+        return [];
+      })).find((workspace) => workspace.id === terminalRef.workspaceId)?.tabs
+        .find((tab) => tab.id === terminalRef.tabId)?.incarnation
+      : undefined;
+    let resyncing = false;
+    const endForResync = () => {
+      // The client reconnects and attaches afresh, which is a full resync of its own.
+      if (gone()) return;
+      try {
+        sink.send({ type: "error", code: "runtime_unavailable", message: "Terminal unavailable" });
+      } catch (error: unknown) {
+        logUnexpectedWsSendFailure("Terminal tab WebSocket error send failed", error);
+      }
+      sink.close();
+    };
     resyncStream = (reason) => {
-      if (gone() || !stream) return;
-      const retired = stream;
-      // Synchronous swap: input written from here on goes to the new stream,
-      // which the runtime queues until its attach is admitted.
-      stream = openStream(LIVE_TAIL_FROM_SEQ, reason);
-      retired.close();
+      if (gone() || !stream || resyncing) return;
+      if (!incarnation) { endForResync(); return; }
+      resyncing = true;
+      // Admitted again, like any attach. Until the swap the old stream keeps input and its
+      // output is only counted; the swap itself is synchronous.
+      void terminalWorkspaceProjectAdmission.withWorkspace(resourceOwnerId, terminalRef.workspaceId, "run", async () => {
+        if (gone()) return;
+        if (joinsLate) {
+          do {
+            if (gone()) return;
+            // An app whose approval ended gets no new stream.
+            if (request.confirmLease && !await request.confirmLease()) { endForResync(); return; }
+          } while (request.isConfirmed && !request.isConfirmed());
+        }
+        const retired = stream;
+        if (!retired || gone()) return;
+        stream = openStream(LIVE_TAIL_FROM_SEQ, reason, incarnation);
+        retired.close();
+      }).catch((error: unknown) => {
+        logBestEffortFailure("Terminal tab resync failed", error);
+        endForResync();
+      }).finally(() => { resyncing = false; });
     };
     stream = await terminalWorkspaceProjectAdmission.withWorkspace(
       resourceOwnerId,
