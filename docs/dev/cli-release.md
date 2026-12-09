@@ -101,6 +101,24 @@ published source revision while completing the GitHub release and Homebrew work.
 
 ## Installer Host
 
+For a lightweight computer with a verified `matrix-node` already on PATH and
+`jq` installed, run the installer with the pairing code shown in Studio. For
+example, `sh scripts/install.sh --join --pair K7M4-P9Q2` pairs over SSH and
+starts the user service. Add `--keep-awake-ac` to enable that power setting.
+The installer checks the computer's device policy before pairing.
+
+Use `--tailscale` for an existing Tailscale connection. To request enrollment
+in Matrix's managed network, use `--matrix-network`. After pairing, the node
+shows the download and network details and asks for confirmation at the
+terminal. For unattended setup, obtain the owner's approval and pass
+`--matrix-network --yes`. The script passes that approval to
+`matrix-node tailscale on --yes`. If network setup fails after pairing,
+retry `matrix-node tailscale on` on the paired computer. The node handles
+the enrollment key directly.
+
+Fresh-node downloads require signed release artifacts. Full computers and
+browser sidecars use separate setup paths.
+
 `https://get.matrix-os.com` is served by the `matrix-get-worker` Cloudflare
 Worker in `packages/get-worker`. It returns `scripts/install.sh` at `/` and
 `/install.sh`, and 404 for every other path. The script is bundled into the

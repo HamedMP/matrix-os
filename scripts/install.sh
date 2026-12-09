@@ -8,6 +8,7 @@
 #
 # Usage:
 #   curl -sL https://get.matrix-os.com | sh
+#   sh install.sh --join --pair K7M4-P9Q2 [--tailscale | --matrix-network] [--keep-awake-ac] [--yes]
 #
 # Env overrides:
 #   MATRIX_VERSION   pin to a specific release tag (default: latest)
@@ -260,7 +261,66 @@ WIN
   exit 1
 }
 
+join_compute_node() {
+  pair_code=''
+  transport=''
+  keep_awake=no
+  approved=no
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --pair)
+        [ -z "$pair_code" ] && [ "$#" -ge 2 ] || die "provide one pairing code after --pair"
+        pair_code="$2"
+        shift
+        ;;
+      --tailscale|--matrix-network)
+        [ -z "$transport" ] || die "choose one network transport"
+        transport="$1"
+        ;;
+      --keep-awake-ac) keep_awake=yes ;;
+      --yes) approved=yes ;;
+      --full|--browser) die "this join installer supports lightweight nodes only" ;;
+      *) die "unknown compute-node join option" ;;
+    esac
+    shift
+  done
+  case "$pair_code" in
+    [a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]-[a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]) ;;
+    *) die "provide the eight-character pairing code with --pair XXXX-XXXX" ;;
+  esac
+  command -v matrix-node >/dev/null 2>&1 || die "a verified matrix-node installation is required to join this computer"
+  need jq
+  policy=$(matrix-node device-policy --json) || die "could not read the computer's device policy"
+  printf '%s\n' "$policy" | jq -se --arg transport "$transport" '
+    length == 1 and (.[0] | .state == "none" or
+      (.state == "enforced" and .policy.allowPairing == true and
+       .policy.allowRemoteAccess == true and ($transport != "--matrix-network" or .policy.allowTailscale == true)))' \
+    >/dev/null || die "device policy does not allow this join"
+
+  if [ "$transport" = --matrix-network ] && [ "$approved" != yes ]; then
+    [ -t 1 ] && ( : </dev/tty ) 2>/dev/null || die "an unattended Matrix network join requires explicit approval with --yes"
+  fi
+  set -- pair --pair "$pair_code"
+  if [ -n "$transport" ]; then set -- "$@" "$transport"; fi
+  matrix-node "$@"
+  if [ "$keep_awake" = yes ]; then matrix-node power --keep-awake-ac on; fi
+  matrix-node install
+  if [ "$transport" = --matrix-network ]; then
+    if [ "$approved" = yes ]; then
+      matrix-node tailscale on --yes
+    else
+      matrix-node tailscale on </dev/tty
+    fi
+  fi
+}
+
 main() {
+  if [ "$#" -gt 0 ]; then
+    [ "$1" = --join ] || die "unknown installer option (use --join to pair an existing node)"
+    shift
+    join_compute_node "$@"
+    return
+  fi
   OS="$(uname -s 2>/dev/null || echo unknown)"
   case "$OS" in
     Darwin)                install_macos ;;
