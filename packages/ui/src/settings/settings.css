@@ -122,6 +122,25 @@
 .mx-computer-pill__dot[data-status="offline"] { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .mx-computer-pill__icon { flex: none; opacity: 0.8; }
 .mx-computers__note { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+/* 3g.8 row chevron → one computer's view (ComputerDetailView). */
+.mx-computer-detail { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.mx-computer-detail__back {
+  align-self: flex-start; border: 0; background: none; padding: 0; font-size: 12px; cursor: pointer;
+  color: var(--muted-foreground, #6b6b6b);
+}
+.mx-computer-detail__back:hover { color: var(--foreground, #1a1a1a); }
+.mx-computer-detail__back:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--ring, #2563eb)); outline-offset: var(--studio-focus-offset, 2px); border-radius: 4px; }
+.mx-computer-detail__head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mx-computer-detail__head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mx-computer-detail__status .st-pill { display: inline-flex; align-items: center; gap: 4px; }
+.mx-computer-detail__facts { margin: 0; padding: 0; }
+.mx-computer-detail__fact { display: flex; justify-content: space-between; gap: 16px; padding: 10px 16px; font-size: 13px; }
+.mx-computer-detail__fact + .mx-computer-detail__fact { border-top: 1px solid var(--border, #e4e4e4); }
+.mx-computer-detail__fact dt { color: var(--muted-foreground, #6b6b6b); }
+.mx-computer-detail__fact dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.mx-computer-detail__failure { margin: 0; }
+.mx-computer-detail__actions { display: flex; gap: 8px; }
+.mx-computer-detail__remove { color: var(--destructive, #b42318); }
 .mx-computers__failure { margin: 0 0 0 40px; font-size: 12px; color: var(--destructive, #b42318); }
 /* Settings · Connect apps (Figma 3g.4 3048:12110) */
 .mx-connect-page { display: flex; flex-direction: column; gap: 16px; }
