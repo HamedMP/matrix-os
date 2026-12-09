@@ -12,8 +12,9 @@ import type { HeadscaleController } from "./headscale-controller.js";
 import { createComputeNetworkRoutes } from "./network-routes.js";
 import { createComputeHeartbeatRoutes } from "./heartbeat.js";
 import { listOwnerComputeNodes, readOwnerComputeReadiness } from "./owner-readiness.js";
-import { approveComputeEnrollment, pendingComputeEnrollment, pollComputeEnrollment, revokeComputeNode,
+import { approveComputeEnrollment, denyComputeEnrollment, pendingComputeEnrollment, pollComputeEnrollment, revokeComputeNode,
   startComputeEnrollment, startSchema, userCodeSchema, verifyComputeRequest } from "./compute-enrollment.js";
+import { issueWizardPairCode, WizardPairCodeRequestSchema } from "./wizard-pair-codes.js";
 
 const lookup = z.strictObject({ userCode: userCodeSchema });
 const approve = lookup.extend({ networkMode: z.literal("matrix_headscale").optional() });
@@ -99,7 +100,7 @@ export function createManagedEnrollmentApp(deps: {
     if (typeof who !== "string") return who;
     const request = lookup.safeParse(await json(c));
     if (!request.success) return c.json({error:"invalid_request"},400);
-    const row = await pendingComputeEnrollment(deps.db,request.data.userCode);
+    const row = await pendingComputeEnrollment(deps.db,request.data.userCode,who);
     if (!row) return c.json({error:"not_found"},404);
     const host = row.host_meta;
     return c.json({ userCode: request.data.userCode, hostname: host.hostname.slice(0,64), os: host.os, arch: host.arch,
@@ -124,9 +125,17 @@ export function createManagedEnrollmentApp(deps: {
     if (typeof who !== "string") return who;
     const input = lookup.safeParse(await json(c));
     if (!input.success) return c.json({error:"invalid_request"},400);
-    const result = await sql`UPDATE compute_node_enrollments SET status='denied' WHERE user_code=${input.data.userCode}
-      AND expires_at > clock_timestamp() AND status='pending' RETURNING id`.execute(deps.db.executor);
-    return result.rows.length ? c.json({status:"denied"}) : c.json({error:"not_found"},404);
+    return await denyComputeEnrollment(deps.db, who, input.data.userCode) ? c.json({status:"denied"}) : c.json({error:"not_found"},404);
+  });
+  // "Add a computer" wizard (spec 2798 §3.3): an owner-bound, single-use, 15-minute code. Owner from the session only.
+  app.post("/api/auth/compute-enrollments/pair-codes", limit(4096), async c => {
+    const who = await owner(c);
+    if (typeof who !== "string") return who;
+    if (!(await deps.canIssue())) return c.json({error:"unavailable"},503);
+    const input = WizardPairCodeRequestSchema.safeParse(await json(c));
+    if (!input.success) return c.json({error:"invalid_request"},400);
+    const issued = await issueWizardPairCode(deps.db, who, input.data);
+    return issued === "capacity" ? c.json({error:"limited"},429) : c.json(issued);
   });
   app.delete("/api/auth/compute-nodes/:nodeId", limit(4096), async c => {
     const who = await owner(c);

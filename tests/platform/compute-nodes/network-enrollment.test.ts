@@ -12,6 +12,7 @@ import { migrateComputeEnrollment } from "../../../packages/platform/src/compute
 import { migrateComputeNetwork } from "../../../packages/platform/src/compute-nodes/network-migration.js";
 import { HeadscaleController } from "../../../packages/platform/src/compute-nodes/headscale-controller.js";
 import { createComputeNetworkRuntime } from "../../../packages/platform/src/compute-nodes/network-runtime.js";
+import { migrateWizardPairCodes } from "../../../packages/platform/src/compute-nodes/wizard-pair-codes.js";
 
 let db: PlatformDB | undefined;
 let activeApp: ReturnType<typeof createApp> | undefined;
@@ -44,6 +45,7 @@ it("delivers a single-use key only after human approval and node signature, then
   ({ db } = await createTestPlatformDb());
   await migrateComputeEnrollment(db.executor);
   await migrateComputeNetwork(db.executor);
+  await migrateWizardPairCodes(db.executor);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const upstream = vi.fn(async (url: string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : {};
