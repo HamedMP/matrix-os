@@ -24,6 +24,20 @@ export interface StudioHostBridge {
   onDeepLink(listener: (link: StudioDeepLink) => void): () => void;
   /** The native browser for Browser tabs rendered as `<webview>`. */
   browser: StudioBrowserBridge;
+  /** Gateway apps (Docs, Sheets, Calendar, Mail, ...) with `window.MatrixOS`, in a `<webview>`. */
+  apps: StudioAppsBridge;
+}
+
+// ---- Gateway apps ------------------------------------------------------------
+
+export interface StudioAppsBridge {
+  /**
+   * `<webview partition={partition} src={src} />` attributes for an app on a computer (slot,
+   * default "primary"). The page gets the same `window.MatrixOS` as Web Desktop (db, readData/
+   * writeData, files, officeHome, ai, capabilities); its requests go to that computer's gateway.
+   * Null for an invalid slug or slot. Query keys such as `path` and `template` pass through.
+   */
+  frame(app: string, computer?: string, query?: Record<string, string>): { partition: string; src: string } | null;
 }
 
 // ---- Browser -----------------------------------------------------------------

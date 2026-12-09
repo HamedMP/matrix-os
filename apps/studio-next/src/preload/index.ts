@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { APPS_PARTITION, appUrl } from "../shared/apps";
 import {
   BROWSER_CHANNELS, BrowserDevtoolsRequestSchema, BrowserNetworkLogResponseSchema, BrowserPartitionRequestSchema, BrowserPartitionResponseSchema,
   BrowserRouteStateSchema,
@@ -148,6 +149,13 @@ const bridge: StudioHostBridge = {
       const parsed = BrowserRouteStateSchema.safeParse(payload);
       return parsed.success ? parsed.data : null;
     }, (change) => listener(change.computer, change.state)),
+  },
+
+  apps: {
+    frame(app, computer = "primary", query = {}) {
+      const src = appUrl(app, computer, query && typeof query === "object" ? query : {});
+      return src ? { partition: APPS_PARTITION, src } : null;
+    },
   },
 
   onDeepLink(listener) {

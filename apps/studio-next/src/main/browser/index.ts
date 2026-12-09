@@ -2,7 +2,7 @@
 // Tabs render as `<webview>`: This Mac's pages use `persist:browser`; a Matrix computer's pages
 // use a routed partition whose every request and DNS lookup goes through that computer, via a
 // loopback proxy only that partition can authenticate to. Every webview is checked before it
-// attaches: no Node, sandboxed, a known partition, an http(s) page, and only our preload.
+// attaches: no Node, sandboxed, no preload, a known partition, an http(s) page or a gateway app.
 import { app, session, webContents as allWebContents, type Session, type WebContents } from "electron";
 import {
   BROWSER_CHANNELS, BrowserDevtoolsRequestSchema, BrowserNetworkLogRequestSchema, BrowserNetworkLogResponseSchema,
@@ -24,8 +24,8 @@ export interface BrowserDeps {
   wsToken?: () => string | null;
   /** A computer's route changed state (idle, connecting, routed, route_lost). */
   onRouteState?(computer: string, state: "idle" | "connecting" | "routed" | "route_lost"): void;
-  /** Gateway apps' partition and preload (window.MatrixOS); the only webview that gets a preload. */
-  apps?: { partition: string; preload: string; isAppUrl(url: string): boolean };
+  /** Gateway apps' partition and URL check (their bridge is served by the app protocol, no preload). */
+  apps?: { partition: string; isAppUrl(url: string): boolean };
 }
 
 export function registerBrowser(deps: BrowserDeps) {
@@ -112,8 +112,8 @@ export function registerBrowser(deps: BrowserDeps) {
           event.preventDefault();
           return;
         }
+        // No webview ever gets a preload: pages and apps reach the app only through their own origin.
         delete webPreferences.preload;
-        if (isApp && deps.apps) webPreferences.preload = deps.apps.preload;
         webPreferences.nodeIntegration = false;
         webPreferences.nodeIntegrationInSubFrames = false;
         webPreferences.contextIsolation = true;

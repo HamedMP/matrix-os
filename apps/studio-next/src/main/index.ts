@@ -5,11 +5,13 @@ import { readFile } from "node:fs/promises";
 import { connect as connectSocket } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
+import { APPS_PARTITION, APPS_SCHEME, isAppUrl } from "../shared/apps";
 import { BROWSER_CHANNELS } from "../shared/browser";
 import { deepLinkFromArgv, DEEP_LINK_SCHEMES } from "../shared/deep-links";
 import { LOCAL_TERMINAL_VERSION, type LocalTerminalFact } from "../shared/local-terminals";
 import { STUDIO_COMMAND_CHANNEL, STUDIO_DEEP_LINK_CHANNEL, STUDIO_DEEP_LINK_READY } from "../shared/window-channels";
 import { DOOR_URL, obtainBearer } from "./auth";
+import { createAppHost } from "./apps/host";
 import { registerBrowser } from "./browser";
 import { studioCsp } from "./csp";
 import { allowFraming } from "./framing";
@@ -41,6 +43,8 @@ if (!primary) app.quit();
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "studio", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false, stream: true } },
+  // Gateway apps: one origin per app and computer, served only in the apps partition.
+  { scheme: APPS_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
 const MATRIX_PATH = /^\/(?:api|vm|ws|files|apps)(?:\/|$)/;
@@ -210,7 +214,14 @@ function startLocalTerminals(): void {
 let browser: ReturnType<typeof registerBrowser> | null = null;
 
 function startBrowser(): void {
+  const apps = createAppHost({
+    gatewayOrigin: () => DOOR_URL,
+    bearer: currentBearer,
+    fetch: (url, init) => net.fetch(url, init),
+  });
+  session.fromPartition(APPS_PARTITION).protocol.handle(APPS_SCHEME, (request) => apps.handle(request));
   browser = registerBrowser({
+    apps: { partition: APPS_PARTITION, isAppUrl },
     ipcMain,
     authorizeSender,
     getGatewayOrigin: () => DOOR_URL,
