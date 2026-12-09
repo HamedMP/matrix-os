@@ -33,7 +33,7 @@ it("comments on a diff line join one review batch, shown bottom-right (Figma 3h.
   const { client, create, add } = reviewClient();
   render(<SourceControlView port={createFixtureSourceControlPort()} review={{ client, agents: [{ nodeId: "node-1", name: "fix-ci", harness: "claude" }] }} />);
   const diff = await screen.findByRole("region", { name: "Diff of packages/gateway/src/terminal/reconnect.ts" });
-  fireEvent.click(within(diff).getByRole("button", { name: "Comment on line 41" }));
+  fireEvent.click(await within(diff).findByRole("button", { name: "Comment on line 41" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Comment on line 41" }), { target: { value: "Name the 2000ms constant" } });
   fireEvent.click(screen.getByRole("button", { name: "Add to review" }));
   await waitFor(() => expect(add).toHaveBeenCalledWith(BATCH_ID, [{ kind: "diff", path: "packages/gateway/src/terminal/reconnect.ts", line: 41, body: "Name the 2000ms constant" }]));
@@ -53,6 +53,7 @@ it("comments on a diff line join one review batch, shown bottom-right (Figma 3h.
 it("hides line comments when the host gives no review client", async () => {
   render(<SourceControlView port={createFixtureSourceControlPort()} />);
   const diff = await screen.findByRole("region", { name: "Diff of packages/gateway/src/terminal/reconnect.ts" });
+  await within(diff).findByText("const timer = deps.timer ?? setTimeout;", { exact: false });
   expect(within(diff).queryByRole("button", { name: /^Comment on line/ })).toBeNull();
 });
 
@@ -63,7 +64,7 @@ it("keeps the typed comment and says so when adding fails", async () => {
   add.mockRejectedValueOnce(new Error("gateway 500"));
   render(<SourceControlView port={createFixtureSourceControlPort()} review={{ client, agents: [] }} />);
   const diff = await screen.findByRole("region", { name: "Diff of packages/gateway/src/terminal/reconnect.ts" });
-  fireEvent.click(within(diff).getByRole("button", { name: "Comment on line 41" }));
+  fireEvent.click(await within(diff).findByRole("button", { name: "Comment on line 41" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Comment on line 41" }), { target: { value: "Keep me" } });
   fireEvent.click(screen.getByRole("button", { name: "Add to review" }));
   expect(await screen.findByText("Couldn't add the comment. Try again.")).toBeTruthy();

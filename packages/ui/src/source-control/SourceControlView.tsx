@@ -71,8 +71,7 @@ export function SourceControlView({ port, onOpenFile, review }: SourceControlVie
       <SourceControlSidebar view={view} port={port} activePath={activePath} onSelect={reveal} />
       {review && batch.batchId ? (
         <div className="st-sc-review-float">
-          {/* Remounts per revision so a new comment shows; fid-journeys may add a revision prop instead. */}
-          <ReviewBatchPanel key={`${batch.batchId}:${batch.revision}`} client={review.client as Parameters<typeof ReviewBatchPanel>[0]["client"]} batchId={batch.batchId} agents={review.agents} onClose={batch.close} />
+          <ReviewBatchPanel client={review.client as Parameters<typeof ReviewBatchPanel>[0]["client"]} batchId={batch.batchId} revision={batch.revision} agents={review.agents} onClose={batch.close} />
         </div>
       ) : null}
     </div>
