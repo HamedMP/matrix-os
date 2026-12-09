@@ -13,7 +13,8 @@ export interface MasterChatRow {
 }
 
 export function masterChatRow(input: { scope: ChatMasterScope; chatId: string }, refLabel?: string): MasterChatRow {
-  const [, ref] = input.scope.split(/:(.*)/s) as [string, string | undefined];
+  const colon = input.scope.indexOf(":");
+  const ref = colon < 0 ? undefined : input.scope.slice(colon + 1);
   const name = input.scope === "global" ? "global" : refLabel ?? ref ?? input.scope;
   return { chatId: input.chatId, scope: input.scope, title: `Matrix · ${name}`, scopeLabel: masterChatHeadline(input.scope, refLabel) };
 }
