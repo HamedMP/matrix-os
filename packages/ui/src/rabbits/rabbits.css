@@ -406,6 +406,10 @@
 .matrix-rabbit-routine-block[data-active] { opacity: 1; }
 .matrix-rabbit-routine-block[data-frequent] { left: 0; right: 0; max-width: none; color: var(--warning, var(--destructive)); background: color-mix(in srgb, var(--warning, var(--destructive)) 12%, var(--background)); }
 .matrix-rabbit-routine-block[data-frequent] + .matrix-rabbit-routine-block { top: 2px; }
+/* Live Figma R.7 inside Studio: scheduled blocks in the info tint, a frequent routine's span in the needs-you tint; paused ones stay receded. */
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-routine-block { background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-routine-block[data-frequent] { background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-routine-block:not([data-active]) { background: var(--studio-surface-sunken); color: var(--muted-foreground); }
 .matrix-rabbit-routine-hours { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; font-size: 11px; color: var(--muted-foreground); }
 .matrix-rabbit-routine-axis { position: relative; height: 16px; }
 .matrix-rabbit-routine-axis span { position: absolute; transform: translateX(-50%); }

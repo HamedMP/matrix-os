@@ -4,6 +4,10 @@ import { RabbitAvatar } from "../RabbitAvatar.js";
 import { LoadError } from "../LoadError.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 
+/** R.7 draws the day from 06:00 to 05:59, so the small hours sit at the end of the track. */
+const DAY_START_MINUTE = 6 * 60;
+const dayOffset = (minute: number) => (minute - DAY_START_MINUTE + 1440) % 1440;
+
 export function today(tz: string): string {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date())
     .map((part) => [part.type, part.value]));
@@ -68,8 +72,8 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
       {/* R.7: the hour axis sits above the rows, every three hours. */}
       <div className="matrix-rabbit-routine-hours" aria-hidden="true">
         <span />
-        <span className="matrix-rabbit-routine-axis">{[0, 3, 6, 9, 12, 15, 18, 21].map((hour) => (
-          <span key={hour} style={{ left: `${(hour / 24) * 100}%` }}>{String(hour).padStart(2, "0")}:00</span>
+        <span className="matrix-rabbit-routine-axis">{[6, 9, 12, 15, 18, 21, 0, 3].map((hour) => (
+          <span key={hour} style={{ left: `${(dayOffset(hour * 60) / 1440) * 100}%` }}>{String(hour).padStart(2, "0")}:00</span>
         ))}</span>
       </div>
       <ul className="matrix-rabbit-routine-rows">
@@ -86,7 +90,7 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
               ))}
               {(byRabbit.get(rabbit.rabbitId) ?? []).map((block) => (
                 <span key={`${block.routineId}:${block.at}`} className="matrix-rabbit-routine-block" data-active={block.active || undefined}
-                  style={{ left: `${(minuteOf(block.at) / 1440) * 100}%` }} title={`${block.name} · ${time(block.at)}${block.active ? "" : " · paused"}`}>
+                  style={{ left: `${(dayOffset(minuteOf(block.at)) / 1440) * 100}%` }} title={`${block.name} · ${time(block.at)}${block.active ? "" : " · paused"}`}>
                   <span aria-hidden="true">{time(block.at)} {block.name}</span>
                   <span className="matrix-rabbit-sr-only">{block.name} at {time(block.at)}{block.active ? "" : ", paused"}</span>
                 </span>
