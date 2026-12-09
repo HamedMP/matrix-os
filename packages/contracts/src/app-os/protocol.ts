@@ -109,8 +109,9 @@ export function appOsFailure(code: AppOsErrorCode, scope?: AppOsScope, installat
 }
 
 export const APP_OS_OPERATION_NAME_MAX_CHARS = 128;
-// Domain names are lowercase. Nested SDK members may use lower camel case.
-export const APP_OS_OPERATION_NAME_PATTERN = /^[a-z][a-z0-9_]*(?:\.[a-z][A-Za-z0-9_]*)+$/;
+// Domains are lowercase except for the registered Compute Nodes and Setup Import wire names.
+// Nested SDK members may use lower camel case.
+export const APP_OS_OPERATION_NAME_PATTERN = /^(?:[a-z][a-z0-9_]*|computeNodes|setupImport)(?:\.[a-z][A-Za-z0-9_]*)+$/;
 /** Names under `os.` are the host's own. The trusted side of a bridge refuses them from an app as well. */
 export const APP_OS_HOST_OPERATION_PREFIX = "os.";
 /**

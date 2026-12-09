@@ -47,6 +47,8 @@ const ENG_635_SCOPES = [
   "chats.send", "chats.approve", "chats.delete", "desktop.windows", "desktop.replace", "settings.write",
 ];
 
+const section87Names = Object.keys(DOMAIN_OPERATIONS).filter(name => /^(?:computeNodes|setupImport)\./.test(name));
+
 const ref = { workspaceId: `tws_${"a".repeat(32)}`, tabId: `tt_${"b".repeat(32)}` };
 const herdrRef = { workspaceId: HERDR_TERMINAL_WORKSPACE_ID, tabId: ref.tabId };
 const attach = { ref, mode: "observe", cols: 80, rows: 24 } as const;
@@ -240,6 +242,19 @@ describe("App OS protocol", () => {
         ? AppOsCallRequestSchema.safeParse({ app: "my-app", operation, input: {}, installation: "a".repeat(64) })
         : AppOsClientFrameSchema.safeParse({ type: "open", id: "s1", operation, input: {} });
       expect(request.success, operation).toBe(true);
+    }
+  });
+
+  it("uses the same bounded domain grammar for call requests and stream-open frames", () => {
+    expect(section87Names).toContain("computeNodes.list");
+    expect(section87Names).toContain("setupImport.scan");
+    const valid = [...section87Names, "agents.waitGraph.get", "browser.runs.handBack", "a." + "b".repeat(126)];
+    const invalid = ["computeNodesExtra.list", "SetupImport.scan", "computeNodes.List", "newRoot.scan", "a..b", "a." + "b".repeat(127)];
+    for (const [expected, names] of [[true, valid], [false, invalid]] as const) {
+      for (const operation of names) {
+        expect(AppOsCallRequestSchema.safeParse({ app: "my-app", operation, input: {}, installation: "a".repeat(64) }).success, operation).toBe(expected);
+        expect(AppOsClientFrameSchema.safeParse({ type: "open", id: "s1", operation, input: {} }).success, operation).toBe(expected);
+      }
     }
   });
 
@@ -479,6 +494,17 @@ describe.each([
     ] }))).toEqual({ ...unavailable, "terminal.tabs.list": "available", "terminal.tab.attach": "needs_approval" });
     expect(await states(async () => { throw new Error("404 at http://10.0.0.1"); })).toEqual(unavailable);
     expect(await states(async () => null)).toEqual(unavailable);
+  });
+
+  it("forwards the declared Compute and Import wire names and preserves the host's decision", async () => {
+    const call = vi.fn(async () => appOsFailure("denied"));
+    const { matrix } = await setup({ call });
+    expect(section87Names).toContain("computeNodes.enrollments.decide");
+    expect(section87Names).toContain("setupImport.runs.apply");
+    for (const name of section87Names) {
+      expect(await failure(() => matrix.os.dynamic.call(name, {})), name).toEqual(fails("denied"));
+      expect(call).toHaveBeenLastCalledWith(name, {});
+    }
   });
 
   it("calls by name and through the generated helper", async () => {
