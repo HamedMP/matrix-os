@@ -47,9 +47,9 @@
 .team-employees { display: grid; align-content: start; gap: 10px; overflow: auto; list-style: none; margin: 0; padding: 0; }
 .team-roster-card { box-sizing: border-box; display: flex; align-items: flex-start; gap: 12px; height: 90px; padding: 12px; background: var(--studio-surface-base, var(--matrix-card)); border: 1px solid var(--matrix-border); border-radius: var(--studio-radius-lg, var(--matrix-radius-md)); }
 .team-avatar { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--studio-brand-on-accent, var(--matrix-primary-fg)); font-size: 15px; font-weight: 600; }
-.team-avatar[data-color="purple"] { background: var(--studio-avatar-purple, var(--studio-tint-text-working, var(--matrix-primary))); }
-.team-avatar[data-color="teal"] { background: var(--studio-avatar-teal, var(--studio-tint-text-done, var(--matrix-accent))); }
-.team-avatar[data-color="rust"] { background: var(--studio-avatar-rust, var(--studio-tint-text-needs-you, var(--matrix-warning))); }
+.team-avatar[data-color="purple"] { background: var(--studio-avatar-purple, color-mix(in srgb, var(--studio-tint-text-working, var(--matrix-primary)) 45%, black)); }
+.team-avatar[data-color="teal"] { background: var(--studio-avatar-teal, color-mix(in srgb, var(--studio-tint-text-done, var(--matrix-accent)) 45%, black)); }
+.team-avatar[data-color="rust"] { background: var(--studio-avatar-rust, color-mix(in srgb, var(--studio-tint-text-needs-you, var(--matrix-warning)) 45%, black)); }
 .team-employee-avatar { border-radius: 11px; background: var(--studio-brand-accent, var(--matrix-accent)); color: var(--studio-brand-on-accent, var(--matrix-accent-fg)); }
 .team-card-body { display: grid; flex: 1; gap: 4px; min-width: 0; overflow: hidden; }
 .team-card-title, .team-chip-row { gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
@@ -60,7 +60,8 @@
 .team-roster-stale { padding: 8px 24px; color: var(--matrix-muted-fg); }
 .team-capability { display: inline-flex; align-items: center; height: 22px; box-sizing: border-box; border: 1px solid var(--matrix-border); border-radius: 999px; padding: 0 8px; color: var(--matrix-muted-fg); font-size: 11px; }
 .team-service-mark { flex: none; display: inline-block; width: 14px; height: 14px; background-position: center; background-size: contain; background-repeat: no-repeat; }
-[data-studio-theme="dark"] .team-service-mark[data-service="GitHub"] { filter: invert(1); }
+[data-studio-theme="dark"] .team-service-mark[data-service="GitHub"],
+[data-studio-theme="dark"] .team-service-mark[data-service="Slack"] { filter: brightness(0) invert(1); }
 @container (max-width: 740px) {
   .team-roster-tools { gap: 4px; }
   .team-ticket-sources { padding-bottom: 6px; }

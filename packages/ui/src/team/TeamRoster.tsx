@@ -75,7 +75,8 @@ function People({ view, details, onMessage, onLoadMore, studio }: RosterProps) {
   </section>;
 }
 
-function Employees({ employees, onTeleport }: Pick<TeamRosterDetails, "onTeleport"> & { employees: readonly EmployeeCard[] }) {
+function Employees({ employees, onTeleport, studio }: Pick<TeamRosterDetails, "onTeleport"> & { employees: readonly EmployeeCard[]; studio: boolean }) {
+  const tone = studio ? { tone: "studio" as const } : {};
   return <section className="team-column" aria-label="Rabbits">
     <h2>Rabbits</h2>
     <ul className="team-employees" aria-label="Rabbits">{employees.map(employee => (
@@ -86,7 +87,7 @@ function Employees({ employees, onTeleport }: Pick<TeamRosterDetails, "onTelepor
           <div className="team-chip-row"><MachineChip {...employee.computer} />{employee.services.map(name => <ServiceMark key={name} name={name} />)}</div>
           <p>{employee.activity}</p>
         </div>
-        {onTeleport && <Button tone="studio" size="sm" variant="outline" onClick={() => onTeleport(employee.id)}><ExternalLink size={12} aria-hidden />Teleport</Button>}
+        {onTeleport && <Button {...tone} size="sm" variant="outline" onClick={() => onTeleport(employee.id)}><ExternalLink size={12} aria-hidden />Teleport</Button>}
       </li>
     ))}</ul>
   </section>;
@@ -120,7 +121,7 @@ export function TeamRoster(props: RosterProps) {
     {view.stale && <div className="team-roster-stale" role="status">Last updated {formatObservedAt(view.stale.observedAt)} · may be out of date</div>}
     <div className="team-roster-columns" data-split={tab === "everyone" && hasEmployees}>
       {(tab === "everyone" || tab === "people") && <People {...props} />}
-      {(tab === "everyone" || tab === "rabbits") && (employees ? <Employees employees={employees} {...(details?.onTeleport ? { onTeleport: details.onTeleport } : {})} /> : aside)}
+      {(tab === "everyone" || tab === "rabbits") && (employees ? <Employees studio={Boolean(props.studio)} employees={employees} {...(details?.onTeleport ? { onTeleport: details.onTeleport } : {})} /> : aside)}
       {tab === "tickets" && tickets?.content}
     </div>
   </div>;
