@@ -35,32 +35,40 @@ export interface WebChatSessionHeaderActions {
 
 type SlotRef = (element: HTMLDivElement | null) => void;
 
-function WebChatSessionTitle({ state, actions, fallback }: {
+function WebChatSessionTitleText({ state, actions, fallback }: {
   state: WebChatSessionHeaderState;
   actions: WebChatSessionHeaderActions;
   fallback?: string;
 }) {
   const { chatId, title } = state;
+  if (state.sharedView) return <span className="block truncate px-1.5">{state.sharedTitle ?? "Chat"}</span>;
+  if (state.setup) return <span className="block truncate px-1.5">Project setup</span>;
+  if (!chatId || !title) return fallback ? <span className="block truncate px-1.5">{fallback}</span> : null;
+  if (state.editing) {
+    return <ChatTitleEditor title={title} pending={state.renamePending} onCancel={actions.cancelRename} onCommit={actions.commitRename} />;
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`Rename ${title}`}
+      title={title}
+      disabled={!state.canRename || state.renamePending}
+      className={`max-w-full truncate rounded px-1.5 py-0.5 text-left text-[15px] font-medium text-foreground outline-none enabled:hover:bg-[var(--bg-hover)] enabled:focus-visible:ring-2 enabled:focus-visible:ring-primary/40 ${state.mobile ? "min-h-11 py-2" : ""}`}
+      onClick={actions.startRename}
+    >
+      {title}
+    </button>
+  );
+}
+
+function WebChatSessionTitle({ state, actions, fallback }: {
+  state: WebChatSessionHeaderState;
+  actions: WebChatSessionHeaderActions;
+  fallback?: string;
+}) {
   return (
     <div className="min-w-0 flex-1 text-left text-[15px] font-medium text-foreground">
-      {state.sharedView ? (
-        <span className="block truncate px-1.5">{state.sharedTitle ?? "Chat"}</span>
-      ) : state.setup ? (
-        <span className="block truncate px-1.5">Project setup</span>
-      ) : state.editing && chatId && title ? (
-        <ChatTitleEditor title={title} pending={state.renamePending} onCancel={actions.cancelRename} onCommit={actions.commitRename} />
-      ) : chatId && title ? (
-        <button
-          type="button"
-          aria-label={`Rename ${title}`}
-          title={title}
-          disabled={!state.canRename || state.renamePending}
-          className={`max-w-full truncate rounded px-1.5 py-0.5 text-left text-[15px] font-medium text-foreground outline-none enabled:hover:bg-[var(--bg-hover)] enabled:focus-visible:ring-2 enabled:focus-visible:ring-primary/40 ${state.mobile ? "min-h-11 py-2" : ""}`}
-          onClick={actions.startRename}
-        >
-          {title}
-        </button>
-      ) : fallback ? <span className="block truncate px-1.5">{fallback}</span> : null}
+      <WebChatSessionTitleText state={state} actions={actions} fallback={fallback} />
       {state.sharedView ? (
         <p className="truncate px-1.5 text-[10px] leading-3 text-muted-foreground">
           {state.sharedRole ? `Shared · ${state.sharedRole}` : "Shared session"}
@@ -110,23 +118,21 @@ export function WebChatSessionHeader({ leading, state, actions, collaborationSlo
   );
 }
 
-/** "<project> · <computer>", from whichever parts are known. */
-export function webChatTabContext(projectName: string | undefined, computerLabel: string | undefined): string | undefined {
-  return [projectName, computerLabel].filter(Boolean).join(" · ") || undefined;
-}
-
 /**
  * Publishes the session header into Web Studio's Chat tab subheader (Figma 3b.2 `3036:1299`, D38: one subheader,
  * never two). Returns true while a host shows it, so the Chat renders no header of its own. The host re-renders on
  * every publish, so the spec is memoized on primitives and the actions it carries are stable forwarders.
  */
-export function useWebChatTabChrome({ enabled, state, actions, collaborationSlot, context }: {
+export function useWebChatTabChrome({ enabled, state, actions, collaborationSlot, projectName, computerLabel }: {
   enabled: boolean;
   state: WebChatSessionHeaderState;
   actions: WebChatSessionHeaderActions;
   collaborationSlot: SlotRef;
-  context?: string;
+  projectName?: string;
+  computerLabel?: string;
 }): boolean {
+  // "<project> · <computer>", from whichever parts are known.
+  const context = [projectName, computerLabel].filter(Boolean).join(" · ") || undefined;
   const host = useWebChatTabChromeHost();
   const hosted = enabled && host !== null;
   const latest = useRef(actions);

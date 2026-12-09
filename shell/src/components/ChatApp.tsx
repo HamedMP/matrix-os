@@ -78,7 +78,7 @@ import {
   WebProviderDriverIcon,
   useChatProviderState,
 } from "./chat-app-provider-setup";
-import { WebChatSessionHeader, useWebChatTabChrome, webChatTabContext, type WebChatSessionHeaderActions, type WebChatSessionHeaderState } from "./chat/WebChatSessionHeader";
+import { WebChatSessionHeader, useWebChatTabChrome, type WebChatSessionHeaderActions, type WebChatSessionHeaderState } from "./chat/WebChatSessionHeader";
 import {
   RenameableConversationRow,
   type RenameableConversation,
@@ -663,7 +663,7 @@ function ChatAppContent({
     toggleInspector: () => setInspectorOpen(value => !value),
   };
   const sessionHeaderHosted = useWebChatTabChrome({ enabled: Boolean(studioTab), state: sessionHeader, actions: sessionHeaderActions,
-    collaborationSlot: setCollaborationHeaderContainer, context: webChatTabContext(chatProject?.name ?? focusedProject?.name, studioTab?.computerLabel) });
+    collaborationSlot: setCollaborationHeaderContainer, projectName: chatProject?.name ?? focusedProject?.name, computerLabel: studioTab?.computerLabel });
 
   return (
     <div ref={rootRef} data-chat-notification-host className={`chat-web-design relative flex h-full antialiased ${studioTab ? "" : "bg-background"}`} onClickCapture={(event) => {
