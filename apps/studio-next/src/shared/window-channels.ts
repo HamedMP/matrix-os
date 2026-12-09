@@ -10,7 +10,7 @@ export const STUDIO_DEEP_LINK_READY = "studio:deep-link-ready";
 export const StudioCommandIdSchema = z.string().max(64).regex(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/);
 export const StudioMenuCommandSchema = z.strictObject({
   id: StudioCommandIdSchema,
-  keys: z.string().max(32).regex(/^[a-z0-9+,[\]]+$/).optional(),
+  keys: z.string().max(32).regex(/^[a-z0-9+,/[\]]+$/).optional(),
 });
 
 /**
@@ -26,7 +26,7 @@ export function keyEventInit(keys: string, isMac: boolean): KeyboardEventInit | 
   const ctrl = parts.includes("ctrl");
   const named: Record<string, { key: string; code: string }> = {
     enter: { key: "Enter", code: "Enter" }, tab: { key: "Tab", code: "Tab" }, f2: { key: "F2", code: "F2" },
-    "[": { key: "[", code: "BracketLeft" }, "]": { key: "]", code: "BracketRight" }, ",": { key: ",", code: "Comma" },
+    "[": { key: "[", code: "BracketLeft" }, "]": { key: "]", code: "BracketRight" }, ",": { key: ",", code: "Comma" }, "/": { key: "/", code: "Slash" },
   };
   const { key: eventKey, code } = named[key]
     ?? (/^[a-z]$/.test(key) ? { key, code: `Key${key.toUpperCase()}` } : /^\d$/.test(key) ? { key, code: `Digit${key}` } : { key, code: "" });

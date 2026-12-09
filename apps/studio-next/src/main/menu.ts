@@ -28,16 +28,25 @@ export function menuCommands(isMac: boolean): Record<string, MenuCommand[]> {
       { id: "browser.new", label: "New Browser Tab", keys: "mod+shift+b" },
       { id: "files.open", label: "Open Files", keys: "mod+shift+e" },
     ],
-    close: [{ id: "tab.close", label: "Close Tab", keys: "mod+w" }],
+    close: [
+      { id: "tab.reopen", label: "Reopen Closed Tab", keys: "mod+shift+t" },
+      { id: "tab.close", label: "Close Tab", keys: "mod+w" },
+    ],
     find: [
       { id: "terminal.find", label: "Find in Terminal", keys: pane("mod+f", "ctrl+shift+f") },
       { id: "terminal.find-any", label: "Find a Terminal…", keys: "mod+p" },
     ],
     view: [
       { id: "palette.open", label: "Command Palette…", keys: "mod+k" },
+      { id: "shortcuts.open-alt", label: "Keyboard Shortcuts", keys: "mod+/" },
       { id: "sidebar.toggle", label: "Toggle Sidebar", keys: "mod+b" },
-      { id: "panel.toggle", label: "Toggle Right Panel", keys: "mod+alt+b" },
+      { id: "panel.toggle", label: "Toggle Right Panel", keys: "mod+j" },
       { id: "chat.history", label: "Chat History", keys: "mod+shift+h" },
+    ],
+    go: [
+      { id: "attention.next", label: "Next Needs You", keys: "mod+shift+a" },
+      { id: "computers.switch", label: "Switch Computer…", keys: "mod+shift+c" },
+      { id: "computers.reconnect", label: "Reconnect", keys: "mod+shift+r" },
     ],
     appearance: [
       { id: "theme.toggle", label: "Switch Light / Dark" },
@@ -62,7 +71,7 @@ export function menuCommands(isMac: boolean): Record<string, MenuCommand[]> {
 }
 
 const KEY_NAMES: Record<string, string> = {
-  enter: "Enter", tab: "Tab", arrowleft: "Left", arrowright: "Right", arrowup: "Up", arrowdown: "Down", escape: "Escape", ",": ",", "]": "]", "[": "[",
+  enter: "Enter", tab: "Tab", arrowleft: "Left", arrowright: "Right", arrowup: "Up", arrowdown: "Down", escape: "Escape", ",": ",", "]": "]", "[": "[", "/": "/",
 };
 
 /** "mod+shift+d" -> "CmdOrCtrl+Shift+D" (Electron accelerator syntax). */
@@ -130,7 +139,7 @@ export function buildMenuTemplate(actions: MenuActions): MenuItemConstructorOpti
       submenu: [
         ...items(commands.file),
         separator,
-        { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => actions.newWindow() },
+        { label: "New Window", click: () => actions.newWindow() },
         separator,
         ...items(commands.close),
         { label: "Close Window", click: () => actions.closeWindow() },
@@ -151,6 +160,8 @@ export function buildMenuTemplate(actions: MenuActions): MenuItemConstructorOpti
       submenu: [
         ...items(commands.view),
         separator,
+        ...items(commands.go),
+        separator,
         ...items(commands.appearance),
         separator,
         { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => actions.zoom("reset") },
@@ -160,7 +171,7 @@ export function buildMenuTemplate(actions: MenuActions): MenuItemConstructorOpti
         { role: "togglefullscreen" },
         ...(actions.isPackaged ? [] : [
           separator,
-          { label: "Reload", accelerator: "CmdOrCtrl+Shift+R", click: () => actions.reload() },
+          { label: "Reload", accelerator: "CmdOrCtrl+Alt+R", click: () => actions.reload() },
           { label: "Developer Tools", accelerator: actions.isMac ? "Alt+Cmd+I" : "Ctrl+Shift+I", click: () => actions.toggleDevTools() },
         ]),
       ],
