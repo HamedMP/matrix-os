@@ -85,5 +85,6 @@ describe("93.8 a fresh owner's first goal (no program yet)", () => {
     const row = screen.getByText("Verify launch").closest("tr")!;
     expect(row.textContent).toContain("Not planned yet");
     expect(row.textContent).not.toContain("0 of 0 layers");
+    expect(await screen.findByText("1 goal across 1 computer")).toBeTruthy();
   });
 });

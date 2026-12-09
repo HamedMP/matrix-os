@@ -1,3 +1,4 @@
+import { counted } from "./board-model.js";
 import { useState } from "react";
 import { LayoutList } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
@@ -167,7 +168,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   return (
     <div className="mc-root" data-chrome={chrome}>
       {boardOnly ? <div className="mc-board-panel" data-testid="mission-board">{strip}{boardTab}</div> : (
-        <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined} testId="mission-board" tabs={tabs}>
+        <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${counted(program.goalCount, "goal")} across ${counted(program.computerCount, "computer")}` : undefined} testId="mission-board" tabs={tabs}>
           {strip}
           {tab === "board" ? boardTab : null}
           {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
