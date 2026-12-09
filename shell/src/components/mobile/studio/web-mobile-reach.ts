@@ -1,5 +1,8 @@
 import {
   MobileAgentPageSchema,
+  MobileCapacitySchema,
+  MobileJobComputerQuoteSchema,
+  reclaimRequestFor,
   MobileFleetSnapshotSchema,
   MobileMentionSearchSchema,
   pageSendRequest,
@@ -22,6 +25,8 @@ import {
   type MobileMoveOption,
   type MobileMoveOptions,
   type MobileAgentPage,
+  type MobileCapacity,
+  type MobileReclaimProposal,
   type MobileMentionTarget,
   type MobileMissionActivity,
   type MobilePendingPermission,
@@ -72,6 +77,22 @@ export async function askBrain(computer: StudioComputer, question: string, fetch
 export async function captureToBrain(computer: StudioComputer, text: string, fetchImpl: typeof fetch = fetch): Promise<Ws7Capture> {
   const body = { clientCaptureId: globalThis.crypto.randomUUID(), text, channel: "app", ...localStamp(new Date()) };
   return Ws7CaptureSchema.parse(await call(endpoint(computer.baseUrl, "/api/brain/captures"), { method: "POST", body }, fetchImpl));
+}
+
+/** M17.9 memory pressure and job-computer suggestions (WS-4 `agents.capacity.get`; swarm-stub, draft #4264). */
+export async function readCapacity(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileCapacity> {
+  return MobileCapacitySchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.capacity.get"), { method: "POST", body: {} }, fetchImpl));
+}
+
+/** M17.9 reclaim all or chosen idle items (WS-4 `agents.capacity.reclaim`; swarm-stub). */
+export async function reclaim(computer: StudioComputer, proposal: MobileReclaimProposal, itemIds: readonly string[] | null, fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, "/api/v1/agents.capacity.reclaim"), { method: "POST", body: reclaimRequestFor(proposal, itemIds) }, fetchImpl);
+}
+
+/** M17.9 approve a job computer: quote, then create (WS-4 `agents.capacity.{quoteJobComputer,createJobComputer}`; swarm-stub). */
+export async function approveJobComputer(computer: StudioComputer, goalId: string, jobLabel: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const quote = MobileJobComputerQuoteSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.capacity.quoteJobComputer"), { method: "POST", body: { goalId, jobLabel } }, fetchImpl));
+  await call(endpoint(computer.baseUrl, "/api/v1/agents.capacity.createJobComputer"), { method: "POST", body: { quoteId: quote.quoteId, clientRequestId: globalThis.crypto.randomUUID() } }, fetchImpl);
 }
 
 /** M17.6 an agent's page (WS-4 `agents.pages.get`; swarm-stub, draft #4264). */

@@ -29,6 +29,7 @@ import { missionCategory, NeedsYouFilters, useMissionActivity, WebMissionRow, ty
 import { Settings } from "@/components/Settings";
 import { WebMoveSheet } from "./WebMoveSheet";
 import { WebAgentPage } from "./WebAgentPage";
+import { WebCapacityCards } from "./WebCapacityCards";
 import { WebAlwaysAllowSheet } from "./WebAlwaysAllowSheet";
 import { homeComputer } from "./web-mobile-reach";
 
@@ -142,6 +143,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
         <p className="text-sm text-muted-foreground">{inboxSubtitle(total, data.computers.length)}</p>
       </header>
       {home && segment === "needs_you" ? <WebFleetStrip home={home} onOpen={() => setFleetOpen(true)} /> : null}
+      {home && segment === "needs_you" ? <WebCapacityCards home={home} /> : null}
       <InboxSegments segment={segment} count={total} onSegment={setSegment} />
       {segment === "needs_you" && total > 0 ? <NeedsYouFilters categories={categories} selected={filter} onSelect={setFilter} /> : null}
       {inbox.unsupported.length > 0 ? <p className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Update Matrix on ${inbox.unsupported.join(", ")} to see its agents here.`}</p> : null}
