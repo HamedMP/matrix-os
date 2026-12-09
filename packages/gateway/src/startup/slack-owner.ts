@@ -64,7 +64,10 @@ export function registerOwnerSlack(options:{
   const timer=options.startDrain!==false&&services.length?setInterval(drain,5_000):undefined;
   timer?.unref();
   return {async close(){
-    stopping=true;if(timer)clearInterval(timer);await active;
+    stopping=true;if(timer)clearInterval(timer);
+    // Signal the in-flight patch read while the worker still owns its database lease.
+    options.summaries?.stop();
+    await active;
     const results=await Promise.allSettled(services.map(service=>service.close()));
     for(const result of results)if(result.status==="rejected")console.warn("[slack] shutdown unavailable",result.reason instanceof Error?result.reason.name:"UnknownError");
   }};

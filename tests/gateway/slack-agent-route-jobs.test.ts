@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../../packages/gateway/src/bots/integration-client.js";
 import { createSlackMentionSummaries } from "../../packages/gateway/src/slack/mention-summary.js";
+import type { RoutedSlackDependencies } from "../../packages/gateway/src/slack/agent-route-jobs.js";
 import { createSlackAgentRouteResolver, createSlackWorkspaceRouteResolver, type RoutedSlackEvent } from "../../packages/gateway/src/slack/agent-routes.js";
 import { createBotStateTransactions } from "../../packages/gateway/src/bots/events.js";
 import { bootstrapChatSharing } from "../../packages/gateway/src/chat/sharing.js";
@@ -10,6 +12,7 @@ import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { createChatAgentRecipeResolver } from "../../packages/gateway/src/chat/agent-recipe.js";
 import { MATRIX_BOT_SELECTION } from "@matrix-os/contracts";
+import { registerOwnerSlack } from "../../packages/gateway/src/startup/slack-owner.js";
 import { createBotStateDatabase, createRealBotStateDatabase, insertChat } from "./bots/bot-state-support.js";
 import { summaryRuntime } from "./slack-summary-runtime-support.js";
 
@@ -69,10 +72,14 @@ async function pilotReviewFixture(now = new Date(), contextualPolicy?: string) {
       { user: senderId, ts: eventTs(0), text: rootText },
       { user: senderId, ts: eventTs(1), thread_ts: eventTs(0), text },
     ] }));
-  const worker = await createSlackMentionSummaries({ db, ownerId, runtimeId, now: () => now, authorize: async () => false, readThread: async () => null,
-    routed: { resolve: resolveRegular, resolvePilotReview: resolve, current, verifySource: membership, github: { inventory, call }, decidePilotReview, readPilotThread, publishChatNotice } });
-  close.push(worker.close);
-  return { db, envelope, routedEvent, reviewer, reviewerChat, resolve, membership, current, inventory, call, worker, decidePilotReview, readPilotThread, rootText, publishChatNotice };
+  async function openWorker() {
+    const worker = await createSlackMentionSummaries({ db, ownerId, runtimeId, now: () => now, authorize: async () => false, readThread: async () => null,
+      routed: { resolve: resolveRegular, resolvePilotReview: resolve, current, verifySource: membership, github: { inventory, call }, decidePilotReview, readPilotThread, publishChatNotice } });
+    close.push(worker.close);
+    return worker;
+  }
+  const worker = await openWorker();
+  return { db, envelope, routedEvent, reviewer, reviewerChat, resolve, membership, current, inventory, call, worker, openWorker, decidePilotReview, readPilotThread, rootText, publishChatNotice };
 }
 
 it("deduplicates signed pilot review jobs and denies altered text before querying authority", async () => {
@@ -117,6 +124,35 @@ it("uses a confirmed policy and signed thread to resolve a linkless request once
   expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: reviewerChat }));
   expect((await sql<{ decision: unknown }>`SELECT review_decision AS decision FROM slack_mention_summary_jobs`.execute(db)).rows[0]?.decision)
     .toMatchObject({ kind: "review", repository: "test/sample", pullNumber: 6, expectedHead: head });
+}, 60_000);
+
+it("does not replay a policy decision when shutdown interrupts its response after dispatch", async () => {
+  const { db, worker, openWorker, envelope, call, decidePilotReview, publishChatNotice } =
+    await pilotReviewFixture(new Date(), "Review explicit thread requests.");
+  decidePilotReview.mockImplementation(async ({ signal }) => {
+    signal.throwIfAborted();
+    const response = Promise.withResolvers<never>();
+    signal.addEventListener("abort", () => response.reject(signal.reason), { once: true });
+    return response.promise;
+  });
+  const submit = vi.fn(async () => ({ runId: "run_unexpected" }));
+  worker.attach(submit);
+  expect(await worker.receivePilotReview(envelope())).toBe(true);
+  const draining = worker.drain();
+  await vi.waitFor(() => expect(decidePilotReview).toHaveBeenCalledOnce());
+  await worker.close();
+  await draining;
+
+  const restarted = await openWorker();
+  restarted.attach(submit);
+  expect(await restarted.receivePilotReview(envelope())).toBe(true);
+  await restarted.drain();
+  expect(decidePilotReview).toHaveBeenCalledOnce();
+  expect(call).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+  expect(publishChatNotice).not.toHaveBeenCalled();
+  expect((await sql`SELECT state,review_decision_started_at,review_decision,lease FROM slack_mention_summary_jobs`.execute(db)).rows)
+    .toEqual([{ state: "failed", review_decision_started_at: expect.any(Date), review_decision: null, lease: null }]);
 }, 60_000);
 
 it.each([
@@ -311,12 +347,16 @@ async function fixture() {
   let patchAvailable = true;
   const transport = vi.fn<BotIntegrationTransport>(async (_, req) => Response.json(req.path === "/" ? repositories :
     { data: req.body?.action === "get_pr" ? metadata : [{ ...patch, patch: patchAvailable ? patch.patch : undefined }] }));
-  const verifySource = vi.fn(async () => true);
-  const worker = await createSlackMentionSummaries({
-    db, ownerId, runtimeId, authorize: async () => false, readThread: async () => null,
-    routed: { ...local, verifySource, github: createBotIntegrationClient(transport) }
-  });
-  close.push(worker.close);
+  const verifySource = vi.fn<RoutedSlackDependencies["verifySource"]>(async () => true);
+  async function openWorker() {
+    const worker = await createSlackMentionSummaries({
+      db, ownerId, runtimeId, authorize: async () => false, readThread: async () => null,
+      routed: { ...local, verifySource, github: createBotIntegrationClient(transport) }
+    });
+    close.push(worker.close);
+    return worker;
+  }
+  const worker = await openWorker();
   const event = (kind: "summary" | "review", overrides: Partial<RoutedSlackEvent> = {}): RoutedSlackEvent => ({
     appId, teamId, ownerId, runtimeId,
     sourceId: "1".repeat(64), installationGeneration: 1, channelId: kind === "review" ? "C123" : "C456", eventId: kind === "review" ? "EvReview" : "EvSummary",
@@ -338,8 +378,73 @@ async function fixture() {
       connection_id: "slack_test", kind: "slack_channel", scope: JSON.stringify({ kind: "slack_channel", teamId, channelId, route })
     }).execute();
   }
-  return { db, worker, event, transport, verifySource, repo, noPatch() { patchAvailable = false; } };
+  return { db, worker, openWorker, event, transport, verifySource, repo, noPatch() { patchAvailable = false; } };
 }
+
+it.each(["review", "summary"] as const)("cancels an active Slack %s provider read on shutdown and delivers once after restart", async kind => {
+  const { db, worker, openWorker, event, transport, verifySource } = await fixture();
+  const botId = `bot_${kind}12345678`, chatId = `chat_${kind}`;
+  const verdict = kind === "review" ? "guide.md replaces before with after." : "The release notes are ready.";
+  let interrupted: AbortSignal | undefined;
+  let releaseFixture: (() => void) | undefined;
+  function hold<T>(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const pending = Promise.withResolvers<T>();
+    interrupted = signal;
+    signal.addEventListener("abort", () => pending.reject(signal.reason), { once: true });
+    releaseFixture = () => pending.reject(new Error("Release the fixture response after a failed shutdown assertion"));
+    return pending.promise;
+  }
+  const originalRun = await summaryRuntime(db, worker, ownerId, botId, verdict);
+  close.push(originalRun.close);
+  expect(await worker.receiveRoutedSlack(event(kind))).toBe(true);
+  if (kind === "review") {
+    const reply = transport.getMockImplementation()!;
+    transport.mockImplementation((owner, request) => request.body?.action === "list_pr_files" && !interrupted
+      ? hold<Response>(request.signal) : reply(owner, request));
+  } else {
+    verifySource.mockImplementationOnce(async (_route, signal) => hold<boolean>(signal));
+  }
+
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const runtime = registerOwnerSlack({ app: new Hono(), ownerId, authority: { authorize: vi.fn() }, summaries: worker });
+  try {
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(interrupted).toBeDefined());
+    const shutdown = runtime.close();
+    expect(interrupted?.aborted).toBe(true);
+    await shutdown;
+  } finally {
+    if (!interrupted?.aborted) releaseFixture?.();
+    await runtime.close();
+    vi.useRealTimers();
+  }
+
+  expect(originalRun.modelRequests).toHaveLength(0);
+  const states = () => sql<{ request_id: string }>`
+    SELECT request_id,state,review_started_at,lease,review_patch,review_batch_plan FROM slack_mention_summary_jobs`.execute(db);
+  const [saved] = (await states()).rows;
+  expect(saved).toMatchObject({ state: "pending", review_started_at: null, lease: null, review_patch: null, review_batch_plan: null });
+  expect(await db.selectFrom("chat_runs").select("status").execute()).toEqual([]);
+  expect(await db.selectFrom("chat_messages").select("id").where("role", "=", "assistant").execute()).toEqual([]);
+
+  const restarted = await openWorker();
+  const resumedRun = await summaryRuntime(db, restarted, ownerId, botId, verdict);
+  close.push(resumedRun.close);
+  expect(await restarted.receiveRoutedSlack(event(kind))).toBe(true);
+  await restarted.drain();
+  await vi.waitFor(async () => expect(
+    await db.selectFrom("chat_runs").select(["chat_id", "status"]).execute(),
+  ).toEqual([{ chat_id: chatId, status: "completed" }]), { timeout: 20_000 });
+  await restarted.drain();
+  expect((await states()).rows).toEqual([expect.objectContaining({
+    state: "completed", request_id: saved?.request_id,
+  })]);
+  expect(resumedRun.modelRequests).toHaveLength(1);
+  expect(JSON.stringify(resumedRun.modelRequests[0])).toContain(kind === "review" ? "+after" : verdict);
+  expect(await db.selectFrom("chat_messages").select(["chat_id", "search_text"]).where("role", "=", "assistant").execute())
+    .toEqual([{ chat_id: chatId, search_text: expect.stringContaining(verdict) }]);
+}, 60_000);
 
 it("rejects wrong repo, unlinked Agent, wrong channel and sender without provider reads or a job", async () => {
   const f = await fixture();

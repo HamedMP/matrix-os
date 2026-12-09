@@ -109,6 +109,10 @@ export async function createSlackMentionSummaries(options: {
   }>) | undefined;
   const lifetime = new AbortController();
   const routeJobs = createRoutedSlackJobs({ ...options, now, lifetime: lifetime.signal });
+  function stop() {
+    stopping = true;
+    lifetime.abort();
+  }
   await db.transaction().execute(async (trx) => {
     await sql `SELECT pg_advisory_xact_lock(219784016)`.execute(trx);
     await sql `CREATE TABLE IF NOT EXISTS slack_mention_summary_jobs(
@@ -236,13 +240,15 @@ export async function createSlackMentionSummaries(options: {
       return trx.updateTable("slack_mention_summary_jobs").set({ state: "processing", attempts: candidate.attempts + 1, lease: randomUUID(), lease_until: new Date(now().getTime() + leaseMs) })
         .where("id", "=", candidate.id).returningAll().executeTakeFirst();
     });
-    if (!row || stopping)
+    if (!row)
       return;
+    let submitting = false;
     try {
-      if (!await currentJob(row)) throw new SummaryDenied();
+      if (stopping || !await currentJob(row)) throw new SummaryDenied();
       if (row.routed?.kind === "review" && !row.review_patch && !row.review_batch_plan) {
         try { if (!await routeJobs.prepare(row)) return; }
         catch (error) {
+          if (stopping) throw error;
           const reason: RoutedReviewPreparationFailure = error instanceof SlackReviewDecisionUnavailable
             ? "review_decision_unavailable"
             : error instanceof RoutedPatchUnavailable && error.reason === "provider_file_coverage"
@@ -258,6 +264,8 @@ export async function createSlackMentionSummaries(options: {
         }
       }
       if (row.routed && !await currentJob(row)) throw new SummaryDenied();
+      if (stopping) throw new SummaryDenied();
+      submitting = true;
       const accepted = await submit(submission(row));
       const id = accepted.runId ?? accepted.queuedTurnId;
       if (!id || !new RegExp(accepted.runId ? "^run_[A-Za-z0-9_-]{1,128}$" : "^qturn_[A-Za-z0-9_-]{1,128}$").test(id))
@@ -266,6 +274,10 @@ export async function createSlackMentionSummaries(options: {
         .where("id", "=", row.id).where("lease", "=", row.lease).execute();
     }
     catch (error) {
+      if (stopping && !submitting) {
+        await routeJobs.releaseBeforeSubmission(row);
+        return;
+      }
       console.warn("[slack-summary] admission unavailable", error instanceof Error ? error.name : "UnknownError");
       await db.updateTable("slack_mention_summary_jobs").set({ state: error instanceof SummaryDenied || row.attempts >= 5 ? "failed" : "pending", lease: null, lease_until: null, next_at: new Date(now().getTime() + Math.min(300000, 1000 * 2 ** row.attempts)) })
         .where("id", "=", row.id).where("lease", "=", row.lease).execute();
@@ -295,7 +307,8 @@ export async function createSlackMentionSummaries(options: {
     attach(port: NonNullable<typeof submit>) { submit = port; },
     drain() { if (stopping || active)
       return active ?? Promise.resolve(); active = work().finally(() => { active = undefined; }); return active; },
-    async close() { stopping = true; lifetime.abort(); await active; },
+    stop,
+    async close() { stop(); await active; },
     async prepareRun(input: CanonicalProviderRunInput) {
       if (input.owner.type !== "personal")
         return undefined;

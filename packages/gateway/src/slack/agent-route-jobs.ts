@@ -201,7 +201,7 @@ export function createRoutedSlackJobs(options: {
         },
       });
     },
-    /** Claim once before external reads. Lease loss or a partial fetch cannot replay a read or release incomplete evidence. */
+    /** Claim before external reads. Only a cancelled worker that still owns the lease may release it. */
     async prepare(row: RoutedJob) {
       const route = row.routed;
       if (route?.kind !== "review" || row.review_patch || row.review_batch_plan) return true;
@@ -279,6 +279,23 @@ export function createRoutedSlackJobs(options: {
       });
       if (!saved) throw new RoutedPatchUnavailable();
       return true;
+    },
+    async releaseBeforeSubmission(row: RoutedJob) {
+      await db.transaction().execute(async tx => {
+        // An interrupted paid decision with an unknown result must never be dispatched again.
+        // Preserve a completed decision and any verified patch or plan for the next worker.
+        const { rows: [released] } = await sql<{ incomplete: boolean }>`
+          UPDATE slack_mention_summary_jobs
+          SET state=CASE WHEN attempts>=5 OR (review_decision_started_at IS NOT NULL AND review_decision IS NULL)
+                THEN 'failed' ELSE 'pending' END,
+              lease=NULL, lease_until=NULL, next_at=${options.now()},
+              review_started_at=CASE WHEN review_patch IS NULL AND review_batch_plan IS NULL THEN NULL ELSE review_started_at END
+          WHERE id=${row.id} AND owner_id=${ownerId} AND state='processing' AND lease=${row.lease}
+            AND accepted_id IS NULL AND inference_at IS NULL
+          RETURNING (review_patch IS NULL AND review_batch_plan IS NULL) AS incomplete`.execute(tx);
+        if (row.routed?.kind === "review" && released?.incomplete)
+          await sql`DELETE FROM slack_review_patch_batches WHERE job_id=${row.id}`.execute(tx);
+      });
     },
     async reportUnavailable(row: RoutedJob, reason: RoutedReviewPreparationFailure) {
       const route = row.routed;
