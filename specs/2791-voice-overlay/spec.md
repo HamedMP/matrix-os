@@ -105,6 +105,7 @@ Where the gap reports disagree with the code, the code wins:
   - Work runs as an ordinary turn in the session's canonical Chat, through the WS-5 Chat admission. Matrix Pi owner tools carry their own authority.
   - Action chips appear **only** from canonical Chat tool events, never from the model's speech. A tool-start event shows an in-progress chip ("Started bun run test", warning tone); its tool-result event turns it done ("Opened terminal · build-server", success tone) or failed. A chip whose tool never reports a result turns failed after the 45 s thinking watchdog.
 - **TK-8** Risky actions:
+  - Browser approvals in the rabbit (84.14, `3283:211691`) currently accept decisions on the card. Show the Figma “Say ‘yes’ to approve” hint only when the active Talk session can answer this approval. A purchase always requires the owner's explicit one-time action on the card.
   - A canonical approval that is pending in the voice Chat shows a confirmation card: "Delete branch …? Say 'yes' or 'cancel', or tap."
   - A spoken answer resolves it only when the **gateway's** final input transcript for the user turn matches the confirm grammar while the card is shown (30 s window). The approval is then resolved through the canonical approvals service with `source: "voice"` and the approval's revision.
   - Model output can never resolve an approval.
