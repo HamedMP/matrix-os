@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  ApprovalCard, BrowserHandoffCard, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunsClient, createBrowserRunsFixtureClient,
+  AgentBrowserTab, ApprovalCard, BrowserHandoffCard, BrowserRunsSurface, BrowserSettingsPage, ChatBrowserRuns, ChatBrowserRunsSlot, OverlayBrowserRun, RunCard, bindBrowserRunsClient, createBrowserRunsFixtureClient,
 } from "../../../packages/ui/src/browser-runs/index.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
@@ -31,13 +31,23 @@ describe("Chat run card (84.1)", () => {
   });
 
   // Fault: a host binds the gateway after first render and the Chat keeps showing the fixture.
-  it("reloads from the gateway client when a host binds it after the first render", async () => {
-    render(<ChatBrowserRunsSlot chatId="chat-flights" />);
-    expect(await screen.findByTestId("browser-run-card")).toBeTruthy();
+  // Fault: before a host binds the gateway (Electron connecting, signed out) the Chat shows the fixture's
+  // fake "Pay $412.30" approval and accepts fake writes.
+  it("shows nothing until a host binds the gateway client, then reloads from it", async () => {
+    const { container } = render(<ChatBrowserRunsSlot chatId="chat-flights" />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(container.innerHTML).toBe("");
     let unbind = () => undefined as void;
-    act(() => { unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ scenario: "empty" })); });
-    await waitFor(() => expect(screen.queryByTestId("browser-run-card")).toBeNull());
+    act(() => { unbind = bindBrowserRunsClient(createBrowserRunsFixtureClient({ now })); });
+    expect(await screen.findByTestId("browser-run-card")).toBeTruthy();
     act(() => unbind());
+    await waitFor(() => expect(screen.queryByTestId("browser-run-card")).toBeNull());
+  });
+
+  it("says browser use is unavailable on the panel, the runs tab and Settings while unbound", () => {
+    render(<><AgentBrowserTab context={{ computerId: "computer:primary" } as never} /><BrowserRunsSurface /><BrowserSettingsPage context={{} as never} /></>);
+    expect(screen.getAllByText("Browser use is unavailable")).toHaveLength(3);
+    expect(screen.queryByText("Pay $412.30 · 1 ticket")).toBeNull();
   });
 
   it("renders nothing for a Chat that never browsed", async () => {
