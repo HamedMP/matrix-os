@@ -252,3 +252,8 @@ aside.mc-panel[aria-label="Never touched"] .mc-panel-body > .mc-title { font: va
 .mc-reclaim-item input[type="checkbox"]:checked { border-color: var(--studio-action-primary); background: var(--studio-action-primary); }
 .mc-reclaim-item input[type="checkbox"]:disabled { cursor: default; }
 .mc-reclaim-item input[type="checkbox"]:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+/* 85.13 stale GitHub data: a muted single line in the cell (no opacity box over a tinted row), and one banner. */
+.mc-board-table td.mc-stale-cell { color: var(--studio-text-faint); }
+.mc-board-table td.mc-stale-cell svg { color: var(--studio-text-faint); }
+.mc-stale-banner { display: flex; align-items: center; gap: var(--studio-space-2); min-height: 44px; padding: 0 var(--studio-space-2) 0 var(--studio-space-4); border-radius: var(--studio-radius-lg); background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); }
+.mc-stale-banner .st-btn { color: var(--studio-text-primary); }

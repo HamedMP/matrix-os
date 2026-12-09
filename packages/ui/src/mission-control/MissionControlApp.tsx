@@ -31,7 +31,7 @@ function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob, on
 }) {
   const plan = capacity?.plan ?? null;
   let body;
-  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} onNewGoal={onNewGoal} />;
+  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} onNewGoal={onNewGoal} onRetry={board.reload} />;
   else if (board.status === "error") body = <SectionError title="Board unavailable" onRetry={board.reload} />;
   else body = <SectionLoading slow={board.slow} label="Loading board" />;
   return (

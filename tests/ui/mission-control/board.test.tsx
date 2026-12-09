@@ -74,7 +74,12 @@ describe("85.13 Board · stale GitHub data, an unreachable computer and an empty
   it("dims stale GitHub cells with their age and never shows a stale CI as passing", async () => {
     render(<MissionControlApp client={client({ story: "stale" })} now={NOW} />);
     const rows = await screen.findAllByTestId("board-row");
-    expect(within(rows[0]!).getByText("GitHub · 34m ago")).toBeTruthy();
+    // Figma 85.13: one muted line "… · as of 14:02" and a stale banner with Retry above the table.
+    expect(within(rows[0]!).getByText(/· as of \d{1,2}:\d{2}/)).toBeTruthy();
+    expect(within(rows[0]!).queryByText(/^GitHub · /)).toBeNull();
+    const banner = screen.getByRole("status", { name: "GitHub data is stale" });
+    expect(within(banner).getByText(/GitHub stale \(\d{1,2}:\d{2}\)/)).toBeTruthy();
+    fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
     expect(rows.some((row) => row.textContent?.includes("CI ✓"))).toBe(false);
     expect(screen.getByText("Connect GitHub")).toBeTruthy();
     const drawer = await openGoal(/WS-9/);

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, FileText, GitPullRequest, LayoutList, Network, Plus } from "lucide-react";
+import { ChevronRight, FileText, GitPullRequest, LayoutList, Network, Plus, WifiOff } from "lucide-react";
 import type { GoalSummary, GoalsListResponse, ProgramSummary } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
@@ -25,6 +25,26 @@ function LayersCell({ goal }: { goal: GoalSummary }) {
   );
 }
 
+function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+/** 85.13: one banner above the table while any goal's GitHub data is stale; Retry reloads the Board. */
+function StaleBanner({ goals, onRetry }: { goals: readonly GoalSummary[]; onRetry?: () => void }) {
+  const stale = goals.filter((goal) => goal.stamp.stale);
+  if (stale.length === 0) return null;
+  const oldest = stale.reduce((min, goal) => (goal.stamp.observedAt < min ? goal.stamp.observedAt : min), stale[0]!.stamp.observedAt);
+  return (
+    <div className="mc-stale-banner" role="status" aria-label="GitHub data is stale">
+      <WifiOff aria-hidden size={14} />
+      <span>GitHub stale ({clockTime(oldest)})</span>
+      <InfoTip label="PR, review and CI values are shown as of that time and never as passing until GitHub answers again." />
+      <span className="sx-spacer" />
+      {onRetry ? <Button tone="studio" variant="ghost" size="sm" onClick={onRetry}>Retry</Button> : null}
+    </div>
+  );
+}
+
 function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void; now: Date }) {
   const tone = ALERT_STATES.has(goal.state) ? goal.state : undefined;
   const stale = goal.stamp.stale;
@@ -40,9 +60,9 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
       </td>
       <td><span className="mc-inline sx-meta"><FileText aria-hidden />{SPEC_TEXT[goal.specState]}</span></td>
       <td><LayersCell goal={goal} /></td>
-      <td className={stale ? "mc-dim" : undefined}>
-        <span className="mc-inline"><GitPullRequest aria-hidden />{goal.prLine ?? "—"}</span>
-        {stale ? <div className="sx-meta">GitHub · {age(goal.stamp.observedAt, now)} ago</div> : null}
+      {/* Figma 85.13: stale GitHub data is one muted line with its time, never a passing CI. */}
+      <td className={stale ? "mc-stale-cell" : undefined} title={stale ? `GitHub · ${age(goal.stamp.observedAt, now)} ago` : undefined}>
+        <span className="mc-inline"><GitPullRequest aria-hidden />{goal.prLine ?? "—"}{stale ? ` · as of ${clockTime(goal.stamp.observedAt)}` : ""}</span>
       </td>
       <td className={goal.state === "failed" && goal.findingsLine ? "mc-alert-text" : undefined}>{goal.findingsLine ?? "0 open"}</td>
       <td><Pill tone={QA_TONE[goal.qa]}>{QA_TEXT[goal.qa]}</Pill></td>
@@ -82,11 +102,13 @@ export interface MissionBoardProps {
   onProgram: (programId: string) => void;
   /** Opens New goal (93.8); omitted while the host has no create path. */
   onNewGoal?: () => void;
+  /** Reloads the Board (the stale banner's Retry). */
+  onRetry?: () => void;
   now?: Date;
 }
 
 /** Agents › Board (Figma 85.1, 85.12 dark, 85.13): program header and goal rows, worst first, then a summary footer. */
-export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, now = new Date() }: MissionBoardProps) {
+export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, onRetry, now = new Date() }: MissionBoardProps) {
   const [expanded, setExpanded] = useState(false);
   if (!data.program || data.goals.length === 0) {
     return (
@@ -109,6 +131,7 @@ export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, now = new
   return (
     <>
       <ProgramHeader program={program} programs={data.programs} onProgram={onProgram} onNewGoal={onNewGoal} />
+      <StaleBanner goals={data.goals} onRetry={onRetry} />
       <div className="mc-table-wrap">
         <table className="sx-table mc-board-table" aria-label="Goals">
           {/* Column widths from Figma 85.1 (Goal 266 · Spec 112 · Layers 166 · PR 266 · Findings 146 · QA 72 · Last activity · chevron). */}
