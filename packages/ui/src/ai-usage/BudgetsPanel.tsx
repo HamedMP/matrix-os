@@ -180,7 +180,7 @@ export function BudgetsPanel({ client }: { client: BudgetsClient }) {
             options={[{ value: "ask", label: "Pause and ask" }]} onChange={() => undefined} />} />
       </SettingsCard>
       <details className="mx-settings-card mx-budgets__owner" open={owner === null}>
-        <summary className="mx-settings-row">
+        <summary className="mx-settings-row st-focus">
           <span className="mx-settings-row__text">
             <span className="mx-settings-row__label">Monthly cap for all usage</span>
             <span className="mx-settings-row__description">One limit across every account.</span>
