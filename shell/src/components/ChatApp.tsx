@@ -919,9 +919,10 @@ function ChatAppContent({
           /></>
         ) : (
           <div className="relative flex flex-1 flex-col min-h-0">
-            <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too. */}
+            {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
+                The scope wraps the menu: the menu trigger's asChild child must stay the DOM-forwarding Conversation. */}
             <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`} onSendToMain={(text) => composer.setText(text)}>
+            <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
@@ -1015,8 +1016,8 @@ function ChatAppContent({
               </ConversationContent>
               <ConversationScrollButton />
             </Conversation>
-            </WebChatBranchingScope>
             </ChatContextMenu>
+            </WebChatBranchingScope>
 
             {/* Suggestions + Input */}
             <div className={setupView ? PROJECT_SETUP_COMPOSER_CLASS :
