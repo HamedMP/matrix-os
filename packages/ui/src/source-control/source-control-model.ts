@@ -22,6 +22,8 @@ export const SOURCE_CONTROL_COPY = {
   emptyTitle: "No changes",
   emptyDescription: "Edits on this branch show up here, ready to commit.",
   loadError: "Couldn't load changes. Try again.",
+  loadErrorTitle: "Couldn't load changes",
+  loadErrorDescription: "Check that this computer is online.",
   diffError: "Couldn't load this diff.",
   commitError: "Couldn't commit. Try again.",
   actionError: "That didn't work. Try again.",
@@ -90,4 +92,16 @@ export function splitDiffRows(hunk: SourceControlHunk): SplitDiffRow[] {
     }
   }
   return rows;
+}
+
+/** A PR link the panel may render: https on github.com only; anything else stays plain text. */
+export function pullRequestHref(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && (parsed.hostname === "github.com" || parsed.hostname === "www.github.com") ? parsed.toString() : null;
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
 }

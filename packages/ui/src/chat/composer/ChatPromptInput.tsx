@@ -30,6 +30,7 @@ export function ChatPromptInput({
   onTextareaKeyDown,
   layout = "default",
   sendLabel = "Send",
+  sendInline = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -57,6 +58,8 @@ export function ChatPromptInput({
   onTextareaKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean | void;
   layout?: "default" | "narrow";
   sendLabel?: string;
+  // Send ends the editor's row instead of a toolbar row of its own (Figma 18.2 while dictating).
+  sendInline?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const submissionReady = canSubmit ?? value.trim().length > 0;
@@ -80,6 +83,7 @@ export function ChatPromptInput({
     <div
       className="prompt-card relative z-[1] flex flex-col rounded-[var(--radius-xl)] border"
       data-layout={layout}
+      data-send-inline={sendInline || undefined}
       style={{ background: "var(--chat-prompt-surface, var(--bg-surface))" }}
     >
       {attachments}

@@ -2,9 +2,9 @@ import {
   STUDIO_RAIL_ICONS, railItems, useAgentsSourceGeneration, registerRailItem, registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type StudioHost,
 } from "@matrix-os/ui/studio";
-import { TestsCiIcon, useAgentsNeedsYou } from "@matrix-os/ui/agents";
+import { TestsCiIcon, registerAgentStatusSegments, registerRunningCommands, registerSwarmStudio, useAgentsNeedsYou } from "@matrix-os/ui/agents";
 import TestsCiPanel from "./TestsCiPanel";
-import AgentsTab from "./AgentsTab";
+import AgentsTab, { openAgentsTarget } from "./AgentsTab";
 import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
 const FLAG = "studio_v2_agents";
@@ -13,11 +13,15 @@ const THIS_COMPUTER = "computer:primary";
 /** WS-4 Studio entries for Electron Desktop: Agents rail item with the needs-you dot, `__agents__` tab, ⌘K. Idempotent (HMR). */
 export function registerAgentsStudio(host: StudioHost): void {
   const openAgents = () => host.openTab({ kind: "builtin", computerId: THIS_COMPUTER, path: "__agents__" }, { title: "Agents", focus: true });
+  registerRunningCommands(desktopAgentsInbox.store, openAgents);
+  registerAgentStatusSegments(desktopAgentsInbox, desktopAgentsSource, openAgents);
+  // Figma 5.2: Swarm as its own Studio tab, beside terminals and chats.
+  registerSwarmStudio(host, { store: desktopAgentsInbox.store, onOpen: openAgentsTarget, flag: FLAG, computerId: THIS_COMPUTER });
   if (!railItems.get("agents")) {
     registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => { useAgentsSourceGeneration(desktopAgentsSource); return useAgentsNeedsYou(desktopAgentsInbox); } });
   }
   if (!tabSurfaces.get("builtin:__agents__")) {
-    registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", title: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, component: AgentsTab });
+    registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", title: "Agents", icon: STUDIO_RAIL_ICONS.agents, railId: "agents", page: true, flag: FLAG, component: AgentsTab });
   }
   // 83.8: after Files and Changes in the right panel.
   if (!rightPanelTabs.get("tests-ci")) {

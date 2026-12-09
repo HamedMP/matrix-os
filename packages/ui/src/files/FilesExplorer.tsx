@@ -52,8 +52,8 @@ import { SidebarSearch } from "../studio/primitives/SidebarSearch";
 import { Button } from "../Button";
 
 export const FILES_ROW_HEIGHT = 28;
-/** Figma 36.1 list columns: name, Kind 90, Size 70, Modified 110. */
-const FILES_LIST_COLUMNS = "minmax(0,1fr) 90px 70px 110px";
+/** Figma 36.1 list columns: name, Kind 90, Size 70, Modified 110. files.css drops Kind and Size when the list is narrow. */
+const FILES_LIST_COLUMNS = "var(--files-list-columns, minmax(0,1fr) 90px 70px 110px)";
 
 export interface FilesLocation {
   computerId: string;
@@ -275,7 +275,7 @@ function FilesList({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" role="grid" aria-label="Files" aria-rowcount={entries.length} aria-multiselectable="true">
+    <div className="flex min-h-0 flex-1 flex-col" data-files-list="" role="grid" aria-label="Files" aria-rowcount={entries.length} aria-multiselectable="true">
       <div role="row" data-files-list-header="" className="grid shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-wide opacity-55"
         style={{ height: 26, gridTemplateColumns: FILES_LIST_COLUMNS, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
         <span role="columnheader">Name</span><span role="columnheader">Kind</span><span role="columnheader">Size</span><span role="columnheader">Modified</span>
@@ -312,7 +312,8 @@ function FilesList({
   );
 }
 
-function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
+/** Shared folder-error copy for the window and the right-panel tree. */
+export function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
   switch (code) {
     case "offline":
       return { headline: `${computer.name} is offline`, body: "Showing the last files we saw. They may be out of date." };
@@ -401,7 +402,9 @@ function ListingBody({
 export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
-  const [, setPreferenceRevision] = useState(0);
+  // The view picked in this folder. Held in state (not only in the preferences store) so the React
+  // Compiler, which memoizes `preferences.get(...)` on its arguments, still re-renders the new view.
+  const [viewChoice, setViewChoice] = useState<{ key: string; mode: FilesViewMode } | null>(null);
   const [quickLook, setQuickLook] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -538,10 +541,12 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
   }
 
   const crumbs = filePathCrumbs(location.path);
-  const mode: FilesViewMode = variant === "panel" ? "list" : preferences.get(computer.id, location.path);
+  const folderKey = `${computer.id}\u0000${location.path}`;
+  const mode: FilesViewMode = variant === "panel" ? "list"
+    : viewChoice?.key === folderKey ? viewChoice.mode : preferences.get(computer.id, location.path);
   const setMode = (next: FilesViewMode) => {
     preferences.set(computer.id, location.path, next);
-    setPreferenceRevision((revision) => revision + 1);
+    setViewChoice({ key: folderKey, mode: next });
   };
   const focusedEntry = entries.find((entry) => entry.name === visibleSelection.focus) ?? null;
   const searchBox = (

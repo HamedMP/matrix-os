@@ -1,4 +1,5 @@
 import { randomUUID } from "../random-uuid.js";
+import { Checkbox } from "../Checkbox.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { checkoutUnavailablePresentation } from "./checkout-unavailable-presentation.js";
 import { useDialogFocus } from "./use-dialog-focus.js";
@@ -510,11 +511,11 @@ export function GatewayPanel({
                           const checked = policy.allowedModelIds.includes(model.id);
                           return (
                             <label key={model.id}>
-                              <input
-                                type="checkbox"
+                              <Checkbox
+                                tone="studio"
                                 checked={checked}
                                 aria-label={`Allow ${model.displayName}`}
-                                onChange={() =>
+                                onCheckedChange={() =>
                                   onMutate({
                                     type: "set_gateway_allowlist",
                                     allowedModelIds: checked

@@ -5,6 +5,8 @@ import {
   AccountPoolChoicesSchema,
   AccountPoolUpdateSchema,
   PoolHarnessSchema,
+  RUN_POLICY_MEDIA_TYPE,
+  type AccountPool,
   isAutoSwitchTarget,
   type PoolCandidate,
   type PoolHarness,
@@ -50,6 +52,11 @@ export function createAccountPoolRoutes(options: {
   });
 
   const repo = (c: Context) => c.get("poolRepository" as never) as AccountPoolRepository;
+  const respond = (c: Context, pool: AccountPool) => {
+    if (c.req.header("accept") === RUN_POLICY_MEDIA_TYPE) return c.json(pool);
+    const { harness, members, onLimit, autoContinue, revision } = pool;
+    return c.json({ harness, members, onLimit, autoContinue, revision });
+  };
   const harnessOf = (c: Context) => HarnessQuery.safeParse(Object.fromEntries(Object.entries(c.req.queries()).map(([key, values]) => [key, values[0]])));
   const fail = (c: Context, error: unknown) => {
     if (error instanceof PoolRevisionConflict) return c.json({ error: "revision_conflict" }, 409);
@@ -61,7 +68,7 @@ export function createAccountPoolRoutes(options: {
   routes.get("/api/ai/accounts/pool", async (c) => {
     const query = harnessOf(c);
     if (!query.success) return c.json({ error: "invalid_request" }, 400);
-    try { return c.json(await repo(c).get(query.data.harness)); } catch (error: unknown) { return fail(c, error); }
+    try { return respond(c, await repo(c).get(query.data.harness)); } catch (error: unknown) { return fail(c, error); }
   });
 
   routes.put("/api/ai/accounts/pool", limit, async (c) => {
@@ -72,7 +79,7 @@ export function createAccountPoolRoutes(options: {
     }
     const update = AccountPoolUpdateSchema.safeParse(body);
     if (!update.success) return c.json({ error: "invalid_request" }, 400);
-    try { return c.json(await repo(c).update(update.data)); } catch (error: unknown) { return fail(c, error); }
+    try { return respond(c, await repo(c).update(update.data)); } catch (error: unknown) { return fail(c, error); }
   });
 
   routes.delete("/api/ai/accounts/pool/:memberId", limit, async (c) => {

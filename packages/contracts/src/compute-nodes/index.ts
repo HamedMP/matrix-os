@@ -106,6 +106,8 @@ export const PendingEnrollmentSchema = z.strictObject({
   fingerprint: NodeFingerprintSchema,
   /** The node proved it holds the key behind the fingerprint; null while nothing checked it. */
   handshakeVerified: z.boolean().nullable(),
+  /** Returned only when the Studio caller requests the private-network offer. */
+  networkMode: z.literal("matrix_headscale").optional(),
   /** /24 or /48 prefix of the requester. */
   ipPrefix: z.string().max(64),
   status: EnrollmentStatusSchema,
@@ -115,6 +117,13 @@ export type PendingEnrollment = z.infer<typeof PendingEnrollmentSchema>;
 
 export const EnrollmentLookupRequestSchema = z.strictObject({ userCode: PairingCodeSchema });
 export const EnrollmentDecisionRequestSchema = z.strictObject({ userCode: PairingCodeSchema, decision: z.enum(["approve", "deny"]) });
+export const StudioEnrollmentLookupRequestSchema = EnrollmentLookupRequestSchema.extend({ includeNetworkOffer: z.literal(true).optional() });
+export const StudioEnrollmentDecisionRequestSchema = z.discriminatedUnion("decision", [
+  z.strictObject({ userCode: PairingCodeSchema, decision: z.literal("approve"), networkMode: z.literal("matrix_headscale").optional() }),
+  z.strictObject({ userCode: PairingCodeSchema, decision: z.literal("deny") }),
+]);
+export type StudioEnrollmentLookupRequest = z.infer<typeof StudioEnrollmentLookupRequestSchema>;
+export type StudioEnrollmentDecisionRequest = z.infer<typeof StudioEnrollmentDecisionRequestSchema>;
 export const EnrollmentDecisionSchema = z.strictObject({ status: EnrollmentStatusSchema, nodeId: Id.nullable() });
 export type EnrollmentDecision = z.infer<typeof EnrollmentDecisionSchema>;
 

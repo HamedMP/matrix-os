@@ -73,6 +73,8 @@ import { TerminalQuickSearch } from "./TerminalQuickSearch";
 import { requestTerminalLineReveal } from "./terminal-line-reveal";
 import { TerminalAccountAppearanceSync } from "./TerminalAccountAppearance";
 import type { TerminalPaneOwnership } from "./terminal-pane-types";
+import { useStudioClientPanes } from "./studio-client-panes";
+import { StudioClientPaneActionsContext } from "./studio-pane-chrome";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -1219,6 +1221,9 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     onCreated: () => handleDesktopSessionStateChange({ count: 1, ready: true }),
   });
 
+  // Studio: split, close, zoom and focus run on this pane tree (spec 2706 "Panes").
+  const studioPanes = useStudioClientPanes({ tabsRef, setTabs, requestPaneFocus, markDirty: markTerminalLayoutDirty });
+
   // Construct store-compatible interface for child components
   const storeApi = {
     tabs, activeTabId, sidebarOpen, sidebarWidth, sidebarSelectedPath, focusedPaneId, mobile, windowControls,
@@ -1293,7 +1298,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       data-terminal-input-active={mobileInputActive ? "true" : "false"}
       onKeyDown={handleKeyDown}
     >
-      <TerminalAppContext.Provider value={storeApi}>
+      <TerminalAppContext.Provider value={storeApi}><StudioClientPaneActionsContext.Provider value={studioPanes.run}>
         {mobile ? null : <TerminalAddressHoverLayer containerRef={containerRef} />}
         {mobile ? null : <TerminalQuickSearch containerRef={containerRef} />}
         <TerminalAccountAppearanceSync />
@@ -1349,7 +1354,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 ) : null}
                 {!suspended ? (
                   <PaneGrid
-                    paneTree={activeTab.paneTree}
+                    paneTree={studioPanes.view(activeTab.paneTree)}
                     theme={designTheme}
                     focusedPaneId={focusedPaneId}
                     focusRequestId={focusRequestId}
@@ -1410,7 +1415,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
             </div>
           )}
         </div>
-      </TerminalAppContext.Provider>
+      </StudioClientPaneActionsContext.Provider></TerminalAppContext.Provider>
     </div>
   );
 }

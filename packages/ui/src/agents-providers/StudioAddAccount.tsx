@@ -55,7 +55,7 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
   }
   if (onAccounts && !inAccounts) choices.push({ id: "studio-account-pool", label: "Manage accounts and fallback", onSelect: () => onAccounts() });
   const single = choices.length === 1 ? choices[0] : undefined;
-  const trigger = <Button ref={triggerRef} tone="studio" variant="secondary" size="sm" disabled={disabled || choices.length === 0}
+  const trigger = <Button ref={triggerRef} tone="studio" variant="outline" size="sm" disabled={disabled || choices.length === 0}
     title={!choices.length ? "No supported account connection on this computer" : undefined}
     onClick={single?.onSelect}><Plus size={12} aria-hidden />{single?.id !== "studio-account-pool" && single?.label.startsWith("Manage ") ? single.label : "Add account"}</Button>;
   if (choices.length < 2) return trigger;

@@ -642,13 +642,64 @@ transaction as election. Never switch to a different writer on heartbeat loss.
 Test simultaneous claims, retries, foreign IDs, offline hosts, fresh sign-in
 without an entitlement, and a second client resolving the same route.
 
+### Studio host selection
+
+Settings → Computers → Host (section 93.1) shows the authenticated owner's
+enrolled computers, their reported availability and the current host. A fresh
+owner can confirm an online computer by name through the same election as
+onboarding. Read the resulting platform selection before displaying the Host
+badge. Keep the existing selection visible when its computer goes offline.
+A transfer requires a separate data operation and cannot use first election.
+Both shells use the shared Settings panel. An enrolled Web shell that only
+has a routing cookie opens the owner approval page for its explicit bearer.
+
+### Signed full-computer request and grant
+
+A paired matrix-node posts `{"profile":"full"}` to `/api/compute-nodes/host/request`.
+The platform verifies the existing Ed25519 envelope and consumes its nonce in the
+same transaction as the request. The pending reply includes an owner approval
+path. An authenticated owner reviews the named computer and approves that
+specific pairing revision. This issues one platform-generated owned slot and a
+host epoch. Retrying approval returns the same grant. The node collects it with
+a signed `POST /api/compute-nodes/host/grant` and an empty JSON object. The
+reply contains only status, machineId (the paired node UUID), runtimeSlot and
+hostEpoch. Neither a request nor profile approval elects a workspace writer.
+
+After collecting a grant, a signed node may acknowledge its issued slot with
+`host: {runtimeSlot, hostEpoch, state: "granted"}` before a gateway exists.
+This records receipt only. Once a gateway connection has reported a state for
+that grant, a subsequent grant-only acknowledgement cannot overwrite or refresh
+that observation. Gateway states still require a positive connection epoch.
+
+A signed heartbeat may report `host: {runtimeSlot, hostEpoch, connectionEpoch, state}`.
+The platform accepts readiness only against its issued slot, pairing revision
+and epoch. A heartbeat without the optional field cannot renew a previous
+readiness observation. An older connection epoch cannot overwrite a newer
+observation. The owner can withdraw approval with DELETE on the approval URL
+using the same revision and hostEpoch. Declining a pending request adds
+`onlyIfPending: true` so a stale tab cannot withdraw an approved computer. Collection then returns 403 and a
+heartbeat for that grant receives `host: "withdrawn"`. A new local request
+and owner approval issue a new slot and epoch. Pairing revocation invalidates
+both collection and readiness. Remote
+routing also requires a verified ingress bound to the same full computer. A
+signed self-report alone does not establish an HTTP route to a user's gateway.
+
+Studio frame 93.3 uses the Electron updater snapshot for the download version
+and restart action. Show the count of observed running terminal agents only
+when their engine reports it. A completed host upgrade or preserved scrollback
+requires a corresponding runtime observation. Closing the panel leaves the
+update staged. A restart always goes through the existing provider drain.
+
 ### Update acceptance
 
 - Host bundle apply and rollback must drain active in-process turns before
   stopping their owner. Keep independent terminal keepers running.
 - A planned gateway restart waits for admitted turns and queued work to finish,
   then closes admission atomically when idle.
-  Preserve the caller connection and terminal holder through the drain.
+  Preserve the caller connection and terminal holder through the drain. A
+  stopped Pi or recipe bot can still be saving its final session through the
+  gateway broker after Chat reports the turn complete. Keep the broker and
+  scope supervisor available until that worker releases its runtime binding.
 - A matrix-node update or rollback can restart the node manager while its
   separately supervised gateway, database and terminal programs continue.
 - Compatible herdr-core handover must reattach the same PTY program. Keep an
@@ -669,3 +720,15 @@ without an entitlement, and a second client resolving the same route.
 
 Qualify on disposable local fixtures. Publish a companion site documentation
 PR for supported host platforms and the free onboarding flow after qualification.
+
+### Studio private-network consent (93.4, ENG-756)
+
+After a computer claims a wizard code or the owner enters its code, Studio asks
+the existing enrollment lookup for a network offer. The owner verifies the
+computer's identity before reviewing the offer. Only confirming the Matrix
+network authorizes managed networking for that code. Using an existing Tailscale
+connection approves ordinary pairing. Choosing SSH starts a fresh SSH pairing
+after the owner confirms declining the current request. A refusal leaves the
+owner at the choice, with no automatic retry. Without an offer, Studio retains
+the existing pairing flow. The computer's terminal confirms its local network
+setup and reports the result separately from Studio's approval.

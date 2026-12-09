@@ -27,6 +27,8 @@ const REDIRECTS: Readonly<Record<string, string>> = {
 const TAB_LINKS: Readonly<Record<string, { page: string; tab: string }>> = {
   // Browser first-use prompt (Figma 84.8) and rabbit profile (84.10); WS-9 owns the page.
   "browser-agent-access": { page: "browser", tab: "agent-access" },
+  // A paired computer's "Needs you" row (Figma 3g.8) opens its fixes (87.4); spec 2798 owns the page.
+  "computer-diagnostics": { page: "add-computer", tab: "issues" },
 };
 
 export interface SettingsDeepLink {

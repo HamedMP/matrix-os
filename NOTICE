@@ -1,0 +1,25 @@
+Matrix OS
+Copyright FinnaAI and Matrix OS contributors.
+
+This product includes ideas, data and assets from the following projects.
+
+-------------------------------------------------------------------------------
+Herdr (herdr, herdr-core, herdr-app)
+https://github.com/herdrdev/herdr
+https://github.com/herdrdev/herdr-core
+https://github.com/herdrdev/herdr-app
+Licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+Used in Matrix OS:
+- The terminal agent status model in packages/contracts/src/terminal-agent-status.ts:
+  the agent name table (herdr src/detect/mod.rs), the precedence of program
+  reports, integrations and screen detection, "done while unseen", and the
+  urgency order (herdr-app defaults/AGENTS.md).
+- The OSC 7501 Program Status Protocol fields as herdr-core stores them.
+- Agent-detection manifests (herdr distribution/agent-detection/*.toml), where
+  vendored, converted to JSON with their rule ids and priorities unchanged.
+- Credit-based terminal stream flow control (herdr-core schema/README.md).
+
+Agent names and logos are trademarks of their owners; the Apache License does
+not grant rights to them.

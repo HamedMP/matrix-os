@@ -73,3 +73,23 @@ export function prefixMatches(prefix: readonly string[], argv: readonly string[]
     return arg === token;
   });
 }
+
+/** The bridge keeps 190 characters of the command after `Tool: ` (approval-bridge `describePermissionRequest`). */
+const SUMMARY_DETAIL_MAX = 190;
+const SHELL_TOOLS = /^(bash|shell|exec_command|run_shell_command|local_shell)\s*:\s*/i;
+const LINES_SUFFIX = / · \d+ lines$/;
+
+/**
+ * Classifies an approval's display summary (`Bash: git push origin main`, `Edit: path · 12 lines`). Hard denies are
+ * checked on the whole text, so a summarized push is still locked. Only a complete one-line shell command is ruleable:
+ * a multi-line, possibly truncated or non-shell summary is `unknown` for rules.
+ */
+export function classifySummary(summary: string): Classified & { ruleable: boolean } {
+  const tool = SHELL_TOOLS.exec(summary);
+  const multiLine = LINES_SUFFIX.test(summary);
+  const command = tool ? summary.slice(tool[0].length).replace(LINES_SUFFIX, "") : summary;
+  const classified = classifyCommand(command);
+  if (classified.hardDeny) return { ...classified, ruleable: false };
+  const complete = Boolean(tool) && !multiLine && command.length < SUMMARY_DETAIL_MAX;
+  return complete ? { ...classified, ruleable: classified.kind !== "unknown" } : { kind: "unknown", hardDeny: null, argv: classified.argv, ruleable: false };
+}

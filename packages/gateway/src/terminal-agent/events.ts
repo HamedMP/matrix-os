@@ -3,6 +3,10 @@ import type { TerminalAgentStatusSource } from "./status-source.js";
 import { terminalRefKey } from "./status-source.js";
 import type { TerminalSeenStore } from "./seen-store.js";
 import type { TerminalAgentStatus } from "./verbs.js";
+import type { TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+
+type AgentFactsRead = { entries: ReadonlyMap<string, TerminalAgentWireFacts>; fresh: boolean };
+const NO_AGENT_FACTS: AgentFactsRead = { entries: new Map(), fresh: true };
 
 const DEFAULT_POLL_MS = 1_000;
 const DEFAULT_HEARTBEAT_MS = 15_000;
@@ -35,9 +39,16 @@ export interface TerminalTabFacts {
   agentStatus?: TerminalAgentStatus;
   statusMessage?: string;
   statusAt?: string;
+  /**
+   * Herdr-style agent facts (spec 2772 agent-status S1); each surface resolves
+   * them itself. `observedAtMs` is null while fresh, and keeps the last read's
+   * time while the runtime cannot answer, so the dot goes stale.
+   */
+  agentFacts?: TerminalAgentWireFacts;
 }
 
 export type TerminalEvent =
+  | { kind: "agent"; ref: TerminalRef; facts: TerminalAgentWireFacts }
   | { kind: "created"; ref: TerminalRef; tab: TerminalTabFacts }
   | { kind: "removed"; ref: TerminalRef }
   | { kind: "finished"; ref: TerminalRef; exitCode: number | null }
@@ -105,8 +116,8 @@ interface Listed {
 }
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
-  status: TerminalAgentStatus; message?: string; reportedAt: string;
-}>): Listed {
+  status: TerminalAgentStatus; message?: string; reportedAt?: string;
+}>, agentFacts: AgentFactsRead = NO_AGENT_FACTS, parents: ReadonlyMap<string, string> = new Map()): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
   // Every owner tab, so lifecycle changes (an exit and its code) are diffed before any
@@ -117,8 +128,14 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const finished = tab.status === "exited" || tab.status === "failed";
     const status = finished ? undefined : statuses.get(terminalRefKey(ref));
+    const herdrFacts = finished ? undefined : agentFacts.entries.get(terminalRefKey(ref));
+    // Children started through the agent registry (agents/run, `matrix shell run`) have
+    // no herdr-core parent; the registry's parent is the same relation (S3).
+    const registryParent = parents.get(terminalRefKey(ref));
+    const agent = herdrFacts && !herdrFacts.parentKey && registryParent ? { ...herdrFacts, parentKey: registryParent } : herdrFacts;
     if (finished) done.set(terminalRefKey(ref), { at: tab.updatedAt, finished: true });
-    else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt, finished: false });
+    // An untimed `done` is dated by the tab's last saved change, a stable time, never the read.
+    else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
     facts.set(terminalRefKey(ref), {
       ref,
       name: tab.name,
@@ -127,8 +144,9 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
       ...(workspace.scope === "project" ? { projectId: workspace.projectId } : {}),
       state: finished ? "finished" : "live",
       ...(finished ? { exitCode: tab.exitCode ?? null } : {}),
-      ...(status ? { agentStatus: status.status, statusAt: status.reportedAt } : {}),
+      ...(status ? { agentStatus: status.status, ...(status.reportedAt ? { statusAt: status.reportedAt } : {}) } : {}),
       ...(status?.message ? { statusMessage: status.message } : {}),
+      ...(agent ? { agentFacts: agentFacts.fresh ? { ...agent, observedAtMs: null } : agent } : {}),
     });
   }
   return { facts, done };
@@ -176,6 +194,9 @@ function diff(previous: Map<string, TerminalTabFacts>, next: Map<string, Termina
         });
       }
     }
+    if (tab.state === "live" && tab.agentFacts && JSON.stringify(before.agentFacts) !== JSON.stringify(tab.agentFacts)) {
+      events.push({ kind: "agent", ref: tab.ref, facts: tab.agentFacts });
+    }
     if (before.state === "live" && tab.state === "finished") {
       events.push({ kind: "finished", ref: tab.ref, exitCode: tab.exitCode ?? null });
     }
@@ -201,6 +222,8 @@ export function createTerminalEventHub(options: {
   autoStart?: boolean;
   /** When each tab was last opened. Without it the hub sends no attention frames and accepts no marks. */
   seen?: TerminalSeenStore;
+  /** Child tab key → parent tab key from the agent registry, for children herdr-core has no parent for. */
+  parents?: () => Promise<ReadonlyMap<string, string>>;
 }): TerminalEventHub {
   const now = options.now ?? Date.now;
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
@@ -280,8 +303,15 @@ export function createTerminalEventHub(options: {
       if (now() - subscriber.lastTouched > staleMs) evict(subscriber);
     }
     if (subscribers.size === 0) return;
-    const [workspaces, statuses] = await Promise.all([options.runtime.listWorkspaces(), options.status.list()]);
-    const listed = factsFrom(workspaces, statuses);
+    const [workspaces, statuses, agentFacts, parents] = await Promise.all([
+      options.runtime.listWorkspaces(), options.status.list(), options.status.agentFacts?.() ?? NO_AGENT_FACTS,
+      options.parents?.().catch((error: unknown) => {
+        // Advisory: without it, registry children only lose their parent link on screen.
+        console.warn("[gateway] terminal agent parents unavailable", error instanceof Error ? error.name : "unknown_error");
+        return new Map<string, string>();
+      }) ?? new Map<string, string>(),
+    ]);
+    const listed = factsFrom(workspaces, statuses, agentFacts, parents);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
     facts = next;

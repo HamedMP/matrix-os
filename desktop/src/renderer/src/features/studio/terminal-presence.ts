@@ -1,29 +1,50 @@
 import { sessionStatus, type StudioStatusKind, type TabBadge } from "@matrix-os/ui/studio";
 import type { ShellSessionSummary } from "../../stores/shell-sessions";
 import { LOCAL_TERMINAL_SESSION_PREFIX, type LocalTerminalFact } from "../../../../shared/local-terminals";
-import { localFactStatus } from "../first-run/local-studio-model";
+import { childrenOf } from "@matrix-os/contracts/terminal-agent-status";
+import { gatewayTerminalPresence, type StudioTerminalPresence } from "@matrix-os/ui/studio/model";
+import type { TerminalTabFacts } from "@matrix-os/ui/terminal-agents";
+import { localFactAgentStatus } from "./terminal-agent-facts";
 
-/** What a terminal shows on its tab and pane header, Herdr-style: the agent, its status and what it is doing. */
-export interface TerminalPresence {
-  agent: string | null;
-  status: StudioStatusKind;
-  activity: string | null;
-  /** Terminals its agents started (Herdr children, `parent`), each with its own status. */
-  children?: Array<{ id: string; title: string; status: StudioStatusKind }>;
+/** What a terminal shows on its tab and pane header, Herdr-style (shared with Web Studio). */
+export type TerminalPresence = StudioTerminalPresence;
+
+const STALE_AFTER_MS = 10_000;
+
+/** A status not observed for 10 s is stale (dimmed, never trusted as live). */
+export function presenceStale(presence: Pick<TerminalPresence, "observedAt" | "stale"> | null | undefined, now = Date.now()): boolean {
+  if (presence?.stale !== undefined) return presence.stale;
+  return typeof presence?.observedAt === "number" && now - presence.observedAt > STALE_AFTER_MS;
 }
+
+/** Shared with Web Studio (packages/ui/src/studio/model/terminal-presence.ts). */
+export { presenceActivity } from "@matrix-os/ui/studio/model";
 
 /**
  * A Studio terminal's presence: This Mac / SSH terminals from herdr-core's facts (agent, status, status line,
  * program), the current computer's from its sessions (agent, live agent status, last action).
  */
-export function terminalPresence(sessionName: string | undefined, sessions: readonly ShellSessionSummary[], facts: readonly LocalTerminalFact[]): TerminalPresence | null {
+export function terminalPresence(sessionName: string | undefined, sessions: readonly ShellSessionSummary[], facts: readonly LocalTerminalFact[], eventTabs: Readonly<Record<string, TerminalTabFacts>> = {}): TerminalPresence | null {
   if (!sessionName) return null;
   if (sessionName.startsWith(LOCAL_TERMINAL_SESSION_PREFIX)) {
     const fact = facts.find((candidate) => candidate.id === sessionName.slice(LOCAL_TERMINAL_SESSION_PREFIX.length));
     if (!fact) return null;
-    const children = facts.filter((candidate) => candidate.parent === fact.id).map((child) => ({ id: child.id, title: child.title || child.program || "Terminal", status: localFactStatus(child) }));
-    return { agent: fact.agent ?? null, status: localFactStatus(fact), activity: fact.statusMessage || fact.program || null, ...(children.length > 0 ? { children } : {}) };
+    // herdr-parity's resolver (packages/contracts/src/terminal-agent-status.ts): Herdr's status, program and children.
+    const options = { nowMs: Date.now(), observedAtMs: null };
+    const resolved = localFactAgentStatus(fact, options);
+    const children = childrenOf(fact.id, facts).map((child) => {
+      const status = localFactAgentStatus(child, options);
+      return { id: child.id, title: child.title || status.program?.name || "Terminal", status: status.status, agent: status.agent };
+    });
+    return {
+      agent: resolved.agent, status: resolved.status, activity: resolved.activity, program: resolved.program, cwd: resolved.cwd,
+      kind: resolved.kind ?? null, observedAt: resolved.observedAt, stale: resolved.stale, explain: resolved.explain,
+      ...(children.length > 0 ? { children } : {}),
+    };
   }
+  // Main computer: herdr-parity's agent facts from /ws/terminal/events, when the stream knows the tab.
+  const live = gatewayTerminalPresence(sessionName, eventTabs, Date.now());
+  if (live) return live;
   const session = sessions.find((candidate) => candidate.name === sessionName);
   if (!session) return null;
   return { agent: session.agent ?? null, status: sessionStatus(session), activity: session.agent ? session.lastAction ?? null : null };

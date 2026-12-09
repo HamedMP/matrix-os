@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ArchiveRestore, Check, MessageSquare, Search, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, MessageSquare, Search, Trash2, X } from "lucide-react";
 import type { CanonicalChatListResponse, CanonicalChatRecord } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { Dialog } from "../Dialog.js";
 import { ChatLifecycleToast } from "./ChatArchiveFeedback.js";
 import { Tooltip } from "../Tooltip.js";
+import { PageTabs } from "../studio/primitives/PageTab.js";
+import { Checkbox } from "../Checkbox.js";
 import { resolveCanonicalChatLifecycleGroup } from "./attention-state.js";
 import "./desktop-chat.css";
 import { ARCHIVE_DELETE_HOLD_MS, ARCHIVE_RESTORE_UNDO_MS, archivedPlaceLabel, archivedRestoredSentence, type ArchivedStudioOptions } from "./archive-studio.js";
@@ -235,6 +237,16 @@ function ArchivedChatRow({ row, projectName, selected, selecting, busy, onToggle
   row: Row; projectName?: string; selected: boolean; selecting: boolean; busy: boolean; place?: string;
   onToggle(): void; onRestore(): void; onDelete(): void;
 }) {
+  // Studio (Figma L11.1): two-line row, "Chat · <place>" under the title, Restore and Delete forever always visible.
+  if (place !== undefined) return <div className="chat-archive-row" data-selected={selected || undefined} data-selecting={selecting || undefined}>
+    <span className="chat-archive-check"><MessageSquare size={16} aria-hidden/><Checkbox tone="studio" aria-label={`Select ${row.chat.title}`} checked={selected} disabled={busy} onCheckedChange={onToggle}/></span>
+    <span className="chat-archive-title"><span className="chat-archive-name">{row.chat.title}</span><span className="chat-archive-place">{place}</span></span>
+    <time dateTime={archiveDate(row).toISOString()}>{dateLabel(archiveDate(row))}</time>
+    <div className="chat-archive-row-actions">
+      <Button tone="studio" variant="outline" size="sm" aria-label={`Restore ${row.chat.title}`} disabled={busy} onClick={onRestore}>Restore</Button>
+      <Button tone="studio" variant="ghost" size="sm" aria-label={`Delete ${row.chat.title}`} disabled={busy} onClick={onDelete}>Delete forever</Button>
+    </div>
+  </div>;
   return <div className="chat-archive-row" data-selected={selected || undefined} data-selecting={selecting || undefined}>
     <label className="chat-archive-check"><MessageSquare size={16} aria-hidden/><input type="checkbox" aria-label={`Select ${row.chat.title}`} checked={selected} disabled={busy} onChange={onToggle}/><Check className="chat-archive-tick" size={12} aria-hidden/></label>
     <span className="chat-archive-title">{row.chat.title}{place ? <span> · {place}</span> : projectName ? <span> · {projectName}</span> : null}</span>
@@ -256,7 +268,7 @@ function ArchiveGroups({ groups, projectByRef, selectedIds, selecting, busy, onT
   groups: readonly { label: string; rows: Row[] }[]; projectByRef: Record<string, Project>; selectedIds: Record<string, true>;
   selecting: boolean; busy: boolean; onToggle(row: Row): void; onRestore(row: Row): void; onDelete(row: Row): void;
 }) {
-  return groups.map(group => group.rows.length ? <div key={group.label} className="chat-archive-group"><h2>{group.label}</h2><div>
+  return groups.map(group => group.rows.length ? <div key={group.label || "all"} className="chat-archive-group">{group.label ? <h2>{group.label}</h2> : null}<div>
     {group.rows.map(row => <ArchivedChatRow key={row.chat.id} row={row} projectName={row.projectId ? projectByRef[row.projectId]?.name : undefined}
       {...(studio ? { place: archivedPlaceLabel(row.projectId ? projectByRef[row.projectId]?.name : undefined, studio.computerLabel) } : {})} selected={Boolean(selectedIds[row.chat.id])} selecting={selecting} busy={busy}
       onToggle={() => onToggle(row)} onRestore={() => onRestore(row)} onDelete={() => onDelete(row)}/>)}
@@ -327,20 +339,23 @@ export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion 
   const selectedRows = actions.selected.map(row => rowById[row.chat.id] ?? row);
   const heldIds = indexedIds((actions.heldDelete ?? []).map(row => row.chat.id));
   const visibleRows = page.rows.filter(row => !heldIds[row.chat.id]);
-  const groups = [{ label: "This week", rows: visibleRows.filter(recent) }, { label: "Earlier", rows: visibleRows.filter(row => !recent(row)) }];
+  // Studio (Figma L11.1) is one list, newest first; the shipped page groups by week.
+  const groups = studio ? [{ label: "", rows: visibleRows }] : [{ label: "This week", rows: visibleRows.filter(recent) }, { label: "Earlier", rows: visibleRows.filter(row => !recent(row)) }];
+  const [kind, setKind] = useState("all");
   const error = actions.error ?? page.error;
-  return <section aria-label="Archived chats" className="desktop-chat-design chat-archive-page" onKeyDown={event => {
+  return <section aria-label="Archived chats" className="desktop-chat-design chat-archive-page" data-studio={studio ? "" : undefined} onKeyDown={event => {
     if (event.key === "Escape" && !actions.deleting && !actions.busy) { event.stopPropagation(); actions.setSelected([]); }
   }}>
     <div className="chat-archive-content">
       <header className="chat-archive-header"><div>{studio
-          ? <><h1>Archived</h1><p>Stopped and hidden from the sidebar. Files stay on each computer.</p></>
+          ? <><Archive className="chat-archive-icon" size={16} aria-hidden/><h1>Archived</h1><p>Stopped and hidden from the sidebar. Files stay on each computer.</p></>
           : <><h1>Archived chats</h1><p>Restore a chat to put it back where it was.</p></>}</div>
         <label className="chat-archive-search"><Search size={16} aria-hidden/><Input ref={searchRef} aria-label={studio ? "Search archived" : "Search archived chats"} type="search" maxLength={200} placeholder={studio ? "Search archived" : "Search"} value={query} disabled={actions.busy} onChange={event => { actions.clearForSearch(); setQuery(event.target.value); }}/></label>
       </header>
-      {studio && visibleRows.length ? <div role="group" aria-label="Archived kinds" className="flex gap-1 text-xs">
+      {studio && visibleRows.length ? <div className="chat-archive-kinds">
         {/* Only chats have a provider today; sessions (WS-4) and projects (WS-3) appear when they register. */}
-        {["All", "Chats"].map(label => <span key={label} className="rounded-full border px-2.5 py-0.5" style={{ borderColor: "var(--border-default)" }}>{label} {visibleRows.length}{page.cursor ? "+" : ""}</span>)}
+        <PageTabs label="Archived kinds" value={kind} onChange={setKind}
+          items={[{ id: "all", label: `All ${visibleRows.length}${page.cursor ? "+" : ""}` }, { id: "chats", label: `Chats ${visibleRows.length}${page.cursor ? "+" : ""}` }]}/>
       </div> : null}
       {actions.selected.length ? <ArchiveSelection count={actions.selected.length} busy={actions.busy} onRestore={() => { void actions.apply(selectedRows, "restore"); }} onDelete={() => actions.setDeleting(selectedRows)} onClear={() => actions.setSelected([])}/> : null}
       {error && !actions.deleting ? <div role="alert"><p>{error}</p>{actions.error ? <Button variant="ghost" size="sm" disabled={actions.busy} onClick={page.reload}>Reload archives</Button> : null}</div> : null}

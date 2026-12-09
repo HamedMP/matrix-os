@@ -35,6 +35,7 @@ export function desktopTabViews(
       badge: presence?.badge ?? "none",
       agent: presence?.agent ?? null,
       scope: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).scope : null,
+      icon: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).icon : null,
       computer: local ? { name: local.label, kind: local.kind, connection: local.connection, identity: identityFor(local.id) } : computer,
     };
   });

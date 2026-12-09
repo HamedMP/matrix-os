@@ -1,5 +1,6 @@
 {
   "agentVersion": "0.1.0",
+  "engineVersion": "0.1.23",
   "capacity": {
     "agentFootprints": [
       {

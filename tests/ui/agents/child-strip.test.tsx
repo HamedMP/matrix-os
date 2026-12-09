@@ -52,6 +52,16 @@ describe("child card strip (80.3)", () => {
     render(<ChildCardStrip childNodes={[node(1, { lastProgressAt: new Date(NOW - 120_000).toISOString() })]} now={NOW} computerName="Main" onOpen={vi.fn()} onSend={vi.fn()} />);
     expect(screen.getByTestId("child-card")).toHaveTextContent("working · 2m · stale");
   });
+
+  // Figma 80.3: the source line says where the child runs (placement) next to its harness and labels; the computer,
+  // the same as the parent's for every card here, moves to the card's tooltip.
+  it("names the child's placement on its source line", () => {
+    render(<ChildCardStrip childNodes={[node(1, { placement: "split_right", labels: { frontend: "" } })]} now={NOW} computerName="Main computer" onOpen={vi.fn()} onSend={vi.fn()} />);
+    const card = screen.getByTestId("child-card");
+    expect(card).toHaveTextContent("codex · split right · frontend");
+    expect(card).not.toHaveTextContent("Main computer");
+    expect(card.querySelector(".ag-child-open")).toHaveAttribute("title", expect.stringContaining("Main computer"));
+  });
 });
 
 describe("Running tab (real store, client, routes, services)", () => {

@@ -358,10 +358,12 @@ export function createChatGptPlanPeers(deps: {
                 return false;
             }
         },
-        async infer(binding: PiRuntimeBinding, body: string, signal: AbortSignal): Promise<InferenceReply> {
+        async infer(binding: PiRuntimeBinding, body: string, signal: AbortSignal, beforeEnqueue?: () => Promise<boolean>): Promise<InferenceReply> {
             if (!await service.revalidate(binding, signal) || signal.aborted)
                 throw new ChatGptPlanPeerError('unavailable');
             const { peer: p, approvedRoutine } = await authorize(binding, signal);
+            if (beforeEnqueue && !await beforeEnqueue() || signal.aborted || current() !== p)
+                throw new ChatGptPlanPeerError('unavailable');
             if (p.pending.size >= 4 || p.requests.length >= 32 || p.sequence >= CHATGPT_PLAN_PEER_MAX_SEQUENCE)
                 throw new ChatGptPlanPeerError('unavailable');
             const request = command(p, binding, body, false, approvedRoutine);

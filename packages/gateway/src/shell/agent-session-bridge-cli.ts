@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { AgentKindSchema, AgentSessionStateStore, type AgentKind } from "./agent-session-state.js";
 import { normalizeAgentBridgeEvents } from "./agent-session-bridges.js";
 import { agentStatusForHookEvent, writeTerminalPaneStatus } from "@matrix-os/terminal-runtime";
+import { encodeProgramStatus } from "@matrix-os/contracts/terminal-agent-status";
 import { claudePermissionOutput, localBridgeConnection, notifyPaneResolved, requestApproval } from "../agents/approval-bridge.js";
 
 const MAX_BRIDGE_STDIN_BYTES = 65_536;
@@ -93,6 +94,31 @@ async function readBoundedStdin(): Promise<Record<string, unknown>> {
   return parsed as Record<string, unknown>;
 }
 
+/**
+ * The OSC 7501 report a hook means for an agent in a herdr-core terminal
+ * (`HC_TERMINAL_ID`), so herdr-core records it as the program's own status
+ * (spec 2772 agent-status S5). Claude Code speaks 7501 itself; null for it,
+ * outside hc, and for hooks that change no state.
+ */
+export function programStatusForHook(agent: AgentKind, eventName: string, payload: Record<string, unknown>, env: NodeJS.ProcessEnv): string | null {
+  if (agent === "claude" || !env.HC_TERMINAL_ID) return null;
+  const events = normalizeAgentBridgeEvents({ agent, eventName, sessionName: "herdr", occurredAt: new Date().toISOString(), payload });
+  const state = events.map((event) => agentStatusForHookEvent(event.type)).filter((word) => word !== undefined).at(-1);
+  if (!state) return null;
+  const kind = state === "blocked" ? (/permission/i.test(eventName) ? "permission" : eventName === "Elicitation" ? "question" : undefined) : undefined;
+  return encodeProgramStatus({ state, ...(kind ? { kind } : {}), app: agent });
+}
+
+/** Writes a 7501 report to the controlling terminal; agents capture hook stdout. Best effort, bounded. */
+async function reportToTerminal(sequence: string): Promise<void> {
+  const tty = await open("/dev/tty", "w");
+  try {
+    await tty.write(sequence);
+  } finally {
+    await tty.close();
+  }
+}
+
 /** Hooks that mean the pane moved past any prompt it was showing (APR-5). */
 const PANE_MOVED_ON = new Set(["PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop"]);
 
@@ -120,6 +146,11 @@ async function main(): Promise<void> {
     const agent = AgentKindSchema.parse(process.argv[2]);
     const eventName = process.argv[3];
     const sessionName = process.env.ZELLIJ_SESSION_NAME;
+    if (eventName && !sessionName && process.argv[4] !== "approval") {
+      const sequence = programStatusForHook(agent, eventName, await readBoundedStdin(), process.env);
+      if (sequence) await reportToTerminal(sequence);
+      return;
+    }
     if (!eventName || !sessionName) return;
     const homePath = resolve(process.env.MATRIX_HOME ?? process.env.HOME ?? "");
     if (!homePath) return;

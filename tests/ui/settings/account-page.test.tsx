@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AccountPage } from "../../../packages/ui/src/settings/account/AccountPage.js";
 
 afterEach(cleanup);
+// jsdom has no showModal; the shared Studio Dialog drives a native <dialog>.
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+});
 
 // Spec 2792 LC-21, Figma 3g.15 (3050:14426) and L13.1 (3187:145629). User
 // outcomes: sign-out lists what is still on its way with Wait / Sign out

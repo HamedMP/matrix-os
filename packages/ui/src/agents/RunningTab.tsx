@@ -22,7 +22,7 @@ import type { AgentsClient } from "./agents-client.js";
 import { muted } from "./agent-styles.js";
 import "./agents-page.css";
 
-export type RunningView = "cards" | "tree";
+export type RunningView = "cards" | "tree" | "list";
 
 const LAST_LINE: Record<ReturnType<typeof nodeAttention>, string> = { needs_you: "?", working: "✻", failed: "✗", done: "✓", idle: "·" };
 const BROADCAST_MAX = 20;
@@ -45,7 +45,7 @@ function RunningGroup({ root, childNodes, computerId, computerName, client, now,
   // Figma Studio/Terminal card: needs-you cards say so; the others show their age (failed in red).
   const meta = attention === "needs_you" ? ATTENTION_LABEL.needs_you : formatAge(root.createdAt, now);
   return <li className="agents-card" data-wide={childNodes.length || notesOpen ? "true" : undefined}
-    data-selecting={selection ? "true" : undefined} data-testid="running-group">
+    data-selectable={selection ? "true" : undefined} data-testid="running-group">
     {selection ? <input type="checkbox" className="agents-card-select" aria-label={`Select ${root.name}`} checked={selection.checked} disabled={selection.disabled} onChange={selection.toggle} /> : null}
     <button type="button" className="agents-card-open" onClick={() => onOpenNode(root, computerId)}>
       <span className="agents-card-row">
@@ -83,8 +83,9 @@ export interface RunningDisplay {
  * Failed, Done today) as 248 px terminal cards with child strips (80.3). Empty: L6.1 "Nothing running".
  * On the Agents page the header's More menu switches views; standalone, a small toolbar does.
  */
-export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = "Status", scope = null }: {
+export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = "Status", scope = null, workingOnly = false }: {
   store: AgentsInboxStore;
+  workingOnly?: boolean;
   display?: RunningDisplay;
   grouping?: RunningGrouping;
   scope?: string | null;
@@ -110,7 +111,10 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
     ? JSON.stringify(computers.filter((computer) => Object.keys(computer.nodes).length).map((computer) =>
       [computer.computerId, [...new Set(Object.values(computer.nodes).map((node) => node.workspaceId))].sort()])) : "";
   const { projects, retry: retryProjects } = useRunningProjects(store, projectKey);
-  const sections = useMemo(() => runningSections(computers, grouping, projects), [computers, grouping, projects]);
+  const sections = useMemo(() => {
+    const groups = runningSections(computers, grouping, projects);
+    return workingOnly ? groups.filter(group => group.attention === "working") : groups;
+  }, [computers, grouping, projects, workingOnly]);
   const { count, unavailable } = runningInventory(computers);
   const availability = count === null && <div role="status" className="flex items-center justify-center gap-2 p-4 text-xs" style={muted}>
     {unavailable.length ? <>
@@ -122,7 +126,7 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
     if (count === null) return availability;
     return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center text-xs" data-testid="running-empty">
       <Network size={16} aria-hidden="true" style={muted} />
-      <p className="text-sm font-medium">Nothing running</p>
+      <p className="text-sm font-medium">{workingOnly ? "No agents working" : "Nothing running"}</p>
       <p style={muted}>Start an agent to see it here.</p>
       {onNewAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onNewAgent}>New agent</Button> : null}
     </div>;
@@ -152,11 +156,11 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
       ? current.filter((entry) => !(entry.nodeId === target.nodeId && entry.computerId === target.computerId))
       : current.length >= BROADCAST_MAX ? current : [...current, target]);
   return <div>{toolbar}{availability}
-    {selected ? <div className="pt-3"><BroadcastComposer targets={selected} clientFor={(id) => store.clientFor(id)} onClose={stopSelecting} /></div> : null}
+    {selected ? <BroadcastComposer targets={selected} clientFor={(id) => store.clientFor(id)} onClose={stopSelecting} /> : null}
     {projects && [...projects.values()].some((entry) => entry === null) ? <div role="status" className="agents-running-toolbar" style={muted}>
       Project information unavailable <Button tone="studio" size="sm" variant="outline" onClick={retryProjects}>Retry projects</Button>
     </div> : null}
-    <div className="agents-running">
+    <div className="agents-running" data-selecting={selected ? "true" : undefined}>
       {sections.map(({ key, label, attention, groups: sectionGroups }) => <section key={key} className="agents-group">
         <h2 className="agents-group-title">
           {attention ? <span aria-hidden><Status status={attention === "needs_you" ? "needs-you" : attention} /></span> : null}
@@ -170,7 +174,7 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
             const live = root.state === "live" || root.state === "starting";
             return <RunningGroup key={key} root={root} childNodes={children} computerId={computer.computerId} computerName={computer.name}
               client={store.clientFor(computer.computerId)} now={now} notesOpen={notesFor === key}
-              selection={selected ? { checked, disabled: !checked && (!live || selected.length >= BROADCAST_MAX), toggle: () => toggle(target) } : null}
+              selection={selected && live ? { checked, disabled: !checked && selected.length >= BROADCAST_MAX, toggle: () => toggle(target) } : null}
               onToggleNotes={() => setNotesFor(notesFor === key ? null : key)} onNotice={setNotice} onOpenNode={onOpenNode} />;
           })}
         </ul>

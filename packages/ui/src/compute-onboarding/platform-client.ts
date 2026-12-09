@@ -48,7 +48,16 @@ export function computeNodesClientFromPlatform(transport: ComputePlatformTranspo
   return {
     installCommand: (input, options) => call(InstallCommandSchema, "POST", `${ENROLLMENTS}/studio/install-command`, input, options?.signal),
     enrollments: {
-      lookup: (input, options) => call(PendingEnrollmentSchema, "POST", `${ENROLLMENTS}/studio/lookup`, input, options?.signal),
+      lookup: async (input, options) => {
+        const path = `${ENROLLMENTS}/studio/lookup`;
+        try {
+          return await call(PendingEnrollmentSchema, "POST", path, input, options?.signal);
+        } catch (cause) {
+          // Older deployments reject the optional capability field on this read.
+          if (!input.includeNetworkOffer || !(cause instanceof MatrixClientError) || cause.code !== "invalid_request") throw cause;
+          return call(PendingEnrollmentSchema, "POST", path, { userCode: input.userCode }, options?.signal);
+        }
+      },
       decide: (input, options) => call(EnrollmentDecisionSchema, "POST", `${ENROLLMENTS}/studio/decide`, input, options?.signal),
     },
     readiness: (input, options) => call(ReadinessSchema, "GET", `${NODES}/studio/${encodeURIComponent(input.nodeId)}/readiness`, undefined, options?.signal),

@@ -95,7 +95,7 @@ export function FilesPreviewPane({ computer, path, entry, onOpen, onAskAgent, on
   // A restore changes the file's bytes under the same path: re-read the preview.
   const [contentRevision, setContentRevision] = useState(0);
   return (
-    <aside aria-label={`Preview of ${entry.name}`} data-files-preview="" className="flex w-[320px] shrink-0 flex-col gap-2 overflow-y-auto border-l p-4" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+    <aside aria-label={`Preview of ${entry.name}`} data-files-preview="" className="flex shrink-0 flex-col gap-2 overflow-y-auto border-l p-4" style={{ width: 320, minWidth: 0, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
       <p data-files-preview-title="" className="truncate text-[15px] font-semibold leading-5">{entry.name}</p>
       <p data-files-preview-meta="" className="text-[12px] opacity-60">{fileKindLabel(entry)} · {formatFileSize(entry.size, entry.type)} · {computer.name}</p>
       {entry.type === "file" ? <FilePreviewBody key={contentRevision} provider={computer.provider} path={path} name={entry.name} /> : null}

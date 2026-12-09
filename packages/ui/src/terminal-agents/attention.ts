@@ -1,3 +1,5 @@
+import type { TerminalAgentWireFacts } from "@matrix-os/contracts/terminal-agent-status";
+
 /** Herdr's status words, as the gateway reports them per terminal tab. */
 export type TerminalAgentWord = "idle" | "working" | "done" | "blocked" | "error";
 
@@ -13,6 +15,8 @@ export interface TerminalTabFacts {
   agentStatus?: TerminalAgentWord;
   statusMessage?: string;
   statusAt?: string;
+  /** Herdr-style agent facts (spec 2772 agent-status); resolve with `tabAgentStatus`. */
+  agentFacts?: TerminalAgentWireFacts;
 }
 
 export type TerminalAttentionKind = "blocked" | "error" | "done";

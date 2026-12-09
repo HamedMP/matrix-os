@@ -1,6 +1,18 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import type { MiddlewareHandler } from 'hono';
+import type { Hono, MiddlewareHandler } from 'hono';
+
+/** Epoch milliseconds correlate same-host browser traces; elapsed time uses the monotonic clock. */
+export function registerSettingsGatewayTiming(app: Hono): void {
+  if (process.env.NODE_ENV === 'production') return;
+  app.get('/api/ai/provider-settings', async (context, next) => {
+    const dispatchedAt = Date.now();
+    const start = performance.now();
+    await next();
+    const elapsed = Math.round(performance.now() - start);
+    context.header('Server-Timing', `gateway_dispatch;desc="${dispatchedAt}", gateway_headers_ready;desc="${Date.now()}", gateway_total;dur=${elapsed}`, { append: true });
+  });
+}
 
 const active = new AsyncLocalStorage<string>();
 type Stage = 'harness_detection' | 'credential_files' | 'native_catalog' | 'pi_models' | 'opencode_models'

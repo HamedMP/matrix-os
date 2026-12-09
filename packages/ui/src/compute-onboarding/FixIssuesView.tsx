@@ -92,7 +92,7 @@ export function FixIssuesView({ client, crumbs, onHostAction, onBack, embedded =
   }
 
   return (
-    <div className="cx-page" data-embedded={embedded ? "true" : undefined} data-testid="fix-issues">
+    <div className="cx-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="fix-issues">
       <PageHero crumbs={crumbs} title="Fix connection issues" subtitle="Plain diagnosis and one fix." />
       {note ? <p role="status" className="cx-meta">{note}</p> : null}
       {body}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, X, type LucideIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
 import { STUDIO_KIND_ICONS } from "../icon-map.js";
@@ -9,6 +9,7 @@ import { MachineChip, shortComputerName } from "../primitives/MachineChip.js";
 import { machineConnectionLabel, type MachineConnection } from "../primitives/primitive-model.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import { ComputerHoverCard } from "./ComputerHoverCard.js";
+import { Menu, type MenuSection } from "./Menu.js";
 import { PaneAgentMark } from "./StudioPaneHeader.js";
 import { isAgentLogoKind } from "../../agent-logo-kind.js";
 
@@ -31,6 +32,8 @@ export interface TabView {
   scope?: string | null;
   /** The agent running in a terminal tab: its real mark replaces the terminal glyph (Herdr, Figma 3b.1). */
   agent?: string | null;
+  /** The surface's own icon (Agents, Brain, Files…), instead of the generic page glyph. */
+  icon?: LucideIcon | null;
 }
 
 const KIND_ICON = {
@@ -81,8 +84,8 @@ function TabBadgeDot({ badge }: { badge: TabBadge }) {
   return <span className="st-tab-badge" data-badge={badge} role="img" aria-label={badge === "dirty" ? "Unsaved" : badge === "done" ? "Done" : "Needs you"} />;
 }
 
-export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, agent, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
-  const Icon = KIND_ICON[kind];
+export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, agent, icon, active, onActivate, onClose, onContextMenu, onDragStart, onDrop, showComputerName = true }: TabProps) {
+  const Icon = icon ?? KIND_ICON[kind];
   const computerLabel = `${computer.name}, ${machineConnectionLabel(computer.connection)}`;
   const mark = showComputerName && computer.identity ? computer.identity : null;
   const hoverCard = useComputerHoverCard(mark !== null);
@@ -144,12 +147,14 @@ export interface TabBarProps {
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
   onNew?: () => void;
+  /** Figma L7.1: when given, + opens this New… menu (see `useNewMenuSections`) instead of running `onNew`. */
+  newMenu?: readonly MenuSection[];
   onMove?: (id: string, toIndex: number) => void;
   trailing?: ReactNode;
 }
 
 /** Figma Tab bar `3097:51103`. Arrow keys move between tabs; drag reorders. */
-export function TabBar({ tabs, activeId, onActivate, onClose, onNew, onMove, trailing }: TabBarProps) {
+export function TabBar({ tabs, activeId, onActivate, onClose, onNew, newMenu, onMove, trailing }: TabBarProps) {
   const dragging = useRef<string | null>(null);
   // Titles come first: the computer is named on tabs only when they span more than one computer.
   const mixedComputers = new Set(tabs.map((tab) => tab.computer.name)).size > 1;
@@ -179,7 +184,9 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, onMove, tra
           />
         ))}
       </div>
-      {onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
+      {newMenu && newMenu.length > 0
+        ? <Menu sections={newMenu} label="New" trigger={<IconButton icon={Plus} label="New…" />} />
+        : onNew ? <IconButton icon={Plus} label="New tab" onClick={onNew} /> : null}
       <span className="st-tabbar-spacer" />
       {trailing}
     </div>

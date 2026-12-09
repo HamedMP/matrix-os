@@ -108,7 +108,7 @@ export const CHATS_ROUTES: ClassificationGroup[] = [
     "POST /api/coding-agents/threads/:p/inputs/:p/answer",
     "POST /api/coding-agents/threads/:p/turns",
     "GET POST /api/cron",
-    "DELETE /api/cron/:p",
+    "PATCH DELETE /api/cron/:p",
     "GET /api/routine-cli/actions",
     "GET /api/routine-cli/actions/:p",
     "POST /api/routine-cli/actions/:p/decision",

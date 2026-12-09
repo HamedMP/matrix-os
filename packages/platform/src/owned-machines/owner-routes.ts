@@ -1,10 +1,11 @@
+import { readOwnedComputerInventory } from './inventory.js';
 import { OWNED_ENROLLMENT_PLATFORM_SUBJECT, type OwnedEnrollmentSwitch } from './switches.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
 import {
-  OWNED_MACHINE_LIMIT_PER_ACCOUNT,
+  WORKSPACE_HOST_PATH,
   OwnedComputerUpdateRequestSchema,
   OwnedEnrollApproveRequestSchema,
   OwnedMachineUserCodeSchema,
@@ -17,14 +18,13 @@ import { createBoundedRateLimiter } from '../request-admission.js';
 import { AccountDeletionAdmissionError, withAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { resolveAppDomainIdentity } from '../session-routing-identity.js';
 import type { OwnedMachinesConfig } from './config.js';
-import { ownedConnectPage } from './connect-page.js';
+import { connectPageResponse } from './connect-page-response.js';
 import { readOwnedJson } from './machine-routes.js';
 import {
   approveOwnedEnrollment,
   getOwnedMachineLink,
   getWorkspaceHost, electWorkspaceHost, workspaceHostResponse,
   getPendingEnrollmentByUserCode,
-  listOwnedMachineLinks,
   revokeOwnedMachine,
   toOwnedComputerSummary,
   updateOwnedComputer,
@@ -112,16 +112,8 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
   }
 
   routes.get('/connect', (c) => {
-    noStore(c);
-    const nonce = randomBytes(16).toString('base64');
-    c.header('X-Frame-Options', 'DENY');
-    c.header('Referrer-Policy', 'no-referrer');
-    c.header('Content-Security-Policy',
-      `frame-ancestors 'none'; script-src 'self' 'nonce-${nonce}' https://clerk.matrix-os.com https://challenges.cloudflare.com; `
-      + "worker-src 'self' blob:; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; "
-      + "img-src 'self' data: https://img.clerk.com; connect-src 'self' https://clerk.matrix-os.com; object-src 'none'; base-uri 'none'");
     const query = ConnectQuerySchema.safeParse({ code: c.req.query('code') });
-    return c.html(ownedConnectPage({ code: query.success ? query.data.code ?? '' : '', publishableKey: deps.publishableKey, nonce, hostSetup: c.req.query('host') === '1', platformUrl: deps.config?.publicUrl }));
+    return connectPageResponse(c, { code: query.success ? query.data.code ?? '' : '', publishableKey: deps.publishableKey, hostSetup: c.req.query('host') === '1', platformUrl: deps.config?.publicUrl });
   });
 
   routes.post('/api/auth/owned-enrollments/lookup', limit, async (c) => {
@@ -183,7 +175,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     }
   });
 
-  routes.get('/api/auth/workspace-host', async (c) => {
+  routes.get(WORKSPACE_HOST_PATH, async (c) => {
     const owner = await guard(c, true);
     if (typeof owner !== 'string') return owner;
     try {
@@ -194,7 +186,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     }
   });
 
-  routes.put('/api/auth/workspace-host', limit, async (c) => {
+  routes.put(WORKSPACE_HOST_PATH, limit, async (c) => {
     const owner = await guard(c, false);
     if (typeof owner !== 'string') return owner;
     const body = MachineIdParamSchema.strict().safeParse(await readOwnedJson(c));
@@ -217,9 +209,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     const userId = await guard(c, true);
     if (typeof userId !== 'string') return userId;
     try {
-      const at = now();
-      const links = await listOwnedMachineLinks(deps.db, userId);
-      return c.json({ computers: links.map((link) => toOwnedComputerSummary(link, at)), limit: OWNED_MACHINE_LIMIT_PER_ACCOUNT });
+      return c.json(await readOwnedComputerInventory(deps.db, userId, now()));
     } catch (err: unknown) {
       deps.log('/api/auth/owned-computers', err);
       return c.json({ error: 'Owned computers unavailable' }, 503);

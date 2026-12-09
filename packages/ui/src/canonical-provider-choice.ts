@@ -126,6 +126,8 @@ export function canonicalProviderUnavailableSelectionLabel(instance?: CanonicalP
 }
 
 export function codexLocalObservationLabel(observation?: AiProviderLocalObservation): string {
+  // OpenCode's free models need no sign-in: nothing to verify, and no funding claim.
+  if (observation?.state === "not_required") return "Free · no sign-in needed";
   const checkedAt = observation?.checkedAt ? Date.parse(observation.checkedAt) : NaN;
   const staleAfter = observation?.staleAfter ? Date.parse(observation.staleAfter) : NaN;
   const now = Date.now();

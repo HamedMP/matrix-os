@@ -10,6 +10,7 @@ import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
 import { computerLoadLine, harnessName } from "./board-model.js";
 import { useMissionAction } from "./use-mission-action.js";
+import { useTickingNow } from "./use-live-refresh.js";
 
 const ORDER: MoveState[] = ["requested", "summarizing", "approvals_cancelled", "starting", "verifying", "stopping_old", "done"];
 const ACTIVE: ReadonlySet<MoveState> = new Set(["requested", "summarizing", "approvals_cancelled", "starting", "verifying", "stopping_old"]);
@@ -112,7 +113,8 @@ export interface MovesSectionProps {
 }
 
 /** Running › Moving (Figma 85.7): progress per step, a failed move with nothing moved, and the auto hand-off result. */
-export function MovesSection({ client, moves, onMove, onChanged, now = new Date() }: MovesSectionProps) {
+export function MovesSection({ client, moves, onMove, onChanged, now: fixedNow }: MovesSectionProps) {
+  const now = useTickingNow(fixedNow);
   const [hidden, setHidden] = useState<string[]>([]);
   const hiddenIds = new Set(hidden);
   const visible = moves.filter((move) => !hiddenIds.has(move.id) && (ACTIVE.has(move.state) || move.state === "failed" || (move.state === "done" && move.initiator === "pool_policy")));
@@ -135,26 +137,31 @@ export function MovesSection({ client, moves, onMove, onChanged, now = new Date(
 export interface HeavyQueuePanelProps {
   client: AgentsMissionClient;
   computer: FleetComputer;
-  items: readonly HeavyQueueItem[];
+  /** Null while the queue has not loaded or failed to load; the count then comes from the fleet report. */
+  items: readonly HeavyQueueItem[] | null;
   onChanged: () => void;
+  onRetry?: () => void;
   now?: Date;
 }
 
 /** Agents › machine load (Figma 85.10): a saturated computer queues heavy jobs; light work keeps running. */
-export function HeavyQueuePanel({ client, computer, items, onChanged, now = new Date() }: HeavyQueuePanelProps) {
+export function HeavyQueuePanel({ client, computer, items, onChanged, onRetry, now = new Date() }: HeavyQueuePanelProps) {
   const action = useMissionAction();
   return (
     <section className="mc-panel" data-tone="alert" aria-label={`${computer.name} queue`} data-testid="heavy-queue">
       <div className="mc-panel-head" data-tone="alert">
         <Cpu aria-hidden size={16} />
         <div className="mc-stack">
-          <span className="mc-title">{computer.name} saturated · {items.length} queued</span>
+          <span className="mc-title">{computer.name} saturated · {items?.length ?? computer.queuedCount} queued</span>
           <span className="sx-meta" style={{ color: "inherit" }}>{computerLoadLine(computer, now)} · heavy jobs queued.</span>
         </div>
         <span className="sx-spacer" />
         <InfoTip label="Builds, test runs, races and new agents wait here. Reads, edits, chat and approvals keep running. A held job starts by itself after 10 minutes." />
       </div>
-      {items.map((item) => (
+      {items === null && onRetry ? (
+        <div className="mc-panel-row sx-meta">Queue unavailable<span className="sx-spacer" /><Button tone="studio" variant="ghost" size="sm" onClick={onRetry}>Retry</Button></div>
+      ) : null}
+      {(items ?? []).map((item) => (
         <div key={item.id} className="mc-panel-row">
           <span className="sx-meta">{item.position}</span>
           <Clock aria-hidden size={16} />

@@ -13,10 +13,14 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
   const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
   const { useContext } = await import("react");
+  const { useStudioPageBack } = await import("@matrix-os/ui/studio");
   function TabPane({ tab, active, settingsSection }: { tab: { title: string }; active: boolean; settingsSection?: string }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
+    // A full-page surface (4.3) draws Back to app from the host's context.
+    const back = useStudioPageBack();
+    if (tab.title === "Page test" && active && back) return <button type="button" onClick={back}>Back to app</button>;
     return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined} data-section={settingsSection}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
@@ -49,6 +53,32 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
+  // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
+  it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
+    const { registerStudioBuiltins, registerTabSurface, tabSurfaces } = await import("@matrix-os/ui/studio");
+    registerStudioBuiltins();
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    const first = useTabs.getState().activeTabId;
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const shell = () => document.querySelector(".st-shell");
+    const openPage = () => act(() => {
+      useTabs.getState().openTab({ kind: "studio", title: "Page test", studioRef: { kind: "builtin", computerId: "local", path: "__page-test__" } });
+      activateStudioTab(useTabs.getState().activeTabId!);
+    });
+    openPage();
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(useTabs.getState().activeTabId).toBe(first);
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+    openPage();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Studio" }));
+    expect(useTabs.getState().activeTabId).toBe(first);
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+  });
+
   it("shows Nothing open with actions and no spinner when no tab is open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();

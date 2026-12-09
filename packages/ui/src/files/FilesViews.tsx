@@ -41,7 +41,7 @@ export function FilesIconView({ entries, selection, onSelection, onOpen, renamin
   const shown = entries.slice(0, ICON_VIEW_LIMIT);
   return (
     <div className="min-h-0 flex-1 overflow-auto p-3" data-files-view="icons">
-      <div role="listbox" aria-label="Files" aria-multiselectable="true" data-files-icon-grid="" className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(96px,1fr))]">
+      <div role="listbox" aria-label="Files" aria-multiselectable="true" data-files-icon-grid="" className="grid gap-2" style={{ gridTemplateColumns: "var(--files-icon-columns, repeat(auto-fill, minmax(96px, 1fr)))" }}>
         {shown.map((entry) => {
           const selected = selection.selected.includes(entry.name);
           return (
@@ -51,7 +51,8 @@ export function FilesIconView({ entries, selection, onSelection, onOpen, renamin
               role="option"
               aria-selected={selected}
               data-file-tile={entry.name}
-              className="flex flex-col items-center gap-1 rounded-lg p-2 text-[12px] outline-none focus-visible:ring-2 aria-selected:bg-[var(--bg-selected,rgba(0,0,0,.08))]"
+              className="flex flex-col items-center gap-1 rounded-lg p-2 text-[12px] outline-none focus-visible:ring-2"
+              style={{ background: selected ? "var(--files-tile-selected-bg, var(--bg-selected, rgba(0,0,0,.08)))" : undefined }}
               onClick={(event) => onSelection(applySelectionGesture(selection, order, { kind: "click", name: entry.name, toggle: event.metaKey || event.ctrlKey, range: event.shiftKey }))}
               onDoubleClick={() => onOpen(entry)}
               onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); onOpen(entry); } }}
@@ -127,7 +128,8 @@ function Column({ computer, path, activeChild, current, renaming, onNavigate, on
             data-column-entry={joinFilePath(path, entry.name)}
             {...(current ? { "data-file-tile": entry.name } : {})}
             data-active={activeChild === entry.name || undefined}
-            className="flex h-7 w-full items-center gap-2 px-2 text-left text-[13px] data-[active]:bg-[var(--bg-selected,rgba(0,0,0,.08))]"
+            className="flex h-7 w-full items-center gap-2 px-2 text-left text-[13px]"
+            style={{ background: activeChild === entry.name ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined }}
             onClick={() => entry.type === "directory" ? onNavigate(joinFilePath(path, entry.name)) : onOpenFile(entry, path)}
           >
             <EntryGlyph entry={entry} size={14} />

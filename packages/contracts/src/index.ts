@@ -768,14 +768,32 @@ export const TerminalTabClientFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("ping"),
     terminalRef: TerminalRefSchema,
   }).strict(),
+  // Credit flow control (spec 2772 P7): the viewer's cumulative consumed offset
+  // for one attachment and generation. Never reaches the terminal's input.
+  z.object({
+    type: z.literal("credit"),
+    terminalRef: TerminalRefSchema,
+    attachment: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+    generation: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    consumed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  }).strict(),
 ]);
+
+/** What a credit-v1 attach offers the viewer (spec 2772 P7). */
+export const TerminalCreditOfferSchema = z.object({
+  attachment: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  window: z.number().int().min(1).max(64 * 1024 * 1024),
+  bufferBytes: z.number().int().min(0).max(64 * 1024 * 1024),
+  repaintAfterBytes: z.number().int().min(0).max(1024 * 1024 * 1024),
+}).strict();
+export type TerminalCreditOffer = z.infer<typeof TerminalCreditOfferSchema>;
 
 const TerminalServerEventBaseSchema = z.object({
   terminalRef: TerminalRefSchema,
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
 });
 
-export const TerminalInputCapabilitySchema = z.enum(["binary-input-v1", "native-scroll-v1"]);
+export const TerminalInputCapabilitySchema = z.enum(["binary-input-v1", "native-scroll-v1", "credit-v1"]);
 export type TerminalInputCapability = z.infer<typeof TerminalInputCapabilitySchema>;
 
 export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
@@ -785,6 +803,8 @@ export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
     canonicalSize: TerminalGridSizeSchema,
     nextSeq: z.number().int().min(0),
     capabilities: z.array(TerminalInputCapabilitySchema).max(8).optional(),
+    /** Present with the `credit-v1` capability. */
+    credit: TerminalCreditOfferSchema.optional(),
     ownership: z.enum(["writer", "observer"]).optional(),
     leaseEpoch: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
   }).strict(),
@@ -805,6 +825,15 @@ export const TerminalTabServerFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("output"),
     seq: z.number().int().min(0),
     data: z.string().min(1).max(64 * 1024),
+    /** credit-v1: cumulative UTF-8 bytes delivered in this generation, through this frame. Ack it once written. */
+    end: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  }).strict(),
+  // credit-v1: the viewer fell behind; an authoritative screen (replay-start,
+  // snapshot, replay-end) follows. Acks for earlier generations no longer count.
+  TerminalServerEventBaseSchema.extend({
+    type: z.literal("resync"),
+    generation: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+    reason: z.enum(["behind", "history-unavailable"]),
   }).strict(),
   TerminalServerEventBaseSchema.extend({
     type: z.literal("replay-start"),

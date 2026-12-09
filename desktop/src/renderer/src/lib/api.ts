@@ -51,6 +51,8 @@ export interface BoundedReadOptions extends RequestTimeoutOptions {
 }
 
 export interface RequestTimeoutOptions {
+  /** Optional owner-only reads may need stronger proof than the active runtime session. */
+  retainSessionOnReadDenial?: boolean;
   /** Status-only callers do not consume or buffer untrusted error bodies. */
   omitErrorBody?: boolean;
   /** Internal operation-specific timeout. Every request remains bounded. */
@@ -134,7 +136,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       throw new AppError(classifyTransportError(err), { cause: err });
     }
     if (!response.ok) {
-      if (response.status === 401) options.onUnauthorized?.();
+      if (response.status === 401 && !(init.method === "GET" && requestOptions?.retainSessionOnReadDenial)) {
+        options.onUnauthorized?.();
+      }
       if (requestOptions?.omitErrorBody) {
         try { await response.body?.cancel(); }
         catch (error) { console.warn("[api] Failed to cancel error response:", error instanceof Error ? error.name : typeof error); }

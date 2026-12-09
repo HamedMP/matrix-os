@@ -279,7 +279,7 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
         </nav>
       ) : <div className="mxst-toolbar">
         {route.kind !== "discover" ? (
-          <StoreButton variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</StoreButton>
+          <StoreButton variant="ghost" size="sm" onClick={() => setRoute({ kind: "discover" })}>← Back</StoreButton>
         ) : null}
         <form className="mxst-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
           <Search size={14} className="mxst-muted" aria-hidden="true" />

@@ -76,7 +76,8 @@ export function BrowserToolbar({ tab, via, onNavigate, network, library, extras 
         <>
           <button type="button" className={iconButton} aria-label="Downloads" onClick={() => library.onOpen("downloads")}><Download size={14} /></button>
           <button type="button" className={iconButton} aria-label="Bookmarks" onClick={() => library.onOpen("bookmarks")}><BookOpen size={14} /></button>
-          <button type="button" aria-pressed={library.open} className={`${iconButton} aria-pressed:bg-[var(--bg-selected,rgba(0,0,0,.08))]`} aria-label="Library"
+          <button type="button" aria-pressed={library.open} className={iconButton} aria-label="Library"
+            style={library.open ? { background: "var(--bg-selected, rgba(0,0,0,.08))" } : undefined}
             onClick={library.onToggle}>
             <PanelLeft size={14} />
           </button>

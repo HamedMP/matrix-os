@@ -68,6 +68,14 @@ describe("85.11 Activity · sign-in, out of usage and Maybe blocked", () => {
     fireEvent.click(within(maybe).getByRole("button", { name: "Not blocked" }));
     expect(screen.queryByRole("region", { name: "Maybe blocked" })).toBeNull();
   });
+
+  it("opens the blocked agent's page from its Needs you row, so a question can be answered there", async () => {
+    render(<MissionControlApp client={createMissionFixtureClient({ now })} now={NOW} initialTab="activity" />);
+    const needsYou = await screen.findByRole("region", { name: "Needs you" });
+    const stalled = within(needsYou).getByText("No progress for 42m").closest("li")!;
+    fireEvent.click(within(stalled as HTMLElement).getByRole("button", { name: "Open agent" }));
+    expect(await screen.findByTestId("agent-page")).toBeTruthy();
+  });
 });
 
 describe("85.20 Memory pressure caught early · reclaim with one tap", () => {

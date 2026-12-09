@@ -45,12 +45,13 @@ describe("PaneGrid in Studio", () => {
 
   // Herdr presence: a pane running an agent shows its mark and status in the header.
   it("shows the running agent's mark and status in the pane header", () => {
-    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_1" ? { agent: "claude", status: "working" as const, activity: null } : null);
+    const presenceOf = (id: string | undefined) => (id === "tws_a:tt_1" ? { agent: "claude", status: "working" as const, activity: null } : id === "tws_a:tt_2" ? { agent: "codex", status: "needs-you" as const, kind: "permission" as const, activity: "Apply patch to src/app.ts?" } : null);
     render(<StudioPaneChromeContext.Provider value={{ ...chrome, presenceOf }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     const first = screen.getByRole("group", { name: "warm-tide pane" });
     expect(within(first).getByRole("img", { name: "Claude" })).toBeInTheDocument();
     expect(within(first).getByRole("img", { name: "Working" })).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Terminal pane" })).queryByRole("img", { name: "Claude" })).toBeNull();
+    // herdr-parity 7501 blocked/permission: why it needs you leads the activity line (QA-verified on :3890).
+    expect(screen.getByRole("group", { name: "Terminal pane" })).toHaveTextContent("Needs approval · Apply patch to src/app.ts?");
   });
 
   // Herdr F2: only the focused pane starts renaming; Enter renames that pane's terminal.
@@ -91,6 +92,30 @@ describe("PaneGrid in Studio", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     window.removeEventListener("matrix:terminal-pane-action", listener);
     expect(actions).toEqual([{ paneId: "p2", action: { type: "split", direction: "right" } }]);
+  });
+
+  // Integration lead (3b.1 on QA): split pane headers had no ×, and the hint row said "Terminal" instead of
+  // "2 panes · <focused name>".
+  it("gives split panes a × that closes that pane, and fills the hint summary", () => {
+    const actions: unknown[] = [];
+    const listener = (event: Event) => actions.push((event as CustomEvent).detail);
+    window.addEventListener("matrix:terminal-pane-action", listener);
+    const slot = document.createElement("span");
+    document.body.appendChild(slot);
+    render(<StudioPaneChromeContext.Provider value={{ ...chrome, summarySlot: slot }}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(slot).toHaveTextContent("2 panes · warm-tide");
+    fireEvent.click(within(screen.getByRole("group", { name: "Terminal pane" })).getByRole("button", { name: "Close pane" }));
+    window.removeEventListener("matrix:terminal-pane-action", listener);
+    expect(actions).toEqual([{ paneId: "p2", action: { type: "close" } }]);
+    slot.remove();
+  });
+
+  // Fault (4a35b1e441): a // comment inside the JSX fragment rendered as a text banner above every terminal.
+  it("renders no stray source text in the pane grid, in or out of Studio", () => {
+    const { container, rerender } = render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
+    rerender(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
   });
 
   it("keeps the floating controls and no header outside Studio", () => {

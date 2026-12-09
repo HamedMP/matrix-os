@@ -1,4 +1,5 @@
 import type { createNodeWebSocket } from "@hono/node-ws";
+import type { AppAiRouteRuntime } from "../app-ai/runtime.js";
 import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
@@ -61,6 +62,7 @@ export interface StudioV2StartupContext {
   admitBotContinuation?: import("../bots/continuations.js").BotContinuationAdmitter;
   organizationPrecondition?: Pick<import("../collaboration/organization-precondition.js").OrganizationPrecondition, "require">;
   pushAdapter: PushAdapter;
+  appAiRoutes?: AppAiRouteRuntime | null;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
   terminalAgents: TerminalAgentServices;
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
@@ -152,6 +154,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
   { id: "ws18-academy", start: (ctx) => import("../academy/studio.js").then((m) => m.startAcademyStudio(ctx)) },
   { id: "cloud-compute-import", start: (ctx) => import("./compute-import-studio.js").then((m) => m.startComputeImportStudio(ctx)) },
+  { id: "fid-studio-ports", start: (ctx) => import("../studio-ports/studio.js").then((m) => m.startStudioPortsStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

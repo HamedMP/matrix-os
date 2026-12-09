@@ -91,6 +91,8 @@ export interface TerminalRuntimeSocketServerOptions {
   /** Per-tab agent status reported from inside panes; absent means none is reported. */
   agentStatus?: {
     list(): Promise<unknown[]>;
+    /** Herdr-style agent facts per live tab (spec 2772 agent-status S1). */
+    agentFacts?(): Promise<unknown[]>;
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
@@ -425,6 +427,7 @@ export class TerminalRuntimeSocketServer {
       }
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
+      case "ListAgentFacts": return (await this.options.agentStatus?.agentFacts?.()) ?? [];
       case "EngineMigration": return (await this.options.engineMigration?.(request.input.action)) ?? false;
       case "EngineStatus": return (await this.options.engineStatus?.status()) ?? null;
       case "Directory": return (await this.options.directory?.list()) ?? [];

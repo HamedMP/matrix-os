@@ -6,6 +6,7 @@ import { ProviderSettingsSnapshotSchema } from "@matrix-os/contracts";
 
 vi.mock("@matrix-os/ui", async () => ({
   ...await import("../../packages/ui/src/provider-projection-paths"),
+  ...await import("../../packages/ui/src/agents-providers/provider-settings-stream"),
   ProviderSettingsTransportError: class ProviderSettingsTransportError extends Error {
     constructor(readonly code: string) {
       super("Provider settings are unavailable.");
@@ -95,6 +96,15 @@ afterEach(() => {
 });
 
 describe("provider settings shell transport", () => {
+  it("accepts a verified JSON snapshot when the selected gateway predates discovery streams", async () => {
+    const fetcher = vi.fn(async () => Response.json(snapshot));
+    const show = vi.fn();
+    const transport = createProviderSettingsTransport({ gatewayUrl: "https://selected.example", fetcher });
+    await expect(transport.getProgressiveSnapshot(new AbortController().signal, show)).resolves.toEqual(snapshot);
+    expect(show).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("https://selected.example/api/ai/provider-settings"),
+      expect.objectContaining({ headers: { Accept: "text/event-stream" }, cache: "no-store" }));
+  });
   it("loads and schema-validates a bounded no-store snapshot from the active gateway", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     const fetcher = vi.fn(async () => Response.json(snapshot));

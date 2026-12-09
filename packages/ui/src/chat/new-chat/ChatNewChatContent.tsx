@@ -89,8 +89,9 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
   if (studio && !body) {
     return (
       <div data-slot="chat-new-chat-content" className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto py-6">
-        {wrapHero(
-          <div className="mx-auto mb-5 grid w-full max-w-[716px] justify-items-center gap-2 px-5 text-center">
+        {/* The host's wrapHero may add rows beside the hero (connection recovery); they stay in this centred column. */}
+        <div data-slot="chat-studio-hero" className="mx-auto mb-5 grid w-full max-w-[716px] justify-items-center gap-2 px-5 text-center">{wrapHero(
+          <div className="grid w-full justify-items-center gap-2">
             <h1 className="text-[26px] font-medium leading-[31px]" style={{ color: "var(--text-primary)", fontFamily: "var(--font-heading)" }}>
               What should we build{studio.projectName ? ` in ${studio.projectName}` : ""}?
             </h1>
@@ -100,7 +101,7 @@ export function ChatNewChatContent({ logo, layout, composer, inProject = false, 
               </button>
             ) : null}
           </div>,
-        )}
+        )}</div>
         {/* Same key in both layouts: a pending transcript replacing the hero never remounts the composer. */}
         <ChatComposerColumn key="composer" layout={layout} studio>{composer}{studio.contextRow}</ChatComposerColumn>
         <StudioStarterChips onSelect={onSelect} />

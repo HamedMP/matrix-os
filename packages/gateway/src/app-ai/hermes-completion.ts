@@ -27,14 +27,18 @@ export function createHermesAppCompletion(options: { homePath: string; runtimeSo
       try { return await admitted(input, async signal => { await proveHermesAppCredential({ ...input, ...options, signal }); return true; }); }
       catch (error) { input.signal.throwIfAborted(); console.warn('[app-ai] Hermes discovery unavailable', error instanceof Error ? error.name : 'UnknownError'); return false; }
     },
-    async generate(input: HermesAppSelection & { prompt: string; revalidate: () => Promise<boolean> }) {
+    async generate(input: HermesAppSelection & {
+      prompt: string; revalidate: () => Promise<boolean>; revalidateSources?: () => boolean | Promise<boolean>;
+    }) {
       const { prompt } = AppAiInputSchema.parse({ prompt: input.prompt });
       return admitted(input, async signal => {
         const proof = await proveHermesAppCredential({ ...input, ...options, signal });
         if (!await input.revalidate()) throw new Error('App AI access revoked');
         signal.throwIfAborted(); await proof.unchanged();
+        if (input.revalidateSources && !await input.revalidateSources()) throw new Error('App AI sources changed');
         const result = await completeHermesHttp({ proof, prompt, signal, fetchImpl: options.fetchImpl });
         await proof.live(); if (!await input.revalidate()) throw new Error('App AI access revoked');
+        if (input.revalidateSources && !await input.revalidateSources()) throw new Error('App AI sources changed');
         signal.throwIfAborted(); return result;
       });
     },

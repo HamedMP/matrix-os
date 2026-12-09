@@ -95,6 +95,7 @@ export {
   deriveCanonicalProviderChoices,
   orderCanonicalProviderInstancesForDefault,
 } from "./canonical-provider-choice.js";
+export { readProviderSettingsStream } from "./agents-providers/provider-settings-stream.js";
 export { canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "./provider-projection-paths.js";
 export type { CanonicalProviderChoice } from "./canonical-provider-choice.js";
 export {
@@ -363,6 +364,7 @@ export { ChatRailSection } from "./chat/ChatRailSection.js";
 export { SideChatPanel, type SideChatClient } from "./chat/SideChatPanel.js";
 export { ArchivedChatsPage, type ChatArchiveClient } from "./chat/ArchivedChatsPage.js";
 export { archivedPlaceLabel, archivedRestoredSentence, ARCHIVE_RESTORE_UNDO_MS, ARCHIVE_DELETE_HOLD_MS, type ArchivedStudioOptions } from "./chat/archive-studio.js";
+export { ARCHIVED_SOURCE_LIMIT, mergeArchivedItems, type ArchivedItem, type ArchivedKind, type ArchivedSource, type ArchivedSourceState } from "./chat/archived-items.js";
 export { ChatArchiveFeedback, ChatLifecycleToast, type ChatArchiveNotice } from "./chat/ChatArchiveFeedback.js";
 export { requestChatArchiveUndoShortcut } from "./chat-archive-shortcut.js";
 export { ChatInspectorFileRoot, ChatMessageFileLink, ChatInspectorTabs, ChatInspectorNewTab, ChatInspectorFileHeader, InspectorToolIcon, type InspectorTabItem, type InspectorTool } from "./chat/ChatInspectorTabs.js";
@@ -370,6 +372,7 @@ export { ChatInspectorResizeHandle } from "./chat/ChatInspectorTabs.js";
 export { ChatMenuActionLabel } from "./chat/ChatContextMenu.js";
 export { ChatSourceFilterMenu } from "./chat/ChatContextMenu.js";
 export { SupervisedToolApprovalBar, SupervisedToolApprovalCard } from "./chat/SupervisedToolApprovalCard.js";
+export { ChatApprovalDock, ChatApprovalDockProvider } from "./chat/chat-approval-dock.js";
 
 export { OverflowingChatTitle } from "./chat/OverflowingChatTitle.js";
 
@@ -412,6 +415,9 @@ export { ChatComposerOptionControls, ChatComposerAttachButton, type ChatComposer
 export { chatPermissionModeLabel } from "./chat/composer/permission-mode-label.js";
 export { ChatModelPicker } from "./chat/composer/ChatModelPicker.js";
 export { StudioModelPickerContent, type StudioModelPickerContentProps, type StudioModelPickerEffort } from "./chat/composer/StudioModelPicker.js";
+export { ChatDiffCard, chatDiffDisplayPath, type ChatDiffCardProps } from "./chat/ChatDiffCard.js";
+export { ChatPlanCard, type ChatPlanCardProps } from "./chat/ChatPlanCard.js";
+export { ChatRunOnMenu, type ChatRunOnMenuProps, type ChatRunOnComputer, type ChatRunOnHarness, type ChatRunOnLoginState } from "./chat/composer/ChatRunOnMenu.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
 export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";
@@ -456,3 +462,4 @@ export { NotificationSettingsPanel } from "./notifications/NotificationSettingsP
 export * from "./chat/ws5-index.js";
 export * from "./memory/index.js";
 export * from "./source-control/index.js";
+export * from "./studio-ports/index.js";

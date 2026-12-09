@@ -213,7 +213,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
   const [activeChatId, setActiveChatId] = useCanonicalChatSelection({
     scope: composerIdentity, candidates: records, authoritativeItems: navigation.items,
     fresh: navigation.fresh, truncated: navigation.truncated,
-    missingId: detailError?.scope === navigationIdentity && detailError.notFound ? detailError.chatId : undefined,
+    missing: detailError?.scope === navigationIdentity && detailError.notFound ? detailError : undefined,
     initialExplicit: Boolean(initialDraft || initialCollaborationView),
   });
   const [selectedCollaborationView, setSelectedCollaborationView] = useState<ChatCollaborationView | null>(

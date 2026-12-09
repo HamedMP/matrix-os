@@ -21,6 +21,7 @@ import { registerSettingsPage } from "@matrix-os/ui/settings";
 import { registerTerminalSettings } from "@matrix-os/ui/terminal-appearance"; // WS-1 Settings → Terminal (request ws1-settings-terminal-page)
 import { desktopAppearanceRequest } from "./terminal/desktop-account-appearance";
 import { resolvedAppearanceMode } from "../stores/appearance";
+import { desktopAgentsSource } from "./agents/shared";
 import { useConnection } from "../stores/connection";
 import { registerAgentsStudio } from "./agents/studio-registrations";
 import { registerVoiceStudio } from "./matrix-agent/studio-registrations";
@@ -31,6 +32,7 @@ import { registerBrainStudio } from "./brain/brain-registrations";
 import { registerStoreStudio } from "./store/store-studio-registrations";
 import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
+import { registerSchedulesDesktopStudio } from "./schedules/schedules-studio"; // WS-12 Schedules + Tasks (3e)
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
@@ -41,8 +43,9 @@ import { registerComputeOnboardingStudio } from "@matrix-os/ui/compute-onboardin
 import { registerSetupImportStudio } from "@matrix-os/ui/setup-import"; // spec 2798 setup import
 import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
-import { createAgentsMissionClient } from "@matrix-os/client";
-import { matrixClientFor } from "../lib/matrix-client";
+import { createAgentsMissionClient, createMissionHumanTransport } from "@matrix-os/client";
+import { electronFetch, matrixClientFor } from "../lib/matrix-client";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import "@matrix-os/ui/browser-runs.css";
 import "./compute/bind-compute-clients"; // spec 2798 gateway clients
 
@@ -61,6 +64,7 @@ registerDesktopStudioBuiltins();
 registerAgentsStudio(host);
 registerRabbitsDesktopStudio(host); // WS-6
 registerDiscoveryDesktopStudio(host);
+registerSchedulesDesktopStudio(host); // WS-12 Schedules (3e.1-3e.4) + Tasks (3e.5)
 registerVoiceStudio(host, createElement(OnboardingChatSlot));
 registerChatMemoryStudio(host);
 registerDesktopSourceControlStudio(host);
@@ -73,10 +77,12 @@ registerMissionControlStudio(host); // WS-4 mission control
 registerAcademyDesktopStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
-setMissionClientResolver(() => {
+// The signed-in computer's client, re-resolved on sign-in, reconnect and computer switch (useConnection notifies).
+const missionComputer = () => desktopAgentsSource.rowFor(useConnection.getState().runtimeSlot);
+setMissionClientResolver((computerId) => {
   const api = useConnection.getState().api;
-  return api ? createAgentsMissionClient(matrixClientFor(api)) : null;
-});
+  return api && computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(matrixClientFor(api), createMissionHumanTransport({ fetch: electronFetch(api) }), missionComputer) : null;
+}, (onChange) => useConnection.subscribe(onChange));
 // Electron shows the agent's window through the WS-9 live view: Take control opens the named run in Browser
 // runs, whose aside streams the page and takes the owner's input (OwnerControlSurface). The route stays
 // gated until the live-view binding (use-browser-runs-binding) declares that window. Bound for every view.

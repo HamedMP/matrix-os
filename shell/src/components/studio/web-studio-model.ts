@@ -35,7 +35,7 @@ function sessionKind(path: string): TreeSession["kind"] {
 export function webTabViews(windows: readonly AppWindow[], computer: TabView["computer"], computerId = "computer:primary"): TabView[] {
   return windows.map((win) => ({
     id: win.id, title: win.title, kind: windowTabKind(win.path), badge: "none", computer,
-    scope: tabSurfaceMeta(webWindowRef(win.path, computerId)).scope,
+    ...(() => { const meta = tabSurfaceMeta(webWindowRef(win.path, computerId)); return { scope: meta.scope, icon: meta.icon }; })(),
   }));
 }
 

@@ -86,3 +86,34 @@ it.each([false, true])("accepts callback churn but rejects a new workflow scope 
   else expect(mutate).toHaveBeenCalledExactlyOnceWith({ type: "set_harness_enabled", harnessInstanceId: "hermes", enabled: true });
   expect(client.start).not.toHaveBeenCalled();
 });
+
+// fid-chat on QA: a saved-off free OpenCode route (fb89990cf3) offered no way to switch it on. Guided Settings
+// now shows the saved-connection action and enables it after a fresh read, with no sign-in.
+// studioRoutes: the Studio row editor Settings renders (fid-settings), as well as the classic view.
+it.each([false, true])("switches on a saved-off free OpenCode route with no sign-in (Studio rows: %s)", async (studioRoutes) => {
+  const opencode = (): ProviderSettingsSnapshot => ({
+    harnesses: [{ id: "harness_opencode", harness: "opencode", displayName: "OpenCode", installState: "installed", authState: "unknown", connectivity: "unknown",
+      enabled: false, configuredEnabled: false, accessSourceId: "harness_opencode_opencode", accountIds: [], selectedAccountId: null, loginMethods: ["terminal"],
+      route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } }],
+    accounts: [], accessSources: [{ id: "harness_opencode_opencode", kind: "harness_profile", harness: "opencode", providerId: "opencode", accountId: null,
+      displayName: "OpenCode account", fundingKind: "owner_account", eligibleModelIds: ["opencode:big-pickle"],
+      usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "provider_does_not_report", asOf: null } satisfies ProviderUsage,
+      readiness: { state: "unknown", checkedAt: null, staleAfter: null, action: "retry", safeReason: "unknown" },
+      // Older than its 5 s window: a free route doesn't need it fresh.
+      localObservation: { state: "not_required", checkedAt: "2025-12-31T23:00:00Z", staleAfter: "2025-12-31T23:00:05Z" } }],
+    modelProviders: [{ id: "opencode", displayName: "OpenCode", models: [{ id: "opencode:big-pickle", displayName: "Big Pickle", enabled: true }] }],
+    gatewayPolicy: null, configurationHarnessKinds: ["opencode"], supportedActions: ["set_harness_enabled"], access: { mode: "writable" }, refreshedAt: "2026-01-01T00:00:01Z",
+  } as unknown as ProviderSettingsSnapshot);
+  const mutate = vi.fn().mockResolvedValue(true); const refresh = vi.fn().mockResolvedValue(opencode());
+  const client = { capabilities: vi.fn().mockResolvedValue([{ harnessInstanceId: "harness_opencode", harness: "opencode", displayName: "OpenCode", installState: "installed", loginMethods: [], apiKeyProviders: ["openai"], install: false, uninstall: false, logs: false }]), start: vi.fn(), get: vi.fn(), cancel: vi.fn(), logs: vi.fn(), submitKey: vi.fn() };
+  render(<AgentsProvidersView studioRoutes={studioRoutes} snapshot={opencode()} selectedHarnessId="harness_opencode" onSelectHarness={vi.fn()} onRefresh={vi.fn()} onRefreshForConnection={refresh} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} workflowClient={client as never} />);
+  const row = screen.getByRole("button", { name: /^OpenCode/ });
+  if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
+  // Nothing to connect for a free route: the action says what it does (orchestrator 'Turn on').
+  const connect = await screen.findByRole("button", { name: "Turn on" });
+  expect(screen.queryByRole("button", { name: "Connect saved connection" })).toBeNull();
+  await waitFor(() => expect(connect).toBeEnabled());
+  fireEvent.click(connect);
+  await waitFor(() => expect(mutate).toHaveBeenCalledExactlyOnceWith({ type: "set_harness_enabled", harnessInstanceId: "harness_opencode", enabled: true }));
+  expect(client.start).not.toHaveBeenCalled();
+});

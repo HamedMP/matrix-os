@@ -37,11 +37,16 @@ function client(overrides: Partial<AccountPoolClient> = {}): AccountPoolClient &
 }
 
 describe("AccountPoolCard", () => {
+  // t14m 34.11: a personal subscription keeps its recorded position in the order, labelled manual only; it never
+  // reorders or becomes Next (auto-switch stays with eligible accounts).
   it("lists members in order and marks a personal subscription manual only", async () => {
     render(<AccountPoolCard client={client()} />);
-    expect(await screen.findByText("Manual only")).toBeTruthy();
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
-    expect(screen.getByRole("listitem").textContent).toContain("key-a");
+    const list = await screen.findByRole("list", { name: "Fallback order" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(["key-a", "personal-max"]);
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Next", "Manual only"]);
+    expect(within(rows[1]!).queryByRole("button", { name: "Reorder personal-max" })).toBeNull();
+    expect(within(rows[0]!).getByRole("button", { name: "Reorder key-a" })).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
     const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
     expect(shared.getAttribute("aria-checked")).toBe("true");
@@ -59,7 +64,7 @@ describe("AccountPoolCard", () => {
     expect(within(accounts).getByText("In use · 4 agents")).toBeTruthy();
     expect(within(accounts).getByText("OpenCode, Pi · API key")).toBeTruthy();
     expect(within(accounts).getByText("Claude Code · subscription")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: /Switch account, same model/ }));
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-switch for new runs" }));
     await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ harness: "claude", onLimit: "switch", baseRevision: 3 }));
   });
 
@@ -67,7 +72,9 @@ describe("AccountPoolCard", () => {
     const api = client({ get: vi.fn(async () => pool(3, ["key-a", "personal-max", "key-b"])) });
     render(<AccountPoolCard client={api} />);
     fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
+    const order = () => within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem").map((row) => row.querySelector("strong")?.textContent);
+    // The personal subscription keeps its slot; only eligible accounts swap.
+    expect(order()).toEqual(["key-b", "personal-max", "key-a"]);
     await act(async () => undefined);
     expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "key-b" }, { accountRef: "personal-max" }, { accountRef: "key-a" }] });
   });
@@ -99,6 +106,29 @@ describe("AccountPoolCard", () => {
     expect(api.remove).toHaveBeenCalledWith(id(1));
   });
 
+  // Figma 34.11 (revised, 3148:94294): "Account pool · Claude Code" over a card of account rows (usage, then
+  // Limit reached / Next / Standby), and a separate "Behavior" card holding the switches.
+  // Fault: rows without state, or the switches mixed into the order card.
+  it("shows the order as Figma rows with state, and the switches in a Behavior card", async () => {
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "key-b", "key-c"])) });
+    const soon = new Date(Date.now() + 2 * 3_600_000 + 14 * 60_000).toISOString();
+    render(<AccountPoolCard client={api} observations={{
+      "key-a": { windows: [{ label: "5h", percent: 100, detail: "100%", resetsAt: soon }] },
+      "key-b": { windows: [{ label: "5h", percent: 41, detail: "41%" }] },
+    }} />);
+    expect(await screen.findByRole("heading", { name: "Account pool · Claude Code" })).toBeTruthy();
+    const rows = within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Limit reached", "Next", "Standby"]);
+    expect(rows[0]!.textContent).toContain("5h 100%");
+    expect(rows[0]!.textContent).toMatch(/resets in 2h 1[34]m/);
+    expect(rows[2]!.textContent).toContain("Pay as you go");
+    // No provider-quota reset action exists: reset timing is text only, never a "Reset now" button.
+    expect(screen.queryByRole("button", { name: /Reset now/ })).toBeNull();
+    const behavior = screen.getByRole("region", { name: "Behavior" });
+    expect(within(behavior).getByRole("switch", { name: "Auto-switch for new runs" })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Fallback order" })).queryByRole("switch")).toBeNull();
+  });
+
   it("adds Matrix AI credit from the candidates", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
@@ -124,4 +154,41 @@ it("logs malformed conflict JSON and preserves the generic save error", async ()
   } finally {
     warn.mockRestore();
   }
+});
+
+// Revised 34.11 (Hamed 15:10, figma-additions-92): auto-switch is opt-in, for new runs only, and turning it off
+// returns the pool to asking. Fault: a radio offered handoff/switch as peers with no clear "off".
+describe("Revised 34.11 auto-switch", () => {
+  it("is off for an asking pool and turns back to asking", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), onLimit: "switch" as const })) });
+    render(<AccountPoolCard client={api} />);
+    const toggle = await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Order for new runs. Running sessions never switch.")).toBeTruthy();
+    fireEvent.click(toggle);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "ask" }));
+  });
+});
+
+// Revised 34.11 run preferences (WS-15 ae04355683): offer resume and ask before pay-as-you-go save per harness, and
+// stay hidden on a gateway that does not report them. Faults: a toggle with no saved preference behind it; a policy
+// write that resets the other preference.
+describe("Revised 34.11 run preferences", () => {
+  it("binds both toggles where the gateway reports them and writes only the changed one", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), offerResumeOnAnotherAccount: true, askBeforePayAsYouGo: true })) });
+    render(<AccountPoolCard client={api} />);
+    const resume = await screen.findByRole("switch", { name: "Offer resume on another account" });
+    expect(resume.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Ask before using pay-as-you-go" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(resume);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ offerResumeOnAnotherAccount: false }));
+    expect(api.updates[0]).not.toHaveProperty("askBeforePayAsYouGo");
+  });
+
+  it("hides them on an older gateway", async () => {
+    render(<AccountPoolCard client={client()} />);
+    await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(screen.queryByRole("switch", { name: "Offer resume on another account" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Ask before using pay-as-you-go" })).toBeNull();
+  });
 });

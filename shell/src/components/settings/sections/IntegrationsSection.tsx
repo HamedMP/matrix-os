@@ -10,6 +10,8 @@ import {
   IntegrationsUnavailableError,
   INTEGRATIONS_UNAVAILABLE_NOTICE,
   PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE,
+  STUDIO_INTEGRATIONS_UNAVAILABLE_NOTICE,
+  STUDIO_PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE,
   type ConnectedService,
 } from "./integrations-helpers";
 import { GITHUB_DEVELOPER_SERVICE_ID, GmailConnectionChoice, useGmailConnectionChoice, IntegrationMarketplace, withGithubDeveloperCatalogEntry } from "@matrix-os/ui";
@@ -24,8 +26,10 @@ import { ShellExternalMcpApprovalsSection } from "@/components/ShellExternalMcpA
 const GATEWAY = getGatewayUrl();
 
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- the available/connected lists, load/error flags, and the many independent per-action progress flags (connecting, disconnecting, checkingStatus, renaming, etc.) are distinct UI concerns, not a single cohesive state machine; a reducer would not simplify them.
-export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal, preselectService = null, onPreselectShown }: {
+export function IntegrationsSection({ active = true, onOpenGithubDisconnectTerminal, preselectService = null, onPreselectShown, studio = false }: {
   active?: boolean;
+  /** Studio Settings (Figma 3g.4): the breadcrumb names the page and MCP lives on MCP & connectors. */
+  studio?: boolean;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   /** D29: the service an app sent the owner here for (settings://integrations?connect=…). */
   preselectService?: string | null;
@@ -438,20 +442,20 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
   };
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-8">
-      <div className="flex items-start justify-between gap-4">
-        <div>
+    <div className={studio ? "mx-connect-page" : "max-w-4xl mx-auto p-6 space-y-8"}>
+      <div className={studio ? "mx-connect-page__bar" : "flex items-start justify-between gap-4"}>
+        {studio ? null : <div>
           <h2 className="text-lg font-semibold">Connect Apps</h2>
           <p className="text-sm text-muted-foreground mt-1">
             Connect apps to let Matrix work across your tools.
           </p>
-        </div>
+        </div>}
         {!loading ? <button
           type="button"
           onClick={handleRefresh}
           disabled={refreshing}
           title="Pull latest state from Pipedream. Useful if you just finished OAuth in another tab and don't see the connection yet."
-          className="shrink-0 rounded-md border border-border/60 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-border transition-colors disabled:opacity-50"
+          className={studio ? "mx-connect-page__refresh" : "shrink-0 rounded-md border border-border/60 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-border transition-colors disabled:opacity-50"}
         >
           {refreshing ? "Refreshing..." : "Refresh"}
         </button> : null}
@@ -471,19 +475,22 @@ export function IntegrationsSection({ active = true, onOpenGithubDisconnectTermi
                 </div>
               ) : null}
               {!loading && appsUnavailable ? (
-                <p role="status" className="rounded-lg border border-border/60 px-4 py-3 text-sm text-muted-foreground">
-                  {appsUnavailable === "preview" ? PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE : INTEGRATIONS_UNAVAILABLE_NOTICE}
+                <p role="status" className={studio ? "mx-connect-page__notice" : "rounded-lg border border-border/60 px-4 py-3 text-sm text-muted-foreground"}>
+                  {studio
+                    ? (appsUnavailable === "preview" ? STUDIO_PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE : STUDIO_INTEGRATIONS_UNAVAILABLE_NOTICE)
+                    : (appsUnavailable === "preview" ? PREVIEW_INTEGRATIONS_UNAVAILABLE_NOTICE : INTEGRATIONS_UNAVAILABLE_NOTICE)}
                 </p>
               ) : null}
 
               {!loading ? <ConnectedIntegrationAccounts {...{ connected, available, renamingId, renameDraft, savingRename, checkingStatus, confirmDisconnect, disconnecting, setRenameDraft, setRenamingId, setConfirmDisconnect, handleRename, handleCheckStatus, handleDisconnect }} /> : null}
-              <IntegrationMarketplace services={services} connectedIds={connectedIds} connectingId={connecting}
+              <IntegrationMarketplace variant={studio ? "studio" : "default"}
+                expiredIds={connected.filter(connection => connection.status === "expired").map(connection => connection.service)} services={services} connectedIds={connectedIds} connectingId={connecting}
                 preselectId={preselectService} {...(onPreselectShown ? { onPreselectShown } : {})}
                 rowPresentation={service => service.id === GITHUB_DEVELOPER_SERVICE_ID ? developer : undefined}
                 onConnect={id => { if (id === "gmail") gmailChoice.request(method => void handleConnect(id, undefined, method)); else if (id !== GITHUB_DEVELOPER_SERVICE_ID) void handleConnect(id); }} />
-              {!loading ? <McpStatusPanel /> : null}
-              {!loading ? <CustomMcpServersPanel connectedApps={connected} appNames={Object.fromEntries(available.map(service => [service.id, service.name]))} /> : null}
-              {!loading ? <ShellExternalMcpApprovalsSection /> : null}
+              {!loading && !studio ? <McpStatusPanel /> : null}
+              {!loading && !studio ? <CustomMcpServersPanel connectedApps={connected} appNames={Object.fromEntries(available.map(service => [service.id, service.name]))} /> : null}
+              {!loading && !studio ? <ShellExternalMcpApprovalsSection /> : null}
             </>
           );
         }}

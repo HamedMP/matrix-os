@@ -89,10 +89,12 @@ export function createChildWaitPoller(options: {
       const entry = statuses.get(refKey);
       // Only a report verifiably later than the last send settles the new task.
       // Preserve the last known report across an unavailable status read on this same turn.
-      const reportTime = entry && Date.parse(entry.reportedAt);
-      const latest = entry && verified && terminalRefKey(entry.ref) === refKey && reportTime !== undefined && Number.isFinite(reportTime)
+      // An untimed report (D58) never settles a child: it cannot show it came after the send.
+      const reportedAt = entry?.reportedAt;
+      const reportTime = reportedAt ? Date.parse(reportedAt) : undefined;
+      const latest = entry && reportedAt && verified && terminalRefKey(entry.ref) === refKey && reportTime !== undefined && Number.isFinite(reportTime)
         && (sentAt === undefined || reportTime > sentAt) ? entry : undefined;
-      const report = latest ? { status: latest.status, reportedAt: latest.reportedAt }
+      const report = latest && reportedAt ? { status: latest.status, reportedAt }
         : !entry && live && before?.sentAt === sentAt ? before?.report : undefined;
       facts.set(key, { ref: child.ref, live, incarnation, sentAt, report, reports: options.reportCounts.get(refKey) ?? 0 });
     }
