@@ -127,11 +127,12 @@ export class OfficeHomeService {
     if (input.view !== "recent" && input.view !== "pinned") throw new OfficeHomeError("unavailable");
     const after = input.cursor ? decodeOfficeHomeCursor(input.cursor) : undefined;
     return withinOfficeHomeDeadline(deadline, async () => {
-      const [page, pinned] = await Promise.all([
+      // The rows and the pin state come from one statement, so they describe the same instant.
+      const [page] = await Promise.all([
         this.options.repository.page(ownerId, input.app, input.view as "recent" | "pinned", { limit: input.limit, ...(after ? { after } : {}), ...(input.source ? { source: input.source } : {}) }),
-        this.options.repository.pinState(ownerId, input.app),
         this.requireHome(),
       ]);
+      const pinned = page.pins;
       // Only as many rows as fit the reply: the next page starts right after the last one kept.
       const records = withinListReply(page.records);
       const tail = records.length < page.records.length ? records.at(-1) : undefined;
