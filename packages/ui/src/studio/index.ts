@@ -1,5 +1,6 @@
 export * from "./icon-map.js";
 export * from "./use-studio-flags.js";
+export * from "./use-pane-focus.js";
 export * from "./primitives/primitive-model.js";
 export * from "./primitives/Status.js";
 export * from "./primitives/Pill.js";

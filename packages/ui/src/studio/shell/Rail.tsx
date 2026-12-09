@@ -19,7 +19,7 @@ export interface RailButtonProps extends Omit<ComponentPropsWithRef<"button">, "
 /** Figma Rail button `3031:26` (default, hover, active; badge none/dot). */
 export function RailButton({ icon: Icon, label, active, badge, onClick, shortcut, ...rest }: RailButtonProps) {
   return (
-    <button {...rest} type="button" className="st-rail-btn" aria-label={badge ? `${label}, needs you` : label} title={shortcut ? `${label} (${shortcut})` : label} aria-current={active ? "page" : undefined} onClick={onClick}>
+    <button {...rest} type="button" data-studio-nav="" className="st-rail-btn" aria-label={badge ? `${label}, needs you` : label} title={shortcut ? `${label} (${shortcut})` : label} aria-current={active ? "page" : undefined} onClick={onClick}>
       <Icon aria-hidden strokeWidth={1.75} />
       {badge ? <span className="st-rail-badge" aria-hidden /> : null}
     </button>

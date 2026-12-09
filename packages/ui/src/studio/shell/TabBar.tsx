@@ -91,6 +91,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, a
     <div
       ref={hoverCard.anchorRef}
       className="st-tab"
+      data-studio-nav=""
       data-selected={active ? "true" : undefined}
       data-pulse={pulse ? "true" : undefined}
       data-accent={mark ? mark.color : undefined}
@@ -156,7 +157,7 @@ export function TabBar({ tabs, activeId, onActivate, onClose, onNew, onMove, tra
     }
   };
   return (
-    <div className="st-tabbar">
+    <div className="st-tabbar" data-studio-nav="">
       <div className="st-tabbar-scroll" role="tablist" aria-label="Open tabs" onKeyDown={onKeyDown}>
         {tabs.map((tab, index) => (
           <Tab

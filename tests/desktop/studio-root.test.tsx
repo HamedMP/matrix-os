@@ -37,7 +37,7 @@ import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell
 import { useAppearance } from "@desktop/renderer/src/stores/appearance";
 import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
-import { activateStudioTab, openNewStudioTerminal, runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
+import { activateStudioTab, openNewStudioTerminal, runStudioShortcut, useStudioTabsView } from "@desktop/renderer/src/features/studio/studio-actions";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -205,13 +205,21 @@ describe("Electron Studio root", () => {
     outside.remove();
   });
 
-  it("tab selection hands keyboard focus from the tab button to its content", () => {
+  it("tab selection hands focus to its input, then respects later navigation until an explicit request", () => {
     useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
     useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const first = screen.getByRole("tab", { name: /a/ });
-    first.focus();
+    act(() => { first.focus(); });
     fireEvent.click(first);
+    expect(first.closest("[data-studio-nav]")).not.toBeNull();
+    const input = screen.getByRole("textbox", { name: "a input" });
+    expect(document.activeElement).toBe(input);
+    fireEvent.input(document.activeElement!, { target: { value: "unsent tab draft" } });
+    expect(input).toHaveValue("unsent tab draft");
+    act(() => { first.focus(); });
+    expect(document.activeElement).toBe(first);
+    act(() => { useStudioTabsView.getState().requestPaneFocus(); });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "a input" }));
   });
 

@@ -28,7 +28,7 @@ export function MatrixMark() {
 /** Figma Titlebar `3031:69` and signed-out Titlebar `3107:57202`. */
 export function Titlebar({ trafficLights = "none", signedIn, brand, agentSlot, actions, onToggleSidebar, sidebarCollapsed, onBack }: TitlebarProps) {
   return (
-    <header className="st-titlebar" data-traffic-lights={trafficLights}>
+    <header className="st-titlebar" data-studio-nav="" data-traffic-lights={trafficLights}>
       {brand ?? <><MatrixMark /><span className="st-titlebar-title">Matrix</span></>}
       <span className="st-titlebar-spacer" />
       {signedIn ? agentSlot : <span className="st-titlebar-signed-out">Not signed in</span>}

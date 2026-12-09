@@ -14,7 +14,7 @@ export function SetupChecklist({ facts, actions }: { facts: readonly ChecklistFa
   const progress = checklistProgress(facts);
   if (progress.allSet) return null;
   return (
-    <section className="st-checklist" aria-label="Set up Matrix">
+    <section className="st-checklist" data-studio-nav="" aria-label="Set up Matrix">
       <header className="st-checklist-head">
         <h2 className="st-checklist-heading">Set up Matrix</h2>
         <span className="st-row-meta">{`${progress.done} of ${progress.total}`}</span>
