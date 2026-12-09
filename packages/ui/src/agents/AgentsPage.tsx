@@ -234,7 +234,7 @@ function AgentsTabBody({ tab, runningSources, statusFilter, display, grouping, s
   if (tab === "running") {
     const terminals = <RunningTab key={JSON.stringify(scope)} workingOnly={statusFilter === "working"} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} />;
     return <div className="min-h-0 flex-1 overflow-y-auto">{runningSources && display.view === "cards" && !display.selecting && !statusFilter
-      ? <RunningSources key={scope} scope={scope} store={store}>{terminals}</RunningSources> : terminals}</div>;
+      ? <RunningSources scope={scope} store={store}>{terminals}</RunningSources> : terminals}</div>;
   }
   return <ActivityView needsYouOnly={statusFilter === "needs-you"} onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} blockedActions={blockedActions} />;
 }

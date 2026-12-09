@@ -5,7 +5,7 @@
  */
 import { z } from "zod/v4";
 import { StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
-import { CanonicalChatNavigationResponseSchema, TerminalWorkspaceSchema } from "@matrix-os/contracts";
+import { type CanonicalChatNavigationResponse, TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
@@ -22,6 +22,7 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface AgentsTransport {
   request(path: string, init: RequestInit): Promise<Response>;
+  chatNavigation?(signal: AbortSignal): Promise<CanonicalChatNavigationResponse>;
   /** Absolute ws(s) URL for a gateway path, with whatever auth the surface needs. */
   socketUrl(path: string): string | Promise<string>;
   createSocket?(url: string): AgentsSocket;
@@ -178,13 +179,12 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       (value) => AgentNodeSchema.parse((value as { node?: unknown }).node));
   }
 
+  const { chatNavigation } = transport;
   return {
-    chatRuns(signal) {
-      return request("/api/chat-navigation?version=1&lifecycle=active&limit=1000", { method: "GET" }, (value) => {
-        const { items, truncated } = CanonicalChatNavigationResponseSchema.parse(value);
-        return { chats: items.filter(item => item.activeRun).map(({ chat }) => ({ id: chat.id, title: chat.title })), truncated };
-      }, signal);
-    },
+    chatRuns: chatNavigation ? async signal => {
+      const { items, truncated } = await chatNavigation(signal);
+      return { chats: items.filter(item => item.activeRun).map(({ chat }) => ({ id: chat.id, title: chat.title })), truncated };
+    } : undefined,
     inbox: {
       stall(itemId, signal) {
         return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);
