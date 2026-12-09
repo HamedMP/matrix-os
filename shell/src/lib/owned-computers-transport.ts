@@ -10,7 +10,13 @@ const REQUEST_TIMEOUT_MS = 10_000;
 export function createOwnedComputersFetchTransport(getBearer: (() => Promise<string | null>) | null): OwnedComputersTransport {
   async function send(path: string, init: RequestInit & { signal?: AbortSignal }): Promise<Response> {
     const bearer = getBearer ? await getBearer() : null;
-    if (getBearer && !bearer) throw new Error("Sign in required");
+    if (getBearer && !bearer) {
+      // A local preview door authenticates this one read upstream. All writes still require Clerk.
+      const devInventoryRead = init.method === "GET" && path === "/api/auth/owned-computers"
+        && typeof document !== "undefined" && document.documentElement.dataset.matrixDevOwnerInventory === "1"
+        && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+      if (!devInventoryRead) throw new Error("Sign in required");
+    }
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const response = await fetch(path, {
       ...init,
