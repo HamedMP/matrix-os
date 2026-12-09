@@ -1,6 +1,6 @@
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAgentsMissionClient } from "../../../packages/client/src/agents/mission-client.js";
+import { createAgentsMissionClient, createMissionHumanTransport } from "../../../packages/client/src/agents/mission-client.js";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { createBoardService } from "../../../packages/gateway/src/agents/mission/board-service.js";
 import { bootstrapMissionDatabase, type MissionDatabase } from "../../../packages/gateway/src/agents/mission/database.js";
@@ -52,8 +52,8 @@ describe("agents mission App OS operations", () => {
     const move = { nodeIds: ["n1"], to: { harness: "codex", accountId: "a" }, clientRequestId: "6f1c3b9e-2b7a-4c1e-9d55-1b2a3c4d5e6f" };
     expect(await call("agents.moves.start", move, token)).toMatchObject({ ok: false, error: { code: "denied" } });
     expect(await call("agents.capacity.createJobComputer", { quoteId: "q", clientRequestId: move.clientRequestId }, token)).toMatchObject({ ok: false, error: { code: "denied" } });
-    // No move runner wired yet: nothing starts.
-    expect(await call("agents.moves.start", move)).toMatchObject({ ok: false, error: { code: "unavailable" } });
+    // Human-only acts are served on /api/agents/mission/* (browser proof); a JWT on the App OS path is refused.
+    expect(await call("agents.moves.start", move)).toMatchObject({ ok: false, error: { code: "denied" } });
     expect(await call("agents.goals.get", { goalId: "nope" })).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 });
@@ -71,5 +71,17 @@ describe("createAgentsMissionClient", () => {
     expect(await client.moves.list()).toEqual([{ id: "m1" }]);
     expect(await client.refs.search({ q: "ws9" })).toEqual([{ label: "x" }]);
     expect(agents.refs.search).toHaveBeenCalledWith({ q: "ws9" }, undefined);
+  });
+
+  // Fault: a human-only act sent over the App OS path, or a gateway error shown as text.
+  it("sends human-only acts to the agents routes, fails closed without a transport, and maps errors to codes", async () => {
+    const approvalId = "6f1c3b9e-2b7a-4c1e-9d55-1b2a3c4d5e6f";
+    await expect(createAgentsMissionClient({ agents: {} } as never).activity.decide({ approvalId, decision: "deny" })).rejects.toThrow("unavailable");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ result: { decided: true } }), { status: 200 }));
+    const client = createAgentsMissionClient({ agents: {} } as never, createMissionHumanTransport({ fetch: fetchMock as never }));
+    expect(await client.activity.decide({ approvalId, decision: "deny" })).toEqual({ decided: true });
+    expect(fetchMock).toHaveBeenCalledWith("/api/agents/mission/activity/decide", expect.objectContaining({ method: "POST", credentials: "include" }));
+    const refused = createMissionHumanTransport({ fetch: (async () => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 })) as never });
+    await expect(refused("activity/decide", {})).rejects.toThrow("denied");
   });
 });

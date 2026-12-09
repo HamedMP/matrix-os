@@ -75,7 +75,7 @@ describe("CommandKindClassifier (MC-5.1)", () => {
 describe("permission rules (MC-5)", () => {
   it("makes a rule from a pending prompt, approves it once through the decision port, and matches the next prompt", async () => {
     await addNode("node-ux", "ux-pass");
-    const approvalId = await addApproval("node-ux", "pnpm vitest run tests/ui/agents");
+    const approvalId = await addApproval("node-ux", "Bash: pnpm vitest run tests/ui/agents");
     const decide = vi.fn().mockResolvedValue({});
     const rules = createRulesService({ db, decisions: { decide }, now });
     const rule = await rules.create(OWNER, { approvalId, scope: "agent" }, "studio");
@@ -102,7 +102,7 @@ describe("permission rules (MC-5)", () => {
 
   it("removes the rule again when the approval could not be decided", async () => {
     await addNode("node-ux", "ux-pass");
-    const approvalId = await addApproval("node-ux", "pnpm lint");
+    const approvalId = await addApproval("node-ux", "Bash: pnpm lint");
     const rules = createRulesService({ db, decisions: { decide: vi.fn().mockRejectedValue(new Error("stale")) }, now });
     await expect(rules.create(OWNER, { approvalId, scope: "agent" }, "studio")).rejects.toThrow("stale");
     expect((await rules.list(OWNER)).rules).toHaveLength(0);
@@ -111,11 +111,11 @@ describe("permission rules (MC-5)", () => {
   it("revokes only at the revision the caller saw, and expires idle rules", async () => {
     await addNode("node-ux", "ux-pass");
     const rules = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now });
-    const rule = await rules.create(OWNER, { approvalId: await addApproval("node-ux", "pnpm lint"), scope: "agent" }, "studio");
+    const rule = await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm lint"), scope: "agent" }, "studio");
     await expect(rules.revoke(OWNER, { ruleId: rule.id, baseRevision: 3 })).rejects.toMatchObject({ code: "stale_revision" });
     expect((await rules.revoke(OWNER, { ruleId: rule.id, baseRevision: 0 })).rules).toHaveLength(0);
     const later = createRulesService({ db, decisions: { decide: vi.fn().mockResolvedValue({}) }, now: () => new Date(NOW.getTime() + 31 * 86_400_000) });
-    await rules.create(OWNER, { approvalId: await addApproval("node-ux", "pnpm build"), scope: "agent" }, "studio");
+    await rules.create(OWNER, { approvalId: await addApproval("node-ux", "Bash: pnpm build"), scope: "agent" }, "studio");
     expect(await later.expire(OWNER)).toBe(1);
   });
 });
