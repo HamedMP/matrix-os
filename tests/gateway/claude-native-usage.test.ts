@@ -7,6 +7,18 @@ import { createClaudeNativeCredentialReader } from "../../packages/gateway/src/a
 const now = new Date("2026-10-07T15:00:00Z");
 const raw = { five_hour: { utilization: 3, resets_at: "2026-10-07T20:10:00.152986+00:00" }, seven_day: { utilization: 14, resets_at: "2026-10-12T13:00:00Z" } };
 const homes: string[] = [];
+it("reads named weekly limits when the provider omits model IDs and ignores duplicate and malformed entries", () => {
+  const limit = { kind: "weekly_scoped", percent: 44.12, resets_at: "2026-10-12T13:00:00Z",
+    scope: { model: { id: null, display_name: "Fable" } } };
+  const usage = normalizeClaudeNativeUsage({ ...raw, limits: [
+    { ...limit, percent: "42" }, limit, limit,
+    { ...limit, scope: { model: { display_name: "All models" } } },
+    { ...limit, scope: { model: { display_name: "raw@example.test" } } },
+  ] }, now);
+  expect(usage?.windows?.map(window => window.id)).toEqual(["five_hour", "seven_day", "seven_day_fable"]);
+  expect(usage?.windows?.at(-1)).toEqual({id: "seven_day_fable", label: "Fable weekly",
+    usedBasisPoints: 4412, resetsAt: "2026-10-12T13:00:00.000Z"});
+});
 afterEach(async () => { await Promise.all(homes.splice(0).map(home => rm(home, {recursive:true,force:true}))); });
 async function fixture(clock: () => Date = () => now) {
  const home = await mkdtemp(join(tmpdir(), "claude-usage-")); homes.push(home);
@@ -41,11 +53,14 @@ it("reads a fresh inference credential only with the native inference scope", as
  expect(f.fetcher).not.toHaveBeenCalled();
 });
 it("reads quota server-side, coalesces reads, and retains only normalized data", async () => {
- const f=await fixture(); const [a,b]=await Promise.all([f.read(),f.read()]);
+ const f=await fixture();
+ f.fetcher.mockResolvedValueOnce(Response.json({...raw, account_note:"private-fixture-marker"}));
+ const [a,b]=await Promise.all([f.read(),f.read()]);
  expect(a?.usage?.usedBasisPoints).toBe(300); expect(b).toEqual(a);
  expect(f.fetcher).toHaveBeenCalledOnce();
  expect(f.fetcher).toHaveBeenCalledWith("https://api.anthropic.com/api/oauth/usage",expect.objectContaining({redirect:"error",signal:expect.any(AbortSignal),headers:expect.objectContaining({Authorization:"Bearer fixture-secret"})}));
- expect(JSON.stringify(a)).not.toMatch(/fixture-secret|accessToken|seven_day/);
+ expect(a?.usage.windows?.find(window => window.id === "seven_day")?.usedBasisPoints).toBe(1400);
+ expect(JSON.stringify(a)).not.toMatch(/fixture-secret|accessToken|private-fixture-marker|utilization|resets_at/);
  expect(await a?.isCurrent()).toBe(true);
  await writeFile(f.path,JSON.stringify({...f.credentials,claudeAiOauth:{...f.credentials.claudeAiOauth,accessToken:"replacement"}}));
  expect(await a?.isCurrent()).toBe(false);
