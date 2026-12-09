@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
 import { sql, type Kysely, type Transaction } from "kysely";
-import type { RegisterWaitEdgeRequest, WaitEdge, WaitGraph } from "@matrix-os/contracts/agents-orchestration";
+import { PREVENTED_WAIT_SOURCE_REF, type RegisterWaitEdgeRequest, type WaitEdge, type WaitGraph } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsDatabase } from "./database.js";
 import { appendAgentEvent } from "./events.js";
 import { AgentsError } from "./errors.js";
@@ -163,9 +163,9 @@ export function createWaitGraphService(options: {
         names.set(target, edge.target.name);
         const cycle = waiter === target ? [waiter, waiter] : findCycle(rows.map((row) => ({ from: vertex(row.waiter_kind, row.waiter_id), to: vertex(row.target_kind, row.target_id) })), waiter, target);
         if (cycle) {
-          // Names only (spec LIV-4); the new wait is refused and nothing is stored.
+          // Finish the graph transaction without inserting the edge. Reporting the rejection cannot admit it.
           capture("agents_wait_cycle", { length: Math.max(1, cycle.length - 1) });
-          throw new AgentsError("wait_cycle", { cycle: boundedCycle(cycle.map((entry) => names.get(entry) ?? "agent")) });
+          return new AgentsError("wait_cycle", { cycle: boundedCycle(cycle.map((entry) => names.get(entry) ?? "agent")) });
         }
         const row = await trx.insertInto("agent_wait_edges").values({
           id: randomUUID(), owner_id: ownerId, waiter_kind: edge.waiter.kind, waiter_id: edge.waiter.id, waiter_name: edge.waiter.name,
@@ -174,6 +174,18 @@ export function createWaitGraphService(options: {
         }).returningAll().executeTakeFirstOrThrow();
         return toEdge(row);
       });
+      if (result instanceof AgentsError) {
+        try {
+          await inbox.upsert(ownerId, {
+            source: "watchdog", sourceRef: PREVENTED_WAIT_SOURCE_REF, kind: "info", title: "Wait blocked · 409 wait_cycle",
+            preview: `${edge.waiter.name} → ${edge.target.name} rejected before the new wait began.`,
+            computerId: options.computerId, target: { kind: "none" }, actions: [{ type: "dismiss", label: "Dismiss" }],
+          });
+        } catch (error: unknown) {
+          console.warn("[agents] prevented wait could not be reported:", error instanceof Error ? error.name : "unknown_error");
+        }
+        throw result;
+      }
       return result;
     },
 

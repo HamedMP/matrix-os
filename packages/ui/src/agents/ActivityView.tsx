@@ -8,7 +8,7 @@ import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { ActivityFilters, emptyFilterLabel, type ActivityFilter } from "./ActivityFilters.js";
-import { ActivityWatchdogRow } from "./ActivityWatchdogRow.js";
+import { ActivityWatchdogRow, isPreventedWait, PreventedWaitRow } from "./ActivityWatchdogRow.js";
 import { InboxRow } from "./InboxRow.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 import { UndoBar } from "./ActivityInbox.js";
@@ -36,11 +36,12 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   const now = useNow();
   const rows = useMemo(() => inboxRows(computers), [computers]);
   const summary = summarizeInbox(computers);
-  const expanded = rows.some(isWatchdogRow) || summary.kind === "partial" ||
+  const expanded = rows.some(row => isWatchdogRow(row) || isPreventedWait(row)) || summary.kind === "partial" ||
     (summary.kind === "items" && summary.unreachable.length > 0);
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const activeFilter = expanded ? filter : "all";
-  const visible = useMemo(() => activeFilter === "all" ? rows : rows.filter(row => row.item.kind === activeFilter), [activeFilter, rows]);
+  const visible = useMemo(() => activeFilter === "all" ? rows : rows.filter(row =>
+    row.item.kind === activeFilter || (activeFilter === "deadlock" && isPreventedWait(row))), [activeFilter, rows]);
   const grouped = useMemo(() => groups(visible), [visible]);
   const ordered = useMemo(() => grouped.flatMap((group) => group.rows), [grouped]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -79,6 +80,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   function rowButton(row: InboxRowModel) {
     const key = inboxRowKey(row);
     const select = () => setSelectedKey(key);
+    if (isPreventedWait(row)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
     if (expanded && isWatchdogRow(row)) return <Fragment key={key}><ActivityWatchdogRow row={row} now={now}
       selected={row === selected} onSelect={select} cycleActionsRef={setCycleActionsTarget}
       onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />

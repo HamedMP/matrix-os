@@ -1,10 +1,27 @@
-import { Clock, TriangleAlert } from "lucide-react";
+import { CircleAlert, Clock, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import type { InboxActionType } from "@matrix-os/contracts/agents-orchestration";
+import { PREVENTED_WAIT_SOURCE_REF, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
 import { border, muted } from "./agent-styles.js";
 import { formatAge, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_STYLE } from "./inbox-presentation.js";
+
+export function isPreventedWait({ item }: InboxRowModel): boolean {
+  return item.source === "watchdog" && item.kind === "info" && item.sourceRef === PREVENTED_WAIT_SOURCE_REF;
+}
+
+export function PreventedWaitRow({ row, selected, onSelect }: { row: InboxRowModel; selected: boolean; onSelect(): void }) {
+  return <button type="button" onClick={onSelect} aria-current={selected ? "true" : undefined}
+    data-testid="agents-inbox-row" data-item-id={row.item.id}
+    className="flex flex-col gap-2 rounded-[10px] border p-4 text-left text-xs focus-visible:ring-2" style={border}>
+    <span className="flex w-full items-center gap-2">
+      <CircleAlert aria-hidden size={14} style={{ color: DOT.stalled }} />
+      <strong className="min-w-0 flex-1">{row.item.title}</strong>
+      <span className="rounded px-1.5 py-0.5" style={PILL_STYLE.info}>Prevented</span>
+    </span>
+    <span style={muted}>{row.item.preview}</span>
+  </button>;
+}
 
 export function ActivityWatchdogRow({ row, selected, now, onSelect, onAction, onShowCycle, cycleActionsRef }: {
   row: InboxRowModel; selected: boolean; now: number;

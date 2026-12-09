@@ -45,9 +45,17 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
     }).execute();
   }
   expect((await services.waitGraph.sweep(OWNER)).deadlocks).toBe(2);
+  const waiter = { kind: "node" as const, id: "another", name: "Another agent" };
+  await expect(services.waitGraph.register(OWNER, { waiter, target: waiter, reason: "wait" })).rejects.toMatchObject({ code: "wait_cycle" });
   store.start();
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
   await screen.findByRole("button", { name: /c → d → c|d → c → d/ });
+  const filters = within(screen.getByRole("group", { name: "Activity filters" }));
+  fireEvent.click(filters.getByRole("button", { name: "Deadlock" }));
+  expect(filters.getByRole("button", { name: "Deadlock · 2" })).toBeVisible();
+  const prevented = within(screen.getByRole("button", { name: /Wait blocked · 409 wait_cycle/ }));
+  expect(prevented.getByText("Prevented")).toBeVisible();
+  expect(prevented.getByText(/Another agent → Another agent/)).toBeVisible();
   const selectedRow = inboxRows(store.getSnapshot()).find(entry => /c → d|d → c/.test(entry.item.preview ?? ""))!;
   const openInbox = vi.fn();
   const openSource = vi.fn();
