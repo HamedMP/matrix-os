@@ -210,7 +210,7 @@ export const CertificateSchema = z.strictObject({
   lessonCount: z.number().int().positive().max(50),
   issuedAt: Timestamp,
   state: z.enum(["private", "published", "revoked"]),
-  /** Set only while published: `/cert/<slug>` (128-bit random slug). */
+  /** Set only while published: the platform verify page for a 128-bit random slug. */
   verifyUrl: z.string().url().max(512).nullable(),
   /** 30-day history impact (Figma 86.7). Private to the owner; never on the public page. */
   impact: z.array(CertificateImpactSchema).max(8),
@@ -275,3 +275,4 @@ export type AcademyErrorCode = z.infer<typeof AcademyErrorCodeSchema>;
 
 export * from "./org.js";
 export * from "./workshops.js";
+export * from "./catalog.js";
