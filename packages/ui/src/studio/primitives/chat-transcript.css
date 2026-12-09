@@ -96,3 +96,15 @@
 [data-studio-active] [data-chat-thread] .group\/ws5msg:has(.is-user) > div:has(> [data-testid="message-action-bar"]) { left: auto; right: 0; }
 [data-studio-active] [data-chat-thread] .group\/ws5msg:hover > div:has(> [data-testid="message-action-bar"]),
 [data-studio-active] [data-chat-thread] .group\/ws5msg > div:has(> [data-testid="message-action-bar"]):focus-within { pointer-events: auto; }
+
+/* MessageActionBar (packages/ui/src/chat/MessageActionBar.tsx): icon-only outside Studio; Figma 34.12 labels
+   each action in the Studio toolbar ("Fork", "Rewind", "Reply", "Copy"). */
+.message-action-label { display: none; }
+[data-studio-active] [data-testid="message-action-bar"] { gap: 2px; }
+[data-studio-active] [data-testid="message-action-bar"] .message-action-btn {
+  width: auto; height: 24px; gap: 4px; padding: 0 6px; border-radius: var(--studio-radius-sm, 6px);
+  color: var(--studio-text-primary); font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking);
+}
+[data-studio-active] [data-testid="message-action-bar"] .message-action-btn svg { width: 12px; height: 12px; color: var(--studio-text-muted); }
+[data-studio-active] [data-testid="message-action-bar"] .message-action-btn:hover { background: var(--studio-surface-hover); }
+[data-studio-active] [data-testid="message-action-bar"] .message-action-label { display: inline; }
