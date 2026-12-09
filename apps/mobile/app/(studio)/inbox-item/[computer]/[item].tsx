@@ -4,14 +4,16 @@ import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet } from "react-native-unistyles";
 
+import { AlwaysAllowSheet } from "@/components/fleet/AlwaysAllowSheet";
 import { MApprovalCard } from "@/components/m/ApprovalCard";
 import { MBanner } from "@/components/m/Banner";
 import { MEmptyState } from "@/components/m/EmptyState";
 import { Button, Icon, PressableScale } from "@/components/ui";
 import { BackIcon } from "@/components/ui/icons";
 import { elsewhereMessage, optionLabel } from "@/lib/inbox/decide";
+import { useHomeMissionActivity } from "@/lib/fleet/use-home-fleet";
 import { useInboxContext } from "@/lib/inbox/inbox-context";
-import type { MergedInboxItem } from "@/lib/inbox/model";
+import { pendingPermissionFor, type MergedInboxItem } from "@/lib/inbox/model";
 import { parseInboxItemParams } from "@/lib/inbox/routes";
 import { AnalyticsMask } from "@/lib/analytics";
 import { mTokens } from "@/lib/m-tokens";
@@ -42,6 +44,17 @@ export default function InboxItemRoute() {
   // After a decision the refresh may drop the row; keep showing it while Undo is possible.
   const item = live ?? (parsed ? decidedItem(parsed.computerId, parsed.itemId) : undefined);
   const view = item ? viewOf(item) : undefined;
+  // M17.4: Always allow, when mission control knows the pending permission behind this approval.
+  const mission = useHomeMissionActivity();
+  const [alwaysAllow, setAlwaysAllow] = useState(false);
+  const pending = item?.approval ? pendingPermissionFor(mission.approvals, item.approval.approvalId) : null;
+  const allow = async (scope: "agent" | "project") => {
+    if (!pending || !mission.home) return;
+    await mission.createRule(pending, scope);
+    setAlwaysAllow(false);
+    void inbox.refresh();
+    router.back();
+  };
   const computerState = parsed ? inbox.states[parsed.computerId] : undefined;
   const openSession = () => {
     if (item?.sessionRef) router.push(sessionHref(item.computerId, item.sessionRef) as never);
@@ -89,7 +102,12 @@ export default function InboxItemRoute() {
               onDecide={(option) => void decide(item, option)}
               onOpen={openSession}
             />
-          ) : !item.approval ? (
+          ) : null}
+          {item.approval && pending && mission.home && !isOffline(item.computerId) && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
+            <Button testID="inbox-item-always-allow" label="Always allow…" variant="ghost" fullWidth onPress={() => setAlwaysAllow(true)} />
+          ) : null}
+          {pending ? <AlwaysAllowSheet visible={alwaysAllow} pending={pending} onClose={() => setAlwaysAllow(false)} onAllow={allow} /> : null}
+          {!item.approval ? (
             // An expired approval becomes a question that keeps its request as the preview: never record it.
             <MaskedView testID="inbox-item-private" style={styles.ask}>
               <Text accessibilityRole="header" style={styles.title}>{item.title}</Text>

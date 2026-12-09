@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react-native";
 
 import { inboxQueryKey } from "../../lib/inbox/use-inbox";
 
+jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeMissionActivity: () => ({ home: null, needsYou: [], approvals: [] }) }));
 jest.mock("expo-router", () => ({ useLocalSearchParams: () => ({ computer: "a:primary", item: "inb_1" }), useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
 let mockState: { kind: string } = { kind: "loading" };
 let mockNeedsYou: unknown[] = [];

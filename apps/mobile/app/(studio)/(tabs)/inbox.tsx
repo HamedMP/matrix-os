@@ -5,7 +5,7 @@ import { pushBlockedRow, type PushPermission } from "@matrix-os/contracts/mobile
 
 import { InboxScreen } from "@/components/inbox/InboxScreen";
 import { MoveAgentSheet } from "@/components/fleet/MoveSheet";
-import { useHomeFleet, useHomeMissionNeedsYou } from "@/lib/fleet/use-home-fleet";
+import { useHomeFleet, useHomeMissionActivity } from "@/lib/fleet/use-home-fleet";
 import { useInboxContext } from "@/lib/inbox/inbox-context";
 import { readPushPermission } from "@/lib/push-permission-timing";
 
@@ -13,7 +13,7 @@ export default function InboxTab() {
   const { inbox, computerCount, viewOf } = useInboxContext();
   const router = useRouter();
   const { home, snapshot } = useHomeFleet();
-  const missionItems = useHomeMissionNeedsYou();
+  const missionItems = useHomeMissionActivity().needsYou;
   // M17.3: the agent whose Move sheet is open. Sign in opens Agents and providers.
   const [moving, setMoving] = useState<string | null>(null);
   const openFleet = () => { if (home) router.push(`/fleet/${encodeURIComponent(home.id)}` as never); };

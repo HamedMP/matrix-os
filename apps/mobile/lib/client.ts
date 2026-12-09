@@ -33,11 +33,13 @@ import {
   MobileFleetSnapshotSchema,
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
+  alwaysAllowRequest,
   moveRequestFor,
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
-  type MobileNeedsYouItem,
+  type MobileMissionActivity,
+  type MobilePendingPermission,
   Ws4NodesListSchema,
   Ws6RabbitListSchema,
   Ws8JobSchema,
@@ -156,8 +158,10 @@ export interface ComputerClient {
     spawn(request: SpawnRequest): Promise<SpawnResult>;
     // swarm-stub: WS-4 mission control `agents.fleet.get` (draft #4264), `POST /api/v1/agents.fleet.get`.
     fleet(): Promise<MobileFleetSnapshot>;
-    // swarm-stub: WS-4 `agents.activity.get` (draft #4264) → its Needs-you items, `POST /api/v1/agents.activity.get`.
-    needsYou(): Promise<MobileNeedsYouItem[]>;
+    // swarm-stub: WS-4 `agents.activity.get` (draft #4264): Needs-you items and pending permissions, `POST /api/v1/agents.activity.get`.
+    activity(): Promise<MobileMissionActivity>;
+    // swarm-stub: WS-4 `agents.rules.create` (draft #4264). Native adds the mobile_action proof when WS-4 specifies it.
+    createRule(pending: MobilePendingPermission, scope: "agent" | "project"): Promise<void>;
     // swarm-stub: WS-4 `agents.moves.{options,start}` (draft #4264).
     moveOptions(nodeId: string): Promise<MobileMoveOptions>;
     startMove(nodeId: string, option: MobileMoveOption): Promise<void>;
@@ -369,9 +373,13 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           const entry = await entryOf();
           return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.fleet.get", { method: "POST", body: {} }, (value) => MobileFleetSnapshotSchema.parse(value));
         },
-        needsYou: async () => {
+        activity: async () => {
           const entry = await entryOf();
-          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.activity.get", { method: "POST", body: {} }, (value) => MobileMissionActivitySchema.parse(value).needsYou);
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.activity.get", { method: "POST", body: {} }, (value) => MobileMissionActivitySchema.parse(value));
+        },
+        createRule: async (pending, scope) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.rules.create", { method: "POST", body: alwaysAllowRequest(pending, scope) }, () => undefined);
         },
         moveOptions: async (nodeId) => {
           const entry = await entryOf();

@@ -16,7 +16,7 @@ let mockPermission: "granted" | "denied" = "granted";
 jest.mock("@/lib/push-permission-timing", () => ({ readPushPermission: async () => mockPermission }));
 let mockInbox: unknown = null;
 jest.mock("@/lib/inbox/inbox-context", () => ({ useInboxContext: () => ({ inbox: mockInbox, computerCount: 2, viewOf: () => undefined }) }));
-jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeFleet: () => ({ home: null, snapshot: null }), useHomeMissionNeedsYou: () => [] }));
+jest.mock("@/lib/fleet/use-home-fleet", () => ({ useHomeFleet: () => ({ home: null, snapshot: null }), useHomeMissionActivity: () => ({ home: null, needsYou: [], approvals: [] }) }));
 
 const NOW = Date.now();
 const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
