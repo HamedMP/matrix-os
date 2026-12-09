@@ -11,6 +11,7 @@ import { InfoTip, SectionError, SectionLoading } from "../studio-section/Section
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { age, GOAL_STATE_STATUS, layerStateLine, money } from "./board-model.js";
 import { useMissionAction } from "./use-mission-action.js";
+import { useLiveRefresh } from "./use-live-refresh.js";
 
 const QA_LABEL = { web_desktop: "Web Desktop", electron: "Electron", web_canvas: "Web Canvas", mobile: "Mobile" } as const;
 const CHILD_STATUS = { working: "working", blocked: "needs-you", finished_unread: "done", failed: "failed", done: "done" } as const;
@@ -123,7 +124,7 @@ const QA_MARK = { pass: "✓", fail: "✗", not_reported: "—" } as const;
 
 function ChildRow({ child, onOpenAgent }: { child: GoalDetail["children"][number]; onOpenAgent: OpenAgent }) {
   return (
-    <li>
+    <li className="ph-no-capture">
       <button type="button" className="mc-child" style={{ width: "100%" }} data-state={child.state} onClick={() => onOpenAgent(child.nodeId)}>
         <span className="mc-row"><Status status={CHILD_STATUS[child.state]} /><span className="mc-title">{child.label}</span><span className="mc-row-end">{CHILD_STATE_TEXT[child.state]}</span></span>
         <span className="mc-row sx-meta">
@@ -142,7 +143,8 @@ function sinceText(prefix: string, at: string | null, now: Date): string {
 
 function DrawerBody({ client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
   const { goal, stall, layers, findings, qa, children, sources, archive } = detail;
-  const stalledChild = stall ? children.find((child) => child.label === stall.reason) ?? children[0] : undefined;
+  // Nudge and Move only target the agent the stall names; no match hides them.
+  const stalledChild = stall ? children.find((child) => child.label === stall.reason) : undefined;
   const findingsByPr = (pr: number | null) => (pr === null ? 0 : findings.filter((finding) => finding.prNumber === pr).length);
   return (
     <>
@@ -176,6 +178,7 @@ export interface GoalDrawerProps {
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
 export function GoalDrawer({ client, goalId, onClose, onOpenAgent, onMove, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
+  useLiveRefresh(detail.reload, { intervalMs: 10_000, failing: detail.status === "error" });
   const goal = detail.data?.goal;
   return (
     <div className="mc-drawer" data-testid="goal-drawer">

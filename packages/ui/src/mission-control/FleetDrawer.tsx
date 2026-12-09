@@ -8,6 +8,7 @@ import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { age, money, pct, untilReset, USAGE_TONE } from "./board-model.js";
+import { useLiveRefresh } from "./use-live-refresh.js";
 
 const POLICY_TEXT = { ask: "Ask at limit · pauses safely.", hand_off: "Hand off at limit · moves automatically.", stop: "Stop at limit." } as const;
 
@@ -125,6 +126,7 @@ export interface FleetDrawerProps {
 /** Fleet drawer (Figma 85.5): usage per account in 5-hour and weekly windows, credit, per-agent share and limits. */
 export function FleetDrawer({ client, onClose, onMove, now = new Date() }: FleetDrawerProps) {
   const fleet = useSectionResource((signal) => client.fleet.get({ signal }), "fleet");
+  useLiveRefresh(fleet.reload, { intervalMs: 10_000, failing: fleet.status === "error" });
   return (
     <div className="mc-drawer" data-testid="fleet-drawer">
       <div className="mc-drawer-head">

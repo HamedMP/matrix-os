@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { LayoutList } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
-import type { CapacityOverview, GoalsListResponse, MissionActivity, Move } from "@matrix-os/contracts/agents-mission";
+import type { CapacityOverview, FleetSnapshot, GoalsListResponse, HeavyQueueItem, MissionActivity, Move } from "@matrix-os/contracts/agents-mission";
+import { PageTabs } from "../studio/primitives/PageTab.js";
 import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from "../studio-section/SectionStates.js";
 import { useSectionResource, type SectionResource } from "../studio-section/use-section-resource.js";
 import { ActivityPanels } from "./ActivityPanels.js";
@@ -11,14 +12,16 @@ import { FleetDrawer } from "./FleetDrawer.js";
 import { FleetStrip } from "./FleetStrip.js";
 import { GoalDrawer } from "./GoalDrawer.js";
 import { MissionBoard } from "./MissionBoard.js";
+import { MissionSheet } from "./MissionSheet.js";
 import { MoveDialog } from "./MoveDialog.js";
 import { HeavyQueuePanel, MovesSection } from "./RunningPanels.js";
+import { useLiveRefresh } from "./use-live-refresh.js";
 
 export type MissionTab = "board" | "running" | "activity";
-type Drawer = { kind: "goal"; goalId: string } | { kind: "fleet" } | null;
+type Drawer = { kind: "goal"; goalId: string; title: string } | { kind: "fleet" } | null;
 type OpenMove = (nodeIds: string[]) => void;
 
-const TABS: Array<{ id: MissionTab; label: string }> = [{ id: "board", label: "Board" }, { id: "running", label: "Running" }, { id: "activity", label: "Activity" }];
+const TAB_LABEL: Record<MissionTab, string> = { board: "Board", running: "Running", activity: "Activity" };
 const TERMINAL_MOVES = new Set(["done", "failed", "cancelled"]);
 
 function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob }: {
@@ -39,19 +42,24 @@ function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob }: 
   );
 }
 
-function RunningTab({ client, fleetComputers, queue, moves, now, onMove, onChanged }: {
-  client: AgentsMissionClient; fleetComputers: NonNullable<ReturnType<typeof saturatedOf>>; queue: SectionResource<Awaited<ReturnType<AgentsMissionClient["heavyQueue"]["list"]>>>;
-  moves: SectionResource<Move[]>; now: Date; onMove: OpenMove; onChanged: () => void;
+function RunningTab({ client, fleet, queue, moves, now, onMove, onChanged }: {
+  client: AgentsMissionClient; fleet: FleetSnapshot | null; queue: SectionResource<HeavyQueueItem[]>;
+  moves: SectionResource<Move[]>; now?: Date; onMove: OpenMove; onChanged: () => void;
 }) {
-  const idle = fleetComputers.length === 0 && moves.data?.length === 0;
+  if (!moves.data) {
+    // P2-4: never a blank tab; a load shows skeletons and a failure says so with Retry.
+    return moves.status === "error" ? <SectionError title="Running unavailable" onRetry={moves.reload} /> : <SectionLoading slow={moves.slow} label="Loading moves" />;
+  }
+  const saturated = fleet?.computers.filter((computer) => computer.state === "saturated") ?? [];
   return (
     <>
-      {fleetComputers.map((computer) => (
+      {saturated.map((computer) => (
         <HeavyQueuePanel key={computer.computerId} client={client} computer={computer} now={now} onChanged={onChanged}
-          items={(queue.data ?? []).filter((item) => item.computerId === computer.computerId)} />
+          items={queue.data ? queue.data.filter((item) => item.computerId === computer.computerId) : null}
+          onRetry={queue.status === "error" && !queue.data ? queue.reload : undefined} />
       ))}
-      {moves.data ? <MovesSection client={client} moves={moves.data} now={now} onMove={onMove} onChanged={moves.reload} /> : null}
-      {idle ? <p className="sx-meta">No moves or queued jobs. Running agents are on the Agents page.</p> : null}
+      <MovesSection client={client} moves={moves.data} now={now} onMove={onMove} onChanged={moves.reload} />
+      {saturated.length === 0 && moves.data.length === 0 ? <p className="sx-meta">No moves or queued jobs. Running agents are on the Agents page.</p> : null}
     </>
   );
 }
@@ -72,26 +80,10 @@ function ActivityTab({ client, capacity, activity, onMove, onOpenRules, onCapaci
   );
 }
 
-function saturatedOf(fleet: Awaited<ReturnType<AgentsMissionClient["fleet"]["get"]>> | null) {
-  return fleet?.computers.filter((computer) => computer.state === "saturated") ?? [];
-}
-
-function activeCount(activity: MissionActivity | null): number {
+/** Needs-you count for the tab badge: prompts plus structured blocked items; permission items are the prompts, guesses never count. */
+export function activityBadgeCount(activity: MissionActivity | null): number {
   if (!activity) return 0;
-  return activity.approvals.length + activity.needsYou.filter((item) => item.kind !== "maybe_input").length;
-}
-
-function Tabs({ tab, counts, onTab }: { tab: MissionTab; counts: Record<MissionTab, number | undefined>; onTab: (tab: MissionTab) => void }) {
-  return (
-    <div className="mc-tabs" role="tablist" aria-label="Mission control">
-      {TABS.map((entry) => (
-        <button key={entry.id} type="button" role="tab" className="mc-tab" aria-selected={tab === entry.id} onClick={() => onTab(entry.id)}>
-          {entry.label}
-          {counts[entry.id] ? <span className="mc-tab-count" data-tone={entry.id === "activity" ? "needs-you" : undefined}>{counts[entry.id]}</span> : null}
-        </button>
-      ))}
-    </div>
-  );
+  return activity.approvals.length + activity.needsYou.filter((item) => item.kind !== "maybe_input" && item.kind !== "permission").length;
 }
 
 export interface MissionControlAppProps {
@@ -100,13 +92,13 @@ export interface MissionControlAppProps {
   initialTab?: MissionTab;
   /** Opens Settings › Permission rules (85.9) on hosts that have Settings. */
   onOpenRules?: () => void;
-  /** Fixed clock for tests and stories. */
+  /** Fixed clock for tests and stories; live surfaces tick. */
   now?: Date;
 }
 
 /**
  * Mission control surface `__mission-control__` (Figma 85.1-85.23): Board, Running (moves, heavy queue) and Activity
- * (approvals, blocked states, memory pressure), plus agent pages opened from any of them.
+ * (approvals, blocked states, memory pressure), plus agent pages opened from any of them. Every tab refreshes while visible.
  * WS-4 follow-up: fold Board, the queue and the new Activity rows into the Agents page tabs (Running · Board · Rabbits · Activity).
  */
 export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now }: MissionControlAppProps) {
@@ -124,8 +116,12 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   const activity = useSectionResource((signal) => client.activity.get({ signal }), "activity");
   const clock = now ?? new Date();
 
+  // P1: the tab in view refreshes until the agents stream carries mission events to the client.
+  const live = { board: [board, fleet, capacity], running: [moves, queue, fleet], activity: [activity, capacity] }[tab];
+  useLiveRefresh(() => { for (const resource of live) resource.reload(); }, { enabled: agent === null, failing: live.some((resource) => resource.status === "error") });
+
   const moveDialog = (
-    <MoveDialog client={client} nodeIds={moving} onClose={() => setMoving(null)}
+    <MoveDialog key={moving?.join(",") ?? "closed"} client={client} nodeIds={moving} onClose={() => setMoving(null)}
       onMoved={() => { setMoving(null); moves.reload(); board.reload(); setTab("running"); }} />
   );
   if (agent) {
@@ -137,21 +133,36 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
     );
   }
 
-  const aside = drawer?.kind === "goal"
-    ? <GoalDrawer client={client} goalId={drawer.goalId} now={clock} onClose={() => setDrawer(null)} onOpenAgent={setAgent} onMove={setMoving} />
-    : drawer?.kind === "fleet" ? <FleetDrawer client={client} now={clock} onClose={() => setDrawer(null)} onMove={setMoving} /> : undefined;
-  const counts = { board: board.data?.program?.goalCount, running: moves.data?.filter((move) => !TERMINAL_MOVES.has(move.state)).length, activity: activeCount(activity.data) };
+  const openGoal = (goalId: string) => {
+    const title = board.data?.goals.find((goal) => goal.id === goalId)?.title ?? "Goal";
+    setDrawer((prev) => (prev?.kind === "goal" && prev.goalId === goalId ? null : { kind: "goal", goalId, title }));
+  };
+  const closeDrawer = () => setDrawer(null);
+  const counts: Record<MissionTab, number | undefined> = {
+    board: board.data?.program?.goalCount, running: moves.data?.filter((move) => !TERMINAL_MOVES.has(move.state)).length, activity: activityBadgeCount(activity.data),
+  };
+  const tabs = (
+    <PageTabs label="Mission control" value={tab} onChange={(id) => setTab(id as MissionTab)}
+      items={(Object.keys(TAB_LABEL) as MissionTab[]).map((id) => ({ id, label: counts[id] ? `${TAB_LABEL[id]} · ${counts[id]}` : TAB_LABEL[id] }))} />
+  );
   const program = board.data?.program;
   const showStrip = tab !== "activity" && fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0);
   return (
-    <div className="mc-root" style={{ height: "100%" }}>
-      <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined}
-        testId="mission-board" tabs={<Tabs tab={tab} counts={counts} onTab={setTab} />} aside={aside}>
-        {showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer({ kind: "fleet" })} onMoveAgents={setMoving} /> : null}
-        {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={(goalId) => setDrawer({ kind: "goal", goalId })} onReviewJob={setJobRequest} /> : null}
-        {tab === "running" ? <RunningTab client={client} fleetComputers={saturatedOf(fleet.data)} queue={queue} moves={moves} now={clock} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
+    <div className="mc-root">
+      <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined} testId="mission-board" tabs={tabs}>
+        {showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null}
+        {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest} /> : null}
+        {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
         {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} /> : null}
       </SectionPage>
+      {drawer?.kind === "goal" ? (
+        <MissionSheet key={drawer.goalId} label={drawer.title} onClose={closeDrawer}>
+          <GoalDrawer key={drawer.goalId} client={client} goalId={drawer.goalId} now={clock} onClose={closeDrawer} onOpenAgent={setAgent} onMove={setMoving} />
+        </MissionSheet>
+      ) : null}
+      {drawer?.kind === "fleet" ? (
+        <MissionSheet label="Fleet" onClose={closeDrawer}><FleetDrawer client={client} now={clock} onClose={closeDrawer} onMove={setMoving} /></MissionSheet>
+      ) : null}
       {moveDialog}
       <JobComputerDialog client={client} request={jobRequest} onClose={() => setJobRequest(null)} onCreated={() => { setJobRequest(null); capacity.reload(); }} />
     </div>
