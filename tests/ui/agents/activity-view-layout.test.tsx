@@ -54,6 +54,8 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" windowTitled />);
   expect(screen.queryByRole("heading", { name: "Agents" })).toBeNull();
   expect(screen.getByRole("region", { name: "Agents" }).style.background).toBe("var(--studio-surface-base, var(--card))");
+  // Activity shows agent terminal text: the page stays out of session replay.
+  expect(screen.getByRole("region", { name: "Agents" })).toHaveClass("ph-no-capture");
 
   const at = "2026-12-08T10:00:00.000Z";
   const item = ActivityInboxItemSchema.parse({
