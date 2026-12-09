@@ -112,17 +112,22 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
   );
 }
 
+/** A failed restore stays readable longer than the Undo window, and can be dismissed. */
+const FAILED_UNDO_MS = 2 * STORE_UNDO_MS;
+
 /** R-MY-4: each offer keeps its own 5 s window and shows the result of a restore. */
 function UndoToast({ undo, restore, expire }: { undo: Undo; restore(undo: Undo): void; expire(id: string): void }) {
   useEffect(() => {
-    if (undo.status !== "idle") return;
-    const timer = setTimeout(() => expire(undo.id), STORE_UNDO_MS);
+    if (undo.status === "restoring") return;
+    const timer = setTimeout(() => expire(undo.id), undo.status === "failed" ? FAILED_UNDO_MS : STORE_UNDO_MS);
     return () => clearTimeout(timer);
   }, [undo.id, undo.status, expire]);
   return (
     <div className="mxst-toast" role="status">
       {undo.status === "failed" ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
-      {undo.status !== "failed" ? <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button> : null}
+      {undo.status === "failed"
+        ? <Button variant="ghost" size="sm" onClick={() => expire(undo.id)}>Dismiss</Button>
+        : <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button>}
     </div>
   );
 }
