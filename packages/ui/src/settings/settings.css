@@ -421,3 +421,26 @@
 .mx-account-quotas__signin:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .mx-account-quotas__empty { margin: 0; padding: 14px; border-top: 1px solid var(--studio-border-default); font-size: 13px; color: var(--studio-text-muted); }
 .matrix-ap-accounts-back { gap: 6px; margin-inline-start: -8px; margin-bottom: 4px; color: var(--studio-text-muted); }
+/* Figma 3g.2 daily chart: value axis, gridlines, one area series, first / middle / last dates (UsageCharts.tsx). */
+.mx-usage-chart__plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.mx-usage-chart__axis { display: flex; flex-direction: column; justify-content: space-between; height: 160px; padding-bottom: 18px; box-sizing: content-box; }
+.mx-usage-chart__y { font-size: 11px; color: var(--muted-foreground, #6b6b6b); font-variant-numeric: tabular-nums; text-align: right; line-height: 1; transform: translateY(-50%); }
+.mx-usage-chart__y:last-child { transform: translateY(50%); }
+.mx-usage-chart__canvas svg { display: block; width: 100%; height: 160px; overflow: visible; }
+.mx-usage-chart__grid { stroke: var(--border, #e4e4e4); stroke-width: 1; }
+.mx-usage-chart__area { fill: var(--studio-text-primary, currentColor); opacity: 0.08; }
+.mx-usage-chart__line { fill: none; stroke: var(--studio-text-primary, currentColor); stroke-width: 1.5; stroke-linejoin: round; }
+.mx-usage-chart__dates { display: flex; justify-content: space-between; margin-top: 6px; }
+.mx-usage-chart__x { font-size: 11px; letter-spacing: 0.02em; color: var(--muted-foreground, #6b6b6b); }
+/* Figma 3g.2 breakdown: ranked rows, harness mark, share bar under the name, Model / Day switch. */
+.mx-usage-breakdown { margin-top: 8px; }
+.mx-usage-breakdown__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.mx-usage-breakdown__head .mx-settings-card__title { margin: 0; }
+.mx-usage-breakdown .mx-usage-models th { font-size: 12px; font-weight: 400; color: var(--muted-foreground, #6b6b6b); border-top: 0; }
+.mx-usage-breakdown .mx-usage-models td { padding-block: 12px; vertical-align: middle; }
+.mx-usage-breakdown__rank { width: 28px; color: var(--muted-foreground, #6b6b6b); }
+.mx-usage-breakdown__num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mx-usage-breakdown__name { display: inline-flex; align-items: center; gap: 8px; }
+.mx-usage-breakdown__name img { width: 14px; height: 14px; object-fit: contain; }
+.mx-usage-breakdown__bar { display: block; height: 2px; margin-top: 8px; border-radius: 1px; background: var(--studio-text-primary, currentColor); }
+.mx-usage-breakdown__bar[data-agent="claude"] { background: #d97757; }

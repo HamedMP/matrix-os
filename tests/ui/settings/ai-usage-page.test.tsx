@@ -207,3 +207,28 @@ describe("AI usage first run (L6.6)", () => {
     expect(screen.getByText("Budgets below")).toBeTruthy();
   });
 });
+
+// Figma 3g.2 `3077:27602` (lead 22:10 on QA 47834facdc): the daily chart has a value axis and dates; the breakdown is
+// ranked rows with a share and a bar, and switches between Model and Day. Faults: axis-less bars, a plain table.
+describe("AI usage chart and breakdown (3g.2)", () => {
+  const usage = [event("a", "claude-opus-5", 3_000_000), event("b", "gpt-5.5", 1_000_000)];
+
+  it("labels the daily chart's value axis and dates", async () => {
+    render(<AiUsagePage computers={computers} load={async () => snapshot(usage)} timeZone="UTC" />);
+    const chart = await screen.findByRole("figure", { name: "Daily cost" });
+    expect(chart.querySelectorAll(".mx-usage-chart__y").length).toBeGreaterThanOrEqual(2);
+    expect(chart.querySelectorAll(".mx-usage-chart__x").length).toBeGreaterThanOrEqual(2);
+    expect(chart.querySelector("svg path.mx-usage-chart__line")).not.toBeNull();
+  });
+
+  it("ranks models with share, and switches the breakdown to days", async () => {
+    render(<AiUsagePage computers={computers} load={async () => snapshot(usage)} timeZone="UTC" />);
+    const table = await screen.findByRole("table", { name: "Breakdown" });
+    const rows = table.querySelectorAll("tbody tr");
+    expect(rows[0]!.textContent).toMatch(/^1claude-opus-5/);
+    expect(rows[0]!.textContent).toMatch(/\d+(\.\d)?%/);
+    expect(rows[0]!.querySelector(".mx-usage-breakdown__bar")).not.toBeNull();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Day" }), { button: 0 });
+    expect(screen.getByRole("columnheader", { name: "Day" })).toBeTruthy();
+  });
+});
