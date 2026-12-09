@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { OwnedMachineRuntimeSlotSchema } from "../owned-machine.js";
 
 /**
  * Wire contract between `matrix-node` (the Rust compute node in
@@ -206,11 +207,29 @@ export const ComputeNodeReachSchema = z.object({
 });
 export type ComputeNodeReach = z.infer<typeof ComputeNodeReachSchema>;
 
+const hostEpoch = z.number().int().positive().max(2147483647);
+export const ComputeNodeHostRequestSchema = z.strictObject({ profile: z.literal("full") });
+export const ComputeNodeHostGrantSchema = z.strictObject({
+  status: z.literal("granted"),
+  machineId: ComputeNodeIdSchema,
+  runtimeSlot: OwnedMachineRuntimeSlotSchema,
+  hostEpoch,
+});
+
+export const ComputeNodeHostHeartbeatSchema = z.strictObject({
+  runtimeSlot: OwnedMachineRuntimeSlotSchema,
+  hostEpoch,
+  connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
+});
+export type ComputeNodeHostHeartbeat = z.infer<typeof ComputeNodeHostHeartbeatSchema>;
+
 export const ComputeNodeHeartbeatRequestSchema = z.object({
   agentVersion: ComputeNodeAgentVersionSchema,
   uptimeSec: z.number().int().min(0).max(10 * 365 * 86_400),
   capacity: ComputeNodeCapacityReportSchema,
   reach: ComputeNodeReachSchema,
+  host: ComputeNodeHostHeartbeatSchema.optional(),
   /** Present when the smallest agent footprints were dropped to fit the body limit. */
   agentFootprintsTruncated: z.literal(true).optional(),
 });
@@ -220,6 +239,7 @@ export type ComputeNodeHeartbeatRequest = z.infer<typeof ComputeNodeHeartbeatReq
 export const ComputeNodeHeartbeatResponseSchema = z.object({
   status: z.literal("ok"),
   displayName: ComputeNodeDisplayNameSchema.optional(),
+  host: z.literal("withdrawn").optional(),
 }).strict();
 
 /**

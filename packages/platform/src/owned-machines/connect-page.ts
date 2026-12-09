@@ -11,12 +11,13 @@ function escapeAttr(value: string): string {
  * no cookie-authenticated mutation exists. Machine-reported details are shown
  * as reported, never trusted.
  */
-export function ownedConnectPage(input: { code: string; publishableKey: string | null; nonce: string; hostSetup?: boolean; platformUrl?: string }): string {
+export function ownedConnectPage(input: { code: string; publishableKey: string | null; nonce: string; hostSetup?: boolean; hostRequestNodeId?: string; platformUrl?: string }): string {
   const code = input.code.replace(/[^BCDFGHJKLMNPQRSTVWXZ-]/gi, '').toUpperCase().slice(0, 9);
   const key = input.publishableKey ? escapeAttr(input.publishableKey) : '';
   const origin = input.platformUrl && URL.canParse(input.platformUrl) ? new URL(input.platformUrl).origin : '';
   const platformArgument = origin !== 'https://app.matrix-os.com' && /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(origin)
     ? ' --platform-url ' + origin : '';
+  const hostNode = input.hostRequestNodeId && /^[a-f0-9-]{36}$/.test(input.hostRequestNodeId) ? input.hostRequestNodeId : null;
   const statusLine = '<p id="status" tabindex="-1" role="status" aria-live="polite">Loading...</p>';
   return `<!DOCTYPE html>
 <html lang="en">
@@ -53,6 +54,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
     #install-command { padding: 12px; overflow-wrap: anywhere; background: ${desktopPalette.canvas};
       border-radius: 8px; line-height: 1.5; font-family: ${desktopFonts.mono}; }
     #status { margin-top: 12px; }
+    #status:focus-visible { outline: 2px solid ${desktopPalette.gold}; outline-offset: 3px; border-radius: 4px; padding: 4px; }
     #hosts:empty, #host-setup #status:empty { display: none; }
     #hosts button { display: flex; align-items: center; gap: 12px; text-align: left; }
     #hosts button::before { content: ''; width: 18px; height: 12px; border: 2px solid currentColor;
@@ -63,9 +65,9 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
 </head>
 <body>
   <main>
-    <h1>${input.hostSetup ? 'Use your own computer' : 'Connect a computer'}</h1>
+    <h1>${hostNode ? 'Set up your computer' : input.hostSetup ? 'Use your own computer' : 'Connect a computer'}</h1>
     ${input.hostSetup ? `<section id="host-setup" hidden>
-      <p>Run Matrix for free on a computer you own. Your files, apps and agents live there. Keep it on to connect from other devices.</p>
+      <p id="host-intro">${hostNode ? 'Approve setup only if you started it on the named computer.' : 'Run Matrix for free on a computer you own. Your files, apps and agents live there. Keep it on to connect from other devices.'}</p>
       <div id="install"><p>On a supported Ubuntu or Debian computer, run the install command below and approve its connection code. Then come back to this tab.</p>
       <code id="install-command">curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- --connect${escapeAttr(platformArgument)}</code>
       <button id="copy-command" type="button">Copy install command</button></div>
@@ -73,6 +75,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
       <div id="hosts"></div>
       <section id="selection" class="card" hidden>
         <p id="selection-detail"></p>
+        ${hostNode ? '<p class="note" id="pairing-detail"></p>' : ''}
         <button id="confirm-host" type="button">Use this computer</button>
         <button id="cancel-host" type="button">Back</button>
       </section>
@@ -150,6 +153,43 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
           status('Connect this computer to your Matrix account?');
         }).catch(function () { status(messages.unavailable); show('code-form', true); });
       }
+      var nodePath = ${hostNode ? JSON.stringify('/api/auth/compute-nodes/' + hostNode + '/host') : 'null'};
+      var nodeRequest;
+      async function reviewNode() {
+        show('install', false); show('refresh-hosts', false); show('selection', false);
+        try {
+          var res = await request(nodePath, undefined, 'GET');
+          if (!res.ok) throw new Error('Unavailable');
+          nodeRequest = await res.json();
+          if (nodeRequest.status === 'granted') { finishNode(true); return; }
+          status('');
+          el('selection-detail').textContent = 'Set up Matrix on ' + nodeRequest.name + '? You can choose where your workspace lives after setup finishes.';
+          el('confirm-host').textContent = 'Allow setup';
+          el('cancel-host').textContent = 'Decline setup';
+          el('pairing-detail').textContent = 'Paired ' + new Date(nodeRequest.pairedAt).toLocaleString();
+          show('selection', true); el('confirm-host').focus();
+        } catch (error) { status('This setup request is unavailable. Start setup again on your computer.'); }
+      }
+      function finishNode(approved) {
+        show('selection', false);
+        el('host-intro').textContent = 'You can close this tab.';
+        status(approved ? 'Setup approved for ' + nodeRequest.name + '. Return to that computer to finish setup.'
+          : 'Setup declined for ' + nodeRequest.name + '.');
+        el('status').focus();
+      }
+      async function answerNode(approve) {
+        if (!nodeRequest || el('confirm-host').disabled) return;
+        el('confirm-host').disabled = el('cancel-host').disabled = true;
+        try {
+          var body = { revision: nodeRequest.revision, hostEpoch: nodeRequest.hostEpoch };
+          if (!approve) body.onlyIfPending = true;
+          var res = await request(nodePath, body, approve ? 'POST' : 'DELETE');
+          if (res.status === 404) { await reviewNode(); return; }
+          if (!res.ok) throw new Error('Unavailable');
+          finishNode(approve);
+        } catch (error) { status('Could not save your choice. Try again.'); }
+        finally { el('confirm-host').disabled = el('cancel-host').disabled = false; }
+      }
       var selectedMachine;
       function showHost(host) {
         if (!host || typeof host.path !== 'string' || !new RegExp('^/vm/[a-z0-9-]+/~runtime/owned-[0-9a-f]{8}/$').test(host.path)) {
@@ -222,6 +262,12 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
         }
         if (el('host-setup')) {
           show('host-setup', true); el('host-status').appendChild(el('status'));
+          if (nodePath) {
+            el('confirm-host').onclick = function () { void answerNode(true); };
+            el('cancel-host').onclick = function () { void answerNode(false); };
+            void reviewNode();
+            return;
+          }
           el('copy-command').onclick = async function () {
             try { await navigator.clipboard.writeText(el('install-command').textContent); status('Install command copied.'); }
             catch (error) { status('Select and copy the install command above.'); }
