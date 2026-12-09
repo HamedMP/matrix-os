@@ -288,10 +288,20 @@ fn has_access_control_list(path: &Path) -> bool {
 /// an access control list (`drwxr-xr-x+`). Anything unreadable counts as
 /// having one.
 fn mode_field_marks_an_acl(listing: &str) -> bool {
-    match listing.split_whitespace().next() {
+    let mut lines = listing.lines();
+    let marked = match lines.next().and_then(|first| first.split_whitespace().next()) {
         Some(mode) if mode.len() >= 10 => mode[10..].contains('+'),
-        _ => true,
-    }
+        _ => return true,
+    };
+    // An entry with extended attributes shows `@` there even when it has a
+    // list as well. `-e` prints the list itself underneath, one numbered
+    // line per rule (` 0: user:ada allow delete_child`).
+    marked
+        || lines.any(|line| {
+            let line = line.trim_start();
+            let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+            digits > 0 && line[digits..].starts_with(':')
+        })
 }
 
 fn read_capped(file: File) -> Option<Vec<u8>> {
@@ -524,6 +534,13 @@ mod tests {
         // Extended attributes alone are not an access control list.
         assert!(!mode_field_marks_an_acl("-rw-r--r--@ 1 root  wheel  88 Dec  9 10:00 device-policy.json\n"));
         assert!(mode_field_marks_an_acl("-rw-r--r--+ 1 root  wheel  88 Dec  9 10:00 device-policy.json\n"));
+        // `@` hides the `+`, but the rules are still listed underneath.
+        assert!(mode_field_marks_an_acl(
+            "drwxr-xr-x@ 3 root  wheel  96 Dec  9 10:00 /Library/Application Support/Matrix\n 0: user:ada allow delete_child\n"
+        ));
+        assert!(mode_field_marks_an_acl(
+            "-rw-r--r--  1 root  wheel  88 Dec  9 10:00 f\n 12: group:staff deny write\n"
+        ));
         // Nothing usable to read: treated as having one.
         assert!(mode_field_marks_an_acl(""));
         assert!(mode_field_marks_an_acl("total 0\n"));
