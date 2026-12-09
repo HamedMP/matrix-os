@@ -18,6 +18,7 @@ export * from "./registry/index.js";
 export * from "./model/index.js";
 export * from "./shell/AgentsGlyph.js";
 export * from "./shell/EmptyState.js";
+export * from "./shell/PageHeader.js";
 export * from "./shell/Menu.js";
 export * from "./shell/menu-model.js";
 export * from "./shell/PaletteRow.js";

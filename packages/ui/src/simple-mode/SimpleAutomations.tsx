@@ -1,11 +1,12 @@
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { Plus, RefreshCw, Sparkles } from "lucide-react";
-import { ScheduleConflictError, type Schedule, type ScheduleClient } from "@matrix-os/contracts/schedules";
+import type { Schedule, ScheduleClient } from "@matrix-os/contracts/schedules";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { describeTrigger } from "../schedules/describe-trigger.js";
+import { useScheduleToggle } from "../schedules/use-schedule-toggle.js";
 import { SimpleLoadError, SimpleStaleNote } from "./SimpleLoadStates.js";
 import { useSimpleData } from "./use-simple-data.js";
 
@@ -19,78 +20,23 @@ function triggerLine(schedule: Schedule): string {
   return schedule.condition ? `${when} · ${schedule.condition}` : when;
 }
 
-/**
- * One automation row. It owns its switch: `confirmed` is the server's last word, `desired` the
- * person's last choice. Only one save runs at a time; when it returns, the latest choice is sent on
- * the revision that came back, so quick toggles never race each other or look like someone else's
- * change. A failed save rolls back to `confirmed`; a real conflict keeps the choice visible.
- */
+/** One automation row; the switch logic is shared with Studio Schedules (`useScheduleToggle`). */
 function AutomationRow({ client, initial }: { client: ScheduleClient; initial: Schedule }) {
-  const [confirmed, setConfirmed] = useState(initial);
-  const [desired, setDesired] = useState(initial.enabled);
-  const [conflict, setConflict] = useState<Schedule | null>(null);
-  const [error, setError] = useState(false);
-  const confirmedRef = useRef(initial);
-  const desiredRef = useRef(initial.enabled);
-  const saving = useRef(false);
-
-  const pump = async () => {
-    if (saving.current) return;
-    saving.current = true;
-    try {
-      while (desiredRef.current !== confirmedRef.current.enabled) {
-        const saved = await client.setEnabled(confirmedRef.current.id, { enabled: desiredRef.current, baseRevision: confirmedRef.current.revision });
-        confirmedRef.current = saved;
-        setConfirmed(saved);
-      }
-    } catch (failure: unknown) {
-      if (failure instanceof ScheduleConflictError) {
-        // Someone else changed it: keep the person's choice visible until they pick.
-        setConflict(failure.current);
-      } else {
-        console.warn("[simple-mode] automation toggle failed", failure instanceof Error ? failure.name : "UnknownError");
-        desiredRef.current = confirmedRef.current.enabled;
-        setDesired(confirmedRef.current.enabled);
-        setError(true);
-      }
-    } finally {
-      saving.current = false;
-    }
-  };
-  const toggle = (enabled: boolean) => {
-    desiredRef.current = enabled;
-    setDesired(enabled);
-    setError(false);
-    if (!conflict) void pump();
-  };
-  const keepMine = (theirs: Schedule) => {
-    confirmedRef.current = theirs;
-    setConfirmed(theirs);
-    setConflict(null);
-    void pump();
-  };
-  const takeTheirs = (theirs: Schedule) => {
-    confirmedRef.current = theirs;
-    desiredRef.current = theirs.enabled;
-    setConfirmed(theirs);
-    setDesired(theirs.enabled);
-    setConflict(null);
-  };
-
+  const { confirmed, enabled, conflict, failed, toggle, keepMine, takeTheirs } = useScheduleToggle(client, initial);
   return (
     <li className="sm-auto-row">
       <RefreshCw aria-hidden strokeWidth={1.75} />
       <span className="sm-row-text"><strong>{confirmed.name}</strong><span>{triggerLine(confirmed)}</span></span>
       <span className="sm-auto-runs">{confirmed.runCount} {confirmed.runCount === 1 ? "run" : "runs"}</span>
-      <span className="sm-auto-saved"><Pill tone={desired ? "done" : "neutral"}>{savedPerWeek(confirmed.savedMinutesPerWeek)}</Pill></span>
-      <Switch checked={desired} label={confirmed.name} onCheckedChange={toggle} />
+      <span className="sm-auto-saved"><Pill tone={enabled ? "done" : "neutral"}>{savedPerWeek(confirmed.savedMinutesPerWeek)}</Pill></span>
+      <Switch checked={enabled} label={confirmed.name} onCheckedChange={toggle} />
       {conflict ? (
         <span className="sm-auto-conflict">
           <span role="alert">Someone else changed this.</span>
-          <Button tone="studio" size="sm" variant="outline" onClick={() => takeTheirs(conflict)}>Their change</Button>
-          <Button tone="studio" size="sm" onClick={() => keepMine(conflict)}>Keep mine</Button>
+          <Button tone="studio" size="sm" variant="outline" onClick={takeTheirs}>Their change</Button>
+          <Button tone="studio" size="sm" onClick={keepMine}>Keep mine</Button>
         </span>
-      ) : error ? <span className="sm-auto-conflict" role="alert">Couldn’t save. Try again.</span> : null}
+      ) : failed ? <span className="sm-auto-conflict" role="alert">Couldn’t save. Try again.</span> : null}
     </li>
   );
 }

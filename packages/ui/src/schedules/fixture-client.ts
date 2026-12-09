@@ -1,5 +1,5 @@
 import {
-  ScheduleConflictError, ScheduleListSchema, ScheduleRunListSchema, ScheduleSchema, ScheduleTemplateListSchema,
+  ScheduleConflictError, ScheduleListSchema, ScheduleOptionsSchema, ScheduleRunListSchema, ScheduleSchema, ScheduleTemplateListSchema,
   type Schedule, type ScheduleClient, type ScheduleRun,
 } from "@matrix-os/contracts/schedules";
 
@@ -10,9 +10,19 @@ import {
  * - `simple`: Simple mode Automations (31.2)
  * - `studio`: Studio Schedules list (3e.2), runs (3e.4) and templates (3e.1)
  */
-const main = { computerId: "computer:primary", label: "Main computer", online: true };
-const buildServer = { computerId: "computer:build-server", label: "build-server", online: true };
-const thisMac = { computerId: "computer:this-mac", label: "This Mac", online: false };
+const main = { computerId: "computer:primary", label: "Main computer", kind: "matrix" as const, online: true, alwaysOn: true };
+const buildServer = { computerId: "computer:build-server", label: "build-server", kind: "ssh" as const, online: true, alwaysOn: true };
+const thisMac = { computerId: "computer:this-mac", label: "This Mac", kind: "local" as const, online: false, alwaysOn: false };
+const OPTIONS = ScheduleOptionsSchema.parse({
+  projects: ["matrix-os", "kiki", "Matrix"],
+  computers: [main, buildServer, thisMac],
+  agents: [
+    { id: "opus-5", label: "Opus 5", detail: "High" },
+    { id: "sonnet-5", label: "Sonnet 5", detail: "" },
+    { id: "codex", label: "codex", detail: "" },
+    { id: "shell", label: "shell", detail: "" },
+  ],
+});
 const cron = (expr: string) => ({ kind: "cron" as const, expr, tz: "Europe/Berlin" });
 
 function base(partial: Partial<Schedule> & Pick<Schedule, "id" | "name" | "trigger">): Schedule {
@@ -67,6 +77,7 @@ export function createFixtureScheduleClient(dataset: "simple" | "studio" | "empt
     async list() { return ScheduleListSchema.parse({ items: [...schedules.values()] }); },
     async runs() { return ScheduleRunListSchema.parse({ items: runs }); },
     async templates() { return TEMPLATES; },
+    async options() { return OPTIONS; },
     async setEnabled(id, body) {
       const current = schedules.get(id);
       if (!current) throw new Error("not_found");
@@ -77,10 +88,16 @@ export function createFixtureScheduleClient(dataset: "simple" | "studio" | "empt
     },
     async create(body) {
       const id = `s-${schedules.size + 1}`;
+      const computer = OPTIONS.computers.find((c) => c.computerId === body.computerId) ?? main;
+      const agent = OPTIONS.agents.find((a) => a.id === body.agent)?.label ?? body.agent;
       const created = base({ id, name: body.name, prompt: body.prompt, trigger: body.trigger, notify: body.notify,
-        target: { kind: "agent", label: body.agent, project: body.project }, runsOn: { ...main, computerId: body.computerId } });
+        target: { kind: agent === "shell" ? "shell" : "agent", label: agent, project: body.project }, runsOn: computer });
       schedules.set(id, created);
       return created;
+    },
+    async runOnce(body) {
+      const computer = OPTIONS.computers.find((c) => c.computerId === body.computerId) ?? main;
+      return run({ runId: `r-draft-${Date.now().toString(36)}`, scheduleId: "draft", scheduleName: body.name, startedAt: new Date().toISOString(), durationMs: null, status: "running", computer, summary: "Starting" });
     },
     async runNow(id) {
       const schedule = schedules.get(id);

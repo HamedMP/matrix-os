@@ -21,7 +21,7 @@
 .sm-nav-count { font: var(--studio-text-caption-medium); color: var(--studio-text-muted); }
 
 /* Page frame */
-.sm-page { display: flex; flex-direction: column; gap: 18px; padding: 32px 48px; min-height: 100%; background: var(--studio-surface-base); color: var(--studio-text-primary); overflow-y: auto; }
+.sm-page { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 18px; padding: 32px 48px; min-height: 100%; background: var(--studio-surface-base); color: var(--studio-text-primary); overflow-y: auto; }
 .sm-page h2 { margin: 0; }
 .sm-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .sm-page-head h2 { display: flex; align-items: center; gap: 8px; font: var(--studio-text-title); }

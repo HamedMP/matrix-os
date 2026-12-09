@@ -235,3 +235,13 @@ dialog.st-dialog-host::backdrop { background: var(--studio-overlay-scrim); }
 .st-gallery-board h3 { margin: 0; font: var(--studio-text-heading); }
 .st-gallery-board p { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Full-page header (Figma 3e.2 Schedules, 3e.5 Tasks): Back to app, title + count, actions; tabs and filters below */
+.st-page-header { display: flex; flex-direction: column; gap: 10px; padding: 20px 28px 0; border-bottom: 1px solid var(--studio-border-default); }
+.st-page-header-row { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.st-page-header-tools { min-height: 32px; gap: 20px; }
+.st-page-header-tools .st-page-tabs { border-bottom: 0; align-self: stretch; }
+.st-page-header-spacer { flex: 1; min-width: 0; }
+.st-page-title { margin: 0; font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); color: var(--studio-text-primary); }
+.st-page-count, .st-page-subtitle { font: var(--studio-text-body); color: var(--studio-text-faint); }
+.st-page-subtitle { color: var(--studio-text-muted); }

@@ -30,9 +30,19 @@ export const ScheduleTargetSchema = z.strictObject({
   project: z.string().trim().max(80).nullable(),
 });
 
-export const ScheduleComputerSchema = z.strictObject({ computerId: Text(128), label: Text(80), online: z.boolean() });
+export const ScheduleComputerSchema = z.strictObject({
+  computerId: Text(128),
+  label: Text(80),
+  /** Picks the computer icon: this device, an SSH host, the Matrix cloud computer, or an owned machine. */
+  kind: z.enum(["local", "ssh", "matrix", "owned"]),
+  online: z.boolean(),
+  /** False for a laptop: schedules run only while it is awake (3e.2 note). */
+  alwaysOn: z.boolean(),
+});
+export type ScheduleComputer = z.infer<typeof ScheduleComputerSchema>;
 
 export const ScheduleRunStatusSchema = z.enum(["running", "succeeded", "failed", "waiting", "skipped"]);
+export type ScheduleRunStatus = z.infer<typeof ScheduleRunStatusSchema>;
 export const ScheduleRunSchema = z.strictObject({
   runId: Id,
   scheduleId: Id,
@@ -85,6 +95,14 @@ export const CreateScheduleSchema = z.strictObject({
 });
 export type CreateSchedule = z.infer<typeof CreateScheduleSchema>;
 
+/** Choices for the New schedule dialog (3e.3). */
+export const ScheduleOptionsSchema = z.strictObject({
+  projects: z.array(Text(80)).max(100),
+  computers: z.array(ScheduleComputerSchema).max(32),
+  agents: z.array(z.strictObject({ id: Id, label: Text(80), detail: z.string().trim().max(40) })).max(32),
+});
+export type ScheduleOptions = z.infer<typeof ScheduleOptionsSchema>;
+
 export class ScheduleConflictError extends Error {
   readonly code = "revision_conflict";
   constructor(readonly current: Schedule) { super("revision_conflict"); }
@@ -97,6 +115,10 @@ export interface ScheduleClient {
   templates(signal?: AbortSignal): Promise<z.infer<typeof ScheduleTemplateListSchema>>;
   /** Rejects with ScheduleConflictError when someone else changed it first. */
   setEnabled(id: string, body: z.infer<typeof SetScheduleEnabledSchema>): Promise<Schedule>;
+  options(signal?: AbortSignal): Promise<ScheduleOptions>;
   create(body: CreateSchedule): Promise<Schedule>;
+  /** Run an existing schedule now (row menu). */
   runNow(id: string): Promise<ScheduleRun>;
+  /** "Run once now" in the New schedule dialog: runs the draft without saving it. */
+  runOnce(body: CreateSchedule): Promise<ScheduleRun>;
 }
