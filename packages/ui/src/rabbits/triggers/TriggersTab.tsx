@@ -26,7 +26,8 @@ function scheduleRows(rabbitId: string, data: TriggerData, now: number, time: (a
 
 /** Finished schedule runs only: a run still going is neither OK nor Failed yet. */
 function scheduleRuns(runs: readonly RabbitRun[], time: (at: string) => string): RabbitTriggerRun[] {
-  return runs.filter((run) => run.trigger === "schedule" && (run.status === "completed" || run.status === "failed")).map((run) => ({
+  return runs.filter((run) => run.trigger === "schedule" && (run.status === "completed" || run.status === "failed"))
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)).map((run) => ({
     id: run.taskId, at: time(run.startedAt), title: "Schedule",
     detail: run.status === "completed" ? "Finished" : "Did not finish", ok: run.status === "completed",
   }));
@@ -56,5 +57,10 @@ export function TriggersTab({ client, rabbitId, name, timeZone }: { client: Rabb
   if (failed) return <LoadError message="Couldn't load this rabbit's triggers." onRetry={() => setAttempt((value) => value + 1)} />;
   if (!data) return <p className="matrix-rabbit-caption" role="status">Loading triggers…</p>;
   const time = (at: string) => new Date(at).toLocaleTimeString(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return <TriggersView name={name} triggers={scheduleRows(rabbitId, data, Date.now(), time)} runs={scheduleRuns(data.runs, time)} />;
+  const now = Date.now();
+  // The soonest active firing still ahead today; later days are not loaded here.
+  const next = data.blocks.filter((block) => block.rabbitId === rabbitId && block.active && Date.parse(block.at) > now)
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+  return <TriggersView name={name} triggers={scheduleRows(rabbitId, data, now, time)} runs={scheduleRuns(data.runs, time)}
+    {...(next ? { nextRun: `today ${time(next.at)}` } : {})} />;
 }

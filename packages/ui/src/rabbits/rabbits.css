@@ -28,6 +28,8 @@
 .matrix-rabbit-trigger-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .matrix-rabbit-trigger-test { border: 0; background: none; color: var(--foreground); font: inherit; cursor: pointer; }
 .matrix-rabbit-switch { position: relative; width: 30px; height: 18px; border: 0; border-radius: 999px; background: var(--border); cursor: pointer; }
+/* Read-only until routines can be paused from here: it shows the state, so it must not look switched off. */
+.matrix-rabbit-switch:disabled { cursor: default; opacity: 1; }
 .matrix-rabbit-switch span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--background); transition: transform 120ms ease; }
 .matrix-rabbit-switch[aria-checked="true"] { background: var(--foreground); }
 .matrix-rabbit-switch[aria-checked="true"] span { transform: translateX(12px); }
@@ -180,7 +182,8 @@
 .matrix-rabbits-search-empty { padding: 0 8px; margin: 0; color: var(--muted-foreground); font-size: 12px; }
 .matrix-rabbits-new { display: flex; align-items: center; justify-content: space-between; }
 .matrix-rabbits-new .matrix-rabbits-navigation-action { flex: 1; }
-.matrix-rabbits-navigation-action { align-self: stretch; justify-content: flex-start; }
+/* Two classes: Studio's .st-btn centres its content and loads after this file. */
+.matrix-rabbits-sidebar .matrix-rabbits-navigation-action { align-self: stretch; justify-content: flex-start; }
 .matrix-rabbits-navigation-action[aria-current="page"] { background: var(--bg-hover, var(--secondary)); }
 .matrix-rabbits-navigation-action svg, .matrix-rabbit-chip svg { color: var(--muted-foreground); flex: none; }
 .matrix-rabbit-row {
@@ -442,3 +445,20 @@
 .matrix-hatch-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
 .matrix-hatch-resumed { margin: 0 0 8px; font-size: 12px; color: var(--muted-foreground); }
 .matrix-rabbits-sidebar-error { margin: 4px 0 0; font-size: 12px; color: var(--destructive); }
+/* Live Figma R.10 (3157:106538): one raised card centred in the content area; Escape or a click beside it sets it aside. */
+.matrix-rabbit-needs-focus { display: flex; align-items: center; justify-content: center; flex: 1; min-height: 100%; padding: 24px; overflow: auto; color: var(--foreground); }
+.matrix-rabbit-needs-focus-card { display: flex; flex-direction: column; gap: 14px; width: min(640px, 100%); padding: 20px; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--card, var(--background)); box-shadow: 0 24px 48px color-mix(in srgb, var(--foreground) 10%, transparent); outline: none; }
+.matrix-rabbit-needs-focus-card > header { display: flex; align-items: center; gap: 12px; }
+.matrix-rabbit-needs-focus-card > header > div { flex: 1; min-width: 0; }
+.matrix-rabbit-needs-focus-card h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.matrix-rabbit-needs-focus-card header p { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground); }
+.matrix-rabbit-needs-focus-card > header > .matrix-rabbit-pill { align-self: flex-start; }
+.matrix-rabbit-needs-focus-card ul { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-needs-focus-card li { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.matrix-rabbit-needs-focus-card li > p { margin: 0; }
+.matrix-rabbit-needs-focus-card .matrix-rabbit-grant { margin-top: 0; }
+.matrix-rabbit-needs-focus-card .matrix-rabbit-grant-strip { padding: 12px; border-radius: 10px; }
+.matrix-rabbit-grant-actions { align-items: center; }
+.matrix-rabbit-grant-aside { margin-left: auto; font-size: 11px; color: var(--muted-foreground); }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-needs-focus-card { background: var(--studio-surface-raised, var(--card)); border-color: var(--studio-border-default); }

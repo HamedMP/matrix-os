@@ -54,6 +54,19 @@ describe("TriggersTab (34.6 on real data)", () => {
     expect(within(history).getAllByText(/^(OK|Failed)$/).map((pill) => pill.textContent)).toEqual(["OK", "Failed"]);
   });
 
+  it("shows the next run today and lists the newest run first (live Figma 34.6)", async () => {
+    const older = new Date(Date.now() - 7_200_000).toISOString();
+    const newer = new Date(Date.now() - 600_000).toISOString();
+    const fake = Object.assign(client(), { activity: vi.fn(async () => ({ nextCursor: null, runs: [
+      { taskId: "task_run000010", startedAt: older, tookMs: 1_000, trigger: "schedule" as const, status: "failed" as const, pendingApproval: false },
+      { taskId: "task_run000011", startedAt: newer, tookMs: 1_000, trigger: "schedule" as const, status: "completed" as const, pendingApproval: false },
+    ] })) });
+    render(<TriggersTab client={fake} rabbitId={me} name="Pixel" />);
+    const history = await screen.findByRole("region", { name: "Run history" });
+    expect(within(history).getByText(/^Next run: today \d\d:\d\d$/)).toBeTruthy();
+    expect(within(history).getAllByText(/^(OK|Failed)$/).map((pill) => pill.textContent)).toEqual(["OK", "Failed"]);
+  });
+
   it("says so when the rabbit has no routines yet", async () => {
     const empty = { routineDay: vi.fn(async () => ({ blocks: [], frequent: [] })), activity: vi.fn(async () => ({ runs: [], nextCursor: null })) } as unknown as RabbitsClient;
     render(<TriggersTab client={empty} rabbitId={me} name="Pixel" />);

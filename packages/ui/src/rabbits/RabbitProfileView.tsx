@@ -10,7 +10,9 @@ import { SkillBars } from "./SkillBars.js";
 import { ActivityTab } from "./ActivityTab.js";
 import { TriggersTab } from "./triggers/TriggersTab.js";
 import { SimpleProfileView } from "./SimpleProfileView.js";
-import { NeedsYouCard } from "./NeedsYouCard.js";
+import { NeedsYouList } from "./NeedsYouCard.js";
+import { NeedsYouFocus } from "./NeedsYouFocus.js";
+import { useNeedsYou } from "./use-needs-you.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
 import { RabbitWorkSection } from "./RabbitWorkSection.js";
 import { AtSign, Cloud, Laptop, Mail, Server } from "lucide-react";
@@ -253,6 +255,8 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
   const state = useRabbitProfile(client, rabbitId);
   const [view, setView] = useState<(typeof VIEWS)[number]["id"]>("profile");
   const [editing, setEditing] = useState(false);
+  const needs = useNeedsYou(client, rabbitId, state.reload);
+  const [focusSetAside, setFocusSetAside] = useState(false);
   const profile = state.profile;
   if (!profile) {
     return (
@@ -262,13 +266,17 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
       </div>
     );
   }
+  // R.10: a rabbit waiting on its owner opens on the focused card until it is answered or set aside.
+  if (!focusSetAside && needs.items && needs.items.length > 0) {
+    return <NeedsYouFocus profile={profile} needs={needs} onOpenChat={onOpenChat} onDismiss={() => setFocusSetAside(true)} />;
+  }
   return (
     <div className="matrix-rabbit-profile">
       <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back to rabbits</button>
       <ProfileHeader profile={profile} state={state} onRetire={onRetire} editing={editing}
         onToggleEdit={view === "profile" ? () => setEditing((current) => !current) : undefined} />
       <SaveNotice state={state} />
-      <NeedsYouCard client={client} rabbitId={rabbitId} profileRevision={profile.revision} onFixed={state.reload} onOpenChat={onOpenChat} />
+      <NeedsYouList needs={needs} profileRevision={profile.revision} onOpenChat={onOpenChat} />
       <div className="matrix-rabbit-tabs" role="tablist" aria-label="Rabbit views">
         {VIEWS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} onClick={() => setView(entry.id)}>{entry.label}</button>)}
       </div>

@@ -56,6 +56,7 @@ describe("RelationshipsGraph (R.8)", () => {
     const client = { relationships: { remove: vi.fn(), add: vi.fn(), list: vi.fn(async () => [
       edge(1, r(pixel), r(scout), "works_with"), edge(2, r(scout), r(quill), "hands_off_to"),
       edge(3, r(quill), r(medic), "reviews"), edge(4, r(medic), { kind: "person", ref: "Hamed" }, "reports_to"),
+      edge(5, r(pixel), { kind: "person", ref: "Hamed" }, "reports_to"), edge(6, r(scout), { kind: "person", ref: "Yuhan" }, "reviews"),
     ]) } } as unknown as RabbitsClient;
     render(<RelationshipsGraph client={client} rabbits={[pixel, scout, quill, medic]} onBack={() => undefined} />);
     await screen.findByText(/Pixel works with Scout/);
@@ -63,11 +64,15 @@ describe("RelationshipsGraph (R.8)", () => {
     const point = (element: Element) => ({ x: parseFloat((element as HTMLElement).style.left), y: parseFloat((element as HTMLElement).style.top) });
     const nodes = [...graph.querySelectorAll(".matrix-rabbit-graph-node")].map(point);
     const labels = [...graph.querySelectorAll(".matrix-rabbit-graph-edge-label")].map(point);
-    expect(labels).toHaveLength(4);
+    expect(labels).toHaveLength(6);
     // A node draws a 40 px avatar plus a name and caption up to ~100 px wide below it.
     for (const label of labels) for (const node of nodes) {
       const clear = Math.abs(label.x - node.x) > 90 || label.y < node.y - 30 || label.y > node.y + 60;
       expect(clear, `label at ${label.x},${label.y} overlaps node at ${node.x},${node.y}`).toBe(true);
+    }
+    // Two crossing lines (rabbit → person on each side) share a midpoint; their labels must not stack.
+    for (const [index, label] of labels.entries()) for (const other of labels.slice(index + 1)) {
+      expect(Math.abs(label.x - other.x) > 70 || Math.abs(label.y - other.y) > 18, `labels stack at ${label.x},${label.y}`).toBe(true);
     }
     // Labels paint above nodes, so a crossing line never hides one.
     const children = [...graph.children];

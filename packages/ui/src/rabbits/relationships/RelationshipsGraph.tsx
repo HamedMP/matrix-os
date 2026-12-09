@@ -50,13 +50,19 @@ type Point = { x: number; y: number };
 /** A node covers its 40 px avatar and the name and caption under it. */
 const covers = (node: Point, at: Point) => Math.abs(at.x - node.x) <= 90 && at.y >= node.y - 30 && at.y <= node.y + 60;
 /** Where an edge's label goes: the midpoint, or the nearest point along the line that no node covers (visual-qa R.8 P1). */
-function labelPoint(from: Point, to: Point, nodes: readonly Point[]): Point {
+/** Two labels stack when their pills (about 70 × 18 px) overlap, e.g. two lines crossing at one midpoint. */
+const stacks = (label: Point, at: Point) => Math.abs(at.x - label.x) <= 70 && Math.abs(at.y - label.y) <= 18;
+function labelPoint(from: Point, to: Point, nodes: readonly Point[], placed: Point[]): Point {
   const along = (t: number) => ({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t });
   for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
     const at = along(t);
-    if (!nodes.some((node) => covers(node, at))) return at;
+    if (nodes.some((node) => covers(node, at)) || placed.some((label) => stacks(label, at))) continue;
+    placed.push(at);
+    return at;
   }
-  return along(0.5);
+  const fallback = along(0.5);
+  placed.push(fallback);
+  return fallback;
 }
 
 /** R.8 Relationships: rabbits on a ring, edges by kind; hand-off and reports-to cycles are refused by the server. */
@@ -108,6 +114,7 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
   const rabbitOptions = rabbits.map((rabbit) => ({ value: rabbit.rabbitId, label: rabbit.name }));
   const height = positions.height;
   const nodePoints = nodes.map((node) => positions.get(node.key)!);
+  const placedLabels: Point[] = [];
   return (
     <div className="matrix-rabbit-relationships">
       <header className="matrix-rabbits-header">
@@ -143,7 +150,7 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
             const from = positions.get(keyOf(edge.from));
             const to = positions.get(keyOf(edge.to));
             if (!from || !to) return null;
-            const at = labelPoint(from, to, nodePoints);
+            const at = labelPoint(from, to, nodePoints, placedLabels);
             return <span key={edge.relationshipId} className="matrix-rabbit-graph-edge-label" style={{ left: at.x, top: at.y }}>
               {KIND_LABEL[edge.kind].toLowerCase()}</span>;
           })}

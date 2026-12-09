@@ -533,7 +533,7 @@ describe("Needs you (R.10)", () => {
     await act(async () => { release(); });
     expect((view.profile as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(loadsBefore);
     await act(async () => { await Promise.resolve(); });
-    expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /needs you/i })).toBeNull();
   });
 
   it("shows the whole action before one-click Approve, and sends one without a review to its chat (Codex r6 P0)", async () => {
@@ -572,7 +572,7 @@ describe("Needs you (R.10)", () => {
     Object.assign(view, { needsYou: vi.fn(async () => [{ itemId: "task_ny000003", need: "budget" as const, title: "Out of budget for today", cause: "It reached its daily budget.",
       fix: { kind: "raise_budget" as const, chatId: "chat_needsyou01" }, since: at }]) });
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
-    const heading = await screen.findByRole("heading", { name: "Needs you" });
+    const heading = await screen.findByRole("heading", { name: "Pixel needs you" });
     const card = heading.closest("section");
     expect(card?.textContent).not.toMatch(/inbox|Slack|phone/i);
   });
