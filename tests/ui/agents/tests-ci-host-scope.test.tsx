@@ -9,7 +9,7 @@ const binding = vi.hoisted(() => {
   const clientFor = vi.fn();
   return {
     clientFor, inbox: { store: () => ({ clientFor }) },
-    source: { subscribe: () => () => undefined, getGeneration: () => 1 },
+    source: { subscribe: () => () => undefined, getGeneration: vi.fn(() => 1) },
   };
 });
 vi.mock("@/components/agents/shared", () => ({ webAgentsInbox: binding.inbox, webAgentsSource: binding.source }));
@@ -35,20 +35,37 @@ it.each([["Web", WebPanel], ["Electron", DesktopPanel]] as const)(
     });
     const primary = { projectTests: tests("primary") };
     const build = { projectTests: tests("build") };
-    binding.clientFor.mockImplementation((slot: string) => ({ primary, build })[slot as "primary" | "build"] ?? null);
+    const clients = new Map([["primary", primary], ["build", build]]);
+    binding.source.getGeneration.mockReturnValue(1);
+    binding.clientFor.mockImplementation((slot: string) => clients.get(slot) ?? null);
     const context = { computerId: "computer:build", activeTab: null, projectPath, openFile: vi.fn() };
     const view = render(<Panel context={context} />);
     await screen.findByText("build check");
-    fireEvent.click(await screen.findByRole("button", { name: /run tests/i }));
+    const run = await screen.findByRole("button", { name: /run tests/i });
+    run.focus();
+    binding.source.getGeneration.mockReturnValue(2);
+    view.rerender(<Panel context={context} />);
+    expect(document.activeElement).toBe(run);
+    expect(build.projectTests.state).toHaveBeenCalledTimes(1);
+    fireEvent.click(run);
     await waitFor(() => expect(build.projectTests.run).toHaveBeenCalledWith(projectPath, false));
-    for (const id of ["computer:removed", "local", "ssh:build"]) {
+    clients.set("build", { projectTests: tests("new owner") });
+    binding.source.getGeneration.mockReturnValue(3);
+    view.rerender(<Panel context={context} />);
+    expect(screen.queryByText("build check")).toBeNull();
+    await screen.findByText("new owner check");
+    for (const [id, message] of [
+      ["computer:removed", "This computer is not connected"],
+      ["local", "Tests & CI is unavailable on this local computer"],
+      ["ssh:build", "Tests & CI is unavailable on SSH computers"],
+    ] as const) {
       view.rerender(<Panel context={{ ...context, computerId: id }} />);
-      await screen.findByText("This computer is not connected");
-      expect(screen.queryByText("build check")).toBeNull();
+      await screen.findByText(message);
+      expect(screen.queryByText("new owner check")).toBeNull();
     }
     view.rerender(<Panel context={{ ...context, computerId: "computer:primary",
       activeTab: { kind: "app", computerId: "computer:build", path: "projects/example" } }} />);
-    await screen.findByText("This computer is not connected");
+    await screen.findByText("The active tab is on another computer");
     for (const operation of Object.values(primary.projectTests)) expect(operation).not.toHaveBeenCalled();
   },
 );

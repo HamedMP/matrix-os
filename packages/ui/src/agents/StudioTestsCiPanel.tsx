@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { studioComputerKind } from "@matrix-os/contracts/studio";
 import { useAgentsSourceGeneration, type InventoryAgentsSource } from "../studio/computers/agents-inventory-source.js";
 import type { RightPanelContext } from "../studio/registry/registries.js";
@@ -10,11 +11,16 @@ export function StudioTestsCiPanel({ context, inbox, source }: {
   inbox: SharedAgentsInbox;
   source: InventoryAgentsSource;
 }) {
-  const generation = useAgentsSourceGeneration(source);
+  useAgentsSourceGeneration(source);
   const { activeTab, computerId, projectPath } = context;
   const tabMatches = !activeTab || activeTab.computerId === computerId;
-  const client = tabMatches && studioComputerKind(computerId) === "matrix"
+  const kind = studioComputerKind(computerId);
+  const client = tabMatches && kind === "matrix"
     ? inbox.store().clientFor(computerId.slice("computer:".length)) : null;
-  return <TestsCiTab key={`${generation}|${computerId}|${projectPath ?? ""}|${tabMatches}`}
-    context={context} client={() => client} />;
+  // Keep the focused control across inventory updates. Reset results before displaying a replacement owner's client.
+  const [binding, setBinding] = useState({ client, revision: 0 });
+  if (binding.client !== client) setBinding({ client, revision: binding.revision + 1 });
+  const unavailableReason = !tabMatches ? "mismatch" : kind === "matrix" ? "disconnected" : kind ?? "unsupported";
+  return <TestsCiTab key={`${binding.revision}|${computerId}|${projectPath ?? ""}`}
+    context={context} client={() => client} unavailableReason={unavailableReason} />;
 }
