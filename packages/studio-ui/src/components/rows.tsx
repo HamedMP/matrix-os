@@ -160,16 +160,23 @@ export function SettingsNavItem({ label, icon, tag, ...rest }: RowButtonProps & 
   );
 }
 
-/** Studio/Palette row (3032:492): ⌘K rows, 32px: icon, label, context (muted), shortcut. Highlight follows keyboard. */
-export function PaletteRow({ label, context, icon, lead, shortcut = "↵", highlighted = false, onSelect, id }: {
+/**
+ * Studio/Palette row (3032:492): ⌘K rows, 32px: icon, label, context (muted), shortcut.
+ * Highlight follows the keyboard; `shortcut` ("↵") shows on the highlighted row only, `keys`
+ * (an action's own shortcut, "⌘T") shows always (3b.9 `3037:3696` Actions).
+ */
+export function PaletteRow({ label, context, icon, lead, shortcut = "↵", keys, highlighted = false, onSelect, onHover, id }: {
   label: string;
-  context?: string;
-  icon?: Glyph;
+  context?: string | undefined;
+  icon?: Glyph | undefined;
   lead?: ReactNode;
   shortcut?: string | null;
+  keys?: string | null | undefined;
   highlighted?: boolean;
   onSelect(): void;
-  id?: string;
+  /** Pointer moved over the row: lets the list move its keyboard highlight here. */
+  onHover?: (() => void) | undefined;
+  id?: string | undefined;
 }) {
   return (
     <div
@@ -177,12 +184,13 @@ export function PaletteRow({ label, context, icon, lead, shortcut = "↵", highl
       role="option"
       aria-selected={highlighted}
       onClick={onSelect}
-      className={cx("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5", highlighted ? "bg-surface-hover" : "hover:bg-surface-hover")}
+      onPointerMove={onHover}
+      className={cx("flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5", highlighted ? "bg-surface-hover" : onHover ? undefined : "hover:bg-surface-hover")}
     >
-      {lead ?? (icon ? <GlyphIcon glyph={icon} size={16} className="text-text-muted" /> : null)}
-      <span className="type-body shrink-0 text-text-primary">{label}</span>
+      {lead ?? (icon ? <GlyphIcon glyph={icon} size={16} className="shrink-0 text-text-muted" /> : null)}
+      <span className="type-body max-w-[75%] min-w-0 shrink-0 truncate text-text-primary">{label}</span>
       <span className="type-small min-w-0 flex-1 truncate text-text-faint">{context}</span>
-      {shortcut && highlighted ? <Kbd>{shortcut}</Kbd> : null}
+      {keys ? <Kbd>{keys}</Kbd> : shortcut && highlighted ? <Kbd>{shortcut}</Kbd> : null}
     </div>
   );
 }

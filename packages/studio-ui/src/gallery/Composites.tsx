@@ -130,6 +130,7 @@ export function Composites({ notify }: { notify(message: string): void }) {
         <div role="listbox" aria-label="Palette sample">
           <PaletteRow icon={Terminal} label="fix-ci · claude" context="matrix-os · Main computer" onSelect={() => notify("palette")} />
           <PaletteRow icon={Terminal} label="fix-ci · claude" context="matrix-os · Main computer" highlighted onSelect={() => notify("palette")} />
+          <PaletteRow icon={Terminal} label="New terminal" context="in matrix-os" keys="⌘T" onSelect={() => notify("palette")} />
         </div>
       </Board>
       <Board title="Settings row" node="3032:559" note="Inside a grouped card (radius 12, hairline). Title 13 medium, description 12 muted, control right-aligned." className="col-span-2">
