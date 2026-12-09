@@ -46,6 +46,7 @@ export * from "./shell/AppsLauncherGrid.js";
 export * from "./computers/local-computer-source.js";
 export * from "./computers/create-computers-store.js";
 export * from "./computers/computers-model.js";
+export * from "./computers/agents-inventory-source.js";
 export * from "./computers/use-studio-computers.js";
 export * from "./computers/connection-machine.js";
 export * from "./computers/OfflineCard.js";

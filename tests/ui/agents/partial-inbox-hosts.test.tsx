@@ -9,10 +9,12 @@ import { createAgentsClient } from "../../../packages/ui/src/agents/agents-clien
 import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 
 const fixture = vi.hoisted(() => ({ store: null as AgentsInboxStore | null }));
-vi.mock("../../../shell/src/components/agents/shared", () => ({ webAgentsInbox: { store: () => fixture.store } }));
-vi.mock("../../../desktop/src/renderer/src/features/agents/shared", () => ({ desktopAgentsInbox: { store: () => fixture.store } }));
+vi.mock("../../../shell/src/components/agents/shared", () => ({ webAgentsSource: { getGeneration: () => 0, subscribe: () => () => {} }, webAgentsInbox: { store: () => fixture.store } }));
+vi.mock("../../../desktop/src/renderer/src/features/agents/shared", () => ({ desktopAgentsSource: { getGeneration: () => 0, subscribe: () => () => {} }, desktopAgentsInbox: { store: () => fixture.store } }));
 vi.mock("@/lib/terminal-session-open", () => ({ openTerminalSession: vi.fn() }));
 vi.mock("../../../desktop/src/renderer/src/features/mission-control/navigation-roots", () => ({ openTerminalSession: vi.fn() }));
+vi.mock("../../../shell/src/components/studio/use-shell-studio-flags", () => ({ useShellFlagLookup: () => () => false }));
+vi.mock("../../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags", () => ({ useDesktopFlagLookup: () => () => false }));
 afterEach(cleanup);
 
 it.each([["Web Studio", AgentsWindow], ["Electron Studio", AgentsTab]] as const)(

@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Transaction } from "kysely";
-import type { RabbitLook } from "@matrix-os/contracts/rabbits";
+import { RABBIT_EMPLOYEE_REQUIREMENTS, type RabbitLook, type RabbitWorkIdentity } from "@matrix-os/contracts/rabbits";
+import { MANAGED_CUSTOM_HATCH_PREFIX } from "../bots/custom-creation-authority.js";
 
 export interface RabbitProfileRow {
   owner_id: string;
@@ -7,8 +8,11 @@ export interface RabbitProfileRow {
   handle: string;
   is_matrix_rabbit: boolean;
   career: string;
+  role: string | null;
+  work_identity: RabbitWorkIdentity | null;
   look: RabbitLook;
   home_computer_id: string | null;
+  home_dedicated: boolean;
   paused_until: string | Date | null;
   daily_budget_micro_usd: string | number | null;
   scope: "personal" | "org";
@@ -44,7 +48,18 @@ type Db = Kysely<unknown> | Transaction<unknown>;
 
 export interface GalleryCursor { matrix: boolean; createdAt: string; rabbitId: string }
 
-const PROFILE_COLUMNS = sql`owner_id, rabbit_id, handle, is_matrix_rabbit, career, look, home_computer_id, paused_until, daily_budget_micro_usd, scope, revision, created_at, updated_at, archived_at`;
+const PROFILE_COLUMNS = sql`owner_id, rabbit_id, handle, is_matrix_rabbit, career, role, work_identity, look,
+  home_computer_id, home_dedicated, paused_until, daily_budget_micro_usd, scope, revision, created_at, updated_at, archived_at`;
+
+const WORK_FIELD_PRESENT = {
+  role: sql`role IS NOT NULL`,
+  email: sql`NULLIF(work_identity ->> 'email', '') IS NOT NULL`,
+  slack: sql`NULLIF(work_identity ->> 'slack', '') IS NOT NULL`,
+};
+const EMPLOYEE_PREDICATE = sql.join(
+  RABBIT_EMPLOYEE_REQUIREMENTS.map((group) => sql`(${sql.join(group.map((field) => WORK_FIELD_PRESENT[field]), sql` OR `)})`),
+  sql` AND `,
+);
 
 /** SQL for rabbit profiles. Every statement is owner-scoped. */
 export class RabbitRepository {
@@ -57,6 +72,17 @@ export class RabbitRepository {
   async allProfiles(db: Db, ownerId: string): Promise<RabbitProfileRow[]> {
     const result = await sql<RabbitProfileRow>`SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles WHERE owner_id = ${ownerId} LIMIT 1000`.execute(db);
     return result.rows;
+  }
+
+  /** The file can exist after an interrupted Hatch. Only its atomic activation publishes a profile. */
+  async unfinishedHatchIds(ownerId: string, rabbitIds: readonly string[], db: Db = this.db): Promise<string[]> {
+    if (!rabbitIds.length) return [];
+    const result = await sql<{ bot_id: string }>`
+      SELECT bot_id FROM bot_operations WHERE owner_id = ${ownerId}
+        AND bot_id IN (${sql.join(rabbitIds)}) AND status <> 'active'
+        AND left(client_request_id, ${MANAGED_CUSTOM_HATCH_PREFIX.length}) = ${MANAGED_CUSTOM_HATCH_PREFIX}
+    `.execute(db);
+    return result.rows.map((row) => row.bot_id);
   }
 
   async insertProfile(db: Db, ownerId: string, profile: NewRabbitProfile): Promise<void> {
@@ -77,12 +103,13 @@ export class RabbitRepository {
   }
 
   /** Gallery order: "The rabbit" first, then oldest first; keyset pagination. */
-  async page(ownerId: string, input: { limit: number; after?: GalleryCursor; matrixOnly: boolean }): Promise<RabbitProfileRow[]> {
+  async page(ownerId: string, input: { limit: number; after?: GalleryCursor; matrixOnly: boolean; employee?: boolean }): Promise<RabbitProfileRow[]> {
     const after = input.after;
     const result = await sql<RabbitProfileRow>`
       SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles
       WHERE owner_id = ${ownerId} AND archived_at IS NULL
         ${input.matrixOnly ? sql`AND is_matrix_rabbit` : sql``}
+        ${input.employee === undefined ? sql`` : sql`AND (${EMPLOYEE_PREDICATE}) = ${input.employee}`}
         ${after ? sql`AND ((is_matrix_rabbit = false AND ${after.matrix}) OR
           (is_matrix_rabbit = ${after.matrix} AND (created_at, rabbit_id) > (${after.createdAt}::timestamptz, ${after.rabbitId})))` : sql``}
       ORDER BY is_matrix_rabbit DESC, created_at ASC, rabbit_id ASC

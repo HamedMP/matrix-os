@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
+import { useRetireUndo, visibleRabbitRows, type RabbitRetireUndo } from "./use-retire-undo.js";
 
 /** One Matrix computer that can hold rabbit records (spec "Where rabbits live"). */
 export interface RabbitComputerSource {
@@ -17,6 +18,8 @@ export interface RabbitSlice {
   asOf: string | null;
   /** Data is from an earlier fetch because the latest one failed. */
   stale: boolean;
+  /** Client time the fetch behind `rabbits` started (absent before the first successful fetch). */
+  requestedAt?: number;
   error?: RabbitsClientError["code"];
 }
 
@@ -43,6 +46,7 @@ export async function fetchRabbitSlices(
     while (next < targets.length) {
       const index = next++;
       const computer = targets[index]!;
+      const requestedAt = Date.now();
       let slice: RabbitSlice;
       try {
         let page = await computer.client.list({ limit: 100 }, options.signal);
@@ -52,7 +56,7 @@ export async function fetchRabbitSlices(
           page = await computer.client.list({ limit: 100, cursor: page.nextCursor }, options.signal);
           rabbits.push(...page.rabbits);
         }
-        slice = { computerId: computer.id, label: computer.label, state: "ready", rabbits, asOf: page.asOf, stale: false };
+        slice = { computerId: computer.id, label: computer.label, state: "ready", rabbits, asOf: page.asOf, stale: false, requestedAt };
       } catch (error: unknown) {
         if (options.signal?.aborted) throw error;
         const code = error instanceof RabbitsClientError ? error.code : "unavailable";
@@ -90,7 +94,16 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
     // Forget computers the host no longer lists, so their rabbits leave and the cache stays capped.
     const current = new Set(computers.slice(0, RABBIT_MAX_COMPUTERS).map((computer) => computer.id));
     for (const id of [...latest.current.keys()]) if (!current.has(id)) latest.current.delete(id);
-    setSlices((slices) => slices.every((slice) => current.has(slice.computerId)) ? slices : slices.filter((slice) => current.has(slice.computerId)));
+    // Reconcile with the current computers: drop the ones the host no longer lists and show a newly listed one as
+    // loading at once, so a count never reads complete while it has not answered yet (Codex r6 P1-7).
+    setSlices((slices) => {
+      const known = new Set(slices.map((slice) => slice.computerId));
+      const added = computers.slice(0, RABBIT_MAX_COMPUTERS).filter((computer) => !known.has(computer.id)).map((computer): RabbitSlice => ({
+        computerId: computer.id, label: computer.label, state: "loading", rabbits: [], asOf: null, stale: false,
+      }));
+      if (added.length === 0 && slices.every((slice) => current.has(slice.computerId))) return slices;
+      return [...slices.filter((slice) => current.has(slice.computerId)), ...added];
+    });
     fetchRabbitSlices(computers, latest.current, {
       signal: controller.signal,
       onSlice: (slice) => {
@@ -115,5 +128,40 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
     return () => clearTimeout(timer);
   }, [settled, generation, refresh]);
 
-  return { slices, rabbits: mergeRabbitSlices(slices), refresh };
+  // Stable between refreshes, so a host that shares this inventory does not re-render its consumers for nothing.
+  return useMemo(() => ({ slices, rabbits: mergeRabbitSlices(slices), refresh }), [slices, refresh]);
+}
+
+export type RabbitInventory = ReturnType<typeof useRabbits>;
+
+/** One inventory subscription a host shares between a count badge and an embedded gallery (Agents 3c.1). */
+export interface RabbitsInventorySource {
+  computers: readonly RabbitComputerSource[];
+  /** `rabbits` are the visible rows: a pending or just-committed Retire is already left out, as the gallery shows. */
+  inventory: RabbitInventory;
+  /** Retire with Undo, owned here so a pending retire and its window outlive the embedded gallery (Codex r6 P1-6). */
+  retire: RabbitRetireUndo;
+}
+
+export function useRabbitsInventorySource(computers: readonly RabbitComputerSource[]): RabbitsInventorySource {
+  const raw = useRabbits(computers);
+  const retire = useRetireUndo(raw.refresh);
+  const inventory = useMemo(() => ({ ...raw, rabbits: visibleRabbitRows(raw.rabbits, raw.slices, retire.hidden) }), [raw, retire.hidden]);
+  return useMemo(() => ({ computers, inventory, retire }), [computers, inventory, retire]);
+}
+
+export type RabbitInventoryCountState = "loading" | "ready" | "partial" | "unavailable";
+
+/**
+ * The count a badge may show. "partial" counts the rows that arrived while a computer failed or is stale;
+ * "unavailable" has nothing to count, so a host shows no number rather than a confident zero.
+ */
+export function rabbitInventoryCount(inventory: Pick<RabbitInventory, "slices" | "rabbits">): { state: RabbitInventoryCountState; count: number } {
+  const { slices } = inventory;
+  const count = inventory.rabbits.length;
+  if (slices.length === 0) return { state: "unavailable", count: 0 };
+  if (slices.every((slice) => slice.state === "loading")) return { state: "loading", count: 0 };
+  const failed = slices.some((slice) => slice.state === "error" || slice.stale);
+  if (failed && count === 0 && slices.every((slice) => slice.state !== "ready")) return { state: "unavailable", count: 0 };
+  return { state: failed || slices.some((slice) => slice.state === "loading") ? "partial" : "ready", count };
 }

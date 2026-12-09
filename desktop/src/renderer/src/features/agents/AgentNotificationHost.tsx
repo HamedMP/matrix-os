@@ -1,10 +1,10 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { AgentToastCard, approvalFor, inboxRowKey, resolveOpenTarget, useAgentToasts, type InboxRowModel } from "@matrix-os/ui/agents";
-import { studioHost } from "@matrix-os/ui/studio";
+import { studioHost, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
-import { openTerminalSession } from "../mission-control/navigation-roots";
-import { desktopAgentsInbox } from "./shared";
+import { openAgentTerminal } from "./open-agent-terminal";
+import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
 /**
  * Electron's adapter for agent toasts: the shared card through the window's one toast
@@ -18,7 +18,8 @@ function Toasts() {
   const open = useEffectEvent((key: string) => {
     const row = toasts.find((candidate) => inboxRowKey(candidate) === key);
     const target = row ? resolveOpenTarget(store, row.computerId, row.item.target) : undefined;
-    if (target && (target.kind === "terminal" || target.kind === "approval")) openTerminalSession(`${target.workspaceId}:${target.tabId}`);
+    // D63: a toast from another computer opens on that computer.
+    if (row && target && (target.kind === "terminal" || target.kind === "approval")) void openAgentTerminal(target, row.computerId);
     if (row) dismiss(row);
   });
 
@@ -49,5 +50,6 @@ export default function AgentNotificationHost() {
   // The server snapshot is the same read: the store is synchronous and has no server variant.
   const scope = useSyncExternalStore(useConnection.subscribe, readScope, readScope);
   const signedIn = useConnection((state) => state.status === "signed-in");
-  return signedIn ? <Toasts key={scope} /> : null;
+  const generation = useAgentsSourceGeneration(desktopAgentsSource);
+  return signedIn ? <Toasts key={`${scope}|${generation}`} /> : null;
 }
