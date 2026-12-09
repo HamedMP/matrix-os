@@ -97,6 +97,7 @@
     "./ai-accounts": "./src/ai-accounts/index.ts",
     "./settings.css": "./src/settings/settings.css",
     "./brain-studio": "./src/brain/studio-registration.ts",
+    "./office-research": "./src/office-research/index.ts",
     "./owned-computers": "./src/owned-computers/index.ts"
   },
   "dependencies": {
