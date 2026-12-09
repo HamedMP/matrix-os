@@ -1094,7 +1094,7 @@ describe("device routes", () => {
       expect(html).toContain("fetchWithTimeout('/api/auth/computers?include=owned'");
       expect(html).toContain("body.set('runtimeSlot', selectedRuntimeSlot)");
       expect(html).toContain("return 'auth';");
-      expect(html).toContain("return renderComputers(await response.json()) ? 'ok' : 'empty';");
+      expect(html).toContain("return !deviceDenied && renderComputers(payload) ? 'ok' : 'empty';");
       expect(html).toContain("if (computerState === 'error') {");
       expect(html).toContain("showSignedInRecoveryState();");
       const continueStart = html.indexOf("async function continueDeviceOnboarding");
@@ -1122,8 +1122,9 @@ describe("device routes", () => {
       expect(html).not.toContain("fetchWithTimeout('/billing/checkout'");
       expect(html).not.toContain("Provision Matrix computer");
       expect(html).not.toContain("Start checkout");
-      expect(html).toContain("confirm.disabled = true;");
-      expect(html).toContain("button.disabled = isBusy || !runtimeReady;");
+      expect(html).toContain(
+        "approve.disabled = actionsDisabled || !runtimeReady || form?.style.display === 'none';",
+      );
       expect(html).toContain("delete signin.dataset.mounted;");
       const continueStart = html.indexOf("async function continueDeviceOnboarding");
       expect(html.indexOf("var token = await clerkTokenOrNull();", continueStart)).toBeLessThan(
@@ -1227,10 +1228,14 @@ describe("device routes", () => {
       expect(html).toContain("new URLSearchParams");
       expect(html).toContain("userCode");
       expect(html).toContain("csrf");
-      expect(html).toContain("if (!window.Clerk) return;");
-      expect(html.indexOf("if (!window.Clerk) return;")).toBeLessThan(
-        html.indexOf("event.preventDefault();"),
+      // The form never falls through to a native POST: an in-flight approval or a denial
+      // must not submit a second time, so preventDefault runs before every guard.
+      const guard = "if (!window.Clerk || deviceAction !== null || deviceDenied) return;";
+      const submitStart = html.indexOf("async function submitApproval");
+      expect(html.indexOf("event.preventDefault();", submitStart)).toBeLessThan(
+        html.indexOf(guard, submitStart),
       );
+      expect(html.indexOf(guard, submitStart)).toBeGreaterThan(submitStart);
       expect(html).toContain(
         '<form id="confirm-area" method="POST" action="/auth/device/approve" style="display:none">',
       );
