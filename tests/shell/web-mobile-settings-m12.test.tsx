@@ -73,11 +73,13 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     vi.restoreAllMocks();
   });
 
-  it("groups More like Native: Apps, then You with Settings", async () => {
+  it("groups More like Native: Agents (Browser runs), Apps, then You with Settings", async () => {
     renderMore();
     await screen.findByRole("heading", { name: "More" });
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Apps", "You"]);
+    // Store and Browser runs appear once the home computer is known.
     expect(await screen.findByRole("button", { name: /^Store/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Agents", "Apps", "You"]);
+    expect(screen.getByRole("button", { name: /^Browser runs/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Files/ }));
     expect(useMobileShellStore.getState()).toMatchObject({ classic: true, classicLaunch: "__file-browser__" });
   });

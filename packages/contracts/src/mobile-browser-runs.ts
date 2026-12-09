@@ -93,3 +93,27 @@ export function browserDecisionButtons(riskClass: RiskClass): { decision: "allow
     { decision: "cancel" as const, label: "Stop the run" },
   ];
 }
+
+export const MobileBrowserRunsListSchema = z.object({ runs: z.array(MobileBrowserRunSchema).max(100), nextCursor: z.string().max(256).nullable() });
+
+export const MobileBrowserRunStepsSchema = z.object({
+  steps: z.array(z.object({
+    seq: z.number().int().min(1).max(500),
+    verb: z.string().max(32),
+    targetLabel: z.string().max(200),
+    state: z.enum(["done", "running", "needs_you", "failed", "hidden"]),
+  })).max(100),
+  nextCursor: z.string().max(256).nullable(),
+});
+export type MobileBrowserRunStep = z.infer<typeof MobileBrowserRunStepsSchema>["steps"][number];
+
+/** "Opened united.com", with sensitive targets already "hidden" by the broker. */
+export function browserStepText(step: MobileBrowserRunStep): string {
+  return `${step.verb} ${step.targetLabel}`;
+}
+
+/** The runs list: ones that need you first, then running, then finished, newest first within each. */
+export function sortBrowserRuns(runs: readonly MobileBrowserRun[]): MobileBrowserRun[] {
+  const rank = (run: MobileBrowserRun) => (run.state === "waiting_approval" || run.state === "handoff" ? 0 : ENDED.has(run.state) ? 2 : 1);
+  return [...runs].sort((a, b) => rank(a) - rank(b) || Date.parse(b.startedAt) - Date.parse(a.startedAt));
+}

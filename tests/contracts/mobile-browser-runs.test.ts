@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { browserDecisionButtons, browserRunView, MobileBrowserRunSchema } from "../../packages/contracts/src/mobile.js";
+import { browserDecisionButtons, browserRunView, browserStepText, MobileBrowserRunSchema, sortBrowserRuns } from "../../packages/contracts/src/mobile.js";
 
 const RUN = MobileBrowserRunSchema.parse({
   runId: "run_1", computerId: "a:primary", computerName: "Main computer", actor: { kind: "agent", harness: "codex" }, actorLabel: "codex", windowId: "w_1",
@@ -46,5 +46,14 @@ describe("M16 browser runs on phones (Figma M16.1 3287:213395, M16.2 3288:213497
   it("shows the result when the run is done, and why when it stopped", () => {
     expect(browserRunView({ ...RUN, state: "done", approval: null, result: { summary: "Held the fare", url: null, headline: "Fare held · United 1528", detail: "Confirmation HX42QZ" } }).result).toEqual({ headline: "Fare held · United 1528", detail: "Confirmation HX42QZ", summary: "Held the fare" });
     expect(browserRunView({ ...RUN, state: "stopped", approval: null, reason: "You stopped it." })).toMatchObject({ status: "Stopped", reason: "You stopped it.", canStop: false });
+  });
+});
+
+describe("M16 runs list", () => {
+  it("puts runs that need you first, then running, then finished, newest first", () => {
+    const run = (runId: string, state: string, startedAt: string) => ({ ...RUN, runId, state, startedAt, approval: null }) as never;
+    const sorted = sortBrowserRuns([run("a", "done", "2026-12-09T12:05:00.000Z"), run("b", "browsing", "2026-12-09T12:01:00.000Z"), run("c", "waiting_approval", "2026-12-09T11:00:00.000Z"), run("d", "browsing", "2026-12-09T12:03:00.000Z")]);
+    expect(sorted.map((r) => r.runId)).toEqual(["c", "d", "b", "a"]);
+    expect(browserStepText({ seq: 1, verb: "Type", targetLabel: "hidden", state: "done" })).toBe("Type hidden");
   });
 });

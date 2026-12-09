@@ -9,6 +9,7 @@ import { isThisComputer } from "./web-mobile-data";
 import { homeComputer } from "./web-mobile-reach";
 import { WebMobileSettings } from "./WebMobileSettings";
 import { WebMobileStoreMount } from "./web-mobile-store-mount";
+import { WebBrowserRuns } from "./WebBrowserRuns";
 
 /** Built-in paths the classic shell opens for More rows that have no Web Mobile screen. */
 const CLASSIC_PATH: Partial<Record<MoreLinkId, string>> = {
@@ -28,16 +29,17 @@ function MoreRow({ label, detail, onPress }: { label: string; detail: string; on
 
 /**
  * M12.1 More `3233:10181` on Web Mobile, from the same groups as Native.
- * swarm-stub: Agents and Schedules join when WS-4's Agents built-in is integrated (D23).
+ * swarm-stub: Agents and Schedules join when WS-4's Agents built-in is integrated (D23); Browser runs read draft #4267.
  */
 export function WebMobileMoreTab({ computers, gateway, onClassic }: { computers: readonly StudioComputer[]; gateway: string; onClassic: () => void }) {
-  const [screen, setScreen] = useState<"list" | "store" | "settings">("list");
+  const [screen, setScreen] = useState<"list" | "store" | "settings" | "browser">("list");
   const storeEnabled = useWebMobileStoreFlag();
   const openInClassic = useMobileShellStore((state) => state.openInClassic);
   // The Store installs on and opens apps from this page's own computer (its launcher is here).
   const storeHome = computers.find((computer) => isThisComputer(computer, gateway)) ?? homeComputer([...computers]);
 
   if (screen === "settings") return <WebMobileSettings computers={computers} onBack={() => setScreen("list")} />;
+  if (screen === "browser" && storeHome) return <WebBrowserRuns home={storeHome} onBack={() => setScreen("list")} />;
   if (screen === "store" && storeHome) {
     return (
       <WebMobileStoreMount
@@ -50,13 +52,14 @@ export function WebMobileMoreTab({ computers, gateway, onClassic }: { computers:
     );
   }
 
-  const available = new Set<MoreLinkId>(["chats", "apps", "files", "terminal", "settings", ...(storeEnabled && storeHome ? ["store" as const] : [])]);
+  const available = new Set<MoreLinkId>(["chats", "apps", "files", "terminal", "settings", ...(storeEnabled && storeHome ? ["store" as const] : []), ...(storeHome ? ["browser" as const] : [])]);
   const open = (id: MoreLinkId) => {
     const path = CLASSIC_PATH[id];
     if (path) openInClassic(path);
     else if (id === "apps") onClassic();
     else if (id === "store") setScreen("store");
     else if (id === "settings") setScreen("settings");
+    else if (id === "browser") setScreen("browser");
   };
   return (
     <div className="flex flex-1 flex-col overflow-y-auto px-4 pb-4 pt-[max(env(safe-area-inset-top),12px)]">

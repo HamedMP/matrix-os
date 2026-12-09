@@ -104,7 +104,7 @@ export default function InboxItemRoute() {
             />
           ) : null}
           {item.approval && pending && mission.home && !isOffline(item.computerId) && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
-            <Button testID="inbox-item-always-allow" label="Always allow…" variant="ghost" fullWidth onPress={() => setAlwaysAllow(true)} />
+            <Button testID="inbox-item-always-allow" label="Always allow…" variant="text" fullWidth onPress={() => setAlwaysAllow(true)} />
           ) : null}
           {pending ? <AlwaysAllowSheet visible={alwaysAllow} pending={pending} onClose={() => setAlwaysAllow(false)} onAllow={allow} /> : null}
           {!item.approval ? (

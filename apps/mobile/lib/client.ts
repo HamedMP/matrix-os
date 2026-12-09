@@ -34,6 +34,9 @@ import {
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
   MobileAgentPageSchema,
+  MobileBrowserRunSchema,
+  MobileBrowserRunsListSchema,
+  MobileBrowserRunStepsSchema,
   MobileCapacitySchema,
   MobileJobComputerQuoteSchema,
   reclaimRequestFor,
@@ -45,6 +48,8 @@ import {
   type MobileMoveOption,
   type MobileMoveOptions,
   type MobileAgentPage,
+  type MobileBrowserRun,
+  type MobileBrowserRunStep,
   type MobileCapacity,
   type MobileReclaimProposal,
   type MobileMentionTarget,
@@ -192,6 +197,14 @@ export interface ComputerClient {
       decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult>;
       revoke(approvalId: string, request: ApprovalRevokeRequest): Promise<ApprovalRevokeResult>;
     };
+  };
+  // swarm-stub: browser use `browser.runs.*` (draft #4267), `POST /api/v1/<operation>`.
+  browser: {
+    runs(): Promise<MobileBrowserRun[]>;
+    run(runId: string): Promise<MobileBrowserRun>;
+    steps(runId: string): Promise<MobileBrowserRunStep[]>;
+    decide(runId: string, approvalId: string, decision: "allow_once" | "allow_in_chat" | "not_now" | "cancel"): Promise<MobileBrowserRun>;
+    control(run: Pick<MobileBrowserRun, "runId" | "revision">, action: "takeControl" | "handBack" | "stop"): Promise<MobileBrowserRun>;
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
@@ -467,6 +480,29 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
             const entry = await entryOf();
             return deps.revokeApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalRevokeRequestSchema.parse(request));
           },
+        },
+      },
+      browser: {
+        runs: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.list", { method: "POST", body: { limit: 50 } }, (value) => MobileBrowserRunsListSchema.parse(value).runs);
+        },
+        run: async (runId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.get", { method: "POST", body: { runId } }, (value) => MobileBrowserRunSchema.parse(value));
+        },
+        steps: async (runId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.steps", { method: "POST", body: { runId } }, (value) => MobileBrowserRunStepsSchema.parse(value).steps);
+        },
+        // swarm-stub: Native decides after local Face ID; `via: "mobile_action"` joins with the proof format.
+        decide: async (runId, approvalId, decision) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/browser.runs.decide", { method: "POST", body: { runId, approvalId, decision, via: "studio" } }, (value) => MobileBrowserRunSchema.parse(value));
+        },
+        control: async (run, action) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/v1/browser.runs.${action}`, { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, (value) => MobileBrowserRunSchema.parse(value));
         },
       },
       studio: {

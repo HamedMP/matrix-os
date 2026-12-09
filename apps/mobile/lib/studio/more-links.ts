@@ -19,6 +19,7 @@ export interface MoreGroup {
 const HREFS: Record<MoreLinkId, string> = {
   agents: "/agents",
   schedules: "/agents/schedules",
+  browser: "/browser-runs",
   store: "/store",
   chats: "/(drawer)",
   apps: "/apps",

@@ -1,5 +1,8 @@
 import {
   MobileAgentPageSchema,
+  MobileBrowserRunSchema,
+  MobileBrowserRunsListSchema,
+  MobileBrowserRunStepsSchema,
   MobileCapacitySchema,
   MobileJobComputerQuoteSchema,
   reclaimRequestFor,
@@ -25,6 +28,8 @@ import {
   type MobileMoveOption,
   type MobileMoveOptions,
   type MobileAgentPage,
+  type MobileBrowserRun,
+  type MobileBrowserRunStep,
   type MobileCapacity,
   type MobileReclaimProposal,
   type MobileMentionTarget,
@@ -161,3 +166,28 @@ export async function searchStore(computer: StudioComputer, query: string, fetch
 
 // Shared with Native (mission control and Brain pick the same computer).
 export { homeComputer } from "@matrix-os/contracts/mobile";
+
+// swarm-stub: browser use (`browser.runs.*`, draft #4267), served as `POST /api/v1/<operation>`.
+
+/** M16 the owner's browser runs on this computer. */
+export async function listBrowserRuns(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileBrowserRun[]> {
+  return MobileBrowserRunsListSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/browser.runs.list"), { method: "POST", body: { limit: 50 } }, fetchImpl)).runs;
+}
+
+export async function readBrowserRun(computer: StudioComputer, runId: string, fetchImpl: typeof fetch = fetch): Promise<MobileBrowserRun> {
+  return MobileBrowserRunSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/browser.runs.get"), { method: "POST", body: { runId } }, fetchImpl));
+}
+
+export async function readBrowserSteps(computer: StudioComputer, runId: string, fetchImpl: typeof fetch = fetch): Promise<MobileBrowserRunStep[]> {
+  return MobileBrowserRunStepsSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/browser.runs.steps"), { method: "POST", body: { runId } }, fetchImpl)).steps;
+}
+
+/** M16.2 decide a risky step. Web Mobile decides as the owner's session (`via: "studio"`). */
+export async function decideBrowserStep(computer: StudioComputer, runId: string, approvalId: string, decision: "allow_once" | "allow_in_chat" | "not_now" | "cancel", fetchImpl: typeof fetch = fetch): Promise<MobileBrowserRun> {
+  return MobileBrowserRunSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/browser.runs.decide"), { method: "POST", body: { runId, approvalId, decision, via: "studio" } }, fetchImpl));
+}
+
+/** M16.3 take control, hand back, or stop: revision-checked writes. */
+export async function controlBrowserRun(computer: StudioComputer, run: Pick<MobileBrowserRun, "runId" | "revision">, action: "takeControl" | "handBack" | "stop", fetchImpl: typeof fetch = fetch): Promise<MobileBrowserRun> {
+  return MobileBrowserRunSchema.parse(await call(endpoint(computer.baseUrl, `/api/v1/browser.runs.${action}`), { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, fetchImpl));
+}
