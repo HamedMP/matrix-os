@@ -7,6 +7,7 @@ import "../brain/register-brain-surface";
 import "@/components/store/web-store-surface";
 import "@/components/discovery/discover-builtin";
 import "@/components/browser-runs/browser-runs-builtin"; // WS-9 agent browser use
+import "@/components/mission-control/mission-control-builtin"; // WS-4 mission control
 
 export {};
 import "../browser-app/register";

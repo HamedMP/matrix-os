@@ -32,6 +32,7 @@ import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
+import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 
 const host = studioHost.host;
 registerStudioBuiltins();
@@ -50,6 +51,7 @@ registerBrainStudio(host);
 registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudio(host); // WS-9 agent browser use
+registerMissionControlStudio(host); // WS-4 mission control
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1
