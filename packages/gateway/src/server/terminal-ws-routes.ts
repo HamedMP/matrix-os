@@ -63,6 +63,8 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
       const binaryInputRequested = parseTerminalInputCapabilityRequest(c.req.query("inputCapability"));
       const scrollCapabilityResult = z.literal("native-scroll-v1").optional().safeParse(c.req.query("scrollCapability"));
       const nativeScrollRequested = scrollCapabilityResult.success && scrollCapabilityResult.data !== undefined;
+      // Credit flow control (spec 2772 P7) only for clients that ask; others keep today's stream.
+      const creditRequested = c.req.query("creditCapability") === "credit-v1";
       const validNumbers = Number.isSafeInteger(fromSeq) && fromSeq >= 0
         && Number.isSafeInteger(cols) && cols >= 20 && cols <= 500
         && Number.isSafeInteger(rows) && rows >= 5 && rows <= 200;
@@ -99,6 +101,7 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
             attachmentToken: attachmentTokenResult.data,
             binaryInput: binaryInputRequested,
             nativeScroll: nativeScrollRequested,
+            credit: creditRequested,
           }, {
             send: (frame) => { ws.send(JSON.stringify(frame)); },
             close: (code, reason) => { ws.close(code, reason); },
