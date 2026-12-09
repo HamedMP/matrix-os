@@ -26,6 +26,8 @@ function client(update: (patch: RabbitPatchRequest) => Promise<RabbitMutation>) 
     skills: vi.fn(async () => [{ area: "Frontend", level: 1, progress: 0, points: 0, caption: null }]),
     needsYou: vi.fn(async () => []),
     activity: vi.fn(async () => ({ runs: [{ taskId: "task_run000001", startedAt: at, tookMs: 65_000, trigger: "schedule" as const, status: "completed" as const, pendingApproval: false }], nextCursor: null })),
+    runDetail: vi.fn(async () => ({ run: { taskId: "task_run000001", startedAt: at, tookMs: 65_000, trigger: "schedule" as const, status: "completed" as const, pendingApproval: false },
+      truncated: false, steps: [], approval: null })),
     update: vi.fn(call),
     memory: { list: vi.fn(async () => []) },
   } as unknown as RabbitsClient & { update: ReturnType<typeof vi.fn> };
@@ -451,8 +453,11 @@ describe("Simple mode and Activity (R.12, 3d.3)", () => {
     render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
     fireEvent.click(await screen.findByRole("tab", { name: "Activity" }));
     const row = await screen.findByRole("row", { name: /Schedule/ });
-    expect(row.textContent).toContain("1 min");
+    expect(row.textContent).toContain("1m 5s");
     expect(row.textContent).toContain("Done");
+    // 3d.3: the newest run's steps sit beside the table without taking focus from the tabs.
+    const detail = await screen.findByRole("region", { name: "Run details" });
+    expect(detail.contains(document.activeElement)).toBe(false);
   });
 
   it("opens a run from the keyboard to show its tool steps and approve the whole action it shows (FR-19, Codex r5 P1-6, r6 P0/P1-5/P2-2)", async () => {
@@ -490,8 +495,8 @@ describe("Simple mode and Activity (R.12, 3d.3)", () => {
     // After the decision, the detail and the table stop asking for it.
     await waitFor(() => expect(within(detail).queryByText("Waiting for your approval")).toBeNull());
     await waitFor(() => expect(screen.getByRole("row", { name: /Waiting on you/ }).textContent).not.toContain("Needs your approval"));
-    fireEvent.click(within(detail).getByRole("button", { name: "Close run details" }));
-    expect(screen.queryByRole("region", { name: "Run details" })).toBeNull();
+    // Escape returns the keyboard to the run's row.
+    fireEvent.keyDown(detail, { key: "Escape" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /Open run/ }));
   });
 
