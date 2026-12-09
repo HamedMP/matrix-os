@@ -9,10 +9,10 @@ import { Status } from "../studio/primitives/Status.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { MachineChip } from "../studio/primitives/MachineChip.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
-import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
+import { isAgentMarkKind, type MachineConnection } from "../studio/primitives/primitive-model.js";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 import "./agents-page.css";
-import { countsAsNeedsYou, inboxRowKey, inboxRows, MAYBE_INPUT_KIND, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
+import { countsAsNeedsYou, inboxRowKey, inboxRows, MAYBE_INPUT_KIND, summarizeInbox, type ComputerInboxState, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
@@ -136,7 +136,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
       },
     } : undefined;
     return <ItemPreview key={inboxRowKey(row)} row={row} client={store.clientFor(row.computerId)} stallStatusTarget={stallStatusTarget}
-      pane={pane} approval={fixed ? undefined : approvalFor(store, row, device, true, onSpaceTree, cycleActionsTarget, () => actions.run(row, "dismiss"))}
+      pane={pane} source={paneSourceOf(computers, row)} approval={fixed ? undefined : approvalFor(store, row, device, true, onSpaceTree, cycleActionsTarget, () => actions.run(row, "dismiss"))}
       onAction={type => actions.run(row, type)} />;
   }
 
@@ -177,7 +177,7 @@ interface PreviewControls {
   close(): void;
 }
 
-function ItemPreview({ row, onAction, approval, client, stallStatusTarget, pane }: { row: InboxRowModel; client: AgentsClient | null; stallStatusTarget: HTMLElement | null; pane?: PreviewControls; onAction(type: InboxActionType): Promise<void>; approval?: ReactNode }) {
+function ItemPreview({ row, onAction, approval, client, stallStatusTarget, pane, source }: { row: InboxRowModel; client: AgentsClient | null; stallStatusTarget: HTMLElement | null; pane?: PreviewControls; onAction(type: InboxActionType): Promise<void>; approval?: ReactNode; source?: PaneSource }) {
   const pill = inboxPill(row.item.kind);
   const waiting = pill === "needs_you" || pill === "stalled";
   const [pendingAction, setPendingAction] = useState(false);
@@ -191,7 +191,7 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget, pane 
   if (deadlock) return <article aria-label={row.item.title} className="rounded-xl border p-5" style={border}>
     {approval}
   </article>;
-  if (!stalled && (pane || !approval)) return <TerminalPanePreview row={row} pill={pill} waiting={waiting} onAction={onAction} pane={pane}>{approval}</TerminalPanePreview>;
+  if (!stalled && (pane || !approval)) return <TerminalPanePreview row={row} pill={pill} waiting={waiting} onAction={onAction} pane={pane} source={source}>{approval}</TerminalPanePreview>;
   return <article aria-label={row.item.title} className="flex flex-col gap-3 rounded-xl border p-4" style={waiting && !stalled ? { borderColor: DOT[pill] } : border}>
     {stalled && client ? <StallInspector key={row.item.id} client={client} itemId={row.item.id} statusTarget={stallStatusTarget}
       title={row.item.title} subtitle={[row.item.harness, row.computerName].filter(Boolean).join(" · ")} /> : <>
@@ -226,19 +226,20 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget, pane 
  * Figma 3c.3 `3039:5826`: the selected item as its terminal pane: header (status, agent mark, name, where,
  * computer, actions) over a mono body; a needs-you prompt is tinted. Open jumps to the live terminal.
  */
-function TerminalPanePreview({ row, pill, waiting, onAction, pane, children }: { row: InboxRowModel; pill: InboxPill; waiting: boolean; onAction(type: InboxActionType): Promise<void>; pane?: PreviewControls; children?: ReactNode }) {
+function TerminalPanePreview({ row, pill, waiting, onAction, pane, source, children }: { row: InboxRowModel; pill: InboxPill; waiting: boolean; onAction(type: InboxActionType): Promise<void>; pane?: PreviewControls; source?: PaneSource; children?: ReactNode }) {
   const { item } = row;
   const canOpen = item.target.kind !== "none";
-  // Terminal ids are opaque (tws_…/tt_…), so the faint line names the harness or the source.
-  const where = item.harness ?? (item.source === "rabbit" ? "rabbit" : null);
+  // Figma 3c.3: the header names the agent's terminal ("ux-pass") with a faint where-line; the question goes in the body.
+  const name = source?.agentName ?? item.title;
+  const where = [source?.agentName ? item.harness : null, item.source === "rabbit" ? "rabbit" : null].filter(Boolean).join(" · ") || (source?.agentName ? null : item.harness);
   const status: StudioStatusKind = pill === "needs_you" || pill === "stalled" ? "needs-you" : pill === "failed" ? "failed" : pill === "done" ? "done" : "idle";
   return <article aria-label={item.title} className="agents-pane" data-tone={waiting ? "needs-you" : undefined}>
     <header className="agents-pane-header">
       <Status status={status} label={PILL_LABEL[pill]} />
       {item.harness && isAgentMarkKind(item.harness) ? <AgentMark agent={item.harness} /> : null}
-      <span className="agents-pane-name">{item.title}</span>
+      <span className="agents-pane-name">{name}</span>
       <span className="agents-pane-where">{where}</span>
-      <MachineChip name={row.computerName} kind="matrix" connection="connected" />
+      <MachineChip name={row.computerName} kind="matrix" connection={source?.connection ?? "connected"} />
       {pane && <>
         <IconButton icon={Columns2} label="Split right" disabled={!pane.canSplit} onClick={() => pane.split("right")} />
         <IconButton icon={Rows2} label="Split down" disabled={!pane.canSplit} onClick={() => pane.split("down")} />
@@ -247,12 +248,26 @@ function TerminalPanePreview({ row, pill, waiting, onAction, pane, children }: {
       {pane && <IconButton icon={X} label="Close preview" onClick={pane.close} />}
     </header>
     <div className="agents-pane-body">
-      {children ?? (item.preview ? <div className="agents-pane-prompt" data-tone={waiting ? "needs-you" : undefined}>
-        <p>{item.preview}</p>
+      {children ?? (item.preview || source?.agentName ? <div className="agents-pane-prompt" data-tone={waiting ? "needs-you" : undefined}>
+        {source?.agentName ? <p>{item.title}</p> : null}
+        {item.preview ? <p className={source?.agentName ? "agents-pane-detail" : undefined}>{item.preview}</p> : null}
         {waiting && canOpen ? <p><button type="button" className="agents-pane-answer" onClick={() => void onAction("open")}>› Answer in the terminal</button></p> : null}
       </div> : <p className="agents-pane-empty">{PILL_LABEL[pill]}</p>)}
       {item.actions.some((action) => action.type === "snooze") ? <IconButton icon={AlarmClock} label="Snooze 1 day" onClick={() => void onAction("snooze")} /> : null}
       {item.actions.some((action) => action.type === "dismiss") ? <IconButton icon={X} label="Dismiss" onClick={() => void onAction("dismiss")} /> : null}
     </div>
   </article>;
+}
+
+/** What the pane header shows about the item's agent: its terminal name and its computer's connection. */
+interface PaneSource { agentName: string | null; connection: MachineConnection }
+
+function paneSourceOf(computers: readonly ComputerInboxState[], row: InboxRowModel): PaneSource {
+  const computer = computers.find((entry) => entry.computerId === row.computerId);
+  const target = row.item.target;
+  const node = computer && (target.kind === "terminal" || target.kind === "approval")
+    ? Object.values(computer.nodes).find((entry) => entry.workspaceId === target.workspaceId && entry.tabId === target.tabId) : undefined;
+  const connection: MachineConnection = !computer || computer.connection === "live" || computer.connection === "connecting" ? "connected"
+    : computer.connection === "reconnecting" ? "reconnecting" : "offline";
+  return { agentName: node?.name ?? null, connection };
 }

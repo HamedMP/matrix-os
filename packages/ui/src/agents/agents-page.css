@@ -283,3 +283,4 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-blocked[data-maybe="true"] h3 { color: var(--studio-text-muted); font: var(--studio-text-body-medium); }
 .agents-blocked-section { margin: 6px 0 -4px; font: var(--studio-text-body-medium); color: var(--studio-text-muted); }
 .agents-blocked-section span { margin-left: 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.agents-pane-body p.agents-pane-detail { color: var(--studio-text-muted); }

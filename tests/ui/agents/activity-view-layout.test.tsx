@@ -229,3 +229,32 @@ it("filters watchdog Activity without treating a filtered list as a caught-up co
   fireEvent.click(filters.getByRole("button", { name: /^Questions( \d+)?$/ }));
   expect(screen.getByRole("article", { name: "Confirm scope" })).toBeVisible();
 });
+
+// Figma 3c.3 pane header: the agent's terminal name ("ux-pass") heads the pane, its harness is the faint
+// line, and the question moves into the tinted prompt. Fault detected: the header showed the question and
+// no agent, so two waits from one agent looked unrelated.
+it("names the waiting agent's terminal in the pane header and puts the question in the prompt", () => {
+  const at = "2026-12-08T10:00:00.000Z";
+  const node = AgentNodeSchema.parse({
+    id: "main:w1:ux:1", computerId: "main", workspaceId: "w1", tabId: "ux", parentNodeId: null, spaceId: null, name: "ux-pass", labels: {},
+    harness: "codex", template: null, placement: "tab", focus: false, lifetime: "outlive", state: "live", createdBy: "user", depth: 0,
+    exitCode: null, agentStatus: "blocked", statusMessage: null, pinned: false, archived: false, revision: 1, createdAt: at, lastProgressAt: at,
+  });
+  const item = ActivityInboxItemSchema.parse({
+    id: "00000000-0000-4000-8000-000000000041", source: "terminal", sourceRef: "w1:ux", kind: "question", state: "open", revision: 1,
+    title: "Allow codex to edit 3 files?", preview: "Wants to edit 3 files in shell/src/components", harness: "codex", computerId: "main",
+    target: { kind: "terminal", workspaceId: "w1", tabId: "ux" }, actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null,
+    seq: 1, createdAt: at, updatedAt: at,
+  });
+  const computers = [{ ...applyNodeList(emptyComputerInbox("main", "Main computer"), [node]), status: "ready" as const, connection: "live" as const, items: { [item.id]: item } }];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  render(<AgentsPage store={store} onOpen={vi.fn()} device="test" />);
+  const pane = within(screen.getByRole("article", { name: "Allow codex to edit 3 files?" }));
+  expect(pane.getByText("ux-pass")).toHaveClass("agents-pane-name");
+  expect(pane.getByText("codex")).toHaveClass("agents-pane-where");
+  expect(pane.getByText("Allow codex to edit 3 files?").closest(".agents-pane-prompt")).not.toBeNull();
+  expect(pane.getByText("Wants to edit 3 files in shell/src/components")).toHaveClass("agents-pane-detail");
+});
