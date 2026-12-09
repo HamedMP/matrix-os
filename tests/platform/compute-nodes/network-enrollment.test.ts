@@ -132,9 +132,13 @@ it("delivers a single-use key only after human approval and node signature, then
   const checks = await (await readiness(human)).json();
   expect(checks.nodeId).toBe(ready.nodeId);
   expect(checks.checks).toEqual(expect.arrayContaining([
+    // The Rust fixture reports local Tailscale state, without a peer round trip.
+    expect.objectContaining({ id: "transport", state: "running" }),
     expect.objectContaining({ id: "capacity", state: "ok" }),
     expect.objectContaining({ id: "identity", state: "ok" }),
     expect.objectContaining({ id: "engine", state: "running" }),
+    // It also reports a battery and an inactive lid inhibitor.
+    expect.objectContaining({ id: "power", state: "failed" }),
   ]));
   const removed = await app.request("/api/auth/compute-nodes/" + ready.nodeId, { method: "DELETE", headers: human, body: JSON.stringify({ confirmName: "test-node" }) });
   expect(removed.ok).toBe(true);
