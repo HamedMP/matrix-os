@@ -100,7 +100,7 @@ function ConnectedAgentsProvidersAdapter({
   const onCatalogChanged = useCallback((intent?: ProviderSettingsMutationIntent, snapshot?: ProviderSettingsSnapshot, receipt?: ProviderWorkflow) => {
     invalidateDesktopProviderCatalog(identityKey, intent, snapshot, receipt);
   }, [identityKey]);
-  const controller = useProviderSettingsController({ identityKey, transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache, automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled });
+  const controller = useProviderSettingsController({ identityKey, progressiveDiscovery: studioRoutes === true, transport, onCatalogChanged, snapshotCache: sessionProviderSettingsSnapshotCache, automaticCreditRefreshEnabled, automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled });
   const [actionError, setActionError] = useState<string | null>(null);
   const checkoutLifetime = useRef<AbortController | null>(null);
   const synchronizedInitialSnapshot = useRef(false);

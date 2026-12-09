@@ -1,3 +1,4 @@
+import { createSettingsDiscoveryDelivery } from "./settings-discovery-delivery.js";
 import { settingsRequestTiming } from "./settings-timing.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -204,6 +205,7 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
   if (!options.getPrincipal) throw new Error("Provider settings principal resolver is required");
 
   const app = new Hono();
+  const deliverDiscovery = createSettingsDiscoveryDelivery();
   const mutationBodyLimit = bodyLimit({
     maxSize: PROVIDER_SETTINGS_BODY_LIMIT,
     onError: bodyTooLarge,
@@ -248,20 +250,30 @@ export function createProviderSettingsRoutes(options: ProviderSettingsRouteOptio
     if (!claudeAccountDetails.success || !accountDetails.success || !refresh.success || !capabilities.success || !modelCapabilities.success || !inventory.success || !fundingState.success || !chatFunding.success || !matrixConnection.success || !openAiConnection.success || !upstreamPreference.success) return invalidRequest(context);
     try {
       const ownerMetadata = options.canReadNativeAccountMetadata?.(context) === true;
-      const snapshot = await options.store.getSnapshot({ refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true,
+      const read = (signal?: AbortSignal) => options.store.getSnapshot({ ...(signal ? {signal} : {}), refresh: refresh.data === "true", ...(ownerMetadata ? { includeNativeAccountMetadata: true, recoverNativeConnection: true,
         ...(allowanceWindows.data === "true" ? { backgroundNativeAccountUsage: true } : {}) } : {}) });
-      if (options.canReadNativeAccountMetadata && !ownerMetadata) {
-        snapshot.accessSources = snapshot.accessSources.map(source => source.id === "owner_openai_profile" || source.id === "owner_claude_profile"
-          || source.kind === "harness_profile" && source.harness === "hermes"
-          ? { ...source, displayName: source.kind === "harness_profile" ? "Hermes account" : source.displayName,
-              usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "read_only", asOf: null } } : source);
-        snapshot.accounts = snapshot.accounts.map(account => account.accessSourceId === "owner_claude_profile"
-          ? { ...account, displayName: "Claude account" }
-          : account.accessSourceId === "owner_openai_profile"
-            ? { ...account, displayName: account.authMethod === "api_key" ? "API key" : "Codex account" } : account);
-      }
       const ownerPreference = options.canAccessUpstreamPreference?.(context) === true;
-      return context.json(withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true", ownerMetadata && allowanceWindows.data === "true"));
+      const project = (snapshot: ProviderSettingsSnapshot) => {
+        if (options.canReadNativeAccountMetadata && !ownerMetadata) {
+          snapshot.accessSources = snapshot.accessSources.map(source => source.id === "owner_openai_profile" || source.id === "owner_claude_profile"
+            || source.kind === "harness_profile" && source.harness === "hermes"
+            ? { ...source, displayName: source.kind === "harness_profile" ? "Hermes account" : source.displayName,
+                usage: { kind: "unavailable", authority: "unavailable", state: "unavailable", scope: "account", reason: "read_only", asOf: null } } : source);
+          snapshot.accounts = snapshot.accounts.map(account => account.accessSourceId === "owner_claude_profile"
+            ? { ...account, displayName: "Claude account" }
+            : account.accessSourceId === "owner_openai_profile"
+              ? { ...account, displayName: account.authMethod === "api_key" ? "API key" : "Codex account" } : account);
+        }
+        return withCapabilities(snapshot, capabilities.data === "true", modelCapabilities.data === "true", inventory.data === "true", fundingState.data === "true", ownerMetadata && accountDetails.data === "true", chatFunding.data === "true", ownerMetadata && matrixConnection.data === "true", ownerMetadata && claudeAccountDetails.data === "true", ownerMetadata && openAiConnection.data === "true", ownerPreference && upstreamPreference.data === "true", ownerMetadata && allowanceWindows.data === "true");
+      };
+      if (ownerMetadata && options.store.getDiscoveryPreview) {
+        const principal = options.getPrincipal(context) as { userId?: string } | null;
+        if (typeof principal?.userId === "string") {
+          const key = JSON.stringify([principal.userId, refresh.data === "true", allowanceWindows.data === "true"]);
+          return await deliverDiscovery(context, key, read, () => options.store.getDiscoveryPreview!(), project);
+        }
+      }
+      return context.json(project(await read()));
     } catch (error) {
       return handleStoreError(context, error);
     }

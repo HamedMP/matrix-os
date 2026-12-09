@@ -46,6 +46,7 @@ export class ProviderSettingsTransportError extends Error {
 }
 
 export interface ProviderSettingsTransport {
+  getProgressiveSnapshot?(signal: AbortSignal, show: (preview: ProviderSettingsSnapshot) => void): Promise<ProviderSettingsSnapshot>;
   getManagedCredit?(signal: AbortSignal): Promise<unknown>;
   getSnapshot(signal: AbortSignal, options?: { refresh?: boolean }): Promise<unknown>;
   mutate(mutation: ProviderSettingsMutation, signal: AbortSignal): Promise<unknown>;
@@ -144,6 +145,7 @@ export interface ProviderSettingsControllerOptions {
   /** Shows the identity's last verified snapshot on open and shares plain reads. */
   snapshotCache?: ProviderSettingsSnapshotCache;
   identityKey: string;
+  progressiveDiscovery?: boolean;
   automaticCreditRefreshEnabled?: boolean;
   automaticNativeAuthRefreshEnabled?: boolean;
   transport: ProviderSettingsTransport;
@@ -318,7 +320,14 @@ export class ProviderSettingsController {
       request.signal.throwIfAborted();
       const previous = this.state.snapshot;
       const cache = this.options.snapshotCache;
-      const raw = cache && !refresh && !nativeAuthOnly
+      const progressive = this.options.progressiveDiscovery && !refresh && !nativeAuthOnly
+        ? this.options.transport.getProgressiveSnapshot : undefined;
+      const raw = progressive ? await progressive(request.signal, preview => {
+        if (!this.disposed && !request.signal.aborted && operationId === this.operationClock && !this.state.snapshot
+          && preview.access.mode === "read_only" && !preview.supportedActions.length) {
+          this.update({ snapshot: preview, snapshotFromCache: true });
+        }
+      }) : cache && !refresh && !nativeAuthOnly
         ? await cache.read(this.options.identityKey, request.signal,
           shared => this.options.transport.getSnapshot(shared, { refresh: false }))
         : await this.options.transport.getSnapshot(request.signal, { refresh });
@@ -539,7 +548,7 @@ export function useProviderSettingsController(
       controller: new ProviderSettingsController(options),
       effectGeneration: 0,
     }),
-    [options.identityKey, options.transport, options.onCatalogChanged, options.snapshotCache],
+    [options.identityKey, options.transport, options.onCatalogChanged, options.snapshotCache, options.progressiveDiscovery],
   );
   const controller = lifecycle.controller;
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);

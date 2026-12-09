@@ -81,6 +81,7 @@ export function AgentSection({
   const controller = useProviderSettingsController({
     identityKey: mountedGateway ? JSON.stringify([identityKey, runtimeSlot, chat?.authorityKey]) : webProviderSettingsIdentityKey(),
     automaticCreditRefreshEnabled,
+    progressiveDiscovery: studioRoutes === true,
     automaticNativeAuthRefreshEnabled: automaticCreditRefreshEnabled,
     transport,
     onCatalogChanged,
