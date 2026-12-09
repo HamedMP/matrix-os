@@ -1,3 +1,5 @@
+import { readStallDetail, STALL_AFTER_MS, stallSourceRef } from "./stall-detail.js";
+import type { ActivityInboxItem, StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import { createHash } from "node:crypto";
 import type { Kysely, Selectable } from "kysely";
 import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
@@ -7,8 +9,7 @@ import type { InboxService } from "./inbox-service.js";
 import type { TabRef } from "./spawn-service.js";
 import type { WaitGraphService } from "./wait-graph.js";
 
-/** LIV-2: "working" with no progress for this long is Stalled. */
-export const STALL_AFTER_MS = 10 * 60_000;
+export { STALL_AFTER_MS, stallSourceRef } from "./stall-detail.js";
 export const WATCHDOG_INTERVAL_MS = 5_000;
 /** LIV-1: how often a working agent's screen and hook report are sampled for progress. */
 export const PROGRESS_SAMPLE_MS = 60_000;
@@ -17,24 +18,18 @@ const PAGE = 200;
 const MAX_PAGES = 50;
 /** One sample per node a scan can reach: a stall needs two samples of the same node, so none may drop out between them. */
 const MAX_SAMPLES = PAGE * MAX_PAGES;
-const SOURCE_REF_MAX = 160;
 
 /**
  * What the terminal runtime knows about a tab right now (LIV-1): its visible screen and
  * the time of its latest status report (hooks included). Null when it cannot say.
  */
-export type ProgressProbe = (ref: TabRef) => Promise<{ screen?: string; reportedAt?: string } | null>;
+export type ProgressProbe = (ref: TabRef, expectedIncarnation?: string) => Promise<{ screen?: string; reportedAt?: string } | null>;
 
 export interface Watchdog {
+  detail(item: ActivityInboxItem): Promise<StallDetail>;
   /** One pass: stalls, cleared stalls, expired waits and deadlocks. */
   tick(): Promise<{ stalled: number; recovered: number; deadlocks: number }>;
   close(): Promise<void>;
-}
-
-/** One inbox item per node: a long id is hashed, never cut (a cut id collides and cannot be read back). */
-export function stallSourceRef(nodeId: string): string {
-  const ref = `stall:${nodeId}`;
-  return ref.length <= SOURCE_REF_MAX ? ref : `stall:h:${createHash("sha256").update(nodeId).digest("hex").slice(0, 32)}`;
 }
 
 /**
@@ -232,6 +227,7 @@ export function startWatchdog(options: {
 
   return {
     tick,
+    detail: item => readStallDetail({ db, ownerId, now, samples, probe: options.progressProbe }, item),
     async close() {
       stopped = true;
       if (timer) clearInterval(timer);

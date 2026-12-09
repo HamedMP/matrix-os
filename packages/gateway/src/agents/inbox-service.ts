@@ -190,6 +190,11 @@ export function createInboxService(options: {
       const target = JSON.stringify(input.target);
       const actions = JSON.stringify(input.actions ?? [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }]);
       const replies = JSON.stringify(input.suggestedReplies ?? []);
+      // A watchdog updating the age of an open stall is still reporting the same episode.
+      const sameAttention = sql`agent_inbox_items.kind = EXCLUDED.kind AND (
+        CASE WHEN EXCLUDED.source = 'watchdog' AND EXCLUDED.kind = 'stalled'
+          THEN agent_inbox_items.state NOT IN ('resolved','expired')
+          ELSE agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview END)`;
       // INSERT … ON CONFLICT, never check-then-insert. The WHERE skips no-op updates, so a
       // source that re-reports the same condition writes nothing and emits no event. A
       // dismissed or snoozed item stays so while the source repeats the same condition.
@@ -203,12 +208,12 @@ export function createInboxService(options: {
         harness: sql`EXCLUDED.harness`, computer_id: sql`EXCLUDED.computer_id`, target: sql`EXCLUDED.target`,
         actions: sql`EXCLUDED.actions`, suggested_replies: sql`EXCLUDED.suggested_replies`,
         state: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
-          AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          AND ${sameAttention}
           THEN agent_inbox_items.state ELSE 'open' END`,
-        read_at: sql`CASE WHEN agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+        read_at: sql`CASE WHEN ${sameAttention}
           THEN agent_inbox_items.read_at ELSE NULL END`,
         resolved_at: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
-          AND agent_inbox_items.kind = EXCLUDED.kind AND agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview
+          AND ${sameAttention}
           THEN agent_inbox_items.resolved_at ELSE NULL END`,
         revision: sql`agent_inbox_items.revision + 1`,
         updated_at: sql`EXCLUDED.updated_at`,

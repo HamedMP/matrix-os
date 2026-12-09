@@ -44,6 +44,20 @@ export function createAgentsInboxRoutes(context: AgentsRouteContext): Hono {
     }
   });
 
+  app.get("/inbox/:itemId/stall", async (c) => {
+    try {
+      const services = await context.authorize(c);
+      if (!context.isHuman(c)) throw new AgentsError("forbidden");
+      const itemId = ItemIdSchema.safeParse(c.req.param("itemId"));
+      if (!itemId.success) throw new AgentsError("invalid_request");
+      const item = await services.inbox.get(services.ownerId, itemId.data);
+      c.header("Cache-Control", "no-store");
+      return c.json(await services.watchdog.detail(item));
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, terminalAgentsError(error), "watchdog detail");
+    }
+  });
+
   app.post("/inbox/read", limit, async (c) => {
     try {
       const services = await context.authorize(c);

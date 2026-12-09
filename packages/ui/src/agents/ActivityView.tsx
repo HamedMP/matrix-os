@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { StallInspector } from "./StallInspector.js";
+import type { AgentsClient } from "./agents-client.js";
+import { useId, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "../Button.js";
 import { inboxPill, isNeedsYou, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
 import { inboxRowKey, inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
@@ -27,7 +29,7 @@ function groups(rows: readonly InboxRowModel[]) {
  * 3c.3 Activity: needs-you first, then finished work and rabbit tasks; the selected
  * item previews on the right with the waiting prompt tinted. ⌘⇧A selects the next needs-you item.
  */
-export function ActivityView({ store, onOpen, device, onOpenComputers }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void }) {
+export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTree }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void; onSpaceTree?: (computerId: string) => void }) {
   const computers = useAgentsInbox(store);
   const now = useNow();
   const rows = useMemo(() => inboxRows(computers), [computers]);
@@ -64,30 +66,38 @@ export function ActivityView({ store, onOpen, device, onOpenComputers }: { store
         </div>)}
       </div>
       <div className="min-h-0 overflow-y-auto p-4">
-        <ItemPreview key={inboxRowKey(selected)} row={selected} approval={approvalFor(store, selected, device, true)} onAction={type => actions.run(selected, type)} />
+        <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)} approval={approvalFor(store, selected, device, true, onSpaceTree)} onAction={type => actions.run(selected, type)} />
       </div>
     </> : <InboxEmpty summary={summary} computers={computers} onRetry={store.retry} onOpenComputers={onOpenComputers} />}
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
   </div>;
 }
 
-function ItemPreview({ row, onAction, approval }: { row: InboxRowModel; onAction(type: InboxActionType): Promise<void>; approval?: ReactNode }) {
+function ItemPreview({ row, onAction, approval, client }: { row: InboxRowModel; client: AgentsClient | null; onAction(type: InboxActionType): Promise<void>; approval?: ReactNode }) {
   const pill = inboxPill(row.item.kind);
   const waiting = pill === "needs_you" || pill === "stalled";
   const [pendingAction, setPendingAction] = useState(false);
+  const moveDescription = useId();
   const stalled = row.item.source === "watchdog" && row.item.kind === "stalled";
   async function run(type: InboxActionType) {
     setPendingAction(true);
     try { await onAction(type); } finally { setPendingAction(false); }
   }
-  return <article aria-label={row.item.title} className="flex flex-col gap-3 rounded-xl border p-4" style={waiting ? { borderColor: DOT[pill] } : border}>
-    <div className="flex items-center gap-2">
-      {stalled && <img src={new URL("./stalled-rabbit.webp", import.meta.url).href} alt="" width={64} height={64} />}
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{rowSubtitle(row.item, row.computerName)}</h2>
-      <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE[pill]}>{PILL_LABEL[pill]}</span>
-    </div>
-    {approval ?? null}
-    {!approval && row.item.preview ? <p className="whitespace-pre-wrap rounded-lg p-3 font-mono text-xs"
+  const deadlock = row.item.source === "watchdog" && row.item.kind === "deadlock" && approval;
+  if (deadlock) return <article aria-label={row.item.title} className="rounded-xl border p-5" style={border}>
+    {approval}
+    {row.item.actions.some(action => action.type === "dismiss") && <Button tone="studio" size="sm" variant="ghost" className="mt-2" onClick={() => void run("dismiss")}>Dismiss</Button>}
+  </article>;
+  return <article aria-label={row.item.title} className="flex flex-col gap-3 rounded-xl border p-4" style={waiting && !stalled ? { borderColor: DOT[pill] } : border}>
+    {stalled && client ? <StallInspector key={row.item.id} client={client} itemId={row.item.id}
+      title={row.item.title} subtitle={[row.item.harness, row.computerName].filter(Boolean).join(" · ")} /> : <>
+      <div className="flex items-center gap-2">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{rowSubtitle(row.item, row.computerName)}</h2>
+        <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE[pill]}>{PILL_LABEL[pill]}</span>
+      </div>
+      {approval ?? null}
+    </>}
+    {!approval && !stalled && row.item.preview ? <p className="whitespace-pre-wrap rounded-lg p-3 font-mono text-xs"
       style={{ background: waiting ? PILL_STYLE[pill].background : "var(--studio-surface-sunken, var(--muted))" }}>{row.item.preview}</p> : null}
     <div className="flex flex-wrap gap-1.5">
       {stalled && row.item.actions.filter(action => action.type === "nudge" || action.type === "interrupt").map(action =>
@@ -97,6 +107,12 @@ function ItemPreview({ row, onAction, approval }: { row: InboxRowModel; onAction
         onClick={() => void onAction("open")}>{stalled ? "Open pane" : "Open in Studio"}</Button>}
       {row.item.actions.some((action) => action.type === "snooze") ? <button type="button" className="rounded-md border px-2.5 py-1 text-xs" style={border} onClick={() => onAction("snooze")}>Snooze 1 day</button> : null}
       {row.item.actions.some((action) => action.type === "dismiss") ? <button type="button" className="rounded-md border px-2.5 py-1 text-xs" style={border} onClick={() => onAction("dismiss")}>Dismiss</button> : null}
+      {stalled && <>
+        <Button tone="studio" variant="outline" size="sm" disabled aria-describedby={moveDescription}
+          title="Switching this agent’s harness or account is unavailable on this computer.">Move…</Button>
+        <span id={moveDescription} className="sr-only">Switching this agent’s harness or account is unavailable on this computer.</span>
+        <p className="text-xs" style={muted}>Re-pings once at 30m.</p>
+      </>}
     </div>
   </article>;
 }

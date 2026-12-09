@@ -98,7 +98,7 @@ export interface WaitGraphService {
   renew(ownerId: string, edgeId: string): Promise<void>;
   release(ownerId: string, edgeId: string): Promise<void>;
   get(ownerId: string): Promise<WaitGraph>;
-  getCycle(ownerId: string, cycleId: string): Promise<WaitGraph>;
+  getCycle(ownerId: string, cycleId: string, timing?: boolean): Promise<WaitGraph>;
   /**
    * Expired edges go; a cycle that formed anyway (status-derived waits, older bundles)
    * becomes one Deadlock item naming it (LIV-4).
@@ -198,9 +198,10 @@ export function createWaitGraphService(options: {
       return { edges: rows.map(toEdge) };
     },
 
-    async getCycle(ownerId, cycleId) {
+    async getCycle(ownerId, cycleId, timing = false) {
       const rows = await liveEdges(db, ownerId);
-      for (const cycle of liveCycles(rows.map(toEdge))) {
+      const edges = timing ? rows.map(row => ({ ...toEdge(row), startedAt: new Date(row.created_at).toISOString() })) : rows.map(toEdge);
+      for (const cycle of liveCycles(edges)) {
         if (cycle.id === cycleId) return { edges: cycle.edges };
       }
       return { edges: [] };

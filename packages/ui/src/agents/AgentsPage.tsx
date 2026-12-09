@@ -75,7 +75,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
       </button>)}
     </nav>
     {tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
-      <AgentsTabBody onOpenComputers={onOpenComputers} tab={tab} view={runningView} onView={setRunningView} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
+      <AgentsTabBody onSpaceTree={id => { setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab} view={runningView} onView={setRunningView} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setSpawning(true) : undefined} onNewRace={() => setRacing(true)} />}
     {spawnClient ? <RaceLauncher open={racing} onClose={() => setRacing(false)} client={spawnClient} onStarted={() => setTab("races")} /> : null}
     {spawnClient && spawnComputer ? <SpawnPicker open={spawning} onClose={() => setSpawning(false)} client={spawnClient} initialTarget="tab"
@@ -105,10 +105,11 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
     : <Button tone="studio" className="ml-auto" data-testid="new-race" onClick={onNewRace}>Race</Button>;
 }
 
-function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers }: {
+function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree }: {
   tab: AgentsTab;
   view: RunningView;
   onView(view: RunningView): void;
+  onSpaceTree(computerId: string): void;
   grouping: RunningGrouping;
   scope: string | null;
   store: AgentsInboxStore;
@@ -130,5 +131,5 @@ function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, devi
   if (tab === "running") {
     return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} display={{ view, setView: onView }} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} /></div>;
   }
-  return <ActivityView onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} />;
+  return <ActivityView onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} />;
 }

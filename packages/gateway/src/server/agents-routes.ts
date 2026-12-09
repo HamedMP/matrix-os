@@ -125,8 +125,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     forPath: <T>(path: string, kind: "write" | "run", operation: () => Promise<T>) => admitted.forPath(path, kind, operation),
   } : undefined;
   // LIV-1: the watchdog's progress signals (reads only, so no fence). The screen is only hashed in memory, never stored.
-  const progressProbe = terminalAgents ? async (ref: TabRef) => {
+  const progressProbe = terminalAgents ? async (ref: TabRef, expectedIncarnation?: string) => {
+    const matchesPane = async () => (await terminalAgents.verbs.get(ref)).tab.incarnation === expectedIncarnation;
+    if (expectedIncarnation && !await matchesPane()) return null;
     const [read, status] = await Promise.all([terminalAgents.verbs.read(ref, { lines: 0 }), terminalAgents.status.get(ref)]);
+    if (expectedIncarnation && !await matchesPane()) return null;
     return { ...(read.incomplete ? {} : { screen: read.screen }), ...(status ? { reportedAt: status.reportedAt } : {}) };
   } : undefined;
   const flags = readAgentsFlags(env);

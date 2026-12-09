@@ -64,6 +64,16 @@ export const InboxTargetSchema = z.discriminatedUnion("kind", [
 ]);
 export type InboxTarget = z.infer<typeof InboxTargetSchema>;
 
+/** A selected owner's watchdog inspector. Terminal text is bounded and returned only on this read. */
+export const StallDetailSchema = z.object({
+  lastProgressAt: z.string().datetime(),
+  screenState: z.enum(["unchanged", "changed", "unknown"]),
+  sampledAt: z.string().datetime().nullable(),
+  snapshot: z.string().max(2048).nullable(),
+  waits: z.number().int().nonnegative(),
+}).strict();
+export type StallDetail = z.infer<typeof StallDetailSchema>;
+
 export const INBOX_TITLE_MAX = 80;
 export const INBOX_PREVIEW_MAX = 180;
 export const INBOX_REPLY_MAX = 280;

@@ -50,10 +50,10 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
           const ready = computer.status === "ready" && !down;
           const state = down ? "Unreachable" : ready ? `${computer.counts?.open ?? 0} open` : "Waiting";
           const lastSeen = down && computer.answeredAt !== null ? inboxLastSeen(computer.answeredAt, now) : null;
-          return <li key={computer.computerId} className="flex items-center gap-2.5 rounded-[10px] border px-3.5 py-2.5 text-left" style={{ ...border, background: "var(--studio-surface-raised, var(--card))" }}>
-            <Status status={down ? "offline" : ready ? "done" : "working"} />
-            <div><p className="text-xs font-semibold">{computer.name}</p>
-              <p className="text-[11px]" style={muted}>{state}
+          return <li key={computer.computerId} className="flex items-center gap-2.5 rounded-[10px] border px-3.5 py-2.5 text-left" style={down ? { ...PILL_STYLE.needs_you, borderColor: DOT.needs_you } : { ...border, background: "var(--studio-surface-raised, var(--card))" }}>
+            {ready ? <span role="img" aria-label="Available" className="size-2 rounded-full" style={{ background: DOT.done }} /> : <Status status={down ? "offline" : "working"} />}
+            <div><p className="text-xs font-semibold" style={{ color: "var(--studio-text-primary, var(--foreground))" }}>{computer.name}</p>
+              <p className="text-[11px]" style={down ? undefined : muted}>{state}
                 {ready && computer.latencyMs != null && ` · ${computer.latencyMs} ms`}
                 {lastSeen && ` · ${lastSeen}`}
               </p></div>

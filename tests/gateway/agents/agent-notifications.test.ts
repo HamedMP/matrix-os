@@ -85,6 +85,29 @@ describe("agent attention pushes (INB-10, D24)", () => {
     expect(sent.map((push) => push.kind)).toEqual(["approval"]);
   });
 
+  it("re-pings an unread stalled item once at thirty minutes, honoring read marks on the same computer", async () => {
+    const stall = (name: string, preview = "No progress for 10 min") => services.inbox.upsert(OWNER, {
+      source: "watchdog", sourceRef: `stall:${name}`, kind: "stalled", title: name, preview,
+      target: { kind: "terminal", workspaceId: "w1", tabId: name },
+    });
+    const first = await stall("quiet");
+    const read = await stall("seen");
+    await router.tick();
+    expect(sent).toHaveLength(2);
+    await services.inbox.markRead(OWNER, { itemIds: [read!.id], device: "electron" });
+    await stall("seen", "No progress for 20 min");
+    clock += 30 * 60_000 - 1;
+    await router.tick();
+    expect(sent).toHaveLength(2);
+    clock += 1;
+    await router.tick();
+    await router.tick();
+    expect(sent).toHaveLength(3);
+    const events = await db.selectFrom("notification_events").select(["agent_item_id", "dedupe_key"]).execute();
+    expect(events.filter(row => row.agent_item_id === first!.id)).toHaveLength(2);
+    expect(events.filter(row => row.agent_item_id === read!.id)).toHaveLength(1);
+  });
+
   it("pushes stalls and deadlocks from the watchdog as questions", async () => {
     await services.inbox.upsert(OWNER, { source: "watchdog", sourceRef: "stall:main:w1:t9:1", kind: "stalled", title: "soak", preview: "No progress for 10 min", target: { kind: "terminal", workspaceId: "w1", tabId: "t9" } });
     await router.tick();

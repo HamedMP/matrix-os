@@ -182,7 +182,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
   }
   async function pendingNotification(event: NotificationEvent, showPreview: boolean) {
     if (event.source === "coding_agent") return threadSource?.pending(event, now(), showPreview);
-    if (event.source === "agents") return agentSource.pending(event.agent_item_id, now());
+    if (event.source === "agents") return agentSource.pending(event.agent_item_id, now(), event.dedupe_key.endsWith(":reminder"));
     if (isTerminalNotification(event.kind) && event.chat_id && event.run_id) {
       return runSource(event.chat_id, event.run_id, event.kind, showPreview);
     }

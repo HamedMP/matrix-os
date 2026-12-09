@@ -4,6 +4,7 @@
  * events use /ws/agents/stream with a cursor on the same computer.
  */
 import { z } from "zod/v4";
+import { StallDetailSchema, type StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
 import { randomRequestId } from "./request-id.js";
 import {
@@ -56,6 +57,7 @@ export class AgentsClientError extends Error {
 
 export interface AgentsClient {
   inbox: {
+    stall(itemId: string, signal?: AbortSignal): Promise<StallDetail>;
     list(input?: { filter?: InboxFilter; cursor?: string; limit?: number; signal?: AbortSignal }): Promise<InboxListResponse>;
     counts(input?: { signal?: AbortSignal }): Promise<InboxCounts>;
     act(itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
@@ -167,6 +169,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
 
   return {
     inbox: {
+      stall(itemId, signal) {
+        return request(`/api/agents/inbox/${encodeURIComponent(itemId)}/stall`, { method: "GET" }, value => StallDetailSchema.parse(value), signal);
+      },
       list(input = {}) {
         const query = new URLSearchParams();
         if (input.filter) query.set("filter", input.filter);
@@ -264,7 +269,7 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
     },
     waitGraph: {
       get(cycleId) {
-        const path = cycleId === undefined ? "/api/agents/wait-graph" : `/api/agents/wait-graph/cycles/${encodeURIComponent(cycleId)}`;
+        const path = cycleId === undefined ? "/api/agents/wait-graph" : `/api/agents/wait-graph/cycles/${encodeURIComponent(cycleId)}?include=timing`;
         return request(path, { method: "GET" }, (value) => WaitGraphSchema.parse(value));
       },
       async release(edgeId) {
