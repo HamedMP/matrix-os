@@ -1,6 +1,7 @@
-import type { BotToolRequest } from "@matrix-os/contracts";
+import { BotInteractionPayloadSchema, type BotToolRequest } from "@matrix-os/contracts";
 import { BotBrokerActionError } from "../bots/broker-actions.js";
-import { effectOf } from "../bots/integration-tools.js";
+import { githubActionFromApproval } from "../bots/github-developer-tools.js";
+import { effectOf, integrationCallFromApproval } from "../bots/integration-tools.js";
 import { getAction } from "../integrations/registry.js";
 import { isManagedPiBinding, type PiRuntimeBinding } from "../bots/runtime-registry.js";
 import type { RabbitActionDecision, RabbitActionPolicy, RabbitEffectSnapshot } from "./action-policy.js";
@@ -67,6 +68,26 @@ export function rabbitActionsFor(request: RabbitActionRequest): string[] {
 }
 
 /**
+ * The rabbit action classes of the call a pending approval asks about, read back from the approval the tool stored
+ * (never from a client). Empty when the approval is not a private tool call this module can read, so nothing is
+ * ever granted on a guess.
+ */
+export function rabbitActionsForApproval(payload: unknown): string[] {
+  const parsed = BotInteractionPayloadSchema.safeParse(payload);
+  if (!parsed.success || parsed.data.kind !== "approval" || parsed.data.audience !== "direct") return [];
+  const approval = parsed.data;
+  if (approval.tool === "github.developer") {
+    const args = githubActionFromApproval(approval.preview);
+    return args ? rabbitActionsFor({ capability: "github.developer", args }) : [];
+  }
+  if (approval.tool === "integration.call") {
+    const call = integrationCallFromApproval(approval);
+    return call ? rabbitActionsFor({ capability: "integration.call", args: { ...call, connectionId: "" } } as RabbitActionRequest) : [];
+  }
+  return [];
+}
+
+/**
  * Capabilities whose own preflight asks the owner to approve the exact call (a bot_approvals row) before any effect:
  * github.developer for every action but status, integration.call for every write and send. An `ask` rule is left to
  * that approval. Every other capability with an action class (artifact.write today) has no approval step, so an `ask`
@@ -103,7 +124,7 @@ export function createRabbitPauseCheck(options: { enabled(): Promise<boolean>; p
  * through, so the gate only ever adds refusals.
  */
 export function createRabbitActionGate(
-  policy: Pick<RabbitActionPolicy, "decide"> & Partial<Pick<RabbitActionPolicy, "snapshot">>,
+  policy: Pick<RabbitActionPolicy, "decide"> & Partial<Pick<RabbitActionPolicy, "snapshot" | "standing">>,
   options: { enabled(): Promise<boolean>; paused?: RabbitPauseReader },
 ) {
   const paused = createRabbitPauseCheck(options);
@@ -139,6 +160,22 @@ export function createRabbitActionGate(
         }
       }
       refuse(request, decisions);
+    },
+    /**
+     * R.10 "Grant and continue": whether the owner's standing Allow for this rabbit answers the call, so the tool
+     * does not ask about it again. Only for a rabbit's own private run. Anything unreadable is "no": the tool then
+     * asks, as it does without a standing rule.
+     */
+    async standing(binding: PiRuntimeBinding, request: RabbitActionRequest): Promise<boolean> {
+      if (isManagedPiBinding(binding) || binding.group || !policy.standing) return false;
+      const actions = rabbitActionsFor(request);
+      try {
+        if (actions.length === 0 || !(await options.enabled())) return false;
+        return await policy.standing({ ownerId: binding.ownerId, botId: binding.botId, actions });
+      } catch (error: unknown) {
+        if (!isUndefinedTable(error)) console.warn("[rabbits] standing rule unavailable", error instanceof Error ? error.name : "UnknownError");
+        return false;
+      }
     },
     /**
      * The final effect guard. The broker and the startup wrapper check before the concrete tool starts, but the tool

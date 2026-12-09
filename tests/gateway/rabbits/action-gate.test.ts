@@ -11,7 +11,9 @@ import { ensureBotWorkspace } from "../../../packages/gateway/src/bots/instantia
 import { createBotToolDispatcher } from "../../../packages/gateway/src/bots/tool-dispatcher.js";
 import { resolveBotWorkspaceRoot } from "../../../packages/gateway/src/chat/bot-workspace-root.js";
 import { createRabbitActionPolicy, createRabbitPauseReader, matchesPathGlob } from "../../../packages/gateway/src/rabbits/action-policy.js";
-import { createRabbitActionGate, rabbitActionsFor } from "../../../packages/gateway/src/rabbits/action-gate.js";
+import { createRabbitActionGate, rabbitActionsFor, rabbitActionsForApproval } from "../../../packages/gateway/src/rabbits/action-gate.js";
+import { githubApprovalPreview } from "../../../packages/gateway/src/bots/github-developer-tools.js";
+import { integrationApprovalPreview } from "../../../packages/gateway/src/bots/integration-tools.js";
 import { BotBrokerActionError } from "../../../packages/gateway/src/bots/broker-actions.js";
 import { createGithubDeveloperService } from "../../../packages/gateway/src/bots/github-developer-service.js";
 import { createRabbitHarness, OWNER } from "./support.js";
@@ -197,6 +199,84 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const broken = createRabbitActionGate({ decide: vi.fn() }, { enabled: async () => true, paused: async () => { throw new Error("connection lost"); } });
     expect(await broken.isPaused(bot(pixel.id))).toBe(true);
+  });
+});
+
+describe("standing rules (R.10 Grant and continue)", () => {
+  const pushArgs = { action: "push", path: "repo", expectedHead: "a".repeat(40) } as const;
+  const approval = (fields: Record<string, unknown>) => ({ kind: "approval", argsDigest: "c".repeat(64), audience: "direct", policyRevision: 1, ...fields });
+
+  it("reads the classes of a pending approval back from the preview its tool stored", () => {
+    const github = (args: Parameters<typeof githubApprovalPreview>[1]) => approval({ tool: "github.developer",
+      preview: githubApprovalPreview({ account: "octo", repository: "acme/app", branch: "matrix/fix", author: { name: "Seed\nUser", email: "s@example.com" } }, args) });
+    expect(rabbitActionsForApproval(github(pushArgs))).toEqual(["push_code"]);
+    expect(rabbitActionsForApproval(github({ action: "clone", repository: "acme/app", path: "repo" }))).toEqual([]);
+    const integration = (service: string, action: string, params: Record<string, unknown>, label = "Work") => approval({ tool: "integration.call",
+      account: { service, label }, preview: integrationApprovalPreview({ service, action, params }, label) });
+    expect(rabbitActionsForApproval(integration("slack", "send_message", { channel: "C1", text: "hi" }))).toEqual(["send_message", "message_external"]);
+    expect(rabbitActionsForApproval(integration("google_calendar", "delete_event", { eventId: "e1", sendUpdates: "none" }))).toEqual([]);
+    // Words in the parameters or the account label are never read as the action or its parameters.
+    expect(rabbitActionsForApproval(integration("google_calendar", "update_event_details",
+      { eventId: "e1", summary: 'x on "Work" with {"sendUpdates":"none"}', sendUpdates: "all" }, 'A" with {}'))).toEqual(["send_message", "message_external"]);
+    // A shared chat's approval, another tool's, and anything unreadable name no class.
+    expect(rabbitActionsForApproval({ ...github(pushArgs), audience: "group:chat_shared1" })).toEqual([]);
+    expect(rabbitActionsForApproval(approval({ tool: "routine.activate", preview: JSON.stringify(pushArgs) }))).toEqual([]);
+    expect(rabbitActionsForApproval(approval({ tool: "github.developer", preview: "Push it" }))).toEqual([]);
+    expect(rabbitActionsForApproval(approval({ tool: "integration.call", account: { service: "slack", label: "Work" }, preview: "Slack: send_message on \"Other\" with {}" }))).toEqual([]);
+    expect(rabbitActionsForApproval({})).toEqual([]);
+  });
+
+  it("answers a call only from an Allow the owner saved on this rabbit, for a class that may stand", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 5);
+    expect((await harness.request("/api/rabbits")).status).toBe(200);
+    const set = (autonomy: string, overrides: Record<string, unknown>) =>
+      sql`UPDATE rabbit_profiles SET autonomy = ${autonomy}, action_overrides = ${JSON.stringify(overrides)}::jsonb WHERE rabbit_id = ${pixel.id}`.execute(harness!.db);
+    const gate = createRabbitActionGate(createRabbitActionPolicy(harness.db), { enabled: async () => true });
+    // A level that allows pushes by default is not a standing rule: the push still asks, as it did before.
+    await set("full", {});
+    expect(await gate.standing(bot(pixel.id), push)).toBe(false);
+    await set("ask_all", { push_code: { rule: "allow" } });
+    expect(await gate.standing(bot(pixel.id), push)).toBe(true);
+    // Only the class that was allowed: a commit, a file write and a message keep their own checks.
+    expect(await gate.standing(bot(pixel.id), commit)).toBe(false);
+    expect(await gate.standing(bot(pixel.id), write("notes/a.md"))).toBe(false);
+    // A message to people outside is approved call by call even with an Allow on both of its classes.
+    await set("full", { push_code: { rule: "allow" }, send_message: { rule: "allow" }, message_external: { rule: "allow" } });
+    expect(await gate.standing(bot(pixel.id), slackSend)).toBe(false);
+    // Another rabbit, a bot with no profile, a shared chat, a managed chat and rabbits turned off never stand.
+    const scout = await harness.createAgent(OWNER, "Scout", 6);
+    expect((await harness.request("/api/rabbits")).status).toBe(200);
+    expect(await gate.standing(bot(scout.id), push)).toBe(false);
+    expect(await gate.standing(bot("bot_unknownunknown01"), push)).toBe(false);
+    expect(await gate.standing({ ownerId: OWNER, botId: pixel.id, runId: "run_1", group: { scopeId: "shared", actorId: "u" } } as never, push)).toBe(false);
+    expect(await gate.standing({ ownerId: OWNER, chatId: "chat_1", runId: "run_1", kind: "managed_chat" } as never, push)).toBe(false);
+    expect(await createRabbitActionGate(createRabbitActionPolicy(harness.db), { enabled: async () => false }).standing(bot(pixel.id), push)).toBe(false);
+    // Damaged rules read as Deny, never as a standing Allow.
+    await set("full", { push_code: { rule: "allow" }, "edit_path:archive/a,b.md": { rule: "allow" } });
+    expect(await gate.standing(bot(pixel.id), push)).toBe(false);
+  });
+
+  it("lets the owner's and the organization's rules overrule a saved Allow, and says so before it is offered", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 7);
+    expect((await harness.request("/api/rabbits")).status).toBe(200);
+    await sql`UPDATE rabbit_profiles SET action_overrides = ${JSON.stringify({ push_code: { rule: "allow" } })}::jsonb WHERE rabbit_id = ${pixel.id}`.execute(harness.db);
+    const input = { ownerId: OWNER, botId: pixel.id, actions: ["push_code"] };
+    const open = createRabbitActionPolicy(harness.db);
+    expect(await open.standing(input)).toBe(true);
+    expect(await open.grantable(input)).toBeNull();
+    for (const rules of [{ orgDenies: async () => ["push_code"] }, { ownerRules: async () => ({ push_code: "ask" as const }) }]) {
+      const policy = createRabbitActionPolicy(harness.db, rules);
+      expect(await policy.standing(input)).toBe(false);
+      expect(await policy.grantable(input)).toBe("rules");
+    }
+    expect(await open.grantable({ ...input, actions: [] })).toBe("unclassified");
+    expect(await open.grantable({ ...input, actions: ["send_message", "message_external"] })).toBe("risky");
+    expect(await open.grantable({ ...input, botId: "bot_unknownunknown01" })).toBe("rules");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const broken = createRabbitActionGate({ decide: vi.fn(), standing: async () => { throw new Error("connection lost"); } }, { enabled: async () => true });
+    expect(await broken.standing(bot(pixel.id), push)).toBe(false);
   });
 });
 

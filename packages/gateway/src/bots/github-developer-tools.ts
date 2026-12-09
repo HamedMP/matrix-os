@@ -1,6 +1,6 @@
 /** Exact approvals stay in gateway/owner Postgres, never in model arguments. */
 import { createHash } from "node:crypto";
-import type { BotToolRequest, GithubDeveloperAction } from "@matrix-os/contracts";
+import { GithubDeveloperActionSchema, type BotToolRequest, type GithubDeveloperAction } from "@matrix-os/contracts";
 import type { BotStateTransactions } from "./events.js";
 import { BotBrokerActionError } from "./broker-actions.js";
 import { isManagedPiBinding, type PiRuntimeBinding, type ManagedPiRuntimeBinding } from "./runtime-registry.js";
@@ -17,6 +17,22 @@ function digest(binding: PiRuntimeBinding, args: GithubDeveloperAction, plan: Gi
   return createHash("sha256").update(JSON.stringify({ args, plan, root: binding.rootFingerprint,
     owner: binding.ownerId, chat: binding.chatId, definition: binding.managedDefinitionRevision ?? 1 })).digest("hex");
 }
+/** What the owner reads when asked to approve a GitHub action: where it goes, then the exact arguments on the last line. */
+export function githubApprovalPreview(plan: Pick<GithubDeveloperPlan, "account" | "repository" | "branch" | "author">, args: GithubDeveloperAction): string {
+  return `GitHub account: ${plan.account}\nRepository: ${plan.repository ?? "none"}\nBranch: ${plan.branch ?? "none"}\n${plan.author ? `Author: ${plan.author.name} <${plan.author.email}>\n` : ""}${JSON.stringify(args)}`;
+}
+
+/** Reads a stored approval preview back into the action it was asked for (its last line), or null when it is not one. */
+export function githubActionFromApproval(preview: string): GithubDeveloperAction | null {
+  try {
+    const parsed = GithubDeveloperActionSchema.safeParse(JSON.parse(preview.slice(preview.lastIndexOf("\n") + 1)));
+    return parsed.success ? parsed.data : null;
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
 function identity(binding: PiRuntimeBinding, request: Request) {
   return `${binding.runtimeHandle}:${binding.executionGeneration}:${binding.runId}:${request.toolCallId}`;
 }
@@ -30,6 +46,11 @@ export function createBotGithubDeveloperTools(deps: {
    * repository re-read has only the push or pull request after it. It refuses with a BotBrokerActionError.
    */
   assertEffect?: (binding: PiRuntimeBinding, request: Request, signal: AbortSignal) => Promise<void>;
+  /**
+   * Whether the owner's standing rule for this rabbit already allows this action (R.10 "Grant and continue"), so it
+   * is not asked about again.
+   */
+  standing?: (binding: PiRuntimeBinding, request: Request) => Promise<boolean>;
   now?: () => Date;
 }) {
   const now = () => deps.now?.() ?? new Date();
@@ -40,6 +61,8 @@ export function createBotGithubDeveloperTools(deps: {
   }
   async function authorizeBot(binding: Exclude<PiRuntimeBinding, ManagedPiRuntimeBinding>, request: Request, plan: GithubDeveloperPlan) {
     if (request.args.action === "status") return;
+    // The owner's standing rule for this rabbit already answers this action; the final effect guard still runs.
+    if (await deps.standing?.(binding, request)) return;
     const account = plan.account;
     const argsHash = digest(binding, request.args, plan);
     const policy = { taskId: binding.taskId, tool: TOOL, argsHash, account, audience: "direct", policyRevision: 1 };
@@ -57,7 +80,7 @@ export function createBotGithubDeveloperTools(deps: {
         const { interaction } = await createBotInteractionsRepository(tx.db).create({
           ownerId: binding.ownerId, botId: binding.botId, chatId: binding.chatId, taskId: binding.taskId,
           kind: "approval", payload: { kind: "approval", tool: TOOL, argsDigest: argsHash, audience: "direct", policyRevision: 1,
-            preview: `GitHub account: ${account}\nRepository: ${plan.repository ?? "none"}\nBranch: ${plan.branch ?? "none"}\n${plan.author ? `Author: ${plan.author.name} <${plan.author.email}>\n` : ""}${JSON.stringify(request.args)}` },
+            preview: githubApprovalPreview(plan, request.args) },
           sourceRunId: binding.runId, responderActorId: binding.ownerId, blocking: true,
           expiresAt: new Date(at.getTime() + TTL).toISOString(), now: at.toISOString(),
         }, tx.db);
