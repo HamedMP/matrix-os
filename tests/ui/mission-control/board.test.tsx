@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionBoard, MissionControlApp, createMissionFixtureClient, type MissionFixtureOptions } from "../../../packages/ui/src/mission-control/index.js";
+import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const now = () => NOW;
@@ -174,6 +175,13 @@ describe("85.5 Fleet · usage left per provider, account and agent", () => {
       const drawer = await screen.findByTestId("fleet-drawer");
       expect(await within(drawer).findByText(new RegExp(`^${text}`))).toBeTruthy();
       expect(within(drawer).queryByText(new RegExp(`^${absent}`))).toBeNull();
+      // An empty inventory links to where accounts are connected (review nit).
+      if (source === "ok") {
+        const openSettings = vi.spyOn(studioHost.host, "openSettings").mockImplementation(() => undefined);
+        fireEvent.click(within(drawer).getByRole("button", { name: "Agents & providers" }));
+        expect(openSettings).toHaveBeenCalledWith("agents-providers");
+        openSettings.mockRestore();
+      }
       cleanup();
     }
   });

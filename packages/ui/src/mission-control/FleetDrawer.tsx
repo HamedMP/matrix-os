@@ -1,4 +1,5 @@
 import { Gauge, Sparkles, X } from "lucide-react";
+import { studioHost } from "../studio/registry/studio-host.js";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { FleetAccount, FleetAgentShare, FleetLimit, FleetSnapshot } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -106,7 +107,7 @@ function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; on
       {/* Only a completed account read can say the inventory is empty (85.13); a missing source says so instead. */}
       {fleet.accounts.length === 0 ? (fleet.accountsSource === "unavailable"
         ? <span className="sx-meta">Usage unavailable · this computer can't read provider accounts yet</span>
-        : <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span>) : (
+        : <span className="sx-meta">No accounts yet · Connect one in <button type="button" className="mc-link" onClick={() => studioHost.host.openSettings("agents-providers")}>Agents &amp; providers</button></span>) : (
         <ul className="mc-grid-2 sx-list" style={{ display: "grid" }}>
           {fleet.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} topAgent={topAgentOf(fleet.agents, account.accountId)} />)}
         </ul>
