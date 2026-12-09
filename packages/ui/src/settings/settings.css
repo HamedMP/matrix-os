@@ -452,6 +452,7 @@
 .mx-usage-breakdown__rank { width: 28px; color: var(--muted-foreground, #6b6b6b); }
 .mx-usage-breakdown__num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mx-usage-breakdown__name { display: inline-flex; align-items: center; gap: 8px; }
-.mx-usage-breakdown__name img { width: 14px; height: 14px; object-fit: contain; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo { width: 16px; height: 16px; min-width: 0; flex: none; padding: 0; border-radius: 4px; }
+.mx-usage-breakdown__name .matrix-ap-agent-logo img { width: 14px; height: 14px; object-fit: contain; }
 .mx-usage-breakdown__bar { display: block; height: 2px; margin-top: 8px; border-radius: 1px; background: var(--studio-text-primary, currentColor); }
 .mx-usage-breakdown__bar[data-agent="claude"] { background: #d97757; }
