@@ -202,7 +202,8 @@ export function TerminalPane({
   const [controlsConnection, setControlsConnection] = useState<{ sessionName: string | null; connected: boolean }>({ sessionName: null, connected: false });
   const controlSession = controlsConnection.sessionName;
   // Linked panes keep keyboard input, but their workspace lives outside the Matrix pane-action API.
-  const linkedControlSession = controlSession && isDesktopRefKey(controlSession) ? controlSession : null;
+  const knownSession = controlSession ?? initialSessionId;
+  const linkedControlSession = knownSession && isDesktopRefKey(knownSession) ? knownSession : null;
   const { controls, handleKeyEvent: handleControlKeyEvent } = useWebTerminalControls({
     paneId, sessionName: linkedControlSession ? null : controlSession,
     enabled: controlsConnection.connected && isFocused && !isClosing,
@@ -274,8 +275,11 @@ export function TerminalPane({
       && sessionIdRef.current === initiatingSession
       && wsRef.current === initiatingSocket
       && wsGenerationRef.current === initiatingSocketGeneration;
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
     void pasteClipboardIntoTerminal({
-      clipboard: typeof navigator !== "undefined" ? navigator.clipboard : undefined,
+      clipboard: initiatingSession && isDesktopRefKey(initiatingSession)
+        ? { readText: clipboard?.readText?.bind(clipboard) }
+        : clipboard,
       gatewayUrl: getGatewayUrl(),
       ws: initiatingSocket,
       terminalKey: initiatingSession,
@@ -1785,7 +1789,7 @@ export function TerminalPane({
   return (
     <div className="ph-no-capture flex h-full w-full min-h-0 min-w-0 flex-col" style={{ backgroundColor: terminalSurfaceBackground }}>
       <TerminalControls key={linkedControlSession ?? undefined} layers={{ popover: SHELL_Z_INDEX.popover, dialog: SHELL_Z_INDEX.appDialog }} controls={controls} theme={terminalSurfaceTheme}
-        attachment={{ enabled: controls.enabled, onSelectFiles: attachFiles }} />
+        attachment={linkedControlSession ? undefined : { enabled: controls.enabled, onSelectFiles: attachFiles }} />
     {/* react-doctor-disable-next-line react-doctor/no-static-element-interactions, react-doctor/click-events-have-key-events -- presentational click-to-focus wrapper: clicking anywhere in the pane forwards focus to the embedded xterm terminal, which is itself the keyboard-interactive element (its textarea is in natural tab order). This div is not a control, so a role/tabIndex would be misleading; keyboard users interact with the terminal directly. */}
     <div
       ref={containerRef}
