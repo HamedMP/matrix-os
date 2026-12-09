@@ -60,3 +60,25 @@ describe("M5.7/M5.8 fork and rewind on phones", () => {
     expect(branchingErrorText({ error: { code: "service_unavailable", message: "x" } }, "undo")).toBe("Could not undo. Try again.");
   });
 });
+
+describe("M5.10 out of credit on phones", () => {
+  it("keeps the message and offers the person's own accounts before another model", async () => {
+    const { creditOutView, isCreditOut } = await import("../../packages/contracts/src/mobile-chat-credit.js");
+    expect(isCreditOut("insufficient_credit")).toBe(true);
+    expect(isCreditOut("budget_exceeded")).toBe(true);
+    expect(isCreditOut("run_failed")).toBe(false);
+    expect(isCreditOut(undefined)).toBe(false);
+
+    expect(creditOutView("insufficient_credit", [{ id: "claude", label: "Claude" }, { id: "codex", label: "Codex" }, { id: "pi", label: "Pi" }])).toEqual({
+      title: "Matrix AI credit is used up",
+      body: "Message saved · nothing charged without asking.",
+      actions: [
+        { kind: "account", id: "claude", label: "Use my Claude account" },
+        { kind: "account", id: "codex", label: "Use my Codex account" },
+        { kind: "choose", id: "choose", label: "Choose another model" },
+      ],
+    });
+    expect(creditOutView("budget_exceeded", []).title).toBe("Your monthly AI budget is reached");
+    expect(creditOutView("budget_exceeded", []).actions).toEqual([{ kind: "choose", id: "choose", label: "Choose another model" }]);
+  });
+});
