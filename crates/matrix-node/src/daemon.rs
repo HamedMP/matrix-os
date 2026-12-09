@@ -22,6 +22,9 @@ use crate::paths::NodePaths;
 use crate::reach::Reach;
 
 const REACH_REFRESH_MS: u64 = 5 * 60 * 1000;
+/// A host report the platform refused is tried again after this long: a
+/// platform that has since learned the field should not need a restart.
+const HOST_REFUSED_RETRY_MS: u64 = 60 * 60 * 1000;
 const CHORES_INTERVAL_MS: u64 = 60 * 1000;
 /// Rewrite the state file at least this often while healthy. Otherwise it
 /// is only written when something changes, to spare SD cards.
@@ -212,6 +215,10 @@ pub struct Daemon<'a, 'sink> {
     /// the monotonic clock at start and then about once a minute.
     /// Returns true when how this machine can be reached may have changed.
     pub chores: Option<Box<dyn FnMut(u64) -> bool + 'a>>,
+    /// What kind of machine this is, read once at start.
+    pub machine: crate::machine::Machine,
+    /// The herdr-core version the chores last saw running, if any.
+    pub engine: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     pub logger: &'a Logger<'sink>,
 }
 
@@ -244,6 +251,9 @@ impl Daemon<'_, '_> {
         let mut reach = (self.reach)();
         let mut reach_at = started_ms;
         let mut next_chores = started_ms;
+        // The host report the platform refused, and when: that exact
+        // report is left out for a while, not for good.
+        let mut host_refused: Option<(crate::host::HostReport, u64)> = None;
         self.logger.info(
             "node_started",
             &[("nodeId", json!(self.node.node_id)), ("version", json!(crate::VERSION))],
@@ -306,7 +316,24 @@ impl Daemon<'_, '_> {
                     }
                     state.reachable = reach.is_reachable();
                     let uptime_sec = now.saturating_sub(started_ms) / 1000;
-                    let body = heartbeat::encode_body(uptime_sec, report, &reach)?;
+                    // Read at every send: a grant that arrived or was dropped
+                    // since the last one is reported at once.
+                    // Left out for the rest of this run once the platform has
+                    // refused a report that carried it: capacity reports
+                    // must keep arriving whatever happens to this field.
+                    let host = crate::host::report(self.paths).filter(|held| {
+                        !host_refused.as_ref().is_some_and(|(refused, at)| {
+                            refused == held && now.saturating_sub(*at) < HOST_REFUSED_RETRY_MS
+                        })
+                    });
+                    let engine = self.engine.lock().map(|seen| seen.clone()).unwrap_or_default();
+                    let extras = heartbeat::Extras {
+                        host: host.as_ref(),
+                        os_label: self.machine.os_label.as_deref(),
+                        machine_type: self.machine.machine_type,
+                        engine_version: engine.as_deref(),
+                    };
+                    let body = heartbeat::encode_body_with(uptime_sec, report, &reach, &extras)?;
                     let wall_ms = unix_ms(pacer.wall());
                     let timestamp_ms = wall_ms.saturating_add_signed(clock_offset_ms);
                     // Pacing counts from the moment the request leaves, not
@@ -323,7 +350,15 @@ impl Daemon<'_, '_> {
                         heartbeat::send(&self.client, &self.identity, &self.node, &body, timestamp_ms)?;
                     last_send = Some(sent_at);
                     match &outcome {
-                        Outcome::Ok { display_name } => {
+                        Outcome::Ok { display_name, host_withdrawn } => {
+                            // The owner or the platform took the grant
+                            // back: this machine stops claiming it. Only
+                            // the grant this very report carried.
+                            if let Some(sent) = host.as_ref().filter(|_| *host_withdrawn) {
+                                if crate::host::drop_grant_if_still(self.paths, sent)? {
+                                    self.logger.info("host_grant_withdrawn", &[]);
+                                }
+                            }
                             sent_level = Some(level);
                             sent_active = Some(report.is_active());
                             state.last_ok_at = Some(rfc3339_utc(pacer.wall()));
@@ -346,7 +381,13 @@ impl Daemon<'_, '_> {
                             return Ok(Exit::Revoked);
                         }
                         Outcome::RateLimited => state.last_error = Some("rate_limited".to_string()),
-                        Outcome::Failed(code) => state.last_error = Some(code.clone()),
+                        Outcome::Failed(code) => {
+                            if let Some(sent) = host.clone().filter(|_| code == "http_400") {
+                                host_refused = Some((sent, now));
+                                self.logger.warn("host_report_refused", &[]);
+                            }
+                            state.last_error = Some(code.clone())
+                        }
                     }
                     let delay = schedule.next_delay(&outcome, report.is_active(), pacer.jitter());
                     state.consecutive_failures = schedule.failures();
@@ -478,9 +519,12 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
     let mut tailscale = crate::tailscale::Upkeep::new(&ctx.paths, env);
+    let mut host = crate::host::Upkeep::new(&ctx.paths);
     let reach_paths = ctx.paths.clone();
     let mut tailscale_up: Option<bool> = None;
     let logger = ctx.logger;
+    let engine = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let engine_seen = std::sync::Arc::clone(&engine);
     let mut daemon = Daemon {
         paths: &ctx.paths,
         client: PlatformClient::new(&node.platform_url),
@@ -492,12 +536,27 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         chores: Some(Box::new(move |now_ms| {
             if let Some(state) = herdr_core.tick(now_ms) {
                 logger.info("herdr_core", &[("state", serde_json::json!(state))]);
+                // A newer core left running after a roll-back is still
+                // the engine this machine runs.
+                let running = match &state {
+                    crate::herdr::CoreState::Running { version }
+                    | crate::herdr::CoreState::OtherVersion { version } => Some(version.clone()),
+                    _ => None,
+                };
+                if let Ok(mut seen) = engine_seen.lock() {
+                    *seen = running;
+                }
+            }
+            if let Some(outcome) = host.tick() {
+                logger.info("host_grant", &[("outcome", serde_json::json!(format!("{outcome:?}")))]);
             }
             let up = tailscale.tick();
             let changed = tailscale_up != Some(up);
             tailscale_up = Some(up);
             changed
         })),
+        machine: crate::machine::Machine::collect(),
+        engine,
         logger: ctx.logger,
     };
     match daemon.run(&mut SystemPacer::install())? {

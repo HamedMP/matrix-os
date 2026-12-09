@@ -145,7 +145,39 @@ describe("compute node heartbeat contract", () => {
     }
   });
 
+  it("accepts a node's description of its machine, and only a clean one", () => {
+    const described = fixture("heartbeat-request-described.json");
+    const parsed = ComputeNodeHeartbeatRequestSchema.parse(described);
+    expect(parsed.osLabel).toBe("Ubuntu 24.04");
+    expect(parsed.machineType).toBe("laptop");
+    expect(parsed.engineVersion).toBe("0.1.23");
+    const invalid = [
+      { ...described, osLabel: "" },
+      { ...described, osLabel: "Evil\u001b[2J" },
+      { ...described, osLabel: " Ubuntu" },
+      { ...described, osLabel: "x".repeat(49) },
+      { ...described, machineType: "mainframe" },
+      { ...described, engineVersion: "0.1.23 (dirty)" },
+    ];
+    for (const body of invalid) {
+      expect(ComputeNodeHeartbeatRequestSchema.safeParse(body).success).toBe(false);
+    }
+  });
+
   it("produces the replies the Rust node understands", () => {
+    // A node that holds a full-host grant reports exactly the issued slot.
+    const beat = fixture("heartbeat-request.json");
+    const host = { runtimeSlot: "owned-3fa91c07", hostEpoch: 3, state: "granted" };
+    expect(ComputeNodeHeartbeatRequestSchema.parse({ ...beat, host }).host).toEqual(host);
+    for (const runtimeSlot of ["owned-0b9f3c1e-7a52-4d6f-9c3a-5e8b1f2a4d77", "owned-3FA91C07", "primary", ""]) {
+      expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, runtimeSlot } }).success).toBe(false);
+    }
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, state: "elected" } }).success).toBe(false);
+    // A grant-only report has no connection epoch; an operational one must have it.
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, connectionEpoch: 2 } }).success).toBe(false);
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, state: "ready" } }).success).toBe(false);
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, state: "ready", connectionEpoch: 2 } }).success).toBe(true);
+    expect(ComputeNodeHeartbeatRequestSchema.safeParse({ ...beat, host: { ...host, hostEpoch: 0 } }).success).toBe(false);
     const replies = fixture("heartbeat-responses.json");
     for (const ok of replies.ok) {
       expect(ComputeNodeHeartbeatResponseSchema.safeParse(ok).success).toBe(true);

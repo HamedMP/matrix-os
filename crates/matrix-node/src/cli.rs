@@ -63,6 +63,10 @@ Commands:
                     Tailscale in user-space mode, without root. Downloads a
                     pinned, verified Tailscale if none is installed, after
                     showing what it will do and asking (--yes skips asking)
+  host [--json]     Show whether this machine is a full Matrix computer
+  host request [--yes] | withdraw
+                    Ask Matrix to make this machine a full computer (you
+                    approve it in Matrix), or stop asking
   herdr-core [--json]
                     Show the terminal engine this node keeps running
   device-policy [--json]
@@ -102,6 +106,8 @@ pub enum Command {
     },
     /// Show or switch the node's own user-space Tailscale.
     Tailscale(crate::tailscale::TailscaleCommand),
+    /// Show, ask for or give up being a full Matrix computer.
+    Host(crate::host::HostCommand),
     /// List or use sessions that are already running here.
     Panes(crate::panes::PanesCommand),
     /// Show the terminal engine's state.
@@ -187,6 +193,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                             | "herdr-core"
                             | "panes"
                             | "tailscale"
+                            | "host"
                     )
                 ) =>
             {
@@ -205,7 +212,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Long("yes") if command == Some("disconnect") => yes = true,
             Long("local") if command == Some("disconnect") => local = true,
             Long("yes") if command == Some("uninstall") => yes = true,
-            Long("yes") if command == Some("tailscale") => yes = true,
+            Long("yes") if matches!(command, Some("tailscale" | "host")) => yes = true,
             Long("auth-key-stdin") if command == Some("tailscale") => auth_key_stdin = true,
             Long("own-account") if command == Some("tailscale") => own_account = true,
             Long("keep-pairing") if command == Some("uninstall") => keep_pairing = true,
@@ -247,7 +254,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                         .ok_or_else(|| Error::usage("--lines takes a number from 1 to 10000."))?,
                 );
             }
-            Value(value) if matches!(command, Some("panes" | "tailscale")) && rest.len() < 4 => {
+            Value(value) if matches!(command, Some("panes" | "tailscale" | "host")) && rest.len() < 4 => {
                 rest.push(value.into_string().map_err(|_| Error::usage("That argument is not valid text."))?);
             }
             Value(value) if name.is_none() => {
@@ -268,6 +275,19 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("device-policy") => Command::DevicePolicy { json },
         Some("herdr-core") => Command::HerdrCore { json },
         Some("panes") => Command::Panes(panes_command(&rest, json, lines)?),
+        Some("host") => {
+            use crate::host::HostCommand;
+            Command::Host(match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                [] | ["status"] if !yes => HostCommand::Status { json },
+                ["request"] if !json => HostCommand::Request { yes },
+                ["withdraw"] if !json && !yes => HostCommand::Withdraw,
+                _ => {
+                    return Err(Error::usage(
+                        "Use `matrix-node host [--json]`, `host request [--yes]` or `host withdraw`.",
+                    ))
+                }
+            })
+        }
         Some("tailscale") => {
             use crate::tailscale::TailscaleCommand;
             let plain =
@@ -392,6 +412,7 @@ fn execute(
         | Command::Uninstall { .. }
         | Command::Update(_)
         | Command::Power { keep_awake_ac: Some(_), .. }
+        | Command::Host(crate::host::HostCommand::Request { .. } | crate::host::HostCommand::Withdraw)
         | Command::Tailscale(
             crate::tailscale::TailscaleCommand::On { .. } | crate::tailscale::TailscaleCommand::Off,
         )
@@ -456,6 +477,11 @@ fn execute(
             let stdin = std::io::stdin();
             let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
             crate::tailscale::command(&ctx, &command, &mut stdin.lock(), is_terminal, stdout)
+        }
+        Command::Host(command) => {
+            let stdin = std::io::stdin();
+            let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
+            crate::host::command(&ctx, &command, &mut stdin.lock(), is_terminal, stdout)
         }
         Command::Panes(command) => {
             crate::panes::command(ctx.env, &command, &mut std::io::stdin().lock(), stdout)

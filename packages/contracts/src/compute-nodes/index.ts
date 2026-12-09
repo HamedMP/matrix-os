@@ -206,6 +206,39 @@ export const ComputeNodeReachSchema = z.object({
 });
 export type ComputeNodeReach = z.infer<typeof ComputeNodeReachSchema>;
 
+/** Issued by the platform when the owner approves a machine as a full host (spec 2707 shape). */
+export const ComputeNodeRuntimeSlotSchema = z.string().regex(/^owned-[0-9a-f]{8}$/);
+
+/**
+ * What a node that holds a full-host grant says about it in every signed
+ * heartbeat. A node that holds the identity and runs no gateway says
+ * `granted`, with no connection epoch. The operational states are the
+ * platform's (`ComputeNodeHostHeartbeatSchema` in `node-wire.ts` on the
+ * fidelity branch) and always carry the gateway's connection epoch.
+ */
+const hostEpochSchema = z.number().int().positive().max(2147483647);
+export const ComputeNodeFullHostReportSchema = z.union([
+  // The node holds the identity and runs no gateway: nothing to number yet.
+  z.strictObject({
+    runtimeSlot: ComputeNodeRuntimeSlotSchema,
+    hostEpoch: hostEpochSchema,
+    state: z.literal("granted"),
+  }),
+  // The node runs the gateway: every report names the connection it is about.
+  z.strictObject({
+    runtimeSlot: ComputeNodeRuntimeSlotSchema,
+    hostEpoch: hostEpochSchema,
+    connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
+  }),
+]);
+export type ComputeNodeFullHostReport = z.infer<typeof ComputeNodeFullHostReportSchema>;
+
+/** Printable ASCII: the node strips everything else before sending. */
+export const ComputeNodeOsLabelSchema = z.string().regex(/^[\x21-\x7e](?:[\x20-\x7e]{0,46}[\x21-\x7e])?$/);
+export const ComputeNodeMachineTypeSchema = z.enum(["laptop", "desktop", "server", "virtual"]);
+export type ComputeNodeMachineType = z.infer<typeof ComputeNodeMachineTypeSchema>;
+
 export const ComputeNodeHeartbeatRequestSchema = z.object({
   agentVersion: ComputeNodeAgentVersionSchema,
   uptimeSec: z.number().int().min(0).max(10 * 365 * 86_400),
@@ -213,6 +246,13 @@ export const ComputeNodeHeartbeatRequestSchema = z.object({
   reach: ComputeNodeReachSchema,
   /** Present when the smallest agent footprints were dropped to fit the body limit. */
   agentFootprintsTruncated: z.literal(true).optional(),
+  host: ComputeNodeFullHostReportSchema.optional(),
+  /** What the owner would call the system: "Ubuntu 24.04", "macOS 15.2". */
+  osLabel: ComputeNodeOsLabelSchema.optional(),
+  /** Left out when the machine does not say (a single-board computer, WSL). */
+  machineType: ComputeNodeMachineTypeSchema.optional(),
+  /** The herdr-core the node keeps running; left out while none runs. */
+  engineVersion: ComputeNodeAgentVersionSchema.optional(),
 });
 export type ComputeNodeHeartbeatRequest = z.infer<typeof ComputeNodeHeartbeatRequestSchema>;
 
@@ -220,6 +260,8 @@ export type ComputeNodeHeartbeatRequest = z.infer<typeof ComputeNodeHeartbeatReq
 export const ComputeNodeHeartbeatResponseSchema = z.object({
   status: z.literal("ok"),
   displayName: ComputeNodeDisplayNameSchema.optional(),
+  /** The owner or the platform took the node's full-host grant back. */
+  host: z.literal("withdrawn").optional(),
 }).strict();
 
 /**

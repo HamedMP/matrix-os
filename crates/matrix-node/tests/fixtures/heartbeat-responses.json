@@ -1,7 +1,8 @@
 {
   "ok": [
     { "status": "ok" },
-    { "status": "ok", "displayName": "study-laptop" }
+    { "status": "ok", "displayName": "study-laptop" },
+    { "status": "ok", "host": "withdrawn" }
   ],
   "errors": [
     { "error": "revoked" },

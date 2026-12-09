@@ -138,6 +138,8 @@ fn run_for(fixture: &Fixture, make: impl FnMut(usize) -> Sample + Send + 'static
         monitor: Monitor::new(Box::new(ScriptedSampler { calls: 0, make: Box::new(make) }), "x86_64"),
         reach: Box::new(|| Reach { user: Some("pi".into()), ssh: None, tailscale: None }),
         chores: None,
+        machine: Default::default(),
+        engine: Default::default(),
         logger: &logger,
     };
     daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: virtual_ms }).expect("loop")
@@ -185,6 +187,8 @@ fn chores_run_at_start_and_then_about_once_a_minute() {
                 ran.push(now_ms);
                 false
             })),
+            machine: Default::default(),
+            engine: Default::default(),
             logger: &logger,
         };
         daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: 130_000 }).expect("loop");
@@ -216,6 +220,8 @@ fn a_chore_that_changes_how_the_machine_is_reached_is_reported_at_once() {
             }),
             // Something about reachability changed at the one-minute chore.
             chores: Some(Box::new(|now_ms| now_ms == 60_000)),
+            machine: Default::default(),
+            engine: Default::default(),
             logger: &logger,
         };
         daemon.run(&mut FakePacer { now_ms: 0, stop_at_ms: 100_000 }).expect("loop");
@@ -513,6 +519,8 @@ fn a_failing_sampler_sends_nothing_stale_and_does_not_spin() {
         monitor: Monitor::new(Box::new(FlakySampler(0)), "x86_64"),
         reach: Box::new(|| Reach { user: None, ssh: None, tailscale: None }),
         chores: None,
+        machine: Default::default(),
+        engine: Default::default(),
         logger: &logger,
     };
     let mut pacer = CountingPacer { inner: FakePacer { now_ms: 0, stop_at_ms: 100_000 }, sleeps: 0 };

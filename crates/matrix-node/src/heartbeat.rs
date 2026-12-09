@@ -36,6 +36,30 @@ pub struct HeartbeatBody<'a> {
     /// Set when the smallest agent footprints were dropped to fit the limit.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub agent_footprints_truncated: bool,
+    /// Present once the owner approved this machine as a full host: the
+    /// identity the platform issued, reported back so it can see that the
+    /// machine it approved is the one that is running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<&'a crate::host::HostReport>,
+    /// "Ubuntu 24.04": what the owner would call this system.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os_label: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_type: Option<crate::machine::MachineType>,
+    /// The herdr-core this node keeps running, while it is running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<&'a str>,
+}
+
+/// What a heartbeat may carry beside liveness, capacity and reach. Every
+/// part is optional, and a platform that does not know one ignores it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Extras<'a> {
+    /// The full-host identity, for a machine that holds a grant.
+    pub host: Option<&'a crate::host::HostReport>,
+    pub os_label: Option<&'a str>,
+    pub machine_type: Option<crate::machine::MachineType>,
+    pub engine_version: Option<&'a str>,
 }
 
 /// What the platform said, reduced to what the node acts on.
@@ -43,6 +67,8 @@ pub struct HeartbeatBody<'a> {
 pub enum Outcome {
     Ok {
         display_name: Option<String>,
+        /// The platform took back this machine's full-host grant.
+        host_withdrawn: bool,
     },
     /// Our clock is too far from the platform's; retry with this offset.
     ClockSkew {
@@ -60,6 +86,7 @@ pub enum Outcome {
 struct OkReply {
     status: Option<String>,
     display_name: Option<String>,
+    host: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +99,16 @@ struct ErrorReply {
 /// Serializes the body, dropping the smallest agent footprints (largest
 /// first is what placement needs) until it fits [`MAX_BODY_BYTES`].
 pub fn encode_body(uptime_sec: u64, capacity: &CapacityReport, reach: &Reach) -> Result<Vec<u8>> {
+    encode_body_with(uptime_sec, capacity, reach, &Extras::default())
+}
+
+/// The same, with the optional parts a running node adds.
+pub fn encode_body_with(
+    uptime_sec: u64,
+    capacity: &CapacityReport,
+    reach: &Reach,
+    extras: &Extras<'_>,
+) -> Result<Vec<u8>> {
     let encode = |capacity: &CapacityReport, truncated: bool| {
         serde_json::to_vec(&HeartbeatBody {
             agent_version: crate::VERSION,
@@ -79,6 +116,11 @@ pub fn encode_body(uptime_sec: u64, capacity: &CapacityReport, reach: &Reach) ->
             capacity,
             reach,
             agent_footprints_truncated: truncated,
+            host: extras.host,
+            os_label: extras.os_label,
+            machine_type: extras.machine_type,
+            // Only a plain version string: the platform refuses anything else.
+            engine_version: extras.engine_version.filter(|version| is_version(version)),
         })
         .map_err(|err| Error::local(format!("Could not encode the heartbeat: {err}")))
     };
@@ -98,6 +140,11 @@ pub fn encode_body(uptime_sec: u64, capacity: &CapacityReport, reach: &Reach) ->
             return Ok(bytes);
         }
     }
+}
+
+fn is_version(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
 }
 
 /// Sends one signed heartbeat. Never returns `Err` for anything the platform
@@ -132,6 +179,7 @@ pub fn send(
         // proxy's or captive portal's 200 page must not read as healthy.
         200..=299 => match reply.json::<OkReply>().ok() {
             Some(ok) if ok.status.as_deref() == Some("ok") => Outcome::Ok {
+                host_withdrawn: ok.host.as_deref() == Some("withdrawn"),
                 display_name: ok.display_name.filter(|name| validate::is_display_text(name, 64)),
             },
             _ => Outcome::Failed("bad_reply".to_string()),
@@ -296,6 +344,34 @@ mod tests {
     }
 
     #[test]
+    fn a_running_node_describes_the_machine_and_its_engine() {
+        use crate::machine::MachineType;
+        let extras = Extras {
+            os_label: Some("Ubuntu 24.04"),
+            machine_type: Some(MachineType::Laptop),
+            engine_version: Some("0.1.23"),
+            ..Extras::default()
+        };
+        let body: serde_json::Value =
+            serde_json::from_slice(&encode_body_with(42, &report(1), &reach(), &extras).unwrap()).unwrap();
+        assert_eq!(body["osLabel"], "Ubuntu 24.04");
+        assert_eq!(body["machineType"], "laptop");
+        assert_eq!(body["engineVersion"], "0.1.23");
+        assert!(body.get("host").is_none());
+        crate::fixtures::check("heartbeat-request-described.json", &body);
+    }
+
+    #[test]
+    fn an_engine_version_the_platform_would_refuse_is_left_out() {
+        for bad in ["", "0.1.23 (dirty)", "v\n1", &"9".repeat(65)] {
+            let extras = Extras { engine_version: Some(bad), ..Extras::default() };
+            let body: serde_json::Value =
+                serde_json::from_slice(&encode_body_with(1, &report(1), &reach(), &extras).unwrap()).unwrap();
+            assert!(body.get("engineVersion").is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn an_oversized_body_keeps_the_largest_agents_and_says_so() {
         let bytes = encode_body(1, &report(1000), &reach()).unwrap();
         assert!(bytes.len() <= MAX_BODY_BYTES, "{} bytes", bytes.len());
@@ -311,7 +387,7 @@ mod tests {
     #[test]
     fn steady_state_follows_the_spec_intervals() {
         let mut schedule = Schedule::new();
-        let ok = Outcome::Ok { display_name: None };
+        let ok = Outcome::Ok { display_name: None, host_withdrawn: false };
         assert_eq!(schedule.next_delay(&ok, true, 0.9), Duration::from_secs(15));
         assert_eq!(schedule.next_delay(&ok, false, 0.9), Duration::from_secs(60));
     }
@@ -325,7 +401,10 @@ mod tests {
         // The first step would be 7.5 s; the platform's rate limit lifts it to 10 s.
         assert_eq!(no_jitter, vec![10_000, 15_000, 30_000, 60_000, 120_000, 150_000, 150_000, 150_000]);
         assert_eq!(schedule.failures(), 8);
-        assert_eq!(schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0), ACTIVE_INTERVAL);
+        assert_eq!(
+            schedule.next_delay(&Outcome::Ok { display_name: None, host_withdrawn: false }, true, 0.0),
+            ACTIVE_INTERVAL
+        );
         assert_eq!(schedule.failures(), 0);
         assert_eq!(schedule.next_delay(&failed, true, 0.0), Duration::from_secs(10));
     }
@@ -359,7 +438,7 @@ mod tests {
         let skew = Outcome::ClockSkew { server_time_ms: 1 };
         assert_eq!(schedule.next_delay(&skew, true, 0.0), MIN_GAP);
         assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_secs(10));
-        schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0);
+        schedule.next_delay(&Outcome::Ok { display_name: None, host_withdrawn: false }, true, 0.0);
         assert_eq!(schedule.next_delay(&skew, true, 0.0), MIN_GAP);
     }
 

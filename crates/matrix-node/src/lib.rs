@@ -16,14 +16,17 @@ pub mod exec;
 #[cfg(test)]
 mod fixtures;
 pub mod fsutil;
+pub mod harness_home;
 pub mod health;
 pub mod heartbeat;
 pub mod herdr;
+pub mod host;
 pub mod hostinfo;
 pub mod http;
 pub mod identity;
 pub mod install;
 pub mod log;
+pub mod machine;
 pub mod node;
 pub mod pairing;
 pub mod panes;
