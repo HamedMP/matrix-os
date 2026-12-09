@@ -33,7 +33,7 @@ vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(), onEvent:
 
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { TabPane } from "@desktop/renderer/src/features/mission-control/TabContent";
-import { InStudioPaneContext, StudioPaneControlsHostContext, StudioPaneFindRequestContext } from "@desktop/renderer/src/features/studio/studio-pane-context";
+import { InStudioPaneContext, StudioPaneControlsHostContext, StudioPaneFindRequestContext, StudioPaneDescribeContext } from "@desktop/renderer/src/features/studio/studio-pane-context";
 import { useShellSessions, type ShellSessionSummary } from "@desktop/renderer/src/stores/shell-sessions";
 import { useConnection } from "@desktop/renderer/src/stores/connection";
 import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
@@ -120,6 +120,18 @@ describe("Studio terminal panes", () => {
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent?.replace(/[⌘⇧]|Ctrl\+|Shift\+|[A-Z]$/g, ""))).toEqual(["Split right", "Split down"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(2)]));
+  });
+
+  // Figma 3b.1: once split, every pane carries its own header (title, status), and close hides that pane.
+  it("gives each split pane its own Figma header", async () => {
+    const describe = (terminal: string) => ({ title: terminal === ORIGIN ? "fix-ci" : "tests", agent: terminal === ORIGIN ? "claude" : null, status: "working" as const });
+    render(<StudioPaneDescribeContext.Provider value={describe}><StudioTab tab={tab()} slot={document.createElement("span")} /></StudioPaneDescribeContext.Provider>);
+    expect(screen.queryByRole("group", { name: "fix-ci pane" })).toBeNull();
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(screen.getByRole("group", { name: "tests pane" })).toBeInTheDocument());
+    expect(within(screen.getByRole("group", { name: "fix-ci pane" })).getByRole("img", { name: "Claude" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group", { name: "tests pane" })).getByRole("button", { name: "Close pane" }));
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN]));
   });
 
   it("⌘⇧D splits down: the new pane sits below", async () => {

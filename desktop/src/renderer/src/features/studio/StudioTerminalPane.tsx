@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { StudioPaneHeader, StudioPaneHints, type StudioComputerIconKind } from "@matrix-os/ui/studio";
 import type { MachineConnection } from "@matrix-os/ui/studio";
-import { StudioPaneControlsHostContext, StudioPaneFindRequestContext } from "./studio-pane-context";
+import { StudioPaneControlsHostContext, StudioPaneDescribeContext, StudioPaneFindRequestContext, type StudioPaneDescription } from "./studio-pane-context";
+import { useStudioPaneTrees } from "../../stores/studio/studio-pane-trees";
 import { EndTerminalConfirm } from "./EndTerminalDialog";
 import type { TerminalPresence } from "./terminal-presence";
 
@@ -20,6 +21,8 @@ export interface StudioTerminalPaneProps {
   tabId?: string;
   /** Herdr presence: the agent's mark, status and what it is doing, in the header. */
   presence?: TerminalPresence | null;
+  /** Each terminal's header facts, for split panes (each gets its own header, Figma 3b.1). */
+  describe?: (terminal: string) => StudioPaneDescription;
 }
 
 /**
@@ -27,11 +30,14 @@ export interface StudioTerminalPaneProps {
  * terminal's own pane controls portaled into its slot, close) and the Herdr pane keys below. The Studio sidebar
  * stays the session navigator.
  */
-export function StudioTerminalPane({ title, cwd, computer, onClose, children, onRename, renameRequest, findRequest = 0, tabId, presence }: StudioTerminalPaneProps) {
+export function StudioTerminalPane({ title, cwd, computer, onClose, children, onRename, renameRequest, findRequest = 0, tabId, presence, describe }: StudioTerminalPaneProps) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  // Split: the panes carry their own headers, so the tab-level one steps aside.
+  const split = useStudioPaneTrees((state) => (tabId ? state.trees[tabId]?.tab.root.type === "split" : false)) && Boolean(describe);
   return (
     <div className="st-terminal-pane">
-      <StudioPaneHeader title={title} path={cwd} computer={computer} controlsRef={setControlsHost} onClose={onClose} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presence?.activity} children={presence?.children} />
+      {split ? null : <StudioPaneHeader title={title} path={cwd} computer={computer} controlsRef={setControlsHost} onClose={onClose} onRename={onRename} renameRequest={renameRequest} agent={presence?.agent} status={presence?.agent || presence?.status !== "idle" ? presence?.status : undefined} activity={presence?.activity} children={presence?.children} />}
+      <StudioPaneDescribeContext.Provider value={describe ?? null}>
       <StudioPaneControlsHostContext.Provider value={controlsHost}>
         <StudioPaneFindRequestContext.Provider value={findRequest}>
           <div className="st-terminal-pane-body">
@@ -40,6 +46,7 @@ export function StudioTerminalPane({ title, cwd, computer, onClose, children, on
           </div>
         </StudioPaneFindRequestContext.Provider>
       </StudioPaneControlsHostContext.Provider>
+      </StudioPaneDescribeContext.Provider>
       <StudioPaneHints summary={title} />
     </div>
   );

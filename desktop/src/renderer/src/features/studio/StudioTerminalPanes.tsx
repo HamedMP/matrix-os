@@ -1,14 +1,15 @@
 // Herdr panes in a Studio terminal tab (spec 2706 "Panes", Figma 3b.1): ⌘D / ⌘⇧D split the focused
 // terminal with a new one on the same computer, laid out as client-side panes (Matrix splits are views, not
 // Zellij panes). Closing a pane hides it; its terminal keeps running and stays in the sidebar.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import {
   closePane, focusPane, leaves, MAX_PANES_PER_TAB, paneRects, resizeFocusedPane, resizeSplit, singlePaneTab, splitFrames, splitPane, toggleZoom,
   type PaneLeaf, type PaneRect, type PaneTab, type SplitFrame,
 } from "@matrix-os/ui/terminal-pane-tree";
 import type { TerminalPaneAction } from "@matrix-os/contracts";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { ContextMenu, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { StudioPaneDescribeContext } from "./studio-pane-context";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
@@ -224,6 +225,20 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
 
   const rects = paneRects(tree.root);
   const splitTab = tree.root.type === "split";
+  // Figma 3b.1: once split, each pane has its own header, and its controls render there.
+  const describe = useContext(StudioPaneDescribeContext);
+  const [paneHosts, setPaneHosts] = useState<Record<string, HTMLElement | null>>({});
+  // One stable ref callback per terminal: a new one each render would detach and re-attach it, setting state forever.
+  const hostRefs = useRef(new Map<string, (element: HTMLElement | null) => void>());
+  const paneHostRef = useCallback((terminal: string) => {
+    let ref = hostRefs.current.get(terminal);
+    if (!ref) {
+      if (hostRefs.current.size > 64) hostRefs.current.clear();
+      ref = (element: HTMLElement | null) => setPaneHosts((current) => (current[terminal] === element ? current : { ...current, [terminal]: element }));
+      hostRefs.current.set(terminal, ref);
+    }
+    return ref;
+  }, []);
   const renderTerminal = (leaf: PaneLeaf, focused: boolean) => {
     const props = {
       sessionName: leaf.terminal,
@@ -231,7 +246,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
       focused: active && focused,
       visualScale,
       followAppTheme,
-      controlsHost: focused ? controlsHost : null,
+      controlsHost: splitTab && describe ? paneHosts[leaf.terminal] ?? null : focused ? controlsHost : null,
       findRequest: finds.byTerminal[leaf.terminal] ?? 0,
       onPaneAction: (action: TerminalPaneAction) => onPaneAction(leaf.terminal, action),
     };
@@ -247,7 +262,7 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
         const hidden = tree.zoom !== null && !zoomed;
         // A lone terminal fills the tab as before; split panes are bordered cards.
         const style: CSSProperties = splitTab
-          ? { ...placed(zoomed ? FULL : rects.get(leaf.id) ?? FULL), ...(zoomed ? { zIndex: 1 } : {}) }
+          ? { ...placed(zoomed ? FULL : rects.get(leaf.id) ?? FULL), display: "flex", flexDirection: "column", ...(zoomed ? { zIndex: 1 } : {}) }
           : { position: "absolute", inset: 0, display: "flex", flexDirection: "column" };
         return (
           // Keyed by terminal, which a tree holds at most once, so a split never remounts a terminal.
@@ -256,6 +271,14 @@ export function StudioTerminalPanes({ tabId, sessionName, active, visualScale = 
             className={splitTab ? "st-pane-card" : undefined} style={style}
             onPointerDownCapture={() => { if (!focused) focusLeaf(leaf.id); }}
             onFocusCapture={() => { if (!focused) focusLeaf(leaf.id); }}>
+            {splitTab && describe ? (() => {
+              const pane = describe(leaf.terminal);
+              return (
+                <StudioPaneHeader title={pane.title} path={pane.cwd} computer={pane.computer} agent={pane.agent} activity={pane.activity}
+                  status={pane.agent || (pane.status && pane.status !== "idle") ? pane.status : undefined} focused={focused}
+                  controlsRef={paneHostRef(leaf.terminal)} onClose={() => onPaneAction(leaf.terminal, { type: "close" })} />
+              );
+            })() : null}
             {/* Figma 19.5 pane menu on right-click (and Shift+F10), acting on this pane. */}
             <ContextMenu label="Pane" sections={terminalPaneMenuSections({
               splitRight: () => onPaneAction(leaf.terminal, { type: "split", direction: "right" }),

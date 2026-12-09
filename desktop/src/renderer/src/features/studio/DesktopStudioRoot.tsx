@@ -288,6 +288,12 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                 <StudioTerminalPane
                   tabId={tab.id}
                   presence={presenceOf(tab.sessionName)}
+                  describe={(terminal) => {
+                    const pane = presenceOf(terminal);
+                    const session = data.namedSessions.find((candidate) => candidate.name === terminal);
+                    const view = tabViews.find((candidate) => candidate.id === tab.id);
+                    return { title: session?.title || session?.name || "Terminal", cwd: session?.cwd, computer: view?.computer, agent: pane?.agent, status: pane?.status, activity: pane?.activity };
+                  }}
                   title={data.namedSessions.find((session) => session.name === tab.sessionName)?.title || tab.title}
                   renameRequest={terminalKeys.tabId === tab.id ? terminalKeys.rename : undefined}
                   findRequest={terminalKeys.tabId === tab.id ? terminalKeys.find : 0}

@@ -15,3 +15,16 @@ export const StudioPaneControlsHostContext = createContext<HTMLElement | null>(n
 
 /** Herdr Cmd+F in a Studio terminal: bumped per request; TerminalView opens its find bar when it grows. */
 export const StudioPaneFindRequestContext = createContext(0);
+
+/** What a pane header shows for a terminal in a split Studio tab (title, folder, computer, Herdr presence). */
+export interface StudioPaneDescription {
+  title: string;
+  cwd?: string | null;
+  computer?: { name: string; kind: import("@matrix-os/ui/studio").StudioComputerIconKind; connection: import("@matrix-os/ui/studio").MachineConnection };
+  agent?: string | null;
+  status?: import("@matrix-os/ui/studio").StudioStatusKind;
+  activity?: string | null;
+}
+
+/** Describes any terminal of the Studio tab, so each split pane gets its own Figma header (3b.1). */
+export const StudioPaneDescribeContext = createContext<((terminal: string) => StudioPaneDescription) | null>(null);
