@@ -31,7 +31,7 @@ it('authorizes the same owner from Web and trusted Desktop and rejects ambient c
     expect(fromWeb.ok).toBe(true);
     const { userCode } = await fromWeb.json();
     expect(userCode).toEqual(expect.any(String));
-    const command = await issue({ cookie: '__session=synthetic-clerk-session', origin }, 'install-command');
+    const command = await issue({ cookie: '__session=synthetic-clerk-session', origin }, 'studio/install-command');
     expect(command.status).toBe(200);
     expect(await command.json()).toMatchObject({ userCode, command: expect.stringContaining('MATRIX_PLATFORM_URL=http://127.0.0.1:4782 ') });
     const fromDesktop = await issue({ authorization: `Bearer ${desktop.token}` });
