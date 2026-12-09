@@ -2,7 +2,7 @@ import { useState, type CSSProperties, type KeyboardEvent, type ReactElement, ty
 import { Globe } from "lucide-react";
 
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
-import type { SidebarRow } from "../model/session-tree.js";
+import type { SidebarRow, TreeProject } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
 import { ComputerRow, ProjectRow, SessionRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
@@ -19,8 +19,11 @@ export interface SidebarTreeProps {
   /** Hover intent (prefetch after 120 ms is the host's job). */
   onHover?: (row: SidebarRow | null) => void;
   onNewInComputer?: (computerId: string) => void;
-  /** The computer "+" opens this New… menu (Figma L7.1) scoped to that computer; wins over `onNewInComputer`. */
-  newMenuFor?: (computerId: string) => readonly MenuSection[];
+  /**
+   * A computer's or project's "+" opens this New… menu (Figma L7.1) scoped to that place; wins over `onNewInComputer`.
+   * `project` is set for a project row (not the loose Terminals group).
+   */
+  newMenuFor?: (computerId: string, project?: TreeProject) => readonly MenuSection[];
   /** Wraps a row with its context menu (right-click, ⇧F10). */
   wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
@@ -114,7 +117,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} newMenu={newMenuFor?.(row.computer.id)} />;
         break;
       case "project":
-        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} />;
+        element = <ProjectRow {...common} level={2} expanded={row.expanded} name={row.project.name} meta={row.project.meta} loose={row.project.loose} newMenu={row.project.loose ? undefined : newMenuFor?.(row.computerId, row.project)} />;
         break;
       case "workspace":
         element = <ProjectRow {...common} level={3} expanded={row.expanded} name={row.workspace.name} indent={14} />;

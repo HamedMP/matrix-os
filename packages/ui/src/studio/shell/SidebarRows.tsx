@@ -60,6 +60,22 @@ export interface ComputerRowProps extends RowBase {
   indent?: number;
 }
 
+/**
+ * A row's "+" that opens the New… menu (Figma L7.1). React bubbles the portaled items' clicks and keys through the row,
+ * so they stop at this boundary and never open, select or toggle the row.
+ */
+function RowNewMenu({ sections, label }: { sections: readonly MenuSection[]; label: string }) {
+  return (
+    <span className="st-row-menu-boundary" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+      <Menu sections={sections} label={label} trigger={
+        <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={label}>
+          <Plus aria-hidden strokeWidth={1.75} />
+        </button>
+      } />
+    </span>
+  );
+}
+
 /** A computer row: dot, name, one meta word ("7 running", "local", "ssh", "retry 3", "3d ago"). */
 export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, newMenu, identity, indent = 0, ...base }: ComputerRowProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
@@ -74,15 +90,7 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
       <span className="st-row-meta" data-tone={connection === "reconnecting" ? "working" : undefined}>{meta}</span>
       {tree ? <span className="st-row-spacer" aria-hidden /> : null}
       {newMenu && newMenu.length > 0 ? (
-        // The "+" and its menu belong to the menu: React bubbles the portaled items' clicks and keys through this row,
-        // so they stop here and never open, select or toggle the row.
-        <span className="st-row-menu-boundary" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-          <Menu sections={newMenu} label={`New in ${label}`} trigger={
-            <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={`New in ${label}`}>
-              <Plus aria-hidden strokeWidth={1.75} />
-            </button>
-          } />
-        </span>
+        <RowNewMenu sections={newMenu} label={`New in ${label}`} />
       ) : onNew ? (
         <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={`New in ${label}`} onClick={(event) => { event.stopPropagation(); onNew(); }}>
           <Plus aria-hidden strokeWidth={1.75} />
@@ -93,16 +101,21 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
   );
 }
 
-export interface ProjectRowProps extends RowBase { name: string; meta?: string; indent?: number; loose?: boolean }
+export interface ProjectRowProps extends RowBase {
+  name: string; meta?: string; indent?: number; loose?: boolean;
+  /** The hover "+" opens this New… menu (Figma L7.1) for the project. */
+  newMenu?: readonly MenuSection[];
+}
 
 /** Figma Project row `3031:122`: chevron, letter tile, name, branch meta. */
-export function ProjectRow({ name, meta, indent = 0, loose, ...base }: ProjectRowProps) {
+export function ProjectRow({ name, meta, indent = 0, loose, newMenu, ...base }: ProjectRowProps) {
   return (
     <div {...rowProps(base, meta ? `${name}, ${meta}` : name)} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
       <span className="st-row-tile" aria-hidden>{loose ? <STUDIO_KIND_ICONS.terminal strokeWidth={1.75} /> : name.slice(0, 1).toLowerCase()}</span>
       <span className="st-row-label">{name}</span>
       {meta ? <span className="st-row-meta">{meta}</span> : null}
+      {newMenu && newMenu.length > 0 ? <RowNewMenu sections={newMenu} label={`New in ${name}`} /> : null}
       {base.hoverAction}
     </div>
   );

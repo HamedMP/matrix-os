@@ -11,6 +11,7 @@ import {
   isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
   masterChatTreeRows,
   useSidebarCollapsed,
+  scopeNewMenu,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -36,7 +37,7 @@ import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { WebStudioNewProject } from "@/components/studio/WebStudioNewProject";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
-import { openNewWebTerminal, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { openNewWebTerminal, openWebTerminalInProject, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { useWebRuntimeComputerId } from "@/hooks/useWebRuntimeComputerId";
 import { webPanelScope } from "./web-panel-scope";
 import { WebFileAuthorityRef } from "./WebFileAuthorityRef";
@@ -327,6 +328,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
+  // A project row's "+" › New terminal opens in that project's own workspace (L5.1).
+  const newTerminalInProject = (project: { id: string; name: string }) => {
+    const match = terminals.projects.find((p) => p.id === project.id || p.slug === project.id || p.name === project.name);
+    if (!match) { newTerminal(); return; }
+    void openWebTerminalInProject(match).then((ref) => { if (!ref) toast.error("Couldn't start a terminal in this project. Try again."); });
+  };
   // Figma L5.1/L5.2: New project clones or creates on this computer, then opens a terminal in it.
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const newProject = () => setNewProjectOpen(true);
@@ -394,7 +401,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={toggleCollapsed} onNew={newTerminal} onNewChat={newChat}
-            newMenuFor={() => newMenu}
+            newMenuFor={(_computerId, project) => (project ? scopeNewMenu(newMenu, { "new-terminal": () => newTerminalInProject(project) }) : newMenu)}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}

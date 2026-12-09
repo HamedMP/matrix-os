@@ -56,6 +56,22 @@ describe("sidebar computer New… menu", () => {
     expect(newProject).toHaveBeenCalledOnce();
   });
 
+  it("a project's + opens the menu for that project; the loose Terminals group has none", () => {
+    const rows = buildSessionTree({ computers: [{ ...computers[0]!, projects: [
+      { id: "p-kiki", name: "kiki", sessions: [] },
+      { id: "__loose__", name: "Terminals", loose: true, sessions: [] },
+    ] }], selection: "all" });
+    const onOpen = vi.fn();
+    const started: string[] = [];
+    const newMenuFor = (computerId: string, project?: { id: string }) =>
+      scopeNewMenu(base(() => undefined, vi.fn()), { "new-terminal": () => started.push(`${computerId}/${project?.id ?? "-"}`) });
+    render(<SidebarTree rows={rows} onOpen={onOpen} onToggle={vi.fn()} newMenuFor={newMenuFor} initialHeight={900} />);
+    expect(screen.queryByRole("button", { name: "New in Terminals" })).toBeNull();
+    fireEvent.click(within(openPlus("kiki")).getByRole("menuitem", { name: "New terminal" }));
+    expect(started).toEqual(["computer:main/p-kiki"]);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it("scopeNewMenu replaces only the named items and keeps the rest", () => {
     const keep = vi.fn();
     const sections = scopeNewMenu(base(keep, keep), { "new-terminal": () => undefined });
