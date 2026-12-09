@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import {
   AgentBlockSchema, MENTION_INJECT_MAX_BYTES, ResultKindSchema, type AgentBlock, type AgentPage, type AgentRef, type Backlink, type MentionTarget, type MissionActivity,
-  type NeedsYouItem, type PageSendRequest,
+  type NeedsYouItem, type PageSendRequest, type ResultKind,
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
@@ -13,6 +13,9 @@ const PAGE_LIMIT = 200;
 const MAX_DEPTH = 16;
 const SUGGEST_AFTER = 3;
 const DAY_MS = 86_400_000;
+const RESULT_LABEL: Record<ResultKind, string> = {
+  summary: "summary", pr: "pull request", test_run: "test run", file: "file", decision: "decision", diff: "diff",
+};
 /** Inbox kinds that land in Needs you, mapped to MC-7 kinds; anything else stays in WS-4's own Activity. */
 const NEEDS_YOU_KIND: Record<string, NeedsYouItem["kind"]> = {
   question: "question", decision: "question", stalled: "stalled", deadlock: "deadlock", "agents.auth": "auth", "agents.out_of_usage": "out_of_usage", "agents.maybe_input": "maybe_input",
@@ -209,7 +212,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
           return {
             kind: "result", ...(subtype.success ? { resultKind: subtype.data } : {}),
             lineageId: row.lineage_id, blockId: row.id, label: `${row.name}/result · ${(row.title ?? "").slice(0, 80)}`.slice(0, 120),
-            detail: subtype.data ?? "result", archived: false,
+            detail: subtype.success ? RESULT_LABEL[subtype.data] : "result", archived: false,
           };
         }),
         ...agents.map((row) => ({ kind: "agent" as const, lineageId: row.id, blockId: null, label: row.name.slice(0, 120), detail: [row.harness, row.state, row.computer_id].filter(Boolean).join(" · ").slice(0, 120), archived: false })),
