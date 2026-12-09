@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ExternalLink, Lock, Monitor, RotateCw, Smartphone, SquareTerminal } from "lucide-react";
 import { DesktopDropdownMenu } from "../desktop/DesktopContextMenu";
 
@@ -13,7 +13,8 @@ export interface PreviewPort {
 
 /** What a host supplies to the Browser preview tab (B-14). The context is WS-3's right-panel context. */
 export interface Ws9BrowserPreviewSource<Context = unknown> {
-  ports(context: Context): readonly PreviewPort[];
+  /** WS-3 `studioPortsFor(computerId)` (17.3 Ports; `[]` until `studio.ports.list` lands). */
+  ports(context: Context): Promise<readonly PreviewPort[]>;
   /** The preview page: routed through the port's computer on Electron, streamed on Web (PE-1). */
   renderPage(context: Context, url: string): ReactNode;
   /** ⌘↵: promote the preview to a full Browser tab. */
@@ -36,7 +37,20 @@ function plural(count: number, word: string): string {
 
 /** Studio right panel · Browser preview (Figma 3b.15 `3062:17329`). */
 export function BrowserPreviewTab<Context>({ context, source }: { context: Context; source: Ws9BrowserPreviewSource<Context> }) {
-  const ports = source.ports(context);
+  const [loaded, setLoaded] = useState<{ context: Context; ports: readonly PreviewPort[] | null; failed: boolean }>({ context, ports: null, failed: false });
+  useEffect(() => {
+    let cancelled = false;
+    void source.ports(context).then(
+      (ports) => { if (!cancelled) setLoaded({ context, ports, failed: false }); },
+      (error: unknown) => {
+        console.warn("[browser-preview] Ports didn't load:", error instanceof Error ? error.name : "UnknownError");
+        if (!cancelled) setLoaded({ context, ports: [], failed: true });
+      },
+    );
+    return () => { cancelled = true; };
+  }, [context, source]);
+  const current = loaded.context === context ? loaded : { ports: null, failed: false };
+  const ports = current.ports ?? [];
   const [selectedPort, setSelectedPort] = useState<number | null>(null);
   const [simulator, setSimulator] = useState(false);
   const port = ports.find((entry) => entry.port === selectedPort) ?? ports[0] ?? null;
@@ -81,6 +95,8 @@ export function BrowserPreviewTab<Context>({ context, source }: { context: Conte
       <div className="relative min-h-0 flex-1">
         {showSimulator && source.renderLocalSimulator ? source.renderLocalSimulator({ active: true })
           : port ? source.renderPage(context, port.url)
+          : current.ports === null ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Looking for dev servers…</p>
+          : current.failed ? <p role="status" className="p-4 text-[12px]" style={MUTED}>Couldn't check for dev servers.</p>
           : <p role="status" className="p-4 text-[12px]" style={MUTED}>No dev server is running on this computer.</p>}
       </div>
       <div className="flex h-7 shrink-0 items-center gap-2 border-t px-3 text-[11px]" style={{ ...MUTED, borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>

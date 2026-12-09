@@ -13,7 +13,7 @@ const context: StudioRightPanelContext = { computerId: "main", projectPath: "pro
 
 function source(overrides: Partial<Ws9BrowserPreviewSource> = {}): Ws9BrowserPreviewSource {
   return {
-    ports: () => [{ port: 5173, label: "dev server", url: "http://localhost:5173/recipes" }, { port: 3000, label: "api", url: "http://localhost:3000/" }],
+    ports: async () => [{ port: 5173, label: "dev server", url: "http://localhost:5173/recipes" }, { port: 3000, label: "api", url: "http://localhost:3000/" }],
     renderPage: (_context, url) => <div data-testid="preview-page">{url}</div>,
     onPromote: vi.fn(),
     console: () => ({ errors: 0, warnings: 2 }),
@@ -33,11 +33,12 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     expect(previewTab(source())).toMatchObject({ id: "browser-preview", label: "Preview", flag: "studio_v2_ws9" });
   });
 
-  it("previews the first dev server with its URL, label and console summary", () => {
+  it("previews the first dev server with its URL, label and console summary", async () => {
     const Tab = previewTab(source())!.component;
     render(<Tab context={context} />);
 
-    expect(screen.getByTestId("preview-page").textContent).toBe("http://localhost:5173/recipes");
+    expect(screen.getByText("Looking for dev servers…")).toBeTruthy();
+    expect((await screen.findByTestId("preview-page")).textContent).toBe("http://localhost:5173/recipes");
     const bar = screen.getByRole("toolbar", { name: "Preview" });
     expect(within(bar).getByText("localhost:5173/recipes")).toBeTruthy();
     expect(within(bar).getByText("dev server")).toBeTruthy();
@@ -48,16 +49,18 @@ describe("Studio right panel · Browser preview (B-14)", () => {
   it("switches to another dev server target", async () => {
     const Tab = previewTab(source())!.component;
     render(<Tab context={context} />);
+    await screen.findByTestId("preview-page");
 
     fireEvent.keyDown(screen.getByRole("button", { name: "Dev server: dev server" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "api · localhost:3000" }));
     expect(screen.getByTestId("preview-page").textContent).toBe("http://localhost:3000/");
   });
 
-  it("promotes the preview to a full Browser tab with ⌘↵ or the open button", () => {
+  it("promotes the preview to a full Browser tab with ⌘↵ or the open button", async () => {
     const preview = source();
     const Tab = previewTab(preview)!.component;
     render(<Tab context={context} />);
+    await screen.findByTestId("preview-page");
 
     fireEvent.keyDown(screen.getByRole("region", { name: "Browser preview" }), { key: "Enter", metaKey: true });
     fireEvent.click(screen.getByRole("button", { name: "Open in a Browser tab" }));
@@ -65,10 +68,11 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     expect(preview.onPromote).toHaveBeenCalledWith(context, "http://localhost:5173/recipes");
   });
 
-  it("offers the local simulator only when the host injects it, and renders it active", () => {
+  it("offers the local simulator only when the host injects it, and renders it active", async () => {
     const renderLocalSimulator = vi.fn(({ active }: { active: boolean }) => <div data-testid="simulator">{String(active)}</div>);
     const Tab = previewTab(source({ renderLocalSimulator }))!.component;
     render(<Tab context={context} />);
+    await screen.findByTestId("preview-page");
 
     const toggle = screen.getByRole("button", { name: "Local simulator" });
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
@@ -84,15 +88,22 @@ describe("Studio right panel · Browser preview (B-14)", () => {
     expect(screen.getByTestId("preview-page")).toBeTruthy();
   });
 
-  it("has no local simulator target on Web", () => {
+  it("has no local simulator target on Web", async () => {
     const Tab = previewTab(source())!.component;
     render(<Tab context={context} />);
+    await screen.findByTestId("preview-page");
     expect(screen.queryByRole("button", { name: "Local simulator" })).toBeNull();
   });
 
-  it("says when the computer runs no dev server", () => {
-    const Tab = previewTab(source({ ports: () => [] }))!.component;
+  it("says when the computer runs no dev server (WS-3's studioPortsFor until 17.3 Ports lands)", async () => {
+    const Tab = previewTab(source({ ports: async () => [] }))!.component;
     render(<Tab context={context} />);
-    expect(screen.getByText("No dev server is running on this computer.")).toBeTruthy();
+    expect(await screen.findByText("No dev server is running on this computer.")).toBeTruthy();
+  });
+
+  it("says when the dev servers couldn't be checked", async () => {
+    const Tab = previewTab(source({ ports: async () => { throw new Error("offline"); } }))!.component;
+    render(<Tab context={context} />);
+    expect(await screen.findByText("Couldn't check for dev servers.")).toBeTruthy();
   });
 });
