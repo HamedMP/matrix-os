@@ -6,7 +6,7 @@ import {
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
-import { handoffExcerpt, limitUtf8, type RedactHandoffText } from "./handoff-text.js";
+import { redactHandoffText } from "../../ai-accounts/handoff-text.js";
 import { classifyCommand } from "./command-kind.js";
 import type { MissionDatabase } from "./database.js";
 
@@ -22,6 +22,14 @@ const NEEDS_YOU_KIND: Record<string, NeedsYouItem["kind"]> = {
 /** Sends text to a running agent (WS-4 `nodes.send`). */
 export type NodeSender = (ownerId: string, nodeId: string, text: string) => Promise<void>;
 
+function limitUtf8(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= maxBytes) return text;
+  let end = maxBytes - Buffer.byteLength("…");
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
+  return bytes.toString("utf8", 0, end) + "…";
+}
+
 // Keep real newlines (including terminal line boundaries) when forming the complete text for the redactor.
 function sourceText(value: unknown): string {
   if (Array.isArray(value)) return value.map(sourceText).join("\n");
@@ -31,9 +39,8 @@ function sourceText(value: unknown): string {
   return value == null ? "" : String(value);
 }
 
-export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: NodeSender; redactHandoffText?: RedactHandoffText; decisions: ApprovalDecisionPort; now?: () => Date }) {
+export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: NodeSender; decisions: ApprovalDecisionPort; now?: () => Date }) {
   const { db } = deps;
-  const redact = deps.redactHandoffText ?? (() => "[Source excerpt unavailable]");
   const now = deps.now ?? (() => new Date());
 
   async function node(ownerId: string, id: string) {
@@ -89,7 +96,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
             position: block.position, revision: block.revision, createdAt: new Date(block.created_at).toISOString() });
           content = parsed.success ? sourceText(block.content) : "[Unsupported block]";
         }
-        refs.push({ ...ref, text: handoffExcerpt(content, redact, MENTION_INJECT_MAX_BYTES) });
+        refs.push({ ...ref, text: limitUtf8(redactHandoffText(content), MENTION_INJECT_MAX_BYTES) });
       }
       const blockId = `b-${input.clientRequestId.replaceAll("-", "").slice(0, 24)}`;
       const inserted = await db.transaction().execute(async (trx) => {
@@ -102,7 +109,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         if (refs.length > 0) {
           await trx.insertInto("agent_refs").values(refs.map((ref) => ({
             id: randomUUID(), owner_id: ownerId, from_lineage_id: input.lineageId, from_block_id: blockId, to_lineage_id: ref.lineageId, to_block_id: ref.blockId,
-            kind: "mention", excerpt: handoffExcerpt(input.text, redact, 280), created_at: now(),
+            kind: "mention", excerpt: limitUtf8(redactHandoffText(input.text), 280), created_at: now(),
           }))).execute();
         }
         return true;

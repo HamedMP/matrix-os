@@ -54,22 +54,19 @@ it("reopens the launched member after restart, distinguishes two same-harness ac
     await db.updateTable("mission_moves").set({ state: "starting" }).where("id", "=", move!.id).execute();
     member = "seat-a";
     const replacement = await launch("replacement");
-    const completeSource = "a".repeat(8183) + "synthetic-sensitive-boundary" + "🧪".repeat(40);
-    const redactHandoffText = vi.fn((text: string) => text.replace("synthetic-sensitive-boundary", "[x]"));
-    const checkpoint = { db, redactHandoffText };
+    const completeSource = "a".repeat(8173) + "\nBearer synthetic-sensitive-boundary-kept-out" + "\n🧪".repeat(40);
     const observed = { nodeId: replacement.node.id, poolMemberId: member };
-    await expect(checkpointMoveReplacement(checkpoint, OWNER, move!.id, { ...observed, poolMemberId: "seat-b" }, completeSource))
+    await expect(checkpointMoveReplacement(db, OWNER, move!.id, { ...observed, poolMemberId: "seat-b" }, completeSource))
       .rejects.toMatchObject({ code: "conflict" });
     expect((await board.getMove(OWNER, move!.id)).newNodeId).toBeNull();
-    const turn = await checkpointMoveReplacement(checkpoint, OWNER, move!.id, observed, completeSource);
-    expect(redactHandoffText).toHaveBeenCalledWith(completeSource);
-    expect(turn.summary).toContain("[x]");
+    const turn = await checkpointMoveReplacement(db, OWNER, move!.id, observed, completeSource);
+    expect(turn.summary).toContain("[redacted]");
     expect(turn.summary).not.toMatch(/synthetic|�/);
     expect(Buffer.byteLength(turn.summary)).toBeLessThanOrEqual(8192);
     expect((await reopen().getMove(OWNER, move!.id))).toMatchObject({
       newNodeId: replacement.node.id, state: "verifying", summaryBytes: Buffer.byteLength(turn.summary),
     });
-    expect(await checkpointMoveReplacement(checkpoint, OWNER, move!.id, observed, "changed after restart")).toEqual(turn);
+    expect(await checkpointMoveReplacement(db, OWNER, move!.id, observed, "changed after restart")).toEqual(turn);
     expect((await reopen().fleet(OWNER)).accounts.map(account => account.agentCount)).toEqual([1, 1]);
     await db.updateTable("agent_nodes").set({ state: "finished" }).where("id", "=", node.id).execute();
     expect((await reopen().fleet(OWNER)).accounts.map(account => account.agentCount)).toEqual([1, 0]);
@@ -108,7 +105,7 @@ it("reopens the launched member after restart, distinguishes two same-harness ac
     const row = await restored.selectFrom("mission_moves").select(["set_pool_policy_hand_off", "handoff_summary"])
       .where("owner_id", "=", OWNER).where("id", "=", persistedMoveId).executeTakeFirstOrThrow();
     expect(row.set_pool_policy_hand_off).toBe(true);
-    expect(row.handoff_summary).toContain("[x]");
+    expect(row.handoff_summary).toContain("[redacted]");
   } finally {
     await recoveredAgents.destroy();
   }
