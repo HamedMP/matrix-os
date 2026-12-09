@@ -10,7 +10,13 @@
 .mc-tab-count[data-tone="needs-you"] { color: var(--studio-status-needs-you); }
 
 /* Fleet strip (Mission/Fleet strip) */
-.mc-strip { display: flex; align-items: center; flex-wrap: wrap; gap: var(--studio-space-2); padding: var(--studio-space-2); border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); }
+.mc-strip { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--studio-space-2); padding: var(--studio-space-2); border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); overflow: hidden; }
+/* Figma Mission/Fleet strip: one row; chips shrink (172 computer, ~150 account) before anything wraps. */
+.mc-strip > .mc-chip { flex: 0 1 172px; }
+.mc-strip > .mc-chip:has(.sx-meter) { flex: none; }
+.mc-strip > .st-btn { flex: none; }
+.mc-chip .mc-stack { min-width: 0; }
+.mc-chip-name, .mc-chip-load { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mc-chip { display: flex; align-items: center; gap: var(--studio-space-2); min-height: 48px; padding: var(--studio-space-1-5) var(--studio-space-3); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised); min-width: 0; }
 .mc-chip[data-tone="alert"] { border-color: var(--studio-status-needs-you); }
 .mc-chip-icon { width: 16px; height: 16px; color: var(--studio-text-muted); flex: none; }
@@ -23,7 +29,18 @@
 /* Board */
 .mc-program { display: flex; align-items: center; gap: var(--studio-space-2); flex-wrap: wrap; }
 .mc-program-name { font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); margin: 0; }
-.mc-board-table td { height: 56px; }
+.mc-board-table { table-layout: fixed; width: 100%; }
+.mc-board-table td { height: 60px; padding-block: 0; }
+.mc-board-table td, .mc-board-table th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-board-row { cursor: pointer; }
+.mc-board-row:hover td { background: var(--studio-surface-hover); }
+.mc-goal-button { max-width: 100%; min-width: 0; }
+.mc-goal-sub { margin-top: 2px; padding-left: 16px; }
+.mc-last-line { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
+.mc-last-line > .mc-truncate { flex: 1; }
+.mc-last-line > .st-pill { flex: none; }
+.mc-board-table .mc-chevron { color: var(--studio-text-muted); text-align: right; overflow: visible; text-overflow: clip; padding-left: 0; }
+.mc-board-table th.mc-chevron > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .mc-board-table tr[data-tone="failed"] .mc-last, .mc-board-table tr[data-tone="stalled"] .mc-last { color: var(--studio-tint-text-failed); }
 .mc-goal-button { display: flex; align-items: center; gap: var(--studio-space-2); padding: 0; border: 0; background: none; color: inherit; font: var(--studio-text-body-medium); cursor: pointer; text-align: left; }
 .mc-goal-button:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); border-radius: var(--studio-radius-sm); }
@@ -152,3 +169,5 @@
 @media (prefers-reduced-motion: reduce) {
   .mc-tab, .mc-target { transition: none; }
 }
+/* Figma 85.1: a healthy usage window is green in the fleet strip and drawer. */
+.mc-root .sx-meter[data-level="ok"] > span { background: var(--studio-status-done); }
