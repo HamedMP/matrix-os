@@ -6,6 +6,8 @@ import type { Budgets, BudgetsUpdate } from "@matrix-os/contracts/ai-accounts";
 import { BudgetConflictError } from "../../../packages/ui/src/ai-usage/budgets-client.js";
 import { BudgetsPanel } from "../../../packages/ui/src/ai-usage/BudgetsPanel.js";
 
+// The shared Select scrolls its highlighted option into view in the browser.
+Element.prototype.scrollIntoView ??= vi.fn();
 afterEach(cleanup);
 
 // Spec 2792 LC-20, Figma 11.3 (3096:50786). User outcomes: set a monthly cap,
@@ -42,7 +44,11 @@ describe("BudgetsPanel", () => {
     expect(screen.getByRole("heading", { name: "Caps" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "When a cap is reached" }).textContent).toContain("Switch to next account");
     expect(screen.getByText("If no accounts are left")).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: "If no accounts are left" }).getAttribute("disabled")).not.toBeNull();
+    expect(screen.getByText("Pause and ask me once.")).toBeTruthy();
+    const fallback = screen.getByRole("combobox", { name: "If no accounts are left" });
+    fireEvent.keyDown(fallback, { key: "ArrowDown" });
+    const option = await screen.findByRole("option", { name: "Pause and ask" });
+    fireEvent.keyDown(option, { key: "Escape" });
     expect(screen.getByText("$2,422 of $3,000")).toBeTruthy();
     expect(screen.getByText("Spend not tracked yet · cap $600")).toBeTruthy();
     expect(screen.queryByRole("progressbar", { name: "kiki budget used" })).toBeNull();
