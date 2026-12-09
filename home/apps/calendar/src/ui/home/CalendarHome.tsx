@@ -185,13 +185,14 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
 
   const actions = (
     <div className="oui-home__actions">
+      <button type="button" className="oui-button" onClick={() => onView("week")}><CalendarDays size={15} aria-hidden="true" /> Open week view</button>
       <button type="button" className="oui-button oui-button--primary" onClick={onNew} disabled={!canCreate}><Plus size={15} aria-hidden="true" /> New event</button>
     </div>
   );
 
   const rabbit = onAskRabbit && (
     <div className="cal-home__rabbit">
-      <AskRabbitBox example="Find an hour with Ana and Theo next week" suggestions={RABBIT_SUGGESTIONS}
+      <AskRabbitBox example="Find 1h with Ana & Theo" suggestions={RABBIT_SUGGESTIONS}
         onSubmit={onAskRabbit} unavailable={aiUnavailable} busy={aiChecking} maxLength={MAX_REQUEST_CHARS} />
     </div>
   );

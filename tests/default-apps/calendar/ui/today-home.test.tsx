@@ -43,7 +43,7 @@ describe("Calendar Today home", () => {
     expect(screen.getByText("Now")).toBeTruthy();
     expect(screen.getByRole("heading", { name: /To approve/ }).textContent).toContain("1");
     expect(screen.getByRole("heading", { name: "Upcoming" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
     expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
     // Fault: coming back from another week draws that week's events as today.
     act(() => { store.shift(1); });
@@ -93,7 +93,7 @@ describe("Calendar Today home", () => {
     fireEvent.click(first!);
     fireEvent.click(second!);
     expect(screen.getByText("2 proposals declined")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
     expect(store.getSnapshot().proposals).toHaveLength(2);
     // Fault (Codex P1): during Undo the declined proposals still drew on the grid and could open the composer.
     expect(document.querySelectorAll("[data-proposal-id]")).toHaveLength(0);
@@ -425,7 +425,7 @@ describe("Expired agent proposals (CAL-2)", () => {
     const { store } = await setup({ officeBridge: on });
     act(() => { store.receiveProposals([past]); });
     await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
     const block = screen.getByRole("button", { name: /^Expired proposal .*Missed sync/ });
     expect(block.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(block);

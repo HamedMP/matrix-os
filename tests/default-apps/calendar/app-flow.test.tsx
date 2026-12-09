@@ -191,7 +191,7 @@ describe("Calendar office home recovery", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(NOW);
     fireEvent.click(within(original.closest("li")!).getByRole("button", { name: "Decline" }));
-    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
     fireEvent.click(toolbarButton("Agent"));
     bridge.aiReply = () => JSON.stringify({
       intent: "propose_times", title: "Budget review", attendees: ["ana@example.com"], durationMinutes: 30, count: 1,
