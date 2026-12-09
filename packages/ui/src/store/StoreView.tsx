@@ -214,7 +214,6 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
   };
   const inventoryValue = inventory.status === "ready" ? inventory.value : inventory.status === "error" ? null : undefined;
   const connectedServices = useMemo(() => storeConnectedServices(home.status === "ready" ? home.value : null, inventoryValue), [home, inventoryValue]);
-  const org = orgs.status === "ready" ? orgs.value[0] ?? null : null;
   const iconUrl = (listing: StoreListingView) => port.iconUrl(listing.icon);
   const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
   const actions = {
@@ -253,10 +252,9 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
           <kbd aria-hidden="true">/</kbd>
         </form>
         {route.kind === "discover" ? (
-          <StoreToolbarFilters services={connectedServices} org={org}
+          <StoreToolbarFilters services={connectedServices}
             onCategory={category => setRoute({ kind: "category", category })}
-            onWorksWith={service => { setQuery(service.name); setRoute({ kind: "search", q: service.name, worksWith: [service.id] }); }}
-            onOrg={() => { if (org) setRoute({ kind: "org", orgId: org.id }); }} />
+            onWorksWith={service => { setQuery(service.name); setRoute({ kind: "search", q: service.name, worksWith: [service.id] }); }} />
         ) : null}
         <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
       </div>

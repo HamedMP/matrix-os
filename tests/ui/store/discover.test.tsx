@@ -192,7 +192,8 @@ describe("StoreView Discover filter chips (79.1)", () => {
     expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("Gmail");
   });
 
-  it("Works with is unavailable until an integration is connected, and Org only shows only for org members", async () => {
+  // "Org only" is not offered until an org catalog filter exists (Codex r6 P1-4).
+  it("Works with is unavailable until an integration is connected, and there is no Org only chip", async () => {
     const { port } = gatewayPort({ connections: [] });
     render(<StoreView port={port} />);
     expect((await screen.findByRole("combobox", { name: "Works with" })).hasAttribute("disabled") || (await screen.findByRole("combobox", { name: "Works with" })).getAttribute("data-disabled") !== null).toBe(true);
