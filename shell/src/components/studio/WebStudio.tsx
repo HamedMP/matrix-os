@@ -31,7 +31,7 @@ import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
-import { openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { openNewWebTerminal, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
@@ -272,7 +272,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
-  const newTerminal = () => open("Terminal", "__terminal__");
+  // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
+  const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
   const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" } });
   const agentEnabled = useShellMatrixAgentEnabled();

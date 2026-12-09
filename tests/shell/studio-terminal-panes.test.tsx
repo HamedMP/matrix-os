@@ -1,0 +1,192 @@
+// @vitest-environment jsdom
+// Spec 2706 "Panes", Figma 3b.1 / 19.5: in the Studio Terminal tab, split, close, zoom and focus drive the Terminal
+// app's own pane tree (Matrix splits are client-side views), and New terminal starts a new terminal.
+// Faults detected: Ctrl+Shift+D / Split right going to the retired server /pane-actions route (toast, no split);
+// a split pane with no terminal behind it; "New terminal" reattaching the last terminal instead of creating one.
+import React, { useContext } from "react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TerminalPaneAction } from "@matrix-os/contracts";
+
+vi.mock("@clerk/nextjs", () => { const getToken = async () => null; return { useAuth: () => ({ getToken, userId: "fixture-owner", sessionId: "fixture-session" }) }; });
+
+const grid = vi.hoisted(() => ({ props: [] as Array<{ paneTree: PaneTreeLike; focusedPaneId?: string | null }>, run: [] as Array<RunPaneAction | null> }));
+type RunPaneAction = (paneId: string, action: TerminalPaneAction) => void;
+type PaneTreeLike = { type: "pane"; id: string; sessionId?: string; cwd: string } | { type: "split"; direction: string; children: [PaneTreeLike, PaneTreeLike] };
+
+vi.mock("../../shell/src/components/terminal/PaneGrid.js", () => ({
+  PaneGrid: (props: { paneTree: PaneTreeLike; focusedPaneId?: string | null }) => {
+    grid.props.push(props);
+    grid.run.push(useContext(StudioClientPaneActionsContext));
+    return <div data-testid="terminal-pane-grid" />;
+  },
+}));
+vi.mock("@/components/projects/ProjectSharing", () => ({ ProjectSharing: () => null }));
+vi.mock("@/hooks/useTheme", () => ({
+  useTheme: () => ({ name: "matrix-dark", mode: "dark", colors: { background: "#1C2019", foreground: "#F0EFE5", primary: "#9CB77A" }, fonts: { mono: "monospace", sans: "sans-serif" }, radius: "0.75rem" }),
+  saveTheme: vi.fn(async () => undefined),
+}));
+vi.mock("@/stores/terminal-settings", () => {
+  const state = { appThemeId: "matrix-dark", themeId: "system", account: null, setAccount: () => undefined, fontSize: 13, fontFamily: "JetBrains Mono", ligatures: true, cursorStyle: "block", smoothScroll: true, cursorBlink: true, setAppThemeId: vi.fn(), setThemeId: vi.fn() };
+  const useTerminalSettings = (selector: (value: typeof state) => unknown) => selector(state);
+  useTerminalSettings.getState = () => state;
+  return { TERMINAL_FONT_FAMILIES: ["JetBrains Mono"], DEFAULT_TERMINAL_THEME_ID: "dark", DEFAULT_TERMINAL_APP_THEME_ID: "matrix-dark", useTerminalSettings };
+});
+
+import { TerminalApp } from "../../shell/src/components/terminal/TerminalApp.js";
+import { StudioClientPaneActionsContext, StudioPaneChromeContext } from "../../shell/src/components/terminal/studio-pane-chrome.js";
+import { dispatchTerminalPaneAction } from "../../shell/src/components/terminal/terminal-pane-actions.js";
+import { useWebTerminalControls } from "../../shell/src/components/terminal/useWebTerminalControls.js";
+import { drainTerminalLaunchQueue, enqueueTerminalLaunch } from "../../shell/src/lib/terminal-launch.js";
+import { useWindowManager } from "../../shell/src/hooks/useWindowManager.js";
+import { openNewWebTerminal } from "../../shell/src/components/studio/use-web-studio-terminals.js";
+
+const WORKSPACE_ID = "tws_00000000000000000000000000000001";
+const TAB_ID = "tt_00000000000000000000000000000001";
+const NEW_TAB_ID = "tt_00000000000000000000000000000002";
+const REF_KEY = `${WORKSPACE_ID}:${TAB_ID}`;
+const NEW_REF_KEY = `${WORKSPACE_ID}:${NEW_TAB_ID}`;
+
+const chrome = { computer: { name: "Main computer", kind: "matrix" as const, connection: "connected" as const }, titleOf: () => null };
+
+function json(body: unknown, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) } as Response;
+}
+function tab(id: string) {
+  return { id, name: "Shell", cwd: "projects", status: "running", revision: 1, createdAt: "2026-12-09T00:00:00.000Z", updatedAt: "2026-12-09T00:00:00.000Z" };
+}
+const workspace = { id: WORKSPACE_ID, scope: "main", status: "running", revision: 1, tabs: [tab(TAB_ID)], createdAt: "2026-12-09T00:00:00.000Z", updatedAt: "2026-12-09T00:00:00.000Z" };
+
+async function settle(): Promise<void> {
+  await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+}
+const lastTree = () => grid.props.at(-1)!.paneTree;
+const lastRun = () => grid.run.at(-1)!;
+const tabPosts = () => vi.mocked(fetch).mock.calls.filter(([input, init]) => String(input).endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`) && init?.method === "POST");
+const serverPaneCalls = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input).includes("pane"));
+
+beforeEach(() => {
+  grid.props.length = 0;
+  grid.run.length = 0;
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [workspace] });
+    if (url.endsWith("/api/terminal/workspaces/ensure")) return json({ workspace });
+    if (url.endsWith(`/api/terminal/workspaces/${WORKSPACE_ID}/tabs`) && init?.method === "POST") return json({ tab: tab(NEW_TAB_ID) }, 201);
+    if (url.includes("/api/terminal/layout") || url.includes("/window-layouts/")) return json({});
+    return json({});
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function renderStudioTerminal() {
+  render(<StudioPaneChromeContext.Provider value={chrome}><TerminalApp launchTargetId="studio-terminal" embeddedChrome sessionList={false} /></StudioPaneChromeContext.Provider>);
+  await settle();
+  expect(lastTree()).toMatchObject({ type: "pane", sessionId: REF_KEY });
+  return (lastTree() as { id: string }).id;
+}
+
+describe("Studio Terminal tab panes run on the client pane tree", () => {
+  it("Split right starts a new terminal on the same computer and shows it beside the pane", async () => {
+    const paneId = await renderStudioTerminal();
+    act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
+    await settle();
+    expect(tabPosts()).toHaveLength(1);
+    expect(JSON.parse(String(tabPosts()[0]![1]!.body))).not.toHaveProperty("command");
+    expect(lastTree()).toMatchObject({ type: "split", direction: "horizontal", children: [{ id: paneId, sessionId: REF_KEY }, { type: "pane", sessionId: NEW_REF_KEY }] });
+    const added = (lastTree() as { children: [PaneTreeLike, PaneTreeLike] }).children[1] as { id: string };
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(added.id);
+    expect(serverPaneCalls()).toEqual([]);
+  });
+
+  it("Split down puts the new pane below", async () => {
+    const paneId = await renderStudioTerminal();
+    act(() => lastRun()!(paneId, { type: "split", direction: "down" }));
+    await settle();
+    expect(lastTree()).toMatchObject({ type: "split", direction: "vertical", children: [{ id: paneId }, { sessionId: NEW_REF_KEY }] });
+  });
+
+  it("Close pane removes a split pane and keeps its terminal running; the last pane stays", async () => {
+    const paneId = await renderStudioTerminal();
+    act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
+    await settle();
+    const added = ((lastTree() as { children: [PaneTreeLike, PaneTreeLike] }).children[1] as { id: string }).id;
+    act(() => lastRun()!(added, { type: "close" }));
+    await settle();
+    expect(lastTree()).toMatchObject({ type: "pane", id: paneId, sessionId: REF_KEY });
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(paneId);
+    act(() => lastRun()!(paneId, { type: "close" }));
+    await settle();
+    expect(lastTree()).toMatchObject({ type: "pane", id: paneId });
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+  });
+
+  it("zoom shows one pane and restores the split; focus moves by direction", async () => {
+    const paneId = await renderStudioTerminal();
+    act(() => lastRun()!(paneId, { type: "split", direction: "right" }));
+    await settle();
+    const split = lastTree();
+    const added = ((split as { children: [PaneTreeLike, PaneTreeLike] }).children[1] as { id: string }).id;
+    act(() => lastRun()!(paneId, { type: "focus", direction: "right" }));
+    await settle();
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(added);
+    act(() => lastRun()!(added, { type: "focus", direction: "left" }));
+    await settle();
+    expect(grid.props.at(-1)!.focusedPaneId).toBe(paneId);
+    act(() => lastRun()!(added, { type: "fullscreen" }));
+    await settle();
+    expect(lastTree()).toMatchObject({ type: "pane", id: added });
+    act(() => lastRun()!(added, { type: "fullscreen" }));
+    await settle();
+    expect(lastTree()).toEqual(split);
+  });
+
+  it("the pane menu's dispatched actions reach the client tree through the pane's controls", async () => {
+    const run = vi.fn();
+    renderHook(() => useWebTerminalControls({ paneId: "p1", sessionName: REF_KEY, enabled: true, wsRef: { current: null }, termRef: { current: null } }), {
+      wrapper: ({ children }) => <StudioClientPaneActionsContext.Provider value={run}>{children}</StudioClientPaneActionsContext.Provider>,
+    });
+    act(() => dispatchTerminalPaneAction("p1", { type: "split", direction: "right" }));
+    expect(run).toHaveBeenCalledWith("p1", { type: "split", direction: "right" });
+    expect(serverPaneCalls()).toEqual([]);
+  });
+
+  it("Ctrl+Shift+D in a focused Studio pane splits on the client, not through the server", async () => {
+    const run = vi.fn();
+    const { result } = renderHook(() => useWebTerminalControls({ paneId: "p1", sessionName: REF_KEY, enabled: true, wsRef: { current: null }, termRef: { current: null } }), {
+      wrapper: ({ children }) => <StudioClientPaneActionsContext.Provider value={run}>{children}</StudioClientPaneActionsContext.Provider>,
+    });
+    await settle();
+    act(() => { result.current.handleKeyEvent(new KeyboardEvent("keydown", { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true })); });
+    await settle();
+    expect(run).toHaveBeenCalledWith("p1", { type: "split", direction: "right" });
+    expect(serverPaneCalls()).toEqual([]);
+  });
+
+  it("outside Studio the Terminal provides no client pane actions", async () => {
+    render(<TerminalApp />);
+    await settle();
+    expect(lastRun()).toBeNull();
+  });
+});
+
+describe("Studio New terminal", () => {
+  it("a queued plain terminal launch creates a new terminal tab and shows it", async () => {
+    await renderStudioTerminal();
+    await act(async () => { enqueueTerminalLaunch("shell", "studio-terminal"); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+    expect(tabPosts()).toHaveLength(1);
+    expect(JSON.parse(String(tabPosts()[0]![1]!.body))).not.toHaveProperty("command");
+    expect(lastTree()).toMatchObject({ type: "pane", sessionId: NEW_REF_KEY });
+  });
+
+  it("New terminal focuses the Terminal tab and queues a plain terminal for it", () => {
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
+    useWindowManager.setState({ windows: [{ id: "term-win", title: "Terminal", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }] as never, focusedWindowId: null });
+    openNewWebTerminal();
+    expect(useWindowManager.getState().focusedWindowId).toBe("term-win");
+    expect(drainTerminalLaunchQueue("term-win")).toMatchObject([{ action: "shell", command: "", targetId: "term-win" }]);
+  });
+});

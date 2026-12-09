@@ -40,9 +40,11 @@ const terminalSessions = [
   { name: "tws_a:tt_web", title: "web", status: "active" as const, visualStatus: "idle" as const },
 ];
 const openWebTerminalRef = vi.fn();
+const openNewWebTerminal = vi.fn();
 vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
+  openNewWebTerminal: () => openNewWebTerminal(),
 }));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
@@ -419,8 +421,11 @@ describe("Web Studio", () => {
     // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    openNewWebTerminal.mockClear();
     fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    // New terminal starts a new terminal in the Terminal tab instead of reattaching the last one.
+    expect(openNewWebTerminal).toHaveBeenCalledOnce();
   });
 
   // Fault: the row menu read the terminals after the first render, so right-clicking a terminal row showed nothing.

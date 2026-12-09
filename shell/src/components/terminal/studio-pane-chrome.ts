@@ -2,6 +2,7 @@
 
 import { createContext } from "react";
 import type { MachineConnection, StudioComputerIconKind, StudioStatusKind } from "@matrix-os/ui/studio";
+import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 /**
  * Studio's pane chrome for the Web Terminal (Figma 3b.1): with it, every pane gets the shared Studio pane header
@@ -23,6 +24,12 @@ export interface StudioPaneChrome {
 }
 
 export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);
+
+/**
+ * Studio's Terminal tab runs pane actions (split, close, zoom, focus) on its own pane tree, as client-side views
+ * (spec 2706 "Panes"), instead of the computer's Zellij panes. Null outside Studio.
+ */
+export const StudioClientPaneActionsContext = createContext<((paneId: string, action: TerminalPaneAction) => void) | null>(null);
 
 /** The pane header's controls slot: undefined outside Studio (floating controls), null until it mounts. */
 export const PaneControlsHostContext = createContext<HTMLElement | null | undefined>(undefined);
