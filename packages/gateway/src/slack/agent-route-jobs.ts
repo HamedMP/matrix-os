@@ -75,12 +75,10 @@ export function createRoutedSlackJobs(options: {
     if (route === true) return true;
     signal.throwIfAborted();
     input.checkProof?.();
-    // The signed pilot ingress already proved current Slack access before delivering
-    // this exact event. The worker rechecks Slack authority before reads and output.
+    // Recheck Slack access at work and delivery after signed pilot intake.
     if (input.kind !== "pilot-review" && !route.workspace && !await routed.verifySource(route, signal)) return false;
     signal.throwIfAborted();
     return db.transaction().execute(async tx => {
-      // Slack membership was checked without holding any owner or grant locks.
       await sql`SELECT pg_advisory_xact_lock(hashtext(${'slack-agent-route:' + ownerId}))`.execute(tx);
       if (await duplicate(tx)) return true;
       signal.throwIfAborted();
@@ -248,8 +246,7 @@ export function createRoutedSlackJobs(options: {
       const plan = await collector.finish(metadata);
       let savedPlan: SavedReviewBatchPlan | null = null;
       if (!plan.patch) {
-        // Complete source verification precedes exposing any reference. Finalize
-        // each staged row in order, with a manifest published only at the end.
+        // Verify the source first and publish the manifest only after staging every file in order.
         const manifest = createHash("sha256").update(JSON.stringify(metadata.digest));
         for (let position = 0; position < plan.count; position++) {
           signal.throwIfAborted();
