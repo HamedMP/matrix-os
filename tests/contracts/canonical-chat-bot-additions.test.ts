@@ -54,6 +54,8 @@ describe("canonical Chat additions for conversational bots", () => {
       expect(projectChatEventTypeForWire(eventType, "1")).toBe(eventType);
     }
     expect(projectChatEventTypeForWire("run.message", "0")).toBe("run.message");
-    expect(ChatEventWireVersionSchema.safeParse("2").success).toBe(false);
+    // Wire v2 is the Chat Remember notices version (WS-5); the first unsupported version is v3.
+    expect(ChatEventWireVersionSchema.safeParse("2").success).toBe(true);
+    expect(ChatEventWireVersionSchema.safeParse("3").success).toBe(false);
   });
 });
