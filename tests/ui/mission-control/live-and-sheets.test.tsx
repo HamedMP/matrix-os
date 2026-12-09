@@ -149,12 +149,7 @@ describe("drawers overlay the board with Escape, light dismiss and focus return 
 });
 
 describe("private agent content stays out of session replay (P2-5)", () => {
-  it("marks permission cards, Needs-you rows and the drawer's agent lines ph-no-capture", async () => {
-    render(<MissionControlApp client={createMissionFixtureClient({ now })} now={NOW} initialTab="activity" />);
-    const card = await screen.findByRole("article", { name: /ux-pass wants to run/ });
-    expect(card.closest(".ph-no-capture")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Needs you" }).closest(".ph-no-capture")).toBeTruthy();
-    cleanup();
+  it("marks the drawer's agent lines ph-no-capture", async () => {
     render(<MissionControlApp client={createMissionFixtureClient({ now })} now={NOW} />);
     const rows = await screen.findAllByTestId("board-row");
     const row = rows.find((entry) => within(entry).queryByRole("button", { name: /WS-9/ }))!;

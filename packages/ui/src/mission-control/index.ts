@@ -5,7 +5,6 @@ export * from "./FleetDrawer.js";
 export * from "./GoalDrawer.js";
 export * from "./MoveDialog.js";
 export * from "./AgentPageView.js";
-export * from "./ActivityPanels.js";
 export * from "./CapacityPanels.js";
 export * from "./RunningPanels.js";
 export * from "./PermissionRulesPage.js";
