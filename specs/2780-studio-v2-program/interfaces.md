@@ -227,6 +227,7 @@ Contract location: Zod schemas in `packages/contracts/src/…` (subpath export),
 | `billing.*`, `account.*`, `settings.appearance.*` (composition over WS-2 `themes.active|apply`, not `themes.get`), `usage.summary|history`, `accountPool.*` incl. `accountPool.choices(harness)`, `budgets.*`, `system.capacity`, `resolveHarnessAccountEnv` | WS-3, WS-4, WS-5, WS-17 | `packages/contracts/src/{lifecycle,ai-accounts,settings}/**`, `packages/client/src/{billing,account,usage,ai-accounts,budgets,system}/**` |
 | **Added:** optional `attribution { kind, id }` on ai-usage records | WS-13 B6 (per-requester Slack spend) | `packages/contracts/src/ai-usage/**` |
 | Lifecycle PostHog events (`lifecycle_*`), `lifecycle.free.asleep` | WS-16 (funnel), WS-17 (push) | — |
+| Compute wizard pairing (87.1–87.3). The authenticated wizard registers a unique, expiring code bound to its owner in platform Postgres. The public node start resolves that code directly. Wizard approval, node listing and readiness use the same platform enrollment and node identity. | Section 87 owns the wizard adapter. WS-15 owns the platform enrollment and signed node routes. Matrix-node consumes the public pairing flow. | [Spec 2798 §§5.1–5.2](../2798-compute-and-import/spec.md) |
 
 ### WS-16 Launch and growth (2793)
 
