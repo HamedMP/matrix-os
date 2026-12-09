@@ -216,22 +216,29 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     return () => { current = false; };
   }, [officeHome, cacheKey, generation, mutation]);
 
+  // The cursor each view's Show more is reading: a repeated click waits for that answer.
+  const moreInFlight = useRef<Partial<Record<HomeListView, string>>>({});
   /** Appends the next page of Recent or Pinned. */
   const loadMore = useCallback((view: "recent" | "pinned") => {
     const cursor = cached?.cursors[view];
-    if (!officeHome || !cursor) return;
+    if (!officeHome || !cursor || moreInFlight.current[view] === cursor) return;
+    moreInFlight.current[view] = cursor;
     const generationAtStart = listGeneration.current;
     const mutationGeneration = homeGeneration(cacheKey);
+    // A newer list load or another page took this request's place.
+    const superseded = () => !live.current || generationAtStart !== listGeneration.current || readHomeMemory(cacheKey)?.snapshot?.cursors[view] !== cursor;
     setMoreFailed(null);
     officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor }).then(
       (reply) => {
-        if (!live.current || generationAtStart !== listGeneration.current) return;
+        if (moreInFlight.current[view] === cursor) delete moreInFlight.current[view];
+        if (superseded()) return;
         if (!cacheHomePage(cacheKey, view, cursor, reply, mutationGeneration)) reload();
       },
       (error: unknown) => {
+        if (moreInFlight.current[view] === cursor) delete moreInFlight.current[view];
         console.warn("[office-home] next page failed", error instanceof Error ? error.name : "UnknownError");
         // The loaded rows stay; the owner sees the failure and can ask for that page again.
-        if (live.current) setMoreFailed(view);
+        if (!superseded()) setMoreFailed(view);
       },
     );
   }, [officeHome, cacheKey, cached?.cursors, reload]);
