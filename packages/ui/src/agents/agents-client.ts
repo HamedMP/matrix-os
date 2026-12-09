@@ -16,7 +16,7 @@ import {
 } from "@matrix-os/contracts/agents-orchestration";
 
 const WorkspaceListSchema = z.object({ workspaces: z.array(TerminalWorkspaceSchema).max(1_000) });
-const REQUEST_TIMEOUT_MS = 10_000;
+export const REQUEST_TIMEOUT_MS = 10_000;
 
 /** A surface's way to reach one computer's gateway (Web: same origin; Electron: platform host + runtime slot). */
 
@@ -49,7 +49,7 @@ export interface AgentsSocket {
 }
 
 export class AgentsClientError extends Error {
-  constructor(readonly code: AgentsErrorCode | "network" | "unknown", readonly status?: number, readonly approval?: AgentApproval) {
+  constructor(readonly code: AgentsErrorCode | "network" | "timeout" | "unknown", readonly status?: number, readonly approval?: AgentApproval) {
     super(code);
     this.name = "AgentsClientError";
   }
@@ -155,11 +155,16 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error: unknown) {
-      if (error instanceof Error && error.name === "AbortError" && signal?.aborted) throw error;
-      throw new AgentsClientError("network");
+      if (signal?.aborted) throw error;
+      throw new AgentsClientError(timeout.aborted ? "timeout" : "network");
     }
-    if (!response.ok) throw await errorFrom(response);
-    return parse(await response.json());
+    try {
+      if (!response.ok) throw await errorFrom(response);
+      return parse(await response.json());
+    } catch (error: unknown) {
+      if (timeout.aborted && !signal?.aborted && !(error instanceof AgentsClientError)) throw new AgentsClientError("timeout");
+      throw error;
+    }
   }
 
   function sessionWrite(nodeId: string, verb: "rename" | "pin" | "archive" | "restore", body: unknown): Promise<AgentNode> {

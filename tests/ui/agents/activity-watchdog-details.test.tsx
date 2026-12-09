@@ -72,8 +72,8 @@ it("shows both parties and directions for the selected cycle and cancels the nam
   expect(await panel.findByText("claude · Main Computer")).toBeVisible();
   expect(panel.getByText("codex · Main Computer")).toBeVisible();
   const diagram = within(panel.getByRole("group", {name: "Wait cycle"}));
-  expect(diagram.getByLabelText("engineer waits for reviewer")).toHaveTextContent(/lease/i);
-  expect(diagram.getByLabelText("reviewer waits for engineer")).toHaveTextContent(/wait children/i);
+  expect(diagram.getByLabelText("engineer waits for reviewer")).toHaveTextContent(/waits for reviewer/i);
+  expect(diagram.getByLabelText("reviewer waits for engineer")).toHaveTextContent(/waits for engineer/i);
   fireEvent.click(panel.getByRole("button", {name: "Space tree"}));
   expect(await screen.findByRole("tree", {name: "Space tree"})).toBeVisible();
   fireEvent.click(screen.getByRole("tab", {name: /Activity/}));

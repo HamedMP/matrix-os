@@ -19,7 +19,7 @@ const ops = new URL("./wait-ops.webp", import.meta.url).href;
  * 80.8 Deadlock: who waits for whom, and "Break the cycle": let one agent run
  * without one of its waits, or stop an agent. A cycle that already broke says so.
  */
-export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, actionsTarget, detectedAt }: {
+export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, actionsTarget, detectedAt, onDismiss }: {
   client: AgentsClient;
   cycleId?: string;
   computer?: ComputerInboxState;
@@ -27,6 +27,7 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
   onDone?(): void;
   actionsTarget?: HTMLElement | null;
   detectedAt?: string;
+  onDismiss?(): Promise<void>;
 }) {
   const [cycle, setCycle] = useState<WaitEdge[] | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +68,13 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
     }
   }
 
+  const dismiss = onDismiss && <Button tone="studio" size="sm" variant="ghost" disabled={busy}
+    onClick={() => void onDismiss()}>Dismiss</Button>;
   if (error) return <div role="alert" className="flex items-center gap-2 text-xs">{error}
-    <Button tone="studio" variant="outline" size="sm" onClick={refresh}>Retry</Button>
+    <Button tone="studio" variant="outline" size="sm" onClick={refresh}>Retry</Button>{dismiss}
   </div>;
-  if (cycle === undefined) return <p className="text-xs" style={muted}>Reading the wait graph…</p>;
-  if (cycle === null) return <p role="status" className="text-xs" data-testid="deadlock-cleared">This wait cycle has cleared.</p>;
+  if (cycle === undefined) return <p className="text-xs" style={muted}>Reading the wait graph… {dismiss}</p>;
+  if (cycle === null) return <p role="status" className="text-xs" data-testid="deadlock-cleared">This wait cycle has cleared. {dismiss}</p>;
   const primary = cycle.at(-1)!;
   const project = computer?.nodes[primary.waiter.id]?.labels.project;
   const context = project && cycle.every(edge => computer?.nodes[edge.waiter.id]?.labels.project === project)
@@ -90,7 +93,7 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
     const Arrow = reverse ? ArrowLeft : ArrowRight;
     return <span key={edge.id} aria-label={`${edge.waiter.name} waits for ${edge.target.name}`}
       className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px]" style={{ ...raised, color: DOT.failed }}>
-      {reverse && <Arrow size={14} aria-hidden />}{edge.reason.replaceAll("_", " ")} ({remainingLease(edge, now)})
+      {reverse && <Arrow size={14} aria-hidden />}waits for {edge.target.name} ({remainingLease(edge, now)})
       {!reverse && <Arrow size={14} aria-hidden />}
     </span>;
   }
@@ -118,21 +121,22 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
     <h4 className="text-[13px] font-semibold">Active wait edges · {cycle.length}</h4>
     <ul className="rounded-lg border" style={border}>
       {cycle.map(edge => <li key={edge.id} className="flex flex-wrap items-center gap-2 border-b px-3 py-2 last:border-b-0" style={border}>
-        <div className="min-w-0 flex-1"><p className="font-medium">{edge.waiter.name} → {edge.target.name}</p>
-          <p style={muted}>{edge.reason.replaceAll("_", " ")}</p></div>
+        <p className="min-w-0 flex-1 font-mono">{edge.waiter.name} → {edge.target.name} <span style={muted}>{edge.reason.replaceAll("_", " ")}</span></p>
         <span className="font-mono" style={muted}>lease {remainingLease(edge, now)}</span>
         <Button tone="studio" variant="outline" size="sm" disabled={busy} aria-label={`Cancel wait for ${edge.waiter.name} on ${edge.target.name}`}
           onClick={() => void act(() => client.waitGraph.release(edge.id))}>Cancel wait</Button>
       </li>)}
     </ul>
-    <div className="flex flex-wrap items-center gap-2">
+    <div role="group" aria-label="Cycle actions" className="flex flex-wrap items-center gap-2">
       {actionsTarget && createPortal(<>{cancel}{stopButton}</>, actionsTarget)}
       {cancel}
       {actionsTarget ? stopButton : cycle.filter(edge => edge.waiter.kind === "node").map(edge =>
         <Button key={edge.id} tone="studio" variant="outline" size="sm" disabled={busy}
           onClick={() => setStopId(edge.waiter.id)}>Stop {edge.waiter.name}</Button>)}
       {onSpaceTree && <Button tone="studio" variant="ghost" size="sm" onClick={onSpaceTree}>Space tree</Button>}
-      <p className="text-xs" style={muted}>Cancelling one wait breaks the cycle.</p>
+      {dismiss}
+      <p className="ml-auto flex items-center gap-1 text-xs" style={muted}>Cancelling one wait breaks the cycle.
+        <AgentsInfoTip text="The other waits remain active." /></p>
     </div>
     {confirming && <StudioDialog open title={`Stop ${confirming.name}?`} onClose={() => setStopId(null)}
       description="Stopping ends the terminal session. Its worktree and history stay."
