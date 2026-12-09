@@ -60,6 +60,18 @@ describe("Greptile on 18310e57eb", () => {
     await expect(life.gateRiskyStep(run.runId, { ...submit, riskClass: null })).rejects.toMatchObject({ code: "no_access" });
   });
 
+  // Fault: "Before every action" still lets a saved chat grant skip the prompt.
+  it("ignores standing grants when the owner chose Before every action", async () => {
+    await allowComputer();
+    const run = await start();
+    const first = await life.gateRiskyStep(run.runId, submit);
+    await store.decide(run.runId, first.kind === "wait" ? first.approvalId : "", "allow_in_chat");
+    expect(await life.gateRiskyStep(run.runId, submit)).toEqual({ kind: "allow" });
+    expect(await life.gateRiskyStep(run.runId, { ...submit, actionDigest: "a9" })).toEqual({ kind: "allow" });
+    await store.setMode("every_action");
+    expect(await life.gateRiskyStep(run.runId, { ...submit, actionDigest: "a10" })).toMatchObject({ kind: "wait" });
+  });
+
   // Fault: past 100 steps the panel and the result show the oldest steps, not the latest.
   it("returns the newest steps first and pages back with the cursor", async () => {
     await allowComputer();
