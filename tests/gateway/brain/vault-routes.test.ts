@@ -1,8 +1,9 @@
 import { lstat, mkdir, readFile, readdir, symlink, writeFile, utimes } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrainEventSchema } from "@matrix-os/contracts/brain";
 import { createBrainHarness, OWNER, type BrainHarness } from "./brain-test-support.js";
+import * as trash from "../../../packages/gateway/src/trash.js";
 
 const json = (body: unknown) => JSON.stringify(body);
 
@@ -111,6 +112,24 @@ describe("Brain vault routes", () => {
     const restored = await h.request("/notes/restore", { method: "POST", body: json({ trashPath: deleted.trashPath, entryId: deleted.entryId }) });
     expect(restored.status).toBe(200);
     expect(await readFile(join(h.home, "brain/Inbox/undo.md"), "utf8")).toBe("keep me");
+  });
+
+  it("reports a retryable Trash failure and restores with the same token on retry", async () => {
+    await create("Inbox/undo.md", "keep me");
+    const deleted = await (await h.request("/notes?path=Inbox%2Fundo.md", { method: "DELETE" })).json();
+    const restore = () => h.request("/notes/restore", {
+      method: "POST", body: json({ trashPath: deleted.trashPath, entryId: deleted.entryId }),
+    });
+    const helper = vi.spyOn(trash, "trashRestore").mockResolvedValueOnce({ ok: false, status: 503, error: "Trash is unavailable" });
+    try {
+      const busy = await restore();
+      expect(busy.status).toBe(503);
+      expect(await busy.json()).toMatchObject({ code: "unavailable" });
+      expect((await restore()).status).toBe(200);
+      expect(await readFile(join(h.home, "brain/Inbox/undo.md"), "utf8")).toBe("keep me");
+    } finally {
+      helper.mockRestore();
+    }
   });
 
   it("pages the tree at most 500 entries with folders first and per-folder note counts", async () => {
