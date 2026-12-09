@@ -26,9 +26,9 @@ let currentOrgs = new Set([alpha, beta]);
 let db: Awaited<ReturnType<typeof createBotStateDatabase>>["db"];
 let ids: Record<string, string>;
 
-const env = { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_rabbits", MATRIX_USER_ID: member };
+const env = { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_rabbits", MATRIX_USER_ID: member, MATRIX_CLERK_USER_ID: OWNER };
 const gate = createGatewayHostFeatureGate(env);
-const post = (operation: "list" | "profile", input: unknown, headers: Record<string, string> = {}) =>
+const post = (operation: string, input: unknown, headers: Record<string, string> = {}) =>
   app.request(`/api/v1/rabbits.employees.${operation}`, {
     method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(input),
   });
@@ -57,7 +57,7 @@ beforeAll(async () => {
   const rabbitModule = STUDIO_V2_MODULES.find(({ id }) => id === "ws6-rabbits")!;
   const organizationPrecondition = createOrganizationPrecondition({ source: {
     async assertMembership({ actorId, organizationId }) {
-      return actorId === member && currentOrgs.has(organizationId)
+      return (actorId === member || actorId === OWNER) && currentOrgs.has(organizationId)
         ? { member: true, expiresAt: "2099-01-01T00:00:00.000Z", aiSubmission: "members", membershipEpoch: "1" }
         : { member: false };
     },
@@ -144,4 +144,58 @@ it("refuses both reads when membership is revoked, even with a known employee ID
   expect((await post("profile", { organizationId: beta, rabbitId: ids.Foreign })).status).toBe(200);
   expect((await post("list", { organizationId: beta }, { "x-fixture-delegated": "true" })).status).toBe(403);
   expect((await post("profile", { rabbitId: ids.Foreign })).status).toBe(400);
+});
+
+it("previews cost before creating one employee computer, then grants exclusive control until Leave", async () => {
+  currentOrgs = new Set([alpha, beta]);
+  await bindOrganizationFixtures();
+  const subject = { organizationId: alpha, rabbitId: ids.Unassigned! };
+  const employee = client.computer("primary").rabbits.employees;
+  // Only the record's owner can fund an employee from their personal budget.
+  const ownerRequest = (operation: string, input: unknown) => app.request(`/api/v1/rabbits.employees.${operation}`, {
+    method: "POST", headers: { "content-type": "application/json", "x-fixture-user": OWNER },
+    body: JSON.stringify(input),
+  });
+  const denied = await post("computer.quote", { ...subject, payer: "owner" });
+  expect(denied.status).toBe(403);
+  const quote = await ownerRequest("computer.quote", { ...subject, payer: "owner" });
+  expect(quote.status).toBe(200);
+  const { result: terms } = await quote.json();
+  expect(terms).toMatchObject({ provider: "development", currency: "USD", payer: "owner" });
+  expect((await employee.profile(subject)).profile.home.computerId).toBeNull();
+  const approval = { ...subject, quoteId: terms.quoteId, approved: true };
+  expect((await ownerRequest("computer.approve", { ...approval, approved: false })).status).toBe(400);
+  const [a,b] = await Promise.all([ownerRequest("computer.approve", approval), ownerRequest("computer.approve", approval)]);
+  expect([a.status,b.status]).toEqual([200,200]);
+  const { result: machine } = await a.json();
+  expect((await b.json()).result).toEqual(machine);
+  expect((await employee.profile(subject)).profile.home.computerId).toBe(machine.computerId);
+  const ref = { ...subject, computerId: machine.computerId };
+  const watch = await ownerRequest("desktop.watch", ref);
+  expect(watch.status).toBe(200);
+  const { result: desktop } = await watch.json();
+  expect(desktop.icons.length).toBeGreaterThan(0);
+  const input = { ...ref, icon: desktop.icons[0].path, x: 42, y: 58, revision: desktop.revision };
+  expect((await ownerRequest("desktop.move", { ...input, leaseId: crypto.randomUUID() })).status).toBe(403);
+  const take = await ownerRequest("desktop.takeControl", ref);
+  expect(take.status).toBe(200);
+  const { result: { leaseId } } = await take.json();
+  expect((await ownerRequest("desktop.takeControl", ref)).status).toBe(409);
+  expect((await employee.profile(subject)).profile.pausedUntil).toBeTruthy();
+  expect((await ownerRequest("desktop.move", { ...input, leaseId })).status).toBe(200);
+  expect((await ownerRequest("desktop.leave", { ...ref, leaseId })).status).toBe(200);
+  expect((await employee.profile(subject)).profile.pausedUntil).toBeNull();
+  expect((await ownerRequest("desktop.move", { ...input, leaseId })).status).toBe(403);
+});
+
+it("lets only the owner assign a personal employee to the selected organization", async () => {
+  currentOrgs = new Set([alpha, beta]);
+  const rabbitId = ids.Personal!;
+  const ref = { organizationId: alpha, rabbitId };
+  const rows = await sql<{ revision: number }>`select revision from rabbit_profiles where rabbit_id = ${rabbitId}`.execute(db);
+  const input = { ...ref, baseRevision: Number(rows.rows[0]!.revision), confirmed: true };
+  expect((await post("assign", input)).status).toBe(404);
+  expect((await post("assign", input, { "x-fixture-user": OWNER })).status).toBe(200);
+  expect((await post("profile", ref)).status).toBe(200);
+  expect((await post("assign", { ...input, organizationId: beta }, { "x-fixture-user": OWNER })).status).toBe(404);
 });

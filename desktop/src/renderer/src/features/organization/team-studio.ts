@@ -9,6 +9,7 @@ import type { StudioHost } from "@matrix-os/ui/studio";
 import { useMemo, useState } from "react";
 import { createSessionMatrixClient } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
+import { bundledDesktopIconForPath } from "../desktop-shell/bundled-desktop-icon";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
@@ -56,7 +57,7 @@ export function registerTeamStudio(host: StudioHost): () => void {
       const client = useMemo(() => api && status === "signed-in" ? createSessionMatrixClient(api, { runtimeSlot, authGeneration }) : null,
         [api, status, runtimeSlot, authGeneration]);
       return organizationId && orgId === organizationId && client
-        ? { organizationId, client, slot: runtimeSlot, sessionKey: String(authGeneration) } : null;
+        ? { organizationId, client, slot: runtimeSlot, bundledIconForPath: bundledDesktopIconForPath, sessionKey: String(authGeneration) } : null;
     },
     getActiveOrganization: () => activeFrom(useConnection.getState().organizationId, undefined),
     useInviteLinksEnabled,

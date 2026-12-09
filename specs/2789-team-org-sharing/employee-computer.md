@@ -1,5 +1,13 @@
 # Employee work computers (ENG-756)
 
+Frames 15.2 (3081:30765) and 15.3 (3081:31110) cover the profile and Teleport. Team follows the current authenticated organization when a saved tab is restored.
+
 From Team, open an employee in the active organization. Resolve the employee record and assigned machine independently. Teleport opens that machine's desktop in watch mode. The employee keeps working until an authorized takeover pauses its work and grants exclusive input. Leave releases control and resumes work.
 
 When the employee has no assigned machine, show the payer, region, size, price and quote expiry. Approval binds one allocation to that employee. Concurrent approvals and retries reuse the allocation. Job computers use the same allocation boundary with their own goal and time/budget limit. Development uses a fake provider. Real capacity requires configured funding and an explicitly approved quote.
+
+**Development walkthrough.** On the authenticated record computer, assign a personal rabbit with a role and work identity through Team → Assign an employee. The confirmation makes the profile visible to the active organization. Open that profile, choose Give this employee a computer, review the quote, and approve. A development server uses the fake VPS transport by default. A bundled development runtime can select it explicitly with `MATRIX_WORK_COMPUTER_PROVIDER=development`. Set `MATRIX_DEV_WORK_COMPUTER_PAYER_ORG` to the fixture organization ID to enable its simulated budget. Neither setting contacts Hetzner.
+
+**Desktop.** Teleport opens a full-window view of the destination’s Matrix Desktop layout. The reader refreshes icons, open windows and titles. An authenticated owner can take control to arrange icons. A two-minute exclusive lease holds the employee’s broker and routine admissions. Leave releases the hold and preserves any pre-existing pause. Existing hosted machines use the platform directory, registered machine ID and a revision-checked, signed input on the destination.
+
+**Hosted funding.** Hosted dispatch is opt-in on both the gateway and platform. It rechecks an active monthly USD subscription for the specific workload slot, payer, price and authorized plan and calls the existing customer VPS service. Organization funding additionally checks current administrator access and the billing account matching the subscription. Setting up new subscriptions and enabling hosted spending require Hamed’s go. Temporary job VMs use the same provisioner with the development transport until hosted shutdown and retention are available. In development the goal retains its allocation receipt for 30 days.

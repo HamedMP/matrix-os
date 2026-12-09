@@ -22,6 +22,8 @@ import { createBotInteractionsRepository } from "../bots/repositories/interactio
 import { RabbitWarrenService } from "../rabbits/warrens.js";
 import { RabbitRelationshipService } from "../rabbits/relationships.js";
 import { registerRabbitOperations, type RabbitOperationApproval } from "../rabbits/operations.js";
+import { bootstrapEmployeeComputers, EmployeeComputerService } from "../work-computers/employee-service.js";
+import { workComputerServices } from "../work-computers/platform-client.js";
 import { registerRabbitEmployeeReads } from "../rabbits/employee-operations.js";
 
 export interface RabbitsRuntime {
@@ -34,6 +36,7 @@ export interface RabbitsRuntime {
 
 export interface StartRabbitsOptions {
   ownerDb: Kysely<ChatDatabase>;
+  destination?: Parameters<typeof registerRabbitEmployeeReads>[0]["destination"];
   agents: RabbitAgentSource & Pick<ChatAgentStore, "get" | "update">;
   getPrincipal(context: Context): RequestPrincipal;
   env?: Record<string, string | undefined>;
@@ -85,6 +88,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const env = options.env ?? process.env;
   const gate = options.featureGate ?? envRabbitFeatureGate(env);
   const db = options.ownerDb as unknown as Kysely<unknown>;
+  const assigned = workComputerServices(env);
   const repository = new RabbitRepository(db);
   const service = new RabbitService({
     repository,
@@ -136,7 +140,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   let ready: Promise<void> | null = null;
   const ensureReady = () => {
     // Single-flight: concurrent first requests share this promise; a failure clears it so the next request retries.
-    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => {
+    ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => bootstrapEmployeeComputers(db)).then(() => {
       startSweeper();
       // After a restart: finish, in the background, the instruction syncs a crash or failed agent write left pending.
       void profiles.retryPendingInstructions();
@@ -186,7 +190,8 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     },
     registerEmployeeReads(membership) {
       releaseEmployeeReads ??= registerRabbitEmployeeReads({
-        membership, rabbits: service, profiles, ready: () => requestGate.isEnabled("studio_v2_rabbits"),
+        membership, rabbits: service, profiles, computers: new EmployeeComputerService(db, assigned.provider, undefined, assigned.move),
+        destination: options.destination, ready: () => requestGate.isEnabled("studio_v2_rabbits"),
       });
     },
     close: async () => {

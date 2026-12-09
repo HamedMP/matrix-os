@@ -23,7 +23,9 @@ const beta = "org_bravo";
 const slot = "records";
 const member = "user_fixture_member";
 const currentMemberships = new Set([alpha, beta]);
-const env = { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_rabbits", MATRIX_USER_ID: member };
+let actor = member;
+let dropDesktop = false;
+const env = { MATRIX_CLERK_USER_ID: OWNER, NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_rabbits", MATRIX_USER_ID: member };
 const gate = createGatewayHostFeatureGate(env);
 const api = createPublicApiRoutes({
   dispatch: createAppOsDispatch({ terminal: null, terminalOwnerIds: [],
@@ -38,6 +40,7 @@ const client = createMatrixClient({
   fetch: async (input, init) => {
     const req = new Request(input, init);
     gatewayHosts.push(new URL(req.url).host);
+    if (dropDesktop && new URL(req.url).pathname.endsWith("desktop.watch")) throw new TypeError("Computer offline");
     const response = await app.fetch(req);
     if (new URL(req.url).pathname.endsWith("/rabbits.employees.profile")) await holdProfileReply?.();
     return response;
@@ -49,9 +52,10 @@ const ids: Record<string, string> = {};
 
 beforeAll(async () => {
   rabbits = await createRabbitHarness({ env });
+  rabbits.rabbits.registerOperations();
   rabbits.rabbits.registerEmployeeReads(createOrganizationPrecondition({ source: {
     async assertMembership({ actorId, organizationId }) {
-      return actorId === member && currentMemberships.has(organizationId)
+      return (actorId === member || actorId === OWNER) && currentMemberships.has(organizationId)
         ? { member: true, expiresAt: "2099-01-01T00:00:00.000Z", aiSubmission: "members", membershipEpoch: "1" }
         : { member: false };
     },
@@ -67,7 +71,7 @@ beforeAll(async () => {
         WHERE owner_id=${OWNER} AND rabbit_id=${ids[name]}`.execute(tx);
     }
   });
-  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, member); await next(); });
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, actor); await next(); });
   app.route("/api/v1", api.routes);
   dom = new JSDOM("<!doctype html><body></body>", { url: "http://team.test" });
   vi.stubGlobal("window", dom.window);
@@ -115,7 +119,7 @@ it("opens only bound employee records and clears the old profile on organization
     currentMemberships.delete(beta);
     fireEvent(window, new dom.window.Event("focus"));
     await waitFor(() => expect(ui.queryByText("worker@example.test")).toBeNull());
-    expect(await within(ui.getByRole("region", { name: "Rabbits" })).findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(await within(ui.getByRole("region", { name: "Employees" })).findByRole("button", { name: "Retry" })).toBeTruthy();
     const reads = client.computer(slot).rabbits.employees;
     for (const name of ["Private rabbit", "Unbound rabbit", "Bravo rabbit"]) {
       await expect(reads.profile({ organizationId: alpha, rabbitId: ids[name]! })).rejects.toMatchObject({ code: "not_found" });
@@ -144,12 +148,12 @@ it("keeps the employee panel closed without the flag or an organization-bound re
     const element = () => <Tab tabId="team" tabRef={teamTabRef(alpha)} active />;
     const view = render(element());
     expect(resolveSource).toHaveBeenLastCalledWith(null);
-    expect(within(view.container).queryByRole("region", { name: "Rabbits" })).toBeNull();
+    expect(within(view.container).queryByRole("region", { name: "Employees" })).toBeNull();
     sourceOrg = beta;
     enabled = true;
     view.rerender(element());
     expect(resolveSource).toHaveBeenLastCalledWith(alpha);
-    expect(within(view.container).queryByRole("region", { name: "Rabbits" })).toBeNull();
+    expect(within(view.container).queryByRole("region", { name: "Employees" })).toBeNull();
     expect(gatewayHosts.length).toBe(requestsBefore);
   } finally { cleanup(); dispose(); }
 });
@@ -183,4 +187,41 @@ it("discards a successful profile reply that arrives after switching organizatio
     expect(ui.queryByText("worker@example.test")).toBeNull();
     expect(ui.getByRole("button", { name: "Bravo rabbit" })).toBeTruthy();
   } finally { release.resolve(); holdProfileReply = undefined; cleanup(); dispose(); }
+}, 30_000);
+
+it("assigns an employee, approves the cost, enters view-only and retains the desktop through a dropped control poll", async () => {
+  actor = OWNER;
+  const { TeamEmployeePanel } = await import("../../../packages/ui/src/team/TeamEmployeePanel.js");
+  // jsdom has no native dialog focus implementation. The actual controls and gateway calls run below.
+  const dialogs = dom.window.HTMLDialogElement.prototype;
+  dialogs.showModal = function () { this.setAttribute("open", ""); };
+  dialogs.close = function () { this.removeAttribute("open"); };
+  await sql`UPDATE rabbit_profiles SET home_computer_id=NULL, home_dedicated=false WHERE rabbit_id=${ids["Private rabbit"]}`.execute(rabbits.db);
+  try {
+    const view = render(<TeamEmployeePanel source={{ client, slot, sessionKey: "owner-session", organizationId: alpha }} />);
+    const ui = within(view.container);
+    fireEvent.click(await ui.findByRole("button", { name: "Assign an employee" }));
+    fireEvent.click(await ui.findByRole("button", { name: /Private rabbit · Support/ }));
+    fireEvent.click(ui.getByRole("button", { name: "Confirm assignment" }));
+    fireEvent.click(await ui.findByRole("button", { name: "Give this employee a computer" }));
+    expect(await ui.findAllByText("$12.00")).toHaveLength(2);
+    expect(ui.getByText("Development VM. No charge.")).toBeTruthy();
+    fireEvent.click(ui.getByRole("button", { name: "Approve and create" }));
+    fireEvent.click(await ui.findByRole("button", { name: "Teleport" }));
+    expect(await ui.findByText("View only")).toBeTruthy();
+    const icon = await ui.findByRole("group", { name: /^Chat, position/ });
+    expect(icon.draggable).toBe(false);
+    fireEvent.click(await ui.findByRole("button", { name: "Take control" }));
+    await ui.findByText("In control");
+    expect(icon.draggable).toBe(true);
+    fireEvent.keyDown(icon, { key: "ArrowRight" });
+    await waitFor(() => expect(icon.getAttribute("aria-label")).toMatch(/position 36, 20/));
+    dropDesktop = true;
+    await ui.findByText(/Showing the last desktop update/, {}, { timeout: 12_000 });
+    expect(ui.getByRole("button", { name: /^Chat, position/ }).draggable).toBe(false);
+    fireEvent.click(ui.getByRole("button", { name: "Leave" }));
+    expect(await ui.findByRole("button", { name: "Teleport" })).toBeTruthy();
+    const result = await client.computer(slot).rabbits.employees.profile({ organizationId: alpha, rabbitId: ids["Private rabbit"]! });
+    expect(result.profile.pausedUntil).toBeNull();
+  } finally { dropDesktop = false; actor = member; cleanup(); }
 }, 30_000);

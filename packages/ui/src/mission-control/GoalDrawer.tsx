@@ -46,22 +46,22 @@ function ArchiveBlock({ client, archive, onDone }: { client: AgentsMissionClient
         })}
       </ul>
       <div className="mc-option">
-        <span className="mc-title">Resume elsewhere</span>
-        <span className="sx-meta">Restores worktree, pages, and restarts agents.</span>
+        <span className="mc-title">{archive.allocationOnly ? "Allocation receipt" : "Resume elsewhere"}</span>
+        {!archive.allocationOnly && <span className="sx-meta">Restores worktree, pages, and restarts agents.</span>}
         <div className="sx-row-actions">
           {archive.resumeComputer ? (
             <Button tone="studio" size="sm" disabled={action.busy !== null}
               onClick={() => action.run("resume", () => client.capacity.resumeArchive({ jobComputerId: archive.jobComputerId, computerId: archive.resumeComputer!.computerId, clientRequestId: randomUUID() }), "Couldn't resume. The archive is unchanged.", onDone)}>
               Resume on {archive.resumeComputer.name}
             </Button>
-          ) : <span className="sx-meta">No computer has room to resume yet.</span>}
+          ) : !archive.allocationOnly && <span className="sx-meta">No computer has room to resume yet.</span>}
           {archive.keptUntil ? (
             <Button tone="studio" variant="ghost" size="sm" disabled={action.busy !== null}
               onClick={() => action.run("keep", () => client.capacity.keepArchive({ jobComputerId: archive.jobComputerId }), "Couldn't change how long the archive is kept.", onDone)}>
               Keep forever
             </Button>
           ) : null}
-          <InfoTip label="Resume restores the git bundle and agent pages on that computer; another computer can pick up the work, not only see the result." />
+          {!archive.allocationOnly && <InfoTip label="Resume restores the git bundle and agent pages on that computer; another computer can pick up the work, not only see the result." />}
         </div>
         {action.error ? <p role="alert" className="sx-meta">{action.error}</p> : null}
       </div>
@@ -164,7 +164,15 @@ function DrawerBody({ client, detail, onOpenAgent, onMove, now, reload }: { clie
   );
 }
 
+const jobStatus = {
+  requested: "Requested", approved: "Approved", provisioning: "Setting up", running: "Running",
+  draining: "Finishing work", archiving: "Saving the archive", verified: "Archive verified", destroying: "Shutting down",
+  destroyed: "Shut down", archive_failed: "Archive failed", failed: "Failed",
+};
+
 export interface GoalDrawerProps {
+  jobs?: readonly import("@matrix-os/contracts/agents-mission").JobComputer[];
+  onReviewJob?(input: { goalId: string; jobLabel: string }): void;
   client: AgentsMissionClient;
   goalId: string;
   onClose: () => void;
@@ -174,7 +182,7 @@ export interface GoalDrawerProps {
 }
 
 /** Board › goal opened (Figma 85.2) and its job-computer archive (85.22): every block names its source and time. */
-export function GoalDrawer({ client, goalId, onClose, onOpenAgent, onMove, now = new Date() }: GoalDrawerProps) {
+export function GoalDrawer({ jobs, client, goalId, onClose, onOpenAgent, onMove, onReviewJob, now = new Date() }: GoalDrawerProps) {
   const detail = useSectionResource((signal) => client.goals.get({ goalId }, { signal }), `goal:${goalId}`);
   const goal = detail.data?.goal;
   return (
@@ -184,6 +192,8 @@ export function GoalDrawer({ client, goalId, onClose, onOpenAgent, onMove, now =
         <h2 className="mc-drawer-title">{goal?.title ?? "Goal"}</h2>
         <Button tone="studio" variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X aria-hidden size={14} /></Button>
       </div>
+      {jobs && jobs.length > 0 && <div role="status">{jobs.map(job => <p key={job.id} className="mc-row"><strong>{job.label}</strong> · {jobStatus[job.state]}</p>)}</div>}
+      {goal && onReviewJob && <Button tone="studio" size="sm" variant="outline" onClick={() => onReviewJob({ goalId, jobLabel: goal.title.slice(0, 80) })}>Review job computer…</Button>}
       {detail.data ? <span className="sx-meta">{detail.data.archive ? `${detail.data.archive.jobLabel} archived · destroyed ${new Date(detail.data.archive.destroyedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : detail.data.context}</span> : null}
       {detail.status === "loading" && !detail.data ? <SectionLoading slow={detail.slow} label="Loading goal" /> : null}
       {!detail.data && detail.status === "error" ? <SectionError title="Goal unavailable" onRetry={detail.reload} /> : null}
