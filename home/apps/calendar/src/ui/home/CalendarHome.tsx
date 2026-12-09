@@ -215,7 +215,8 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
 
   return (
     <AppFrame className="cal-app" title="Calendar" titleIcon={<CalendarDays size={18} />} titleActions={actions} leftRail={nav} leftRailLabel="Calendar home">
-      {state.accountsStatus === "ready" && state.accounts.length === 0 ? (
+      {/* No account known, also when listing them failed (a host with no calendar connected): H.5, not an events error. */}
+      {(state.accountsStatus === "ready" || state.accountsStatus === "error") && state.accounts.length === 0 ? (
         <div className="cal-home cal-home--empty">
           {/* H.5: the card's "or ask a rabbit" opens the composer; without AI access it is hidden. */}
           <EmptyHome
@@ -224,9 +225,10 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
             description="See today, free-busy and proposals across your accounts."
             primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => (onConnect ? onConnect() : false) }}
             hint={connectAppsHint("Google Calendar")}
-            {...(onRecheckAccounts ? { secondary: { label: "Check again", onClick: onRecheckAccounts } } : {})}
+            {...(onRecheckAccounts ? { secondary: { label: state.accountsStatus === "error" ? "Retry" : "Check again", onClick: onRecheckAccounts } } : {})}
             {...(rabbit && !aiUnavailable ? { rabbit } : {})}
           />
+          {state.accountsStatus === "error" && <p className="oui-home__muted" role="status">Couldn&apos;t check your calendar accounts.</p>}
         </div>
       ) : (
       <div className="cal-home">

@@ -425,6 +425,31 @@ describe("Calendar H.5 empty state", () => {
     expect(document.activeElement).toBe(input);
     delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
   });
+
+  // Fault (Visual QA 5672e74416 P1): on a host with no calendar account the account listing fails, and
+  // Today showed "Couldn't load events" instead of the H.5 Connect card.
+  it("shows the Connect card with a Retry when the accounts could not be listed and none are known", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail = true;
+    const provider = new FakeCalendarProvider([calendarInfo("work", { name: "Work", primary: true })]);
+    const store = createCalendarStore({
+      connect: async () => { if (fail) throw new Error("no calendar integration"); return [{ account: ACCOUNT, provider }]; },
+      persistence: createMemoryPersistence({ preferences: { timeZone: "America/New_York" } }),
+      now: () => NOW,
+      log: () => undefined,
+    });
+    render(<CalendarApp store={store} now={() => NOW} officeBridge={on} />);
+    await act(async () => { await store.init(); });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(within(card).getByText("See today, free-busy and proposals across your accounts.")).toBeTruthy();
+    expect(screen.getByText(/Couldn.t check your calendar accounts/)).toBeTruthy();
+    expect(screen.queryByText(/Couldn.t load events/)).toBeNull();
+    expect(screen.queryByText(/Couldn.t check the next days/)).toBeNull();
+    fail = false;
+    fireEvent.click(within(card).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy());
+    expect(screen.queryByRole("region", { name: "Connect a calendar" })).toBeNull();
+  });
 });
 
 describe("Calendar keyboard shortcut sheet (X-4)", () => {
