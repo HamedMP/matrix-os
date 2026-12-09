@@ -16,12 +16,13 @@ const defaultComputer = (ctx: ShellContext) =>
   useComputerFilter.getState().slot ?? ctx.computers.find((computer) => computer.health === "online")?.slot ?? "primary";
 
 // Dev builds only: `?open=files|browser|docs|sheets` opens a tab on load (captures, deep links).
+// Fixed ids, so a hot reload of this module re-activates the tab instead of adding another.
 if (import.meta.env.DEV && typeof location !== "undefined") {
   const open = new URLSearchParams(location.search).get("open");
   const url = new URLSearchParams(location.search).get("url") ?? "";
   queueMicrotask(() => {
-    if (open === "files") openFilesTab("primary");
-    else if (open === "browser") openBrowserTab("primary", /^https?:\/\//.test(url) ? url : "");
+    if (open === "files") openFilesTab("primary", "folder:", "dev-open-files");
+    else if (open === "browser") openBrowserTab("primary", /^https?:\/\//.test(url) ? url : "", "New tab", "dev-open-browser");
     else if (open === "docs" || open === "sheets") openAppTab(open, "primary");
   });
 }

@@ -10,8 +10,8 @@ const open = (tab: Parameters<ReturnType<typeof useWorkspace.getState>["openTab"
 
 export type EmbeddedApp = "docs" | "sheets" | "calendar" | "mail";
 
-export function openFilesTab(computer: string, location = "folder:"): string {
-  return open({ kind: "files", title: "Files", computer, params: { location } });
+export function openFilesTab(computer: string, location = "folder:", id?: string): string {
+  return open({ ...(id ? { id } : {}), kind: "files", title: "Files", computer, params: { location } });
 }
 
 export function openTerminalIn(computer: string, cwd: string): string {
@@ -26,8 +26,8 @@ export function openChatDraft(computer: string, draft: string): string {
   return open({ kind: "chat", title: "New chat", computer, params: { draft: draft.slice(0, 2000) } });
 }
 
-export function openBrowserTab(computer: string, url = "", title = "New tab"): string {
-  return open({ kind: "browser", title, computer, params: { url } });
+export function openBrowserTab(computer: string, url = "", title = "New tab", id?: string): string {
+  return open({ ...(id ? { id } : {}), kind: "browser", title, computer, params: { url } });
 }
 
 /** Docs / Sheets home (one per computer), or the embedded app on a file, a new file, Calendar or Mail. */

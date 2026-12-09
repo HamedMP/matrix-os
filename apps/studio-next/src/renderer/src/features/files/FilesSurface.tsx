@@ -172,11 +172,17 @@ export function FilesSurface({ tab, active }: SurfaceProps) {
     } catch (error: unknown) { fail("Couldn’t make a folder", error); }
   };
 
+  // Enter commits, then the input unmounts and blurs with the same (stale) state: commit once per edit.
+  const committed = useRef<string | null>(null);
+  const renamingKey = renaming?.key;
+  useEffect(() => { if (renamingKey) committed.current = null; }, [renamingKey]);
   const commitRename = async () => {
-    if (!renaming) return;
+    if (!renaming || committed.current === renaming.key) return;
+    committed.current = renaming.key;
     const row = rows.find((candidate) => candidate.key === renaming.key);
     const value = renaming.value.trim();
     setRenaming(null);
+    listRef.current?.focus({ preventScroll: true });
     if (!row || value === row.name) return;
     if (!validChildName(value)) { notify({ tone: "warning", title: "That name can’t be used", body: "Names can’t contain / or be empty." }); return; }
     const to = joinPath(parentPath(row.path), value);
@@ -603,7 +609,7 @@ function ColumnsView(props: Parameters<typeof Body>[0] & { path: string }) {
             onClick={() => props.onSelect(row.key)}
             onDoubleClick={() => props.onOpen(row)}
             onContextMenu={(event) => props.onMenu(event, row)}
-            className="mx-1 flex h-7 cursor-default items-center gap-2 rounded-md px-2 hover:bg-sidebar-hover aria-selected:bg-sidebar-selected"
+            className="mx-1 flex h-7 shrink-0 cursor-default items-center gap-2 rounded-md px-2 hover:bg-sidebar-hover aria-selected:bg-sidebar-selected"
           >
             <Icon icon={iconFor(row)} size={14} className="text-text-muted" />
             <span role="gridcell" className="type-small min-w-0 flex-1 truncate text-text-primary">{row.name}</span>
@@ -626,7 +632,7 @@ function ParentColumn({ path, child, onGo }: { path: string; child: string; onGo
           key={row.key}
           aria-current={row.path === child || undefined}
           onClick={() => onGo(row.path)}
-          className="mx-1 flex h-7 items-center gap-2 rounded-md px-2 text-left hover:bg-sidebar-hover aria-[current=true]:bg-sidebar-selected"
+          className="mx-1 flex h-7 shrink-0 items-center gap-2 rounded-md px-2 text-left hover:bg-sidebar-hover aria-[current=true]:bg-sidebar-selected"
         >
           <Icon icon={Folder} size={14} className="text-text-muted" />
           <span className="type-small min-w-0 flex-1 truncate text-text-muted">{row.name}</span>
