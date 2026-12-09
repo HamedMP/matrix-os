@@ -33,6 +33,8 @@ export function SourceControlChangesPanel({ port }: SourceControlChangesPanelPro
           <GitBranch aria-hidden strokeWidth={1.75} className="st-sc-branch-icon" />
           <span className="st-sc-panel-branch-text">{branchLine(status)}</span>
           <span className="st-sc-spacer" />
+          {/* Figma 83.7 shows Pull only; Push appears while commits wait, so a commit made here can be sent. */}
+          {port.push && status.ahead > 0 ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button> : null}
           {port.pull ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
         </div>
       ) : null}

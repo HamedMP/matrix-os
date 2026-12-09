@@ -83,3 +83,17 @@ it("shows a generic error when the status cannot load", async () => {
   expect(await screen.findByText("Couldn't load changes. Try again.")).toBeTruthy();
   expect(screen.queryByText(/not a git repository/)).toBeNull();
 });
+
+// Fault: the panel commits but never offers Push, so commits made here can't leave the computer.
+it("offers Push while the branch is ahead, also after committing everything", async () => {
+  const port = panelPort();
+  const push = vi.spyOn(port, "push");
+  render(<SourceControlChangesPanel port={port} />);
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), { target: { value: "Wait for close before reconnecting" } });
+  fireEvent.click(screen.getByRole("button", { name: "Commit 3 files" }));
+  await waitFor(() => expect(screen.getByText("fix-ci · 3 ahead of main")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Push" }));
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Push" })).toBeNull());
+});

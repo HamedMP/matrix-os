@@ -54,6 +54,11 @@ export function SourceControlSidebar({ view, port, activePath, onSelect }: Sourc
             </Button>
           ) : null}
         </div>
+      ) : port.push && status.ahead > 0 ? (
+        // Everything is committed but not pushed yet: Push stays, or the commits could never leave this computer.
+        <div className="st-sc-commit-row">
+          <Button tone="studio" variant="outline" size="md" className="st-sc-grow" disabled={view.busy !== null} onClick={() => void view.push()}>Push</Button>
+        </div>
       ) : null}
       {view.actionError ? <SourceControlAlert>{view.actionError}</SourceControlAlert> : null}
       <SectionHeader label="Changes" actions={<span className="st-section-header-count">{files.length}</span>} />

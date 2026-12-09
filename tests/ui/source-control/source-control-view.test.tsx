@@ -81,3 +81,17 @@ it("shows the empty state when there are no changes", async () => {
   expect((await screen.findAllByText("No changes")).length).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: /^Commit/ })).toBeNull();
 });
+
+// Fault: committing every file hides Push, so the committed work can never leave the computer.
+it("keeps Push after committing everything while the branch is ahead", async () => {
+  const port = createFixtureSourceControlPort();
+  const push = vi.spyOn(port, "push");
+  render(<SourceControlView port={port} />);
+  await waitFor(() => expect(changes()).toHaveLength(3));
+  fireEvent.change(screen.getByRole("textbox", { name: "Commit message" }), { target: { value: "fix(terminal): wait for close" } });
+  fireEvent.click(screen.getByRole("button", { name: "Commit 3 files" }));
+  await waitFor(() => expect(screen.getByLabelText("3 ahead, 0 behind")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Push" }));
+  await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByLabelText("0 ahead, 0 behind")).toBeTruthy());
+});
