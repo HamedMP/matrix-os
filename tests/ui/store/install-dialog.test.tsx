@@ -121,6 +121,8 @@ describe("Store install dialog (79.5-79.8)", () => {
       url: "http://platform.test", machine: { token: "t", handle: "maya" },
       fetchImpl: async url => {
         const path = new URL(String(url)).pathname;
+        // PostHog has installs and publishing on for this owner (the platform's answer).
+        if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
         if (path.endsWith("/store/orgs")) return down ? new Response("", { status: 503 }) : Response.json({ items: [] });
         return Response.json({ items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false });
       },
