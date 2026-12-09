@@ -119,6 +119,8 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   sweep.unref?.();
   return {
     gate, describeSystem, handle, operationHandler, auditLog,
+    /** The agent side of browser runs (section 84) for the shared Chrome broker's run ledger. */
+    browserRunLifecycle: () => browserRuns.lifecycle(),
     async close() {
       clearInterval(sweep);
       await handle.closeStreams();

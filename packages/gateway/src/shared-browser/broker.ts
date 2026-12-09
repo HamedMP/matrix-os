@@ -1,4 +1,5 @@
 import { authorizeSharedBrowserAction, type SharedBrowserSupervisedPolicy } from "./approval-policy.js";
+import type { SharedBrowserRunLedger } from "./run-ledger.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { SHARED_BROWSER_ACTION_DEADLINE_MS, SHARED_BROWSER_MAX_OWNED_TABS, SharedBrowserActionSchema, SharedBrowserControlSchema, type SharedBrowserAction,
   type SharedBrowserActionResult, type SharedBrowserControl, type SharedBrowserState } from "@matrix-os/contracts";
@@ -29,7 +30,7 @@ class SharedBrowserInterruptedError extends SharedBrowserError {
 }
 type BrowserStateObserver = (state: SharedBrowserState, tabIds: readonly string[], result?: SharedBrowserActionResult) => void;
 type BrowserRunPolicy = SharedBrowserSupervisedPolicy | { mode: "supervised"; authorizeAction: null };
-interface Registered { policy?:BrowserRunPolicy; publicDriver?:SharedBrowserDriver; binding: SharedBrowserBinding; signal: AbortSignal; controller: AbortController; expiresAt: number; expiryTimer?: ReturnType<typeof setTimeout>; hash: Buffer; onAbort(): void; closing?:Promise<void>; collectionId:string; artifacts:NonNullable<SharedBrowserActionResult["artifact"]>[]; relatedTargetHandoffs: Set<string | undefined> }
+interface Registered { policy?:BrowserRunPolicy; publicDriver?:SharedBrowserDriver; binding: SharedBrowserBinding; signal: AbortSignal; controller: AbortController; expiresAt: number; expiryTimer?: ReturnType<typeof setTimeout>; hash: Buffer; onAbort(): void; closing?:Promise<void>; collectionId:string; artifacts:NonNullable<SharedBrowserActionResult["artifact"]>[]; relatedTargetHandoffs: Set<string | undefined>; ledgerId?: Promise<string | null>; ledgerTail?: Promise<void> }
 const digest = (value: string) => createHash("sha256").update(value).digest();
 const same = (a:SharedBrowserBinding,b:SharedBrowserBinding) => a.ownerId===b.ownerId && a.chatId===b.chatId && a.runId===b.runId && a.harness===b.harness;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -40,6 +41,8 @@ export function createSharedBrowserBroker(options: {
   authorizeAction?: SharedBrowserSupervisedPolicy["authorizeAction"];
   supervisedRunExpiresAt?: (identity: Pick<SharedBrowserBinding, "ownerId" | "chatId">) => number;
   exportArtifacts?(collectionId:string,artifacts:NonNullable<SharedBrowserActionResult["artifact"]>[]):Promise<string>;
+  /** Section 84: records runs and steps for Chat cards and Browser runs. Best-effort; never gates an action. */
+  runLedger?: SharedBrowserRunLedger;
 }) {
   const runs = new Map<string,Registered>(); // <=64, signal/TTL/close eviction; no persisted authority.
   const now = options.now ?? Date.now;
@@ -53,6 +56,15 @@ export function createSharedBrowserBroker(options: {
   let controlTail:Promise<void>=Promise.resolve(), controls=0;
   let waitingResume: { row: Registered; finish(error?:SharedBrowserError):void } | undefined;
   const report=(error:unknown)=>console.warn("[shared-browser] Operation unavailable",error instanceof SharedBrowserError?error.code:"operation_failed");
+  // Section 84 ledger: one ordered chain per run, off the action path; a failure is reported and dropped.
+  const ledger=options.runLedger;
+  const reportLedger=(error:unknown)=>console.warn("[shared-browser] Run ledger unavailable",error instanceof Error?error.name:"UnknownError");
+  function ledgerStart(row:Registered){ if(ledger && !row.ledgerId)row.ledgerId=ledger.start({...row.binding}).catch((error:unknown)=>{reportLedger(error);return null;}); }
+  function ledgerRecord(row:Registered,write:(id:string,runLedger:SharedBrowserRunLedger)=>Promise<void>){
+    if(!ledger || !row.ledgerId)return;
+    const id=row.ledgerId;
+    row.ledgerTail=(row.ledgerTail ?? Promise.resolve()).then(async()=>{const ledgerId=await id;if(ledgerId)await write(ledgerId,ledger);}).catch(reportLedger);
+  }
   const status=():SharedBrowserState=>({phase,revision,needsObservation,run:active?{chatId:active.binding.chatId,runId:active.binding.runId,harness:active.binding.harness}:null,...(handoff?{handoff}:{})});
   const currentDriver=()=>active?.publicDriver ?? options.driver;
   let stateObserver: BrowserStateObserver | undefined;
@@ -103,6 +115,7 @@ export function createSharedBrowserBroker(options: {
     const row=runs.get(runId);if(!row)return;
     if(row.closing)return row.closing;
     erase(row);
+    ledgerRecord(row,(id,runLedger)=>runLedger.finish(id,{ok:true}));
     if(active!==row){runs.delete(runId);return;}
     pauseRunning("stop");
     row.closing=enqueueControl(async()=>{
@@ -202,7 +215,7 @@ export function createSharedBrowserBroker(options: {
       runningControl=actionControl;
       const request=(async()=>{
         if(!active){active=row;changed("resuming");const claimRevision=revision;await gate(false);if(registered(binding,signal)!==row)throw new SharedBrowserError("run_unavailable");
-          if(revision!==claimRevision || phase!=="resuming")throw new SharedBrowserError("browser_changed");changed("agent");}
+          if(revision!==claimRevision || phase!=="resuming")throw new SharedBrowserError("browser_changed");changed("agent");ledgerStart(row);}
         if(needsObservation && ["click","type","select","wait","download"].includes(parsed.data.action))throw new SharedBrowserError("observe_again");
         if(parsed.data.action==="download" && row.artifacts.length>=64)throw new SharedBrowserError("browser_busy");
         let value:SharedBrowserDriverResult;
@@ -213,7 +226,11 @@ export function createSharedBrowserBroker(options: {
               signal:AbortSignal.any([signal,row.signal,row.controller.signal,actionControl.controller.signal,AbortSignal.timeout(5*60_000)])});
             if(registered(binding,signal)!==row || revision!==approvalRevision || phase!=="agent")throw new SharedBrowserError("browser_changed");
           }
+          const startedAt=now();
           value=await currentDriver().execute(parsed.data,AbortSignal.any([signal,row.signal,row.controller.signal,actionControl.controller.signal,AbortSignal.timeout(30_000)]));
+          const stepOutcome={success:value.success,durationMs:Math.max(0,now()-startedAt)};
+          const stepAction=parsed.data;
+          ledgerRecord(row,(id,runLedger)=>runLedger.step(id,stepAction,stepOutcome));
         } catch(error) {
           // Owner control invalidates this action, but waits for the driver's
           // promise so its physical cleanup finishes before detach is allowed.

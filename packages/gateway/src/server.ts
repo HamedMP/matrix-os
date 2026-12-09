@@ -61,6 +61,7 @@ import { managedPiMcpDependencies } from "./startup/managed-pi-tools.js";
 import type { ChatExecutionRootResolver } from "./chat/execution-root.js";
 import type { createGatewayChatEventStream } from "./chat/gateway-event-stream.js";
 import { createSharedBrowserRuntime } from "./shared-browser/runtime.js";
+import { browserRunLedger } from "./shared-browser/run-ledger.js";
 import { withCanonicalIdleChat } from "./chat/idle-runtime-admission.js";
 import { createGatewayMatrixMcpCapabilities } from "./startup/matrix-mcp-capabilities.js";
 import { createPreviewDrivePlatformClient } from "./chat/preview-drive-platform-client.js";
@@ -447,7 +448,9 @@ export async function createGateway(config: GatewayConfig) {
   const terminalRuntimeOwnerId = process.env.MATRIX_USER_ID ?? process.env.MATRIX_CLERK_USER_ID;
   const googlePilot = loadGoogleDataPilotConfig(process.env, terminalRuntimeOwnerId);
   const supervisedBrowserRuntime = createSupervisedBrowserRuntime({ env: process.env, ownerId: terminalRuntimeOwnerId, clerkOwnerId: process.env.MATRIX_CLERK_USER_ID });
+  let browserRunLifecycle: ReturnType<typeof registerPublicApi>["browserRunLifecycle"] | undefined; // bound once the public API is registered below
   const sharedBrowserRuntime = createSharedBrowserRuntime({ homePath, authorizeAction: supervisedBrowserRuntime?.control.authorizeAction,
+    runLedger: browserRunLedger(async () => (await browserRunLifecycle?.()) ?? null, { id: "computer:main", name: "Main computer" }),
     supervisedRunExpiresAt: process.env.MATRIX_SUPERVISED_BROWSER_DEV_SCOPE === undefined
       ? undefined : supervisedBrowserRuntime?.supervisedRunExpiresAt ?? (() => 0),
     enabled: isBrowserRuntimeEnabled(process.env), ownerId: terminalRuntimeOwnerId,
@@ -1304,6 +1307,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   const publicApi = registerPublicApi(app, { env: process.env, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  browserRunLifecycle = publicApi.browserRunLifecycle;
   const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler, publicTerminal: publicApi.handle.publicTerminal });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
