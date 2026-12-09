@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Kysely, sql } from "kysely";
 import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
-import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
+import { OFFICE_HOME_MAX_REMOVED, OFFICE_HOME_REMOVED_TTL_MS, OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
 import { OfficeHomeError } from "../../../../packages/gateway/src/office/home/errors.js";
 import { OFFICE_HOME_MAX_PINNED } from "../../../../packages/contracts/src/office-home";
 
@@ -187,7 +187,8 @@ describe("OfficeHomeRepository", () => {
     let spent = false;
     const logged = new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect, log: (event) => {
       statements.push(event.query.sql);
-      if (event.query.sql.startsWith("update")) spent = true;
+      // The row's own UPDATE, not the retention sweep that runs beside it.
+      if (event.query.sql.startsWith("update") && event.query.sql.includes(`"revision" =`)) spent = true;
     } });
     try {
       await bootstrapOfficeHomeDatabase(logged);
@@ -291,6 +292,9 @@ describe("OfficeHomeRepository", () => {
     tick += 60;
     expect((await repo.pin(OWNER, "docs", other.id, true, Number(other.revision))).pinnedAt).not.toBeNull();
     expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
+    // The removal itself is kept longer than its Undo; restored that late it comes back without the pin it gave up.
+    expect((await repo.restore(OWNER, "docs", pinned.id, revision + 2)).pinnedAt).toBeNull();
+    expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
   });
 
   // Fault: a growth path trusts that something is evictable; with every live row pinned the list grows past 500.
@@ -327,12 +331,55 @@ describe("OfficeHomeRepository", () => {
   });
 
   // Fault: removed rows are kept forever.
-  it("deletes a removed row older than 30 s on the next touch", async () => {
+  it("deletes a removed row past its retention on the next touch", async () => {
     const row = await touch("docs/a.docx");
     await repo.remove(OWNER, "docs", row.id, row.revision);
-    await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/b.docx", source: "matrix_home", edited: false, at: new Date(Date.UTC(2026, 11, 8, 0, 5)) });
+    await repo.touch({ ownerId: OWNER, app: "docs", path: "docs/b.docx", source: "matrix_home", edited: false, at: new Date(Date.UTC(2026, 11, 8, 0, 20)) });
     const ids = (await db.selectFrom("office_home_items").select("id").execute()).map((r) => r.id);
     expect(ids).not.toContain(row.id);
+  });
+
+  // Fault (Codex r9 P1 3): the tombstone was purged after 30 s, so a save report held longer than that
+  // (Sheets coalesces for about a minute) created a fresh row and the removed file came back.
+  it("refuses a save report written before the removal for as long as one can arrive, purge included", async () => {
+    const row = await touch("docs/a.docx");
+    const savedAt = clock();
+    const revision = await repo.remove(OWNER, "docs", row.id, row.revision);
+    // A minute later another file is opened: the removal is still on record.
+    tick += 60;
+    await touch("docs/b.docx");
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    expect((await repo.restore(OWNER, "docs", row.id, revision)).id).toBe(row.id);
+    await repo.remove(OWNER, "docs", row.id, revision + 1);
+    // Past the retention the tombstone is purged, and a report that old no longer creates a row.
+    tick += OFFICE_HOME_REMOVED_TTL_MS / 1000 + 60;
+    await touch("docs/c.docx");
+    expect((await db.selectFrom("office_home_items").select("id").where("id", "=", row.id).execute())).toEqual([]);
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    await expect(touch("docs/a.docx", { edited: true, editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    expect((await livePaths()).sort()).toEqual(["docs/b.docx", "docs/c.docx"]);
+    // The same old report still updates a file that is on the home, and a current save still adds one.
+    expect((await touch("docs/b.docx", { intent: "save", editedAt: savedAt })).lastEditedAt).toBe(savedAt.toISOString());
+    expect((await touch("docs/new.docx", { intent: "save", editedAt: clock() })).path).toBe("docs/new.docx");
+    expect((await touch("docs/a.docx")).id).not.toBe(row.id);
+  });
+
+  // Fault (Codex r9 P1 3): with a long retention, opening and removing files in a loop grows the table without bound.
+  it("keeps at most OFFICE_HOME_MAX_REMOVED removed rows per owner and app, dropping the oldest removal", async () => {
+    await seed(OFFICE_HOME_MAX_REMOVED, "t");
+    await sql`UPDATE office_home_items SET removed_at = last_opened_at + interval '340 days 23 hours 50 minutes'`.execute(db);
+    const oldest = await db.selectFrom("office_home_items").select("id").orderBy("removed_at", "asc").limit(1).executeTakeFirstOrThrow();
+    const other = await repo.touch({ ownerId: OWNER, app: "sheets", path: "sheets/kept.xlsx", source: "matrix_home", edited: false, at: clock() });
+    await repo.remove(OWNER, "sheets", other.id, other.revision);
+    const row = await touch("docs/a.docx");
+    await repo.remove(OWNER, "docs", row.id, row.revision);
+    const removed = await db.selectFrom("office_home_items").select(["id", "app"]).where("removed_at", "is not", null).execute();
+    expect(removed.filter((r) => r.app === "docs")).toHaveLength(OFFICE_HOME_MAX_REMOVED);
+    expect(removed.map((r) => r.id)).toContain(row.id);
+    expect(removed.map((r) => r.id)).toContain(other.id);
+    expect(removed.map((r) => r.id)).not.toContain(oldest.id);
+    // Removed rows are not live rows: the list has room for 500 files again.
+    expect(await liveCount()).toBe(0);
   });
 
   // Fault: unbounded growth, or eviction of pinned rows.
@@ -388,6 +435,98 @@ describe("OfficeHomeRepository", () => {
     expect((await repo.page(OWNER, "docs", "recent", { limit: 10 })).records.map((r) => r.path)).toEqual(["docs/a.docx"]);
     await expect(repo.pin("someone_else", "docs", row.id, true, row.revision)).rejects.toMatchObject({ code: "not_found" });
     await expect(repo.pin(OWNER, "sheets", row.id, true, row.revision)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  // Fault (Codex r9 P1 1): the budget was read before the connection was checked out, so a removal that
+  // waited for a connection past its deadline still ran its statements behind a caller told it failed.
+  it("sends no statement for a write whose budget ran out while it waited for a connection", async () => {
+    const statements: string[] = [];
+    let checkedOut = false;
+    const logged = new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect, log: (event) => {
+      statements.push(event.query.sql);
+      if (/^begin$/i.test(event.query.sql)) checkedOut = true;
+    } });
+    try {
+      await bootstrapOfficeHomeDatabase(logged);
+      const bounded = new OfficeHomeRepository(logged, clock);
+      const row = await bounded.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", edited: false });
+      const budget = { remainingMs: () => (checkedOut ? 0 : 1_000) };
+      for (const write of [
+        () => bounded.remove(OWNER, "docs", row.id, row.revision, budget),
+        () => bounded.pin(OWNER, "docs", row.id, true, row.revision, budget),
+        () => bounded.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", intent: "save" }, budget),
+      ]) {
+        statements.length = 0; checkedOut = false;
+        await expect(write()).rejects.toMatchObject({ code: "unavailable" });
+        expect(statements.filter((statement) => !/^(begin|rollback)$/i.test(statement))).toEqual([]);
+      }
+      expect((await bounded.page(OWNER, "docs", "recent", { limit: 1 })).records[0]).toMatchObject({ pinnedAt: null, revision: row.revision });
+    } finally {
+      await logged.destroy();
+    }
+  });
+
+  // Fault (Codex r9 P1 1): a client told `unavailable` recovers its Undo by restoring at baseRevision + 1;
+  // any other revision after a remove (a sweep that bumps it, a double bump) loses that Undo.
+  it("leaves a removed row at exactly baseRevision + 1, whatever the retention sweep does beside it", async () => {
+    const [old, row] = [await touch("docs/old.docx"), await touch("docs/a.docx")];
+    const oldPinned = await repo.pin(OWNER, "docs", old.id, true, old.revision);
+    const oldRemoved = await repo.remove(OWNER, "docs", old.id, oldPinned.revision);
+    expect(oldRemoved).toBe(oldPinned.revision + 1);
+    const pinned = await repo.pin(OWNER, "docs", row.id, true, row.revision);
+    // Not removed yet: the recovery restore says so instead of succeeding.
+    await expect(repo.restore(OWNER, "docs", row.id, pinned.revision + 1)).rejects.toMatchObject({ code: "conflict" });
+    // The sweep in this remove frees the older removal's pin; neither revision moves for it.
+    tick += 60;
+    const revision = await repo.remove(OWNER, "docs", row.id, pinned.revision);
+    expect(revision).toBe(pinned.revision + 1);
+    const stored = await db.selectFrom("office_home_items").select(["id", "revision", "pinned_at"]).where("id", "in", [old.id, row.id]).execute();
+    const kept = (id: string) => stored.filter((r) => r.id === id).map((r) => [Number(r.revision), r.pinned_at === null]);
+    expect(kept(row.id)).toEqual([[pinned.revision + 1, false]]);
+    expect(kept(old.id)).toEqual([[oldRemoved, true]]);
+    const restored = await repo.restore(OWNER, "docs", row.id, pinned.revision + 1);
+    expect(restored).toMatchObject({ revision: pinned.revision + 2, pinnedAt: pinned.pinnedAt });
+  });
+
+  // Fault (Codex r9 P1 5): pages of Pinned read around a pin swap had the same count, so a client could
+  // not tell that the list it was paging had changed.
+  it("gives the pinned list a version that changes with every change of its rows or order, and with nothing else", async () => {
+    // One instant for every write: the version must not depend on the clock moving.
+    const still = new OfficeHomeRepository(db, () => new Date(Date.UTC(2026, 11, 8, 1)));
+    const version = async (app: "docs" | "sheets" = "docs") => (await still.pinState(OWNER, app)).version;
+    const [a, b] = [await touch("docs/a.docx"), await touch("docs/b.docx")];
+    const empty = await version();
+    expect(await still.pinState(OWNER, "docs")).toEqual({ count: 0, version: empty });
+    expect(empty).toMatch(/^.{1,64}$/);
+    const pinnedA = await still.pin(OWNER, "docs", a.id, true, a.revision);
+    const onlyA = await version();
+    expect(onlyA).not.toBe(empty);
+    expect(await version()).toBe(onlyA);
+    expect(await version("sheets")).toBe(empty);
+    // Opening, saving or moving the anchor of a pinned file, and any change to an unpinned one, leave it alone.
+    await touch("docs/a.docx", { intent: "save" });
+    const reopened = await touch("docs/a.docx");
+    const removedB = await still.remove(OWNER, "docs", b.id, b.revision);
+    const backB = await still.restore(OWNER, "docs", b.id, removedB);
+    expect(await version()).toBe(onlyA);
+    // The swap: A out, B in, same count, same instant.
+    const unpinnedA = await still.pin(OWNER, "docs", a.id, false, reopened.revision);
+    expect(await version()).toBe(empty);
+    await still.pin(OWNER, "docs", b.id, true, backB.revision);
+    const onlyB = await version();
+    expect((await still.pinState(OWNER, "docs")).count).toBe(1);
+    expect(onlyB).not.toBe(onlyA);
+    // Removing a pinned row changes it; its Undo puts the same list, and the same version, back.
+    const removed = await still.remove(OWNER, "docs", b.id, backB.revision + 1);
+    expect(await version()).toBe(empty);
+    await still.restore(OWNER, "docs", b.id, removed);
+    expect(await version()).toBe(onlyB);
+    // A row pinned again at another time sits elsewhere in Pinned: a different version.
+    await repo.pin(OWNER, "docs", a.id, true, unpinnedA.revision);
+    const both = await version();
+    await sql`UPDATE office_home_items SET pinned_at = pinned_at + interval '1 second' WHERE id = ${a.id}`.execute(db);
+    expect(await version()).not.toBe(both);
+    expect(pinnedA.pinnedAt).not.toBeNull();
   });
 });
 
