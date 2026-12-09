@@ -86,7 +86,9 @@ describe("design token references", () => {
     // Shared Chat components import their semantic CSS alongside the renderer.
     const sharedCss = collectSources(path.resolve(RENDERER_SRC, "../../../../packages/ui/src"))
       .filter(file => file.endsWith(".css"));
-    const defined = buildDefinitions([...files, ...sharedCss]);
+    // packages/ui/src/studio/studio.css imports the brand Studio tokens (--studio-*) the Studio chrome uses.
+    const brandStudioTokens = path.resolve(RENDERER_SRC, "../../../../packages/brand/src/studio/tokens.css");
+    const defined = buildDefinitions([...files, ...sharedCss, brandStudioTokens]);
 
     const missing = new Map<string, Set<string>>();
     for (const file of files) {
