@@ -38,11 +38,14 @@ export function inboxRowBorder(selected: boolean, tone: InboxRowTone): string {
  * line and fixed actions. Kinds pick the pill; the selected row is outlined in its kind's colour.
  * The whole row selects (Enter/Space too); action buttons inside keep their own clicks.
  */
-export function InboxRow({ lead, context, pill, title, line, actions, selected = false, tone = "needs-you", onSelect, className }: {
+export function InboxRow({ lead, context, pill, title, label, line, actions, selected = false, tone = "needs-you", onSelect, className }: {
   lead?: ReactNode;
   context: ReactNode;
   pill?: { label: string; tone: PillTone } | null;
-  title: string;
+  /** The 14 medium title line; omit for compact info rows whose context already names them. */
+  title?: string;
+  /** Accessible name when there is no title. */
+  label?: string;
   line?: ReactNode;
   actions?: ReactNode;
   selected?: boolean;
@@ -59,7 +62,7 @@ export function InboxRow({ lead, context, pill, title, line, actions, selected =
   };
   return (
     <article
-      aria-label={title}
+      aria-label={title || label}
       aria-current={selected || undefined}
       tabIndex={onSelect ? 0 : undefined}
       onClick={onSelect}
@@ -72,7 +75,7 @@ export function InboxRow({ lead, context, pill, title, line, actions, selected =
         <span className="min-w-0 flex-1" />
         {pill ? <Pill tone={pill.tone}>{pill.label}</Pill> : null}
       </div>
-      <span className="text-[14px] leading-[18px] font-medium text-text-primary">{title}</span>
+      {title ? <span className="text-[14px] leading-[18px] font-medium text-text-primary">{title}</span> : null}
       {line ? <span className="type-body text-text-muted">{line}</span> : null}
       {actions ? <div className="flex items-center gap-2 pt-1" onClick={(event) => event.stopPropagation()}>{actions}</div> : null}
     </article>

@@ -21,7 +21,7 @@ export type Mascot3DName = keyof typeof MASCOTS_3D;
 export function mascotFor(name: string): Exclude<Mascot3DName, "rabbit-paused"> {
   let hash = 0;
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return hash % 2 === 0 ? "engineer-sky" : "ops-leaf";
+  return hash % 2 === 1 ? "engineer-sky" : "ops-leaf";
 }
 
 export function Mascot3D({ name, size = 56, decorative = true, className }: { name: Mascot3DName; size?: 40 | 56 | 64 | 80; decorative?: boolean; className?: string }) {
