@@ -62,6 +62,12 @@ describe("M19.2 approve card", () => {
     ]);
   });
 
+  it("still shows a request from a CLI that does not report its CPU count (WS-15 9838b27392)", () => {
+    const { cpus: _cpus, ...withoutCpus } = lookup;
+    const parsed = EnrollmentLookupSchema.parse(withoutCpus);
+    expect(pairingSummary(parsed).find((row) => row.label === "Hardware")?.value).toBe("8 GB RAM · 142 GB free");
+  });
+
   it("refuses a lookup that would run as root or carries unexpected fields", () => {
     expect(EnrollmentLookupSchema.safeParse({ ...lookup, extra: 1 }).success).toBe(false);
     expect(pairingSummary(EnrollmentLookupSchema.parse({ ...lookup, nonRoot: false }))[1]?.value).toBe("Ubuntu 24.04 · x86_64 · runs as root");

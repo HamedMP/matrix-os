@@ -41,7 +41,8 @@ export const EnrollmentLookupSchema = z.object({
   hostname: z.string().min(1).max(64),
   os: z.string().min(1).max(64),
   arch: z.string().min(1).max(16),
-  cpus: z.number().int().min(1).max(1024),
+  // Display only; older CLIs do not report it (WS-15 adds host.cpus).
+  cpus: z.number().int().min(1).max(1024).optional(),
   ramGb: z.number().min(0).max(65_536),
   diskFreeGb: z.number().min(0).max(1_000_000),
   nonRoot: z.boolean(),
@@ -62,7 +63,7 @@ export function pairingSummary(lookup: EnrollmentLookup): { label: string; value
   return [
     { label: "Mode", value: lookup.footprint === "full" ? "Full Matrix · Free" : "Compute node · Free" },
     { label: "System", value: `${lookup.os} · ${lookup.arch} · ${lookup.nonRoot ? "non-root" : "runs as root"}` },
-    { label: "Hardware", value: `${lookup.cpus}c · ${lookup.ramGb} GB RAM · ${lookup.diskFreeGb} GB free` },
+    { label: "Hardware", value: [lookup.cpus ? `${lookup.cpus}c` : null, `${lookup.ramGb} GB RAM`, `${lookup.diskFreeGb} GB free`].filter(Boolean).join(" · ") },
     { label: "Reachability", value: lookup.endpointHint ? `${TRANSPORT[lookup.transport]} · ${lookup.endpointHint}` : TRANSPORT[lookup.transport] },
     { label: "Host key", value: lookup.fingerprint },
     { label: "Requested from", value: lookup.requesterPrefix },
