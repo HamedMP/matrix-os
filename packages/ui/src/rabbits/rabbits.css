@@ -28,6 +28,8 @@
 .matrix-rabbit-trigger-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .matrix-rabbit-trigger-test { border: 0; background: none; color: var(--foreground); font: inherit; cursor: pointer; }
 .matrix-rabbit-switch { position: relative; width: 30px; height: 18px; border: 0; border-radius: 999px; background: var(--border); cursor: pointer; }
+/* Read-only until routines can be paused from here: it shows the state, so it must not look switched off. */
+.matrix-rabbit-switch:disabled { cursor: default; opacity: 1; }
 .matrix-rabbit-switch span { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--background); transition: transform 120ms ease; }
 .matrix-rabbit-switch[aria-checked="true"] { background: var(--foreground); }
 .matrix-rabbit-switch[aria-checked="true"] span { transform: translateX(12px); }
