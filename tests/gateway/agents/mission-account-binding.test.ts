@@ -54,7 +54,7 @@ it("reopens the launched member after restart, distinguishes two same-harness ac
     await db.updateTable("mission_moves").set({ state: "starting" }).where("id", "=", move!.id).execute();
     member = "seat-a";
     const replacement = await launch("replacement");
-    const completeSource = "a".repeat(8173) + "\nBearer synthetic-sensitive-boundary-kept-out" + "\n🧪".repeat(40);
+    const completeSource = "password=synthetic-first,synthetic-middle;synthetic-last\n" + "a".repeat(8162) + "\nBearer synthetic-sensitive-boundary-kept-out" + "\n🧪".repeat(40);
     const observed = { nodeId: replacement.node.id, poolMemberId: member };
     await expect(checkpointMoveReplacement(db, OWNER, move!.id, { ...observed, poolMemberId: "seat-b" }, completeSource))
       .rejects.toMatchObject({ code: "conflict" });
@@ -106,6 +106,7 @@ it("reopens the launched member after restart, distinguishes two same-harness ac
       .where("owner_id", "=", OWNER).where("id", "=", persistedMoveId).executeTakeFirstOrThrow();
     expect(row.set_pool_policy_hand_off).toBe(true);
     expect(row.handoff_summary).toContain("[redacted]");
+    expect(row.handoff_summary).not.toContain("synthetic-");
   } finally {
     await recoveredAgents.destroy();
   }

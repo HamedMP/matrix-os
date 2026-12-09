@@ -210,7 +210,7 @@ describe("agent pages, mentions and backlinks (block model)", () => {
     await addNode("node-br", "ws9-d1-broker", { parent: "node-co", harness: "codex" });
     await db.insertInto("agent_blocks").values({
       id: "b-br-8", owner_id: OWNER, lineage_id: "node-br", parent_block_id: null, kind: "result", position: "a8",
-      content: JSON.stringify({ resultKind: "pr", title: "Window leases", body: "Keep this context.\nAuthorization: Bearer synthetic-header-value\n" + "界".repeat(2_690) + "\nBearer " + "synthetic-full-source-boundary".repeat(8), testRun: null, pr: null }), revision: 0, created_at: NOW, archived_at: null,
+      content: JSON.stringify({ resultKind: "pr", title: "Window leases", body: "Keep this context.\npassword=synthetic-first,synthetic-middle;synthetic-last\nAuthorization: Bearer synthetic-header-value\n" + "界".repeat(2_690) + "\nBearer " + "synthetic-full-source-boundary".repeat(8), testRun: null, pr: null }), revision: 0, created_at: NOW, archived_at: null,
     } as never).execute();
     const send = vi.fn().mockResolvedValue(undefined);
     const pages = createPagesService({ db, send, decisions: { decide: vi.fn() }, now });
