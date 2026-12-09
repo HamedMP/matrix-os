@@ -531,7 +531,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         facts.set(paneId, {
           status: terminal.status.state,
           ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
-          reportedAt: new Date(terminal.status_ms ?? Date.now()).toISOString(),
+          reportedAt: terminal.status_ms != null ? new Date(terminal.status_ms).toISOString() : null,
         });
       }
     }

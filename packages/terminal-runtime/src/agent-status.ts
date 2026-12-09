@@ -37,7 +37,12 @@ export interface TerminalAgentStatusEntry {
   ref: TerminalRef;
   status: TerminalAgentStatusWord;
   message?: string;
-  reportedAt: string;
+  /**
+   * When the source reported it. Absent when the source gave no time (an
+   * untimed herdr-core fact): never filled in with a read time, so repeated
+   * reads of one fact can never look newer than a later send (D58).
+   */
+  reportedAt?: string;
   source: "reporter" | "hook" | "osc";
 }
 
@@ -45,7 +50,7 @@ export const TerminalAgentStatusEntrySchema = z.object({
   ref: z.object({ workspaceId: z.string(), tabId: z.string() }).strict(),
   status: TerminalAgentStatusWordSchema,
   message: z.string().max(MAX_MESSAGE_CHARS).optional(),
-  reportedAt: z.string().max(64),
+  reportedAt: z.string().max(64).optional(),
   source: z.enum(["reporter", "hook", "osc"]),
 }).strict();
 
@@ -168,7 +173,8 @@ async function readStatusFile(path: string): Promise<z.infer<typeof StatusFileSc
 export interface HerdrStatusFact {
   status: string;
   message?: string;
-  reportedAt: string;
+  /** The core's own report time; null when it gave none (D58: never a read time). */
+  reportedAt: string | null;
 }
 
 export interface HerdrStatusSource {
@@ -303,7 +309,7 @@ export function createTerminalAgentStatusIndex(options: { homePath: string; stor
               ref: { workspaceId, tabId },
               status: status.data,
               ...(message ? { message } : {}),
-              reportedAt: fact.reportedAt,
+              ...(fact.reportedAt ? { reportedAt: fact.reportedAt } : {}),
               source: "osc",
             });
           }

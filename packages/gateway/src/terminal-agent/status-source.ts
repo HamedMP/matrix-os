@@ -123,5 +123,7 @@ export function createTerminalAgentStatusSource(options: {
  * hold for the grace period, but never ends on the previous task's result.
  */
 export function reportPredatesSend(entry: Pick<TerminalAgentStatusEntry, "reportedAt">, sentAt: number): boolean {
+  // An untimed report cannot show it came after the send, so it counts as the previous turn (D58).
+  if (!entry.reportedAt) return true;
   return Date.parse(entry.reportedAt) < sentAt;
 }

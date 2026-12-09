@@ -116,7 +116,7 @@ interface Listed {
 }
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
-  status: TerminalAgentStatus; message?: string; reportedAt: string;
+  status: TerminalAgentStatus; message?: string; reportedAt?: string;
 }>, agentFacts: AgentFactsRead = NO_AGENT_FACTS): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
@@ -130,7 +130,8 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     const status = finished ? undefined : statuses.get(terminalRefKey(ref));
     const agent = finished ? undefined : agentFacts.entries.get(terminalRefKey(ref));
     if (finished) done.set(terminalRefKey(ref), { at: tab.updatedAt, finished: true });
-    else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt, finished: false });
+    // An untimed `done` is dated by the tab's last saved change, a stable time, never the read.
+    else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
     facts.set(terminalRefKey(ref), {
       ref,
       name: tab.name,
@@ -139,7 +140,7 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
       ...(workspace.scope === "project" ? { projectId: workspace.projectId } : {}),
       state: finished ? "finished" : "live",
       ...(finished ? { exitCode: tab.exitCode ?? null } : {}),
-      ...(status ? { agentStatus: status.status, statusAt: status.reportedAt } : {}),
+      ...(status ? { agentStatus: status.status, ...(status.reportedAt ? { statusAt: status.reportedAt } : {}) } : {}),
       ...(status?.message ? { statusMessage: status.message } : {}),
       ...(agent ? { agentFacts: agentFacts.fresh ? { ...agent, observedAtMs: null } : agent } : {}),
     });
