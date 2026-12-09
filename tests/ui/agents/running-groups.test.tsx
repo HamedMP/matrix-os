@@ -56,7 +56,7 @@ it("groups the same agents by status, computer or their terminal workspace's pro
     act(() => store.start());
     fireEvent.click(await screen.findByRole("tab", { name: "Running 3" }));
     expect(within(screen.getByRole("list", { name: "Working" })).getAllByRole("listitem")).toHaveLength(2);
-    fireEvent.keyDown(screen.getByRole("button", { name: "More agent views" }), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: /^Running/ }), { key: "F10", shiftKey: true });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Space tree" }));
     expect(screen.getAllByRole("tree").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Machine" }));
@@ -78,7 +78,7 @@ it("groups the same agents by status, computer or their terminal workspace's pro
     const filtered = await screen.findByRole("list", { name: "compiler" });
     fireEvent.click(within(filtered).getByText("build job"));
     expect(open).toHaveBeenCalledWith({ kind: "terminal", workspaceId, tabId: "job" }, { computerId: "build" });
-    fireEvent.keyDown(screen.getByRole("button", { name: "More agent views" }), { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: /^Running/ }), { key: "F10", shiftKey: true });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Races" }));
     expect(await screen.findByText("No races yet")).toBeVisible();
     expect(races.mock.calls).toEqual([["build"]]);
