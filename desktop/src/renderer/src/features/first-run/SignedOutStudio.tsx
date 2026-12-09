@@ -3,9 +3,10 @@ import { localTerminalNoticeText } from "../terminal-window/local-terminal-notic
 import { Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildSessionTree, EmptyState, SetupChecklist, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
-  useStudioActiveViewMarker, useStudioRootAttributes, type SidebarRow, type TabView,
+  buildSessionTree, EmptyState, FirstAgentPrompt, SetupChecklist, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
+  useStudioActiveViewMarker, useStudioRootAttributes, type FirstAgentOption, type SidebarRow, type TabView,
 } from "@matrix-os/ui/studio";
+import { invoke } from "../../lib/operator";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
 import type { AttachManager } from "../terminal/attach-manager";
@@ -15,11 +16,35 @@ import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 import { useFirstRun } from "./first-run-store";
 import { localStudioComputers } from "./local-studio-model";
-import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
+import type { LocalMachine, LocalTerminalAgent, LocalTerminalFact } from "../../../../shared/local-terminals";
 
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const SIGNED_OUT_RAIL: readonly string[] = ["studio"];
 const NO_MACHINES: readonly LocalMachine[] = [];
+const FIRST_AGENTS: ReadonlyArray<{ id: LocalTerminalAgent; label: string }> = [
+  { id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }, { id: "opencode", label: "OpenCode" }, { id: "pi", label: "Pi" },
+];
+
+/** Which agents This Mac's login shell can start (L3.1); null when the check is unavailable, so no card shows. */
+function useFirstAgents(wanted: boolean): readonly FirstAgentOption[] | null {
+  const [agents, setAgents] = useState<readonly FirstAgentOption[] | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    invoke("local-terminal:agents", {}).then(
+      (result) => {
+        if (!live) return;
+        setAgents(result.status === "ready" ? FIRST_AGENTS.map((agent) => ({ ...agent, installed: result.agents[agent.id] === true })) : null);
+      },
+      (error: unknown) => {
+        console.warn("[first-run] agent check unavailable:", error instanceof Error ? error.name : "UnknownError");
+        if (live) setAgents(null);
+      },
+    );
+    return () => { live = false; };
+  }, [wanted]);
+  return agents;
+}
 
 function LocalPane({ id, active }: { id: string; active: boolean }) {
   const [manager, setManager] = useState<AttachManager | null>(null);
@@ -53,6 +78,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
+  const [agentPromptDismissed, setAgentPromptDismissed] = useState(false);
+  const [startingAgent, setStartingAgent] = useState<LocalTerminalAgent | null>(null);
   useStudioRootAttributes(true, undefined, desktopStudioMaterial());
   useStudioActiveViewMarker(true);
 
@@ -68,6 +95,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
       computer: { name: machine ?? computers[0]!.label, kind: machine ? "ssh" : "local", connection: "connected" },
     };
   });
+  const wantsAgentPrompt = tabs.length > 0 && !agentPromptDismissed && !checklistFacts.includes("agent-started");
+  const firstAgents = useFirstAgents(wantsAgentPrompt);
   const health = fleetHealth(computers.map((c) => ({ id: c.id, label: c.label, connection: c.connection })), false);
 
   const openTerminal = (id: string) => {
@@ -80,6 +109,19 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
     lastMachine.current = machine;
     const id = await local.create(machine ? { machine } : {});
     if (id) openTerminal(machine ? `${machine}/${id}` : id);
+  };
+  // L3.1: the first agent runs in its own visible tab; the fact is recorded only once that tab exists.
+  const startAgent = async (agent: LocalTerminalAgent) => {
+    setStartingAgent(agent);
+    try {
+      const id = await local.create({ agent });
+      if (id) {
+        openTerminal(id);
+        observe("agent-started");
+      }
+    } finally {
+      setStartingAgent(null);
+    }
   };
   // Failures always show with a way forward (never a silent button): a failed start, or an unreachable service.
   const startFailed = localTerminalNoticeText(local.notice, local.createFailure);
@@ -145,6 +187,16 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
                   <LocalPane id={tab.id} active={tab.id === activeId} />
                 </div>
               ))}
+              {wantsAgentPrompt && firstAgents ? (
+                <FirstAgentPrompt
+                  computerLabel={computers[0]!.label}
+                  description={`Runs free on ${computers[0]!.label}. Sign in for cloud sync.`}
+                  agents={firstAgents}
+                  starting={startingAgent}
+                  onStart={(id) => void startAgent(id as LocalTerminalAgent)}
+                  onDismiss={() => setAgentPromptDismissed(true)}
+                />
+              ) : null}
             </div>
           </>
         )}

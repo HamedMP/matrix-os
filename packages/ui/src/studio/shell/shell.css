@@ -523,6 +523,21 @@
 .st-signin-dialog-waiting-title svg { width: 16px; height: 16px; color: var(--studio-status-working); }
 .st-signin-dialog .st-signin-code { display: flex; flex-direction: column; gap: 2px; min-width: 150px; padding: 8px 16px; font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-card); }
 .st-signin-code-label { font: var(--studio-text-caption); color: var(--studio-text-faint); }
+/* First terminal · start your first agent `3183:122875`: a 460 px corner card over the pane, never shifting it */
+.st-first-agent { position: absolute; right: 32px; bottom: 32px; z-index: 5; width: min(460px, calc(100% - 48px)); box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 20px; border-radius: var(--studio-radius-xl); border: 1px solid var(--studio-border-default); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); }
+.st-first-agent-head { display: flex; align-items: center; gap: 16px; padding: 0 4px; }
+.st-first-agent-mascot { flex: none; width: 48px; height: 48px; object-fit: contain; }
+.st-first-agent-title { margin: 0; font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); color: var(--studio-text-primary); }
+.st-first-agent-desc { margin: 4px 0 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-first-agent-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); overflow: hidden; }
+.st-first-agent-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px; }
+.st-first-agent-row + .st-first-agent-row { border-top: 1px solid var(--studio-border-default); }
+.st-first-agent-row > .st-agent-mark { width: 20px; height: 20px; }
+.st-first-agent-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.st-first-agent-name { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); color: var(--studio-text-primary); }
+.st-first-agent-sub { font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-first-agent-foot { display: flex; align-items: center; gap: 8px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.st-first-agent-foot > span { flex: 1; }
 /* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
 .st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }
 .st-page-overlay > .st-full-page { border: 0; border-radius: 0; }
