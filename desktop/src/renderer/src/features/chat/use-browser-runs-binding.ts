@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { browserRunsClientFor, type BrowserRunsClient, type MatrixClient } from "@matrix-os/client";
-import { bindBrowserRunsClient } from "@matrix-os/ui/browser-runs";
+import { bindBrowserRunsClient, bindBrowserViewConnector } from "@matrix-os/ui/browser-runs";
+import { desktopBrowserViewConnector } from "./browser-view-connector";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
 
@@ -22,9 +23,13 @@ function adapterFor(client: MatrixClient): BrowserRunsClient {
  */
 export function useBrowserRunsBinding(): void {
   const api = useConnection((state) => state.api);
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
   useEffect(() => {
     if (!api) return undefined;
     // The signed-in ApiClient is the selected computer's gateway; MatrixClient.call goes straight to it.
-    return bindBrowserRunsClient(adapterFor(matrixClientFor(api)));
-  }, [api]);
+    const unbindClient = bindBrowserRunsClient(adapterFor(matrixClientFor(api)));
+    // The live view socket opens on the same computer (spec 2787 browser-use, V3).
+    const unbindView = bindBrowserViewConnector(desktopBrowserViewConnector(api.baseUrl, runtimeSlot));
+    return () => { unbindView(); unbindClient(); };
+  }, [api, runtimeSlot]);
 }

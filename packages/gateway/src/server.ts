@@ -60,6 +60,9 @@ import { managedPiMcpDependencies } from "./startup/managed-pi-tools.js";
 import type { ChatExecutionRootResolver } from "./chat/execution-root.js";
 import type { createGatewayChatEventStream } from "./chat/gateway-event-stream.js";
 import { createSharedBrowserRuntime } from "./shared-browser/runtime.js";
+import { browserRunLedger } from "./shared-browser/run-ledger.js";
+import { createBrowserViewWiring } from "./browser-runs/view-wiring.js";
+import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
 import { withCanonicalIdleChat } from "./chat/idle-runtime-admission.js";
 import { createGatewayMatrixMcpCapabilities } from "./startup/matrix-mcp-capabilities.js";
 import { createPreviewDrivePlatformClient } from "./chat/preview-drive-platform-client.js";
@@ -450,11 +453,16 @@ export async function createGateway(config: GatewayConfig) {
   const terminalRuntimeOwnerId = process.env.MATRIX_USER_ID ?? process.env.MATRIX_CLERK_USER_ID;
   const googlePilot = loadGoogleDataPilotConfig(process.env, terminalRuntimeOwnerId);
   const supervisedBrowserRuntime = createSupervisedBrowserRuntime({ env: process.env, ownerId: terminalRuntimeOwnerId, clerkOwnerId: process.env.MATRIX_CLERK_USER_ID });
+  let browserRunLifecycle: ReturnType<typeof registerPublicApi>["browserRunLifecycle"] | undefined; // bound once the public API is registered below
   const sharedBrowserRuntime = createSharedBrowserRuntime({ homePath, authorizeAction: supervisedBrowserRuntime?.control.authorizeAction,
+    runLedger: browserRunLedger(async () => (await browserRunLifecycle?.()) ?? null, { id: studioComputerIdForSlot(process.env.MATRIX_RUNTIME_SLOT || "primary"), name: "Main computer" }),
     supervisedRunExpiresAt: process.env.MATRIX_SUPERVISED_BROWSER_DEV_SCOPE === undefined
       ? undefined : supervisedBrowserRuntime?.supervisedRunExpiresAt ?? (() => 0),
     enabled: isBrowserRuntimeEnabled(process.env), ownerId: terminalRuntimeOwnerId,
     clerkOwnerId: process.env.MATRIX_CLERK_USER_ID });
+  // Live view of agent browser runs (spec 2787 browser-use): relay, ticket issuer and socket.
+  const browserView = createBrowserViewWiring({ ownerId: terminalRuntimeOwnerId ?? "owner", screencastFor: (id) => sharedBrowserRuntime?.broker.screencastFor(id) ?? null,
+    ownerInput: async (id, calls) => (await sharedBrowserRuntime?.broker.ownerInput(id, calls)) ?? false });
   const terminalRuntimeOwnerIds = terminalRuntimeOwnerId
     ? [terminalRuntimeOwnerId]
     : process.env.NODE_ENV === "production" ? [] : ["default"];
@@ -1283,6 +1291,8 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   app.get("/ws/forward", upgradeWebSocket(() => forwardTunnelHub.createHandler()));
+  // After the access middleware: the view socket needs the authenticated owner principal.
+  browserView.register({ app, upgradeWebSocket, getPrincipal: getOptionalRequestPrincipal, ...(terminalRuntimeOwnerId ? { ownerUserId: terminalRuntimeOwnerId } : {}) });
 
   registerCodingAgentThreadWebSocketRoutes({
     app, upgradeWebSocket, codingAgentThreadStream,
@@ -1307,7 +1317,8 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, dispatcher, logBestEffortFailure, logUnexpectedJsonParseFailure,
   });
 
-  const publicApi = registerPublicApi(app, { env: process.env, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  const publicApi = registerPublicApi(app, { env: process.env, browserViewTicket: browserView.viewTicket, browserBrokerControl: async (id, action) => (await sharedBrowserRuntime?.broker.controlLedgerRun(id, action)) ?? false, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  browserRunLifecycle = publicApi.browserRunLifecycle;
   const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler, publicTerminal: publicApi.handle.publicTerminal });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
@@ -1784,7 +1795,7 @@ export async function createGateway(config: GatewayConfig) {
     } : null,
   });
   // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
-  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices,
+  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, browserAgentTabs: browserLab.agentTabs, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices,
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
@@ -1925,6 +1936,7 @@ export async function createGateway(config: GatewayConfig) {
       workspaceSessionRuntimeBridge.close();
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
+      browserView.close();
       await publicApi.close();
       await appOs.close();
       await terminalAgentServices?.close();

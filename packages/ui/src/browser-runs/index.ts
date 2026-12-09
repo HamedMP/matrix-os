@@ -6,6 +6,8 @@ export * from "./RunCard.js";
 export * from "./RunActions.js";
 export * from "./LivePreview.js";
 export * from "./LiveTile.js";
+export * from "./use-live-frame.js";
+export * from "./view-connector.js";
 export * from "./ApprovalCard.js";
 export * from "./ControlBar.js";
 export * from "./StepList.js";

@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
-import { BrowserApp, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { BrowserApp, createBrowserAgentTabsClient, useBrowserTabRuns, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { boundBrowserRunsClient, useBrowserRunsClient } from "@matrix-os/ui/browser-runs";
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { REMOTE_BROWSER_PATHS } from "@matrix-os/contracts";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -57,6 +58,15 @@ export function WebBrowserApp(props: BuiltinSurfaceProps) {
     streamed: true,
   }], [connected]);
   const persistence = useMemo(() => storageFor(gatewayUrl), [gatewayUrl]);
+  // C4: the computer's agent tabs (its Chrome is what the streamed view shows).
+  const agentTabsClient = useMemo(() => createBrowserAgentTabsClient(gatewayUrl), [gatewayUrl]);
+  const agentTabsFor = useCallback(() => agentTabsClient, [agentTabsClient]);
+  // Section 84: the run driving this computer's window, only from a host-bound gateway client (never the fixture).
+  useBrowserRunsClient();
+  const tabRuns = useBrowserTabRuns(boundBrowserRunsClient());
+  // Web lists this gateway's computer only; its runs are recorded under the runtime slot's Studio id
+  // (computer:<slot>), not the Browser's persisted "computer:main", so match this gateway's run.
+  const browserRunFor = () => tabRuns.runFor(null);
   const openCloudDesktop = () => useWindowManager.getState().openWindow("Cloud desktop", REMOTE_BROWSER_PATHS.desktop, 0);
 
   if (!flags?.studio_v2_ws9) {
@@ -67,6 +77,8 @@ export function WebBrowserApp(props: BuiltinSurfaceProps) {
       platform="web"
       computers={computers}
       persistence={persistence}
+      agentTabsFor={agentTabsFor}
+      browserRunFor={browserRunFor}
       active={props.active}
       renderStreamed={(_computer, active) => (
         <RemoteBrowserView key={`${gatewayUrl}:browser`} surface="browser" active={active} onOpenCloudDesktop={openCloudDesktop} />

@@ -166,7 +166,8 @@ describe("WS-9 Browser app on Electron (routed)", () => {
       computers={[{ ...main, id: "computer:spare", name: "Spare", status: "offline" }, mac]} renderStreamed={() => null}
       renderPage={(tab) => { pages.push(tab.url); return <p>page</p>; }} />);
     expect((await screen.findAllByText("Spare is offline")).length).toBeGreaterThan(0);
-    expect(screen.getByText("Matrix never sends this tab through another network on its own.")).toBeTruthy();
+    // Figma 20.6: no automatic fallback; the user wakes the computer or picks another route.
+    expect(screen.getByText("Routed via Spare · wake or switch computer.")).toBeTruthy();
     expect(pages).toEqual([]);
     fireEvent.click(screen.getAllByRole("tab")[1]!);
     await waitFor(() => expect(pages).toEqual(["https://example.org/"]));
