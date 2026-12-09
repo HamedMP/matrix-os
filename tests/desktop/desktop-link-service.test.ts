@@ -151,7 +151,7 @@ function testPairing(origin: string, key = desktopKeys(), subject = OWNER, runti
   };
 }
 
-function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore>; loadPreferences?: DesktopLinkPreferenceStore["load"]; credential?: DesktopLinkServiceOptions["credential"]; runtimeSlot?: string } = {}) {
+function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdrCore>; loadPreferences?: DesktopLinkPreferenceStore["load"]; savePreferences?: DesktopLinkPreferenceStore["save"]; credential?: DesktopLinkServiceOptions["credential"]; runtimeSlot?: string } = {}) {
   const userData = mkdtempSync(join(tmpdir(), "desktop-link-"));
   cleanup.push(() => rmSync(userData, { recursive: true, force: true }));
   const pairing = testPairing(origin, undefined, OWNER, options.runtimeSlot);
@@ -164,7 +164,7 @@ function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdr
     credential: options.credential ?? ((slot) => ownerJwt(OWNER, slot)),
     consent: ALLOW_ALL,
     openCore: async () => core.connect(),
-    preferences: { ...preferences, load: options.loadPreferences ?? preferences.load },
+    preferences: { load: options.loadPreferences ?? preferences.load, save: options.savePreferences ?? preferences.save },
     home: tmpdir(),
     deviceName: "Hamed's MacBook Pro",
     app: { version: "0.9.0", os: "macOS 26.1" },
@@ -418,6 +418,56 @@ describe("Desktop link service", () => {
     await starting;
     expect(pairing.linkIdentity).not.toHaveBeenCalled();
     expect(service.statuses()).toEqual([]);
+    expect(sockets).toEqual([]);
+  });
+
+  it.each([false, true])("persists Stop All during startup without reviving a signed-out snapshot (%s)", async (signOut) => {
+    const { origin } = await computer();
+    const loaded = Promise.withResolvers<void>();
+    const captured = Promise.withResolvers<void>();
+    const writing = Promise.withResolvers<void>();
+    const allowWrite = Promise.withResolvers<void>();
+    let preferences: DesktopLinkPreferenceStore;
+    const { service, pairing, sockets, userData } = mac(origin, {
+      async loadPreferences() {
+        const snapshot = await preferences.load();
+        captured.resolve();
+        await loaded.promise;
+        return snapshot;
+      },
+      async savePreferences(next) {
+        if (!signOut) {
+          writing.resolve();
+          await allowWrite.promise;
+        }
+        await preferences.save(next);
+      },
+    });
+    preferences = createDesktopLinkPreferenceStore(userData);
+    const enabled = { enabled: true, computerName: "Paired computer", machineId: MACHINE, revision: 1 };
+    await preferences.save({ computers: { primary: enabled, "owned-0a1b2c3d": enabled } });
+
+    const starting = service.start();
+    await captured.promise;
+    let stopAcknowledged = false;
+    const stopped = service.disableAll().then(() => { stopAcknowledged = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const beforeLoad = stopAcknowledged;
+    if (signOut) await service.signedOut();
+    loaded.resolve();
+    if (!signOut) {
+      await writing.promise;
+      const beforeWrite = stopAcknowledged;
+      allowWrite.resolve();
+      expect(beforeWrite).toBe(false);
+    }
+    await stopped;
+
+    const disabled = { ...enabled, enabled: false };
+    expect(await preferences.load()).toEqual({ computers: signOut ? {} : { primary: disabled, "owned-0a1b2c3d": disabled } });
+    expect(beforeLoad).toBe(false);
+    await starting;
+    expect(pairing.linkIdentity).not.toHaveBeenCalled();
     expect(sockets).toEqual([]);
   });
 
