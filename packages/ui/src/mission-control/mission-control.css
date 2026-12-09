@@ -13,11 +13,14 @@
 .mc-tab-count[data-tone="needs-you"] { color: var(--studio-status-needs-you); }
 
 /* Fleet strip (Mission/Fleet strip) */
-.mc-strip { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--studio-space-2); padding: var(--studio-space-2); border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); overflow: hidden; }
+.mc-strip { display: flex; align-items: center; flex-wrap: wrap; gap: var(--studio-space-2); padding: var(--studio-space-2); border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); }
 /* Figma Mission/Fleet strip: one row; chips shrink (172 computer, ~150 account) before anything wraps. */
 .mc-strip > .mc-chip { flex: 0 1 172px; min-width: 132px; }
 .mc-strip > .mc-chip:has(.sx-meter) { flex: none; }
 .mc-strip > .st-btn { flex: none; }
+/* When the strip must wrap, the actions wrap together and stay at the right edge. */
+.mc-strip > .sx-spacer { flex: 1 0 0; min-width: 0; }
+.mc-strip > .mc-chip:has(.st-pill) { flex: none; }
 .mc-chip .mc-stack { min-width: 0; }
 .mc-chip-name, .mc-chip-load { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mc-chip { display: flex; align-items: center; gap: var(--studio-space-2); min-height: 48px; padding: var(--studio-space-1-5) var(--studio-space-3); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised); min-width: 0; }
@@ -176,3 +179,13 @@
 }
 /* Figma 85.1: a healthy usage window is green in the fleet strip and drawer. */
 .mc-root .sx-meter[data-level="ok"] > span { background: var(--studio-status-done); }
+
+/* 85.5 Fleet drawer: credit as one row, a share bar per agent, critical accounts outlined orange with the % pill. */
+.mc-credit { display: flex; align-items: center; gap: var(--studio-space-2); padding: var(--studio-space-2-5, 10px) var(--studio-space-3); border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-small); color: var(--studio-text-muted); }
+.mc-credit > svg { color: var(--studio-text-muted); flex: none; }
+.mc-credit > .mc-title { color: var(--studio-text-primary); font: var(--studio-text-small-medium); }
+.mc-credit > .sx-meter { width: 36px; min-width: 36px; margin-right: var(--studio-space-10, 40px); }
+.mc-share-table td { padding-block: var(--studio-space-2); font: var(--studio-text-small); white-space: nowrap; }
+.mc-share-table td.mc-title { font: var(--studio-text-small-medium); }
+.mc-share-table .sx-meter { display: block; width: 72px; min-width: 0; }
+.mc-account[data-level="critical"], .mc-account[data-level="out"] { border-color: var(--studio-status-needs-you); }
