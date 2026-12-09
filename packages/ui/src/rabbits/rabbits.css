@@ -35,6 +35,20 @@
 [data-studio-v2] :is([data-rabbits-studio], .matrix-rabbits-rail-pane) .matrix-rabbit-row[aria-current="page"] { background: var(--studio-sidebar-selected); }
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card:not(.matrix-rabbit-card-skeleton) { --card: var(--studio-surface-base); }
 [data-studio-v2] [data-rabbits-studio] .matrix-rabbit-needs-track { background: var(--studio-surface-sunken); }
+/* R.1 card (Figma 3154:115670): 10 px rows, 56 px avatar, 230 x 8 meter 4 px under the Needs line. */
+/* R.1 header (3154:115926): 48 px, title at 20, 24 px buttons ending 12 px from the edge. */
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbits-gallery > .matrix-rabbits-header { box-sizing: border-box; min-height: 48px; padding: 0 12px 0 20px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbits-header :is(.matrix-btn, .matrix-rabbits-primary) { height: 24px; min-height: 24px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card { gap: 10px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card-head { gap: 8px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card-title { gap: 2px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card-name { font: var(--studio-text-heading, 600 15px/20px var(--studio-font-sans)); }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card-role { line-height: 16px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card .matrix-rabbit-chip { box-sizing: border-box; height: 22px; font-weight: 500; line-height: 14px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card-today { line-height: 16px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card .matrix-rabbit-needs { gap: 4px 8px; line-height: 16px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card .matrix-rabbit-needs-value { font-size: 11px; line-height: 14px; }
+[data-studio-v2] [data-rabbits-studio] .matrix-rabbit-card .matrix-rabbit-needs-track { width: 230px; max-width: 100%; }
 .matrix-rabbits-gallery { display: flex; flex-direction: column; min-height: 0; color: var(--foreground); }
 .matrix-rabbits-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .matrix-rabbits-gallery > .matrix-rabbits-header { padding: 12px 20px; border-bottom: 1px solid var(--border, var(--border-subtle)); }
