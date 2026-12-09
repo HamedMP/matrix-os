@@ -36,6 +36,24 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(src.openApp).toHaveBeenCalledWith(apps[2]);
   });
 
+  // Codex r7 P2-4. Fault: a tree whose arrow keys did nothing, with every row a tab stop.
+  it("is one tab stop, and arrow keys, Home and End move through its rows", () => {
+    render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);
+    const rows = screen.getAllByRole("treeitem");
+    expect(rows.map(row => row.getAttribute("aria-label"))).toEqual(["New app", "Matrix Store", "Launch checklist", "Interview notes", "Todo"]);
+    expect(rows.filter(row => row.tabIndex === 0)).toEqual([rows[0]]);
+    rows[0]!.focus();
+    fireEvent.keyDown(rows[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: "Matrix Store" }));
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: "Todo" }));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: "Interview notes" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Home" });
+    expect(document.activeElement).toBe(screen.getByRole("treeitem", { name: "New app" }));
+    expect(screen.getAllByRole("treeitem").filter(row => row.tabIndex === 0)).toEqual([screen.getByRole("treeitem", { name: "New app" })]);
+  });
+
   // Visual QA on 16ea3bb2ab: Figma shows MINE as a caps header without a count, and Matrix Store selected while the Store is open.
   it("Mine is a caps section header without a count, and Matrix Store is selected while the Store tab is active", () => {
     const { rerender } = render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);
