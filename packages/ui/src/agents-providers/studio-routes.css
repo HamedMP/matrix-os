@@ -48,8 +48,9 @@
 /* Figma 3g.1/4.5: one-line model cell (44 px rows); the provider follows the model, muted. */
 /* One line, ellipsized; the full "Model · Provider" is the tooltip. */
 .matrix-ap-route-model { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.matrix-ap-route-model small { display: inline; font-size: 12px; }
-.matrix-ap-route-model small:not(:empty)::before { content: " · "; }
+/* Beats `.matrix-ap-route td small { display: block }`, which wrapped the provider onto a second line. */
+.matrix-ap-route td .matrix-ap-route-model small { display: inline; font-size: 12px; }
+.matrix-ap-route td .matrix-ap-route-model small:not(:empty)::before { content: " · "; }
 .matrix-ap-route-editor > td { padding: 0; }
 /* The status pill and its chevron stay on one line (44 px rows). */
 .matrix-ap-route td:last-child { text-align: right; padding-right: 18px; white-space: nowrap; }
