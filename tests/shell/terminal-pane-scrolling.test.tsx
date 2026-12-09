@@ -815,7 +815,7 @@ describe("TerminalPane scrolling", () => {
     it.each([
       ["a policy close", 1008, null],
       // authorization_failed alone is ambiguous on older gateways (WS-1); it stops after 3 in a row (policy suite).
-      ["a session_not_found error frame", 1005, "session_not_found"],
+      ["an invalid_request error frame", 1005, "invalid_request"],
     ])("stops on %s and shows the pane disconnected", async (_label, code, errorCode) => {
       const view = renderCanonicalPane(`pane-refused-stop-${code}`);
       await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
