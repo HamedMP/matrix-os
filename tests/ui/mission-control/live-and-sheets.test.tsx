@@ -161,6 +161,19 @@ describe("drawers overlay the board with Escape, light dismiss and focus return 
     expect(screen.queryByRole("dialog", { name: "WS-11 Team & org" })).toBeNull();
   });
 
+  // Fault (live 85.5): focusing the first control on open landed on the header's info button, so its tooltip
+  // opened over the drawer by itself. The sheet takes focus itself; Tab then reaches the first control.
+  it("takes focus on the sheet, not on an info button, when the Fleet opens", async () => {
+    render(<MissionControlApp client={createMissionFixtureClient({ now })} now={NOW} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open fleet" }));
+    const sheet = await screen.findByRole("dialog", { name: "Fleet" });
+    expect(document.activeElement).toBe(sheet);
+    await within(sheet).findByText("Accounts");
+    const focusables = sheet.querySelectorAll<HTMLElement>("button:not([disabled])");
+    fireEvent.keyDown(sheet, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(focusables[focusables.length - 1]);
+  });
+
   it("keeps Tab inside the open drawer", async () => {
     render(<MissionControlApp client={createMissionFixtureClient({ now })} now={NOW} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open fleet" }));
