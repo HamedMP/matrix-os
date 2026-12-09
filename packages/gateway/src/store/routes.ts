@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { firstPartyListingId, StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus, storeOrgApprovalBlock } from "@matrix-os/contracts/store";
+import { firstPartyListingId, StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus, storeOrgApprovalBlock, type StoreInstallSource } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -213,9 +213,10 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
   const reports = platform && (platform.recordInstall || platform.recordUninstall)
     ? createStoreInstallReports(options.homePath, platform) : null;
-  const report = async (listingId: string, installed: boolean): Promise<void> => {
+  // `source` is the Store entry point an install was started from; an Undo that brings an app back names none.
+  const report = async (listingId: string, installed: boolean, source?: StoreInstallSource): Promise<void> => {
     if (installed ? !platform?.recordInstall : !platform?.recordUninstall) return;
-    try { await reports?.enqueue(listingId, installed); }
+    try { await reports?.enqueue(listingId, installed, source); }
     catch (error) { console.warn("[store] could not queue install report", error instanceof StoreError ? error.code : "UnknownError"); }
   };
   const mutateApp = createStoreAppMutationGuard();
@@ -256,7 +257,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     // An install whose commit result was unknown is settled while the gateway runs, too.
     decideCommit: async slug => { await reconcileInterruptedInstalls(options.homePath, { committed: commitLookup, onlyAwaitingCommit: slug }); },
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return notingPause(switches, "install", () => platform.artifact!(listingId, signal)); }, authorize: signed => approval.require(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
-    onInstalled: job => report(job.listingId, true),
+    onInstalled: (job, source) => report(job.listingId, true, source),
   });
   const ready = jobs.ready;
   const requireInstallSwitch = async () => { if (!await switches.enabled("install")) throw new StoreError("paused"); };
@@ -302,7 +303,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       // The plan's org answer can be minutes old: an approval revoked since then starts nothing.
       await approval.require(stored.listing.id);
       await ready;
-      return c.json(await jobs.start(stored, body.data.skipped), 202);
+      return c.json(await jobs.start(stored, body.data.skipped, body.data.source), 202);
     } catch (error) { return mapStoreError(c, error); }
   });
 

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createStoreStateFile } from "./staging.js";
 import { z } from "zod/v4";
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, StoreSwitchesSchema, type StoreSwitchesAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease } from "@matrix-os/contracts/store";
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, StoreSwitchesSchema, type StoreSwitchesAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease, StoreInstallSourceSchema, type StoreInstallSource } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -16,7 +16,7 @@ export interface StorePlatformClient {
   reviews?(id: string, cursor?: string): Promise<StoreReviewPage>;
   /** Machine-bound calls: need the computer's runtime credential; absent credentials are `unavailable`. */
   setRating?(id: string, body: StoreRatingSet): Promise<{ average: number; count: number }>;
-  recordInstall?(listingId: string, source: "search" | "category" | "made_for_you" | "link" | "org" | "other"): Promise<void>;
+  recordInstall?(listingId: string, source: StoreInstallSource): Promise<void>;
   /** The app was uninstalled from this computer: its owner stops being eligible to rate it. */
   recordUninstall?(listingId: string): Promise<void>;
   submit?(submission: StoreSubmission): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }>;
@@ -256,6 +256,8 @@ const ReportSchema = z.strictObject({
   id: z.uuid(),
   listingId: StoreListingIdSchema,
   installed: z.boolean(),
+  /** For an install: the Store entry point it was started from. Absent (older reports, an Undo): `other`. */
+  source: StoreInstallSourceSchema.optional(),
   attempts: z.number().int().min(0).max(10),
   nextAt: z.number().int().nonnegative(),
 });
@@ -320,7 +322,7 @@ export function createStoreInstallReports(homePath: string, platform: StorePlatf
       if (item.nextAt > now) continue;
       let sent = false;
       try {
-        if (item.installed && platform.recordInstall) await platform.recordInstall(item.listingId, "other");
+        if (item.installed && platform.recordInstall) await platform.recordInstall(item.listingId, item.source ?? "other");
         else if (!item.installed && platform.recordUninstall) await platform.recordUninstall(item.listingId);
         else throw new StoreError("unavailable");
         sent = true;
@@ -341,11 +343,12 @@ export function createStoreInstallReports(homePath: string, platform: StorePlatf
 
   schedule();
   return {
-    async enqueue(listingId: string, installed: boolean): Promise<void> {
+    /** `source`: for an install, the Store entry point it was started from. */
+    async enqueue(listingId: string, installed: boolean, source?: StoreInstallSource): Promise<void> {
       if (closed) throw new StoreError("unavailable");
       await change(current => {
         if (current.length >= MAX_PENDING_REPORTS) throw new StoreError("busy");
-        return [...current, { id: randomUUID(), listingId, installed, attempts: 0, nextAt: Date.now() }];
+        return [...current, { id: randomUUID(), listingId, installed, ...(installed && source ? { source } : {}), attempts: 0, nextAt: Date.now() }];
       });
       schedule();
     },

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod/v4";
-import { StoreError, StoreInstallJobSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, type StoreInstallFailureCode, type StoreInstallJob, type StoreListingView } from "@matrix-os/contracts/store";
+import { StoreError, StoreInstallJobSchema, StoreInstallSourceSchema, StoreServiceIdSchema, StoreSlugSchema, StoreWorksWithSchema, type StoreInstallFailureCode, type StoreInstallJob, type StoreInstallSource, type StoreListingView } from "@matrix-os/contracts/store";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
@@ -40,6 +40,8 @@ const JobEntrySchema = z.strictObject({
     planRevision: z.number().int().min(1),
     skipped: z.array(StoreServiceIdSchema).max(8),
     integrations: z.array(StoreWorksWithSchema).max(8),
+    /** The Store entry point the install was started from; reported with the install. */
+    source: StoreInstallSourceSchema.optional(),
   }).optional(),
   artifactVersionId: z.string().max(120).optional(),
   /** How often this job was put back in the queue after a stop interrupted it while it ran. */
@@ -136,7 +138,9 @@ export function createStoreInstallJobs(options: {
    */
   decideCommit?: (slug: string) => Promise<void>;
   mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
-  onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void | Promise<void>;
+  onChange?: (job: StoreInstallJob) => void;
+  /** After the result is saved. `source` is the entry point the install was started from (`other` when it named none). */
+  onInstalled?: (job: StoreInstallJob, source: StoreInstallSource) => void | Promise<void>;
 }) {
   const now = options.now ?? Date.now;
   const home = options.homePath ?? options.community?.homePath;
@@ -372,7 +376,7 @@ export function createStoreInstallJobs(options: {
 
   /** After the result is saved. A report that fails is logged: the install itself succeeded. */
   async function reportInstalled(job: StoreInstallJob): Promise<void> {
-    try { await options.onInstalled?.(job); }
+    try { await options.onInstalled?.(job, jobs.get(job.id)?.inputs?.source ?? "other"); }
     catch (error) { console.warn("[store] install could not be reported", error instanceof Error ? error.name : "UnknownError"); }
   }
 
@@ -713,7 +717,8 @@ export function createStoreInstallJobs(options: {
 
   return {
     ready,
-    async start(stored: StoredPlan, skipped: readonly string[]): Promise<StoreInstallJob> {
+    /** `source`: the Store entry point this install was started from. An install already running keeps the one it was started with. */
+    async start(stored: StoredPlan, skipped: readonly string[], source?: StoreInstallSource): Promise<StoreInstallJob> {
       await ready;
       if (closed) throw new StoreError("busy");
       // A start is only accepted once the install switch answered "on": the saved installs that
@@ -743,6 +748,7 @@ export function createStoreInstallJobs(options: {
         };
         entries.set(job.id, { job, slug: stored.listing.slug, inputs: {
           planId: stored.plan.planId, planRevision: stored.plan.planRevision, skipped: [...skipped], integrations: stored.listing.worksWith,
+          ...(source ? { source } : {}),
         } });
         return { job, created: true };
       });

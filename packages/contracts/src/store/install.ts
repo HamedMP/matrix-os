@@ -49,6 +49,15 @@ export const StoreInstallPlanSchema = z.strictObject({
 });
 export type StoreInstallPlan = z.infer<typeof StoreInstallPlanSchema>;
 
+/**
+ * Where in the Store the owner found the app they install (R-PS-3 "where installs come from"):
+ * a coarse entry point, never a query or a page. The same ids the platform records for an install
+ * (StoreInstallRecordSchema.source); `other` is also what an install that names none counts as.
+ */
+export const STORE_INSTALL_SOURCES = ["search", "category", "made_for_you", "link", "org", "other"] as const;
+export const StoreInstallSourceSchema = z.enum(STORE_INSTALL_SOURCES);
+export type StoreInstallSource = z.infer<typeof StoreInstallSourceSchema>;
+
 export const StoreInstallStartSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("start"),
@@ -56,6 +65,8 @@ export const StoreInstallStartSchema = z.discriminatedUnion("type", [
     planRevision: z.number().int().min(1),
     skipped: z.array(StoreServiceIdSchema).max(8),
     shareWithOrg: z.boolean().default(false),
+    /** The Store entry point the install was started from. Left out: reported as `other`. */
+    source: StoreInstallSourceSchema.optional(),
   }),
 ]);
 export type StoreInstallStart = z.infer<typeof StoreInstallStartSchema>;
