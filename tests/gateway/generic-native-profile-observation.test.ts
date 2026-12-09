@@ -78,3 +78,29 @@ describe("bounded native default/profile observations", () => {
     } finally { await f.cleanup(); }
   });
 });
+
+// OpenCode's built-in `opencode` provider (Zen free models) needs no key. Fault caught:
+// a live catalog lists opencode/* models, but the harness can never be enabled because
+// no auth.json entry exists for a provider that has no credential.
+describe("keyless OpenCode provider", () => {
+  it("counts OpenCode's built-in opencode provider as usable without a credential", async () => {
+    const f = await fixture("opencode");
+    try {
+      const observe = () => observeGenericNativeProfile({ homePath: f.homePath, harness: "opencode", providerIds: ["opencode", "a"], env: {}, now });
+      expect((await observe()).observations.opencode.state).toBe("present_unverified");
+      expect((await observe()).observations.a.state).toBe("absent");
+      await rm(f.authPath);
+      const withoutAuth = await observe();
+      expect(withoutAuth.observations.opencode.state).toBe("present_unverified");
+      expect(withoutAuth.observations.a.state).toBe("unknown");
+    } finally { await f.cleanup(); }
+  });
+
+  it("keeps Pi's providers credential-bound, whatever their name", async () => {
+    const f = await fixture("pi");
+    try {
+      const result = await observeGenericNativeProfile({ homePath: f.homePath, harness: "pi", providerIds: ["opencode"], env: {}, now });
+      expect(result.observations.opencode.state).toBe("absent");
+    } finally { await f.cleanup(); }
+  });
+});
