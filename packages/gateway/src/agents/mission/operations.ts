@@ -11,6 +11,7 @@ import { createBoardService, type BoardService, type FleetSource, type JobComput
 import { bootstrapMissionDatabase, type MissionDatabase } from "./database.js";
 import { createPagesService, type PagesService } from "./pages-service.js";
 import { createRulesService, type RulesService } from "./rules-service.js";
+import { readBoardPlacements } from "./placement-inventory.js";
 
 const APP_OS_CODE: Record<AgentsErrorCode, "not_found" | "conflict" | "busy" | "unavailable" | "denied" | "too_large" | "invalid_request"> = {
   not_found: "not_found", stale_revision: "conflict", stale_approval: "conflict", wait_cycle: "conflict", conflict: "conflict", too_deep: "conflict",
@@ -29,6 +30,7 @@ export function localFleetSource(computerId: string | null, sample: () => { load
   load: os.loadavg()[0] ?? 0, cores: Math.max(1, os.cpus().length), free: os.freemem(), total: os.totalmem(),
 }), runtimeSlot = "primary"): FleetSource {
   return {
+    local: { computerId: computerId ?? "local", runtimeSlot },
     async computers() {
       const { load, cores, free, total } = sample();
       const cpuPct = Math.min(100, Math.round((load / cores) * 100));
@@ -94,6 +96,7 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
       }
       const services = await deps.services();
       if (!services) return appOsFailure("unavailable");
+      if (services.ownerId !== principal.userId) return appOsFailure("not_found");
       return { ok: true, result: await operation(services) };
     } catch (error: unknown) {
       if (error instanceof AgentsError) return appOsFailure(APP_OS_CODE[error.code] ?? "unavailable");
@@ -104,8 +107,10 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
 
   registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input)));
   registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId)));
-  registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, (s) => s.board.createGoal(s.ownerId, input)));
-  registerOperationHandler("agents.fleet.get", (p, _input, ctx) => run(p, ctx, false, (s) => s.board.fleet(s.ownerId)));
+  registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, async (s) =>
+    s.board.createGoal(s.ownerId, input, await readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
+  registerOperationHandler("agents.fleet.get", (p, _input, ctx) => run(p, ctx, false, async (s) =>
+    s.board.fleet(s.ownerId, await readBoardPlacements(p, ctx, env.NODE_ENV !== "production"))));
   registerOperationHandler("agents.moves.list", (p, _input, ctx) => run(p, ctx, false, async (s) => ({ moves: await s.board.listMoves(s.ownerId) })));
   registerOperationHandler("agents.moves.options", (p, input, ctx) => run(p, ctx, false, (s) => s.board.moveOptions(s.ownerId, input.nodeId)));
   registerOperationHandler("agents.moves.start", (p, input, ctx) => run(p, ctx, true, async (s) => ({ moves: await s.board.startMoves(s.ownerId, input) })));
