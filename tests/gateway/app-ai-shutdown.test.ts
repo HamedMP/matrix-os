@@ -63,7 +63,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     usageHistory: service("usage history"),
     heartbeat: service("heartbeat"), watchdog: service("watchdog"), proactiveHeartbeat: service("proactive"), cronService: service("cron"),
     localChatImportLifecycle: service("imports"), matrixAnthropicRuntime: service("anthropic"), matrixOpenAiRuntime: service("openai"), providerWorkflowLifecycle: service("provider workflows"),
-    backgroundChatProjection: service("projection"), slackRuntime: service("Slack"), companyBotSetup: service("company bots"), canonicalChatOrchestrator: service("chats"), botServices: service("bots"),
+    backgroundChatProjection: service("projection"), slackRuntime: service("Slack"), messagingBridge: service("messaging bridge"), companyBotSetup: service("company bots"), canonicalChatOrchestrator: service("chats"), botServices: service("bots"),
     canonicalChatRuntime: { agents: service("agents") }, gatewayCollaboration: service("collaboration"), scopeRuntimeHost: service("scope"),
     backgroundAgentRuntime: service("background agents"), codingAgentWorkspaceRuntime: service("workspaces"),
     workspaceSessionRuntimeBridge: service("workspace bridge"), terminalLiveOwnership: service("terminal"),
@@ -125,6 +125,9 @@ it("continues the actual gateway shutdown after app AI cleanup rejects", async (
   // The hourly push token sweep stops before the owner database closes.
   expect(shutdown.calls.indexOf("push.dispose")).toBeGreaterThan(-1);
   expect(shutdown.calls.indexOf("push.dispose")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
+  // Bridged chat sync writes through the owner database; it stops first.
+  expect(shutdown.calls.indexOf("messaging bridge.close")).toBeGreaterThan(-1);
+  expect(shutdown.calls.indexOf("messaging bridge.close")).toBeLessThan(shutdown.calls.indexOf("app database.destroy"));
   expect(shutdown.calls.at(-1)).toBe("HTTP.close");
   expect(shutdown.calls.slice(0, 3)).toEqual(["native Claude.beginShutdown", "managed feature restart.close", "GitHub developer setup.close"]);
 });
