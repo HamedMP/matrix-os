@@ -12,3 +12,6 @@ export const InStudioPaneContext = createContext(false);
  * right, split below, maximize) there through TerminalView's `controlsHost`. Null until the header mounts.
  */
 export const StudioPaneControlsHostContext = createContext<HTMLElement | null>(null);
+
+/** Herdr Cmd+F in a Studio terminal: bumped per request; TerminalView opens its find bar when it grows. */
+export const StudioPaneFindRequestContext = createContext(0);

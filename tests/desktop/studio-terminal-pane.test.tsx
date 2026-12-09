@@ -8,8 +8,8 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
-  default: ({ controlsHost }: { controlsHost?: HTMLElement | null }) => (
-    <div data-testid="terminal" data-controls={controlsHost === undefined ? "floating" : controlsHost ? "header" : "none"} />
+  default: ({ controlsHost, findRequest }: { controlsHost?: HTMLElement | null; findRequest?: number }) => (
+    <div data-testid="terminal" data-controls={controlsHost === undefined ? "floating" : controlsHost ? "header" : "none"} data-find={String(findRequest)} />
   ),
 }));
 
@@ -55,5 +55,19 @@ describe("Studio terminal pane header (D42)", () => {
     cleanup();
     render(<TabPane tab={tab} active />);
     expect(screen.getByTestId("terminal")).toHaveAttribute("data-controls", "floating");
+  });
+
+  // Herdr Cmd+F: the Studio pane's find request reaches the terminal, which opens its find bar.
+  it("hands the Cmd+F request to the terminal in a Studio pane only", () => {
+    const tab = { id: "t1", kind: "terminal", title: "main", sessionName: "main:t1" } as Tab;
+    render(
+      <InStudioPaneContext.Provider value>
+        <StudioTerminalPane title="main" computer={computer} onClose={vi.fn()} findRequest={2}><TabPane tab={tab} active /></StudioTerminalPane>
+      </InStudioPaneContext.Provider>,
+    );
+    expect(screen.getByTestId("terminal")).toHaveAttribute("data-find", "2");
+    cleanup();
+    render(<TabPane tab={tab} active />);
+    expect(screen.getByTestId("terminal")).toHaveAttribute("data-find", "undefined");
   });
 });
