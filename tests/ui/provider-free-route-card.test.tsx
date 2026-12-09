@@ -52,7 +52,10 @@ describe.each([
     const card = connectionCard();
     for (const text of ["Provider account", "OpenCode account", "Usage unavailable"]) expect(within(card).queryByText(text)).toBeNull();
     for (const name of ["Change account", "Check account again", "Disconnect"]) expect(screen.queryByRole("button", { name })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    const turnOff = screen.getByRole("button", { name: "Turn off" });
+    // A row action, styled like the others, not a bare text link (fid-settings on dev).
+    expect(turnOff).toHaveClass("matrix-ap-button");
+    fireEvent.click(turnOff);
     await waitFor(() => expect(mutate).toHaveBeenCalledExactlyOnceWith({ type: "set_harness_enabled", harnessInstanceId: "harness_opencode", enabled: false }));
     expect(screen.queryByRole("dialog")).toBeNull();
   });

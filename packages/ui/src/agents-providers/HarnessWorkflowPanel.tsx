@@ -288,7 +288,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
         {connected && onDisconnect && keyless ? (
           <button
             type="button"
-            className="matrix-ap-link-button"
+            className="matrix-ap-button"
             disabled={disabled || pending || connecting || reconciling}
             onClick={() => void run(async (signal) => {
               if ((await onDisconnect()) === false) throw new Error("turn off failed");

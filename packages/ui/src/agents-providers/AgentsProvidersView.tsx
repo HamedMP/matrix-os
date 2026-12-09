@@ -416,7 +416,7 @@ function VerifiedAgentsProvidersView({
                     disabled={mutationsDisabled || workflowPermission === "forbidden" || !onRefreshForConnection}
                     onClick={() => void connectSaved()}>{isKeylessNativeHarnessRoute(harness, source) ? "Turn on" : "Connect saved connection"}</button> : null}
                 {!guided && harness.harness !== "codex" && (harness.configuredEnabled ?? harness.enabled) && supports("set_harness_enabled") ?
-                  <RetainedHarnessAction scopeKey={`${harness.harness}:${harness.id}:disconnect`} scopeOwner={workflowClient} label={isKeylessNativeHarnessRoute(harness, source) ? "Turn off" : "Disconnect"} disabled={mutationsDisabled || workflowPermission === "forbidden"}
+                  <RetainedHarnessAction scopeKey={`${harness.harness}:${harness.id}:disconnect`} scopeOwner={workflowClient} label={isKeylessNativeHarnessRoute(harness, source) ? "Turn off" : "Disconnect"} appearance={isKeylessNativeHarnessRoute(harness, source) ? "button" : "link"} disabled={mutationsDisabled || workflowPermission === "forbidden"}
                     action={() => onMutate({ type: "set_harness_enabled", harnessInstanceId: harness.id, enabled: false })}
                     onSuccess={refreshSettings} /> : null}
                 {!guided && harness.installState === "installed" ? <details className="matrix-ap-advanced"><summary>Advanced configuration</summary>
