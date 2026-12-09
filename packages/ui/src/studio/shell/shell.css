@@ -195,17 +195,19 @@
 
 /* Tab bar `3097:51103` and tab `3031:481` */
 .st-tabbar {
-  height: var(--studio-size-titlebar); display: flex; align-items: center; gap: 2px; padding: 0 6px; min-width: 0;
+  height: var(--studio-size-titlebar); display: flex; align-items: center; gap: 2px; padding: 0 4px; min-width: 0;
   -webkit-app-region: drag;
 }
 .st-tabbar-scroll { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .st-tabbar > * { -webkit-app-region: no-drag; }
 .st-tabbar-spacer { flex: 1; min-width: 12px; -webkit-app-region: drag; }
 .st-tab {
-  display: inline-flex; align-items: center; gap: 6px; height: var(--studio-size-tab); padding: 0 6px 0 10px; border-radius: var(--studio-radius-md);
+  display: inline-flex; align-items: center; gap: 6px; height: var(--studio-size-tab); padding: 0 6px 0 8px; border-radius: var(--studio-radius-md);
   max-width: 220px; min-width: 0; flex: none; border: 0; background: transparent; color: var(--studio-text-muted); cursor: pointer;
-  font: var(--studio-text-body); letter-spacing: var(--studio-text-body-tracking);
+  font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking);
 }
+/* Tab · computer `3431:237266`: close shows on the active tab and on hover/focus only. */
+.st-tab:not([data-selected="true"]):not(:hover):not(:focus-within) .st-tab-close { display: none; }
 .st-tab:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
 .st-tab[data-selected="true"] { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
 .st-tab svg { width: 14px; height: 14px; flex: none; }
