@@ -4,7 +4,10 @@ import { CanonicalChatIdSchema } from "@matrix-os/contracts";
 import { GetStartedAnswersProvider, GettingStartedVisibilityProvider, resolveRecipeHandoff, type ChatCollaborationView } from "@matrix-os/ui";
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useAuth, useUser } from "@clerk/nextjs";
-import { HostedChatDefaultsSession } from "./settings/sections/chat-defaults-session";
+import { HostedChatDefaultsSession, useHostedSettingsSession } from "./settings/sections/chat-defaults-session";
+import { WebComputerBindingProvider } from "./settings/sections/WebComputerBindingProvider";
+import { useWebStudioV2Chat } from "./chat/use-web-studio-v2-chat";
+import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { useTheme } from "@/hooks/useTheme";
 import { useDesktopConfig } from "@/hooks/useDesktopConfig";
 import { useSourceChatBrowserEntry } from "@/hooks/useSourceChatBrowserEntry";
@@ -109,9 +112,15 @@ function ManagedShellHome(props: ShellHomeProps) {
 function ClerkShellHome(props: ShellHomeProps) {
   const { userId, sessionId } = useAuth();
   const { user } = useUser();
+  const session = useHostedSettingsSession({ userId, sessionId });
+  const [gatewayUrl] = useState(getGatewayUrl);
+  const studioChat = useWebStudioV2Chat();
+  const studioLifecycle = useStudioLifecycleEnabled();
   const ownerIdentity = user?.primaryEmailAddress?.emailAddress ?? userId ?? "signed-in-user";
   return <HostedChatDefaultsSession userId={userId} sessionId={sessionId}>
-    <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
+    <WebComputerBindingProvider enabled={studioLifecycle || studioChat === true} gatewayUrl={gatewayUrl} ownerId={userId} session={session}>
+      <ShellHomeContent {...props} userId={userId} sessionId={sessionId} ownerIdentity={ownerIdentity} />
+    </WebComputerBindingProvider>
   </HostedChatDefaultsSession>;
 }
 
