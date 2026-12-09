@@ -205,3 +205,7 @@
 .chat-archive-page[data-studio] .chat-archive-row time { width: 110px; flex: none; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .chat-archive-page[data-studio] .chat-archive-row-actions { display: flex; gap: 12px; }
 .chat-archive-page[data-studio] .chat-archive-row:hover time { display: block; }
+
+/* Figma 3b.2/3b.3 chat header: the title is 13/18 medium. Hosts may put a rename button with its own type size in the
+   subheader title slot; the slot's type wins. */
+.st-surface-subheader-title :is(div, span, button) { font: inherit; letter-spacing: inherit; }
