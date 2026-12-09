@@ -5,6 +5,7 @@ import { ArrowRight, X } from "lucide-react";
 import { formatFileSize } from "./file-presentation";
 import { transferEta, type ConflictAction, type ConflictQuestion, type TransferProgress, type TransferResult } from "./transfer-relay";
 import { Button } from "../Button";
+import { IconButton } from "../studio/primitives/IconButton";
 import { Dialog } from "../Dialog";
 import { DialogFooter } from "../DialogFooter";
 import { DialogTitle } from "../DialogTitle";
@@ -32,12 +33,12 @@ export function TransferPanel({ from, to, move, progress, result, onCancel, onDi
     : progress && progress.totalEntries > 0 ? Math.round((progress.doneEntries / progress.totalEntries) * 100) : 0;
   const eta = progress ? transferEta(progress, Date.now()) : null;
   return (
-    <div role="status" aria-label="Transfer" data-files-transfer className="absolute bottom-3 right-3 z-10 w-[320px] rounded-xl border p-3 text-[12px] shadow-lg"
+    <div role="status" aria-label="Transfer" data-files-transfer className="absolute bottom-3 right-3 z-10 w-[380px] rounded-xl border p-3 text-[12px] shadow-lg"
       style={{ background: "var(--bg-surface, #fff)", borderColor: "var(--border-subtle, rgba(0,0,0,.1))" }}>
-      <div className="flex items-center gap-1.5 font-medium">
-        <span className="truncate">{from}</span><ArrowRight size={12} aria-hidden="true" /><span className="truncate">{to}</span>
-        <span className="ml-auto opacity-60">{move ? "Moving" : "Copying"}</span>
-        {result ? <button type="button" aria-label="Dismiss" onClick={onDismiss}><X size={12} /></button> : null}
+      <div data-transfer-title="" className="flex min-w-0 items-center gap-1 font-medium">
+        <span className="shrink-0">{move ? "Moving" : "Copying"}{progress && progress.totalEntries > 0 ? ` ${count(progress.totalEntries, "item", "items")}` : ""} ·</span>
+        <span className="truncate">{from}</span><ArrowRight size={12} aria-hidden="true" className="shrink-0" /><span className="truncate">{to}</span>
+        {result ? <span className="ml-auto"><IconButton icon={X} label="Dismiss" onClick={onDismiss} /></span> : null}
       </div>
       {result ? (
         <p className="mt-1.5" data-transfer-result={result.status}>
@@ -47,13 +48,12 @@ export function TransferPanel({ from, to, move, progress, result, onCancel, onDi
         </p>
       ) : (
         <>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: "var(--bg-hover, rgba(0,0,0,.08))" }}>
-            <div className="h-full rounded-full" style={{ width: `${percent}%`, background: "var(--accent, #2563eb)" }} />
+          <div data-transfer-track="" className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: "var(--bg-hover, rgba(0,0,0,.08))" }}>
+            <div data-transfer-bar="" className="h-full rounded-full bg-[var(--accent,#2563eb)]" style={{ width: `${percent}%` }} />
           </div>
-          <div className="mt-1.5 flex items-center gap-2 opacity-70">
-            <span>{percent}% · {progress ? `${formatFileSize(progress.doneBytes, "file")} of ${formatFileSize(progress.totalBytes, "file")}` : "Preparing…"}</span>
-            {eta !== null ? <span>· about {eta} s left</span> : null}
-            <button type="button" className="ml-auto rounded border px-2 py-0.5" onClick={onCancel}>Cancel</button>
+          <div className="mt-1.5 flex items-center gap-2">
+            <span data-transfer-meta="" className="opacity-70">{percent}% · {progress ? `${formatFileSize(progress.doneBytes, "file")} of ${formatFileSize(progress.totalBytes, "file")}` : "Preparing…"}{eta !== null ? ` · ${eta} s left` : ""}</span>
+            <Button tone="studio" variant="ghost" size="sm" className="ml-auto" onClick={onCancel}>Cancel</Button>
           </div>
         </>
       )}
@@ -78,9 +78,9 @@ export function ConflictDialog({ question, destName, onAnswer }: {
         Apply to all {question.remaining}
       </label>
       <DialogFooter>
-        <Button variant="secondary" onClick={() => onAnswer("skip", applyToAll)}>Skip</Button>
-        <Button variant="secondary" onClick={() => onAnswer("keep_both", applyToAll)}>Keep both</Button>
-        <Button onClick={() => onAnswer("replace", applyToAll)}>Replace</Button>
+        <Button tone="studio" variant="ghost" size="sm" onClick={() => onAnswer("skip", applyToAll)}>Skip</Button>
+        <Button tone="studio" variant="outline" size="sm" onClick={() => onAnswer("keep_both", applyToAll)}>Keep both</Button>
+        <Button tone="studio" variant="primary" size="sm" onClick={() => onAnswer("replace", applyToAll)}>Replace</Button>
       </DialogFooter>
     </Dialog>
   );

@@ -154,3 +154,26 @@
 
 /* Get info facts 36.3: 78 px muted labels, 8 px row gap. */
 [data-studio-v2] [data-files-preview-facts] { grid-template-columns: 78px 1fr; row-gap: 8px; }
+
+/* States 36.8: 40 px round badge (sunken, info, warning, failed tint), heading, muted line. */
+[data-studio-v2] [data-files-state] { gap: 8px; }
+[data-studio-v2] [data-files-state-badge] {
+  display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin-bottom: 4px;
+  border-radius: var(--studio-radius-full); background: var(--studio-surface-sunken); color: var(--studio-text-muted); opacity: 1;
+}
+[data-studio-v2] [data-files-state-badge] svg { width: 18px; height: 18px; }
+[data-studio-v2] [data-files-state="info"] [data-files-state-badge] { background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
+[data-studio-v2] [data-files-state="warning"] [data-files-state-badge] { background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); }
+[data-studio-v2] [data-files-state="danger"] [data-files-state-badge] { background: var(--studio-tint-failed); color: var(--studio-tint-text-failed); }
+[data-studio-v2] [data-files-state-title] { font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); color: var(--studio-text-primary); }
+[data-studio-v2] [data-files-state-body] { max-width: 220px; font: var(--studio-text-small); color: var(--studio-text-muted); opacity: 1; }
+
+/* Copy progress 36.5: 380 px raised card, info bar on a sunken track, ghost Cancel. */
+[data-studio-v2] [data-files-transfer] {
+  padding: 12px; border-radius: var(--studio-radius-lg); border-color: var(--studio-border-default);
+  background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float);
+}
+[data-studio-v2] [data-transfer-title] { font: var(--studio-text-small-medium); color: var(--studio-text-primary); }
+[data-studio-v2] [data-transfer-track] { height: 6px; background: var(--studio-surface-sunken); }
+[data-studio-v2] [data-transfer-bar] { background: var(--studio-status-info); }
+[data-studio-v2] [data-transfer-meta] { font: var(--studio-text-caption); color: var(--studio-text-muted); opacity: 1; }

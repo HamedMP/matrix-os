@@ -11,6 +11,7 @@ import {
   Folder,
   GalleryHorizontal,
   HardDrive,
+  Lock,
   Home,
   LayoutGrid,
   Laptop,
@@ -48,6 +49,7 @@ import { BatchRenameDialog } from "./BatchRenameDialog";
 import { FilesWindowTopRow, useFolderTabs } from "./FilesWindowTopRow";
 import { IconButton } from "../studio/primitives/IconButton";
 import { SidebarSearch } from "../studio/primitives/SidebarSearch";
+import { Button } from "../Button";
 
 export const FILES_ROW_HEIGHT = 28;
 /** Figma 36.1 list columns: name, Kind 90, Size 70, Modified 110. */
@@ -114,12 +116,13 @@ function SidebarSection({ title, children }: { title: string; children: ReactNod
   );
 }
 
-function FilesState({ icon, headline, body, action }: { icon: ReactNode; headline: string; body?: string; action?: ReactNode }) {
+/** Figma 36.8 states: a 40 px tinted badge, heading, one muted line, an optional small button. */
+function FilesState({ icon, headline, body, action, tone = "neutral" }: { icon: ReactNode; headline: string; body?: string; action?: ReactNode; tone?: "neutral" | "info" | "warning" | "danger" }) {
   return (
-    <div role="status" className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-      <span className="opacity-50">{icon}</span>
-      <p className="text-[14px] font-medium">{headline}</p>
-      {body ? <p className="max-w-[320px] text-[13px] opacity-60">{body}</p> : null}
+    <div role="status" data-files-state={tone} className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+      <span data-files-state-badge="" className="opacity-50">{icon}</span>
+      <p data-files-state-title="" className="text-[14px] font-medium">{headline}</p>
+      {body ? <p data-files-state-body="" className="max-w-[320px] text-[13px] opacity-60">{body}</p> : null}
       {action}
     </div>
   );
@@ -314,7 +317,7 @@ function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", 
     case "offline":
       return { headline: `${computer.name} is offline`, body: "Showing the last files we saw. They may be out of date." };
     case "no_access":
-      return { headline: `No access on ${computer.name}`, body: "This folder can't be opened with your account." };
+      return { headline: "You don't have access", body: `This folder on ${computer.name} can't be opened with your account.` };
     case "not_found":
       return { headline: "This folder isn't there anymore", body: `It may have been moved or deleted on ${computer.name}.` };
     case "unavailable":
@@ -358,8 +361,8 @@ function ListingBody({
     const copy = errorCopy(listing.code, computer);
     const action = (
       <div className="flex gap-2">
-        <button type="button" className="rounded-md border px-3 py-1 text-[13px]" onClick={onRetry}><RotateCw size={12} aria-hidden="true" className="mr-1 inline" />Try again</button>
-        {listing.code === "offline" && onReconnect ? <button type="button" className="rounded-md border px-3 py-1 text-[13px]" onClick={() => onReconnect(computer)}>Reconnect</button> : null}
+        <Button tone="studio" variant="outline" size="sm" onClick={onRetry}><RotateCw size={12} aria-hidden="true" />Try again</Button>
+        {listing.code === "offline" && onReconnect ? <Button tone="studio" variant="outline" size="sm" onClick={() => onReconnect(computer)}>Reconnect</Button> : null}
       </div>
     );
     if (listing.code === "offline" && listing.cached && listing.cached.length > 0) {
@@ -373,7 +376,9 @@ function ListingBody({
         </div>
       );
     }
-    return <FilesState icon={listing.code === "offline" ? <WifiOff size={28} /> : <Folder size={28} />} headline={copy.headline} body={copy.body} action={action} />;
+    const tone = listing.code === "offline" ? "warning" : listing.code === "no_access" ? "danger" : "neutral";
+    const glyph = listing.code === "offline" ? <WifiOff size={28} /> : listing.code === "no_access" ? <Lock size={28} /> : <Folder size={28} />;
+    return <FilesState tone={tone} icon={glyph} headline={copy.headline} body={copy.body} action={action} />;
   }
   if (listing.entries.length === 0) {
     return <FilesState icon={<Folder size={28} />} headline="This folder is empty" body="Drop files here, or ask an agent to create some." />;
