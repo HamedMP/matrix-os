@@ -1,0 +1,107 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'kysely';
+import { StoreOrgStoreSchema } from '../../../packages/contracts/src/store/index.js';
+import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import { decideOrgRequest, getOrgStore, orgInstallGate, requestOrgApproval, storeScopeDigest } from '../../../packages/platform/src/store/org-store.js';
+import { bootstrapPlatformOrganizationDatabase } from '../../../packages/platform/src/organizations/database.js';
+import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
+
+let db: PlatformDB;
+const NOW = '2026-12-08T03:00:00.000Z';
+type Capability = { id: string; actions: string[] };
+
+async function listing(id: string, capabilities: Capability[], overrides: { visibility?: 'public' | 'org' | 'link'; status?: 'draft' | 'live' | 'removed'; owner?: string | null } = {}) {
+  const publisher = `p-${overrides.owner ?? 'none'}`;
+  await db.executor.insertInto('store_publishers').values({ id: publisher, owner_clerk_id: overrides.owner ?? null, display_name: 'Sam', kind: 'person', org_id: null, created_at: NOW }).onConflict(oc => oc.column('id').doNothing()).execute();
+  await db.executor.insertInto('store_listings').values({ id, publisher_id: publisher, slug: id, name: id, tagline: 't', description: 'd', category: 'work', icon: '{"type":"system","slug":"app"}', accent: null, works_with: '[]', highlights: '[]', visibility: overrides.visibility ?? 'public', status: overrides.status ?? 'live', live_version_id: `${id}@1`, org_id: null, link_token_hash: null, published_at: NOW, created_at: NOW, updated_at: NOW }).execute();
+  await version(id, 1, capabilities, 'live');
+}
+
+async function version(listingId: string, n: number, capabilities: Capability[], state: 'checks' | 'in_review' | 'live' | 'rejected' | 'withdrawn') {
+  const id = `${listingId}@${n}`;
+  await db.executor.insertInto('store_listing_versions').values({ id, listing_id: listingId, version: `1.${n - 1}.0`, manifest: '{}', capabilities: JSON.stringify(capabilities), state, submitted_at: NOW, decided_at: NOW, min_matrix_version: null, artifact_sha256: null, artifact_bytes: null, signature: null, signing_key_id: null, scrub_summary: null, release_notes: null }).execute();
+  return id;
+}
+
+/** What goLive does: the new release is live and the one before it is withdrawn. */
+async function release(listingId: string, n: number, capabilities: Capability[]) {
+  await db.executor.updateTable('store_listing_versions').set({ state: 'withdrawn' }).where('listing_id', '=', listingId).where('state', '=', 'live').execute();
+  const id = await version(listingId, n, capabilities, 'live');
+  await db.executor.updateTable('store_listings').set({ live_version_id: id }).where('id', '=', listingId).execute();
+  return id;
+}
+
+const ask = (listingId: string, userId = 'user_maya') => requestOrgApproval(db, { userId, userName: userId.slice(5), orgId: 'org_acme', listingId, reason: '' });
+const queued = async (requestId: string) => {
+  const store = StoreOrgStoreSchema.parse(await getOrgStore(db, 'user_rosa', 'org_acme'));
+  const request = store.queue.find(r => r.id === requestId);
+  if (!request) throw new Error('the request is not in the admin queue');
+  return request;
+};
+const gate = (listingId: string, versionId?: string, userId = 'user_maya') => orgInstallGate(db, userId, 'org_acme', listingId, versionId);
+
+beforeAll(async () => {
+  ({ db } = await createTestPlatformDb({ serializeTransactions: true }));
+  await bootstrapPlatformOrganizationDatabase(db.kysely as never);
+  for (const [org, name] of [['org_acme', 'Acme Studio'], ['org_other', 'Other Works']]) {
+    await sql`INSERT INTO organizations (organization_id, name, slug, ai_submission, lifecycle, source_updated_at) VALUES (${org}, ${name}, ${org}, 'members', 'active', now())`.execute(db.executor);
+  }
+  for (const [org, actor, role] of [['org_acme', 'user_rosa', 'org:admin'], ['org_acme', 'user_maya', 'org:member'], ['org_acme', 'user_ben', 'org:member'], ['org_other', 'user_eve', 'org:member']]) {
+    await sql`INSERT INTO organization_memberships (organization_id, actor_id, membership_id, role, state, membership_epoch, source_updated_at) VALUES (${org}, ${actor}, ${`m_${org}_${actor}`}, ${role}, 'active', 1, now())`.execute(db.executor);
+  }
+}, 60_000);
+afterAll(async () => { await destroyTestPlatformDb(db); });
+
+// Codex r7 P0-2. Outcome: an org admin approves exactly the access they were shown.
+// Fault: the request kept and showed the first 32 scopes while the approval granted every scope of
+// the release, so mail access declared after the 32nd was approved without ever being displayed.
+describe('an org approval is for the whole scope set the admin was shown (R-OR-3, R-OR-5)', () => {
+  const many = (service: string) => Array.from({ length: 16 }, (_, i) => `list_item_${String(i).padStart(2, '0')}`).map(action => ({ service, action }));
+  // 32 harmless scopes are declared first; the mail scope is the 33rd.
+  const WIDE: Capability[] = [
+    { id: 'notion', actions: many('notion').map(s => s.action) },
+    { id: 'linear', actions: many('linear').map(s => s.action) },
+    { id: 'gmail', actions: ['send_email'] },
+  ];
+
+  it('shows the admin every scope of the requested release, with the release and a digest of the set', async () => {
+    await listing('wide-reach', WIDE);
+    const request = await queued((await ask('wide-reach')).id);
+    expect(request.scopes).toHaveLength(33);
+    expect(request.scopes).toContain('gmail.send_email');
+    expect(request).toMatchObject({ versionId: 'wide-reach@1', version: '1.0.0', scopesDigest: storeScopeDigest(request.scopes) });
+  });
+
+  it('refuses an approval that does not name the release and the scopes shown', async () => {
+    const request = await queued((await ask('wide-reach')).id);
+    const base = { userId: 'user_rosa', orgId: 'org_acme', requestId: request.id, baseRevision: request.revision, decision: 'approved' as const };
+    await expect(decideOrgRequest(db, base)).rejects.toMatchObject({ code: 'invalid_request' });
+    // The digest of the 32 scopes an older screen displayed is not the digest of the release.
+    await expect(decideOrgRequest(db, { ...base, versionId: 'wide-reach@1', scopesDigest: storeScopeDigest(request.scopes.filter(s => !s.startsWith('gmail.'))) })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(decideOrgRequest(db, { ...base, versionId: 'wide-reach@9', scopesDigest: request.scopesDigest })).rejects.toMatchObject({ code: 'conflict' });
+    expect((await queued(request.id)).status).toBe('pending');
+    expect((await gate('wide-reach')).decision).toBe('approval_required');
+  });
+
+  it('refuses a request whose stored scopes are not the whole set of its release', async () => {
+    await listing('short-list', WIDE);
+    const { id } = await ask('short-list');
+    const shown = (await queued(id)).scopes.filter(s => !s.startsWith('gmail.'));
+    // A row written with a prefix of the scopes: the admin sees 32 and approves what they see.
+    await db.executor.updateTable('org_store_requests').set({ scopes: JSON.stringify(shown) }).where('id', '=', id).execute();
+    const request = await queued(id);
+    expect(request.scopes).toEqual(shown);
+    await expect(decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: id, baseRevision: request.revision, decision: 'approved', versionId: 'short-list@1', scopesDigest: request.scopesDigest }))
+      .rejects.toMatchObject({ code: 'conflict' });
+    expect((await gate('short-list')).decision).toBe('approval_required');
+    // Declining needs no scopes.
+    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: id, baseRevision: request.revision, decision: 'declined' })).toMatchObject({ status: 'declined' });
+  });
+
+  it('approves the release once the admin answers for the set they were shown', async () => {
+    const request = await queued((await ask('wide-reach')).id);
+    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: request.id, baseRevision: request.revision, decision: 'approved', versionId: request.versionId!, scopesDigest: request.scopesDigest }))
+      .toMatchObject({ status: 'approved', versionId: 'wide-reach@1' });
+    expect((await gate('wide-reach')).decision).toBe('instant');
+  });
+});

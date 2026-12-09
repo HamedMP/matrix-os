@@ -1,6 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import {
+  STORE_SCOPE_SET_MAX,
   STORE_ORG_PENDING_MAX,
   STORE_ORG_REQUEST_TTL_MS,
   StoreError,
@@ -46,15 +47,19 @@ async function requireRole(db: PlatformDB, userId: string, orgId: string, needAd
   return role;
 }
 
+/** A stored scope set, whole: a request's and an approval's are both complete, never a prefix. */
 function parseScopes(raw: unknown): string[] {
   const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string').slice(0, 32) : [];
+  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string').slice(0, STORE_SCOPE_SET_MAX) : [];
 }
 
-/** An approval's whole scope set (a request's `scopes` are the first 32, for display). */
-function approvedScopes(raw: unknown): string[] {
-  const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
+/**
+ * Identifies one scope set, whatever order it is given in. A request carries the digest of the
+ * scopes it shows; an approval must echo it, and it must be the digest of the release's whole set
+ * (decideOrgRequest).
+ */
+export function storeScopeDigest(scopes: readonly string[]): string {
+  return createHash('sha256').update(`matrix-store-scopes/1\0${JSON.stringify([...new Set(scopes)].sort())}`).digest('hex');
 }
 
 function capabilitiesOf(raw: unknown): { id: string; actions: string[] }[] {
@@ -70,7 +75,8 @@ export async function getOrgStore(db: PlatformDB, userId: string, orgId: string,
   const members = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM organization_memberships WHERE organization_id = ${orgId} AND state = 'active'`.execute(db.executor);
   const policy = await db.executor.selectFrom('org_store_policies').selectAll().where('org_id', '=', orgId).executeTakeFirst();
   let queueQuery = db.executor.selectFrom('org_store_requests as r').innerJoin('store_listings as l', 'l.id', 'r.listing_id')
-    .select(['r.id', 'r.listing_id', 'l.name', 'r.requester_name', 'r.requester_clerk_id', 'r.reason', 'r.scopes', 'r.status', 'r.revision', 'r.created_at'])
+    .leftJoin('store_listing_versions as v', join => join.onRef('v.id', '=', 'r.version_id').onRef('v.listing_id', '=', 'r.listing_id'))
+    .select(['r.id', 'r.listing_id', 'l.name', 'r.requester_name', 'r.requester_clerk_id', 'r.reason', 'r.scopes', 'r.status', 'r.revision', 'r.created_at', 'v.id as version_id', 'v.version'])
     .where('r.org_id', '=', orgId).where('r.status', '=', 'pending');
   if (role !== 'admin') queueQuery = queueQuery.where('r.requester_clerk_id', '=', userId);
   const queue = await queueQuery.orderBy('r.created_at', 'asc').limit(20).execute();
@@ -79,8 +85,11 @@ export async function getOrgStore(db: PlatformDB, userId: string, orgId: string,
   return {
     org: { id: orgId, name: org?.name ?? orgId }, role, memberCount: members.rows[0]?.n ?? 0,
     policy: policy?.install_policy ?? 'low_risk_instant', policyRevision: policy?.revision ?? 1,
-    queue: queue.map(r => ({ id: r.id, listingId: r.listing_id, listingName: r.name, requester: r.requester_name || 'A member', reason: r.reason,
-      scopes: parseScopes(r.scopes), status: r.status, revision: r.revision, createdAt: r.created_at })),
+    queue: queue.map(r => {
+      const scopes = parseScopes(r.scopes);
+      return { id: r.id, listingId: r.listing_id, listingName: r.name, requester: r.requester_name || 'A member', reason: r.reason,
+        versionId: r.version_id, version: r.version, scopes, scopesDigest: storeScopeDigest(scopes), status: r.status, revision: r.revision, createdAt: r.created_at };
+    }),
     approved: approved.map(a => ({ listingId: a.listing_id, name: a.name, enabled: a.enabled, revision: a.revision })),
   };
 }
@@ -107,7 +116,8 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
     if (!listing) throw new StoreError('not_found');
     const pending = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM org_store_requests WHERE org_id = ${input.orgId} AND status = 'pending'`.execute(trx.executor);
     if ((pending.rows[0]?.n ?? 0) >= STORE_ORG_PENDING_MAX) throw new StoreError('busy');
-    const scopes = capabilitiesOf(listing.capabilities).flatMap(c => c.actions.map(a => `${c.id}.${a}`)).slice(0, 32);
+    // Everything the release declares: the admin is shown all of it (never a prefix).
+    const scopes = storeScopeSet(capabilitiesOf(listing.capabilities));
     const id = randomUUID();
     const inserted = await trx.executor.insertInto('org_store_requests').values({
       id, org_id: input.orgId, requester_clerk_id: input.userId, requester_name: input.userName.slice(0, 80), listing_id: input.listingId,
@@ -122,28 +132,41 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
   });
 }
 
-/** An admin decision is applied exactly once with the request status and, on approval, the approval row (R-OR-4/R-OR-5). */
-export async function decideOrgRequest(db: PlatformDB, input: { userId: string; orgId: string; requestId: string; baseRevision: number; decision: 'approved' | 'declined'; now?: Date }): Promise<{ status: string }> {
+/**
+ * An admin decision is applied exactly once with the request status and, on approval, the approval
+ * row (R-OR-4/R-OR-5).
+ *
+ * An approval is for the release the request was made for and for exactly the scopes the admin was
+ * shown. The admin's answer names both (`versionId`, `scopesDigest`); without them it is
+ * `invalid_request`. It is `conflict`, and nothing changes, unless all of these are one set:
+ * - the scopes the request stores (what the queue displays),
+ * - the scopes the admin answered for (the digest),
+ * - everything the release declares.
+ * So no scope is approved that was not displayed. A request that names no release (from before
+ * requests did) cannot be approved. A release published since the request is not what the admin
+ * was shown: the gate judges it against these scopes.
+ */
+export async function decideOrgRequest(db: PlatformDB, input: { userId: string; orgId: string; requestId: string; baseRevision: number; decision: 'approved' | 'declined'; versionId?: string; scopesDigest?: string; now?: Date }): Promise<{ status: 'approved' | 'declined'; versionId: string | null }> {
   await requireRole(db, input.userId, input.orgId, true);
+  if (input.decision === 'approved' && (input.versionId === undefined || input.scopesDigest === undefined)) throw new StoreError('invalid_request');
   return db.transaction(async trx => {
     const updated = await trx.executor.updateTable('org_store_requests')
       .set({ status: input.decision, decided_by: input.userId, decided_at: (input.now ?? new Date()).toISOString(), revision: sql`revision + 1` })
       .where('id', '=', input.requestId).where('org_id', '=', input.orgId).where('status', '=', 'pending').where('revision', '=', input.baseRevision)
       .returning(['listing_id', 'version_id', 'scopes']).executeTakeFirst();
     if (!updated) throw new StoreError('conflict');
-    if (input.decision === 'approved') {
-      // The approval is for the release the request was made for, with everything that release
-      // declares. A release published since then is not what the admin was shown: it is judged
-      // against these scopes by the gate. A request from before releases were recorded approves
-      // only the scopes it listed.
-      const reviewed = updated.version_id === null ? undefined : await trx.executor.selectFrom('store_listing_versions').select('capabilities')
-        .where('id', '=', updated.version_id).where('listing_id', '=', updated.listing_id).executeTakeFirst();
-      const scopes = JSON.stringify(reviewed ? storeScopeSet(capabilitiesOf(reviewed.capabilities)) : parseScopes(updated.scopes));
-      const versionId = reviewed ? updated.version_id : null;
-      await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: versionId, scopes })
-        .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: versionId, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
-    }
-    return { status: input.decision };
+    if (input.decision === 'declined') return { status: input.decision, versionId: updated.version_id };
+    const reviewed = updated.version_id === null ? undefined : await trx.executor.selectFrom('store_listing_versions').select(['id', 'capabilities'])
+      .where('id', '=', updated.version_id).where('listing_id', '=', updated.listing_id).executeTakeFirst();
+    if (!reviewed || reviewed.id !== input.versionId) throw new StoreError('conflict');
+    const declared = storeScopeSet(capabilitiesOf(reviewed.capabilities));
+    if (declared.length > STORE_SCOPE_SET_MAX) throw new StoreError('conflict');
+    const digest = storeScopeDigest(declared);
+    if (digest !== input.scopesDigest || digest !== storeScopeDigest(parseScopes(updated.scopes))) throw new StoreError('conflict');
+    const scopes = JSON.stringify(declared);
+    await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: reviewed.id, scopes })
+      .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: reviewed.id, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+    return { status: input.decision, versionId: reviewed.id };
   });
 }
 
@@ -186,7 +209,7 @@ export async function orgInstallGate(db: PlatformDB, userId: string, orgId: stri
   const { risk, reasons } = classifyStoreRisk(capabilities);
   const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
   const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
-  const covered = new Set(approval?.enabled === true ? approvedScopes(approval.scopes) : []);
+  const covered = new Set(approval?.enabled === true ? parseScopes(approval.scopes) : []);
   const approved = approval?.enabled === true && scopes.every(scope => covered.has(scope));
   return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: judged.id, scopes };
 }

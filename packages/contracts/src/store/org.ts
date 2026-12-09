@@ -52,13 +52,28 @@ export const StoreOrgGateAnswerSchema = z.strictObject({
 export type StoreOrgGateAnswer = z.infer<typeof StoreOrgGateAnswerSchema>;
 export const StoreVersionIdSchema = z.string().min(1).max(120);
 
+/** The most scopes one release can declare: 8 services with 16 actions each (StoreWorksWithSchema). */
+export const STORE_SCOPE_SET_MAX = 128;
+/** SHA-256 over a release's whole scope set, as the platform computes it (hex). */
+export const StoreScopeDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+/**
+ * A member's request, for one release of a listing. `scopes` is that release's complete scope set
+ * (never a prefix): an admin must be shown all of it before approving. `scopesDigest` identifies
+ * exactly that set, and an approval echoes it with `versionId` (StoreOrgActionSchema `decide`).
+ * `versionId` and `version` are null only on a request from before requests named a release; such
+ * a request can be declined, not approved.
+ */
 export const StoreOrgRequestSchema = z.strictObject({
   id: z.uuid(),
   listingId: StoreListingIdSchema,
   listingName: z.string().max(40),
   requester: z.string().max(80),
   reason: z.string().max(280),
-  scopes: z.array(z.string().max(130)).max(32),
+  versionId: StoreVersionIdSchema.nullable(),
+  version: z.string().max(16).nullable(),
+  scopes: z.array(z.string().max(130)).max(STORE_SCOPE_SET_MAX),
+  scopesDigest: StoreScopeDigestSchema,
   status: z.enum(["pending", "approved", "declined", "expired"]),
   revision: z.number().int().min(1),
   createdAt: z.iso.datetime(),
@@ -82,7 +97,12 @@ export const StoreOrgMembershipSchema = z.strictObject({ id: StoreOrgIdSchema, n
 export const StoreOrgActionSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("set_policy"), baseRevision: z.number().int().min(1), policy: StoreOrgPolicySchema }),
   z.strictObject({ type: z.literal("request"), listingId: StoreListingIdSchema, reason: z.string().trim().max(280) }),
-  z.strictObject({ type: z.literal("decide"), requestId: z.uuid(), baseRevision: z.number().int().min(1), decision: z.enum(["approved", "declined"]) }),
+  /**
+   * An approval names what the admin was shown: the request's `versionId` and `scopesDigest`. The
+   * platform refuses an approval without both (`invalid_request`) and one that does not match the
+   * release's whole scope set (`conflict`). A decline needs neither.
+   */
+  z.strictObject({ type: z.literal("decide"), requestId: z.uuid(), baseRevision: z.number().int().min(1), decision: z.enum(["approved", "declined"]), versionId: StoreVersionIdSchema.optional(), scopesDigest: StoreScopeDigestSchema.optional() }),
   z.strictObject({ type: z.literal("set_approval"), listingId: StoreListingIdSchema, enabled: z.boolean() }),
 ]);
 export type StoreOrgAction = z.infer<typeof StoreOrgActionSchema>;

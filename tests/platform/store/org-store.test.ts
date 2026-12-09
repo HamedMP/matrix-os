@@ -55,8 +55,9 @@ describe('org store (S-C1/S-C2, R-OR-1..5)', () => {
     expect(member).toMatchObject({ role: 'member', memberCount: 3, queue: [] });
     const admin = await getOrgStore(db, 'user_rosa', 'org_acme');
     expect(admin.queue).toEqual([expect.objectContaining({ id: first.id, listingName: 'mail-zero', requester: 'maya', reason: 'Invoices go out from here', scopes: ['gmail.send_email'] })]);
-    await expect(decideOrgRequest(db, { userId: 'user_maya', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved' })).rejects.toMatchObject({ code: 'forbidden' });
-    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved' })).toEqual({ status: 'approved' });
+    const shown = { versionId: admin.queue[0]!.versionId!, scopesDigest: admin.queue[0]!.scopesDigest };
+    await expect(decideOrgRequest(db, { userId: 'user_maya', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved', ...shown })).rejects.toMatchObject({ code: 'forbidden' });
+    expect(await decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'approved', ...shown })).toEqual({ status: 'approved', versionId: 'mail-zero@1' });
     await expect(decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_acme', requestId: first.id, baseRevision: 1, decision: 'declined' })).rejects.toMatchObject({ code: 'conflict' });
     expect((await orgInstallGate(db, 'user_ben', 'org_acme', 'mail-zero')).decision).toBe('instant');
     expect((await getOrgStore(db, 'user_rosa', 'org_acme')).approved).toEqual([expect.objectContaining({ listingId: 'mail-zero', enabled: true })]);
@@ -92,7 +93,11 @@ describe('an org approval covers the release the admin reviewed (R-OR-3, R-OR-5)
     const request = await requestOrgApproval(db, { userId: 'user_maya', userName: 'maya', orgId: 'org_beta', listingId, reason: '' });
     return request.id;
   };
-  const decide = (requestId: string) => decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_beta', requestId, baseRevision: 1, decision: 'approved' });
+  /** The admin approves what the queue shows them for this request. */
+  const decide = async (requestId: string) => {
+    const shown = (await getOrgStore(db, 'user_rosa', 'org_beta')).queue.find(r => r.id === requestId)!;
+    return decideOrgRequest(db, { userId: 'user_rosa', orgId: 'org_beta', requestId, baseRevision: 1, decision: 'approved', versionId: shown.versionId!, scopesDigest: shown.scopesDigest });
+  };
 
   beforeAll(async () => {
     await sql`INSERT INTO organizations (organization_id, name, slug, ai_submission, lifecycle, source_updated_at) VALUES ('org_beta', 'Beta Works', 'beta', 'members', 'active', now())`.execute(db.executor);
