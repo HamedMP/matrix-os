@@ -33,6 +33,15 @@ it("keeps Studio’s draft controls and context visible while model selection is
   expect(await screen.findByRole("option", { name: /Matrix OS.*project/i })).toBeTruthy();
 });
 
+// Fault (R10, Figma 3b.2): with no speech service the Studio composer drops its mic instead of saying why.
+it("shows the mic just before Send, disabled as 'Dictation unavailable', when speech cannot run", () => {
+  render(<StudioDraft />);
+  const mic = screen.getByRole("button", { name: "Dictation unavailable" }) as HTMLButtonElement;
+  expect(mic.disabled).toBe(true);
+  const send = screen.getByRole("button", { name: /send/i });
+  expect(mic.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 it("keeps provider setup available from the Studio model menu", async () => {
   render(<StudioDraft />);
   expect(screen.queryByRole("button", { name: "Open Agents & providers settings" })).toBeNull();

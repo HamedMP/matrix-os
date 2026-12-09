@@ -153,6 +153,24 @@ export const FilesTrashQuerySchema = z.object({
   ext: z.string().regex(/^[a-z0-9]{1,16}$/i).optional(),
 }).strict();
 
+/** One item in a computer's Trash (`GET /api/files/trash`). */
+export const FilesTrashEntrySchema = z.object({
+  entryId: z.string().max(64).optional(),
+  name: z.string().min(1).max(4096),
+  originalPath: z.string().min(1).max(4096),
+  deletedAt: z.string().min(1).max(128),
+  trashPath: z.string().min(1).max(4096),
+  size: z.number().int().nonnegative().optional(),
+  type: z.enum(["file", "directory"]),
+});
+
+export const FilesTrashListResponseSchema = z.object({
+  entries: z.array(FilesTrashEntrySchema).max(10_000),
+});
+
+export type FilesTrashEntry = z.infer<typeof FilesTrashEntrySchema>;
+export type FilesTrashListResponse = z.infer<typeof FilesTrashListResponseSchema>;
+
 /** F-7 per-computer search results (the existing `/api/files/search` shape). */
 export const FilesSearchResultSchema = z.object({
   query: z.string(),

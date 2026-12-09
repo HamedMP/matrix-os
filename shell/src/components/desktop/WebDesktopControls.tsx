@@ -15,6 +15,7 @@ import { UserButton } from "../UserButton";
 import { GettingStartedPopover, type GettingStartedDestination } from "../onboarding/GettingStartedPopover";
 import { ShellRabbitMark } from "../matrix-agent/ShellRabbitMark";
 import { subscribeComputersChanged } from "@/lib/computers-changed";
+import { setWebComputerLabel } from "./web-computer-label";
 
 export type WebDesktopSettingsSection = "appearance" | "billing" | "integrations" | "agents-providers" | "organization";
 interface WebDesktopControlsProps {
@@ -91,6 +92,9 @@ function ScopedComputerMenu({ gateway }: { gateway: string }) {
   }, [gateway, refresh]);
   const current = state.inventory?.items.find(computer => computer.runtimeSlot === state.slot);
   const label = current?.label ?? (state.status === "loading" ? "Loading computers…" : state.status === "ready" ? "Current computer" : "Computer unavailable");
+  // Window headers show the same computer name (Figma 8.3); only a real name, never a loading state.
+  const knownLabel = current?.label ?? null;
+  useEffect(() => { setWebComputerLabel(knownLabel); }, [knownLabel]);
   const triggerLabel = state.status === "loading" ? "Loading computers" : state.status === "error" ? "Computer list unavailable" : `Change computer, currently ${label}`;
   const requestRefresh = useCallback(() => { setState({ status: "loading", inventory: null, slot: null }); setRefresh(value => value + 1); }, []);
   useEffect(() => subscribeComputersChanged(requestRefresh), [requestRefresh]);

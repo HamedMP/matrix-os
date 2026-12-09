@@ -44,11 +44,32 @@ function computeWorldBounds(
   return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
 }
 
-export function CanvasMinimap() {
+function projectWorld(world: WorldBounds, width: number, height: number) {
+  const scale = Math.min((width - 8) / world.width, (height - 8) / world.height);
+  return {
+    scale,
+    offsetX: (width - world.width * scale) / 2,
+    offsetY: (height - world.height * scale) / 2,
+  };
+}
+
+// Figma 8.6 `3064:22245`: a 180 x 110 card with 8 px padding, 12 px above the zoom pill.
+const STUDIO_CARD_W = 180;
+const STUDIO_CARD_H = 110;
+const STUDIO_W = STUDIO_CARD_W - 16;
+const STUDIO_H = STUDIO_CARD_H - 16;
+
+/**
+ * Canvas overview. `studio` (WS-9, `studio_v2_ws9`) draws the Figma 8.6 card in theme colours at
+ * the bottom right; without it the dark hover-to-enlarge minimap stays as it was.
+ */
+export function CanvasMinimap({ studio = false }: { studio?: boolean } = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const isDragging = useRef(false);
 
   const dprRef = useRef(1);
+  const drawW = studio ? STUDIO_W : LG_W;
+  const drawH = studio ? STUDIO_H : LG_H;
 
   // Set canvas dimensions once on mount
   useEffect(() => {
@@ -56,9 +77,9 @@ export function CanvasMinimap() {
     if (!canvas) return;
     const dpr = window.devicePixelRatio || 1;
     dprRef.current = dpr;
-    canvas.width = LG_W * dpr;
-    canvas.height = LG_H * dpr;
-  }, []);
+    canvas.width = drawW * dpr;
+    canvas.height = drawH * dpr;
+  }, [drawW, drawH]);
 
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity required: `draw` is passed to useCanvasTransform/useWindowManager/useCanvasGroups `.subscribe(draw)` and is the dependency of the subscription effect below. A fresh identity each render would re-subscribe every render (and leak/replace the store listeners).
   const draw = useCallback(() => {
@@ -69,12 +90,15 @@ export function CanvasMinimap() {
 
     const dpr = dprRef.current;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, LG_W, LG_H);
+    ctx.clearRect(0, 0, drawW, drawH);
 
-    // Background
-    ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
-    ctx.roundRect(0, 0, LG_W, LG_H, 8);
-    ctx.fill();
+    // Studio: the card behind the canvas is the background, and ink follows the theme's foreground.
+    const ink = studio ? getComputedStyle(canvas).color : null;
+    if (!ink) {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+      ctx.roundRect(0, 0, drawW, drawH, 8);
+      ctx.fill();
+    }
 
     const { zoom, panX, panY, screenToCanvas, containerRect } = useCanvasTransform.getState();
     const windows = useWindowManager.getState().windows.filter((w) => !w.minimized);
@@ -97,12 +121,7 @@ export function CanvasMinimap() {
     const world = computeWorldBounds(windows, viewportRect);
     if (world.width === 0 || world.height === 0) return;
 
-    const scale = Math.min(
-      (LG_W - 8) / world.width,
-      (LG_H - 8) / world.height,
-    );
-    const offsetX = (LG_W - world.width * scale) / 2;
-    const offsetY = (LG_H - world.height * scale) / 2;
+    const { scale, offsetX, offsetY } = projectWorld(world, drawW, drawH);
 
     const toMinimap = (x: number, y: number) => ({
       x: (x - world.minX) * scale + offsetX,
@@ -124,6 +143,15 @@ export function CanvasMinimap() {
     // Draw window rectangles
     for (const win of windows) {
       const pos = toMinimap(win.x, win.y);
+      if (ink) {
+        ctx.globalAlpha = 0.1;
+        ctx.fillStyle = ink;
+        ctx.beginPath();
+        ctx.roundRect(pos.x, pos.y, win.width * scale, win.height * scale, 4);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        continue;
+      }
       ctx.fillStyle = "rgba(148, 163, 184, 0.5)";
       ctx.fillRect(pos.x, pos.y, win.width * scale, win.height * scale);
       ctx.strokeStyle = "rgba(148, 163, 184, 0.8)";
@@ -133,10 +161,16 @@ export function CanvasMinimap() {
 
     // Draw viewport indicator
     const vpPos = toMinimap(viewportRect.x, viewportRect.y);
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+    ctx.strokeStyle = ink ?? "rgba(255, 255, 255, 0.8)";
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(vpPos.x, vpPos.y, viewportRect.w * scale, viewportRect.h * scale);
-  }, []);
+    if (ink) {
+      ctx.beginPath();
+      ctx.roundRect(vpPos.x, vpPos.y, viewportRect.w * scale, viewportRect.h * scale, 4);
+      ctx.stroke();
+    } else {
+      ctx.strokeRect(vpPos.x, vpPos.y, viewportRect.w * scale, viewportRect.h * scale);
+    }
+  }, [studio, drawW, drawH]);
 
   // Redraw on store changes
   useEffect(() => {
@@ -177,12 +211,7 @@ export function CanvasMinimap() {
     const world = computeWorldBounds(windows, viewportRect);
     if (world.width === 0 || world.height === 0) return;
 
-    const scale = Math.min(
-      (LG_W - 8) / world.width,
-      (LG_H - 8) / world.height,
-    );
-    const offsetX = (LG_W - world.width * scale) / 2;
-    const offsetY = (LG_H - world.height * scale) / 2;
+    const { scale, offsetX, offsetY } = projectWorld(world, drawW, drawH);
 
     // Convert minimap coords to canvas coords
     const canvasX = (mx - offsetX) / scale + world.minX;
@@ -206,6 +235,29 @@ export function CanvasMinimap() {
     if (!isDragging.current) return;
     navigateToPoint(e.clientX, e.clientY);
   };
+
+  if (studio) {
+    return (
+      <section
+        aria-label="Minimap"
+        className="absolute bottom-[60px] right-4 z-50 rounded-[10px] border border-border bg-card p-2 shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+        style={{ width: STUDIO_CARD_W, height: STUDIO_CARD_H }}
+      >
+        <canvas
+          ref={canvasRef}
+          width={STUDIO_W}
+          height={STUDIO_H}
+          className="block cursor-crosshair text-foreground"
+          style={{ width: STUDIO_W, height: STUDIO_H }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={() => {
+            isDragging.current = false;
+          }}
+        />
+      </section>
+    );
+  }
 
   return (
     <div

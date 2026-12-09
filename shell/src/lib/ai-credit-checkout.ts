@@ -84,23 +84,27 @@ export async function openWebAiCreditCheckout(input: {
   navigate?: (url: string) => void;
   signal?: AbortSignal;
   isIdentityCurrent?: () => boolean;
+  hosted?: { ownerId: string; machineId: string; token(): Promise<string>; verify(): Promise<void> };
 }): Promise<void> {
   const fetcher = input.fetcher ?? fetch;
   const navigate = input.navigate ?? ((url: string) => window.location.assign(url));
   const timeout = AbortSignal.timeout(FUNDED_AI_CHECKOUT_TIMEOUT_MS);
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   try {
+    const token = input.hosted ? await input.hosted.token() : null;
+    if (input.hosted) await input.hosted.verify();
     if (input.isIdentityCurrent?.() === false) throw new AiCreditCheckoutError();
     signal.throwIfAborted();
     const response = await fetcher("/billing/ai-credit/checkout", {
       method: "POST",
-      credentials: "include",
+      credentials: input.hosted ? "omit" : "include",
       signal,
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: { "content-type": "application/json", accept: "application/json", ...(token && { authorization: `Bearer ${token}` }) },
       body: JSON.stringify({
         packageId: input.packageId,
         runtimeSlot: input.runtimeSlot ?? currentAiCreditRuntimeSlot(),
         requestId: input.requestId,
+        ...(input.hosted && { expectedTarget: { ownerId: input.hosted.ownerId, machineId: input.hosted.machineId } }),
       }),
     });
     if (!response.ok) {
@@ -120,6 +124,8 @@ export async function openWebAiCreditCheckout(input: {
     signal.throwIfAborted();
     const url = value && typeof value === "object" ? (value as { url?: unknown }).url : undefined;
     if (!isStripeCheckoutUrl(url)) throw new AiCreditCheckoutError();
+    if (input.hosted) await input.hosted.verify();
+    signal.throwIfAborted();
     if (input.isIdentityCurrent?.() === false) throw new AiCreditCheckoutError();
     navigate(url);
   } catch (error) {

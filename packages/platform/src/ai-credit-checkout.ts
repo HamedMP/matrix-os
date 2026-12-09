@@ -9,6 +9,7 @@ export const AiCreditCheckoutRequestSchema = z.object({
   packageId: AiCreditPackageIdSchema,
   runtimeSlot: RuntimeSlotSchema.optional().default("primary"),
   requestId: z.uuid(),
+  expectedTarget: z.object({ ownerId: z.string().min(1).max(160), machineId: z.string().min(1).max(160) }).strict().optional(),
 }).strict();
 
 export interface AiCreditPackage {

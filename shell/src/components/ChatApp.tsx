@@ -462,7 +462,7 @@ function ChatAppContent({
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
-  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls }); const recoveryFork = useWebRecoveryFork(sessionId, onSwitchConversation);
+  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls, projectId: chatProjectId }); const recoveryFork = useWebRecoveryFork(sessionId, onSwitchConversation);
   const agentProviderCatalog = useMemo(() => createAgentProviderCatalogSource({
     catalog: providerState.catalog,
     hasTrustedCatalog: providerState.hasTrustedCatalog,

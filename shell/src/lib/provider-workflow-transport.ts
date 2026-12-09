@@ -59,7 +59,7 @@ export function createWebProviderWorkflowClient(options: { fetcher?: typeof fetc
   return createProviderWorkflowClient(scopedProviderRequest(options));
 }
 
-export function createWebMatrixAnthropicClient(options: { fetcher?: typeof fetch; isIdentityCurrent?: () => boolean } = {}) {
+export function createWebMatrixAnthropicClient(options: { fetcher?: typeof fetch; isIdentityCurrent?: () => boolean; gatewayUrl?: string } = {}) {
   return createMatrixAnthropicConnectionClient(scopedProviderRequest(options));
 }
 

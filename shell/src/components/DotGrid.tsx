@@ -28,7 +28,8 @@ const MIN_SCREEN_SPACING = 14;
 // illusion, so the grid is only ever shown in the flat/neumorphic designs.
 const OS_DESIGN_STYLES = new Set(["macos-glass", "winxp", "win11"]);
 
-export function DotGrid() {
+/** `studio` (WS-9, `studio_v2_ws9`, D-21): dots in the theme's border colour, light and dark alike. */
+export function DotGrid({ studio = false }: { studio?: boolean } = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gridEnabled = useDotGrid((s) => s.enabled);
   const desktopMode = useDesktopMode((s) => s.mode);
@@ -102,6 +103,8 @@ export function DotGrid() {
     // Fade dots near the density threshold so level transitions aren't jarring
     const fadeRatio = (screenSpacing - MIN_SCREEN_SPACING) / MIN_SCREEN_SPACING;
     const baseAlpha = 0.45 * Math.max(0.4, Math.min(1, fadeRatio));
+    // Studio ink is the canvas element's computed `color` (text-border), so dots follow the theme.
+    const ink = studio ? getComputedStyle(canvas).color : null;
 
     for (let row = startRow; row <= endRow; row++) {
       for (let col = startCol; col <= endCol; col++) {
@@ -128,13 +131,19 @@ export function DotGrid() {
 
         ctx.beginPath();
         ctx.arc(sx, sy, radius, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(140, 130, 160, ${alpha})`;
+        if (ink) {
+          ctx.globalAlpha = Math.min(1, alpha / 0.45);
+          ctx.fillStyle = ink;
+        } else {
+          ctx.fillStyle = `rgba(140, 130, 160, ${alpha})`;
+        }
         ctx.fill();
       }
     }
+    ctx.globalAlpha = 1;
 
-    // Cursor glow halo
-    if (glowOp > 0.01) {
+    // Cursor glow halo (the warm halo belongs to the classic board, not the calm Studio one)
+    if (glowOp > 0.01 && !ink) {
       const gradient = ctx.createRadialGradient(mx, my, 0, mx, my, GLOW_RADIUS);
       gradient.addColorStop(0, `rgba(194, 160, 120, ${0.07 * glowOp})`);
       gradient.addColorStop(0.6, `rgba(194, 160, 120, ${0.025 * glowOp})`);
@@ -146,7 +155,7 @@ export function DotGrid() {
     }
 
     drawPendingRef.current = false;
-  }, [syncSize]);
+  }, [syncSize, studio]);
 
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity is consumed by the requestAnimationFrame self-scheduling loop and by the startAnimating/scheduleStaticDraw useEffectEvents that drive the addEventListener-triggered RAF; a fresh identity each render would break the in-flight frame cancellation tracked via rafRef.
   const animate = useCallback(
@@ -237,7 +246,7 @@ export function DotGrid() {
   return (
     <canvas
       ref={canvasRef}
-      className="absolute inset-0 pointer-events-none"
+      className={studio ? "absolute inset-0 pointer-events-none text-border" : "absolute inset-0 pointer-events-none"}
       style={{ width: "100%", height: "100%", zIndex: 0 }}
     />
   );

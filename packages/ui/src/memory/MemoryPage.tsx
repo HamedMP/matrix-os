@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { BrainIcon, PauseIcon, PlayIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import type { MemoryItem } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
@@ -12,38 +14,44 @@ import { useMemoryView, type MemoryViewTab } from "./use-memory-view.js";
 const TABS: MemoryViewTab[] = ["all", "pinned", "about_you", "work"];
 type MemoryView = ReturnType<typeof useMemoryView>;
 
+/** L12.1 header (3187:142047): "Memory" with the count line beside it; search and Pause memory on the right. */
 function MemoryHeader({ view }: { view: MemoryView }) {
   const total = view.page?.counts.all;
   return (
-    <header className="flex flex-wrap items-center gap-3 px-4 pt-4">
-      <h1 id="memory-title" className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>
+    <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5" style={{ borderColor: "var(--border-default)" }}>
+      <HugeiconsIcon icon={BrainIcon} size={16} strokeWidth={1.8} aria-hidden="true" style={{ color: "var(--text-secondary)" }} />
+      <h1 id="memory-title" className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>Memory</h1>
+      <span className="truncate text-xs" style={{ color: "var(--text-secondary)" }} data-testid="memory-subtitle">
         What Matrix remembers about you{total === undefined ? "" : ` · ${total}`}
-      </h1>
-      {view.page ? (
-        <div className="ml-auto">
+      </span>
+      <div className="ml-auto flex items-center gap-2">
+        <Input type="search" aria-label="Search memories" placeholder="Search memories" value={view.query}
+          onChange={(event) => view.setQuery(event.target.value.slice(0, 200))} maxLength={200} className="w-52" />
+        {view.page ? (
           <Button variant="secondary" onClick={() => void view.setPaused(!view.page!.paused)}>
+            <HugeiconsIcon icon={view.page.paused ? PlayIcon : PauseIcon} size={14} strokeWidth={1.8} aria-hidden="true" />
             {view.page.paused ? "Resume memory" : "Pause memory"}
           </Button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </header>
   );
 }
 
+/** Underline tabs with counts ("All 48"), as in L12.1. */
 function MemoryFilters({ view }: { view: MemoryView }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-      <div role="tablist" aria-label="Memory filters" className="flex gap-1">
-        {TABS.map((tab) => (
-          <button key={tab} type="button" role="tab" aria-selected={view.tab === tab} onClick={() => view.setTab(tab)}
-            className="rounded-full border px-3 py-1 text-xs aria-selected:font-semibold"
-            style={{ borderColor: "var(--border-default)", background: view.tab === tab ? "var(--surface-hover)" : "transparent" }}>
-            {memoryTabLabel(tab, view.page?.counts ?? null)}
-          </button>
-        ))}
-      </div>
-      <Input type="search" aria-label="Search memories" placeholder="Search memories" value={view.query}
-        onChange={(event) => view.setQuery(event.target.value.slice(0, 200))} maxLength={200} className="ml-auto min-w-[12rem]" />
+    <div role="tablist" aria-label="Memory filters" className="flex gap-4 px-4 pt-3">
+      {TABS.map((tab) => (
+        <button key={tab} type="button" role="tab" aria-selected={view.tab === tab} onClick={() => view.setTab(tab)}
+          className="border-b-2 pb-1.5 text-sm aria-selected:font-medium"
+          style={{
+            borderColor: view.tab === tab ? "var(--text-primary)" : "transparent",
+            color: view.tab === tab ? "var(--text-primary)" : "var(--text-secondary)",
+          }}>
+          {memoryTabLabel(tab, view.page?.counts ?? null)}
+        </button>
+      ))}
     </div>
   );
 }
@@ -74,9 +82,9 @@ function MemoryList({ view, onForget }: { view: MemoryView; onForget(item: Memor
     <>
       <ul aria-label="Memories">
         {items.map((item) => (
-          <MemoryRow key={view.failedEdits[item.id] ? `${item.id}:retry${view.failedEdits[item.id]!.attempt}` : item.id} item={item}
+          <MemoryRow key={item.id} item={item}
             {...(view.conflicts[item.id] ? { conflictMine: view.conflicts[item.id]!.mine } : {})}
-            {...(view.failedEdits[item.id] ? { retryDraft: view.failedEdits[item.id]!.content } : {})}
+            {...(view.failedEdits[item.id] ? { retryDraft: view.failedEdits[item.id]!.content, retryAttempt: view.failedEdits[item.id]!.attempt } : {})}
             onEdit={(row, content) => void view.edit(row, content)}
             onTogglePin={(row) => void view.togglePin(row)}
             onForget={onForget}

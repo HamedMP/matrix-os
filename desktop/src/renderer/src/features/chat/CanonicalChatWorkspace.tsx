@@ -340,6 +340,8 @@ function CanonicalChatWorkspaceContent({
     catalogReady: Boolean(catalog || liveCatalog.status === "ready" || liveCatalog.status === "error"),
     initializeImmediately: Boolean(catalog),
     chatId: controller.detail?.record.chat.id ?? null,
+    // The project a new Chat is submitted to (see submitTurn below), so its project default applies.
+    projectId: draftProjectId ?? projectId,
     currentSelection: controller.detail?.record.chat.currentSelection,
     executionControls,
     macReceiptRunId: controller.detail && executionControls

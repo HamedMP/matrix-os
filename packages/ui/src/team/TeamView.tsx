@@ -4,8 +4,9 @@ import type { TeamClient } from "./team-client.js";
 import { useTeamRoster, type OrgMembershipEventSource } from "./useTeamRoster.js";
 
 /** The Team page wired to the team client: the one entry every renderer mounts. */
-export function TeamView({ client, organizationId, events, onInvite, onCopyInviteLink, onMessage }: {
+export function TeamView({ client, organizationId, events, onInvite, onCopyInviteLink, onMessage, studio = false }: {
   client: TeamClient;
+  studio?: boolean;
   organizationId: string;
   events?: OrgMembershipEventSource;
   onInvite?: () => void;
@@ -16,6 +17,7 @@ export function TeamView({ client, organizationId, events, onInvite, onCopyInvit
   return (
     <TeamPage
       view={roster.view}
+      studio={studio}
       onRetry={roster.retry}
       onLoadMore={roster.loadMore}
       {...(onInvite ? { onInvite } : {})}

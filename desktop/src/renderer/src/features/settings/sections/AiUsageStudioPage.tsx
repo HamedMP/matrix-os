@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { AiUsagePage, BudgetsPanel } from "@matrix-os/ui/settings";
+import { ChatUsagePanel } from "@matrix-os/ui";
+import { createDesktopChatUsageClient } from "../chat-usage-transport";
+import { desktopProviderIdentityKey } from "../../../lib/provider-settings-identity";
 import { createDesktopBudgetsClient } from "../budgets-client";
 import { loadDesktopUsage } from "../../../lib/ai-usage-history";
 import { invoke } from "../../../lib/operator";
@@ -17,6 +20,10 @@ export default function AiUsageStudioPage() {
   const owner = useConnection((state) => state.userId);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const authGeneration = useConnection((state) => state.authGeneration);
+  const identityKey = useConnection(desktopProviderIdentityKey);
+  const chatUsage = useMemo(() => api && owner ? createDesktopChatUsageClient(api.forRuntime(runtimeSlot),
+    () => api === useConnection.getState().api && desktopProviderIdentityKey(useConnection.getState()) === identityKey) : null,
+    [api, owner, identityKey, runtimeSlot]);
   const listed = useRuntimeComputers((state) => state.computers);
   const refresh = useRuntimeComputers((state) => state.refresh);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -42,6 +49,7 @@ export default function AiUsageStudioPage() {
     <div className="px-5 py-4">
       <AiUsagePage computers={computers} load={load} />
       {budgets ? <BudgetsPanel client={budgets} /> : null}
+      {chatUsage && <ChatUsagePanel key={identityKey} client={chatUsage} identityKey={identityKey} />}
     </div>
   );
 }

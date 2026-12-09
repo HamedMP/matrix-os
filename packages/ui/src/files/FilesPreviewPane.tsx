@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Sparkles, SquareTerminal } from "lucide-react";
 import type { FileEntry, FileVersionsResponse } from "@matrix-os/contracts";
 import { fileKindLabel, formatFileSize, formatModified } from "./file-presentation";
 import type { FilesComputer } from "./files-provider";
@@ -80,7 +81,16 @@ export function FileVersionsSection({ computer, path, onRestored }: { computer: 
 }
 
 /** The preview pane next to the list (36.1) and its Get info facts (F-6). */
-export function FilesPreviewPane({ computer, path, entry, onOpen }: { computer: FilesComputer; path: string; entry: FileEntry; onOpen: () => void }) {
+export function FilesPreviewPane({ computer, path, entry, onOpen, onAskAgent, onOpenTerminal }: {
+  computer: FilesComputer;
+  path: string;
+  entry: FileEntry;
+  onOpen: () => void;
+  /** WS-5 "Ask agent about this file" (36.1 `3151:102632`); hidden when absent. */
+  onAskAgent?: () => void;
+  /** WS-1 "Open terminal here" (36.1 `3151:102641`): the folder itself, or the file's folder. */
+  onOpenTerminal?: () => void;
+}) {
   // A restore changes the file's bytes under the same path: re-read the preview.
   const [contentRevision, setContentRevision] = useState(0);
   return (
@@ -96,6 +106,19 @@ export function FilesPreviewPane({ computer, path, entry, onOpen }: { computer: 
       <button type="button" className="self-start rounded-md border px-3 py-1 text-[13px]" onClick={onOpen}>
         {entry.type === "directory" ? "Open folder" : "Open"}
       </button>
+      {onAskAgent ? (
+        <button type="button" onClick={onAskAgent}
+          className="inline-flex h-6 items-center gap-1.5 self-start rounded-lg border px-2 text-[12px] font-medium"
+          style={{ background: "var(--bg-surface, var(--background, #fff))", borderColor: "var(--border-strong, rgba(0,0,0,.16))" }}>
+          <Sparkles size={12} aria-hidden="true" />Ask agent about this file
+        </button>
+      ) : null}
+      {onOpenTerminal ? (
+        <button type="button" onClick={onOpenTerminal}
+          className="inline-flex h-6 items-center gap-1.5 self-start rounded-lg px-2 text-[12px] font-medium hover:bg-[var(--bg-hover,rgba(0,0,0,.05))]">
+          <SquareTerminal size={12} aria-hidden="true" />Open terminal here
+        </button>
+      ) : null}
       {entry.type === "file" ? <FileVersionsSection computer={computer} path={path} onRestored={() => setContentRevision((revision) => revision + 1)} /> : null}
     </aside>
   );

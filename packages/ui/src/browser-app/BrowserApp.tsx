@@ -1,11 +1,24 @@
 "use client";
 
-import { Activity, ArrowLeft, ArrowRight, Cloud, Globe2, Laptop, Monitor, Plus, RotateCw, Server, X } from "lucide-react";
+import { Cloud, Globe2, Laptop, Monitor, Plus, Server, X } from "lucide-react";
+import { BrowserLibraryPane, type BrowserLibrary, type BrowserLibraryTab } from "./BrowserLibrary";
+import { BrowserToolbar, iconButton } from "./BrowserToolbar";
+import { AnnotateAndExtensionsTools, AnnotationNotice, BrowserExtensionsPanel, type BrowserExtensionsSource } from "./BrowserExtensions";
+import { LocalAgentBanner, LocalAgentFrame, type LocalTabAgent } from "./LocalAgentTab";
+import type { BrowserRunsClient } from "@matrix-os/client";
+import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
+import { BrowserRunStepsAside } from "../browser-runs/BrowserTabRun";
+import { ControlBar, type ControlBarProps } from "../browser-runs/ControlBar";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
 import { FileDirectoryView } from "./FileDirectoryView";
 import { NetworkPanel, type BrowserNetworkEntry } from "./NetworkPanel";
+import { AgentTabBanner } from "./AgentTabBanner";
+import { AgentActionsPanel, type AgentTabAction } from "./AgentActionsPanel";
+import { ComputerOfflineState, RouteLostState, SignInNeededState } from "./BrowserTabStates";
+import type { BrowserAgentTabsClient } from "./agent-tabs-client";
+import { useAgentTabs } from "./use-agent-tabs";
 import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
 import { Input } from "../Input";
 
@@ -17,6 +30,13 @@ export interface BrowserComputer {
   status: "online" | "offline" | "connecting";
   /** The computer runs the streamed (KasmVNC Chrome) browser (B-5). */
   streamed: boolean;
+}
+
+/** The browser-use run behind an agent tab (Figma 20.3); supplied by the section-84 contract. */
+export interface BrowserAgentRun {
+  agentName?: string;
+  fromComputer?: string;
+  actions: readonly AgentTabAction[];
 }
 
 export interface BrowserAppPersistence {
@@ -32,6 +52,31 @@ export interface BrowserAppProps {
   renderStreamed: (computer: BrowserComputer, active: boolean) => ReactNode;
   /** Electron: a routed or This Mac page (a native view in that computer's partition). */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
+  /** C4: a computer's agent-tabs client (stable per computer), so its streamed view shows the Agent banner; null when none. */
+  agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
+  /** 20.3: the browser-use run driving a computer's tab (section 84): who drives it, from where, and its steps. */
+  agentRunFor?: (computer: BrowserComputer) => BrowserAgentRun | null;
+  /** Section 84.4: the browser run driving a computer's window; its ControlBar and steps replace the fallback above. */
+  browserRunFor?: (computer: BrowserComputer) => { run: BrowserRun; client: BrowserRunsClient; onAction?: ControlBarProps["onAction"] } | null;
+  /** 20.6 (Electron): a computer's route. A lost route shows its state in place of the page; `since` is when it dropped. */
+  routeStatus?: (computer: BrowserComputer) => { state: "connected" | "reconnecting" | "lost"; since?: number } | undefined;
+  onRetryRoute?: (computer: BrowserComputer) => void;
+  /** 20.6: Wake computer for an offline routing computer; hidden when absent. */
+  onWakeComputer?: (computer: BrowserComputer) => void;
+  /** 20.6: the page asked for a sign-in in that computer's profile (the host detects it). */
+  signInNeeded?: (tab: BrowserTab, computer: BrowserComputer) => boolean;
+  onSignIn?: (tab: BrowserTab, computer: BrowserComputer) => void;
+  onManageProfile?: (computer: BrowserComputer) => void;
+  /** 34.14: extensions in the routing computers' profiles; no Extensions panel without it. */
+  extensions?: BrowserExtensionsSource;
+  /** 34.14: start annotating this page (B-13); no Annotate without it. */
+  onAnnotate?: (tab: BrowserTab, computer: BrowserComputer | undefined) => void;
+  /** 34.14: where the last annotation went, shown over the page. */
+  annotationNotice?: string | null;
+  /** 83.2: a remote agent driving a This Mac tab (section 84), with Take over and Stop. */
+  localAgentFor?: (tab: BrowserTab) => LocalTabAgent | null;
+  onTakeOverLocal?: (tab: BrowserTab) => void;
+  onStopLocal?: (tab: BrowserTab) => void;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -48,6 +93,8 @@ export interface BrowserAppProps {
   onTabClosed?: (tabId: string) => void;
   /** Opens a URL straight away (e.g. a preview port). */
   initialUrl?: string;
+  /** 37.2 Bookmarks, History and Downloads; no Library without it. */
+  library?: BrowserLibrary;
   active?: boolean;
 }
 
@@ -58,13 +105,15 @@ function ComputerIcon({ kind }: { kind: BrowserComputer["kind"] }) {
 }
 
 /** The "via <computer>" chip; streamed tabs say so (B-1, B-5). */
-export function ViaChip({ computer, mode }: { computer: BrowserComputer | undefined; mode: BrowserTabMode }) {
+export function ViaChip({ computer, mode, tone }: { computer: BrowserComputer | undefined; mode: BrowserTabMode; tone?: "danger" }) {
   const label = mode === "streamed" ? "streamed" : computer ? `via ${computer.name}` : "via ?";
+  const color = tone === "danger" ? "var(--danger-text, #b91c1c)" : "var(--accent, #2563eb)";
   return (
     <span
       data-via-chip={mode}
+      data-tone={tone}
       className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium"
-      style={{ background: "color-mix(in srgb, var(--accent, #2563eb) 12%, transparent)", color: "var(--accent, #2563eb)" }}
+      style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, color }}
     >
       {mode === "streamed" ? <Server size={11} aria-hidden="true" /> : computer ? <ComputerIcon kind={computer.kind} /> : null}
       {label}
@@ -149,45 +198,42 @@ function NewTabPage({ tab, computers, platform, onPick, onSubmitUrl }: {
   );
 }
 
-const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disabled:opacity-30";
 
 /**
  * One Browser app (spec 2787 B-1) for Web Desktop, Web Canvas and Electron
  * Desktop: a tab strip mixing computers with via chips, a URL bar and the
  * new-tab page. On the web every tab is streamed (PE-1).
  */
+/** C4: the computer's agent tabs above its streamed view (the broker's phase is shared by its tabs). */
+function StreamedAgentBanner({ computer, client, run }: { computer: BrowserComputer; client: BrowserAgentTabsClient | null; run: BrowserAgentRun | null }) {
+  const agentTabs = useAgentTabs(client);
+  const first = agentTabs.tabs[0];
+  if (!first) return null;
+  return (
+    <AgentTabBanner
+      phase={first.phase}
+      computerName={computer.name}
+      agentName={run?.agentName}
+      fromComputer={run?.fromComputer}
+      busy={agentTabs.busy}
+      onTakeControl={() => agentTabs.takeControl(first.tabId)}
+      onHandBack={() => agentTabs.handBack(first.tabId)}
+    />
+  );
+}
+
 function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"]): BrowserTabMode {
   if (platform === "web") return "streamed";
   return computer.kind === "this_mac" ? "this_mac" : "routed";
 }
 
-function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: string) => void }) {
-  const [draft, setDraft] = useState<{ tabId: string; url: string; value: string } | null>(null);
-  const value = draft && draft.tabId === tab.tabId && draft.url === tab.url ? draft.value : tab.url;
-  return (
-    <form
-      className="min-w-0 flex-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const filePath = fileBrowserPath(value);
-        const url = filePath !== null ? fileBrowserUrl(filePath) : normalizeBrowserUrl(value);
-        if (url) { setDraft(null); onNavigate(url); }
-      }}
-    >
-      <Input
-        aria-label="Address"
-        data-browser-url
-        value={value}
-        placeholder="Search or enter address"
-        onChange={(event) => setDraft({ tabId: tab.tabId, url: tab.url, value: event.target.value })}
-        className="w-full"
-        style={{ height: 28, padding: "0 8px", fontSize: 13, background: "transparent", border: "none" }}
-      />
-    </form>
-  );
-}
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
+export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
+export type { BrowserExtension, BrowserExtensionsSource } from "./BrowserExtensions";
+
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, browserRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, localAgentFor, onTakeOverLocal, onStopLocal, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
+  const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
@@ -220,6 +266,17 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
+  const browserRun = tab?.mode === "streamed" && computer && browserRunFor ? browserRunFor(computer) : null;
+  const agentRun = !browserRun && tab?.mode === "streamed" && computer && agentRunFor ? agentRunFor(computer) : null;
+  const localAgent = tab?.mode === "this_mac" && tab.url && localAgentFor ? localAgentFor(tab) : null;
+  // 20.6: what stands in for a routed page (lost route, then a sign-in wall); null shows the page.
+  const route = tab?.mode === "routed" && computer && computer.status !== "offline" ? routeStatus?.(computer) : undefined;
+  const thisMac = computers.find((entry) => entry.kind === "this_mac" && entry.status !== "offline");
+  const blocker = !tab?.url || !computer || computer.status === "offline" ? null
+    : route?.state === "lost" ? "route-lost"
+    : signInNeeded?.(tab, computer) && onSignIn ? "sign-in"
+    : null;
+  const [offlinePickerFor, setOfflinePickerFor] = useState<string | null>(null);
   // A `file://` address is shown from the computer's Files API, never handed to the page view or the stream.
   const filePath = tab?.url ? fileBrowserPath(tab.url) : null;
   const showsFile = filePath !== null;
@@ -265,7 +322,8 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
               >
                 <Globe2 size={13} aria-hidden="true" className="opacity-60" />
                 <span className="truncate">{browserTabTitle(candidate)}</span>
-                <ViaChip computer={tabComputer} mode={candidate.mode} />
+                <ViaChip computer={tabComputer} mode={candidate.mode}
+                  tone={candidate.mode === "routed" && tabComputer && routeStatus?.(tabComputer)?.state === "lost" ? "danger" : undefined} />
               </button>
               <button type="button" aria-label={`Close ${browserTabTitle(candidate)}`} className={iconButton} onClick={() => closeTab(candidate.tabId)}>
                 <X size={12} />
@@ -276,24 +334,24 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         <button type="button" aria-label="New tab" className={iconButton} onClick={openTab}><Plus size={14} /></button>
       </div>
       {tab ? (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
-          <button type="button" aria-label="Back" className={iconButton} disabled><ArrowLeft size={14} /></button>
-          <button type="button" aria-label="Forward" className={iconButton} disabled><ArrowRight size={14} /></button>
-          <button type="button" aria-label="Reload" className={iconButton} disabled={tab.mode === "streamed"}><RotateCw size={14} /></button>
-          <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
-            {tab.mode === "streamed" ? (
-              <span className="min-w-0 flex-1 truncate opacity-70" data-browser-url>
-                {tab.url || "Type the address in the streamed browser below"}
-              </span>
-            ) : (
-              <AddressBar tab={tab} onNavigate={(url) => dispatch({ kind: "navigate", tabId: tab.tabId, url })} />
-            )}
-            <ViaChip computer={computer} mode={tab.mode} />
-          </div>
-          {toolsFor ? (
-            <button type="button" aria-pressed={networkOpen} className={iconButton} aria-label="Network" onClick={() => setNetworkOpen((open) => !open)}><Activity size={14} /></button>
-          ) : null}
-        </div>
+        <BrowserToolbar
+          tab={tab}
+          via={<ViaChip computer={computer} mode={tab.mode} />}
+          onNavigate={(url) => dispatch({ kind: "navigate", tabId: tab.tabId, url })}
+          network={toolsFor ? { open: networkOpen, onToggle: () => setNetworkOpen((open) => !open) } : undefined}
+          library={library ? {
+            open: libraryTab !== null,
+            onOpen: setLibraryTab,
+            onToggle: () => setLibraryTab((open) => open === null ? "bookmarks" : null),
+          } : undefined}
+          extras={(
+            <AnnotateAndExtensionsTools
+              onAnnotate={onAnnotate ? () => onAnnotate(tab, computer) : undefined}
+              extensionsOpen={extensionsOpen}
+              onToggleExtensions={extensions ? () => setExtensionsOpen((open) => !open) : undefined}
+            />
+          )}
+        />
       ) : null}
       {tab?.mode === "streamed" && platform === "web" ? (
         <div role="note" className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-[12px]" style={{ background: "color-mix(in srgb, var(--accent, #2563eb) 8%, transparent)", color: "var(--accent, #2563eb)" }}>
@@ -311,7 +369,35 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
           <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => { setPickerOpen(null); dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode }); }} />
         </div>
       ) : null}
+      <div className="flex min-h-0 flex-1">
+      {library && libraryTab ? (
+        <BrowserLibraryPane
+          library={library}
+          tab={libraryTab}
+          onTabChange={setLibraryTab}
+          computerName={(id) => computers.find((entry) => entry.id === id)?.name ?? "another computer"}
+          onOpenItem={(item) => {
+            const through = computers.find((entry) => entry.id === item.computerId);
+            if (!tab) {
+              if (through) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: through.id, mode: modeFor(through, platform), url: item.url });
+              return;
+            }
+            if (through && through.id !== tab.computerId) dispatch({ kind: "move", tabId: tab.tabId, computerId: through.id, mode: modeFor(through, platform) });
+            dispatch({ kind: "navigate", tabId: tab.tabId, url: item.url });
+          }}
+        />
+      ) : null}
+      {tab && localAgent ? (
+        <LocalAgentBanner agent={localAgent}
+          onTakeOver={onTakeOverLocal ? () => onTakeOverLocal(tab) : undefined}
+          onStop={onStopLocal ? () => onStopLocal(tab) : undefined} />
+      ) : null}
+      {browserRun ? <ControlBar run={browserRun.run} wide onAction={browserRun.onAction} /> : null}
+      {!browserRun && tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
+        <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} run={agentRun} />
+      ) : null}
       <div className="relative min-h-0 flex-1">
+        {tab && annotationNotice ? <AnnotationNotice text={annotationNotice} /> : null}
         {tab === null ? (
           <div className="flex h-full items-center justify-center"><button type="button" className="rounded-md border px-3 py-1" onClick={openTab}>Open a tab</button></div>
         ) : null}
@@ -342,15 +428,41 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
             )}
           </div>
         ) : null}
-        {tab && tab.url && !showsFile && tab.mode !== "streamed" && computer && computer.status !== "offline" && renderPage ? (
-          <div key={`${tab.tabId}:${tab.computerId}:${tab.url}`} className="absolute inset-0" data-routed-page={tab.mode}>
+        {tab && tab.url && !showsFile && tab.mode !== "streamed" && computer && computer.status !== "offline" && renderPage && !blocker ? (
+          <div key={`${tab.tabId}:${tab.computerId}:${tab.url}`} className="absolute inset-0" data-routed-page={tab.mode} data-agent-driven={localAgent?.agentName}>
             {renderPage(tab, computer, active)}
+            {localAgent ? <LocalAgentFrame agent={localAgent} /> : null}
           </div>
         ) : null}
-        {tab && tab.url && tab.mode !== "streamed" && (!computer || computer.status === "offline") ? (
+        {tab && computer && blocker === "route-lost" ? (
+          <RouteLostState
+            computerName={computer.name}
+            since={route?.since}
+            onRetry={onRetryRoute ? () => onRetryRoute(computer) : undefined}
+            onOpenViaMac={thisMac ? () => dispatch({ kind: "move", tabId: tab.tabId, computerId: thisMac.id, mode: "this_mac" }) : undefined}
+          />
+        ) : null}
+        {tab && computer && blocker === "sign-in" && onSignIn ? (
+          <SignInNeededState
+            computerName={computer.name}
+            onSignIn={() => onSignIn(tab, computer)}
+            onManageProfile={onManageProfile ? () => onManageProfile(computer) : undefined}
+          />
+        ) : null}
+        {tab && tab.url && tab.mode !== "streamed" && computer?.status === "offline" ? (
+          <ComputerOfflineState
+            computerName={computer.name}
+            onWake={onWakeComputer ? () => onWakeComputer(computer) : undefined}
+            onOpenVia={() => setOfflinePickerFor((open) => open === tab.tabId ? null : tab.tabId)}
+          >
+            {offlinePickerFor === tab.tabId ? (
+              <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => { setOfflinePickerFor(null); dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode }); }} />
+            ) : null}
+          </ComputerOfflineState>
+        ) : null}
+        {tab && tab.url && tab.mode !== "streamed" && !computer ? (
           <div role="status" className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-            <p className="text-[14px] font-medium">{computer ? `${computer.name} is offline` : "This computer isn't connected"}</p>
-            <p className="max-w-[380px] text-[13px] opacity-60">Matrix never sends this tab through another network on its own.</p>
+            <p className="text-[14px] font-medium">This computer isn't connected</p>
             <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode })} />
           </div>
         ) : null}
@@ -369,6 +481,10 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
             </div>
           );
         })}
+      </div>
+      {agentRun ? <AgentActionsPanel actions={agentRun.actions} /> : null}
+      {browserRun ? <BrowserRunStepsAside client={browserRun.client} run={browserRun.run} /> : null}
+      {extensions && extensionsOpen ? <BrowserExtensionsPanel source={extensions} /> : null}
       </div>
       {toolsFor && networkOpen && routedTools && tab ? (
         <NetworkPanel load={loadNetwork} viaName={toolsFor.name} onOpenDevTools={() => routedTools.openDevTools(toolsFor, tab.url)} />

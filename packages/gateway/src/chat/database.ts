@@ -2,6 +2,7 @@ import { bootstrapProjectSetups, type ChatProjectSetupsTable } from "./project-s
 import { bootstrapMasterChats } from "./master-chat-database.js";
 import { bootstrapChatBranching, bootstrapChatRewoundColumn } from "./branching-database.js";
 import { bootstrapMemory } from "../memory/database.js";
+import { bootstrapChatDefaults } from "./chat-defaults-repository.js";
 import { bootstrapCompanyDriveSharingIndexes } from "./drive-sharing-guard.js";
 import { bootstrapBrowserApprovalMetadata } from "./browser-approval-database.js";
 import { bootstrapChatDriveProjects } from "./drive-project-database.js";
@@ -95,6 +96,8 @@ export interface ChatMessagesTable {
   byte_count: number;
   search_text: string;
   created_at: Timestamp;
+  /** Assistant replies: the Run's latest activity sequence when the reply last changed. Added by `bootstrapChatRewoundColumn`. */
+  run_activity_seq?: string | number | null;
 }
 
 export interface ChatSideThreadsTable {
@@ -236,6 +239,8 @@ export interface ChatRunEventsTable {
   chat_id: string;
   run_id: string;
   run_seq: Generated<number | null>;
+  /** Position in the Run's write order, moved by every insert and rewrite. Added by `bootstrapChatBranching`. */
+  write_seq?: string | number | null;
   event: JsonValue;
   occurred_at: Timestamp;
 }
@@ -874,6 +879,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await bootstrapMasterChats(db);
   await bootstrapChatBranching(db);
   await bootstrapMemory(db);
+  await bootstrapChatDefaults(db);
 }
 
 // Existing history starts read once on upgrade; subsequent bootstraps preserve user choices.

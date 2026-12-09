@@ -58,6 +58,11 @@ export function createBrowserApprovalControl(options: { ownerId: string; handle:
     if (input.signal.aborted) abort();
     return { close: row.close };
   }
+  /** A well-formed gate reference for exactly this action digest; anything else falls back to the prompt. */
+  function gateAllowed(reference: SharedBrowserApprovalRequest["gateDecision"], actionDigest: string): boolean {
+    return reference?.verdict === "allow" && reference.actionDigest === actionDigest
+      && (reference.approvalId === null || /^apr_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(reference.approvalId));
+  }
   async function authorizeAction(request: SharedBrowserApprovalRequest) {
     const row = get(request.binding);
     if (row.pending) throw unavailable();
@@ -71,6 +76,8 @@ export function createBrowserApprovalControl(options: { ownerId: string; handle:
     row.reservationStarted = true;
     try {
     await options.authority.reserve(identity, expiresAt); signal.throwIfAborted(); get(request.binding);
+    // Section 84 answers §3: the run's gate already decided this exact action; skip only the human prompt.
+    if (gateAllowed(request.gateDecision, identity.actionDigest)) return;
     const grant = scope ? null : await options.authority.activeGrant(identity.ownerId, identity.chatId); signal.throwIfAborted();
     if (grant) {
       await options.authority.consumeGrant(identity, grant.id, grant.revision);

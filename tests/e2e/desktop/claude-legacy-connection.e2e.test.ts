@@ -71,12 +71,12 @@ suite("Electron Desktop native Claude legacy recovery (synthetic identity)",()=>
  it("shows connected native identity without silently adopting the old Matrix binding",async()=>{
   const adoption=settings().getByRole("button",{name:"Use connected Claude account",exact:true});
   await adoption.waitFor({timeout:15000});
-  await settings().getByText("Not enabled for Bots",{exact:true}).waitFor();
+  await settings().getByText("Not enabled for rabbits",{exact:true}).waitFor();
   await adoption.scrollIntoViewIfNeeded();
   expect(await row().innerText()).toContain("Connected");
   expect(gateway.snapshot().harnesses[0]).toMatchObject({configuredAccessSourceId:"matrix_included",selectedAccountId:null,enabled:false,configuredEnabled:true});
   expect(gateway.counters()).toEqual({completions:0,browserStarts:0,terminalStarts:0});
-  expect(await settings().getByText("Connect the native account on this computer before enabling Bot use.",{exact:true}).count()).toBe(0);
+  expect(await settings().getByText("Connect the native account on this computer before enabling rabbit tasks.",{exact:true}).count()).toBe(0);
   await page.screenshot({path:join(captures.path,"01-connected-before-adoption.png")});
  });
  it("keeps the old route after rejection, then adopts the existing account without another login",async()=>{

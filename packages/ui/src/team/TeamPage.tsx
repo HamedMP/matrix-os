@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { TeamMember } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
-import { VirtualList } from "../studio/primitives/VirtualList.js";
-import { memberDisplayName, memberInitials, roleLabel, type TeamPageView } from "./team-roster-model.js";
+import { TeamRoster, type TeamRosterDetails } from "./TeamRoster.js";
+import type { TeamPageView } from "./team-roster-model.js";
 
 import "./team-page.css";
 
@@ -11,22 +11,16 @@ import "./team-page.css";
 const page: CSSProperties = { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, color: "var(--matrix-fg)", fontFamily: "var(--studio-font-sans, var(--matrix-font-sans))" };
 const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "20px 24px 12px", borderBottom: "1px solid var(--matrix-border)" };
 const muted: CSSProperties = { color: "var(--matrix-muted-fg)", fontSize: 13 };
-const card: CSSProperties = { display: "flex", alignItems: "flex-start", gap: 12, padding: "14px 16px", border: "1px solid var(--matrix-border)", borderRadius: "var(--matrix-radius-md)", background: "var(--matrix-card, transparent)" };
 const avatar: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "center", width: 36, height: 36, flexShrink: 0, borderRadius: "999px", background: "var(--matrix-accent, var(--matrix-muted))", color: "var(--matrix-accent-fg, var(--matrix-fg))", fontSize: 13, fontWeight: 600 };
-const memberRowHeight = 100; // Frame 15.1 has 90 px cards and a 10 px gap.
-const oneLine: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
-function focusablePeopleList(node: HTMLDivElement | null) {
-  if (node) node.tabIndex = 0;
-}
-
 export interface TeamPageProps {
   view: TeamPageView;
+  studio?: boolean;
   onInvite?: () => void;
   onCopyInviteLink?: () => void;
   onRetry: () => void;
   onLoadMore?: () => void;
   onMessage?: (member: TeamMember) => void;
-  /** Slot for later layers (Tickets tab, AI employees column). */
+  details?: TeamRosterDetails;
   aside?: ReactNode;
 }
 
@@ -55,7 +49,7 @@ export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyIn
         <span aria-hidden style={{ ...avatar, background: "var(--matrix-muted)", color: "var(--matrix-muted-fg)" }}>⌂</span>
         <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Invite your team</h2>
         <p style={{ ...muted, margin: 0, maxWidth: 320 }}>
-          People and AI employees share boards, rabbits and computers. You choose what each person can see.
+          People and rabbits share boards and computers. You choose what each person can see.
         </p>
         {canInvite ? (
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
@@ -65,63 +59,6 @@ export function TeamEmptyState({ organizationName, canInvite, onInvite, onCopyIn
         ) : (
           <p style={{ ...muted, margin: "8px 0 0" }}>Ask an admin to invite people.</p>
         )}
-      </div>
-    </div>
-  );
-}
-
-function MemberCard({ member, onMessage, position, size, style }: {
-  member: TeamMember;
-  position: number;
-  size: number;
-  style: CSSProperties;
-  onMessage?: TeamPageProps["onMessage"];
-}) {
-  return (
-    <div role="listitem" aria-posinset={position} aria-setsize={size}
-      style={{ ...card, ...style, height: memberRowHeight - 10, boxSizing: "border-box" }} data-testid="team-member">
-      <span aria-hidden style={avatar}>{memberInitials(member.displayName)}</span>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-          <span title={memberDisplayName(member)} style={{ ...oneLine, fontSize: 14, fontWeight: 500 }}>{memberDisplayName(member)}</span>
-          <span style={{ ...muted, flexShrink: 0 }}>{roleLabel(member.role)}</span>
-        </div>
-        {member.emailAddress ? <div title={member.emailAddress} style={{ ...muted, ...oneLine, marginTop: 4 }}>{member.emailAddress}</div> : null}
-      </div>
-      {onMessage ? <Button size="sm" variant="ghost" onClick={() => onMessage(member)}>Message</Button> : null}
-    </div>
-  );
-}
-
-function formatObservedAt(observedAt: string): string {
-  const date = new Date(observedAt);
-  return Number.isNaN(date.getTime()) ? "unknown" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function TeamRoster({ view, onInvite, onLoadMore, onMessage, aside }: Omit<TeamPageProps, "view" | "onRetry" | "onCopyInviteLink"> & { view: Extract<TeamPageView, { kind: "roster" }> }) {
-  const inviteAction = view.canInvite && onInvite ? <Button size="sm" variant="secondary" onClick={onInvite}>+ Invite person</Button> : null;
-  return (
-    <div className="team-page" style={page} data-testid="team-roster">
-      <TeamHeader title="Team" subtitle={view.subtitle} actions={inviteAction} />
-      {view.stale ? (
-        <div role="status" style={{ ...muted, padding: "8px 24px", borderBottom: "1px solid var(--matrix-border)" }}>
-          Last updated {formatObservedAt(view.stale.observedAt)} · may be out of date
-        </div>
-      ) : null}
-      <div style={{ flex: 1, minHeight: 0, padding: 24, display: "grid", gap: 24, gridTemplateRows: "minmax(0, 1fr)", gridTemplateColumns: aside ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)" }}>
-        <section aria-labelledby="team-people-heading" style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
-          <h2 id="team-people-heading" style={{ margin: "0 0 12px", fontSize: 14, fontWeight: 500 }}>People</h2>
-          <VirtualList role="list" label="People" listRef={focusablePeopleList} rowHeight={memberRowHeight} count={view.people.length}
-            renderRow={(index, style) => {
-              const member = view.people[index]!;
-              return <MemberCard key={member.actorId} member={member} position={index + 1} size={view.hasMore ? -1 : view.people.length}
-                style={style} onMessage={onMessage} />;
-            }} />
-          {view.hasMore && onLoadMore ? (
-            <div style={{ marginTop: 12 }}><Button size="sm" variant="ghost" onClick={onLoadMore}>Show more people</Button></div>
-          ) : null}
-        </section>
-        {aside}
       </div>
     </div>
   );
@@ -147,7 +84,7 @@ function TeamStatus({ view, onRetry }: { view: Extract<TeamPageView, { kind: "lo
   );
 }
 
-export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore, onMessage, aside }: TeamPageProps) {
+export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore, onMessage, details, aside, studio = false }: TeamPageProps) {
   switch (view.kind) {
     case "unavailable":
       return null;
@@ -157,7 +94,7 @@ export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore
     case "empty":
       return <TeamEmptyState organizationName={view.organizationName} canInvite={view.canInvite} {...(onInvite ? { onInvite } : {})} {...(onCopyInviteLink ? { onCopyInviteLink } : {})} />;
     case "roster":
-      return <TeamRoster view={view} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} {...(onMessage ? { onMessage } : {})} aside={aside} />;
+      return <TeamRoster view={view} studio={studio} {...(details ? { details } : {})} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} {...(onMessage ? { onMessage } : {})} aside={aside} />;
     default: {
       const exhaustive: never = view;
       return exhaustive;

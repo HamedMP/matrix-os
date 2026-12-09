@@ -1,7 +1,7 @@
 import type {
   BrowserAgentAccess, BrowserAgentAccessListResponse, BrowserAgentAccessSetRequest, BrowserAgentModeSetRequest, BrowserDecideRequest,
   BrowserPreapprovalListResponse, BrowserPreapprovalRevokeRequest, BrowserRun, BrowserRunControlRequest, BrowserRunsListRequest,
-  BrowserRunsListResponse, BrowserRunStepsResponse,
+  BrowserRunsListResponse, BrowserRunStepsResponse, BrowserStreamOpenResponse,
 } from "@matrix-os/contracts/browser-runs";
 import type { CallOptions } from "../transport.js";
 
@@ -19,6 +19,8 @@ export interface BrowserRunsClient {
   takeControl(input: BrowserRunControlRequest, options?: CallOptions): Promise<BrowserRun>;
   handBack(input: BrowserRunControlRequest, options?: CallOptions): Promise<BrowserRun>;
   decide(input: BrowserDecideRequest, options?: CallOptions): Promise<BrowserRun>;
+  /** The live view's 60 s single-use ticket (owner session only). Optional: fixtures have no live view. */
+  openStream?(input: { runId: string }, options?: CallOptions): Promise<BrowserStreamOpenResponse>;
   agentAccess: {
     get(input: { computerId: string }, options?: CallOptions): Promise<BrowserAgentAccess>;
     set(input: BrowserAgentAccessSetRequest, options?: CallOptions): Promise<BrowserAgentAccess>;

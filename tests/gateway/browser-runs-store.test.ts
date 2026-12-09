@@ -7,7 +7,9 @@ import { BrowserRunsError, BrowserRunsStore, type RiskyStepInput } from "../../p
 
 const chatActor: BrowserActor = { kind: "chat_agent", chatId: "chat_1", turnId: "turn_1", harness: "codex" };
 const routineActor: BrowserActor = { kind: "rabbit", rabbitId: "ledger", routineId: "monthly", routineRevision: 3 };
-const submit: RiskyStepInput = { riskClass: "submit", title: "codex wants to submit a form", why: "sends the booking form", origin: "united.com", lastStep: "Submit booking form · united.com" };
+const submit: RiskyStepInput = {
+  riskClass: "submit", title: "codex wants to submit a form", why: "sends the booking form", origin: "united.com", lastStep: "Submit booking form · united.com", actionDigest: "submit-1",
+};
 
 let pglite: InstanceType<typeof KyselyPGlite>;
 let db: Kysely<any>;
@@ -111,31 +113,31 @@ describe("BrowserRunsStore · first use, queue and windows", () => {
 describe("BrowserRunsStore · risky steps fail closed", () => {
   it("pauses on a submit, and Approve for this chat lets the same class on the same site through later", async () => {
     const run = await browsingRun();
-    expect(await life.gateRiskyStep(run.runId, submit)).toBe("wait");
+    expect(await life.gateRiskyStep(run.runId, submit)).toMatchObject({ kind: "wait" });
     const waiting = await store.get(run.runId);
     expect(waiting).toMatchObject({ state: "waiting_approval", phase: "paused", lastStep: "Submit booking form · united.com" });
     const decided = await store.decide(run.runId, waiting.approval!.approvalId, "allow_in_chat");
     expect(decided.state).toBe("browsing");
-    expect(await life.gateRiskyStep(run.runId, submit)).toBe("allow");
+    expect(await life.gateRiskyStep(run.runId, submit)).toEqual({ kind: "allow" });
     // Fault: a chat grant for one site leaks to another.
-    expect(await life.gateRiskyStep(run.runId, { ...submit, origin: "evil.example" })).toBe("wait");
+    expect(await life.gateRiskyStep(run.runId, { ...submit, origin: "evil.example" })).toMatchObject({ kind: "wait" });
   });
 
   // Fault: one tap authorizes every later purchase in the chat.
   it("refuses a chat-wide grant for a purchase, and never lets a grant cover a purchase", async () => {
     const run = await browsingRun();
-    await life.gateRiskyStep(run.runId, { ...submit, riskClass: "purchase", amountMinor: 41230, currency: "USD", title: "Pay $412.30" });
+    await life.gateRiskyStep(run.runId, { ...submit, riskClass: "purchase", amountMinor: 41230, currency: "USD", title: "Pay $412.30", actionDigest: "pay-1" });
     const approvalId = (await store.get(run.runId)).approval!.approvalId;
     await expect(store.decide(run.runId, approvalId, "allow_in_chat")).rejects.toMatchObject({ code: "invalid_action" });
     expect((await store.get(run.runId)).approval?.amountMinor).toBe(41230);
     await store.decide(run.runId, approvalId, "allow_once");
-    expect(await life.gateRiskyStep(run.runId, { ...submit, riskClass: "purchase", amountMinor: 100, currency: "USD", title: "Pay $1" })).toBe("wait");
+    expect(await life.gateRiskyStep(run.runId, { ...submit, riskClass: "purchase", amountMinor: 100, currency: "USD", title: "Pay $1", actionDigest: "pay-2" })).toMatchObject({ kind: "wait" });
   });
 
   // Fault: approving a 2FA step lets the agent type the code.
   it("treats sign-in and credentials as a hand-off that only the owner can complete", async () => {
     const run = await browsingRun();
-    expect(await life.gateRiskyStep(run.runId, { ...submit, riskClass: "credentials", title: "Enter 2FA code" })).toBe("wait");
+    expect(await life.gateRiskyStep(run.runId, { ...submit, riskClass: "credentials", title: "Enter 2FA code" })).toMatchObject({ kind: "wait" });
     const handoff = await store.get(run.runId);
     expect(handoff.state).toBe("handoff");
     await expect(store.decide(run.runId, handoff.approval!.approvalId, "allow_once")).rejects.toMatchObject({ code: "invalid_action" });
@@ -162,8 +164,8 @@ describe("BrowserRunsStore · risky steps fail closed", () => {
       origin: "concur.com", action_class: "submit", max_amount_minor: null, currency: null, created_at: clock, revoked_at: null,
     }).execute();
     const run = await browsingRun(routineActor);
-    expect(await life.gateRiskyStep(run.runId, { ...submit, origin: "concur.com" })).toBe("allow");
-    expect(await life.gateRiskyStep(run.runId, { ...submit, origin: "evil.concur.com" })).toBe("wait");
+    expect(await life.gateRiskyStep(run.runId, { ...submit, origin: "concur.com" })).toEqual({ kind: "allow" });
+    expect(await life.gateRiskyStep(run.runId, { ...submit, origin: "evil.concur.com" })).toMatchObject({ kind: "wait" });
     expect((await store.get(run.runId)).approval?.expiresAt).toBe(new Date(clock.getTime() + 30 * 60_000).toISOString());
     expect((await store.listPreapprovals()).groups).toHaveLength(1);
     expect((await store.revokePreapprovals("ledger", "monthly")).groups).toEqual([]);
@@ -202,7 +204,7 @@ describe("BrowserRunsStore · revision-checked owner writes and steps", () => {
     const run = await browsingRun();
     await life.gateRiskyStep(run.runId, submit);
     await store.decide(run.runId, (await store.get(run.runId)).approval!.approvalId, "allow_in_chat");
-    expect(await life.gateRiskyStep(run.runId, submit)).toBe("allow");
+    expect(await life.gateRiskyStep(run.runId, submit)).toEqual({ kind: "allow" });
   });
 
   it("sets one approval mode on every computer", async () => {

@@ -557,6 +557,69 @@ describe("Work Files and Terminal inspector", () => {
     );
   });
 
+  // WS-5 request (requests/ws5-ws9-inspector-show-tab.md): the Studio Chat header's Files and
+  // Terminal icons (Figma 3b.2) open the inspector on that tab. Each request acts once.
+  describe("showTabRequest", () => {
+    it("selects Files once per request and moves focus only for a request", async () => {
+      const chatDetail = detail("chat_show_files", "terminal_first");
+      const view = render(<WorkFilesInspector detail={chatDetail} projects={[]} active />);
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Add inspector tab" }), { button: 0, ctrlKey: false });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Open terminal terminal_first" }));
+      expect(screen.getByRole("tab", { name: "terminal_first" }).getAttribute("aria-selected")).toBe("true");
+      const before = document.activeElement;
+
+      // A plain re-render never steals focus.
+      view.rerender(<WorkFilesInspector detail={chatDetail} projects={[]} active />);
+      expect(document.activeElement).toBe(before);
+
+      const request = { id: 1, tab: "files" as const };
+      view.rerender(<WorkFilesInspector detail={chatDetail} projects={[]} active showTabRequest={request} />);
+      const files = screen.getByRole("tab", { name: "Files" });
+      expect(files.getAttribute("aria-selected")).toBe("true");
+      await waitFor(() => expect(document.activeElement).toBe(files));
+
+      // The same request again (a re-render) does not re-select after the user moved on.
+      fireEvent.click(screen.getByRole("tab", { name: "terminal_first" }));
+      view.rerender(<WorkFilesInspector detail={chatDetail} projects={[]} active showTabRequest={request} />);
+      expect(screen.getByRole("tab", { name: "terminal_first" }).getAttribute("aria-selected")).toBe("true");
+
+      view.rerender(<WorkFilesInspector detail={chatDetail} projects={[]} active showTabRequest={{ id: 2, tab: "files" }} />);
+      expect(screen.getByRole("tab", { name: "Files" }).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("creates a new Chat terminal through the inspector's own path and focuses its tab", async () => {
+      render(<WorkFilesInspector detail={detail("chat_show_terminal")} projects={[]} active showTabRequest={{ id: 1, tab: "new-terminal" }} />);
+      await waitFor(() => expect(useConnection.getState().api?.post).toHaveBeenCalledWith(
+        `/api/terminal/workspaces/${WORKSPACE_ID}/tabs`,
+        expect.objectContaining({ chatId: "chat_show_terminal", name: "Chat terminal" }),
+      ));
+      expect((await screen.findByTestId("work-terminal")).getAttribute("data-chat")).toBe("chat_show_terminal");
+      const selected = screen.getAllByRole("tab").find((tab) => tab.getAttribute("aria-selected") === "true")!;
+      expect(selected.textContent).not.toContain("Files");
+      await waitFor(() => expect(document.activeElement).toBe(selected));
+    });
+
+    it("runs a new-terminal request once even if the inspector remounts with it", async () => {
+      const request = { id: 7, tab: "new-terminal" as const };
+      const post = useConnection.getState().api!.post as ReturnType<typeof vi.fn>;
+      const first = render(<WorkFilesInspector detail={detail("chat_once")} projects={[]} active showTabRequest={request} />);
+      await screen.findByTestId("work-terminal");
+      first.unmount();
+      render(<WorkFilesInspector detail={detail("chat_once")} projects={[]} active showTabRequest={request} />);
+      await Promise.resolve();
+      expect(post.mock.calls.filter(([path]) => String(path).endsWith("/tabs"))).toHaveLength(1);
+    });
+
+    it("creates a draft Chat before the terminal, like the inspector's own control", async () => {
+      const resolveDraftChatId = vi.fn(async () => "chat_from_header");
+      const onDraftTerminalCreated = vi.fn();
+      render(<WorkFilesInspector scope={{ kind: "home", chatId: "draft:global" }} projects={[]} active
+        resolveDraftChatId={resolveDraftChatId} onDraftTerminalCreated={onDraftTerminalCreated}
+        showTabRequest={{ id: 1, tab: "new-terminal" }} />);
+      await waitFor(() => expect(onDraftTerminalCreated).toHaveBeenCalledWith("chat_from_header", expect.objectContaining({ id: expect.stringMatching(/^tws_/) })));
+    });
+  });
+
   it("keeps multiple chat-bound terminal tabs while activating only the selected one", () => {
     const chatDetail = detail("chat_multi", "terminal_first");
     chatDetail.activities.push({

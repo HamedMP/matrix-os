@@ -20,6 +20,9 @@ import {
 HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
 HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
 
+/** A home's own entries, without the owner-file publish lock directory (`.cache`, OWNER_FILE_LOCK_DIR). */
+const homeEntries = (home: string) => readdirSync(home).filter((name) => name !== ".cache").sort();
+
 const homes: string[] = [];
 
 function makeComputer(id: string, name: string, files: Record<string, string> = {}, failWrites = false): { computer: FilesComputer; home: string } {
@@ -84,7 +87,7 @@ describe("WS-9 B5 relay copy and move between computers", () => {
       destFolder: "", move: false, signal: new AbortController().signal, onProgress: () => {},
       onConflict: async () => ({ action: "keep_both", applyToAll: false }),
     });
-    expect(readdirSync(dest.home).sort()).toEqual(["r (2).md", "r.md"]);
+    expect(homeEntries(dest.home)).toEqual(["r (2).md", "r.md"]);
     expect(readFileSync(join(dest.home, "r.md"), "utf8")).toBe("old");
   });
 
@@ -354,6 +357,6 @@ describe("WS-9 B5 Copy to from the Files menu", () => {
     expect(panel.textContent).toContain("Main computer");
     expect(panel.textContent).toContain("Build box");
     await waitFor(() => expect(panel.querySelector("[data-transfer-result='done']")).toBeTruthy());
-    expect(readdirSync(build.home).sort()).toEqual(["plan (2).md", "plan.md"]);
+    expect(homeEntries(build.home)).toEqual(["plan (2).md", "plan.md"]);
   });
 });

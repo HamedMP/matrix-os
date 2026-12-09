@@ -67,6 +67,7 @@ export * from "#canonical-chat-api";
 export * from "#chat-master";
 export * from "#chat-branching";
 export * from "#memory";
+export * from "#chat-defaults";
 export * from "#canonical-chat-content";
 export {
   CanonicalChatCompatibilityProjectionSchema,
@@ -1517,6 +1518,7 @@ export * from "#chat-navigation";
 
 export * from "#remote-browser";
 export * from "#shared-browser";
+export * from "#browser-agent-tabs";
 export { createBrowserGrantUndoTracker, reconcileBrowserGrantObservation, browserPermissionChoices, browserPermissionRequest, browserPermissionOutcome, browserPermissionErrorKind, type BrowserPermissionChoice } from "#browser-permission-presentation";
 export * from "#funded-host-activation";
 export * from "#routine-action";

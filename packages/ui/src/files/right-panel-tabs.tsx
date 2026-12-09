@@ -1,7 +1,8 @@
 "use client";
 
-import { FolderTree, Search, type LucideIcon } from "lucide-react";
+import { FolderTree, Globe2, Search, type LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
+import { BrowserPreviewTab, type Ws9BrowserPreviewSource as BrowserPreviewSource } from "./BrowserPreviewTab";
 import { FilesExplorer, type FilesExplorerProps } from "./FilesExplorer";
 import type { FilesComputer } from "./files-provider";
 import { ProjectSearchPanel } from "./ProjectSearchPanel";
@@ -27,11 +28,15 @@ export interface StudioRightPanelContext {
 export interface Ws9RightPanelDeps {
   /** The Files provider of a Studio computer id (WS-3 `clientFor(computerId)`), or null. */
   computerFor: (computerId: string) => FilesComputer | null;
+  /** B-14 Browser preview; the Preview tab is registered only with it. */
+  browserPreview?: Ws9BrowserPreviewSource;
 }
+
+export type Ws9BrowserPreviewSource = BrowserPreviewSource<StudioRightPanelContext>;
 
 /** WS-3 `RightPanelTab` shape: `{ id, label, icon, component({ context }), order?, flag? }`. */
 export interface Ws9RightPanelTab {
-  id: "files" | "search";
+  id: "files" | "search" | "browser-preview";
   label: string;
   icon: LucideIcon;
   component: ComponentType<{ context: StudioRightPanelContext }>;
@@ -59,8 +64,13 @@ export function createWs9RightPanelTabs(deps: Ws9RightPanelDeps): readonly Ws9Ri
     if (!computer || context.projectPath === null) return <NothingFocused what="search" />;
     return <ProjectSearchPanel computer={computer} root={context.projectPath} onOpenAt={(path, line) => context.openFile(path, { line })} />;
   }
+  const preview = deps.browserPreview;
+  function PreviewTab({ context }: { context: StudioRightPanelContext }) {
+    return preview ? <BrowserPreviewTab context={context} source={preview} /> : null;
+  }
   return [
     { id: "files", label: "Files", icon: FolderTree, component: FilesTab, order: 20, flag: "studio_v2_ws9" },
     { id: "search", label: "Search", icon: Search, component: SearchTab, order: 30, flag: "studio_v2_ws9" },
+    ...(preview ? [{ id: "browser-preview" as const, label: "Preview", icon: Globe2, component: PreviewTab, order: 40, flag: "studio_v2_ws9" }] : []),
   ];
 }

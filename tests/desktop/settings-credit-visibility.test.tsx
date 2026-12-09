@@ -91,7 +91,7 @@ it("renews credit for six minutes through the actual maximized Settings chain", 
   for (let index = 1; index <= 8; index++) {
     await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
     expect(api.creditReads()).toHaveLength(index);
-    expect(screen.queryByText("Chat credit unavailable")).not.toBeInTheDocument();
+    expect(screen.queryByText("Credit unavailable")).not.toBeInTheDocument();
   }
   expect(screen.getByText("$3.92")).toBeVisible();
   expect(api.fullReads()).toHaveLength(19);
@@ -114,7 +114,7 @@ it("keeps visible unfocused floating Settings renewing, then pauses during Show 
   await act(async () => { useDesktopSurfaces.getState().activateSurface(tab.id); useTabs.getState().focusTab(tab.id); });
   await act(async () => {});
   expect(api.creditReads()).toHaveLength(2);
-  expect(screen.queryByText("Chat credit unavailable")).not.toBeInTheDocument();
+  expect(screen.queryByText("Credit unavailable")).not.toBeInTheDocument();
   expect(api.fullReads()).toHaveLength(4);
   expect(api.fullReads().every(([path]) => new URL(path, "http://localhost").searchParams.has("refresh") === false)).toBe(true);
 });

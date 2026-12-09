@@ -34,7 +34,7 @@ async function fillKey() {
 
 it("connects only through the Matrix API source with current CAS, no separate Bot grant", async () => {
   const native = client(); const changed = vi.fn(); setup(native, changed);
-  expect(screen.getByText(/Anthropic bills API requests/)).toBeVisible();
+  expect(screen.getByText(/Billed by Anthropic/)).toBeVisible();
   expect(screen.queryByRole("checkbox")).toBeNull();
   await fillKey();
   expect(screen.getByLabelText("Anthropic API key")).toHaveAttribute("type", "password");

@@ -18,6 +18,10 @@ import type { ProviderSettingsMutationIntent } from "./types.js";
 import { gatewayChatAvailableMicrousd, gatewayCreditLines, gatewayCreditStaleAfter, gatewayPolicyAllowsModel, localDateTimeWithZone, money, shortDate, titleCase } from "./utils.js";
 
 const CREDIT_CHECKOUT_FAILED_MESSAGE = "Checkout could not be opened. Try again.";
+function GatewayDetails({ controls, children }: { controls?: ReactNode; children: ReactNode }) {
+  if (!controls) return <>{children}</>;
+  return <details className="matrix-ap-route-accounts"><summary>Accounts and credit</summary>{controls}{children}</details>;
+}
 const upstreamOptions = [
   ["cloudflare", "Cloudflare"],
   ["aws_bedrock", "AWS Bedrock"],
@@ -86,6 +90,7 @@ export function GatewayPanel({
   policy,
   provider,
   disabled,
+  refreshDisabled = false,
   canSetBudget,
   modelInventory,
   speechPreviewQuota,
@@ -106,13 +111,16 @@ export function GatewayPanel({
   onChooseAgent,
   onUsageHistory,
   subscriptions,
+  studioControls,
 }: {
+  studioControls?: ReactNode;
   source: ProviderAccessSource | null;
   policy: ProviderGatewayPolicy | null;
   provider: ProviderModelProvider | null;
   modelInventory?: ProviderSettingsSnapshot["matrixModelInventory"];
   speechPreviewQuota?: SpeechCapabilitiesResponse["previewQuota"];
   disabled: boolean;
+  refreshDisabled?: boolean;
   canSetBudget: boolean;
   canSetAllowlist: boolean;
   canAddCredit: boolean;
@@ -172,11 +180,8 @@ export function GatewayPanel({
       : draft);
   }, [budget]);
   const now = useLocalObservationExpiry([gatewayCreditStaleAfter(source)]) ?? Number.NaN;
-  const credit = source
-    // Display samples the real clock during deadline synchronization; actions
-    // retain the conservative NaN clock until the expiry effect is synchronized.
-    ? gatewayCreditLines(source, Number.isNaN(now) ? Date.now() : now)
-    : { primary: "Chat credit unavailable", secondary: null, stale: false };
+  // Display the observed balance while the expiry effect synchronizes.
+  const credit = gatewayCreditLines(source, Number.isNaN(now) ? Date.now() : now);
   const usageAsOf = source?.usage.asOf ?? null;
   const ready = isMatrixGatewaySourceReady(source, policy, provider, now);
   const creditRequired = source?.readiness.safeReason === "credit_required";
@@ -251,7 +256,7 @@ export function GatewayPanel({
       role="region"
       aria-label="Matrix AI"
     >
-      <div className="matrix-ap-panel-head">
+      {!studioControls && <div className="matrix-ap-panel-head">
         <div>
           <h2 id="matrix-ap-gateway-title">
             Matrix AI{" "}
@@ -260,7 +265,7 @@ export function GatewayPanel({
             </span>
           </h2>
           <p className="matrix-ap-help">
-            Matrix Agent runs chats and tasks with models from Matrix AI Gateway or your connected accounts.
+            Models from Matrix AI or your accounts.
           </p>
         </div>
         <span
@@ -270,7 +275,7 @@ export function GatewayPanel({
           <i aria-hidden="true" />
           {status}
         </span>
-      </div>
+      </div>}
 
       {creditReserved ? <p className="matrix-ap-help">Your credit is reserved while usage is confirmed.</p> : null}
       {budgetExceeded ? <p className="matrix-ap-help">This computer has reached its Matrix AI monthly budget. Contact your workspace administrator or support.</p> : null}
@@ -280,8 +285,10 @@ export function GatewayPanel({
 
       <div className="matrix-ap-credit-row">
         <div>
-          <span>Chat credit</span>
+          {credit.available && <span>Chat credit</span>}
           <strong>{credit.primary}</strong>
+          {!credit.available && <Button size="sm" variant="ghost" aria-label="Retry credit check"
+            disabled={refreshDisabled} onClick={onRefresh}>Retry</Button>}
           {credit.secondary ? <span>{credit.secondary}</span> : null}
           {reservedCredit ? <span>{reservedCredit}</span> : null}
           {credit.stale ? (
@@ -317,6 +324,7 @@ export function GatewayPanel({
         </div>
       </div>
 
+      <GatewayDetails controls={studioControls}>
       {(source?.usage.kind === "managed_credit" && source.usage.previewQuota) || speechPreviewQuota ? (
         <div className="matrix-ap-preview-allowances" role="group" aria-label="Preview allowances">
           {source?.usage.kind === "managed_credit" && source.usage.previewQuota ? (
@@ -530,6 +538,7 @@ export function GatewayPanel({
         ) : null}
       </div>
 
+      </GatewayDetails>
       {creditDialogOpen ? (
         <div className="matrix-ap-dialog-backdrop" role="presentation">
           <section

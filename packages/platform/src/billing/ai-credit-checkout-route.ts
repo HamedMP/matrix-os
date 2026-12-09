@@ -40,6 +40,10 @@ export function createAiCreditCheckoutHandler(options: {
     }
     const parsed = AiCreditCheckoutRequestSchema.safeParse(body);
     if (!parsed.success) return c.json({ error: "Invalid request" }, 400);
+    const expectedTarget = parsed.data.expectedTarget;
+    if (expectedTarget && expectedTarget.ownerId !== clerkUserId) {
+      return c.json({ error: "Computer is unavailable", code: "runtime_unavailable" }, 409);
+    }
     // ENG-520 launch guard: no AI credit purchases for free owners yet. Checked
     // again under the owner lock when the claim is prepared.
     try {
@@ -53,7 +57,8 @@ export function createAiCreditCheckoutHandler(options: {
         throw new Error("stripe_timeout_exceeds_budget");
       }
       const machine = await getActiveUserMachineByClerkId(options.db, clerkUserId, parsed.data.runtimeSlot);
-      if (!machine || machine.status !== "running" || machine.activationState !== "authorized") {
+      if (!machine || machine.status !== "running" || machine.activationState !== "authorized"
+        || (expectedTarget && expectedTarget.machineId !== machine.machineId)) {
         return c.json({ error: "Computer is unavailable", code: "runtime_unavailable" }, 409);
       }
       const idempotencyKey = `matrix-ai-credit:${createHash("sha256")

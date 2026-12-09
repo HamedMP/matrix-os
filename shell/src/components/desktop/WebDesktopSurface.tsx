@@ -140,7 +140,8 @@ export function desktopAppearanceForApp(app: AppEntry): DesktopIconAppearance {
   return DEFAULT_APPEARANCE;
 }
 
-function DesktopAppIcon({ app, className = "", unframed = false, style }: { app: AppEntry; className?: string; unframed?: boolean; style?: CSSProperties }) {
+/** An app's Desktop artwork; window headers use it too, so a window shows the icon its Desktop tile has. */
+export function DesktopAppIcon({ app, className = "", unframed = false, style }: { app: AppEntry; className?: string; unframed?: boolean; style?: CSSProperties }) {
   const appearance = desktopAppearanceForApp(app);
   const Glyph = appearance.icon;
   const iconUrl = osViewIconUrlForApp(app, getGatewayUrl());

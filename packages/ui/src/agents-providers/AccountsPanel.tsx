@@ -184,7 +184,7 @@ export function AccountsPanel({
           </h3>
         </div>
         {supportsLogin && needsGenericLogin ? (
-          <button
+          <button data-studio-connection-action
             type="button"
             className="matrix-ap-button"
             disabled={disabled || pending}
@@ -394,7 +394,7 @@ export function AccountsPanel({
                   ) : account.authState !== "authenticated" &&
                     supportsLogin &&
                     harness.loginMethods.includes(account.authMethod) ? (
-                    <button
+                    <button data-studio-connection-action
                       type="button"
                       className="matrix-ap-link-button"
                       disabled={disabled || pending}

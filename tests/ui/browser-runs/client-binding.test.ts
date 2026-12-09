@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { browserRunsClientFor } from "../../../packages/client/src/browser/runs-transport.js";
-import { bindBrowserRunsClient, browserRunsClient, createBrowserRunsFixtureClient } from "../../../packages/ui/src/browser-runs/index.js";
+import { bindBrowserRunsClient, boundBrowserRunsClient, browserRunsClient, createBrowserRunsFixtureClient } from "../../../packages/ui/src/browser-runs/index.js";
 
 describe("browser runs client swap", () => {
   it("maps every client method onto its browser.* operation", async () => {
@@ -24,6 +24,16 @@ describe("browser runs client swap", () => {
     expect(browserRunsClient()).toBe(bound);
     unbind();
     expect(browserRunsClient()).toBe(fixture);
+  });
+
+  // Fault: the Browser tab shows fixture runs to a user before a host binds the gateway.
+  it("exposes the bound gateway client only, never the fixture", () => {
+    expect(boundBrowserRunsClient()).toBeNull();
+    const gateway = createBrowserRunsFixtureClient();
+    const release = bindBrowserRunsClient(gateway);
+    expect(boundBrowserRunsClient()).toBe(gateway);
+    release();
+    expect(boundBrowserRunsClient()).toBeNull();
   });
 
   // Fault: a Chat that closes drops the Studio root's binding and the screens fall back to demo data.

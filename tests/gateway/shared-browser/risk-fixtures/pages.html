@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+<body>
+  <!-- One section per rule; each target carries data-case="<case>". -->
+  <form id="login">
+    <input data-case="password" type="password" autocomplete="current-password">
+    <input data-case="otp" autocomplete="one-time-code">
+    <button data-case="sign-in" type="submit">Sign in</button>
+  </form>
+  <form id="checkout">
+    <input data-case="card" autocomplete="cc-number">
+    <p>Total: $412.30</p>
+    <button data-case="pay" type="submit">Pay $412.30</button>
+  </form>
+  <form id="order"><button data-case="place-order" type="submit">Place order</button></form>
+  <input data-case="file" type="file">
+  <button data-case="delete" type="button">Delete account</button>
+  <form id="settings"><button data-case="cancel-sub" type="submit">Cancel subscription</button></form>
+  <form id="compose">
+    <textarea name="message"></textarea>
+    <button data-case="send" type="submit">Send</button>
+  </form>
+  <form id="profile">
+    <input data-case="name" name="name" autocomplete="name">
+    <button data-case="save" type="submit">Save changes</button>
+  </form>
+  <a data-case="download-link" href="/report.pdf" download>Report</a>
+  <a data-case="link" href="/recipes">Recipes</a>
+  <button data-case="menu" type="button">Menu</button>
+  <form id="search" role="search">
+    <input data-case="search" type="search" name="q">
+  </form>
+</body>
+</html>

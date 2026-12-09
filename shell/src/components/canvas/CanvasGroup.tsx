@@ -7,6 +7,8 @@ import { useWindowManager } from "@/hooks/useWindowManager";
 
 interface CanvasGroupProps {
   group: CanvasGroup;
+  /** Figma 8.6 group (WS-9, `studio_v2_ws9`): a dashed frame with a label pill; null hides an unknown computer. */
+  studio?: { computerName: string | null };
 }
 
 const GROUP_RECT_BASE_STYLE: CSSProperties = {
@@ -14,7 +16,7 @@ const GROUP_RECT_BASE_STYLE: CSSProperties = {
   pointerEvents: "auto",
 };
 
-export function CanvasGroupRect({ group }: CanvasGroupProps) {
+export function CanvasGroupRect({ group, studio }: CanvasGroupProps) {
   const bounds = useCanvasGroups((s) => s.getGroupBounds)(group.id);
   const deleteGroup = useCanvasGroups((s) => s.deleteGroup);
   const fitAll = useCanvasTransform((s) => s.fitAll);
@@ -63,8 +65,47 @@ export function CanvasGroupRect({ group }: CanvasGroupProps) {
 
   if (!bounds) return null;
 
+  if (studio) {
+    const count = group.windowIds.filter((id) => windows.some((w) => w.id === id)).length;
+    const meta = [count === 1 ? "1 window" : `${count} windows`, studio.computerName].filter(Boolean).join(" · ");
+    return (
+      <div
+        data-canvas-group={group.id}
+        className="absolute rounded-2xl border border-dashed border-foreground/25"
+        style={{ ...GROUP_RECT_BASE_STYLE, left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height }}
+      >
+        <div
+          role="group"
+          aria-label={group.label}
+          className="group/label absolute -top-[13px] left-3.5 flex h-[26px] cursor-grab select-none items-center gap-1.5 rounded-full border border-border bg-card px-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] active:cursor-grabbing"
+          onPointerDown={onHeaderDragStart}
+          onPointerMove={onHeaderDragMove}
+          onPointerUp={onHeaderDragEnd}
+          onDoubleClick={onDoubleClick}
+        >
+          <span className="whitespace-nowrap text-xs font-medium tracking-[0.01em] text-foreground">{group.label}</span>
+          <span className="whitespace-nowrap text-[11px] tracking-[0.01em] text-muted-foreground">{meta}</span>
+          <button
+            type="button"
+            aria-label={`Ungroup ${group.label}`}
+            title="Ungroup"
+            className="ml-0.5 rounded-full px-1 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/label:opacity-100"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              deleteGroup(group.id);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
+      data-canvas-group={group.id}
       className="absolute rounded-xl border-2 border-dashed"
       style={{
         ...GROUP_RECT_BASE_STYLE,

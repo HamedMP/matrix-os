@@ -22,6 +22,22 @@ const ACTIVE_PHASES: Partial<Record<SpeechDraft["phase"], { label: string; icon:
 };
 const IDLE = { label: "Start voice input", icon: MicIcon, spin: false };
 
+/** Whether the host's speech draft can show its own mic control. */
+export function chatSpeechControlVisible(speech: Pick<SpeechDraft, "phase" | "isSupported" | "previewQuota" | "capabilitiesStale" | "error"> | null | undefined): boolean {
+  return Boolean(speech && (platformSpeechControlState(speech).visible || speech.error));
+}
+
+/** Studio composer (R10, Figma 3b.2): the mic keeps its place before Send and says why it can't listen. */
+export function DictationUnavailableButton() {
+  return (
+    <button type="button" aria-label="Dictation unavailable" title="Dictation unavailable" disabled
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full disabled:opacity-40"
+      style={{ color: "var(--text-secondary)" }}>
+      <HugeiconsIcon icon={MicIcon} size={16} strokeWidth={1.5} aria-hidden />
+    </button>
+  );
+}
+
 /** Keep the full, wrapping quota notice out of the compact toolbar. */
 export function ChatSpeechQuotaStatus({ speech }: {
   speech: Pick<SpeechDraft, "previewQuota" | "capabilitiesStale">;

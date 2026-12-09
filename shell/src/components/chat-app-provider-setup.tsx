@@ -28,9 +28,11 @@ import {
   canonicalChatSubscriptionSelectionMatches,
   canonicalProviderChoiceCanBeDefault,
   canonicalComposerSelectionIsAvailable,
+  resolveNewChatSelection,
 } from "@matrix-os/ui";
 import { getGatewayUrl } from "@/lib/gateway";
 import { PROVIDER_SETTINGS_CHANGED_EVENT } from "@/lib/canonical-provider-setup";
+import { useWebChatDefaults } from "./chat/use-web-chat-defaults";
 
 // Stable markup identity preserves a pressed SVG across catalog refreshes.
 const MATRIX_RABBIT_HTML = { __html: rabbitMarkSvg("matrix-chat-rabbit-mark") };
@@ -105,10 +107,22 @@ function applySavedSelection(
 export function useChatProviderState(
   currentSelection?: CanonicalChatModelSelection,
   boundInstanceId?: string,
-  context?: { chatId?: string; scopeKey?: string; executionControls?: CanonicalChatExecutionControls },
+  context?: {
+    chatId?: string;
+    scopeKey?: string;
+    executionControls?: CanonicalChatExecutionControls;
+    /** The project a new Chat draft belongs to; its project default applies before the owner's New chats default. */
+    projectId?: string | null;
+  },
 ) {
   const [catalog, setCatalog] = useState<CanonicalProviderCatalog | null>(null);
   const [savedChoice, setSavedChoice] = useState(readSavedChoice);
+  // Owner defaults apply to a new draft until the owner picks in it; opening another Chat, project or authority resets.
+  const draftScope = JSON.stringify([context?.scopeKey ?? "", context?.chatId ?? "", context?.projectId ?? ""]);
+  // A new draft re-reads the owner's defaults, so one saved on another device applies; an open Chat never does.
+  const chatDefaults = useWebChatDefaults(context?.scopeKey, context?.chatId || currentSelection ? null : draftScope);
+  const [draftPick, setDraftPick] = useState({ scope: draftScope, picked: false });
+  if (draftPick.scope !== draftScope) setDraftPick({ scope: draftScope, picked: false });
   const [boundDraft, setBoundDraft] = useState<{
     bindingKey: string;
     selection: SavedProviderSelection;
@@ -237,11 +251,24 @@ export function useChatProviderState(
     : "";
   const restoredModes = context?.executionControls?.chatId === context?.chatId
     ? canonicalChatTurnModes(catalog, currentSelection, context?.executionControls) : null;
+  // A new Chat starts from the project default, then the owner's New chats default, when the catalog can run it;
+  // otherwise from this browser's last choice (localStorage), as before. Existing Chats keep their saved selection.
+  const deviceChoice = choices.find(choice => choiceKey(choice) === savedChoice.key);
+  const newChatDefault = catalog && !currentSelection && !context?.chatId && !draftPick.picked
+    ? resolveNewChatSelection({ catalog, defaults: chatDefaults, projectId: context?.projectId, deviceLast: deviceChoice ? {
+      instanceId: deviceChoice.instanceId, model: deviceChoice.modelId, options: savedChoice.options,
+      interactionMode: savedChoice.interactionMode, permissionMode: savedChoice.permissionMode,
+    } : null })
+    : null;
+  const ownerDefault = newChatDefault?.source === "project" || newChatDefault?.source === "new-chat" ? newChatDefault.selection : null;
   const effectiveSaved = currentSelection
     ? boundDraft?.bindingKey === bindingKey
       ? boundDraft.selection
       : { key: `${currentSelection.instanceId}:${currentSelection.model}`, options: currentSelection.options ?? [], ...restoredModes }
-    : savedChoice;
+    : ownerDefault && (!boundInstanceId || ownerDefault.instanceId === boundInstanceId)
+      ? { key: `${ownerDefault.instanceId}:${ownerDefault.model}`, options: ownerDefault.options,
+        interactionMode: ownerDefault.interactionMode, permissionMode: ownerDefault.permissionMode }
+      : savedChoice;
   const retainedInstanceId = ["matrix_pi_default", MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, MATRIX_PI_OPENAI_API_INSTANCE_ID]
     .find(instanceId => effectiveSaved.key.startsWith(`${instanceId}:`));
   const checkingInstance = catalog?.instances.find(instance => instance.observationState === "checking" && effectiveSaved.key.startsWith(`${instance.id}:`));
@@ -284,7 +311,10 @@ export function useChatProviderState(
 
   const save = (next: SavedProviderSelection) => {
     if (currentSelection) setBoundDraft({ bindingKey, selection: next });
-    else savePreference(next);
+    else {
+      savePreference(next);
+      setDraftPick({ scope: draftScope, picked: true });
+    }
   };
 
   const select = (choice: CanonicalProviderChoice) => {

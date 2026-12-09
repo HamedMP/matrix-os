@@ -3,7 +3,7 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getOptionalRequestPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { appDocumentIsolation, isNativeClientRequest, isPageInitiatedRequest } from "../security/document-isolation.js";
-import { registerBrowserLabRoutes, type BrowserLabOptions } from "../browser-lab/routes.js";
+import { registerBrowserLabRoutes, type BrowserLabHandle, type BrowserLabOptions } from "../browser-lab/routes.js";
 import {
   createAppDispatcher,
   appSessionMiddleware,
@@ -30,7 +30,7 @@ export interface AppRuntimeRouteDeps {
   homePath: string;
   appSessionMasterSecret: string;
   devAppAuthBypass: boolean;
-  browserLab?: Omit<BrowserLabOptions, "deriveKey"> & { onRegistered?: (lab: { close(): void }) => void };
+  browserLab?: Omit<BrowserLabOptions, "deriveKey"> & { onRegistered?: (lab: BrowserLabHandle) => void };
   publicHost: string;
   onAppError: (event: { errorKind: string; appSlug?: string }) => void;
 }
@@ -274,6 +274,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
   const browserLab = registerBrowserLabRoutes(app, {
     enabled: deps.browserLab?.enabled ?? false,
     productUiPath: deps.browserLab?.productUiPath,
+    computerId: deps.browserLab?.computerId,
     setupOwnerId: deps.browserLab?.setupOwnerId,
     deriveKey: (slug) => deriveAppSessionKey(appSessionMasterSecret, slug),
     isAllowedOrigin: deps.browserLab?.isAllowedOrigin ?? (() => false),

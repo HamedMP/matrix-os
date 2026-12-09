@@ -57,28 +57,39 @@ function getWindowControl(title: string, action: "Close" | "Minimize" | "Maximiz
     .getByRole("button", { name: action });
 }
 
-vi.mock("@desktop/renderer/src/features/mission-control/TabContent", () => ({
-  TabPane: ({
-    tab,
-    layoutRevision,
-    settingsSection,
-    visualScale,
-  }: {
-    tab: { title: string };
-    layoutRevision?: string;
-    settingsSection?: string;
-    visualScale?: number;
-  }) => (
-    <div
-      data-layout-revision={layoutRevision}
-      data-settings-section={settingsSection}
-      data-visual-scale={visualScale}
-    >
-      {tab.title} content
-    </div>
-  ),
-  TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
-}));
+vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
+  const ReactModule = await import("react");
+  const { useWindowChrome } = await import("@matrix-os/ui/desktop");
+  // Like the real Files explorer (Figma 36.1): it claims the window's controls and draws them.
+  function ClaimingFiles({ title }: { title: string }) {
+    const chrome = useWindowChrome();
+    const claim = chrome?.claim;
+    ReactModule.useLayoutEffect(() => claim?.(), [claim]);
+    return <div data-testid="files-own-chrome">{chrome?.controls}{title} content</div>;
+  }
+  return {
+    TabPane: ({
+      tab,
+      layoutRevision,
+      settingsSection,
+      visualScale,
+    }: {
+      tab: { title: string; kind?: string };
+      layoutRevision?: string;
+      settingsSection?: string;
+      visualScale?: number;
+    }) => (
+      <div
+        data-layout-revision={layoutRevision}
+        data-settings-section={settingsSection}
+        data-visual-scale={visualScale}
+      >
+        {tab.kind === "files" ? <ClaimingFiles title={tab.title} /> : <>{tab.title} content</>}
+      </div>
+    ),
+    TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
+  };
+});
 vi.mock("@desktop/renderer/src/features/runtime/RuntimeComputerMenu", () => ({
   default: () => <div>Computer</div>,
 }));
@@ -976,15 +987,34 @@ describe("native desktop shell", () => {
     render(<NativeDesktopShell overlayOpen={false} />);
     await waitFor(() => expect(document.querySelector("[data-studio-dock]")).toBeTruthy());
 
-    fireEvent.doubleClick(screen.getByRole("button", { name: "Files" }));
-    const files = screen.getByRole("dialog", { name: "Files window" });
-    const header = within(files).getByRole("toolbar", { name: "Files window" });
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Terminal" }));
+    const terminal = screen.getByRole("dialog", { name: "Terminal window" });
+    const header = within(terminal).getByRole("toolbar", { name: "Terminal window" });
     expect(header.style.height).toBe("36px");
     expect(within(header).getByText("Build box")).toBeTruthy();
-    expect(within(files).getAllByRole("button", { name: "Close" })).toHaveLength(1);
-    expect(files.querySelector("[data-testid='desktop-window-drag-handle']")).toBeNull();
+    expect(within(terminal).getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    expect(terminal.querySelector("[data-testid='desktop-window-drag-handle']")).toBeNull();
 
     fireEvent.click(within(header).getByRole("button", { name: "Minimize" }));
+    expect(screen.queryByRole("dialog", { name: "Terminal window" })).toBeNull();
+  });
+
+  // Figma 36.1 / D-13: Files draws the window's traffic lights in its own tabs row, so the window
+  // shows one set of controls and no identity header above it.
+  it("lets Files draw the window controls itself, with no second header", async () => {
+    studioFlags.on.add("studio_v2_ws9");
+    const api = { get: vi.fn(async () => ({})), ...boundCopies };
+    useConnection.setState({ api: api as never, runtimeSlot: "studio-files-chrome", authGeneration: 1 });
+    render(<NativeDesktopShell overlayOpen={false} />);
+    await waitFor(() => expect(document.querySelector("[data-studio-dock]")).toBeTruthy());
+
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Files" }));
+    const files = screen.getByRole("dialog", { name: "Files window" });
+    expect(within(files).queryByRole("toolbar", { name: "Files window" })).toBeNull();
+    const own = within(files).getByTestId("files-own-chrome");
+    expect(within(files).getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    expect(within(own).getByRole("button", { name: "Close" })).toBeTruthy();
+    fireEvent.click(within(own).getByRole("button", { name: "Minimize" }));
     expect(screen.queryByRole("dialog", { name: "Files window" })).toBeNull();
   });
 

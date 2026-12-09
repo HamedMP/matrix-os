@@ -23,7 +23,9 @@ import {
   OSWindow,
   OS_WINDOW_SIDEBAR_WIDTH,
   TopBar,
+  TrafficLights,
 } from "./OSWindow";
+import { WindowChromeProvider, type WindowChrome } from "@matrix-os/ui/desktop";
 import { BotDetailsContext, SurfaceChromeContext, type SurfaceChromeSpec } from "./SurfaceChrome";
 import SurfaceIcon from "./SurfaceIcon";
 import { OSWindowStudioHeader, STUDIO_WINDOW_HEADER_HEIGHT } from "./StudioWindowHeader";
@@ -208,6 +210,22 @@ export default function DesktopSurfaceFrame({
     captureTarget.addEventListener("lostpointercapture", finish);
   }, [interactionScale, isWindow, changeBounds, onFocus, bounds]);
 
+  // D-13: an app that draws the window's controls itself (Files, Figma 36.1) claims them, and the
+  // identity header steps aside while it does.
+  const [chromeClaimed, setChromeClaimed] = useState(false);
+  const claimChrome = useCallback(() => {
+    setChromeClaimed(true);
+    return () => setChromeClaimed(false);
+  }, []);
+  const windowChrome = useMemo<WindowChrome | null>(() => (isWindow && studioChrome ? {
+    controls: <TrafficLights onClose={onClose} onMinimize={onMinimize} onMaximize={onMaximize} />,
+    dragHandlers: {
+      onPointerDown: (event) => startPointerInteraction(event as ReactPointerEvent),
+      onDoubleClick: () => onMaximize(),
+    },
+    claim: claimChrome,
+  } : null), [claimChrome, isWindow, onClose, onMaximize, onMinimize, startPointerInteraction, studioChrome]);
+
   if (surface.mode === "closed") return null;
 
   const layoutRevision = [
@@ -252,7 +270,8 @@ export default function DesktopSurfaceFrame({
   const workChatTitle = isWorkSurface && tab.chatId
     ? surfaceChrome?.title ?? tab.chatTitle ?? "Chat"
     : undefined;
-  const studioHeader = isWindow && studioChrome ? (
+  const studioWindow = Boolean(isWindow && studioChrome);
+  const studioHeader = studioWindow && studioChrome && !chromeClaimed ? (
     <OSWindowStudioHeader
       title={typeof workChatTitle === "string" ? workChatTitle : tab.title}
       subtitle={studioChrome.subtitle}
@@ -267,7 +286,7 @@ export default function DesktopSurfaceFrame({
       onDragStart={(event) => startPointerInteraction(event)}
     />
   ) : null;
-  const showsSurfaceTopBar = !studioHeader && (isWindow
+  const showsSurfaceTopBar = !studioWindow && (isWindow
     || isWorkSurface
     || Boolean(workChatTitle)
     || Boolean(surfaceChrome && (!isWorkSurface || surfaceChrome.rightActions)));
@@ -340,6 +359,7 @@ export default function DesktopSurfaceFrame({
         inert={!interactive ? true : undefined}
       >
         <TabErrorBoundary tabTitle={tab.title} onClose={onClose}>
+          <WindowChromeProvider value={windowChrome}>
           <TabPane
             tab={tab}
             active={paneActive}
@@ -349,6 +369,7 @@ export default function DesktopSurfaceFrame({
             settingsSection={tab.kind === "settings" ? settingsSection : undefined}
             onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined}
           />
+          </WindowChromeProvider>
         </TabErrorBoundary>
       </div>
       </BotDetailsContext.Provider>

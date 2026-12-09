@@ -52,7 +52,7 @@ function setup(enabled: boolean, bot: 'pending' | 'unavailable', override?: stri
 it.each([true, false])('shows verified Claude auth as Connected while Bot discovery is pending and enabled=%s', enabled => {
   const f = setup(enabled, 'pending', 'Connecting');
   expect(screen.getByRole('button', { name: /Claude Code.*Connected/ })).toBeVisible();
-  expect(screen.getByText('Loading Bot authorization…')).toBeVisible();
+  expect(screen.getByText('Loading rabbit permissions…')).toBeVisible();
   expect(hasConfiguredConnection(f.harness, f.source)).toBe(enabled);
   expect(f.snapshot).toEqual(f.before);
   expect(f.authorizeConnection).not.toHaveBeenCalled(); expect(f.onEnable).not.toHaveBeenCalled(); expect(f.onMutate).not.toHaveBeenCalled();
@@ -60,7 +60,7 @@ it.each([true, false])('shows verified Claude auth as Connected while Bot discov
 
 it.each([true, false])('keeps verified Claude auth Connected when Bot capability is unavailable and enabled=%s', async enabled => {
   const f = setup(enabled, 'unavailable');
-  await screen.findByText('Bot execution is unavailable on this computer.');
+  await screen.findByText('Rabbit tasks are unavailable on this computer.');
   expect(screen.getByRole('button', { name: /Claude Code.*Connected/ })).toBeVisible();
   expect(f.snapshot).toEqual(f.before);
   expect(f.authorizeConnection).not.toHaveBeenCalled(); expect(f.onEnable).not.toHaveBeenCalled(); expect(f.onMutate).not.toHaveBeenCalled();

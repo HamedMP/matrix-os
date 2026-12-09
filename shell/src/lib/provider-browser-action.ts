@@ -1,7 +1,7 @@
 import { ProviderConnectionAttemptActionSchema } from "@matrix-os/contracts";
 import { getGatewayUrl } from "./gateway";
 
-export function openProviderAuthorizationPath(authorizationPath: string): boolean {
+export function openProviderAuthorizationPath(authorizationPath: string, gatewayUrl = getGatewayUrl()): boolean {
   const action = ProviderConnectionAttemptActionSchema.safeParse({
     kind: "open_browser",
     authorizationPath,
@@ -11,7 +11,7 @@ export function openProviderAuthorizationPath(authorizationPath: string): boolea
   }
 
   window.open(
-    `${getGatewayUrl()}${action.data.authorizationPath}`,
+    `${gatewayUrl}${action.data.authorizationPath}`,
     "_blank",
     "noopener,noreferrer",
   );

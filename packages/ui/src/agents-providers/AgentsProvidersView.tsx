@@ -1,4 +1,7 @@
+import type { StudioAccountTarget } from "./studio-account-target.js";
 import {BotUseAuthorizationPanel} from "./BotUseAuthorizationPanel.js";
+import { StudioAddAccount } from "./StudioAddAccount.js";
+import { Button } from "../Button.js";
 import type { ProviderWorkflowUICapability } from "./types.js";
 import { HarnessWorkflowPanel } from "./HarnessWorkflowPanel.js";
 import { ReadOnlyNotice } from "./ReadOnlyNotice.js";
@@ -23,6 +26,7 @@ import { CatalogSetupPanel } from "./CatalogSetupPanel.js";
 import { ConnectionFallback } from "./ConnectionFallback.js";
 import { useGatewaySelection } from "./use-gateway-selection.js";
 import { HarnessEditor } from "./HarnessEditor.js";
+import { ProviderPoolObservations } from "../ai-accounts/provider-observations.js";
 import { HarnessRail } from "./HarnessRail.js";
 import { ConnectionChoices } from "./ConnectionChoices.js";
 import { settingsErrorPresentation } from "./settings-error-presentation.js";
@@ -41,6 +45,9 @@ function supportedActions(snapshot: ProviderSettingsSnapshot): readonly Supporte
 
 export function AgentsProvidersView({
   snapshot,
+  studioRoutes = false,
+  studioDefaults,
+  studioAccounts,
   capabilityRefreshRevision,
   selectedHarnessId,
   connectionAttempt = null,
@@ -63,6 +70,32 @@ export function AgentsProvidersView({
   speechClient,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
+  const [accountPage, setAccountPage] = useState<{ target?: HTMLElement } | null>(null);
+  const accountTrigger = useRef<HTMLButtonElement>(null);
+  const accountsBack = useRef<HTMLButtonElement>(null);
+  const restoreAccountFocus = useRef(false);
+  const closeAccounts = () => {
+    restoreAccountFocus.current = true;
+    setAccountPage(null);
+  };
+  useEffect(() => {
+    if (!accountPage) {
+      if (restoreAccountFocus.current) accountTrigger.current?.focus();
+      restoreAccountFocus.current = false;
+      return;
+    }
+    const target = accountPage.target;
+    if (target?.isConnected && !target.matches(":disabled")) {
+      const disclosure = target.closest("details");
+      if (disclosure) disclosure.open = true;
+      target.focus();
+    } else {
+      accountsBack.current?.focus();
+    }
+  }, [accountPage]);
+  const [chatgptAction, setChatgptAction] = useState<StudioAccountTarget | null>(null);
+  const [anthropicAction, setAnthropicAction] = useState<StudioAccountTarget | null>(null);
+  const [openaiAction, setOpenaiAction] = useState<StudioAccountTarget | null>(null);
   const capabilityRefreshKey = capabilityRefreshRevision ?? snapshot.refreshedAt;
   const nativeObservationTime = useNativeObservationClock(snapshot.refreshedAt, snapshot.accounts);
   const [localChatgptRefreshRevision, setLocalChatgptRefreshRevision] = useState(0);
@@ -146,11 +179,18 @@ export function AgentsProvidersView({
     if (!subscriptionTarget || resolvedExpandedId !== subscriptionTarget) return;
     const trigger = root.current?.ownerDocument.getElementById(`matrix-ap-details-${subscriptionTarget}-trigger`);
     if (trigger && root.current?.contains(trigger)) {
-      trigger.scrollIntoView?.({block: "nearest"});
-      trigger.focus({preventScroll: true});
+      const panel = root.current.ownerDocument.getElementById(`matrix-ap-details-${subscriptionTarget}`);
+      const action = studioRoutes && panel?.querySelector<HTMLElement>("[data-studio-connection-action]:not(:disabled)");
+      if (action) {
+        const disclosure = action.closest("details");
+        if (disclosure) disclosure.open = true;
+      }
+      const target = action || trigger;
+      target.scrollIntoView?.({block: "nearest"});
+      target.focus({preventScroll: true});
     }
     setSubscriptionTarget(null);
-  }, [subscriptionTarget, resolvedExpandedId]);
+  }, [subscriptionTarget, resolvedExpandedId, studioRoutes]);
 
   const harness = selectedHarness(snapshot, selectedHarnessId);
   const actions = supportedActions(snapshot);
@@ -172,9 +212,49 @@ export function AgentsProvidersView({
   const mutationsDisabled = busy || readOnly || gatewayPending || enablement.pending;
   const errorPresentation = settingsErrorPresentation(gatewayError ? null : visibleError);
 
+  const openHarness = (id: string, kind: ProviderWorkflowUICapability["harness"]) => {
+    setAccountPage(null);
+    setExpandedRowId(id);
+    setExpandedRowKind(kind);
+    setSubscriptionTarget(id);
+    if (snapshot.harnesses.some(item => item.id === id)) onSelectHarness(id);
+  };
+
+  const gatewayPanel = (
+    <GatewayPanel
+      key={gatewaySource?.id ?? "matrix-ai-unconfigured"}
+      source={gatewaySource} policy={snapshot.gatewayPolicy} provider={gatewayProvider}
+      modelInventory={snapshot.matrixModelInventory}
+      speechPreviewQuota={speechClient ? speechPreviewQuota : undefined}
+      onUsageHistory={onLoadUsageHistory ? () => setHistoryLoader(() => onLoadUsageHistory) : undefined}
+      disabled={mutationsDisabled} refreshDisabled={busy || gatewayPending || enablement.pending} canSetBudget={supports("set_gateway_budget")}
+      canSetAllowlist={supports("set_gateway_allowlist")} canAddCredit={supports("add_credit")}
+      canSetUpstream={supports("set_gateway_upstream")} upstreamPreference={snapshot.upstreamPreference}
+      onMutate={onMutate} onAddCredit={onAddCredit} onRefresh={refreshSettings}
+      selectedAgentName={harness?.displayName ?? null}
+      selectedAgentEnabled={harness?.enabled ?? false}
+      selectedModelName={gatewayModel?.displayName ?? null}
+      isSelected={gatewaySelected}
+      savedRouteUnavailable={gatewaySource !== null && harness?.accessSourceId === gatewaySource.id && !gatewaySelected}
+      compatibleAgents={compatibleGatewayAgents}
+      onChooseAgent={(id) => { setAccountPage(null); setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
+      onUseGateway={useGateway}
+      studioControls={studioRoutes ? <div className="matrix-ap-refresh">
+        <CheckedAt key={snapshot.refreshedAt} value={snapshot.refreshedAt} />
+        <Button tone="studio" variant="secondary" size="sm" onClick={refreshSettings} disabled={busy}>Refresh provider status</Button>
+        {supports("add_harness") && configurationHarnessKinds.length > 0 && <Button tone="studio" variant="secondary" size="sm" onClick={() => setAddOpen(true)} disabled={mutationsDisabled}>Add agent</Button>}
+      </div> : undefined}
+      subscriptions={<YourSubscriptions accountRefs={studioRoutes ? {chatgpt: setChatgptAction, anthropic: setAnthropicAction, openai: setOpenaiAction} : undefined} snapshot={snapshot} capabilities={workflowCapabilities} client={workflowClient}
+        localChatgptClient={localChatgptClient} localChatgptRefreshRevision={localChatgptRefreshRevision} onLocalChatgptChanged={onLocalChatgptChanged}
+        matrixAnthropicClient={matrixAnthropicClient}
+        operationIds={operationIds} workflowStatus={workflowStatus} forbidden={workflowPermission === "forbidden"}
+        disabled={busy || gatewayPending || enablement.pending} onRefresh={refreshSettings}
+        onOpen={openHarness} />}
+    />
+  );
   return (
-    <div ref={root} className="matrix-agents-providers" aria-busy={busy || gatewayPending ? "true" : undefined}>
-      <header className="matrix-ap-page-head">
+    <div ref={root} className="matrix-agents-providers" data-studio-routes={studioRoutes || undefined} aria-busy={busy || gatewayPending ? "true" : undefined}>
+      {!studioRoutes && <header className="matrix-ap-page-head">
         <div>
           <span className="matrix-ap-eyebrow">Settings</span>
           <h1>Agents &amp; providers</h1>
@@ -185,9 +265,9 @@ export function AgentsProvidersView({
           {supports("add_harness") && configurationHarnessKinds.length > 0 ? (
             <button type="button" className="matrix-ap-icon-button" aria-label="Add agent" title="Add agent" onClick={() => setAddOpen(true)} disabled={mutationsDisabled}>+</button>
           ) : null}
-          <button type="button" className="matrix-ap-icon-button" aria-label="Refresh provider status" onClick={refreshSettings} disabled={busy}>↻</button>
+          <button type="button" className="matrix-ap-icon-button" aria-label="Refresh provider status" title="Check again" onClick={refreshSettings} disabled={busy}>↻</button>
         </div>
-      </header>
+      </header>}
 
       {snapshot.access.mode === "read_only" ? <ReadOnlyNotice access={snapshot.access} /> : null}
       {visibleError || gatewayError ? (
@@ -199,32 +279,16 @@ export function AgentsProvidersView({
 
       {historyLoader && historyLoader === onLoadUsageHistory ? <UsageHistoryDialog load={historyLoader} onClose={() => setHistoryLoader(undefined)} /> : null}
       <div className="matrix-ap-workspace">
-        <GatewayPanel
-          key={gatewaySource?.id ?? "matrix-ai-unconfigured"}
-          source={gatewaySource} policy={snapshot.gatewayPolicy} provider={gatewayProvider}
-          modelInventory={snapshot.matrixModelInventory}
-          speechPreviewQuota={speechClient ? speechPreviewQuota : undefined}
-          onUsageHistory={onLoadUsageHistory ? () => setHistoryLoader(() => onLoadUsageHistory) : undefined}
-          disabled={mutationsDisabled} canSetBudget={supports("set_gateway_budget")}
-          canSetAllowlist={supports("set_gateway_allowlist")} canAddCredit={supports("add_credit")}
-          canSetUpstream={supports("set_gateway_upstream")} upstreamPreference={snapshot.upstreamPreference}
-          onMutate={onMutate} onAddCredit={onAddCredit} onRefresh={refreshSettings}
-          selectedAgentName={harness?.displayName ?? null}
-          selectedAgentEnabled={harness?.enabled ?? false}
-          selectedModelName={gatewayModel?.displayName ?? null}
-          isSelected={gatewaySelected}
-          savedRouteUnavailable={gatewaySource !== null && harness?.accessSourceId === gatewaySource.id && !gatewaySelected}
-          compatibleAgents={compatibleGatewayAgents}
-          onChooseAgent={(id) => { setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
-          onUseGateway={useGateway}
-          subscriptions={<YourSubscriptions snapshot={snapshot} capabilities={workflowCapabilities} client={workflowClient}
-            localChatgptClient={localChatgptClient} localChatgptRefreshRevision={localChatgptRefreshRevision} onLocalChatgptChanged={onLocalChatgptChanged}
-            matrixAnthropicClient={matrixAnthropicClient}
-            operationIds={operationIds} workflowStatus={workflowStatus} forbidden={workflowPermission === "forbidden"}
-            disabled={busy || gatewayPending || enablement.pending} onRefresh={refreshSettings}
-            onOpen={(id, kind) => { setExpandedRowId(id); setExpandedRowKind(kind); setSubscriptionTarget(id); if (snapshot.harnesses.some(item => item.id === id)) onSelectHarness(id); }} />}
-        />
+        {!studioRoutes && gatewayPanel}
+        <div hidden={accountPage !== null} style={accountPage ? undefined : { display: "contents" }}>
         <HarnessRail
+          studioSnapshot={studioRoutes ? snapshot : undefined}
+          studioActions={studioRoutes && !readOnly ? <StudioAddAccount
+            capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
+            client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
+            personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
+            legacyLogin={supports("start_login")} open={openHarness}
+            triggerRef={accountTrigger} onAccounts={studioAccounts ? target => setAccountPage({ target }) : undefined} /> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
           catalog={(snapshot.harnessCatalog ?? []).filter((entry) => !snapshot.harnesses.some((item) => item.harness === entry.harness) && !inventoryHarnesses.some((item) => item.harness === entry.harness))}
@@ -321,7 +385,8 @@ export function AgentsProvidersView({
                     : undefined}
 
                 /> : null}
-                {!guided && harness.installState === "missing" && harness.harness !== "codex" && harness.harness !== "claude" ? <CatalogSetupPanel
+                {((studioRoutes && catalog?.available && catalog.setupAction === "open_terminal")
+                  || (!guided && harness.installState === "missing" && harness.harness !== "codex" && harness.harness !== "claude")) ? <CatalogSetupPanel
                   entry={catalog ?? { harness: harness.harness as "pi" | "opencode" | "hermes" | "openclaw", displayName: harness.displayName, installState: "missing", available: false, runnable: false, setupAction: "none", safeReason: "runtime_unavailable" }}
                   disabled={mutationsDisabled} onSetupHarness={onSetupHarness} onRefresh={refreshSettings} /> : null}
                 {!guided ? <>{connected || legacyNative ? connectionCard() : <ConnectionFallback harness={harness} source={source} workflowPermission={workflowPermission} disabled={mutationsDisabled} onRefresh={refreshSettings} onSetupHarness={onSetupHarness} />}</> : null}
@@ -429,9 +494,28 @@ export function AgentsProvidersView({
         {snapshot.harnesses.length === 0 && inventoryHarnesses.length === 0 && (snapshot.harnessCatalog?.length ?? 0) === 0 ? (
           <div className="matrix-ap-empty-state">
             <strong>No agents found</strong>
-            <span>Use + Add agent above to install or connect an agent.</span>
+            {supports("add_harness") && configurationHarnessKinds.length > 0 && <span>{studioRoutes ? "Open Accounts and credit to add an agent." : "Use + Add agent above to install or connect an agent."}</span>}
           </div>
         ) : null}
+        {studioRoutes && !readOnly && studioDefaults}
+        </div>
+        {/* Credit controls advertise their existing connection actions while the table is visible. */}
+        {studioRoutes && <div onKeyDown={event => {
+          const layer = event.target instanceof Element
+            ? event.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') : null;
+          if (accountPage && event.key === "Escape" && !event.defaultPrevented &&
+              (!layer || layer.contains(accountsBack.current))) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeAccounts();
+          }
+        }} hidden={Boolean(studioAccounts) && !readOnly && workflowPermission !== "forbidden" && !accountPage}>
+          {accountPage && <>
+            <Button ref={accountsBack} tone="studio" size="sm" variant="ghost" aria-label="Back to agents and providers" onClick={closeAccounts}>Back</Button>
+            <ProviderPoolObservations snapshot={snapshot}>{studioAccounts}</ProviderPoolObservations>
+          </>}
+          {gatewayPanel}
+        </div>}
       </div>
 
       {addOpen && supports("add_harness") ? (

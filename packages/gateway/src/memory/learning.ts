@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import { groundedIn } from "../bots/memory-service.js";
 import type { ChatRepository } from "../chat/repository.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
-import { chatSharedThroughScope } from "./chat-sharing.js";
+import { chatSharedThroughScope, readMemoryForChatRun } from "./chat-sharing.js";
 import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { decideLearning, LEARNING_REFUSAL_TEXT, type LearningRefusal } from "./learning-policy.js";
 import { memoryContentHash, type MemoryOwner, type MemoryRepository } from "./repository.js";
@@ -126,15 +126,19 @@ export class MemoryLearningService {
   }
 
   /**
-   * The run's chat, for recall's scope filter: shared chats and projects. Read on every call, never cached on the
-   * run: a chat that was private when its run started may be shared, directly or through its project, by now.
+   * `memory_recall` for a chat run, scope-filtered for the run's chat as it is now: a chat that was private when its
+   * run started may be shared, directly or through its project, by now. Read under the chat lock publication takes,
+   * and a run given a private memory is marked in the same transaction (see `readMemoryForChatRun`). A grant whose
+   * chat is gone gets no private memory.
    */
-  async runChatInfo(owner: MemoryOwner, run: MemoryChatRef): Promise<{ chatId?: string; shared: boolean; projectId: string | null }> {
-    const row = await sql<{ id: string; collaboration: unknown; project_id: string | null }>`SELECT c.id, c.collaboration, c.project_id FROM chats c
-      WHERE ${chatOf(run)} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
-    const chat = row.rows[0];
-    if (!chat) return { shared: true, projectId: null };
-    return { chatId: chat.id, shared: chat.collaboration !== null || await chatSharedThroughScope(this.db, owner, chat.id), projectId: chat.project_id };
+  async recallForRun(owner: MemoryOwner, run: MemoryChatRef, input: { query?: string; limit: number }): Promise<{ chatId?: string; items: MemoryItem[] }> {
+    const q = input.query?.trim().slice(0, 200);
+    const limit = Math.min(24, input.limit);
+    const read = await readMemoryForChatRun(this.db, owner, run, (tx, chat) => this.memory.listForConsumer(owner, {
+      excludePrivate: chat.excludePrivate, ...(chat.projectId ? { projectId: chat.projectId } : {}), ...(q ? { q } : {}),
+    }, limit, tx));
+    if (read) return { chatId: read.chatId, items: read.items };
+    return { items: await this.memory.listForConsumer(owner, { excludePrivate: true, ...(q ? { q } : {}) }, limit) };
   }
 
   async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean; revision: number } | null> {

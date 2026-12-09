@@ -20,3 +20,5 @@ export * from "./team-sidebar-groups.js";
 export * from "./useFdeCustomers.js";
 export * from "./SharedLinksSettings.js";
 export * from "./invite-link-source.js";
+export { TeamRosterGallery } from "./TeamRosterGallery.js";
+export { OrgAppCatalogGallery } from "./catalog/OrgAppCatalog.js";

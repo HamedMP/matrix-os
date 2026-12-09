@@ -92,8 +92,14 @@ function providerReference(value: unknown, prefix: string): string {
   return `${prefix}unknown`;
 }
 
-function initialSessionKey(chatId: string): string {
-  const digest = createHash("sha256").update(chatId).digest("hex").slice(0, 24);
+/**
+ * The session a run opens when it has no checkpoint to resume. It is new for every such run: a run gets no
+ * checkpoint on its chat's first turn, or after rewind or sharing invalidated the old one, and must then not reach
+ * the old OpenClaw transcript (rewound turns, the owner's private memory). It starts from the canonical replay instead.
+ * A checkpoint is published as soon as the run starts, so later runs resume this session through it.
+ */
+function initialSessionKey(chatId: string, runId: string): string {
+  const digest = createHash("sha256").update(JSON.stringify([chatId, runId])).digest("hex").slice(0, 24);
   return `agent:main:matrix-chat-${digest}`;
 }
 
@@ -286,7 +292,7 @@ export function createOpenClawChatProviderAdapter(
     let confirmedTerminal = false;
     let lastSequence = -1;
     const toolActivities = new Map<string, ToolActivity>();
-    const requestedSessionKey = input.resumeState?.sessionKey ?? initialSessionKey(input.chatId);
+    const requestedSessionKey = input.resumeState?.sessionKey ?? initialSessionKey(input.chatId, input.runId);
     const active: ActiveRun = {
       ownerId: input.owner.ownerId,
       chatId: input.chatId,

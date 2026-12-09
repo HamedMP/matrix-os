@@ -69,7 +69,7 @@ describe("provider setup presentation", () => {
     const { onRefresh, onMutate } = setup(value, { onAddCredit });
     const gateway = screen.getByRole("region", { name: "Matrix AI" });
     expect(within(gateway).getByText("Setup needed")).toBeVisible();
-    expect(within(gateway).getByText("Chat credit unavailable")).toBeVisible();
+    expect(within(gateway).getByText("Credit unavailable")).toBeVisible();
     fireEvent.click(within(gateway).getByRole("button", { name: "Buy credit" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Purchase availability has not been confirmed for this computer.");
     expect(screen.queryByRole("button", { name: "Continue to checkout" })).not.toBeInTheDocument();

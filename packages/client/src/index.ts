@@ -28,3 +28,4 @@ export { academyClientFrom, academyOrgClientFrom, type AcademyGateway, type Acad
 export { browserRunsClientFor, type BrowserRunsCaller } from "./browser/runs-transport.js";
 export type { ComputeNodesClient } from "./compute/compute-nodes-client.js"; // spec 2798 compute nodes
 export type { SetupImportClient } from "./imports/setup-import-client.js"; // spec 2798 setup import
+export { listChatDefaultProjects, type ChatDefaultProject } from "./account/chat-default-projects.js";

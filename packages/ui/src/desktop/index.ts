@@ -10,3 +10,4 @@ export * from "./DesktopFolders";
 export * from "./ws9-flags";
 export * from "./use-new-app-arrivals";
 export * from "./app-references";
+export * from "./window-chrome-context";

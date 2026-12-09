@@ -99,7 +99,7 @@ function OwnerChatUsagePanel({ client }: { client: ChatUsageClient }) {
     <section className="matrix-ap-panel" aria-labelledby={title} aria-busy={policyLoading || busy}>
       <header className="matrix-ap-panel-head"><h2 id={title} style={{ margin: 0, fontSize: 16 }}>Chat usage</h2>
         {policy ? <span className="matrix-ap-status-chip">{policy.enabled ? "Collecting" : "Off"}</span> : null}</header>
-      <p>Covers ordinary Matrix Pi Chat and Bots on this computer that use Matrix’s model broker. Other agents are outside this report.</p>
+      <p>Includes Matrix Pi chats and rabbits on this computer that use Matrix’s model broker.</p>
       <p>Gmail, shared, imported and unknown contexts are excluded. Task tags and complexity are estimates, not quality scores.</p>
       {policyLoading || reportLoading ? <p role="status">{policyLoading ? "Loading Chat usage…" : "Loading Chat usage report…"}</p> : null}
       {policyError || reportError || actionError ? <div className="matrix-ap-notice" role="alert"><div>{policyError || actionError ? ERROR : REPORT_ERROR}</div>

@@ -119,13 +119,27 @@ vi.mock("../../shell/src/components/organization/OrganizationSwitcher", () => ({
 }));
 
 vi.mock("../../shell/src/components/canvas/CanvasRenderer.js", () => ({
-  CanvasRenderer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+  CanvasRenderer: ({ children, studio }: {
+    children?: React.ReactNode;
+    studio?: { onNewApp: () => void; onOpenApps: () => void; onAskMatrix: () => void };
+  }) => (
+    <div>
+      {studio ? (
+        <div role="toolbar" aria-label="Canvas tools">
+          <button type="button" onClick={studio.onNewApp}>New app</button>
+          <button type="button" onClick={studio.onOpenApps}>Apps</button>
+          <button type="button" onClick={studio.onAskMatrix}>Ask Matrix</button>
+        </div>
+      ) : null}
+      {children}
+    </div>
+  ),
 }));
 
 vi.mock("../../shell/src/components/canvas/CanvasToolbar.js", () => ({
-  CanvasToolbar: () => (
+  CanvasToolbar: ({ studio }: { studio?: boolean }) => (
     <>
-      <button type="button" data-testid="canvas-zoom-control">Zoom</button>
+      <button type="button" data-testid="canvas-zoom-control" data-studio={studio ? "on" : "off"}>Zoom</button>
       <input data-testid="canvas-zoom-slider" aria-label="Canvas zoom" type="range" />
     </>
   ),
@@ -436,6 +450,59 @@ describe("Desktop launcher dock button by mode", () => {
     expect(toolbar.className).toContain("items-center");
     expect(screen.getByTestId("canvas-zoom-control").parentElement).toBe(toolbar);
     expect(screen.getByTestId("canvas-zoom-slider").parentElement).toBe(toolbar);
+  });
+
+  describe("Web Canvas with studio_v2_ws9 on (Figma 8.6 3064:20248)", () => {
+    beforeEach(() => {
+      vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/ws9/flags")) {
+          return jsonResponse({ flags: { studio_v2: true, studio_v2_ws9: true, ws9_routed_browser_kill: false, ws9_file_transfer_kill: false } });
+        }
+        if (url.includes("/api/settings/onboarding-status")) return jsonResponse({ complete: true });
+        if (url.includes("/api/shell/bootstrap")) return jsonResponse({ layout: { windows: [] }, apps: [], modules: [] });
+        return jsonResponse({});
+      }));
+    });
+
+    it("draws a calm board with tools on it and no side dock over the windows", async () => {
+      resetShellMode("canvas", true);
+      const { container } = renderDesktop();
+
+      await screen.findByRole("toolbar", { name: "Canvas tools" });
+      expect(screen.getByTestId("canvas-zoom-control").dataset.studio).toBe("on");
+      expect(container.querySelector("[data-canvas-board]")?.className).toContain("bg-background");
+      expect(screen.queryByTestId("dock-tasks")).toBeNull();
+      expect(container.querySelector("[data-dock]")).toBeNull();
+    });
+
+    it("opens the launcher from Apps and Chat from Ask Matrix", async () => {
+      resetShellMode("canvas", true);
+      renderDesktop();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Apps" }));
+      expect(await screen.findByTestId("launcher-destinations")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Ask Matrix" }));
+      await waitFor(() => expect(windowManagerStore.getState().windows.some((w) => w.path === "__chat__")).toBe(true));
+    });
+
+    it("leaves the Web Desktop wallpaper uncovered", async () => {
+      resetShellMode("desktop", true);
+      const { container, unmount } = renderDesktop();
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes("/api/ws9/flags"))).toBe(true));
+      expect(container.querySelector("[data-canvas-board]")).toBeNull();
+      unmount();
+    });
+  });
+
+  it("keeps the Canvas side dock and top-bar tools while studio_v2_ws9 is off", async () => {
+    resetShellMode("canvas", true);
+    const { container } = renderDesktop();
+
+    expect(await screen.findByTestId("dock-tasks")).toBeTruthy();
+    expect(screen.getByTestId("canvas-zoom-control").dataset.studio).toBe("off");
+    expect(screen.queryByRole("toolbar", { name: "Canvas tools" })).toBeNull();
+    expect(container.querySelector("[data-canvas-board]")).toBeNull();
   });
 
   it("keeps the launcher visible in developer mode", async () => {

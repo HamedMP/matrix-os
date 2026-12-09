@@ -95,6 +95,7 @@ import { DockIcon } from "./desktop/DesktopDockControls";
 import { useDesktopBootstrap } from "./desktop/useDesktopBootstrap";
 import { useDesktopChatStartup } from "./desktop/useDesktopChatStartup";
 import { DesktopWindow, hasActiveWindowInteraction } from "./desktop/DesktopWindow";
+import { useWebStudioWindowChrome } from "./desktop/use-web-studio-window-chrome";
 import { WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext";
 import { WebDesktopSurface } from "./desktop/WebDesktopSurface";
 import { appSlugFromPath } from "@matrix-os/ui/desktop";
@@ -124,6 +125,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   } = useWebWindowPresentation();
   useCanvasTransformPersistence(GATEWAY_URL);
   const windows = useWindowManager((s) => s.windows);
+  const studioWindowChrome = useWebStudioWindowChrome();
   const wmCloseWindow = useWindowManager((s) => s.closeWindow);
   const wmMinimizeWindow = useWindowManager((s) => s.minimizeWindow);
   const wmRestoreAndFocusWindow = useWindowManager((s) => s.restoreAndFocusWindow);
@@ -810,11 +812,21 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
   const openMatrixChat = useCallback(() => openAppOrFocus("__chat__", "Chat"), [openAppOrFocus]);
   const openMatrixModelSettings = useCallback(() => openWebSettings("agents-providers"), [openWebSettings]);
 
+  // Figma 8.6 Canvas (WS-9, `studio_v2_ws9`): a calm board with its tools on it and no side dock.
+  const studioCanvas = desktopMode === "canvas" && studioWindowChrome !== undefined;
+  const studioCanvasActions = useMemo(() => ({
+    onNewApp: () => { focusOrOpen("Chat", "__chat__"); chat?.requestComposerDraft("/matrix-app-builder "); },
+    onOpenApps: () => { setTaskBoardOpen((open) => !open); setSettingsOpen(false); },
+    onAskMatrix: openMatrixChat,
+    computerName: studioWindowChrome?.subtitle ?? null,
+  }), [chat, focusOrOpen, openMatrixChat, setSettingsOpen, studioWindowChrome?.subtitle]);
+
   const canvasToolbarChild = desktopMode === "canvas" ? (
     <CanvasToolbar
       onOpenSettings={openWebSettings}
       onOpenFirstWork={openGettingStartedWork}
       onOpenCommandPalette={onOpenCommandPalette}
+      studio={studioCanvas}
     />
   ) : null;
 
@@ -880,7 +892,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <OsSessionHost />
       <div className="relative min-h-0 flex-1 flex flex-col md:flex-row">
         {/* Desktop dock -- hidden in ambient/conversational modes. */}
-        {desktopMode !== "desktop" && !isWindowsDesign && <div
+        {desktopMode !== "desktop" && !isWindowsDesign && !studioCanvas && <div
           className={[
             "hidden md:block fixed z-[55]",
             dock.position === "left" && "left-0 top-0 h-full",
@@ -1225,7 +1237,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         )}
 
         <div className="relative flex-1 min-h-0 overflow-hidden">
-          <DotGrid />
+          {studioCanvas ? <div data-canvas-board aria-hidden="true" className="absolute inset-0 bg-background" /> : null}
+          <DotGrid studio={studioCanvas} />
           {desktopMode === "desktop" ? (
             <WebDesktopSurface
               apps={apps}
@@ -1288,7 +1301,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
             onAddToDesktop={addDesktopIcon}
           />
 
-          {desktopMode === "canvas" && <CanvasRenderer apps={apps} />}
+          {desktopMode === "canvas" && <CanvasRenderer apps={apps} studio={studioCanvas ? studioCanvasActions : undefined} />}
 
           <TerminalAttentionNotifier />
           <AgentNotificationHost />
@@ -1327,6 +1340,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               onResizeInteractionChange={onResizeInteractionChange}
               onToggleFullscreen={wmToggleFullscreen}
               topInset={desktopMode === "desktop" ? 38 : 0}
+              studioChrome={studioWindowChrome}
             />
           ))}
         </div>

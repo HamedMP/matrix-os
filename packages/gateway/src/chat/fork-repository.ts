@@ -73,6 +73,11 @@ export class ChatForkRepository {
     const result = await this.chats.withTransaction(async (scoped) => {
       const tx = scoped.kysely as Transaction<ChatDatabase>;
       await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
+      // The caller's own receipt answers a retry first: the fork outlives its parent, so a parent deleted or no
+      // longer shared after the first attempt never turns that committed fork into a 404. Creating needs the parent.
+      const digest = forkRequestDigest(parentChatId, request);
+      const replayed = await this.replayedFork(tx, forker, request.clientRequestId, digest);
+      if (replayed) return replayed;
       await lockGoogleContexts(tx);
       // The authorized parent row stays share-locked until commit: a rewind (FOR UPDATE) or a delete of the
       // parent waits, so cut validation and the copy read one state. Other forks of the parent are not blocked.
@@ -87,9 +92,6 @@ export class ChatForkRepository {
       if (!parentRow) throw new ChatNotFoundError(parentChatId);
       if (await hasGoogleContextMarker(tx, parentRow.owner_id, parentChatId)) throw new ChatForkGoogleContextError();
 
-      const digest = forkRequestDigest(parentChatId, request);
-      const replayed = await this.replayedFork(tx, forker, request.clientRequestId, digest);
-      if (replayed) return replayed;
       const sameOwner = parentRow.owner_type === forker.type && parentRow.owner_id === forker.ownerId;
       const projectId = sameOwner && parentRow.project_id && await scoped.canAccessProject(forker, parentRow.project_id)
         ? parentRow.project_id : undefined;
@@ -131,6 +133,8 @@ export class ChatForkRepository {
         throw new ChatForkTooLargeError();
       }
       const copied = await this.copyMessages(tx, parentChatId, created.chat.id, cut.rows[0].seq, rewoundFilter, forker);
+      await sql`UPDATE chat_fork_receipts SET copied_messages=${copied.count}
+        WHERE owner_type=${forker.type} AND owner_id=${forker.ownerId} AND client_request_id=${request.clientRequestId}`.execute(tx);
       const selection = request.selection ?? CanonicalChatModelSelectionSchema.safeParse(parseJsonValue(parentRow.current_selection)).data;
       await sql`UPDATE chats SET
           fork_provenance=${jsonb({ parentChatId, throughMessageId })},
@@ -148,16 +152,22 @@ export class ChatForkRepository {
     return { record, parent: { chatId: parentChatId, title: parentTitle }, copiedMessages: result.copied };
   }
 
-  /** The fork this request id already produced, or null. A receipt with a different digest is a conflict. */
+  /**
+   * The fork this request id already produced, or null. A receipt with a different digest is a conflict. A receipt
+   * whose fork was deleted answers not found, so a delayed retry never recreates the deleted copy.
+   */
   private async replayedFork(tx: Transaction<ChatDatabase>, forker: ChatOwner, clientRequestId: string,
     digest: string): Promise<{ chatId: string; copied: number } | null> {
-    const row = await sql<{ fork_chat_id: string; request_digest: string; copied: string }>`SELECT r.fork_chat_id, r.request_digest, c.message_count::text AS copied
-      FROM chat_fork_receipts r JOIN chats c ON c.id = r.fork_chat_id
+    // Receipts written before copied_messages existed fall back to the fork's bounded current length.
+    const row = await sql<{ fork_chat_id: string | null; request_digest: string; copied: string | null }>`SELECT r.fork_chat_id,
+        r.request_digest, COALESCE(r.copied_messages::bigint, LEAST(c.message_count, ${FORK_MAX_MESSAGES}))::text AS copied
+      FROM chat_fork_receipts r LEFT JOIN chats c ON c.id = r.fork_chat_id
       WHERE r.owner_type=${forker.type} AND r.owner_id=${forker.ownerId} AND r.client_request_id=${clientRequestId}`.execute(tx);
     const receipt = row.rows[0];
     if (!receipt) return null;
     if (receipt.request_digest !== digest) throw new ChatForkRequestMismatchError();
-    return { chatId: receipt.fork_chat_id, copied: Number(receipt.copied) };
+    if (receipt.fork_chat_id === null) throw new ChatNotFoundError(clientRequestId);
+    return { chatId: receipt.fork_chat_id, copied: Number(receipt.copied ?? 0) };
   }
 
   private async parentTitle(chatId: string): Promise<string> {

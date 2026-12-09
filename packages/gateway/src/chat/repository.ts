@@ -3,6 +3,7 @@ import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./pro
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
 import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
 import { assertPrivateRoutineTurn } from "./private-routine-authority.js";
+import { inheritResumedSessionPrivacy } from "../memory/chat-sharing.js";
 import { publicChatIdPredicate } from "./routine-direct-visibility.js";
 import { appendRoutineReceiptWithin, type AppendRoutineReceiptInput } from "./routine-receipt-repository.js";
 import { snapshotContextWriteInput, type ChatContextWriteHook, type ChatContextWriteKey } from "./context-write-hook.js";
@@ -82,7 +83,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  notRewoundChatMessage, notRewoundRunRef, visibleChatMessagePredicate, visibleChatMessageRef,
+  nextRunActivityWriteSeq, notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunEventColumns, visibleRunPredicate,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -188,8 +189,11 @@ export interface AdmitTurnInput {
   message: CanonicalChatMessage;
   turn: CanonicalChatTurn;
   run: CanonicalChatRun;
-  adapterState?: { schemaVersion: number; state: unknown };
+  adapterState?: ResumedAdapterState;
 }
+
+/** The resumed native session copied onto the admitted run, and the run whose checkpoint it came from. */
+export interface ResumedAdapterState { schemaVersion: number; state: unknown; sourceRunId: string }
 
 export interface AdmittedTurn {
   chat: ChatRecord;
@@ -205,7 +209,7 @@ export interface AdmitRetryInput {
   clientRequestId: string;
   baseRevision: number;
   run: CanonicalChatRun;
-  adapterState?: { schemaVersion: number; state: unknown };
+  adapterState?: ResumedAdapterState;
 }
 
 export interface AdmittedRun {
@@ -917,6 +921,7 @@ export class ChatRepository {
           chat_id: chatId,
           run_id: runId,
           run_seq: sequence,
+          write_seq: nextRunActivityWriteSeq(runId),
           event: jsonb(sequenced),
           occurred_at: occurredAt,
         }).execute();
@@ -1468,6 +1473,9 @@ export class ChatRepository {
           state: jsonb(input.adapterState.state),
           byte_count: stateBytes,
         }).execute();
+        if (!await inheritResumedSessionPrivacy(trx as unknown as Transaction<unknown>, { chatId, runId: run.id, sourceRunId: input.adapterState.sourceRunId })) {
+          throw new ChatConflictError(chatId, Number(current.revision));
+        }
       }
       await trx.updateTable("chat_turns").set({ status: "accepted", updated_at: run.updatedAt })
         .where("id", "=", turnId).execute();
@@ -1623,6 +1631,10 @@ export class ChatRepository {
     return this.runLifecycle.getLatestAdapterStateForChat(ownerInput, input);
   }
 
+  async bindResumeCheckpoint(owner: ChatOwner, input: { chatId: string; runId: string; sourceRunId: string }): Promise<boolean> {
+    return this.runLifecycle.bindResumeCheckpoint(owner, input);
+  }
+
   async hasRetryRequest(owner: ChatOwner, input: { chatId: string; turnId: string; clientRequestId: string }): Promise<boolean> {
     return this.runLifecycle.hasRetryRequest(owner, input);
   }
@@ -1770,8 +1782,8 @@ export class ChatRepository {
     const [messages, turns, runs, activities, attachments] = await Promise.all([
       this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).where(visibleChatMessagePredicate()).orderBy("seq").execute(),
       this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_turns.input_message_id")).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_runs.id")).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_run_events.run_id"))
+      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(visibleRunPredicate()).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_run_events").select(visibleRunEventColumns()).where("chat_id", "=", chatId).where(visibleRunActivityPredicate())
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
       this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_attachments.message_id")).orderBy("created_at").execute(),
     ]);

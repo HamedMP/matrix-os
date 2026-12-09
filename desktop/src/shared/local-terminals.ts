@@ -219,6 +219,14 @@ export const LOCAL_TERMINAL_INVOKE = {
       z.strictObject({ status: Unavailable }),
     ]),
   },
+  // Which coding agents This Mac's own login shell can start, for the "+" menu (Figma 25.1).
+  "local-terminal:agents": {
+    request: z.strictObject({}),
+    response: z.discriminatedUnion("status", [
+      z.strictObject({ status: z.literal("ready"), agents: z.strictObject({ claude: z.boolean(), codex: z.boolean(), opencode: z.boolean(), pi: z.boolean() }) }),
+      z.strictObject({ status: Unavailable }),
+    ]),
+  },
   "local-terminal:machines": {
     request: z.strictObject({}),
     response: z.discriminatedUnion("status", [
