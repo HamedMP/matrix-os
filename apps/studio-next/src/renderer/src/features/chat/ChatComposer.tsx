@@ -4,7 +4,7 @@ import { Folder, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { useClient } from "@/platform/client";
 import { notify } from "@/platform/notifications";
-import { useRunCommand } from "@/shell/commands";
+import { allCommands, useRunCommand } from "@/shell/commands";
 import { sizeLabel, useAttachments } from "./attachments";
 import { defaultSelection, instanceById, PERMISSION_LABEL, routeId, selectionForRoute } from "./catalog";
 import { ModelPicker } from "./ModelPicker";
@@ -88,6 +88,8 @@ export function ChatComposer({ state, slot, computerLabel, active, busy, running
   onMove(slot: string): void;
 }) {
   const runNamed = useRunCommand();
+  // Voice registers "voice.dictate" when it is available on this build; until then no mic.
+  const canDictate = allCommands().some((command) => command.id === "voice.dictate");
   const keyless = useChatStore((store) => store.catalogs[slot]?.keyless);
   const fileInput = useRef<HTMLInputElement>(null);
   const accessAnchor = useRef<HTMLSpanElement>(null);
@@ -148,7 +150,7 @@ export function ChatComposer({ state, slot, computerLabel, active, busy, running
         autoFocus={active}
         onAttach={() => fileInput.current?.click()}
         onMention={() => setDraft(`${draft}${draft && !draft.endsWith(" ") ? " " : ""}@`)}
-        onDictate={() => runNamed("voice.dictate")}
+        {...(canDictate ? { onDictate: () => runNamed("voice.dictate") } : {})}
         {...(hasFiles ? {
           attachments: attachments.items.map((item) => (
             <AttachmentChip key={item.id} name={item.name} meta={sizeLabel(item.size)} image={item.image} state={item.state} onRemove={() => attachments.remove(item.id)} />
