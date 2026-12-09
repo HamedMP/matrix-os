@@ -18,6 +18,7 @@ import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
 import { StudioSurfacePane } from "../studio/StudioSurfacePane";
+import { StudioTerminalPanes } from "../studio/StudioTerminalPanes";
 import { InStudioPaneContext, StudioPaneControlsHostContext, StudioPaneFindRequestContext } from "../studio/studio-pane-context";
 
 export class TabErrorBoundary extends Component<{
@@ -117,8 +118,11 @@ export function TabPane({
     case "terminal":
       return tab.sharedScopeId
         ? <DesktopSharedTerminal scopeId={tab.sharedScopeId} />
+        : tab.sessionName && inStudio
+        // Studio hosts Herdr panes: ⌘D / ⌘⇧D split the tab with client-side panes (spec 2706).
+        ? <StudioTerminalPanes tabId={tab.id} sessionName={tab.sessionName} active={active} visualScale={visualScale} followAppTheme controlsHost={paneControlsHost} findRequest={paneFindRequest} />
         : tab.sessionName
-        ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} followAppTheme={inStudio} controlsHost={inStudio ? paneControlsHost : undefined} findRequest={inStudio ? paneFindRequest : undefined} />
+        ? <TerminalView sessionName={tab.sessionName} active={active} visualScale={visualScale} />
         : null;
     case "settings":
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;

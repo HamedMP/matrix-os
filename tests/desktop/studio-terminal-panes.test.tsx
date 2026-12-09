@@ -1,0 +1,252 @@
+// @vitest-environment jsdom
+// Herdr panes in Studio terminal tabs (spec 2706 "Panes", Figma 3b.1): ⌘D / ⌘⇧D split the focused terminal
+// with a new one on the same computer, as client-side panes (never the computer's Zellij panes). Fault
+// detected: a Studio terminal had no pane host, so its split keys went to the computer's retired pane route
+// (or were disabled for This Mac / Herdr terminals) and nothing happened.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TerminalPaneAction } from "@matrix-os/contracts";
+
+const paneActions = new Map<string, (action: TerminalPaneAction) => void>();
+
+vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({
+  default: ({ sessionName, focused, controlsHost, findRequest, onPaneAction, attachManager }: {
+    sessionName: string; focused?: boolean; controlsHost?: HTMLElement | null; findRequest?: number;
+    onPaneAction?: (action: TerminalPaneAction) => void; attachManager?: unknown;
+  }) => {
+    if (onPaneAction) paneActions.set(sessionName, onPaneAction);
+    return (
+      <div data-testid="terminal" data-session={sessionName} data-focused={String(focused)}
+        data-controls={controlsHost === undefined ? "floating" : controlsHost ? "header" : "none"}
+        data-find={String(findRequest)} data-hosts-panes={String(onPaneAction !== undefined)}
+        data-manager={attachManager ? "own" : "shared"} />
+    );
+  },
+}));
+vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  createPaneAttachManager: () => ({ dispose: vi.fn() }),
+}));
+vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(), onEvent: vi.fn(() => () => {}) }));
+
+import { invoke } from "@desktop/renderer/src/lib/operator";
+import { TabPane } from "@desktop/renderer/src/features/mission-control/TabContent";
+import { InStudioPaneContext, StudioPaneControlsHostContext, StudioPaneFindRequestContext } from "@desktop/renderer/src/features/studio/studio-pane-context";
+import { useShellSessions, type ShellSessionSummary } from "@desktop/renderer/src/stores/shell-sessions";
+import { useConnection } from "@desktop/renderer/src/stores/connection";
+import { useStudioPaneTrees } from "@desktop/renderer/src/stores/studio/studio-pane-trees";
+import { useDesktopTerminalControls } from "@desktop/renderer/src/features/terminal/use-desktop-terminal-controls";
+import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
+import type { Tab } from "@desktop/renderer/src/stores/tabs";
+
+const hex = (n: number) => n.toString(16).padStart(32, "0");
+const WS = `tws_${hex(1)}`;
+const session = (n: number) => `${WS}:tt_${hex(n)}`;
+const ORIGIN = session(1);
+
+const terminals = () => screen.getAllByTestId("terminal");
+const sessionsShown = () => terminals().map((node) => node.getAttribute("data-session"));
+const focusedSession = () => terminals().find((node) => node.getAttribute("data-focused") === "true")?.getAttribute("data-session");
+const paneOf = (name: string) => document.querySelector(`[data-terminal="${name}"]`) as HTMLElement;
+
+async function act$(name: string, action: TerminalPaneAction) {
+  const run = paneActions.get(name);
+  if (!run) throw new Error(`no pane action for ${name}`);
+  await act(async () => { run(action); });
+}
+
+function StudioTab({ tab, slot, find = 0 }: { tab: Tab; slot: HTMLElement; find?: number }) {
+  return (
+    <InStudioPaneContext.Provider value>
+      <StudioPaneControlsHostContext.Provider value={slot}>
+        <StudioPaneFindRequestContext.Provider value={find}>
+          <TabPane tab={tab} active />
+        </StudioPaneFindRequestContext.Provider>
+      </StudioPaneControlsHostContext.Provider>
+    </InStudioPaneContext.Provider>
+  );
+}
+
+let created: number;
+let create: ReturnType<typeof vi.fn>;
+const api = { post: vi.fn(), get: vi.fn() };
+
+beforeEach(() => {
+  paneActions.clear();
+  useStudioPaneTrees.setState({ trees: {}, order: [] });
+  created = 1;
+  create = vi.fn(async () => {
+    created += 1;
+    return { name: session(created) } as ShellSessionSummary;
+  });
+  useShellSessions.setState({ sessions: [], create: create as never });
+  useConnection.setState({ api: api as never });
+  api.post.mockReset();
+  vi.mocked(invoke).mockReset();
+});
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const tab = (sessionName = ORIGIN, id = "tab-1") => ({ id, kind: "terminal", title: "main", sessionName }) as Tab;
+
+describe("Studio terminal panes", () => {
+  it("⌘D splits right: a new terminal on the same computer opens beside the focused one and takes focus", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    expect(sessionsShown()).toEqual([ORIGIN]);
+    expect(terminals()[0]).toHaveAttribute("data-hosts-panes", "true");
+
+    await act$(ORIGIN, { type: "split", direction: "right" });
+
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(2)]));
+    expect(create).toHaveBeenCalledWith(api);
+    expect(focusedSession()).toBe(session(2));
+    // Side by side: the new pane starts halfway across, both share the full height.
+    expect(paneOf(session(2)).getAttribute("style")).toContain("left: calc(50%");
+    expect(paneOf(session(2)).getAttribute("style")).toContain("top: calc(0%");
+    // The pane header's controls follow the focused pane; the original keeps its shared live attachment.
+    expect(terminals()[0]).toHaveAttribute("data-controls", "none");
+    expect(terminals()[1]).toHaveAttribute("data-controls", "header");
+    expect(terminals()[0]).toHaveAttribute("data-manager", "shared");
+    expect(terminals()[1]).toHaveAttribute("data-manager", "own");
+  });
+
+  it("⌘⇧D splits down: the new pane sits below", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "down" });
+    await waitFor(() => expect(sessionsShown()).toHaveLength(2));
+    expect(paneOf(session(2)).getAttribute("style")).toContain("top: calc(50%");
+    expect(paneOf(session(2)).getAttribute("style")).toContain("left: calc(0%");
+  });
+
+  it("starts the new terminal in the same workspace and folder when the focused one's folder is known", async () => {
+    useShellSessions.setState({ sessions: [{ name: ORIGIN, workspaceId: WS, tabId: `tt_${hex(1)}`, cwd: "projects/app" } as ShellSessionSummary] });
+    api.post.mockResolvedValue({ tab: { id: `tt_${hex(9)}`, name: "Terminal" } });
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toEqual([ORIGIN, session(9)]));
+    expect(api.post).toHaveBeenCalledWith(`/api/terminal/workspaces/${WS}/tabs`, { name: "Terminal", cwd: "projects/app" });
+    expect(create).not.toHaveBeenCalled();
+    // The sidebar lists it at once.
+    expect(useShellSessions.getState().sessions.some((entry) => entry.name === session(9))).toBe(true);
+  });
+
+  it("a This Mac terminal splits with another This Mac terminal", async () => {
+    vi.mocked(invoke).mockResolvedValue({ status: "ready", id: "t2" } as never);
+    render(<StudioTab tab={tab("local:t1")} slot={document.createElement("span")} />);
+    await act$("local:t1", { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toEqual(["local:t1", "local:t2"]));
+    expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30 });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("an SSH terminal splits on the same machine", async () => {
+    vi.mocked(invoke).mockResolvedValue({ status: "ready", id: "box/t2" } as never);
+    render(<StudioTab tab={tab("local:box/t1")} slot={document.createElement("span")} />);
+    await act$("local:box/t1", { type: "split", direction: "down" });
+    await waitFor(() => expect(sessionsShown()).toEqual(["local:box/t1", "local:box/t2"]));
+    expect(invoke).toHaveBeenCalledWith("local-terminal:create", { cols: 100, rows: 30, machine: "box" });
+  });
+
+  it("close hides the focused pane (its terminal keeps running) and focus moves to its neighbour", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toHaveLength(2));
+    await act$(session(2), { type: "close" });
+    expect(sessionsShown()).toEqual([ORIGIN]);
+    expect(focusedSession()).toBe(ORIGIN);
+    expect(terminals()[0]).toHaveAttribute("data-controls", "header");
+    // The last pane stays.
+    await act$(ORIGIN, { type: "close" });
+    expect(sessionsShown()).toEqual([ORIGIN]);
+  });
+
+  it("focus moves between panes", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(focusedSession()).toBe(session(2)));
+    await act$(session(2), { type: "focus", direction: "left" });
+    expect(focusedSession()).toBe(ORIGIN);
+  });
+
+  it("zoom shows the focused pane alone and restores", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toHaveLength(2));
+    await act$(session(2), { type: "fullscreen" });
+    expect(paneOf(ORIGIN)).toHaveAttribute("aria-hidden", "true");
+    expect(paneOf(session(2)).getAttribute("style")).toContain("left: calc(0%");
+    await act$(session(2), { type: "fullscreen" });
+    expect(paneOf(ORIGIN)).not.toHaveAttribute("aria-hidden");
+  });
+
+  it("keeps the panes when the tab remounts (Desktop ↔ Studio switch)", async () => {
+    const view = render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toHaveLength(2));
+    view.unmount();
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    expect(sessionsShown()).toEqual([ORIGIN, session(2)]);
+  });
+
+  it("says so calmly when a split cannot start a terminal", async () => {
+    create.mockResolvedValueOnce(null);
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    expect(await screen.findByRole("status")).toHaveTextContent("Couldn't start a terminal");
+    expect(sessionsShown()).toEqual([ORIGIN]);
+  });
+
+  it("refuses a split past the pane cap with an inline notice", async () => {
+    render(<StudioTab tab={tab()} slot={document.createElement("span")} />);
+    for (let n = 1; n < 16; n += 1) {
+      const focused = focusedSession()!;
+      await act$(focused, { type: "split", direction: n % 2 ? "right" : "down" });
+      await waitFor(() => expect(sessionsShown()).toHaveLength(n + 1));
+    }
+    await act$(focusedSession()!, { type: "split", direction: "right" });
+    expect(await screen.findByRole("status")).toHaveTextContent("16 panes");
+    expect(create).toHaveBeenCalledTimes(15);
+  });
+
+  it("routes Cmd+F to the focused pane only", async () => {
+    const slot = document.createElement("span");
+    const view = render(<StudioTab tab={tab()} slot={slot} find={1} />);
+    expect(terminals()[0]).toHaveAttribute("data-find", "1");
+    await act$(ORIGIN, { type: "split", direction: "right" });
+    await waitFor(() => expect(sessionsShown()).toHaveLength(2));
+    view.rerender(<StudioTab tab={tab()} slot={slot} find={2} />);
+    expect(terminals()[0]).toHaveAttribute("data-find", "1");
+    expect(terminals()[1]).toHaveAttribute("data-find", "2");
+  });
+
+  it("Desktop and Canvas keep a single terminal with no client panes", () => {
+    render(<TabPane tab={tab()} active />);
+    expect(terminals()).toHaveLength(1);
+    expect(terminals()[0]).toHaveAttribute("data-hosts-panes", "false");
+    expect(terminals()[0]).toHaveAttribute("data-controls", "floating");
+  });
+});
+
+describe("⌘D while a hosted terminal has the keyboard", () => {
+  function controls(sessionName: string, onPaneAction: (action: TerminalPaneAction) => void) {
+    // Built once: fresh refs on every render would rebuild the transport each time.
+    const props = {
+      api: null, sessionName, active: true, socketState: "attached" as const, writable: true, isMac: true,
+      attachmentRef: { current: null }, termRef: { current: { focus: vi.fn(), scrollToTop: vi.fn(), scrollToBottom: vi.fn() } },
+      onPaneAction,
+    };
+    return renderHook(() => useDesktopTerminalControls(props));
+  }
+
+  it.each([["a This Mac terminal", "local:t1"], ["a Herdr terminal", `${HERDR_TERMINAL_WORKSPACE_ID}:tt_${hex(3)}`], ["a computer terminal", ORIGIN]])(
+    "reaches the pane host for %s", async (_label, sessionName) => {
+      const onPaneAction = vi.fn();
+      const { result } = controls(sessionName, onPaneAction);
+      await act(async () => { result.current.handleKeyEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", metaKey: true })); });
+      await act(async () => { result.current.handleKeyEvent(new KeyboardEvent("keydown", { key: "D", code: "KeyD", metaKey: true, shiftKey: true })); });
+      expect(onPaneAction.mock.calls).toEqual([[{ type: "split", direction: "right" }], [{ type: "split", direction: "down" }]]);
+    },
+  );
+});
