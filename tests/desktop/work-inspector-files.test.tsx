@@ -77,6 +77,7 @@ function apiFor(chatDetail: CanonicalChatDetailResponse): ApiClient {
   const api = {
     baseUrl: "https://matrix.test",
     forRuntime: vi.fn(() => api),
+    forSession: vi.fn(() => api),
     get,
     getText: vi.fn(),
     getBlob: vi.fn(),
