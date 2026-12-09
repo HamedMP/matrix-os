@@ -131,7 +131,7 @@ export interface MobileClientDeps {
   listInventory: (token: string) => Promise<MatrixComputerList>;
   listTerminals: (baseUrl: string, token: () => Promise<string | null>) => Promise<TerminalSession[]>;
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
-  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
+  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string, inWorkspace?: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
   /** `run` schedules each HTTP read on the client's shared limit (SUMMARY_MAX_IN_FLIGHT). */
   inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor: string | null, run: RequestRunner) => Promise<InboxListResponse>;
@@ -235,8 +235,8 @@ export interface ComputerClient {
     rename(session: Pick<StudioSession, "id" | "revision">, name: string, options?: { gateway?: string }): Promise<void>;
   };
   terminals: {
-    /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
-    create(name: string): Promise<string>;
+    /** Creates a terminal tab in `inWorkspace`, or the computer's `main` workspace; returns its session id. */
+    create(name: string, inWorkspace?: string): Promise<string>;
     // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
     /** Attaches to a tab; Studio v2 attaches as an observer first (MB-V1). */
     connect(options: MobileTerminalConnectOptions): Promise<MobileTerminalConnection | null>;
@@ -584,10 +584,10 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         },
       },
       terminals: {
-        create: async (name) => {
+        create: async (name, inWorkspace) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
-          return deps.createTerminal(entry.computer.baseUrl, entry.token, name);
+          return deps.createTerminal(entry.computer.baseUrl, entry.token, name, inWorkspace);
         },
         connect: async (options) => {
           const entry = await knownEntry(computerId);
@@ -620,7 +620,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     listInventory: (token) => fetchComputers(token, { includeOwned: true }),
     listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
-    createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
+    createTerminal: (baseUrl, token, name, inWorkspace) => createTerminalSession(token, baseUrl, name, inWorkspace),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
     inboxList: async (baseUrl, token, cursor, run) => {
       // Each read (the page and every approval) takes its own slot on the shared limit.

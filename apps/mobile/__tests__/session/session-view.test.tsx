@@ -29,7 +29,8 @@ const mockChildren = jest.fn(async (_sessionId: string, _labelOf: unknown) => ({
 const mockSend = jest.fn(async () => undefined);
 const mockSpawn = jest.fn(async () => ({ node: { id: "n2" }, replayed: false }));
 const mockBroadcast = jest.fn(async (_children: unknown, _text: string) => undefined);
-const mockClient = { computer: () => ({ terminals: { connect: mockConnect }, agents: { nodes: { forSession: mockChildren, send: mockSend, broadcast: mockBroadcast }, spawn: mockSpawn } }) };
+const mockCreateTab = jest.fn(async (_name: string, _inWorkspace?: string) => `tws_${"a".repeat(32)}:tt_${"e".repeat(32)}`);
+const mockClient = { computer: () => ({ terminals: { connect: mockConnect, create: mockCreateTab }, agents: { nodes: { forSession: mockChildren, send: mockSend, broadcast: mockBroadcast }, spawn: mockSpawn } }) };
 const mockDecide = jest.fn(async () => undefined);
 let mockNeedsYou: unknown[] = [];
 jest.mock("../../lib/inbox/inbox-context", () => ({
@@ -462,6 +463,23 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     expect(screen.getByRole("button", { name: "api-tests · codex, Needs you" })).toBeTruthy();
     fireEvent.press(screen.getByTestId("children-message-all"));
     expect(screen.getByRole("radio", { name: "Send to all 2 children" }).props.accessibilityState).toMatchObject({ checked: true });
+  });
+
+  it("M3.5: New tab opens a terminal beside this one, in the same workspace", async () => {
+    mockReplace.mockClear();
+    renderView();
+    await act(async () => { fireEvent.press(screen.getByRole("button", { name: "New tab" })); });
+    expect(mockCreateTab).toHaveBeenCalledWith(expect.any(String), `tws_${"a".repeat(32)}`);
+    expect(mockReplace).toHaveBeenCalledWith(expect.stringContaining(`tt_${"e".repeat(32)}`));
+  });
+
+  it("M3.5: says so when a new tab could not be opened, and stays on this session", async () => {
+    mockReplace.mockClear();
+    mockCreateTab.mockRejectedValueOnce(new Error("refused"));
+    renderView();
+    await act(async () => { fireEvent.press(screen.getByRole("button", { name: "New tab" })); });
+    expect(screen.getByText("Couldn't open a new tab. Try again.")).toBeTruthy();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it("M3.10: shows a blocked child's request in the parent and answers it through its Inbox item", async () => {

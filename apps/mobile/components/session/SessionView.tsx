@@ -24,6 +24,7 @@ import type { AgentNode } from "@matrix-os/contracts/mobile";
 import { sessionHref } from "@/lib/studio/session-routes";
 import { useAfter } from "@/lib/session/use-after";
 import { useSessionConnection } from "@/lib/session/use-session-connection";
+import { terminalWorkspaceOf, useNewTabBeside } from "@/lib/session/use-new-tab-beside";
 
 export interface SessionViewProps {
   /** Every computer, for spawning on another one (M3.8). */
@@ -99,6 +100,9 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
   };
   // M3.10: children waiting on the person, answered here through their Inbox item.
   const blocked = (agents.children ?? []).filter((child) => child.status === "needs_you");
+  // M3.5: a terminal session's ref is `workspaceId:tabId`; New tab opens beside it in that workspace.
+  const workspaceId = session?.kind === "terminal" || session === null ? terminalWorkspaceOf(sessionId) : null;
+  const newTab = useNewTabBeside(computerId, workspaceId, (ref) => router.replace(sessionHref(computerId, ref) as never));
 
   const typed = (data: string) => {
     const { data: out, used } = applyArmedCtrl(data, ctrlArmed);
@@ -123,9 +127,9 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         ) : null}
       </View>
 
-      {siblings.length > 1 ? (
+      {siblings.length > 1 || workspaceId ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tiles} testID="session-tab-tiles">
-          {siblings.map((tab) => (
+          {siblings.length > 1 ? siblings.map((tab) => (
             <PressableScale
               key={tab.id}
               accessibilityRole="tab"
@@ -138,13 +142,28 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
             >
               <Text numberOfLines={1} style={styles.tileLabel}>{tab.name}</Text>
             </PressableScale>
-          ))}
+          )) : null}
+          {workspaceId ? (
+            // M3.5: a new tab beside this one, in the same workspace, opened at once.
+            <PressableScale
+              testID="session-new-tab"
+              accessibilityRole="button"
+              accessibilityLabel="New tab"
+              accessibilityState={{ disabled: newTab.busy }}
+              disabled={newTab.busy}
+              onPress={() => void newTab.open()}
+              style={styles.tile}
+            >
+              <Text numberOfLines={1} style={styles.tileLabel}>+ New tab</Text>
+            </PressableScale>
+          ) : null}
         </ScrollView>
       ) : null}
+      {newTab.failed ? <View style={styles.inset}><MBanner testID="session-new-tab-failed" tone="error" message="Couldn't open a new tab. Try again." /></View> : null}
 
       {agents.children !== null ? (
         <View style={styles.agentRow}>
-          {agents.canSteer ? <Chip testID="session-steer" label="Steer" onPress={agents.openSteer} /> : null}
+          {agents.canSteer ? <Chip testID="session-steer" label="Steer" onPress={() => agents.openSteer()} /> : null}
           <Chip testID="session-spawn" label="Spawn…" onPress={agents.openSpawn} />
           {agents.children && agents.children.length > 0 ? (
             <Chip testID="session-children" label={`Children · ${agents.children.length}`} onPress={agents.openChildren} />
