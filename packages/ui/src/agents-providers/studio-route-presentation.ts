@@ -52,7 +52,7 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
     status,
     paidThrough,
     loginHere: harness.installState !== "installed" ? undefined
-      : keyless ? "Free · no sign-in"
+      : keyless ? "Free · no sign-in needed"
       : loginHere(harness, effective && !invalidEffective ? effective : undefined, paidThrough),
     signIn: harness.installState === "installed" && (status === "Not connected" || status === "Needs sign-in"),
     model: model?.displayName ?? harness.route.modelId,
