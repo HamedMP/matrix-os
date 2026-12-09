@@ -306,3 +306,7 @@ dialog.st-dialog-host::backdrop { background: var(--studio-overlay-scrim); }
 .st-gallery-board h3 { margin: 0; font: var(--studio-text-heading); }
 .st-gallery-board p { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Right panel strip (Figma 83.7): the count after a tab label, and the close X at the far right. */
+.st-page-tab-count { margin-left: 4px; font: var(--studio-text-caption-medium); color: inherit; font-variant-numeric: tabular-nums; }
+.st-right-panel-tabs .st-right-panel-close { margin-left: auto; }

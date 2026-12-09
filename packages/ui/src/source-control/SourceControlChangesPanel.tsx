@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { useEffect, type KeyboardEvent } from "react";
 import { GitBranch, GitCommitHorizontal, GitPullRequest } from "lucide-react";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
@@ -12,12 +12,15 @@ import { useSourceControl } from "./use-source-control.js";
 
 export interface SourceControlChangesPanelProps {
   port: SourceControlPort;
+  /** The changed-file count each time the status loads, for the strip's "Changes 3". */
+  onCount?: (count: number) => void;
 }
 
 /** 83.7 "Right panel · Changes" `3246:204280`: branch, switchable file list, one-line commit, inline diff. */
-export function SourceControlChangesPanel({ port }: SourceControlChangesPanelProps) {
+export function SourceControlChangesPanel({ port, onCount }: SourceControlChangesPanelProps) {
   const view = useSourceControl(port);
   const status = view.status;
+  useEffect(() => { if (status) onCount?.(status.files.length); }, [onCount, status]);
   const files = status?.files ?? [];
   const excluded = new Set(view.excluded);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {

@@ -11,6 +11,7 @@ import { SourceControlChangesPanel } from "./SourceControlChangesPanel.js";
 import { SourceControlView } from "./SourceControlView.js";
 import type { AgentsInboxStore } from "../agents/inbox-store.js";
 import type { SourceControlReview } from "./use-review-batch.js";
+import { changesCountKey, publishChangesCount, useChangesCount } from "./changes-count.js";
 
 export const SOURCE_CONTROL_FLAG = "studio_v2_chat";
 export const SOURCE_CONTROL_TAB_PATH = "__source-control__";
@@ -50,7 +51,8 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
   function ChangesRightPanel({ context }: { context: RightPanelContext }) {
     const { computerId, projectPath } = context;
     const port = useMemo(() => createPort({ computerId, projectPath }), [computerId, projectPath]);
-    return <SourceControlChangesPanel key={`${computerId}:${projectPath ?? ""}`} port={port} />;
+    const key = changesCountKey(computerId, projectPath);
+    return <SourceControlChangesPanel key={`${computerId}:${projectPath ?? ""}`} port={port} onCount={(count) => publishChangesCount(key, count)} />;
   }
   function SourceControlTab({ tabRef }: TabSurfaceProps) {
     const computerId = tabRef.computerId;
@@ -60,7 +62,12 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
     return <div className="st-sc-tab"><SourceControlView key={computerId} port={port} onOpenFile={openFile} review={reviewFor} /></div>;
   }
   if (!rightPanelTabs.get(SOURCE_CONTROL_RIGHT_PANEL_ID)) {
-    registerRightPanelTab({ id: SOURCE_CONTROL_RIGHT_PANEL_ID, label: "Changes", icon: GitBranch, order: 20, flag: SOURCE_CONTROL_FLAG, component: ChangesRightPanel });
+    registerRightPanelTab({
+      id: SOURCE_CONTROL_RIGHT_PANEL_ID, label: "Changes", icon: GitBranch, order: 20, flag: SOURCE_CONTROL_FLAG, component: ChangesRightPanel,
+      // Figma 83.7 "Changes 3": asked once per computer and project until the panel opens and keeps it current.
+      useCount: ({ computerId, projectPath }) => useChangesCount(changesCountKey(computerId, projectPath),
+        () => createPort({ computerId, projectPath }).getStatus().then((status) => status.files.length)),
+    });
   }
   if (!tabSurfaces.get(`builtin:${SOURCE_CONTROL_TAB_PATH}`)) {
     registerTabSurface({ id: `builtin:${SOURCE_CONTROL_TAB_PATH}`, kind: "builtin", path: SOURCE_CONTROL_TAB_PATH, title: "Source control", icon: GitBranch, flag: SOURCE_CONTROL_FLAG, component: SourceControlTab });

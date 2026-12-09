@@ -116,7 +116,7 @@ export interface RightPanelContext {
   activeTab: StudioTabRef | null;
   openFile(path: string, at?: { line: number; column?: number }): void;
 }
-export interface RightPanelTab extends Flagged { id: string; label: string; icon: LucideIcon; component: ComponentType<{ context: RightPanelContext }>; order?: number }
+export interface RightPanelTab extends Flagged { id: string; label: string; icon: LucideIcon; component: ComponentType<{ context: RightPanelContext }>; order?: number; /** A hook: the number shown after the label (Figma 83.7 "Changes 3"); null hides it. */ useCount?: (context: RightPanelContext) => number | null }
 export const rightPanelTabs = createRegistry<RightPanelTab>("right-panel-tabs", (a, b) => (a.order ?? 100) - (b.order ?? 100));
 export const registerRightPanelTab = (tab: RightPanelTab) => rightPanelTabs.register(tab);
 

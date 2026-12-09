@@ -51,3 +51,19 @@ it("offers line comments in the Source control tab only when the Agents inbox ha
   await screen.findByText("No PR yet for fix-ci");
   expect(screen.queryByRole("button", { name: /^Comment on line \d+$/ })).toBeNull();
 });
+
+// Fault (Figma 83.7 "Changes 3"): the right-panel strip never says how many files changed until the tab is opened,
+// or the count goes stale after a commit.
+it("shows the changed-file count after Changes, before and after the tab is opened", async () => {
+  const { registerSourceControlStudio } = await import("../../../packages/ui/src/source-control/register-source-control-studio.js");
+  const { createFixtureSourceControlPort, SOURCE_CONTROL_PANEL_FIXTURE_STATUS } = await import("../../../packages/ui/src/source-control/source-control-port.js");
+  const port = createFixtureSourceControlPort({ status: SOURCE_CONTROL_PANEL_FIXTURE_STATUS });
+  registerSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() }, () => port);
+  const { fireEvent, waitFor } = await import("@testing-library/react");
+  const { rerender } = render(<RightPanelHost tabId="other" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...context, computerId: "count-a" }} />);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("Changes3"));
+  rerender(<RightPanelHost tabId="changes" onTabChange={() => undefined} width={380} isFlagOn={() => true} context={{ ...context, computerId: "count-a" }} />);
+  fireEvent.change(await screen.findByRole("textbox", { name: "Commit message" }), { target: { value: "Wait for close" } });
+  fireEvent.click(screen.getByRole("button", { name: "Commit 3 files" }));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Changes" }).textContent).toBe("Changes"));
+});
