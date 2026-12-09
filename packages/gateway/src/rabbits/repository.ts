@@ -1,5 +1,8 @@
 import { sql, type Kysely, type Transaction } from "kysely";
-import { RABBIT_EMPLOYEE_REQUIREMENTS, type RabbitLook, type RabbitWorkIdentity } from "@matrix-os/contracts/rabbits";
+import {
+  RABBIT_EMPLOYEE_REQUIREMENTS, RABBIT_WORK_IDENTITY_FIELDS, type RabbitLook, type RabbitWorkIdentity,
+} from "@matrix-os/contracts/rabbits";
+import { RABBIT_DETAIL_COLUMNS, type RabbitDetailRow } from "./profile-repository.js";
 import { MANAGED_CUSTOM_HATCH_PREFIX } from "../bots/custom-creation-authority.js";
 
 export interface RabbitProfileRow {
@@ -51,17 +54,26 @@ export interface GalleryCursor { matrix: boolean; createdAt: string; rabbitId: s
 const PROFILE_COLUMNS = sql`owner_id, rabbit_id, handle, is_matrix_rabbit, career, role, work_identity, look,
   home_computer_id, home_dedicated, paused_until, daily_budget_micro_usd, scope, revision, created_at, updated_at, archived_at`;
 
+function validWorkIdentity(field: keyof typeof RABBIT_WORK_IDENTITY_FIELDS) {
+  const { max, pattern } = RABBIT_WORK_IDENTITY_FIELDS[field];
+  const value = sql`(work_identity ->> ${field}::text)`;
+  return sql`COALESCE(jsonb_typeof(work_identity -> ${field}::text) = 'string'
+    AND char_length(${value}) <= ${max} AND ${value} COLLATE "C" ~ ${pattern.source}, false)`;
+}
+
 const WORK_FIELD_PRESENT = {
-  role: sql`role IS NOT NULL`,
-  email: sql`NULLIF(work_identity ->> 'email', '') IS NOT NULL`,
-  slack: sql`NULLIF(work_identity ->> 'slack', '') IS NOT NULL`,
+  role: sql`NULLIF(role, '') IS NOT NULL`,
+  email: validWorkIdentity("email"),
+  slack: validWorkIdentity("slack"),
 };
-const EMPLOYEE_PREDICATE = sql.join(
+export const EMPLOYEE_PREDICATE = sql.join(
   RABBIT_EMPLOYEE_REQUIREMENTS.map((group) => sql`(${sql.join(group.map((field) => WORK_FIELD_PRESENT[field]), sql` OR `)})`),
   sql` AND `,
 );
 
-/** SQL for rabbit profiles. Every statement is owner-scoped. */
+const LIVE_ORG_EMPLOYEE = sql`scope = 'org' AND archived_at IS NULL AND (${EMPLOYEE_PREDICATE})`;
+
+/** SQL for rabbit profiles, scoped to the record owner or to an authorized organization. */
 export class RabbitRepository {
   constructor(private readonly db: Kysely<unknown>) {}
 
@@ -107,7 +119,7 @@ export class RabbitRepository {
     const after = input.after;
     const result = await sql<RabbitProfileRow>`
       SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles
-      WHERE owner_id = ${ownerId} AND archived_at IS NULL
+      WHERE owner_id = ${ownerId} AND scope = 'personal' AND archived_at IS NULL
         ${input.matrixOnly ? sql`AND is_matrix_rabbit` : sql``}
         ${input.employee === undefined ? sql`` : sql`AND (${EMPLOYEE_PREDICATE}) = ${input.employee}`}
         ${after ? sql`AND ((is_matrix_rabbit = false AND ${after.matrix}) OR
@@ -118,16 +130,37 @@ export class RabbitRepository {
     return result.rows;
   }
 
+  async pageOrganizationEmployees(organizationId: string, input: { limit: number; after?: GalleryCursor }): Promise<RabbitProfileRow[]> {
+    const after = input.after;
+    const result = await sql<RabbitProfileRow>`
+      SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles
+      WHERE organization_id = ${organizationId} AND ${LIVE_ORG_EMPLOYEE}
+        ${after ? sql`AND (created_at, rabbit_id) > (${after.createdAt}::timestamptz, ${after.rabbitId})` : sql``}
+      ORDER BY created_at, rabbit_id LIMIT ${input.limit}
+    `.execute(this.db);
+    return result.rows;
+  }
+
+  async organizationEmployee(organizationId: string, rabbitId: string): Promise<(RabbitProfileRow & RabbitDetailRow) | null> {
+    const result = await sql<RabbitProfileRow & RabbitDetailRow>`
+      SELECT ${PROFILE_COLUMNS}, ${RABBIT_DETAIL_COLUMNS} FROM rabbit_profiles
+      WHERE organization_id = ${organizationId} AND rabbit_id = ${rabbitId} AND ${LIVE_ORG_EMPLOYEE}
+    `.execute(this.db);
+    return result.rows[0] ?? null;
+  }
+
   async get(ownerId: string, rabbitId: string): Promise<RabbitProfileRow | null> {
     const result = await sql<RabbitProfileRow>`
-      SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL
+      SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles
+      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND scope = 'personal' AND archived_at IS NULL
     `.execute(this.db);
     return result.rows[0] ?? null;
   }
 
   async byHandle(ownerId: string, handle: string): Promise<RabbitProfileRow | null> {
     const result = await sql<RabbitProfileRow>`
-      SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles WHERE owner_id = ${ownerId} AND handle = ${handle} AND archived_at IS NULL
+      SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles
+      WHERE owner_id = ${ownerId} AND handle = ${handle} AND scope = 'personal' AND archived_at IS NULL
     `.execute(this.db);
     return result.rows[0] ?? null;
   }

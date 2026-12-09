@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Kysely, Transaction } from "kysely";
 import { lockChatAgentOwner } from "../chat/agent-owner-lock.js";
 import type { ChatDatabase } from "../chat/database.js";
+import type { OrganizationPrecondition } from "../collaboration/organization-precondition.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { envRabbitFeatureGate, type RabbitFeatureGate } from "../rabbits/feature-gate.js";
 import { runRabbitMigrations } from "../rabbits/migrations.js";
@@ -21,11 +22,13 @@ import { createBotInteractionsRepository } from "../bots/repositories/interactio
 import { RabbitWarrenService } from "../rabbits/warrens.js";
 import { RabbitRelationshipService } from "../rabbits/relationships.js";
 import { registerRabbitOperations, type RabbitOperationApproval } from "../rabbits/operations.js";
+import { registerRabbitEmployeeReads } from "../rabbits/employee-operations.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
   service: RabbitService;
   registerOperations(approval?: RabbitOperationApproval): void;
+  registerEmployeeReads(membership: Pick<OrganizationPrecondition, "require">): void;
   close(): Promise<void>;
 }
 
@@ -41,6 +44,7 @@ export interface StartRabbitsOptions {
    */
   bots?: {
     instantiation?: Pick<BotInstantiation, "createHatched">;
+    mailboxes?: import("../rabbits/mailboxes.js").EmployeeMailboxes;
     rabbitInstructions?: Pick<RabbitInstructionAdmission, "connect">;
   };
   /** Test seam: replaces the schema migration step (single-flight either way). */
@@ -158,6 +162,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const routes = createRabbitRoutes({
     service,
     profiles,
+    mailboxes: options.bots?.mailboxes,
     hatching,
     db,
     warrens,
@@ -165,6 +170,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     gate: requestGate,
     getPrincipal: options.getPrincipal,
   });
+  let releaseEmployeeReads: (() => void) | undefined;
   let releaseOperations: (() => void) | undefined;
   const runtime: RabbitsRuntime = {
     routes,
@@ -178,10 +184,17 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
         },
       });
     },
+    registerEmployeeReads(membership) {
+      releaseEmployeeReads ??= registerRabbitEmployeeReads({
+        membership, rabbits: service, profiles, ready: () => requestGate.isEnabled("studio_v2_rabbits"),
+      });
+    },
     close: async () => {
       closed = true;
       releaseOperations?.();
       releaseOperations = undefined;
+      releaseEmployeeReads?.();
+      releaseEmployeeReads = undefined;
       // First, so run admission refuses instead of starting a sync against a database that is going away.
       disconnectRunAdmission?.();
       if (sweepTimer) clearInterval(sweepTimer);

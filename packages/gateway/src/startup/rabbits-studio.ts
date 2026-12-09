@@ -48,6 +48,7 @@ export async function startRabbitsStudio(ctx: StudioV2ModuleContext): Promise<St
     runtime.registerOperations(ctx.botServices?.interactions && ctx.admitBotContinuation ? {
       interactions: ctx.botServices.interactions, admitContinuation: ctx.admitBotContinuation,
     } : undefined);
+    if (ctx.organizationPrecondition) runtime.registerEmployeeReads(ctx.organizationPrecondition);
   } catch (error: unknown) {
     // The composer refuses routes once this start has outlived its deadline (a slow migration). It gets no handle
     // from a start that throws, so the runtime built above (sweeper, run-admission callback) is closed here.

@@ -5,15 +5,19 @@ import {
 } from "../../../packages/contracts/src/rabbits/index.js";
 
 describe("rabbit work contracts", () => {
-  it("derives employee status from a role and either work identity", () => {
+  it("recognizes assigned employees before a dedicated computer exists", () => {
     const role = "Support lead";
     const email = "pixel@example.com";
     const slack = "@pixel";
-    expect(isRabbitEmployee({ role, workIdentity: { email } })).toBe(true);
-    expect(isRabbitEmployee({ role, workIdentity: { slack } })).toBe(true);
-    expect(isRabbitEmployee({ role: null, workIdentity: { email, slack } })).toBe(false);
-    expect(isRabbitEmployee({ role, workIdentity: null })).toBe(false);
-    expect(isRabbitEmployee({ role, workIdentity: {} })).toBe(false);
+    const home = { dedicated: true, computerId: "matrix-pixel" };
+    expect(isRabbitEmployee({ role, workIdentity: { email }, home })).toBe(true);
+    expect(isRabbitEmployee({ role, workIdentity: { slack }, home })).toBe(true);
+    expect(isRabbitEmployee({ role: null, workIdentity: { email, slack }, home })).toBe(false);
+    expect(isRabbitEmployee({ role, workIdentity: null, home })).toBe(false);
+    expect(isRabbitEmployee({ role, workIdentity: {}, home })).toBe(false);
+    expect(isRabbitEmployee({ role, workIdentity: { email: "invalid", slack: "invalid" }, home })).toBe(false);
+    expect(isRabbitEmployee({ role, workIdentity: { email }, home: { ...home, dedicated: false } })).toBe(true);
+    expect(isRabbitEmployee({ role, workIdentity: { email }, home: { ...home, computerId: null } })).toBe(true);
   });
 
   it("validates and trims work fields on patch and draft inputs", () => {

@@ -1328,6 +1328,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   registerAppIntegrationCapabilities(app, {
+    employeeMail: () => botServices?.mailboxes,
     homePath, ownerIds: codingAgentOwnerIds,
     integrationTransport: internalIntegrationBaseUrl && internalPlatformToken
       ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken })
@@ -1537,6 +1538,7 @@ export async function createGateway(config: GatewayConfig) {
       console.warn("[chat-usage] startup unavailable", error instanceof Error ? error.name : "UnknownError");
     }
     botServices = await startBots({
+      mailboxMembership: gatewayCollaboration?.organizationPrecondition,
       gmailChat,
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
       routineCliTransport,
@@ -1799,7 +1801,7 @@ export async function createGateway(config: GatewayConfig) {
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
-    pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
+    organizationPrecondition: gatewayCollaboration?.organizationPrecondition, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 
