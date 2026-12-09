@@ -5,6 +5,7 @@ import { BrowserCdpMissingObjectError, BrowserCdpMissingTargetError, connectBrow
 import { CURSOR_ACTION_FUNCTION, CLEAR_CURSOR_FUNCTION } from './cdp-cursor.js';
 import { ACTION_FUNCTION, SNAPSHOT_FUNCTION } from './cdp-dom.js';
 import { DESCRIBE_FUNCTION, originOf } from './cdp-describe.js';
+import { createCdpScreencast } from './cdp-screencast.js';
 import type { TargetFacts } from './risk-rules.js';
 import { collectChromeDownload, cleanupDownloadTemps } from './cdp-downloads.js';
 import { validateBrowserUrl, type BrowserResolver } from './url-policy.js';
@@ -45,6 +46,11 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
   let unsubscribe: (() => unknown) | undefined;
   let maintenance: ReturnType<typeof setInterval> | undefined;
   const report = (error: unknown) => console.warn('[shared-browser] Chrome operation unavailable', error instanceof SharedBrowserError ? error.code : 'operation_failed');
+  // Live view (spec 2787 browser-use): one screencast on the agent's page session at a time.
+  const screencast = createCdpScreencast({
+    request: (method, params, session) => client ? client.request(method, params, session) : Promise.reject(new SharedBrowserError('browser_unavailable')),
+    report,
+  });
   const validateUrl = (url: string) => {
     if (options.publicContext && (typeof url !== 'string' || !/^https:\/\//i.test(url))) {
       return Promise.reject(new SharedBrowserError('invalid_action'));
@@ -289,6 +295,7 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
   }
   function event(event: CdpEvent) {
     if (event.sessionId && children.get(event.sessionId)?.opaque) return;
+    if (screencast.handle(event)) return;
     if (event.method === 'Browser.downloadWillBegin' && !collectingDownload && !options.publicContext) {
       const guid = event.params.guid;
       if (typeof guid !== 'string' || guid.length > 128 || blockedDownloadJobs.size >= 8) { requireHandoff('unexpected_download'); return; }
@@ -601,6 +608,10 @@ export function createSharedBrowserCdpDriver(options: CdpDriverOptions): SharedB
     subscribeAgentTabs(listener) {
       onAgentTabsChanged = listener;
       return () => { if (onAgentTabsChanged === listener) onAgentTabsChanged = undefined; };
+    },
+    screencast(onFrame) {
+      if (!client || !sessionId) return null;
+      return screencast.start(sessionId, onFrame);
     },
     /** G3: read the target's risk facts in the page; facts are null when the observation is stale or unreadable. */
     async describeTarget(input, signal) {

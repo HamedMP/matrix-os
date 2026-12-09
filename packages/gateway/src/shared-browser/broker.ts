@@ -3,6 +3,7 @@ import { BrowserRunAccessDenied, type SharedBrowserRunLedger } from "./run-ledge
 import { classifyBrowserRisk, type RiskVerdict, type TargetFacts } from "./risk-rules.js";
 import type { SharedBrowserApprovalRequest } from "./approval-policy.js";
 import type { RiskyStepInput } from "../browser-runs/store.js";
+import type { ScreencastFrame } from "../browser-runs/view-relay.js";
 import type { BrowserRiskClass } from "@matrix-os/contracts/browser-runs";
 
 /** Actions that can change something; reads (snapshot, tabs, status) and waits are never gated. */
@@ -35,6 +36,8 @@ export interface SharedBrowserDriver {
   subscribeAgentTabs?(listener: () => void): () => void;
   /** G3: the action's target facts, page origin and title at the effect boundary; facts null when unreadable. */
   describeTarget?(input: SharedBrowserAction, signal: AbortSignal): Promise<{ facts: TargetFacts | null; origin: string; page: string }>;
+  /** Live view: screencast the agent's current page; returns the stop, or null without a page session. */
+  screencast?(onFrame: (frame: ScreencastFrame) => void): (() => void) | null;
 }
 export class SharedBrowserError extends Error {
   constructor(readonly code: "run_unavailable" | "browser_busy" | "browser_changed" | "observe_again" | "browser_unavailable" | "approval_unavailable" | "invalid_action" | "tab_limit", readonly dispatched = false) {
@@ -65,7 +68,7 @@ class SharedBrowserInterruptedError extends SharedBrowserError {
 }
 type BrowserStateObserver = (state: SharedBrowserState, tabIds: readonly string[], result?: SharedBrowserActionResult) => void;
 type BrowserRunPolicy = SharedBrowserSupervisedPolicy | { mode: "supervised"; authorizeAction: null };
-interface Registered { policy?:BrowserRunPolicy; publicDriver?:SharedBrowserDriver; binding: SharedBrowserBinding; signal: AbortSignal; controller: AbortController; expiresAt: number; expiryTimer?: ReturnType<typeof setTimeout>; hash: Buffer; onAbort(): void; closing?:Promise<void>; collectionId:string; artifacts:NonNullable<SharedBrowserActionResult["artifact"]>[]; relatedTargetHandoffs: Set<string | undefined>; ledgerId?: Promise<string | null>; ledgerTail?: Promise<void> }
+interface Registered { policy?:BrowserRunPolicy; publicDriver?:SharedBrowserDriver; binding: SharedBrowserBinding; signal: AbortSignal; controller: AbortController; expiresAt: number; expiryTimer?: ReturnType<typeof setTimeout>; hash: Buffer; onAbort(): void; closing?:Promise<void>; collectionId:string; artifacts:NonNullable<SharedBrowserActionResult["artifact"]>[]; relatedTargetHandoffs: Set<string | undefined>; ledgerId?: Promise<string | null>; ledgerRunId?: string; ledgerTail?: Promise<void> }
 const digest = (value: string) => createHash("sha256").update(value).digest();
 const same = (a:SharedBrowserBinding,b:SharedBrowserBinding) => a.ownerId===b.ownerId && a.chatId===b.chatId && a.runId===b.runId && a.harness===b.harness;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -113,6 +116,7 @@ export function createSharedBrowserBroker(options: {
     let ledgerId:string|null;
     try{ledgerId=await row.ledgerId;}catch{throw denied();}
     if(!ledgerId)return;
+    row.ledgerRunId=ledgerId;
     let verdict:"browsing"|"pending"|"stopped";
     try{verdict=await ledger.awaitBrowsing(ledgerId,signal);}
     catch(error){reportLedger(error);throw new SharedBrowserGateError("approval_unavailable","Browser approvals are unavailable right now. Try this step again.",true);}
@@ -460,6 +464,17 @@ export function createSharedBrowserBroker(options: {
     pauseRunning("stop");
     try{await enqueueControl(async()=>{await drain();await detach();await gate(true);active=undefined;runs.clear();changed("idle");},true);}catch(error){report(error);}
   }
-  return{openRun,execute,closeRun,resolveCapability,status,observeState,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction};
+  /**
+   * The live view's frames for a ledger run that is open on this broker (spec 2787 browser-use). Watch-only:
+   * null when the run isn't here or the driver can't screencast; `start` returns the stop.
+   */
+  function screencastFor(ledgerRunId:string):{start(onFrame:(frame:ScreencastFrame)=>void):()=>void}|null{
+    let row:Registered|undefined;
+    for(const candidate of runs.values())if(candidate.ledgerRunId===ledgerRunId && !candidate.signal.aborted){row=candidate;break;}
+    const driver=row?.publicDriver ?? options.driver;
+    if(!row || !driver.screencast)return null;
+    return{start:(onFrame)=>driver.screencast?.(onFrame) ?? (()=>{})};
+  }
+  return{openRun,execute,closeRun,resolveCapability,status,observeState,control,ownerOperation,close,allowsSupervisedRun,authorizeAction:options.authorizeAction,screencastFor};
 }
 export type SharedBrowserBroker=ReturnType<typeof createSharedBrowserBroker>;
