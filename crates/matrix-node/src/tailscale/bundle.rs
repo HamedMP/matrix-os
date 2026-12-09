@@ -121,23 +121,49 @@ impl Bundle {
     }
 
     /// Both programs are still the ones that were verified and recorded.
-    /// Checked before the daemon is started.
+    /// Checked before either is run. Hashing both takes a moment, so a
+    /// result is remembered for as long as neither file has been touched.
     pub fn verify(&self) -> Result<()> {
         let same =
             |file: PathBuf, expected: &str| fsutil::sha256_file(&file).is_ok_and(|found| found == expected);
-        if self.in_safe_place()
-            && same(self.cli(), &self.cli_sha256)
-            && same(self.daemon(), &self.daemon_sha256)
-        {
-            Ok(())
-        } else {
-            Err(Error::local(format!(
-                "The Tailscale in {} is not the one matrix-node installed, so it was not started. Run \
-                 `matrix-node tailscale on` to fetch it again.",
-                self.dir.display()
-            )))
+        let known = (self.clone(), [stamp(&self.cli()), stamp(&self.daemon())]);
+        let mut verified = VERIFIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let good = self.in_safe_place()
+            && known.1.iter().all(Option::is_some)
+            && (verified.as_ref() == Some(&known)
+                || (same(self.cli(), &self.cli_sha256) && same(self.daemon(), &self.daemon_sha256)));
+        if good {
+            *verified = Some(known);
+            return Ok(());
         }
+        *verified = None;
+        Err(Error::local(format!(
+            "The Tailscale in {} is not the one matrix-node installed, so it was not started. Run \
+             `matrix-node tailscale on` to fetch it again.",
+            self.dir.display()
+        )))
     }
+}
+
+/// What tells one state of a file from the next without reading it.
+type Stamp = (u64, u64, u64, i64, i64, i64, i64);
+
+/// The bundle that was last hashed and found good, with its files' stamps.
+static VERIFIED: std::sync::Mutex<Option<(Bundle, [Option<Stamp>; 2])>> = std::sync::Mutex::new(None);
+
+/// `None` for anything but a regular file (a link is not followed).
+fn stamp(path: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).ok().filter(std::fs::Metadata::is_file)?;
+    Some((
+        meta.dev(),
+        meta.ino(),
+        meta.size(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
 }
 
 /// `~/.local/share/matrix-node/tailscale` (or under `XDG_DATA_HOME`).
@@ -246,6 +272,18 @@ pub fn uninstall(paths: &NodePaths) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     let mut notes = Vec::new();
+    // Only through a directory that is still ours all the way: one that
+    // was moved and replaced by a link leads to somebody's other files.
+    if !bundle.in_safe_place() {
+        if std::fs::symlink_metadata(&bundle.dir).is_ok() {
+            notes.push(format!(
+                "{} is no longer a directory only you can change, so the Tailscale in it was left in place.",
+                bundle.dir.display()
+            ));
+        }
+        fsutil::remove_file_if_exists(&Bundle::record_file(paths))?;
+        return Ok(notes);
+    }
     for (file, sha256) in [(bundle.cli(), &bundle.cli_sha256), (bundle.daemon(), &bundle.daemon_sha256)] {
         match std::fs::symlink_metadata(&file) {
             Err(_) => {}

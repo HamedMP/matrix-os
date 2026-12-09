@@ -157,7 +157,11 @@ fn switching_it_on_signs_in_through_a_user_space_daemon_and_remembers_the_choice
     // The key went by file reference, never as a value.
     let up = machine.read("up-args");
     assert!(up.contains("--login-server=https://hs.example.com "), "{up}");
-    assert!(up.contains(&format!("--auth-key=file:{}", key.display())), "{up}");
+    // Read once by matrix-node and handed over on a pipe: Tailscale is not
+    // given the owner's path to open again, and nothing is written to disk.
+    assert!(up.contains("--auth-key=file:/dev/fd/3"), "{up}");
+    assert!(!up.contains(&key.display().to_string()), "{up}");
+    assert_eq!(machine.read("key-seen"), "tskey-test");
     assert!(up.contains("--hostname=") && !up.contains("tskey-test"), "{up}");
 
     // The daemon started for the sign-in is gone again; the node runs its own.
@@ -201,6 +205,9 @@ fn wrong_arguments_are_usage_errors() {
         &["tailscale", "off", "--login-server", "https://hs.example.com"],
         &["tailscale", "on", "--json"],
         &["tailscale", "on", "--auth-key-stdin"],
+        // A key the owner brings needs to be told which network it is for.
+        &["tailscale", "on", "--yes", "--auth-key-file", "/tmp/key"],
+        &["tailscale", "on", "--yes", "--auth-key-stdin"],
         &["tailscale", "on", "--yes", "--auth-key-stdin", "--auth-key-file", "/tmp/key"],
         &["tailscale", "on", "--yes", "--own-account", "--login-server", "https://hs.example.com"],
         &["tailscale", "off", "--yes"],
@@ -445,7 +452,13 @@ fn a_machine_without_tailscale_gets_the_pinned_one_verified_and_runs_it() {
     std::fs::write(dir.join("tailscaled"), "#!/bin/sh\nexit 0\n").expect("swap");
     let swapped = run_with_pin(&machine, &pin, &["tailscale", "on", "--yes"]);
     assert_eq!(swapped.status.code(), Some(1));
-    assert!(stderr(&swapped).contains("is not the one matrix-node installed"), "{}", stderr(&swapped));
+    // It is not run, not even to ask its status; and it is not written over.
+    assert!(
+        stderr(&swapped).contains("tailscaled already exists and was not installed by matrix-node"),
+        "{}",
+        stderr(&swapped)
+    );
+    assert!(!machine.ts().join("running").exists(), "the swapped program was never started");
 
     // Uninstall removes what is still matrix-node's and leaves the rest.
     let removed = run_with_pin(&machine, &pin, &["uninstall", "--yes"]);
@@ -485,15 +498,14 @@ fn a_key_on_standard_input_is_used_from_a_private_file_and_never_from_the_comman
     let output = child.wait_with_output().expect("wait");
     assert!(output.status.success(), "{}", stderr(&output));
     let up = machine.read("up-args");
-    let key_file = machine.ts().join("auth-key");
-    assert!(up.contains(&format!("--auth-key=file:{}", key_file.display())), "{up}");
+    assert!(up.contains("--auth-key=file:/dev/fd/3"), "{up}");
     assert!(!up.contains("hskey-auth"), "the key is never an argument: {up}");
     assert_eq!(
         machine.read("key-seen"),
         "hskey-auth-0123456789abcdef",
         "Tailscale read the key from the file"
     );
-    assert!(!key_file.exists(), "the key file is gone once it was used");
+    assert!(!machine.ts().join("auth-key").exists(), "the key is never written to a file");
     assert!(up.contains("--login-server=https://net.matrix-os.com "), "{up}");
 
     // Nothing usable on standard input: nothing is changed.
@@ -501,7 +513,7 @@ fn a_key_on_standard_input_is_used_from_a_private_file_and_never_from_the_comman
     let empty = node(other.home.path(), "http://127.0.0.1:9")
         .env("PATH", "/usr/bin:/bin")
         .env("MATRIX_NODE_TAILSCALE_BIN_DIR", other.bin())
-        .args(["tailscale", "on", "--yes", "--auth-key-stdin"])
+        .args(["tailscale", "on", "--yes", "--auth-key-stdin", "--own-account"])
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run");
@@ -513,14 +525,15 @@ fn a_key_on_standard_input_is_used_from_a_private_file_and_never_from_the_comman
 #[test]
 fn the_network_offered_at_pairing_is_the_default_and_the_owner_can_choose_their_own() {
     let machine = Machine::new(true);
-    let platform = approving_platform();
-    pair(machine.home.path(), &platform);
-    // What a platform with its own Headscale sends along when it approves.
+    let platform = platform_with_network(|server| {
+        (200, serde_json::json!({ "loginServer": server, "authKey": "hskey-auth-DEFAULT012345", "expiresAt": "x" }).to_string())
+    });
+    pair_for_matrix_network(&machine, &platform);
+    // The address came with the approval and was saved with the pairing.
     let node_file = machine.home.path().join(".config/matrix-node/node.json");
-    let mut record: serde_json::Value =
+    let record: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&node_file).expect("node")).expect("json");
-    record["tailscaleLoginServer"] = "https://net.matrix-os.com".into();
-    std::fs::write(&node_file, record.to_string()).expect("write");
+    assert_eq!(record["tailscaleLoginServer"], "https://net.matrix-os.com");
 
     let on = machine.run(&["tailscale", "on", "--yes"]);
     assert!(on.status.success(), "{}", stderr(&on));
@@ -538,4 +551,190 @@ fn the_network_offered_at_pairing_is_the_default_and_the_owner_can_choose_their_
     assert!(own.status.success(), "{}", stderr(&own));
     assert!(stdout(&own).contains("will join your own Tailscale network"), "{}", stdout(&own));
     assert!(!machine.read("up-args").contains("--login-server"), "{}", machine.read("up-args"));
+    assert_eq!(platform.requests_to(NETWORK_KEY).len(), 1, "no second key for their own account");
+}
+
+const NETWORK_KEY: &str = "/api/compute-nodes/network/key";
+
+/// A platform with its own network: pairing offers it, and the key
+/// endpoint answers with `key_reply`.
+fn platform_with_network(key_reply: impl Fn(&str) -> (u16, String) + Send + 'static) -> FakePlatform {
+    let url_cell: std::sync::Arc<std::sync::Mutex<String>> = std::sync::Arc::default();
+    let cell = std::sync::Arc::clone(&url_cell);
+    let platform = FakePlatform::start(move |request, nth| match request.path.as_str() {
+        "/api/compute-nodes/enroll/start" => (200, start_body(&cell.lock().expect("lock"))),
+        "/api/compute-nodes/enroll/poll" if nth == 0 => (200, r#"{"status":"pending"}"#.to_string()),
+        "/api/compute-nodes/enroll/poll" => {
+            let mut ready: serde_json::Value = serde_json::from_str(&ready_body()).expect("json");
+            ready["tailscaleLoginServer"] = "https://net.matrix-os.com".into();
+            (200, ready.to_string())
+        }
+        NETWORK_KEY => key_reply("https://net.matrix-os.com"),
+        _ => (404, r#"{"error":"Not found"}"#.to_string()),
+    });
+    *url_cell.lock().expect("lock") = platform.url.clone();
+    platform
+}
+
+fn pair_for_matrix_network(machine: &Machine, platform: &FakePlatform) {
+    let paired = node(machine.home.path(), &platform.url)
+        .env("PATH", "/usr/bin:/bin")
+        .args(["pair", "--matrix-network"])
+        .output()
+        .expect("pair");
+    assert!(paired.status.success(), "{}", stderr(&paired));
+}
+
+#[test]
+fn matrixs_network_is_joined_with_a_key_only_this_node_can_ask_for() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use ed25519_dalek::{Signature, VerifyingKey};
+    use sha2::{Digest, Sha256};
+
+    let machine = Machine::new(true);
+    let platform = platform_with_network(|server| {
+        (
+            200,
+            serde_json::json!({
+                "loginServer": server,
+                "authKey": "hskey-auth-ONETIME0123456789",
+                "expiresAt": "2026-12-09T12:02:00Z",
+            })
+            .to_string(),
+        )
+    });
+    pair_for_matrix_network(&machine, &platform);
+    // The request to pair said, from this machine, that the network is wanted.
+    let start = &platform.requests_to("/api/compute-nodes/enroll/start")[0];
+    assert_eq!(start.json()["networkMode"], "matrix_headscale");
+    assert_eq!(start.json()["transport"], "tailscale");
+    assert!(platform.requests_to(NETWORK_KEY).is_empty(), "no key is asked for at pairing");
+
+    let on = machine.run(&["tailscale", "on", "--yes"]);
+    assert!(on.status.success(), "{}", stderr(&on));
+    assert!(
+        stdout(&on).contains("will join the private network at https://net.matrix-os.com."),
+        "{}",
+        stdout(&on)
+    );
+
+    // One request, with an empty JSON object, signed by this node over
+    // exactly that path and body.
+    let asked = platform.requests_to(NETWORK_KEY);
+    assert_eq!(asked.len(), 1);
+    let request = &asked[0];
+    assert_eq!((request.method.as_str(), request.body.as_slice()), ("POST", &b"{}"[..]));
+    let key_bytes: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(start.json()["publicKey"].as_str().expect("publicKey"))
+        .expect("b64")
+        .try_into()
+        .expect("32 bytes");
+    let body_hash: String = Sha256::digest(&request.body).iter().map(|b| format!("{b:02x}")).collect();
+    let message = serde_json::json!([
+        "matrix-compute-node-v1",
+        OWNER_ID,
+        NODE_ID,
+        1,
+        request.header("x-matrix-node-nonce"),
+        request.header("x-matrix-node-timestamp").parse::<u64>().expect("timestamp"),
+        "POST",
+        NETWORK_KEY,
+        body_hash
+    ])
+    .to_string();
+    let signature: [u8; 64] = URL_SAFE_NO_PAD
+        .decode(request.header("x-matrix-node-signature"))
+        .expect("b64")
+        .try_into()
+        .expect("64");
+    VerifyingKey::from_bytes(&key_bytes)
+        .expect("key")
+        .verify_strict(message.as_bytes(), &Signature::from_bytes(&signature))
+        .expect("the key request is signed by the node's own key");
+
+    // The key reached Tailscale through a private file and is gone again.
+    let up = machine.read("up-args");
+    assert!(up.contains("--login-server=https://net.matrix-os.com "), "{up}");
+    assert!(up.contains("--auth-key=file:/dev/fd/3"), "{up}");
+    assert_eq!(machine.read("key-seen"), "hskey-auth-ONETIME0123456789");
+    assert!(!machine.ts().join("auth-key").exists());
+    // It is nowhere else: not on a command line, not in output, not in any file kept.
+    assert!(
+        !up.contains("hskey-auth")
+            && !stdout(&on).contains("hskey-auth")
+            && !stderr(&on).contains("hskey-auth")
+    );
+    let config =
+        std::fs::read_to_string(machine.home.path().join(".config/matrix-node/config.json")).expect("config");
+    assert!(!config.contains("hskey-auth"), "{config}");
+}
+
+#[test]
+fn a_key_is_never_asked_for_before_the_owner_agrees_or_when_they_bring_their_own() {
+    let machine = Machine::new(true);
+    let platform = platform_with_network(|_| (500, "{}".to_string()));
+    pair_for_matrix_network(&machine, &platform);
+    // Not agreed to (no terminal, no --yes).
+    let asked = machine.run(&["tailscale", "on"]);
+    assert_eq!(asked.status.code(), Some(1));
+    // Their own account, their own server, or their own key file.
+    let key = machine.home.path().join("key");
+    std::fs::write(&key, "tskey-own").expect("key");
+    for args in [
+        &["tailscale", "on", "--yes", "--own-account"][..],
+        &["tailscale", "on", "--yes", "--login-server", "https://hs.example.com"],
+        &["tailscale", "on", "--yes", "--own-account", "--auth-key-file", key.to_str().expect("utf8")],
+    ] {
+        let _ = machine.run(&["tailscale", "off"]);
+        wait_until("the sign-in daemon to stop", || !machine.ts().join("running").exists());
+        let _ = std::fs::remove_file(machine.home.path().join(".config/matrix-node/config.json"));
+        let on = machine.run(args);
+        assert!(on.status.success(), "{args:?}: {}", stderr(&on));
+    }
+    assert!(platform.requests_to(NETWORK_KEY).is_empty(), "the platform was never asked for a key");
+}
+
+#[test]
+fn a_refused_or_wrong_key_reply_joins_nothing_and_says_what_to_do() {
+    // Not part of what was approved.
+    let machine = Machine::new(true);
+    let platform = platform_with_network(|_| (403, r#"{"error":"denied"}"#.to_string()));
+    pair_for_matrix_network(&machine, &platform);
+    let on = machine.run(&["tailscale", "on", "--yes"]);
+    assert_eq!(on.status.code(), Some(1));
+    assert!(
+        stderr(&on).contains("pair --matrix-network") && stderr(&on).contains("--own-account"),
+        "{}",
+        stderr(&on)
+    );
+    assert!(!machine.ts().join("up-args").exists(), "nothing was joined");
+
+    // A key for some other network than the one that was offered and shown.
+    let machine = Machine::new(true);
+    let platform = platform_with_network(|_| {
+        (
+            200,
+            r#"{"loginServer":"https://evil.example","authKey":"hskey-auth-ELSEWHERE12345","expiresAt":"x"}"#
+                .to_string(),
+        )
+    });
+    pair_for_matrix_network(&machine, &platform);
+    let on = machine.run(&["tailscale", "on", "--yes"]);
+    assert_eq!(on.status.code(), Some(1));
+    assert!(stderr(&on).contains("did not hand out a network key in a usable form"), "{}", stderr(&on));
+    assert!(!stderr(&on).contains("hskey-auth") && !stdout(&on).contains("hskey-auth"));
+    assert!(!machine.ts().join("up-args").exists());
+
+    // Rate limited, or down.
+    for (status, expected) in
+        [(429, "as many network keys as it allows"), (503, "could not hand out a network key right now")]
+    {
+        let machine = Machine::new(true);
+        let platform = platform_with_network(move |_| (status, r#"{"error":"x"}"#.to_string()));
+        pair_for_matrix_network(&machine, &platform);
+        let on = machine.run(&["tailscale", "on", "--yes"]);
+        assert_eq!(on.status.code(), Some(1));
+        assert!(stderr(&on).contains(expected), "{}", stderr(&on));
+    }
 }

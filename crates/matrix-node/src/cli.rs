@@ -30,8 +30,10 @@ matrix-node: lightweight Matrix OS compute node
 Usage: matrix-node [--allow-root] <command> [options]
 
 Commands:
-  pair [--pair CODE] [--qr] [--tailscale] [--json]
-                    Add this machine to your Matrix (alias: join)
+  pair [--pair CODE] [--qr] [--tailscale] [--matrix-network] [--json]
+                    Add this machine to your Matrix (alias: join).
+                    --matrix-network also asks to join Matrix's private
+                    network, so it is reachable without a Tailscale account
   status [--json]   Show whether this machine is paired and where its files live
   run               Stay connected: report capacity and health until stopped
   health [--json]   Run the five readiness checks and say how to fix what fails
@@ -154,7 +156,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut lines: Option<u32> = None;
     let mut login_server: Option<String> = None;
     let mut auth_key_file: Option<std::path::PathBuf> = None;
-    let (mut auth_key_stdin, mut own_account) = (false, false);
+    let (mut auth_key_stdin, mut own_account, mut matrix_network) = (false, false, false);
     let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
 
@@ -192,6 +194,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             }
             Long("qr") if command == Some("pair") => qr = true,
             Long("tailscale") if command == Some("pair") => tailscale = true,
+            Long("matrix-network") if command == Some("pair") => matrix_network = true,
             Long("pair") if command == Some("pair") => {
                 let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
                 let code = raw.to_str().and_then(validate::normalize_user_code).ok_or_else(|| {
@@ -308,7 +311,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             pair_code,
             qr,
             json,
-            transport: if tailscale { Transport::Tailscale } else { Transport::Ssh },
+            transport: if tailscale || matrix_network { Transport::Tailscale } else { Transport::Ssh },
+            // Joining a network needs a network transport.
+            matrix_network,
         }),
         Some("disconnect") if yes => Command::Disconnect { local },
         Some("disconnect") => {
@@ -616,7 +621,13 @@ mod tests {
 
     #[test]
     fn parses_pair_and_its_join_alias() {
-        let plain = PairOptions { pair_code: None, qr: false, json: false, transport: Transport::Ssh };
+        let plain = PairOptions {
+            pair_code: None,
+            qr: false,
+            json: false,
+            transport: Transport::Ssh,
+            matrix_network: false,
+        };
         assert_eq!(parse(args(&["pair"])).unwrap().command, Command::Pair(plain.clone()));
         assert_eq!(parse(args(&["join"])).unwrap().command, Command::Pair(plain));
         assert_eq!(
@@ -625,7 +636,8 @@ mod tests {
                 pair_code: Some("K7M4-P9Q2".into()),
                 qr: true,
                 json: true,
-                transport: Transport::Tailscale
+                transport: Transport::Tailscale,
+                matrix_network: false,
             })
         );
         assert_eq!(
@@ -634,7 +646,19 @@ mod tests {
                 pair_code: Some("K7M4-P9Q2".into()),
                 qr: false,
                 json: false,
-                transport: Transport::Ssh
+                transport: Transport::Ssh,
+                matrix_network: false,
+            })
+        );
+        // Joining Matrix's network is asked for on the machine, and is a network transport.
+        assert_eq!(
+            parse(args(&["pair", "--matrix-network"])).unwrap().command,
+            Command::Pair(PairOptions {
+                pair_code: None,
+                qr: false,
+                json: false,
+                transport: Transport::Tailscale,
+                matrix_network: true,
             })
         );
     }

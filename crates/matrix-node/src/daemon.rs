@@ -463,6 +463,8 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     // service manager restarting it every few seconds would change nothing.
     if let Err(blocked) = crate::policy::load(env).check(crate::policy::Action::RemoteAccess) {
         ctx.logger.error("device_policy_blocks_run", &[("reason", serde_json::json!(blocked.to_string()))]);
+        // Nothing of this node's may stay reachable either.
+        crate::tailscale::stop_left_over_daemon(&ctx.paths);
         if env(crate::service::SERVICE_ENV).as_deref() == Some("launchd") {
             return Ok(());
         }

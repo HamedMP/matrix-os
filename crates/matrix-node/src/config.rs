@@ -43,6 +43,9 @@ pub struct Config {
     /// A Headscale (or other) coordination server for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tailscale_login_server: Option<String>,
+    /// The owner chose their own Tailscale account over any network this
+    /// machine was offered.
+    pub tailscale_own_account: bool,
 }
 
 impl Default for Config {
@@ -53,6 +56,7 @@ impl Default for Config {
             keep_awake_on_ac: false,
             tailscale_userspace: false,
             tailscale_login_server: None,
+            tailscale_own_account: false,
         }
     }
 }
@@ -183,6 +187,7 @@ mod tests {
             keep_awake_on_ac: true,
             tailscale_userspace: true,
             tailscale_login_server: Some("https://hs.example.test".into()),
+            tailscale_own_account: false,
         };
         config.save(&paths).unwrap();
         assert_eq!(Config::load(&paths, &env_of(&[])).unwrap(), config);

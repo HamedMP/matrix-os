@@ -23,6 +23,8 @@ pub struct PairOptions {
     pub qr: bool,
     pub json: bool,
     pub transport: Transport,
+    /// Ask to join Matrix's own private network (`--matrix-network`).
+    pub matrix_network: bool,
 }
 
 pub fn pair(
@@ -48,6 +50,7 @@ pub fn pair(
         footprint: "lightweight",
         transport: options.transport,
         pair_code: options.pair_code.clone(),
+        network_mode: options.matrix_network.then_some(enroll::MATRIX_NETWORK_MODE),
     };
     let started = enroll::start(&client, &request)?;
     ctx.logger.info(
@@ -220,7 +223,7 @@ fn confirms_revocation(reply: &crate::http::Reply) -> bool {
 }
 
 /// The `error` code and optional `serverTimeMs` of a rejection body.
-fn auth_error(reply: &crate::http::Reply) -> Option<(String, Option<u64>)> {
+pub(crate) fn auth_error(reply: &crate::http::Reply) -> Option<(String, Option<u64>)> {
     let body: serde_json::Value = reply.json().ok()?;
     Some((
         body.get("error")?.as_str()?.to_string(),

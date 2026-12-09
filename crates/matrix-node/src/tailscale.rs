@@ -64,8 +64,11 @@ impl Programs {
         if system.daemon.is_some() && system.cli.is_some() {
             return system;
         }
-        match bundle::Bundle::load(paths).filter(bundle::Bundle::in_safe_place) {
-            Some(bundle) if bundle.cli().is_file() && bundle.daemon().is_file() => {
+        // The downloaded Tailscale is used only while both programs are
+        // still what was verified and recorded: checked before either is
+        // run for anything, a status question included.
+        match bundle::Bundle::load(paths).filter(|bundle| bundle.verify().is_ok()) {
+            Some(bundle) => {
                 Programs { cli: Some(bundle.cli()), daemon: Some(bundle.daemon()), bundle: Some(bundle) }
             }
             _ => system,
@@ -81,12 +84,27 @@ impl Programs {
         }
         #[cfg(not(debug_assertions))]
         let _ = env;
-        let find =
-            |name: &str| BIN_DIRS.iter().map(|dir| Path::new(dir).join(name)).find(|path| path.is_file());
+        let find = |name: &str| {
+            BIN_DIRS.iter().map(|dir| Path::new(dir).join(name)).find(|path| installed_by_root_or_owner(path))
+        };
         // The macOS app carries its own command-line program.
-        let app = Some(PathBuf::from(MACOS_APP_CLI)).filter(|path| path.is_file());
+        let app = Some(PathBuf::from(MACOS_APP_CLI)).filter(|path| installed_by_root_or_owner(path));
         Programs { cli: find("tailscale").or(app), daemon: find("tailscaled"), bundle: None }
     }
+}
+
+/// A system program is run only if root or this user installed it where
+/// nobody else can write: on a shared Mac, `/opt/homebrew/bin` can belong
+/// to another account.
+fn installed_by_root_or_owner(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let me = crate::privilege::current_uid();
+    let ours = |meta: &std::fs::Metadata| (meta.uid() == 0 || meta.uid() == me) && meta.mode() & 0o022 == 0;
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    std::fs::metadata(&real).is_ok_and(|meta| meta.is_file() && ours(&meta))
+        && real.parent().and_then(|dir| std::fs::metadata(dir).ok()).is_some_and(|dir| ours(&dir))
 }
 
 /// The user-space daemon's own files.
@@ -115,7 +133,18 @@ impl TsPaths {
                 self.dir.display()
             )));
         }
-        fsutil::ensure_private_dir(&self.dir)
+        fsutil::ensure_private_dir(&self.dir)?;
+        // The socket in here is found again by path, by Tailscale's own
+        // client, and a key travels over it: nobody else may be able to
+        // put a socket of theirs in its place.
+        if !fsutil::dir_is_unreplaceable(&self.dir, crate::privilege::current_uid()) {
+            return Err(Error::local(format!(
+                "{} is under a directory other users can write to, so Tailscale was not started there. Set \
+                 MATRIX_NODE_STATE_DIR to a directory of your own.",
+                self.dir.display()
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -247,6 +276,15 @@ fn stop_left_over(ts: &TsPaths) {
         }
     }
     let _ = fsutil::remove_file_if_exists(&ts.pid_file());
+}
+
+/// Called when the node may not run at all (device policy): a daemon an
+/// earlier node left behind must not stay on the network either.
+pub fn stop_left_over_daemon(paths: &NodePaths) {
+    let ts = TsPaths::new(paths);
+    if fsutil::is_real_dir(&ts.dir) {
+        stop_left_over(&ts);
+    }
 }
 
 /// A tailnet makes this machine reachable from outside, so a device
@@ -458,6 +496,16 @@ pub fn command(
                     ),
                 );
             }
+            // A key the owner brings was issued by some particular
+            // network. Sending it to another one would hand it to
+            // whoever runs that one, so the owner says which it is for.
+            let manual_key = options.auth_key_file.is_some() || options.auth_key_stdin;
+            if manual_key && options.login_server.is_none() && !options.own_account {
+                return Err(Error::usage(
+                    "Say which network the key is for: add --login-server https://host, or --own-account for \
+                     your own Tailscale account.",
+                ));
+            }
             if let Some(file) = &options.auth_key_file {
                 if !fsutil::regular_file_exists(file)? {
                     return Err(Error::local(format!("{} is not a file.", file.display())));
@@ -471,16 +519,24 @@ pub fn command(
             // Which network: the one named now, else the one chosen before,
             // else the one this machine was given when it was paired.
             let mut saved = Config::load(&ctx.paths, &|_| None)?;
-            let server = if options.own_account {
+            // An earlier explicit choice of their own account stands until
+            // the owner names a network again.
+            let own_account =
+                options.own_account || (saved.tailscale_own_account && options.login_server.is_none());
+            let chosen = if own_account {
                 None
             } else {
-                options.login_server.clone().or(saved.tailscale_login_server.clone()).or_else(|| {
-                    crate::node::NodeRecord::load(&ctx.paths)
-                        .ok()
-                        .flatten()
-                        .and_then(|node| node.tailscale_login_server)
-                })
+                options.login_server.clone().or(saved.tailscale_login_server.clone())
             };
+            let offered = crate::node::NodeRecord::load(&ctx.paths)
+                .ok()
+                .flatten()
+                .and_then(|node| node.tailscale_login_server);
+            // Matrix's own network: joined with a single-use key that the
+            // platform hands to this node alone, unless the owner brought
+            // a key of their own.
+            let managed = !own_account && chosen.is_none() && offered.is_some() && !manual_key;
+            let server = if own_account { None } else { chosen.or(offered) };
             // The owner sees what is about to happen and agrees to it.
             let mut plan = String::new();
             if let Some(pin) = &download {
@@ -531,6 +587,23 @@ pub fn command(
                     return write(out, "Nothing was changed.\n");
                 }
             }
+            // The question may have stood open for a while: an
+            // administrator's change in the meantime counts.
+            policy_allows(ctx.env)?;
+            // The owner's key file is read once, here, so what is checked
+            // is what is used.
+            let typed_key = match (&typed_key, &options.auth_key_file) {
+                (None, Some(file)) => Some(read_key(&mut std::io::BufReader::new(
+                    std::fs::File::open(file).map_err(|err| Error::io("read", file, err))?,
+                ))?),
+                _ => typed_key,
+            };
+            // Asked for only now, after the owner agreed: the key is good
+            // for two minutes and for one machine.
+            let typed_key = match (&server, managed) {
+                (Some(server), true) => Some(request_network_key(&ctx.paths, server)?),
+                _ => typed_key,
+            };
             if let Some(pin) = &download {
                 let fetched = bundle::fetch(&ctx.paths, pin, &bundle::default_dir(ctx.env)?)?;
                 programs = Programs {
@@ -542,31 +615,19 @@ pub fn command(
             let Some(cli) = programs.cli.clone() else {
                 return Err(not_installed());
             };
-            // Saved from the file, not this run's view of it (see `power`).
-            saved.tailscale_userspace = true;
-            if options.own_account {
-                saved.tailscale_login_server = None;
-            } else if options.login_server.is_some() {
-                saved.tailscale_login_server = options.login_server.clone();
-            }
-            saved.save(&ctx.paths)?;
+            // Before anything is asked of the socket in there: the
+            // directory is ours and nobody else can put a socket in it.
+            ts.prepare()?;
             // A running node may already hold the daemon; otherwise one is
             // started for the sign-in and the node starts its own later.
             let _own = match status(&cli, Some(&ts.socket())) {
                 Some(_) => None,
                 None => Some(Daemon::start(&programs, &ts)?),
             };
-            // A key that came on standard input goes into a private file
-            // for the moment Tailscale needs it, never onto a command line.
-            let key_file = match &typed_key {
-                Some(key) => {
-                    let file = ts.dir.join("auth-key");
-                    fsutil::write_private_atomic(&file, key.as_bytes())?;
-                    Some(RemoveOnDrop(file))
-                }
-                None => None,
-            };
-            let key_path = key_file.as_ref().map(|file| file.0.clone()).or(options.auth_key_file.clone());
+            // The key goes to Tailscale on a pipe only it inherits: never
+            // on a command line, and never in a file that an interrupted
+            // sign-in could leave behind.
+            let key_pipe = typed_key.as_deref().map(key_pipe).transpose()?;
             let mut up = Command::new(&cli);
             up.arg(format!("--socket={}", ts.socket().display())).arg("up");
             up.arg(format!(
@@ -576,20 +637,42 @@ pub fn command(
             if let Some(server) = &server {
                 up.arg(format!("--login-server={server}"));
             }
-            if let Some(file) = &key_path {
-                // `file:` keeps the key out of the process list and the shell history.
-                up.arg(format!("--auth-key=file:{}", file.display()));
+            if let Some(pipe) = &key_pipe {
+                use std::os::fd::AsRawFd;
+                let read_end = pipe.as_raw_fd();
+                // SAFETY: dup2 is async-signal-safe; it only makes the pipe's
+                // read end the child's descriptor 3.
+                unsafe {
+                    std::os::unix::process::CommandExt::pre_exec(&mut up, move || {
+                        if libc::dup2(read_end, KEY_FD) < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+                up.arg(format!("--auth-key=file:/dev/fd/{KEY_FD}"));
             }
             up.arg(format!("--timeout={}s", LOGIN_TIMEOUT.as_secs()));
             // The sign-in link is Tailscale's to print, straight to the owner.
             let signed_in = up.stdin(Stdio::null()).status().is_ok_and(|status| status.success());
-            drop(key_file);
+            drop(key_pipe);
             if !signed_in {
                 return Err(Error::local(
                     "Tailscale sign-in did not finish. Run `matrix-node tailscale on` again to retry, or \
                      `matrix-node tailscale off` to switch it off.",
                 ));
             }
+            // Remembered only once the sign-in worked: a failed attempt
+            // leaves the earlier choice, and nothing for the node to keep up.
+            // Saved from the file, not this run's view of it (see `power`).
+            saved.tailscale_userspace = true;
+            saved.tailscale_own_account = own_account;
+            if own_account {
+                saved.tailscale_login_server = None;
+            } else if options.login_server.is_some() {
+                saved.tailscale_login_server = options.login_server.clone();
+            }
+            saved.save(&ctx.paths)?;
             let reach = status(&cli, Some(&ts.socket()));
             let name = reach
                 .and_then(|reach| reach.dns_name.or_else(|| reach.ips.first().cloned()))
@@ -617,6 +700,84 @@ pub fn command(
     write(out, &text)
 }
 
+const NETWORK_KEY_PATH: &str = "/api/compute-nodes/network/key";
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NetworkKey {
+    login_server: String,
+    auth_key: String,
+}
+
+/// Asks the platform for the single-use key to Matrix's own network, with
+/// a request signed by this node's key over the exact path and body. The
+/// answer is only used for the network the pairing offered.
+fn request_network_key(paths: &NodePaths, expected_server: &str) -> Result<String> {
+    use crate::http::{Method, PlatformClient};
+    let unusable = || {
+        Error::remote(
+            "Matrix did not hand out a network key in a usable form, so this machine did not join. Nothing \
+             else changed.",
+        )
+    };
+    let node = crate::node::NodeRecord::load(paths)?
+        .ok_or_else(|| Error::local("Pair this machine first with `matrix-node pair --matrix-network`."))?;
+    let identity = crate::identity::Identity::load(paths)?.ok_or_else(|| {
+        Error::local(
+            "This machine's key is missing. Run `matrix-node disconnect --yes --local`, then pair again.",
+        )
+    })?;
+    let client = PlatformClient::new(&node.platform_url);
+    let body: &[u8] = b"{}";
+    let send = |timestamp_ms: u64| -> Result<crate::http::Reply> {
+        let signed = identity.sign_request(
+            &node.signing_context(),
+            Method::Post.as_str(),
+            NETWORK_KEY_PATH,
+            body,
+            timestamp_ms,
+        )?;
+        let headers = [
+            ("content-type", "application/json".to_string()),
+            ("x-matrix-node-id", node.node_id.clone()),
+            ("x-matrix-node-timestamp", signed.timestamp_ms.to_string()),
+            ("x-matrix-node-nonce", signed.nonce),
+            ("x-matrix-node-signature", signed.signature),
+        ];
+        client.send(Method::Post, NETWORK_KEY_PATH, Some(body), &headers)
+    };
+    let mut reply = send(crate::pairing::now_ms())?;
+    // A machine with a wrong clock is told the platform's time once.
+    if let Some(server_time_ms) =
+        crate::pairing::auth_error(&reply).filter(|(code, _)| code == "clock_skew").and_then(|(_, at)| at)
+    {
+        reply = send(server_time_ms)?;
+    }
+    match reply.status {
+        200 => {
+            // Parsed into a type that is never printed or logged.
+            let key: NetworkKey = reply.json().map_err(|_| unusable())?;
+            let plausible = (8..=512).contains(&key.auth_key.len())
+                && key.auth_key.bytes().all(|byte| byte.is_ascii_graphic());
+            if key.login_server != expected_server || !plausible {
+                return Err(unusable());
+            }
+            Ok(key.auth_key)
+        }
+        403 => Err(Error::remote(
+            "Matrix's network was not part of what you approved for this machine. Pair it again with \
+             `matrix-node pair --matrix-network`, or use your own Tailscale with `matrix-node tailscale on \
+             --own-account`.",
+        )),
+        429 => Err(Error::remote(
+            "Matrix has handed out as many network keys as it allows for now. Try again in a few minutes.",
+        )),
+        status => Err(Error::remote(format!(
+            "Matrix could not hand out a network key right now (HTTP {status}). Nothing changed; try again later."
+        ))),
+    }
+}
+
 /// One line from standard input: a pre-auth key.
 fn read_key(input: &mut dyn std::io::BufRead) -> Result<String> {
     let mut line = String::new();
@@ -630,17 +791,43 @@ fn read_key(input: &mut dyn std::io::BufRead) -> Result<String> {
     Ok(key.to_string())
 }
 
-/// Removes a short-lived file when it goes out of scope.
-struct RemoveOnDrop(PathBuf);
+/// The descriptor Tailscale reads the key from.
+const KEY_FD: i32 = 3;
 
-impl Drop for RemoveOnDrop {
-    fn drop(&mut self) {
-        let _ = fsutil::remove_file_if_exists(&self.0);
+/// A pipe holding `key`, ready to be read once. Both ends close on exec,
+/// so no other child inherits it; the one that should gets it as
+/// [`KEY_FD`].
+fn key_pipe(key: &str) -> Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let failed = || Error::local("Could not prepare the key for Tailscale. Nothing was changed.");
+    let mut ends = [0i32; 2];
+    // SAFETY: `ends` is valid for two descriptors, which are owned from
+    // here on by the two `OwnedFd`s.
+    let (read, write) = unsafe {
+        if libc::pipe(ends.as_mut_ptr()) != 0 {
+            return Err(failed());
+        }
+        (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1]))
+    };
+    for end in [&read, &write] {
+        use std::os::fd::AsRawFd;
+        // SAFETY: fcntl on a descriptor this function owns.
+        if unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(failed());
+        }
     }
+    // A key is far smaller than a pipe's buffer, so this cannot block.
+    let mut writer = std::fs::File::from(write);
+    std::io::Write::write_all(&mut writer, key.as_bytes()).map_err(|_| failed())?;
+    drop(writer);
+    Ok(read)
 }
 
 fn write(out: &mut dyn std::io::Write, text: &str) -> Result<()> {
-    out.write_all(text.as_bytes()).map_err(|err| Error::local(format!("Could not write output: {err}")))
+    // Flushed at once: a question must be on screen before its answer is awaited.
+    out.write_all(text.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|err| Error::local(format!("Could not write output: {err}")))
 }
 
 #[cfg(test)]

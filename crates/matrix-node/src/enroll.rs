@@ -41,7 +41,16 @@ pub struct StartRequest<'a> {
     /// The code from the "Add a computer" wizard, when the owner started there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pair_code: Option<String>,
+    /// `matrix_headscale` when the owner asked, on this machine, to join
+    /// Matrix's own private network. The platform shows that on the
+    /// approval screen and only an approval of it lets the node ask for a
+    /// key later.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_mode: Option<&'static str>,
 }
+
+/// The one managed network mode there is.
+pub const MATRIX_NETWORK_MODE: &str = "matrix_headscale";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -371,6 +380,7 @@ mod tests {
             footprint: "lightweight",
             transport: Transport::Tailscale,
             pair_code: None,
+            network_mode: None,
         };
         assert_eq!(
             serde_json::to_value(&request).unwrap(),
@@ -404,8 +414,14 @@ mod tests {
             footprint: "lightweight",
             transport: Transport::Ssh,
             pair_code: Some("K7M4-P9Q2".into()),
+            network_mode: None,
         };
         crate::fixtures::check("enroll-start-request.json", &serde_json::to_value(&request).unwrap());
+        // Asking for Matrix's network adds exactly one field.
+        let managed = StartRequest { network_mode: Some(MATRIX_NETWORK_MODE), ..request };
+        let mut expected = crate::fixtures::read("enroll-start-request.json");
+        expected["networkMode"] = "matrix_headscale".into();
+        assert_eq!(serde_json::to_value(&managed).unwrap(), expected);
     }
 
     #[test]
