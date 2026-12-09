@@ -16,6 +16,7 @@ const ts = String(clock.getTime() / 1000) + ".000001";
 const root = String(clock.getTime() / 1000 - 60) + ".000001";
 const config = { appId: "A123", clientId: "123.456", clientSecret: "c".repeat(32), signingSecret: "s".repeat(32), tokenEncryptionKey: Buffer.alloc(32, 42).toString("base64"), publicBaseUrl: "https://preview.example.com" };
 const grant = { ownerId: "user_owner", botId: "bot_12345678", chatId: "chat_12345678", runtimeId: "runtime_preview", appId: "A123", teamId: "T123", channelId: "C123", organizationId: "org_preview", ownerSlackId: "U123", installationGeneration: 1, linkCreatedAt: clock.toISOString(), scope: "channel" as const };
+const privatePreview = { ownerId: grant.ownerId, organizationId: grant.organizationId, teamId: grant.teamId, channelId: grant.channelId };
 const grantId = createHash("sha256").update(JSON.stringify(grant)).digest("hex");
 const rule = { ruleId: "tech-owner-summary", version: 1, grantId, enabledAfter: "2026-11-19T09:00:00.000Z" };
 let db: Kysely<SlackDatabase>;
@@ -70,6 +71,53 @@ describe("recipient-owned Slack mention summary authority", () => {
     app = makeApp();
   });
   afterEach(async () => { await app.shutdownSlack(); await destroy(); });
+
+  it("delivers an ordinary signed message from the enrolled private channel once to its bound Chat", async () => {
+    const workspaceSubscriptions = vi.spyOn(repository, "listWorkspaceSubscriptions");
+    app = makeApp({ privatePreview, mentionSummaryRule: undefined, dispatchWorkspace: vi.fn() });
+    const event = { channel_type: "group", thread_ts: undefined, text: "ordinary private update" };
+    expect((await incoming(event, "EvPrivateUpdate")).status).toBe(200);
+    expect((await incoming(event, "EvPrivateUpdate")).status).toBe(200);
+
+    expect(dispatchContext).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      ownerId: grant.ownerId, botId: grant.botId, chatId: grant.chatId, runtimeId: grant.runtimeId, grantId,
+      event: expect.objectContaining({ eventId: "EvPrivateUpdate", threadTs: ts, text: event.text }),
+      source: expect.objectContaining({ ownerMention: false }),
+    }), expect.any(AbortSignal));
+    expect(validSlackEnrolledSource(config.signingSecret, grant, sourceRequest().source)).toBe(true);
+    expect(api.conversationInfo).toHaveBeenCalledTimes(1);
+    expect(workspaceSubscriptions).not.toHaveBeenCalled();
+    expect(api.postMessage).not.toHaveBeenCalled();
+    expect(api.addReaction).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("leaves out-of-scope private intake without a provider read or delivery", async () => {
+    const installationLookup = vi.spyOn(repository, "getInstallation");
+    app = makeApp({ privatePreview });
+    const event = { channel_type: "group", text: "ordinary private update" };
+    for (const [index, change] of [
+      { channel: "C999" }, { channel_type: "mpim" }, { bot_id: "B123" }, { bot_profile: { app_id: "A456" } }, { is_ext_shared: true },
+      { type: "app_mention" }, { channel_type: "im", channel: "D123", text: "connect" },
+    ].entries()) {
+      expect((await incoming({ ...event, ...change }, `EvPrivateDenied${index}`)).status).toBe(200);
+    }
+    expect((await incoming(event, "EvPrivateWrongTeam", { team_id: "T456" })).status).toBe(403);
+    expect((await incoming({ type: "app_uninstalled" }, "EvPrivateForeignUninstall", { team_id: "T456" })).status).toBe(403);
+    app = makeApp({ privatePreview, contextGrant: { ...grant, scope: "thread", threadTs: root } });
+    expect((await incoming(event, "EvPrivateThreadGrant")).status).toBe(200);
+    expect(installationLookup).not.toHaveBeenCalled();
+    expect(api.conversationInfo).not.toHaveBeenCalled();
+    expect(dispatchContext).not.toHaveBeenCalled();
+    expect(api.postMessage).not.toHaveBeenCalled();
+  });
+
+  it("accepts uninstall revocation for the isolated installation", async () => {
+    app = makeApp({ privatePreview });
+    expect((await incoming({ type: "app_uninstalled" }, "EvPrivateUninstall")).status).toBe(200);
+    expect(await repository.getInstallation(config.appId, grant.teamId)).toMatchObject({ state: "revoked" });
+    expect(dispatchContext).not.toHaveBeenCalled();
+  });
 
   it.each([
     { text: "ordinary human discussion", user: "U456", mentioned: false },
