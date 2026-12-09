@@ -287,6 +287,14 @@ describe("Calendar Today home Upcoming", () => {
     expect(screen.getAllByText("Standup").length).toBeGreaterThan(0);
     expect(screen.queryAllByText(/^Free ·/)).toHaveLength(0);
     expect(screen.getByText(/one account couldn't be fully checked/)).toBeTruthy();
+    // Fault (Codex r10 P1 8): the store answers a failed provider read with `uncovered`, which Today
+    // treated as ready, so no Retry was offered. Retry reads the unread account and keeps the rest.
+    family.listEvents = FakeCalendarProvider.prototype.listEvents.bind(family);
+    const todaySection = screen.getByRole("heading", { name: /^Today/ }).closest("section")!;
+    fireEvent.click(within(todaySection).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(freeBusy).getByRole("img", { name: /Family account: 0 busy blocks today/ })).toBeTruthy());
+    expect(screen.getAllByText("Standup").length).toBeGreaterThan(0);
+    expect(within(todaySection).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   // Fault (Codex r8 P2): Calendars (n) took the owner to Week instead of showing the calendars on Today.
