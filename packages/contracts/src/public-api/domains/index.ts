@@ -15,6 +15,8 @@ import * as agents from "#public-api/domains/agents";
 import * as academy from "#public-api/domains/academy";
 import * as agentsMission from "#public-api/domains/agents-mission";
 import * as browserRuns from "#public-api/domains/browser-runs";
+import * as computeNodes from "#public-api/domains/compute-nodes";
+import * as setupImport from "#public-api/domains/setup-import";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
@@ -23,6 +25,8 @@ export const DOMAIN_SCOPES = {
   ...academy.SCOPES,
   ...agentsMission.SCOPES,
   ...browserRuns.SCOPES,
+  ...computeNodes.SCOPES,
+  ...setupImport.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
@@ -32,6 +36,8 @@ export const DOMAIN_OPERATIONS = {
   ...academy.OPERATIONS,
   ...agentsMission.OPERATIONS,
   ...browserRuns.OPERATIONS,
+  ...computeNodes.OPERATIONS,
+  ...setupImport.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
@@ -41,4 +47,6 @@ export const DOMAIN_BINDINGS = {
   ...academy.BINDINGS,
   ...agentsMission.BINDINGS,
   ...browserRuns.BINDINGS,
+  ...computeNodes.BINDINGS,
+  ...setupImport.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;

@@ -148,6 +148,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws14-voice", start: startVoiceStudio },
   { id: "ws1-terminals", start: (ctx) => import("../terminal/studio-module.js").then((m) => m.startTerminalsStudio(ctx)) },
   { id: "ws18-academy", start: (ctx) => import("../academy/studio.js").then((m) => m.startAcademyStudio(ctx)) },
+  { id: "cloud-compute-import", start: (ctx) => import("./compute-import-studio.js").then((m) => m.startComputeImportStudio(ctx)) },
 ];
 
 export interface StudioV2Started {

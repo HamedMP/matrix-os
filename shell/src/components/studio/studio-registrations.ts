@@ -33,6 +33,7 @@ import { createAgentsMissionClient } from "@matrix-os/client";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import "@matrix-os/ui/browser-runs.css";
 import { bindShellBrowserRuns } from "@/components/browser-runs/bind-browser-runs";
+import "@/components/compute/bind-compute-clients"; // spec 2798 gateway clients
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";

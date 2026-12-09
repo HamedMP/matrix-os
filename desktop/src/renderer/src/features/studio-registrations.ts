@@ -41,6 +41,7 @@ import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-
 import { createAgentsMissionClient } from "@matrix-os/client";
 import { matrixClientFor } from "../lib/matrix-client";
 import "@matrix-os/ui/browser-runs.css";
+import "./compute/bind-compute-clients"; // spec 2798 gateway clients
 
 const host = studioHost.host;
 registerStudioBuiltins();
