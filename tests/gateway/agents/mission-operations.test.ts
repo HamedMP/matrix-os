@@ -1,6 +1,14 @@
 import type { Kysely } from "kysely";
 import type { ReadPermittedPlacements } from "@matrix-os/contracts/mission-placements";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
+import { registerPublicApi } from "../../../packages/gateway/src/public-api/register.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { createApp } from "../../../packages/platform/src/main.js";
+import { insertUserMachine } from "../../../packages/platform/src/db.js";
+import { attachPlacementTicket } from "../../../packages/platform/src/public-api/placement-ticket.js";
+import { createTestPlatformDb, destroyTestPlatformDb } from "../../platform/platform-db-test-helper.js";
+import { stubOrchestrator } from "../../platform/proxy-routing-test-utils.js";
 import { createAgentsMissionClient, createMissionHumanTransport } from "../../../packages/client/src/agents/mission-client.js";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { createBoardService } from "../../../packages/gateway/src/agents/mission/board-service.js";
@@ -38,6 +46,53 @@ describe("agents mission App OS operations", () => {
   afterEach(async () => {
     clearOperationHandlers();
     await fixture.close();
+  });
+
+  it("uses the platform's same-handle inventory for a mounted Fleet read and a saved two-computer goal", async () => {
+    const { db: platformDb } = await createTestPlatformDb();
+    const secret = "mission-placement-fixture-only";
+    const platform = createApp({ db: platformDb, orchestrator: stubOrchestrator(), platformSecret: secret,
+      env: { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api" } });
+    const gateway = new Hono();
+    gateway.use("*", async (c, next) => {
+      markAuthContextReady(c);
+      setPlatformVerifiedPrincipal(c, OWNER);
+      await next();
+    });
+    const api = registerPublicApi(gateway, { terminal: null, terminalOwnerIds: [OWNER],
+      env: { NODE_ENV: "test", MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_agents,agents_mission_control",
+        MATRIX_USER_ID: OWNER, MATRIX_HANDLE: "alice", MATRIX_RUNTIME_SLOT: "primary", PLATFORM_INTERNAL_URL: "https://platform.example" },
+      fetch: async (url, init) => platform.request(new Request(url, init)),
+    });
+    async function post(name: "agents.fleet.get" | "agents.goals.create", body: unknown) {
+      const path = `/api/v1/${name}`;
+      const headers = new Headers({ "content-type": "application/json" });
+      attachPlacementTicket(headers, "POST", path, { handle: "alice", userId: OWNER, source: "auth" },
+        { handle: "alice", runtimeSlot: "primary", clerkUserId: OWNER }, secret);
+      return gateway.request(path, { method: "POST", headers, body: JSON.stringify(body) });
+    }
+    try {
+      for (const [slot, owner, handle] of [["primary", OWNER, "alice"], ["preview", OWNER, "alice"], ["other", "other_owner", "other"]] as const) {
+        await insertUserMachine(platformDb, { machineId: `machine-${slot}`, clerkUserId: owner, handle, runtimeSlot: slot, status: "running",
+          provisioningClass: slot === "preview" ? "preview" : "customer", hetznerServerId: 100, publicIPv4: "203.0.113.10",
+          imageVersion: "v2026.12.01", serverType: "cpx22", provisionedAt: "2026-12-01T00:00:00.000Z" });
+      }
+      const fleet = await post("agents.fleet.get", {});
+      expect(fleet.status).toBe(200);
+      expect(await fleet.json()).toMatchObject({ ok: true, result: { computers: [
+        { computerId: "primary", cpuPct: expect.any(Number) }, { computerId: "preview", cpuPct: null, ramPct: null },
+      ] } });
+      const plan = { clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596197", title: "Verify both computers",
+        computerIds: ["primary", "preview"], specPath: "specs/check.md", specComputerId: "preview",
+        agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 } };
+      expect((await post("agents.goals.create", plan)).status).toBe(200);
+      expect(await call("agents.goals.get", { goalId: plan.clientRequestId })).toMatchObject({ result: { plan } });
+      await platformDb.executor.deleteFrom("user_machines").where("machine_id", "=", "machine-preview").execute();
+      expect((await post("agents.goals.create", plan)).status).toBe(404);
+    } finally {
+      await api.close();
+      await destroyTestPlatformDb(platformDb);
+    }
   });
 
   it("uses the current caller's permitted slots for Fleet, goal creation and retries", async () => {
