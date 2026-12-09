@@ -10,12 +10,16 @@ export type AgentAuthProvider =
   | "opencode-config"
   | "pi";
 
+export type AgentAuthAction = "adopt-local" | "device-sign-in" | "share-setup-token";
+
 export interface AgentAuthScanEntry {
   provider: AgentAuthProvider;
   status: "found" | "missing" | "manual";
   localPath: string;
-  remotePath: string | null;
-  transferable: boolean;
+  /** Retained for older scan consumers. A discovered login stays on this computer. */
+  remotePath: null;
+  transferable: false;
+  actions: AgentAuthAction[];
 }
 
 export interface AgentAuthScanResult {
@@ -27,33 +31,17 @@ export interface AgentAuthScanOptions {
   includeMacOsKeychainHint?: boolean;
 }
 
-interface TransferableProvider {
+interface LoginFile {
   provider: Extract<AgentAuthProvider, "codex" | "claude-code" | "opencode" | "pi">;
   localPath: string;
-  remotePath: string;
+  otherComputerAction?: AgentAuthAction;
 }
 
-const TRANSFERABLE_PROVIDERS: TransferableProvider[] = [
-  {
-    provider: "codex",
-    localPath: ".codex/auth.json",
-    remotePath: ".codex/auth.json",
-  },
-  {
-    provider: "claude-code",
-    localPath: ".claude/.credentials.json",
-    remotePath: ".claude/.credentials.json",
-  },
-  {
-    provider: "opencode",
-    localPath: ".local/share/opencode/auth.json",
-    remotePath: ".local/share/opencode/auth.json",
-  },
-  {
-    provider: "pi",
-    localPath: ".pi/agent/auth.json",
-    remotePath: ".pi/agent/auth.json",
-  },
+const LOGIN_FILES: LoginFile[] = [
+  { provider: "codex", localPath: ".codex/auth.json", otherComputerAction: "device-sign-in" },
+  { provider: "claude-code", localPath: ".claude/.credentials.json", otherComputerAction: "share-setup-token" },
+  { provider: "opencode", localPath: ".local/share/opencode/auth.json" },
+  { provider: "pi", localPath: ".pi/agent/auth.json" },
 ];
 
 async function exists(path: string): Promise<boolean> {
@@ -74,14 +62,17 @@ export async function scanAgentAuth(options: AgentAuthScanOptions = {}): Promise
   const homeDir = options.homeDir ?? homedir();
   const providers: AgentAuthScanEntry[] = [];
 
-  for (const candidate of TRANSFERABLE_PROVIDERS) {
+  for (const candidate of LOGIN_FILES) {
     const found = await exists(join(homeDir, candidate.localPath));
+    const actions: AgentAuthAction[] = found ? ["adopt-local"] : [];
+    if (candidate.otherComputerAction) actions.push(candidate.otherComputerAction);
     providers.push({
       provider: candidate.provider,
       status: found ? "found" : "missing",
       localPath: displayPath(candidate.localPath),
-      remotePath: candidate.remotePath,
-      transferable: found,
+      remotePath: null,
+      transferable: false,
+      actions,
     });
   }
 
@@ -89,6 +80,7 @@ export async function scanAgentAuth(options: AgentAuthScanOptions = {}): Promise
   if (includeKeychainHint) {
     providers.push({
       provider: "claude-code-keychain",
+      actions: ["share-setup-token"],
       status: "manual",
       localPath: "macOS Keychain: Claude Code-credentials",
       remotePath: null,
@@ -99,6 +91,7 @@ export async function scanAgentAuth(options: AgentAuthScanOptions = {}): Promise
   if (await exists(join(homeDir, ".config/opencode/opencode.json"))) {
     providers.push({
       provider: "opencode-config",
+      actions: [],
       status: "manual",
       localPath: "~/.config/opencode/opencode.json",
       remotePath: null,

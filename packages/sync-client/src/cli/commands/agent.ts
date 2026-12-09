@@ -1,6 +1,12 @@
 import { defineCommand } from "citty";
 import { formatCliSuccess } from "../output.js";
-import { scanAgentAuth } from "../agent-auth-scan.js";
+import { scanAgentAuth, type AgentAuthAction } from "../agent-auth-scan.js";
+
+const guidance: Record<AgentAuthAction, string> = {
+  "adopt-local": "Adopt the existing login on this computer.",
+  "device-sign-in": "For a new computer, run codex login --device-auth there.",
+  "share-setup-token": "To share a Claude token with your other computers, create a separate token with claude setup-token.",
+};
 
 export const agentCommand = defineCommand({
   meta: {
@@ -25,10 +31,8 @@ export const agentCommand = defineCommand({
             console.log("Local AI agent auth:");
             for (const provider of result.providers) {
               const marker = provider.status === "found" ? "FOUND" : provider.status === "manual" ? "MANUAL" : "MISSING";
-              const transfer = provider.transferable && provider.remotePath
-                ? ` -> matrix upload --secret ${provider.localPath} ${provider.remotePath}`
-                : "";
-              console.log(`${marker} ${provider.provider}: ${provider.localPath}${transfer}`);
+              console.log(`${marker} ${provider.provider}: ${provider.localPath}`);
+              for (const action of provider.actions) console.log(`  ${guidance[action]}`);
             }
           },
         }),

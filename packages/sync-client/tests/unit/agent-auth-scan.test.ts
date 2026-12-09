@@ -28,10 +28,10 @@ describe("agent auth scan", () => {
     const result = await scanAgentAuth({ homeDir, includeMacOsKeychainHint: false });
 
     expect(result.providers).toEqual([
-      { provider: "codex", status: "found", localPath: "~/.codex/auth.json", remotePath: ".codex/auth.json", transferable: true },
-      { provider: "claude-code", status: "found", localPath: "~/.claude/.credentials.json", remotePath: ".claude/.credentials.json", transferable: true },
-      { provider: "opencode", status: "found", localPath: "~/.local/share/opencode/auth.json", remotePath: ".local/share/opencode/auth.json", transferable: true },
-      { provider: "pi", status: "found", localPath: "~/.pi/agent/auth.json", remotePath: ".pi/agent/auth.json", transferable: true },
+      { provider: "codex", status: "found", localPath: "~/.codex/auth.json", transferable: false, remotePath: null, actions: ["adopt-local", "device-sign-in"] },
+      { provider: "claude-code", status: "found", localPath: "~/.claude/.credentials.json", transferable: false, remotePath: null, actions: ["adopt-local", "share-setup-token"] },
+      { provider: "opencode", status: "found", localPath: "~/.local/share/opencode/auth.json", transferable: false, remotePath: null, actions: ["adopt-local"] },
+      { provider: "pi", status: "found", localPath: "~/.pi/agent/auth.json", transferable: false, remotePath: null, actions: ["adopt-local"] },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/secret/);
   });
@@ -47,6 +47,7 @@ describe("agent auth scan", () => {
         provider: "claude-code-keychain",
         status: "manual",
         localPath: "macOS Keychain: Claude Code-credentials",
+        actions: ["share-setup-token"],
         remotePath: null,
         transferable: false,
       },
@@ -54,6 +55,7 @@ describe("agent auth scan", () => {
         provider: "opencode-config",
         status: "manual",
         localPath: "~/.config/opencode/opencode.json",
+        actions: [],
         remotePath: null,
         transferable: false,
       },
@@ -69,7 +71,8 @@ describe("agent auth scan", () => {
       provider: "pi",
       status: "missing",
       localPath: "~/.pi/agent/auth.json",
-      remotePath: ".pi/agent/auth.json",
+      remotePath: null,
+      actions: [],
       transferable: false,
     });
   });
