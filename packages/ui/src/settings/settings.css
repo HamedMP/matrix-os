@@ -38,6 +38,9 @@
 .mx-settings-card__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; }
 .mx-settings-card > .mx-settings-card__title { padding: 16px 16px 0; }
 .mx-settings-card__title { margin: 0; font-size: 15px; font-weight: 600; }
+.mx-provider-defaults { width: 100%; max-width: 720px; margin-inline: auto; }
+.mx-provider-defaults > h3 { margin-bottom: 8px; }
+.mx-provider-defaults .mx-settings-card { border-radius: 14px; }
 .mx-settings-card__description { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--border, #e4e4e4); }
 .mx-settings-card__body > .mx-settings-row:first-child { border-top: 0; }
