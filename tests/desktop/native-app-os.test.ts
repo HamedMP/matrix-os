@@ -527,6 +527,42 @@ describe("installation", () => {
     expect(view.replacements).toEqual([]);
   });
 
+  it("loads the app again once its installation can be read, when the read before the load had failed", async () => {
+    const described = () => app.gateway.paths("/api/app-os/call").length;
+    const view = app.view(7, "term", "term", null);
+    const page = await view.load();
+    app.gateway.installation = null;
+    expect(await code(page.terminal.tabs.list())).toBe("unavailable");
+    await settle();
+    expect(described()).toBe(1);
+    expect(view.replacements).toEqual([]);
+    app.gateway.installation = "a".repeat(64);
+    expect(await code(page.terminal.tabs.list())).toBe("unavailable");
+    await settle();
+    expect(described()).toBe(2);
+    expect(view.replacements.map((next) => next?.installation)).toEqual(["a".repeat(64)]);
+  });
+
+  it("keeps one installation read at a time for a document whose read before the load had failed", async () => {
+    const described = () => app.gateway.paths("/api/app-os/call").length;
+    const view = app.view(7, "term", "term", null);
+    const page = await view.load();
+    let answer!: () => void;
+    app.gateway.onDescribe = () => new Promise((resolve) => { answer = () => resolve(app.gateway.describe()); });
+    // A slow gateway: every call answers unavailable at once, and must not start another read.
+    for (let index = 0; index < 5; index++) expect(await code(page.terminal.tabs.list())).toBe("unavailable");
+    await settle();
+    expect(described()).toBe(1);
+    app.gateway.onDescribe = null;
+    app.gateway.installation = null;
+    answer();
+    await settle();
+    // Once the read settles, the next use may read again.
+    expect(await code(page.terminal.tabs.list())).toBe("unavailable");
+    await settle();
+    expect(described()).toBe(2);
+  });
+
   it("reads what the route slug names, and ignores the answer when a later read answered first", async () => {
     for (const isLatest of [false, true]) {
       const order: string[] = [];
@@ -560,7 +596,12 @@ describe("installation", () => {
     expect(await code(page.terminal.tabs.list())).toBe(expected);
     expect(await code(page.os.subscribe("terminal.events", {}, {}))).toBe(expected);
     await page.files.mkdir("notes");
-    expect(app.gateway.requests.map(({ body }) => body)).toEqual([{ app: "term", input: { kind: "files.mkdir", path: "notes" } }]);
+    await settle();
+    const bodies = app.gateway.requests.map(({ body }) => body as { operation?: string });
+    expect(bodies.filter(({ operation }) => operation !== "os.describe")).toEqual([{ app: "term", input: { kind: "files.mkdir", path: "notes" } }]);
+    // Only a failed read is tried again, and never with an installation.
+    expect(bodies.filter(({ operation }) => operation === "os.describe").length > 0).toBe(expected === "unavailable");
+    expect(bodies.every((body) => !("installation" in body))).toBe(true);
   });
 
   it("refuses the host's own operations from a page that skips the client", async () => {

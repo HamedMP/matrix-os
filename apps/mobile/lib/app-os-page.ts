@@ -1,0 +1,297 @@
+import {
+  APP_OS_CALLS_IN_FLIGHT_PER_APP, APP_OS_ENVELOPE_BYTES, APP_OS_HOST_TIMEOUT_MS, APP_OS_PROMPT_TIMEOUT_MS, AppOsError,
+  MATRIX_APP_OS_SOURCE, MAX_APP_OS_CALL_INPUT_BYTES, MAX_APP_OS_CALL_REPLY_BYTES, MAX_APP_OS_SEND_BYTES, MAX_APP_OS_STREAM_BUFFER_BYTES, appOsFailure,
+  isAppOsAppOperationName,
+} from "@matrix-os/contracts/app-os";
+import { z } from "zod/v4";
+import type { MobileAppOsHost } from "./app-os-host";
+
+/** Characters of JSON text in one injected script. */
+const MAX_BATCH_CHARS = 64 * 1024;
+const MAX_BATCH_ITEMS = 256;
+/** Events too large for one script that may wait on one stream. */
+const MAX_WAITING_SNAPSHOTS = 2;
+/** Memory of everything that waits for one page: four replies of the largest size, at two bytes a character. */
+const MAX_QUEUED_BYTES = 4 * 2 * MAX_APP_OS_CALL_REPLY_BYTES;
+/** Replies and streams that may wait at once. The injected client has at most 32 requests and 8 streams. */
+const MAX_LANES = 64;
+/**
+ * A page that confirms nothing for this many checks in a row has stalled. The
+ * phone can suspend the app between two checks, so one late check is not enough.
+ */
+const CONFIRM_CHECK_MS = 10_000;
+const CONFIRM_CHECKS = 3;
+/** The page gives up only after every native deadline has passed. */
+export const APP_OS_PAGE_TIMEOUT_MS = APP_OS_PROMPT_TIMEOUT_MS + 4 * APP_OS_HOST_TIMEOUT_MS;
+
+const StreamId = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const OperationInput = z.strictObject({ operation: z.string(), input: z.unknown() });
+const RequestSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("os.describe") }),
+  z.object({ kind: z.literal("os.call"), input: OperationInput }),
+  z.object({ kind: z.literal("os.open"), input: OperationInput.extend({ stream: StreamId }) }),
+]);
+
+export function isAppOsKind(kind: unknown): kind is string {
+  return typeof kind === "string" && kind.startsWith("os.");
+}
+
+/** Bytes one page message may have, or null when this is not an App OS message. */
+export function maxAppOsMessageBytes(frame: { type?: unknown; kind?: unknown }): number | null {
+  if (frame.type === "matrix:app-stream") return MAX_APP_OS_SEND_BYTES + APP_OS_ENVELOPE_BYTES;
+  if (frame.type !== "matrix:app-request" || !isAppOsKind(frame.kind)) return null;
+  return (frame.kind === "os.call" ? MAX_APP_OS_CALL_INPUT_BYTES : MAX_APP_OS_SEND_BYTES) + APP_OS_ENVELOPE_BYTES;
+}
+
+type Item = { text: string; offset: number } | { close: string };
+interface Lane { target: { reply: number } | { stream: number }; items: Item[]; smallChars: number; snapshots: number }
+
+/**
+ * Sends JSON to the page in bounded scripts. The next script waits until the
+ * page confirms the last one, so a busy page slows delivery instead of
+ * collecting scripts. Each stream and reply has its own lane and lanes take
+ * turns, so a long snapshot does not hold up the others.
+ *
+ * When the page stops confirming, or too much waits for it, everything that
+ * waits is dropped for one last `ended` script. Nothing else is queued until
+ * the page confirms that one.
+ */
+function createPageQueue({ inject, onOverflow, onStalled, onResumed }: {
+  inject(batch: object): void; onOverflow(stream: number): void; onStalled(): void; onResumed(): void;
+}) {
+  const lanes = new Map<string, Lane>();
+  let queuedBytes = 0;
+  let stalled = false;
+  let check: ReturnType<typeof setTimeout> | undefined;
+  let seq = 0;
+  let unconfirmed = 0;
+
+  function stall(): void {
+    console.warn("[app-os] the page stopped taking messages");
+    clearTimeout(check);
+    lanes.clear();
+    queuedBytes = 0;
+    stalled = true;
+    onStalled();
+    unconfirmed = ++seq;
+    inject({ seq, ended: true });
+  }
+
+  function expectConfirmation(checks: number): void {
+    check = setTimeout(() => { if (checks === 1) stall(); else expectConfirmation(checks - 1); }, CONFIRM_CHECK_MS);
+  }
+
+  /** Queues one item, or stalls when the page has too much waiting. */
+  function push(target: Lane["target"], item: Item): void {
+    if (stalled) return;
+    const lane = laneFor(target);
+    if ("text" in item) queuedBytes += 2 * item.text.length;
+    if (lanes.size > MAX_LANES || queuedBytes > MAX_QUEUED_BYTES) { stall(); return; }
+    lane.items.push(item);
+    flush();
+  }
+
+  function flush(): void {
+    const next = lanes.entries().next();
+    if (unconfirmed || next.done) return;
+    const [key, lane] = next.value;
+    const items: object[] = [];
+    for (let room = MAX_BATCH_CHARS, item = lane.items[0]; item && room > 0 && items.length < MAX_BATCH_ITEMS; item = lane.items[0]) {
+      if ("close" in item) { items.push(item); lane.items.shift(); continue; }
+      let stop = Math.min(item.text.length, item.offset + room);
+      // Keep a surrogate pair in one script.
+      if (stop < item.text.length && (item.text.charCodeAt(stop - 1) & 0xfc00) === 0xd800) stop--;
+      if (stop === item.offset) break;
+      const last = stop === item.text.length;
+      items.push({ part: item.text.slice(item.offset, stop), last });
+      room -= stop - item.offset;
+      item.offset = stop;
+      if (!last) break;
+      lane.items.shift();
+      queuedBytes -= 2 * item.text.length;
+      if (item.text.length > MAX_BATCH_CHARS) lane.snapshots--; else lane.smallChars -= item.text.length;
+    }
+    lanes.delete(key);
+    if (lane.items.length > 0) lanes.set(key, lane);
+    unconfirmed = ++seq;
+    expectConfirmation(CONFIRM_CHECKS);
+    inject({ seq, ...lane.target, items });
+  }
+
+  function laneFor(target: Lane["target"]): Lane {
+    const key = JSON.stringify(target);
+    let lane = lanes.get(key);
+    if (!lane) lanes.set(key, lane = { target, items: [], smallChars: 0, snapshots: 0 });
+    return lane;
+  }
+
+  /** Drops what waits for one stream. A script already with the page stays. */
+  function drop(stream: number): void {
+    const key = JSON.stringify({ stream });
+    for (const item of lanes.get(key)?.items ?? []) if ("text" in item) queuedBytes -= 2 * item.text.length;
+    lanes.delete(key);
+  }
+
+  return {
+    drop,
+    reply(id: number, body: unknown) { push({ reply: id }, { text: JSON.stringify(body), offset: 0 }); },
+    event(stream: number, event: unknown) {
+      if (stalled) return;
+      const text = JSON.stringify(event);
+      const lane = laneFor({ stream });
+      if (text.length > MAX_BATCH_CHARS) lane.snapshots++; else lane.smallChars += text.length;
+      if (lane.snapshots > MAX_WAITING_SNAPSHOTS || lane.smallChars > MAX_APP_OS_STREAM_BUFFER_BYTES) {
+        drop(stream);
+        onOverflow(stream);
+        return;
+      }
+      push({ stream }, { text, offset: 0 });
+    },
+    /** Only after a normal end does the app still get what waits. */
+    close(stream: number, reason: string) {
+      if (reason !== "ended" && reason !== "closed") drop(stream);
+      push({ stream }, { close: reason });
+    },
+    confirm(confirmed: unknown) {
+      if (!unconfirmed || confirmed !== unconfirmed) return;
+      clearTimeout(check);
+      unconfirmed = 0;
+      if (stalled) { stalled = false; onResumed(); }
+      flush();
+    },
+    dispose() { clearTimeout(check); lanes.clear(); },
+  };
+}
+
+/**
+ * Native side of `MatrixOS.os` for one document. `createHost` gives null when
+ * the app has no App OS connection. A page that stalls loses its host, and gets
+ * a new one once it runs again.
+ */
+export function createAppOsPage(createHost: () => MobileAppOsHost | null, inject: (batch: object) => void) {
+  const streams = new Map<number, { send(frame: unknown): void; close(): void } | null>();
+  let host = createHost();
+  let active = true;
+  let stalled = false;
+  let stalls = 0;
+  let running = 0;
+  function endHost(): void {
+    streams.clear();
+    host?.dispose();
+    host = null;
+  }
+  const queue = createPageQueue({
+    inject: (batch) => { if (active) inject(batch); },
+    onOverflow: (stream) => finish(stream, "overflow"),
+    onStalled: () => { stalled = true; stalls++; endHost(); },
+    onResumed: () => { stalled = false; host = createHost(); },
+  });
+
+  function finish(stream: number, reason: string): void {
+    const handle = streams.get(stream);
+    if (!active || !streams.delete(stream)) return;
+    handle?.close();
+    queue.close(stream, reason);
+  }
+
+  async function answer(frame: unknown): Promise<unknown> {
+    const request = RequestSchema.safeParse(frame);
+    if (!request.success) return appOsFailure("invalid_request");
+    if (!host) return appOsFailure("unavailable");
+    if (request.data.kind === "os.describe") return { ok: true, result: await host.describe() };
+    const { operation, input } = request.data.input;
+    // A page can skip the injected client, which refuses these as well.
+    if (!isAppOsAppOperationName(operation)) return appOsFailure("invalid_request");
+    if (request.data.kind === "os.call") return host.call(operation, input);
+    const { stream } = request.data.input;
+    if (streams.has(stream)) return appOsFailure("invalid_request");
+    streams.set(stream, null);
+    try {
+      const handle = await host.open(operation, input, {
+        onEvent: (event) => { if (active && streams.has(stream)) queue.event(stream, event); },
+        onClose: (reason) => finish(stream, reason),
+      });
+      // It may have ended while the open was being answered.
+      if (streams.has(stream)) streams.set(stream, handle); else handle.close();
+      return { ok: true, result: null };
+    } catch (error: unknown) { streams.delete(stream); throw error; }
+  }
+
+  return {
+    async request(id: number, frame: unknown): Promise<void> {
+      // The `ended` script rejects this one in the page.
+      if (!active || stalled) return;
+      const before = stalls;
+      let body: unknown;
+      if (running >= APP_OS_CALLS_IN_FLIGHT_PER_APP) body = appOsFailure("busy");
+      else {
+        running++;
+        try { body = await answer(frame); }
+        catch (error: unknown) {
+          if (!(error instanceof AppOsError)) console.warn("[app-os] request failed", error instanceof Error ? error.name : "UnknownError");
+          const { code, message, scope } = error instanceof AppOsError ? error : new AppOsError("unavailable");
+          body = { ok: false, error: { code, message, ...(scope ? { scope } : {}) } };
+        } finally { running--; }
+      }
+      if (active && stalls === before) queue.reply(id, body);
+    },
+    /** `{ confirm }`, `{ stream, frame }` or `{ stream, close: true }`. */
+    receive(message: Record<string, unknown>): void {
+      if (message.confirm !== undefined) { queue.confirm(message.confirm); return; }
+      const stream = Number(message.stream);
+      // What waits may outlive the stream itself.
+      if (message.close === true) queue.drop(stream);
+      const handle = streams.get(stream);
+      if (!handle) return;
+      if (message.close === true) { streams.delete(stream); handle.close(); return; }
+      try { handle.send(message.frame); }
+      catch (error: unknown) {
+        console.warn("[app-os] stream send refused", error instanceof Error ? error.name : "UnknownError");
+        finish(stream, "unavailable");
+      }
+    },
+    dispose(): void { active = false; queue.dispose(); endHost(); },
+  };
+}
+
+/**
+ * Page half, placed inside the bridge function. It uses that function's
+ * `call`, `resolveReply`, `rejectOsRequests`, `launch` and `documentId`, and defines `appOs`.
+ */
+export const APP_OS_PAGE_SOURCE = `
+    ${MATRIX_APP_OS_SOURCE}
+    var osStreams={}, osStreamSeq=0, osParts={};
+    function postStream(message){message.type="matrix:app-stream";message.launchId=launch;message.documentId=documentId;window.ReactNativeWebView.postMessage(JSON.stringify(message));}
+    function endOsStream(id,reason){var handlers=osStreams[id];delete osStreams[id];if(handlers)handlers.onClose(reason);}
+    window.__matrixAppStream=function(batch){
+      if(!batch||batch.launchId!==launch||batch.documentId!==documentId)return;
+      if(batch.ended){
+        postStream({confirm:batch.seq});osParts={};
+        rejectOsRequests();
+        Object.keys(osStreams).forEach(function(id){endOsStream(id,"unavailable");});
+        return;
+      }
+      var key=batch.reply?"r"+batch.reply:"s"+batch.stream;
+      batch.items.forEach(function(item){
+        if(item.close!==undefined){delete osParts[key];endOsStream(batch.stream,item.close);return;}
+        if(!batch.reply&&!osStreams[batch.stream]){delete osParts[key];return;}
+        (osParts[key]=osParts[key]||[]).push(item.part);
+        if(!item.last)return;
+        var value=JSON.parse(osParts[key].join(""));delete osParts[key];
+        if(batch.reply)resolveReply(batch.reply,value);
+        else osStreams[batch.stream].onEvent(value);
+      });
+      postStream({confirm:batch.seq});
+    };
+    window.addEventListener("pagehide",function(){Object.keys(osStreams).forEach(function(id){endOsStream(id,"unavailable");});osParts={};});
+    var appOs=createMatrixAppOs({
+      describe:function(){return call("os.describe",{}).then(function(reply){return reply.ok?reply.result:null;});},
+      call:function(operation,input){return call("os.call",{operation:operation,input:input});},
+      open:function(operation,input,handlers){
+        var id=++osStreamSeq;osStreams[id]=handlers;
+        return call("os.open",{stream:id,operation:operation,input:input}).then(function(reply){
+          if(!reply.ok)throw reply.error;
+          return {send:function(frame){postStream({stream:id,frame:frame});},close:function(){delete osStreams[id];delete osParts["s"+id];postStream({stream:id,close:true});}};
+        }).then(null,function(error){delete osStreams[id];throw error;});
+      }
+    });`;
