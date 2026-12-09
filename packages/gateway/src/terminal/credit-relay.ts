@@ -39,6 +39,13 @@ export interface TerminalCreditRelay {
 }
 
 const encoder = new TextEncoder();
+/** Frames held at most per viewer, however small, so a flood of tiny frames is bounded too. */
+export const TERMINAL_CREDIT_MAX_HELD_FRAMES = 4_096;
+/**
+ * Frames that must stay in order with output: replay boundaries and exit.
+ * Every other control frame (size, scroll state, pong) goes out at once.
+ */
+const ORDERED_WITH_OUTPUT = new Set(["output", "replay-start", "replay-evicted", "replay-gap", "snapshot", "replay-end", "exit"]);
 
 function outputBytes(frame: Frame): number {
   return typeof frame.data === "string" ? encoder.encode(frame.data).byteLength : 0;
@@ -102,11 +109,11 @@ export function createTerminalCreditRelay(options: Partial<typeof TERMINAL_CREDI
         else options.send(frame);
         return;
       }
-      if (queue.length === 0 && canSend(bytes)) {
+      if (!ORDERED_WITH_OUTPUT.has(frame.type) || (queue.length === 0 && canSend(bytes))) {
         deliver(frame, bytes);
         return;
       }
-      if (held + bytes > limits.bufferBytes) {
+      if (held + bytes > limits.bufferBytes || queue.length >= TERMINAL_CREDIT_MAX_HELD_FRAMES) {
         // Past the local buffer the runtime has no byte history to replay (its attach
         // is snapshot-based), so the gap can only be closed with an authoritative screen.
         overflowed = true;
@@ -124,8 +131,9 @@ export function createTerminalCreditRelay(options: Partial<typeof TERMINAL_CREDI
     },
     ack(input) {
       if (input.attachment !== attachment || input.generation !== generation) return;
-      if (!Number.isSafeInteger(input.consumed) || input.consumed <= acked) return;
-      acked = Math.min(input.consumed, sent);
+      // Duplicates and stale offsets add nothing; an offset past what was sent is rejected.
+      if (!Number.isSafeInteger(input.consumed) || input.consumed <= acked || input.consumed > sent) return;
+      acked = input.consumed;
       flush();
       maybeResync();
     },

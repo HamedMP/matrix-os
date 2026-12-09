@@ -62,11 +62,34 @@ describe("terminal credit relay", () => {
     h.ack(32 * KIB);
     expect(h.outputs()).toHaveLength(5);
     expect(h.relay.state().outstanding).toBe(256 * KIB);
-    // An ack beyond what was sent advances only to what was sent.
+    // An ack beyond what was sent is rejected, not clamped.
     h.ack(10 * MIB);
+    expect(h.relay.state().outstanding).toBe(256 * KIB);
+    h.ack(320 * KIB);
     expect(h.relay.state()).toMatchObject({ outstanding: 64 * KIB, held: 0 });
     expect(h.outputs()).toHaveLength(6);
     expect(new Set(h.outputs().map((frame) => frame.seq)).size).toBe(6);
+  });
+
+  it("sends independent control frames at once while output is held; replay and exit stay ordered", () => {
+    const h = harness();
+    for (let index = 0; index < 5; index += 1) h.output(64 * KIB);
+    h.relay.forward({ type: "canonical-size", terminalRef: ref, revision: 1, canonicalSize: { cols: 90, rows: 30 } });
+    h.relay.forward({ type: "scroll-state", terminalRef: ref, revision: 1, state: null });
+    h.relay.forward({ type: "pong", terminalRef: ref, revision: 1 });
+    expect(h.sent.slice(-3).map((frame) => frame.type)).toEqual(["canonical-size", "scroll-state", "pong"]);
+    h.relay.forward({ type: "replay-end", terminalRef: ref, revision: 1, nextSeq: 9 });
+    expect(h.sent.at(-1)?.type).toBe("pong");
+    h.ack(256 * KIB);
+    expect(h.sent.slice(-2).map((frame) => frame.type)).toEqual(["output", "replay-end"]);
+  });
+
+  it("caps held items, not only bytes: many tiny frames overflow into a resync", () => {
+    const h = harness();
+    h.output(256 * KIB);
+    for (let index = 0; index < 5_000; index += 1) h.output(1);
+    expect(h.relay.state().overflowed).toBe(true);
+    expect(h.relay.state().held).toBe(0);
   });
 
   it("ignores acks for another attachment or an earlier generation", () => {
