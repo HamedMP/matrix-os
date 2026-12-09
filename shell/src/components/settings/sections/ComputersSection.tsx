@@ -4,7 +4,7 @@ import {
   OwnedComputersPanel,
   ownedComputersAvailability,
 } from "@matrix-os/ui/owned-computers";
-import { useMemo, useSyncExternalStore } from "react";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
@@ -16,6 +16,8 @@ const readRuntime = () => ownedComputersAvailability({ selfHosted: isSelfHostedR
   + (isSelfHostedRuntime() ? ":self" : ":hosted");
 
 function SectionFrame({ children }: { children: React.ReactNode }) {
+  // Studio Settings (Figma 3g.8): the breadcrumb names the page and the 720 column frames it.
+  if (useContext(StudioFrame)) return <div>{children}</div>;
   return (
     <div className="mx-auto w-full max-w-2xl p-5 sm:p-8">
       <h2 className="hidden text-xl font-semibold md:block">Computers</h2>
@@ -27,7 +29,14 @@ function SectionFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ComputersSection() {
+const StudioFrame = createContext(false);
+
+/** `studio`: rendered as a Studio Settings page (Figma 3g.8) instead of the Settings window. */
+export function ComputersSection({ studio = false }: { studio?: boolean } = {}) {
+  return <StudioFrame.Provider value={studio}><ComputersContent /></StudioFrame.Provider>;
+}
+
+function ComputersContent() {
   const runtime = useSyncExternalStore(subscribeRuntime, readRuntime, serverRuntime);
   if (runtime === null) return <SectionFrame><p className="text-sm">Checking connection…</p></SectionFrame>;
   if (runtime.startsWith("hosted-account")) {
