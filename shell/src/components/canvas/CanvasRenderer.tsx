@@ -25,7 +25,7 @@ interface CanvasRendererProps {
   children?: ReactNode;
   apps?: AppEntry[];
   /** Figma 8.6 board chrome (WS-9, `studio_v2_ws9`): tools bottom-centre, zoom and minimap bottom-right. */
-  studio?: { onNewApp: () => void; onOpenApps: () => void; onAskMatrix: () => void };
+  studio?: { onNewApp: () => void; onOpenApps: () => void; onAskMatrix: () => void; computerName?: string | null };
 }
 
 interface CanvasWindowMountProps {
@@ -147,7 +147,7 @@ export function CanvasRenderer({ children, apps = [], studio }: CanvasRendererPr
           <CanvasTextLabel key={label.id} label={label} />
         ))}
         {groups.map((group) => (
-          <CanvasGroupRect key={group.id} group={group} />
+          <CanvasGroupRect key={group.id} group={group} studio={studio ? { computerName: studio.computerName ?? null } : undefined} />
         ))}
         {visibleWindows.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">

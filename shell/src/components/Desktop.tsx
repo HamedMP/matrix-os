@@ -816,7 +816,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     onNewApp: () => { focusOrOpen("Chat", "__chat__"); chat?.requestComposerDraft("/matrix-app-builder "); },
     onOpenApps: () => { setTaskBoardOpen((open) => !open); setSettingsOpen(false); },
     onAskMatrix: openMatrixChat,
-  }), [chat, focusOrOpen, openMatrixChat]);
+    computerName: studioWindowChrome?.subtitle ?? null,
+  }), [chat, focusOrOpen, openMatrixChat, studioWindowChrome?.subtitle]);
 
   const canvasToolbarChild = desktopMode === "canvas" ? (
     <CanvasToolbar
@@ -1235,7 +1236,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
         <div className="relative flex-1 min-h-0 overflow-hidden">
           {studioCanvas ? <div data-canvas-board aria-hidden="true" className="absolute inset-0 bg-background" /> : null}
-          <DotGrid />
+          <DotGrid studio={studioCanvas} />
           {desktopMode === "desktop" ? (
             <WebDesktopSurface
               apps={apps}
