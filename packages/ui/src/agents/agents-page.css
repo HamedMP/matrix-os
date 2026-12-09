@@ -203,7 +203,6 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-review p.agents-review-note, .agents-review p.agents-review-footer, .agents-review p.agents-review-error { margin: 8px 0 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .agents-review p.agents-review-footer[data-addressed="true"] { color: var(--studio-tint-text-done); }
 .agents-review p.agents-review-error { color: var(--studio-tint-text-failed); }
-.agents-page-back { margin-left: -8px; }
 
 /* 5.3b Race (`3120:68367`): header with actions, 2×2 panes, tinted comparison footer. */
 .agents-race { display: flex; flex-direction: column; gap: 8px; }
