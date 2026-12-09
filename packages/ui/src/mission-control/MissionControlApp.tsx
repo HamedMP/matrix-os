@@ -102,7 +102,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   if (agent) {
     return (
       <>
-        <AgentPageView key={agent} client={client} lineageId={agent} onOpenAgent={setAgent} onBack={() => setAgent(null)} />
+        <AgentPageView key={agent} client={client} lineageId={agent} onOpenAgent={setAgent} onBack={() => setAgent(null)} onMove={setMoving} />
         {moveDialog}
       </>
     );
