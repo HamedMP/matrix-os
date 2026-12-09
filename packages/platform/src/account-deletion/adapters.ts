@@ -15,6 +15,7 @@ import { projectAccountDeletionBillingCancellation } from './billing-projection.
 import { eraseOwnerStorage, type AccountDeletionObjectStore } from './storage.js';
 import { AccountDeletionOwnershipError, type AccountDeletionAdapters, type AccountDeletionContext } from './types.js';
 import { eraseMessagingV2Owner } from '../messaging-rabbit/account-deletion.js';
+import { eraseStudioRailOwner } from '../studio-rail/account-data.js';
 
 export interface AccountDeletionAdapterOptions {
   db: PlatformDB;
@@ -291,6 +292,7 @@ export function createAccountDeletionAdapters(options: AccountDeletionAdapterOpt
       await revokeOwnerMatrixCredentials(db,owner,options.matrixHomeserverUrl,request);
       await revokeWhatsApp(db, owner);
       await eraseMessagingV2Owner(db, owner);
+      await eraseStudioRailOwner(db.executor as never, owner);
       await revokeVoiceNumbers(options, owner, request);
     },
     async prepareAppleRevocation(context) {

@@ -24,4 +24,21 @@ describe("setup checklist", () => {
     rerender(<SetupChecklist facts={SETUP_CHECKLIST.map((i) => i.id)} />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  // Copy P1 (bugs/visual-copy-studio-shell.md #2): the terminal row said "(⌘T)" on Linux while the footer said Ctrl+T.
+  it("names the terminal shortcut with this platform's keys", () => {
+    const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+    try {
+      Object.defineProperty(navigator, "platform", { configurable: true, value: "Linux x86_64" });
+      const linux = render(<SetupChecklist facts={[]} />);
+      expect(screen.getByText("Open a terminal (Ctrl+T).")).toBeInTheDocument();
+      linux.unmount();
+      Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+      render(<SetupChecklist facts={[]} />);
+      expect(screen.getByText("Open a terminal (⌘T).")).toBeInTheDocument();
+    } finally {
+      if (platform) Object.defineProperty(navigator, "platform", platform);
+      else Reflect.deleteProperty(navigator, "platform");
+    }
+  });
 });

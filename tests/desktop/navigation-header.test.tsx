@@ -43,6 +43,26 @@ describe("Desktop navigation header", () => {
     expect(navigator.platform).toBe(pristinePlatform);
   });
 
+  // WS-14 (3733739f2b Linux): with Studio shown, the legacy header stayed mounted under it, so assistive tech
+  // found a second Talk mic and the Desktop tabs. Studio's own titlebar is the only header then.
+  it("renders nothing while Studio is the shown view, and returns when Desktop is", async () => {
+    const { useStudioShell } = await import("../../desktop/src/renderer/src/stores/studio/studio-shell");
+    const { useDesktopStudioGate } = await import("../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags");
+    setPlatform("Linux x86_64");
+    useDesktopStudioGate.setState({ shell: true });
+    useStudioShell.setState({ hydrated: true, active: true });
+    try {
+      const { rerender } = render(<Tooltip.Provider><NavigationHeader /></Tooltip.Provider>);
+      expect(screen.queryByRole("banner")).toBeNull();
+      useStudioShell.setState({ active: false });
+      rerender(<GettingStartedVisibilityProvider scope="header-test"><Tooltip.Provider><NavigationHeader /></Tooltip.Provider></GettingStartedVisibilityProvider>);
+      expect(screen.getByRole("banner")).toBeTruthy();
+    } finally {
+      useDesktopStudioGate.setState({ shell: null });
+      useStudioShell.setState({ hydrated: false, active: false });
+    }
+  });
+
   it("removes sidebar-only chrome for the native desktop shell", () => {
     setPlatform("MacIntel");
     render(<Tooltip.Provider><NavigationHeader /></Tooltip.Provider>);

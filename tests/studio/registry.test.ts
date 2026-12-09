@@ -107,6 +107,20 @@ describe("studio host", () => {
     unbind();
   });
 
+  // WS-14 (Web dock on e500): the Dock command hid the overlay but nothing could show its right-panel tab.
+  it("openRightPanel opens a registered right-panel tab, queued until the shell binds; invalid ids are refused", async () => {
+    const { createStudioHost } = await import("@matrix-os/ui/studio");
+    const handle = createStudioHost();
+    handle.host.openRightPanel?.("voice-dock");
+    handle.host.openRightPanel?.("../bad");
+    const opened: string[] = [];
+    const unbind = handle.bind({ openTab: () => undefined, openSettings: () => undefined, openRightPanel: (tab) => opened.push(tab) });
+    expect(opened).toEqual(["voice-dock"]);
+    handle.host.openRightPanel?.("files");
+    expect(opened).toEqual(["voice-dock", "files"]);
+    unbind();
+  });
+
   it("built-in params are bounded and part of the tab key", async () => {
     const { StudioTabRefSchema, studioTabKey } = await import("@matrix-os/contracts/studio");
     const ok = { kind: "builtin", computerId: "local", path: "__team__", params: { organizationId: "3f0c2a8e-1d4b-4c55-9a77-0e2d9b1c4f10" } };

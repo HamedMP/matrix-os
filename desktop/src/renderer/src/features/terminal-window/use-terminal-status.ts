@@ -22,7 +22,7 @@ import type { LocalTerminalFact, LocalTerminalUnavailable } from "../../../../sh
 const LOCAL_MACHINE_ID = "local";
 /** This device, named as Herdr names it on a Mac. */
 export function localMachine(isMac = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac")): TerminalSidebarMachine {
-  return { id: LOCAL_MACHINE_ID, name: isMac ? "This Mac" : "This Computer", remote: false };
+  return { id: LOCAL_MACHINE_ID, name: isMac ? "This Mac" : "This computer", remote: false };
 }
 const COMPUTER_PREFIX = "computer:";
 

@@ -24,6 +24,7 @@ import { useConnection } from "../stores/connection";
 import { registerAgentsStudio } from "./agents/studio-registrations";
 import { registerVoiceStudio } from "./matrix-agent/studio-registrations";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
+import { useStudioShell } from "../stores/studio/studio-shell"; // WS-3 openRightPanel (WS-14 voice dock)
 import { registerRabbitsDesktopStudio } from "./rabbits/rabbits-registrations"; // WS-6
 import { registerBrainStudio } from "./brain/brain-registrations";
 import { registerStoreStudio } from "./store/store-studio-registrations";
@@ -45,7 +46,12 @@ import "./compute/bind-compute-clients"; // spec 2798 gateway clients
 
 const host = studioHost.host;
 registerStudioBuiltins();
-bindDesktopStudioHost();
+bindDesktopStudioHost({
+  openRightPanel: (tab) => {
+    const { layout, setLayout } = useStudioShell.getState();
+    setLayout({ rightPanel: { ...layout.rightPanel, open: true, tab } });
+  },
+});
 registerDesktopStudioBuiltins();
 
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──

@@ -37,7 +37,7 @@ import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell
 import { useAppearance } from "@desktop/renderer/src/stores/appearance";
 import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
-import { runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
+import { activateStudioTab, openNewStudioTerminal, runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -51,7 +51,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 describe("Electron Studio root", () => {
   it("shows Nothing open with actions and no spinner when no tab is open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
@@ -67,6 +67,17 @@ describe("Electron Studio root", () => {
     expect(terminal).not.toHaveAttribute("data-hosted");
     expect(chat).toHaveAttribute("data-hosted");
     expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
+  });
+
+  // Integration lead on 197e0661bb (Figma 3g.1): the Settings sidebar lacked its "← Back to app" row.
+  it("Back to app returns to the tab open before Settings, and Computers comes back", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("Notes");
+    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
   });
 
   // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
@@ -94,6 +105,25 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(screen.getByTestId("pane")).toHaveAttribute("data-in-studio", "true");
+  });
+
+  // Item 15 follow-up: every tab carried the Matrix computer's chip, so a This Mac terminal said "Main computer"
+  // in its tab and pane header.
+  it("a This Mac terminal names This Mac in its tab and pane header", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    useConnection.setState({ handle: "hamed" });
+    try {
+      useTabs.getState().openTab({ kind: "terminal", title: "zsh", sessionName: "local:t9" });
+      useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      // jsdom's platform is not a Mac, so the local computer is "This computer".
+      expect(screen.getByRole("tab", { name: /zsh/ })).toHaveAccessibleName(/This computer/);
+      expect(screen.getByRole("tab", { name: /api/ })).toHaveAccessibleName(/Main computer/);
+      act(() => { runStudioShortcut("app.switch-1"); });
+      expect(screen.getByRole("group", { name: "zsh pane" })).toHaveTextContent("This computer");
+    } finally {
+      useConnection.setState({ handle: null });
+    }
   });
 
   // Integration row 11 (Figma 3b.1): a Studio terminal showed the legacy floating "Pane controls" bar, with no
@@ -331,9 +361,9 @@ describe("Electron Studio root", () => {
     useStudioShell.setState({ active: true, hydrated: true });
     useDesktopStudioGate.setState({ shell: true });
     render(<DesktopViewHost overlayOpen={false} />);
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
     act(() => { useDesktopStudioGate.setState({ shell: false }); });
-    expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Nothing open in/ })).toBeNull();
   });
 
   // Hamed P0 (215a05d947): the Desktop view menu (in NavigationHeader, a sibling of the view host) lost its
@@ -449,6 +479,28 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
+    // Integrator 115dfee5ae (sc-docs-focused-keys): a new terminal takes 1.5–3 s to start. Ctrl+1 pressed in that
+    // time was undone when the terminal arrived, because opening it always took over the active tab.
+    it("a tab the user switches to while a new terminal starts stays active; the terminal opens behind it", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t7" });
+      let finish: (value: unknown) => void = () => undefined;
+      vpsCreate.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }) as never);
+      try {
+        const first = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
+        useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        let pending: Promise<void> = Promise.resolve();
+        act(() => { pending = openNewStudioTerminal(); });
+        act(() => { activateStudioTab(first); });
+        await act(async () => {
+          finish({ name: "tws_0123:t7", subtitle: "shell 7", workspaceId: "tws_0123", tabId: "t7", revision: 1, workspaceRevision: 1, cwd: "~" });
+          await pending;
+        });
+        expect(useTabs.getState().activeTabId).toBe(first);
+        expect(useTabs.getState().tabs.some((t) => t.sessionName === "tws_0123:t7")).toBe(true);
+      } finally { restore(); }
+    });
+
     it("All computers with no This Mac tab: the Matrix computer", async () => {
       const { vpsCreate, restore } = await setup({ status: "ready", id: "t5" });
       vi.mocked(invoke).mockClear();
@@ -457,6 +509,35 @@ describe("Electron Studio root", () => {
         await act(async () => { runStudioShortcut("tabs.new"); });
         expect(vpsCreate).toHaveBeenCalledTimes(1);
         expect(localCalls()).toHaveLength(0);
+      } finally { restore(); }
+    });
+
+    it("another Matrix computer selected: nothing starts on the wrong computer", async () => {
+      const { vpsCreate, useStudioTarget, restore } = await setup({ status: "ready", id: "t6" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useStudioTarget.setState({ selection: "computer:other-slot" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(localCalls()).toHaveLength(0);
+        expect(useTabs.getState().tabs).toHaveLength(0);
+      } finally { restore(); }
+    });
+
+    // Figma 3b.13: "+" on a computer row starts a terminal on that computer, whatever is selected.
+    it("a computer row's New starts on that row's computer", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "t8" });
+      vi.mocked(invoke).mockClear();
+      try {
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        const newOnThisDevice = screen.queryAllByRole("button", { name: /^New in This (Mac|Computer)$/ });
+        if (newOnThisDevice.length) {
+          await act(async () => { fireEvent.click(newOnThisDevice[0]!); });
+          expect(localCalls()).toHaveLength(1);
+        }
+        await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /^New in / }).find((b) => !/This (Mac|Computer)/.test(b.getAttribute("aria-label") ?? ""))!); });
+        expect(vpsCreate).toHaveBeenCalledTimes(1);
       } finally { restore(); }
     });
 
@@ -528,7 +609,7 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     act(() => { runStudioShortcut("tabs.close"); });
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
   });
 
   it("Ctrl+Tab cycles the visible Studio tabs, including newly opened ones", () => {
