@@ -78,8 +78,8 @@ import {
   WebProviderDriverIcon,
   useChatProviderState,
 } from "./chat-app-provider-setup";
+import { WebChatSessionHeader, useWebChatTabChrome, webChatTabContext, type WebChatSessionHeaderActions, type WebChatSessionHeaderState } from "./chat/WebChatSessionHeader";
 import {
-  ChatTitleEditor,
   RenameableConversationRow,
   type RenameableConversation,
 } from "./chat/ChatTitleRename";
@@ -644,6 +644,26 @@ function ChatAppContent({
     driveContextEnabled: !directBotId && providerState.selected?.supportsCompanyDriveContext === true, botConsentResources: botExecution.consentResources, botRequiresFullAccess: botPresentation?.requiresFullAccess, permissionMode: directBotId ? botPresentation?.permissionMode ?? "default" : providerState.selected?.permissionMode ?? "supervised",
     ...(studioTab ? { studio: { contextRow: <WebStudioContextRow projectControl={projectControl} computerLabel={studioTab.computerLabel} permissionModeRequest={permissionModeRequest}
       providerState={composerToolbar ? providerState : undefined} /> } } : {}) };
+  const sessionHeader: WebChatSessionHeaderState = { mobile, chatId: sessionId, title: activeConversationTitle,
+    setup: setupAnswer && (!sessionId || !activeConversationTitle), editing: editingChat?.source === "header" && editingChat.id === sessionId,
+    renamePending, canRename: Boolean(onRenameConversation), connected, inspector: Boolean(!mobile && !collaborationView && sessionId && sideChatClient),
+    inspectorOpen, sharedView: Boolean(collaborationView), sharedTitle: activeSharedMetadata?.title, sharedRole: activeSharedMetadata?.role };
+  const sessionHeaderActions: WebChatSessionHeaderActions = {
+    startRename: () => { if (sessionId && activeConversationTitle) setEditingChat({ id: sessionId, source: "header" }); },
+    cancelRename: () => setEditingChat(null),
+    commitRename: (title) => {
+      if (!sessionId || !onRenameConversation || renamePending) return;
+      setRenamePending(true);
+      void onRenameConversation(sessionId, title, version => rememberRenamedTitle(sessionId, title, version)).then((saved) => {
+        if (saved) { setEditingChat(null); setSearchRefreshVersion(version => version + 1); }
+      }).catch((error: unknown) => {
+        console.warn("[chat] Rename failed:", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => setRenamePending(false));
+    },
+    toggleInspector: () => setInspectorOpen(value => !value),
+  };
+  const sessionHeaderHosted = useWebChatTabChrome({ enabled: Boolean(studioTab), state: sessionHeader, actions: sessionHeaderActions,
+    collaborationSlot: setCollaborationHeaderContainer, context: webChatTabContext(chatProject?.name ?? focusedProject?.name, studioTab?.computerLabel) });
 
   return (
     <div ref={rootRef} data-chat-notification-host className={`chat-web-design relative flex h-full antialiased ${studioTab ? "" : "bg-background"}`} onClickCapture={(event) => {
@@ -769,61 +789,9 @@ function ChatAppContent({
       <div hidden={archivesOpen && !mobile} className={archivesOpen && !mobile ? "hidden" : "contents"}><BotModelRecoveryProvider agentId={directBotId} client={agentClient} onSetup={openProviderSettings} onRefreshCatalog={providerState.refresh}><ChatAgentsContent client={agentClient} scopeKey={JSON.stringify([authorityKey, sessionId ?? "draft"])} onOpenBotChat={onSwitchConversation}
         providerCatalog={agentProviderCatalog} headerLeading={<>{windowControls}{sidebarToggle}</>}>
       <main ref={setBotDetailsContainer} className="matrix-bot-chat-layout @container/bot-chat relative flex flex-1 flex-col min-w-0" style={{ display: archivesOpen && !mobile ? "none" : undefined }}>
-        {/* Top bar */}
-        {(!directBotId || collaborationView) ? <header data-slot="chat-session-header" className={`flex items-center gap-2 px-3 ${mobile ? "surface-glass min-h-14 border-b" : "min-h-12"}`}>
-          {windowControls}{sidebarToggle}{headerNewChat}
-          {/* Electron Desktop's pane title: the Chat name on the left; the model lives in the composer. */}
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center">
-              <div className="min-w-0 flex-1 text-left text-[15px] font-medium text-foreground">
-                {collaborationView ? (
-                  <span className="block truncate px-1.5">
-                    {activeSharedMetadata?.title ?? "Chat"}
-                  </span>
-                ) : setupAnswer && (!sessionId || !activeConversationTitle) ? (
-                  <span className="block truncate px-1.5">Project setup</span>
-                ) : editingChat?.source === "header" && editingChat.id === sessionId && activeConversationTitle ? (
-                  <ChatTitleEditor
-                    title={activeConversationTitle}
-                    pending={renamePending}
-                    onCancel={() => setEditingChat(null)}
-                    onCommit={(title) => {
-                      if (!sessionId || !onRenameConversation || renamePending) return;
-                      setRenamePending(true);
-                      void onRenameConversation(sessionId, title, version => rememberRenamedTitle(sessionId, title, version)).then((saved) => {
-                        if (saved) { setEditingChat(null); setSearchRefreshVersion(version => version + 1); }
-                      }).catch((error: unknown) => {
-                        console.warn("[chat] Rename failed:", error instanceof Error ? error.name : "UnknownError");
-                      }).finally(() => setRenamePending(false));
-                    }}
-                  />
-                ) : sessionId && activeConversationTitle ? (
-                  <button
-                    type="button"
-                    aria-label={`Rename ${activeConversationTitle}`}
-                    title={activeConversationTitle}
-                    disabled={!onRenameConversation || renamePending}
-                    className={`max-w-full truncate rounded px-1.5 py-0.5 text-left text-[15px] font-medium text-foreground outline-none enabled:hover:bg-[var(--bg-hover)] enabled:focus-visible:ring-2 enabled:focus-visible:ring-primary/40 ${mobile ? "min-h-11 py-2" : ""}`}
-                    onClick={() => sessionId && activeConversationTitle && setEditingChat({ id: sessionId, source: "header" })}
-                  >
-                    {activeConversationTitle}
-                  </button>
-                ) : null}
-                {collaborationView ? (
-                  <p className="truncate px-1.5 text-[10px] leading-3 text-muted-foreground">
-                    {activeSharedMetadata ? `Shared · ${activeSharedMetadata.role}` : "Shared session"}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-          </div>
-          {!collaborationView && sessionId ? <ChatSharing key={sessionId} chatId={sessionId} /> : null}
-          {!mobile && !collaborationView && sessionId && sideChatClient ? <Button type="button" variant="ghost" size="sm" aria-label="Toggle chat inspector" aria-expanded={inspectorOpen} onClick={() => setInspectorOpen(value => !value)}><PanelLeftCloseIcon className="size-4 rotate-180"/></Button> : null}
-          {collaborationView ? <div ref={setCollaborationHeaderContainer} className="flex shrink-0 items-center" /> : null}
-          {!connected && (
-            <span className="text-[10px] text-destructive font-medium">Offline</span>
-          )}
-        </header> : null}
+        {/* Top bar; a Studio host shows it in its own subheader instead. */}
+        {(!directBotId || collaborationView) && !sessionHeaderHosted ? <WebChatSessionHeader leading={<>{windowControls}{sidebarToggle}{headerNewChat}</>}
+          state={sessionHeader} actions={sessionHeaderActions} collaborationSlot={setCollaborationHeaderContainer} /> : null}
         {botIdentityUnknown ? <BotBindingStatus loading={botBinding.loading || botExecution.loading} retry={() => { botBinding.retry(); botExecution.retry(); }}/> : null}
 
         {collaborationView ? (

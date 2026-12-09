@@ -15,6 +15,22 @@ vi.mock("../../shell/src/components/chat/web-projects", async (original) => ({
   useWebProjects: () => ({ identity: "owner", projects: [{ id: "proj_demo", slug: "demo", name: "Demo" }], loading: false, error: false, retry: () => {} }),
 }));
 const { WebChatTabSurface } = await import("../../shell/src/components/chat/WebChatTabSurface");
+const { WebChatTabChromeContext } = await import("../../shell/src/components/chat/web-chat-tab-chrome");
+type ChromeSpec = import("../../shell/src/components/chat/web-chat-tab-chrome").WebChatTabChromeSpec;
+
+/** WS-3's host in miniature: keeps the published spec in state and renders the one subheader above the tab. */
+function FakeChromeHost({ calls, children }: { calls: Array<ChromeSpec | null>; children: React.ReactNode }) {
+  const [spec, setSpec] = React.useState<ChromeSpec | null>(null);
+  const host = React.useMemo(() => ({ setChrome: (next: ChromeSpec | null) => { calls.push(next); setSpec(next); } }), [calls]);
+  return <WebChatTabChromeContext.Provider value={host}>
+    <header data-testid="host-subheader">
+      <div data-testid="host-title">{spec ? spec.title : "New chat"}</div>
+      {spec?.context ? <span data-testid="host-context">{spec.context}</span> : null}
+      <div data-testid="host-actions">{spec?.rightActions}</div>
+    </header>
+    {children}
+  </WebChatTabChromeContext.Provider>;
+}
 
 function catalog() {
   return CanonicalProviderCatalogSchema.parse({
@@ -116,6 +132,73 @@ describe("Web Studio Chat tab surface (Figma 3b.2)", () => {
     fireEvent.contextMenu(screen.getByText("Inspect this run"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Copy chat ID" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("chat_tab"));
+  });
+
+  describe("subheader published to the Studio host (Figma 3b.2 3036:1299, D38)", () => {
+    const openChat = (overrides: Partial<ChatState> = {}) => chatState({
+      sessionId: "chat_tab", activeConversationTitle: "Plan sprint", chatProjectId: "proj_demo",
+      renameConversation: vi.fn(async () => true), sideChatClient: {} as ChatState["sideChatClient"],
+      messages: [{ id: "msg_tab", role: "user", content: "Plan the sprint", timestamp: 1000 }], ...overrides,
+    });
+
+    // Fault: the tab rendered its own session header under the host's, so Studio showed two subheaders.
+    it("renders exactly one subheader: the host's, never ChatApp's own", () => {
+      const calls: Array<ChromeSpec | null> = [];
+      const { container } = render(<FakeChromeHost calls={calls}><WebChatTabSurface chat={openChat()} active visible computerLabel="Main computer" /></FakeChromeHost>);
+      expect(container.querySelectorAll("header")).toHaveLength(1);
+      expect(container.querySelector('[data-slot="chat-session-header"]')).toBeNull();
+      expect(screen.getByTestId("host-context")).toHaveTextContent("Demo · Main computer");
+    });
+
+    it("titles a draft New chat and an open chat with its title", () => {
+      const calls: Array<ChromeSpec | null> = [];
+      const { rerender } = render(<FakeChromeHost calls={calls}><WebChatTabSurface chat={chatState()} active visible /></FakeChromeHost>);
+      expect(screen.getByTestId("host-title")).toHaveTextContent("New chat");
+      expect(calls.at(-1)).not.toBeNull();
+      rerender(<FakeChromeHost calls={calls}><WebChatTabSurface chat={openChat()} active visible /></FakeChromeHost>);
+      expect(within(screen.getByTestId("host-title")).getByRole("button", { name: "Rename Plan sprint" })).toHaveTextContent("Plan sprint");
+    });
+
+    it("renames the Chat from the host subheader", async () => {
+      const chat = openChat();
+      render(<FakeChromeHost calls={[]}><WebChatTabSurface chat={chat} active visible /></FakeChromeHost>);
+      fireEvent.click(within(screen.getByTestId("host-title")).getByRole("button", { name: "Rename Plan sprint" }));
+      const editor = within(screen.getByTestId("host-title")).getByRole("textbox", { name: "Rename Plan sprint" });
+      fireEvent.change(editor, { target: { value: "Ship sprint" } });
+      fireEvent.keyDown(editor, { key: "Enter" });
+      await waitFor(() => expect(chat.renameConversation).toHaveBeenCalledWith("chat_tab", "Ship sprint", expect.any(Function)));
+      await waitFor(() => expect(within(screen.getByTestId("host-title")).queryByRole("textbox")).toBeNull());
+    });
+
+    it("puts sharing, the inspector toggle and Offline in the host's right actions", () => {
+      render(<FakeChromeHost calls={[]}><WebChatTabSurface chat={openChat({ connected: false })} active visible /></FakeChromeHost>);
+      const actions = within(screen.getByTestId("host-actions"));
+      expect(actions.getByRole("button", { name: "Share" })).toBeInTheDocument();
+      expect(actions.getByRole("button", { name: "Toggle chat inspector" })).toHaveAttribute("aria-expanded", "false");
+      expect(actions.getByText("Offline")).toBeInTheDocument();
+    });
+
+    // Fault: a spec rebuilt every render re-rendered the host, which re-rendered the tab, which published again.
+    it("publishes a bounded number of times across re-renders and clears the host on unmount", () => {
+      const calls: Array<ChromeSpec | null> = [];
+      const chat = openChat();
+      const { rerender, unmount } = render(<FakeChromeHost calls={calls}><WebChatTabSurface chat={chat} active visible /></FakeChromeHost>);
+      for (let i = 0; i < 4; i += 1) rerender(<FakeChromeHost calls={calls}><WebChatTabSurface chat={{ ...chat }} active visible /></FakeChromeHost>);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.length).toBeLessThanOrEqual(3);
+      expect(calls.every((spec) => spec !== null)).toBe(true);
+      unmount();
+      expect(calls.at(-1)).toBeNull();
+    });
+
+    // Without a host (standalone Web Chat, or a tab outside Studio) the Chat keeps its own header.
+    it("keeps ChatApp's own header when no host is present", () => {
+      const { container } = render(<WebChatTabSurface chat={openChat()} active visible />);
+      const header = container.querySelector<HTMLElement>('[data-slot="chat-session-header"]');
+      expect(header).not.toBeNull();
+      expect(within(header!).getByRole("button", { name: "Rename Plan sprint" })).toBeInTheDocument();
+      expect(within(header!).getByRole("button", { name: "Toggle chat inspector" })).toBeInTheDocument();
+    });
   });
 
   // Fail closed: with the flag off or still loading, the tab shows today's Chat exactly.
