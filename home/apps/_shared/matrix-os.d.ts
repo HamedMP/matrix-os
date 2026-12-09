@@ -183,7 +183,8 @@ export interface MatrixOSOfficeHome {
    */
   touch(options: { path: string; source?: OfficeHomeSource; anchor?: OfficeHomeAnchor; intent?: "open" | "anchor" | "save"; edited?: boolean; editedAt?: string }): Promise<{ item: OfficeHomeItem }>;
   pin(options: { id: string; pinned: boolean; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
-  remove(options: { id: string; baseRevision: number }): Promise<{ removed: true; revision: number }>;
+  /** `opId` (a UUID) names the removal: after `unavailable`, the same request again answers what was committed. */
+  remove(options: { id: string; baseRevision: number; opId?: string | undefined }): Promise<{ removed: true; revision: number }>;
   /** Undoes a remove at the revision `remove` answered; the row returns with its pin and place. */
   restore(options: { id: string; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
   import(entries: Array<{ path: string; openedAt: string; source?: OfficeHomeSource }>): Promise<{ imported: number }>;

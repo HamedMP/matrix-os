@@ -329,7 +329,13 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     resolutions.current.delete(item.id);
     clearPinFailure(item.id);
     setPending((list) => list.filter((entry) => entry.id !== item.id));
-    officeHome.remove({ id: item.id, baseRevision: item.revision }).then(
+    // `unavailable` may have committed after the answer. The same request under the same operation id
+    // answers the committed removal (or makes it), so Undo starts from a confirmed removal.
+    const request = { id: item.id, baseRevision: item.revision, opId: globalThis.crypto?.randomUUID?.() };
+    officeHome.remove(request).catch((error: unknown) => {
+      if ((error as { code?: unknown } | null)?.code !== "unavailable" || !request.opId) throw error;
+      return officeHome.remove(request);
+    }).then(
       ({ revision }) => {
         commitHomeMutation(cacheKey, { kind: "remove", item: { ...item, revision } });
         if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
@@ -341,8 +347,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
         console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
         if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
         if (!live.current) return;
-        // `unavailable` may have committed after the answer: a removal moves the revision exactly one on,
-        // so Undo stays offered for that revision, and shows only once the refreshed list no longer has the card.
+        // Still `unavailable` after asking again: a removal moves the revision exactly one on, so Undo
+        // stays offered for that revision, and shows only once the refreshed list no longer has the card.
         const unconfirmed = (error as { code?: unknown } | null)?.code === "unavailable";
         if (unconfirmed) {
           setRemovals((list) => [...list, { item, revision: item.revision + 1, seq, until: Date.now() + UNDO_WINDOW_MS }].sort((x, y) => x.seq - y.seq).slice(-UNDO_MAX));
