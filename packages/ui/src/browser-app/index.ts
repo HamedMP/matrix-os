@@ -6,3 +6,5 @@ export * from "./agent-tabs-client";
 export type { AgentTabAction } from "./AgentActionsPanel";
 export * from "./BrowserSettings";
 export * from "./use-browser-tab-runs";
+export * from "./FollowedRunGate";
+export * from "./AgentRunView";
