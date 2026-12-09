@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionControlApp, addRef, createMissionFixtureClient, liveRefs, mentionToken } from "../../../packages/ui/src/mission-control/index.js";
+import { EmbedBlock } from "../../../packages/ui/src/mission-control/AgentBlocks.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 beforeAll(() => {
@@ -194,6 +195,11 @@ describe("85.16 @-mention picker · agents, their results, Brain notes, files", 
     expect(within(picker).getByRole("group", { name: "Agents" })).toBeTruthy();
     expect(within(picker).getByText("[[WS-9 plan]]")).toBeTruthy();
     expect(within(picker).getByText(/up to 8 KB · owner only/)).toBeTruthy();
+    // Each result shows its own kind's icon (resultKind), like the result blocks: a PR vs a test run.
+    const pr = within(picker).getByRole("option", { name: /PR #4201/ });
+    const suite = within(picker).getByRole("option", { name: /Shared-browser suite/ });
+    expect(pr.querySelector("svg")?.getAttribute("class")).toContain("git-pull-request");
+    expect(suite.querySelector("svg")?.getAttribute("class")).toContain("list-checks");
     fireEvent.keyDown(box, { key: "Enter" });
     expect((box as HTMLTextAreaElement).value).toBe("Compare @ws9-d1-broker/result-br-8 ");
     fireEvent.change(box, { target: { value: `${(box as HTMLTextAreaElement).value}with D2a` } });
@@ -219,5 +225,19 @@ describe("85.16 @-mention picker · agents, their results, Brain notes, files", 
     expect(box.readOnly).toBe(true);
     finish({ sent: true, blockId: "b-x" });
     await waitFor(() => expect(box.readOnly).toBe(false));
+  });
+});
+
+describe("85.17 an archived copy says where its link goes", () => {
+  it("labels the copy's action Open archived source and still opens the source agent", () => {
+    const onOpenAgent = vi.fn();
+    render(<EmbedBlock onOpenAgent={onOpenAgent} block={{
+      id: "b-e", position: "a1", revision: 0, createdAt: "2026-12-09T09:12:00.000Z", kind: "embed",
+      target: { lineageId: "spike-broker", label: "spike-broker", harness: "codex" }, blockId: "b-19c0", status: "copy",
+      snapshot: "Old broker spike notes", lastSeenAt: "2026-12-09T09:12:00.000Z",
+    }} />);
+    expect(screen.queryByRole("button", { name: "Open source" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open archived source" }));
+    expect(onOpenAgent).toHaveBeenCalledWith("spike-broker");
   });
 });

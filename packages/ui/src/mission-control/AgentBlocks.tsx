@@ -14,7 +14,8 @@ type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
 export const CHILD_STATUS = { working: "working", blocked: "needs-you", finished_unread: "done", failed: "failed", done: "done" } as const;
 const CHILD_STATE_TEXT = { working: "working", blocked: "Needs you", finished_unread: "finished · not picked up", failed: "failed", done: "done" } as const;
 const RESULT_KIND = { summary: "Summary", pr: "Pull request", test_run: "Test run", file: "File", decision: "Decision", diff: "Diff" } as const;
-const RESULT_ICON = { summary: Sparkles, pr: GitPullRequest, test_run: ListChecks, file: FileText, decision: Check, diff: Pencil } as const;
+/** One icon per result kind, shared by result blocks and the @-mention picker (85.16). */
+export const RESULT_ICON = { summary: Sparkles, pr: GitPullRequest, test_run: ListChecks, file: FileText, decision: Check, diff: Pencil } as const;
 
 export type ApprovalDecision = "allow_once" | "allow_session" | "deny";
 /** Decides an approval from an agent page (80.4/85.14: approve a child's request in the parent). Null: read-only. */
@@ -138,8 +139,9 @@ export function EmbedBlock({ block, onOpenAgent }: { block: BlockOf<"embed">; on
         <span className="mc-embed-label">{label}</span>
         <span className="mc-embed-when">{when}</span>
         <span className="sx-spacer" />
-        <button type="button" className="mc-embed-open" aria-label="Open source" onClick={() => onOpenAgent(block.target.lineageId)}>
-          Open source<ExternalLink aria-hidden size={11} />
+        {/* A copy's source is archived: say so rather than promise a live source. */}
+        <button type="button" className="mc-embed-open" onClick={() => onOpenAgent(block.target.lineageId)}>
+          {block.status === "copy" ? "Open archived source" : "Open source"}<ExternalLink aria-hidden size={11} />
         </button>
       </div>
       <div className="mc-embed-body">
