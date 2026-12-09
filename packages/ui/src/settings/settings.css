@@ -421,6 +421,10 @@
 .mx-account-quotas__signin:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
 .mx-account-quotas__empty { margin: 0; padding: 14px; border-top: 1px solid var(--studio-border-default); font-size: 13px; color: var(--studio-text-muted); }
 .matrix-ap-accounts-back { gap: 6px; margin-inline-start: -8px; margin-bottom: 4px; color: var(--studio-text-muted); }
+/* Figma 3g.19: Core MCP / Connectors tabs over the MCP page; one heading size for every section. */
+.mx-mcp-page__panel { margin-top: 24px; display: flex; flex-direction: column; gap: 28px; }
+.mx-mcp-page__panel > * { margin: 0; }
+.mx-mcp-page__panel h3 { font-size: 15px; font-weight: 600; color: var(--foreground, #1a1a1a); }
 /* Figma 3g.2 daily chart: value axis, gridlines, one area series, first / middle / last dates (UsageCharts.tsx). */
 .mx-usage-chart__plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .mx-usage-chart__axis { display: flex; flex-direction: column; justify-content: space-between; height: 160px; padding-bottom: 18px; box-sizing: content-box; }
