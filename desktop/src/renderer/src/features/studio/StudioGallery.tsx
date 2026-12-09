@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matrix-os/ui/team";
+import { OrgAppCatalogGallery, TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matrix-os/ui/team";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useDesktopFlagLookup, desktopStudioMaterial, useDesktopStudioGate } from "./use-desktop-studio-flags";
@@ -17,7 +17,7 @@ function DesktopStudioGalleryOverlay() {
   const enabled = flags.shell === true;
   useStudioRootAttributes(enabled, undefined, desktopStudioMaterial());
   if (!enabled) return null;
-  return <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery>{isFlagOn(TEAM_STUDIO_FLAG) && <TeamRosterGallery />}</StudioGallery></div>;
+  return <div style={{ position: "fixed", inset: 0, overflow: "auto", zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}</StudioGallery></div>;
 }
 
 /** Electron host for the Figma comparison gallery: open with `#studio-gallery` while both flags are on. */
