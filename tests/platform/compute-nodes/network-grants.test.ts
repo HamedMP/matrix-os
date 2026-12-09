@@ -1,22 +1,29 @@
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createNativePlatformFixtureManager } from "../native-platform-db-test-helper.js";
+import { createTestPlatformDb as createPGliteDb } from "../platform-db-test-helper.js";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import { migrateComputeNetwork } from "../../../packages/platform/src/compute-nodes/network-migration.js";
 import { bindApprovedNetwork, bindProviderUser, claimNetworkKey, finishNetworkKey, retireNetworkBinding, nextNetworkCleanup } from "../../../packages/platform/src/compute-nodes/network-grants.js";
 
 describe("approved compute enrollment network grants", () => {
+  // PGlite owns one SQL session. Give each transaction exclusive use of it.
+  // Native PostgreSQL retains independent pooled connections for the races.
+  const fixtures = createNativePlatformFixtureManager({
+    createFallback: () => createPGliteDb({ serializeTransactions: true }),
+  });
   let db: PlatformDB;
   let at: Date;
   function approval(owner = "test_owner") {
     return { owner, nodeId: randomUUID(), enrollmentId: randomUUID(), revision: 1 };
   }
   beforeEach(async () => {
-    ({ db } = await createTestPlatformDb());
+    ({ db } = await fixtures.createTestPlatformDb());
     await migrateComputeNetwork(db.executor);
     at = new Date();
   });
-  afterEach(async () => { await destroyTestPlatformDb(db); });
+  afterEach(() => fixtures.drainClones(), 60_000);
+  afterAll(() => fixtures.shutdown(), 120_000);
 
   it("only lets the approved owner, node and revision claim once under concurrent delivery", async () => {
     const binding = approval();
