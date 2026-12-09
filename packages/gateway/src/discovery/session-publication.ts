@@ -159,11 +159,13 @@ export async function listReleasedTranscripts(
 ): Promise<SharedTranscriptList> {
   const limit = Math.min(Math.max(pageSize, 1), SHARED_TRANSCRIPTS_PAGE);
   return db.transaction().setIsolationLevel("repeatable read").execute(async (trx) => {
-    // Aggregate evidence for everything not readable one by one: completions already shown by
-    // name in the roster. The number of withheld shares is never reported; in a small
-    // interview it would say who pressed Share, and when.
+    // Aggregate evidence for everything not readable one by one: completions shown by name in
+    // the roster, plus hidden-name completions already counted in a group (see
+    // SessionService.discloseCompletions). The number of withheld shares is never reported; in
+    // a small interview it would say who pressed Share, and when.
     const done = await trx.selectFrom("discovery_invitations").select((eb) => eb.fn.countAll<string>().as("n"))
-      .where("interview_id", "=", interviewId).where("programme_id", "=", programmeId).where("status", "=", "done")
+      .where("interview_id", "=", interviewId).where("programme_id", "=", programmeId)
+      .where((eb) => eb.or([eb("status", "=", "done"), eb("completion_counted_at", "is not", null)]))
       .executeTakeFirstOrThrow();
     const aggregate: SharedTranscriptList["aggregate"] = { completed: Number(done.n), minimumGroup: ATTRIBUTION_K };
 

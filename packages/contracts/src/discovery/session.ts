@@ -139,7 +139,10 @@ export const RespondentSessionSchema = z.strictObject({
   maxMinutes: z.number().int().positive(),
   startedAt: z.iso.datetime().nullable(),
   endedAt: z.iso.datetime().nullable(),
-  /** The label R12 will compute for this person if they keep their name hidden. */
+  /**
+   * The label this person's hidden-name transcript carries. Until it is released this is the
+   * guaranteed fallback ("a participant"), so it never changes with other people's shares.
+   */
   hiddenNameLabel: z.string().max(160),
   displayName: z.string().max(120),
 });
@@ -176,7 +179,8 @@ export const SharedTranscriptListSchema = z.strictObject({
   nextCursor: TranscriptCursorSchema.nullable(),
   /**
    * What the programme may know about responses it cannot read one by one: how many people
-   * the roster already shows as done, and the cohort size a hidden-name transcript needs.
+   * completed (named completions, plus hidden-name ones counted in groups of at least
+   * ATTRIBUTION_K), and the cohort size a hidden-name transcript needs.
    * The number of shares still withheld is deliberately absent.
    */
   aggregate: z.strictObject({ completed: z.number().int().nonnegative(), minimumGroup: z.literal(ATTRIBUTION_K) }),

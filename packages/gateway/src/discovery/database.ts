@@ -10,6 +10,7 @@ import { migrateDiscoveryCompletionRecordV8 } from "./migrations/v8-completion-r
 import { migrateDiscoveryVerifiedCohortsV9 } from "./migrations/v9-verified-cohorts.js";
 import { migrateDiscoveryLengthLimitRepairV10 } from "./migrations/v10-length-limit-repair.js";
 import { migrateDiscoveryReminderAttemptsV11 } from "./migrations/v11-reminder-attempts.js";
+import { migrateDiscoveryCountedCompletionsV12 } from "./migrations/v12-counted-completions.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -109,8 +110,10 @@ export interface DiscoveryInvitationsTable {
   reminder_unresolved_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** When the latest attempt for the current claim was handed to its adapter. */
   reminder_attempted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
-  /** When the respondent shared. Private: the organiser is shown `status`, on its own clock. */
+  /** When the respondent shared. Private: the organiser never reads it. */
   completed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Set when a hidden-name completion joins the totals, in a group and never by name. */
+  completion_counted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   invited_at: Timestamp;
   due_at: ColumnType<Date | string | null, string | null, string | null>;
   updated_at: Timestamp;
@@ -209,6 +212,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 9, up: migrateDiscoveryVerifiedCohortsV9 },
   { version: 10, up: migrateDiscoveryLengthLimitRepairV10 },
   { version: 11, up: migrateDiscoveryReminderAttemptsV11 },
+  { version: 12, up: migrateDiscoveryCountedCompletionsV12 },
 ];
 
 /**

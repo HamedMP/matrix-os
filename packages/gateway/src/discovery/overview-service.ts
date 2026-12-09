@@ -24,8 +24,9 @@ export interface TeamCounts {
  */
 export interface OverviewSources {
   /**
-   * `done` is completions the roster shows by name. It must come from one snapshot with
-   * `byTeam`, and must not carry an exact count of shares not yet shown or released.
+   * `done` is named completions plus hidden-name ones counted in groups of at least three
+   * (SessionService.discloseCompletions). It must come from one snapshot with `byTeam`, may
+   * exceed the sum of the team rows, and must not carry an exact count of uncounted shares.
    */
   interviews?(programmeId: string): Promise<{ done: number; invited: number; byTeam: Record<string, { invited: number; done: number }> }>;
   responses?(programmeId: string): Promise<{ total: number; open: number }>;

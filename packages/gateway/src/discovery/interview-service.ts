@@ -1,5 +1,6 @@
 import { sql, type Selectable } from "kysely";
 import {
+  ATTRIBUTION_K,
   INTERVIEW_LIMITS,
   InterviewDraftSchema,
   InvitationBatchSchema,
@@ -528,28 +529,35 @@ export class InterviewService {
     return settled;
   }
 
-  /** Overview source: done of invited, per team (R2 coverage). */
+  /**
+   * Overview source: done of invited, per team (R2 coverage), in one statement.
+   * Completions follow the rule in SessionService.discloseCompletions: the total counts named
+   * completions and hidden-name ones already counted in a group. A team row adds its counted
+   * hidden-name completions only in whole multiples of ATTRIBUTION_K, so a row never moves by
+   * one colleague. The total can therefore exceed the sum of the team rows.
+   */
   async coverage(programmeId: string): Promise<{ done: number; invited: number; byTeam: Record<string, { invited: number; done: number }> }> {
     const rows = await this.options.db
       .selectFrom("discovery_invitations as i")
       .innerJoin("discovery_participants as p", "p.id", "i.participant_id")
-      .select(["p.team_label", "i.status", (eb) => eb.fn.countAll<string>().as("n")])
+      .select((eb) => [
+        "p.team_label",
+        eb.fn.countAll<string>().as("invited"),
+        eb.fn.countAll<string>().filterWhere("i.status", "=", "done").as("named"),
+        eb.fn.countAll<string>().filterWhere("i.status", "<>", "done").filterWhere("i.completion_counted_at", "is not", null).as("counted"),
+      ])
       .where("i.programme_id", "=", programmeId)
-      .groupBy(["p.team_label", "i.status"])
+      .groupBy("p.team_label")
       .execute();
     // Team labels are user text ("__proto__"): a prototype-free record holds only real teams.
     const byTeam: Record<string, { invited: number; done: number }> = Object.create(null);
     let invited = 0;
     let done = 0;
     for (const row of rows) {
-      const n = Number(row.n);
-      const team = (byTeam[row.team_label] ??= { invited: 0, done: 0 });
-      team.invited += n;
-      invited += n;
-      if (row.status === "done") {
-        team.done += n;
-        done += n;
-      }
+      const counted = Number(row.counted);
+      byTeam[row.team_label] = { invited: Number(row.invited), done: Number(row.named) + counted - (counted % ATTRIBUTION_K) };
+      invited += Number(row.invited);
+      done += Number(row.named) + counted;
     }
     return { done, invited, byTeam };
   }

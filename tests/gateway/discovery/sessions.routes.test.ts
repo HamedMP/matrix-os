@@ -122,7 +122,7 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 1 invited" });
   });
 
-  it("records completion at Share and shows a hidden-name completion from the next UTC day, never at Share time", async () => {
+  it("records completion at Share, never moves a hidden-name sharer's named row, and counts hidden completions only in groups of three", async () => {
     const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
     const stat = async () => (await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json()).stats[0];
     const events = async () => DiscoveryEventPageSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/events`))).json()).items;
@@ -140,19 +140,31 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(await handle.db.selectFrom("discovery_invitations").select("completed_at").where("id", "=", reviewing.row!.id).executeTakeFirstOrThrow()).toEqual({ completed_at: clock });
     // Nothing the organiser can read moved when Share was pressed: no count, no status, no event.
     expect({ home: await stat(), row: await jonas(), events: await events() }).toEqual(reviewing);
-    clock = new Date("2026-12-08T23:59:59.000Z");
-    expect(await sessions.discloseCompletions()).toBe(0);
-    expect(await stat()).toEqual(reviewing.home);
-
-    // From the next UTC day the completion counts, although no transcript has been released.
+    // The next UTC day changes nothing either. One completion appearing on the 9th, by name or
+    // as a count of one, would say that Jonas shared on the 8th.
     clock = new Date("2026-12-09T00:00:00.000Z");
-    expect(await sessions.discloseCompletions()).toBe(1);
     expect(await sessions.discloseCompletions()).toBe(0);
-    expect(await stat()).toMatchObject({ value: 1, detail: "of 2 invited" });
-    expect(await jonas()).toMatchObject({ status: "done", progress: "Done" });
-    expect(await transcriptList()).toEqual({ items: [], nextCursor: null, aggregate: { completed: 1, minimumGroup: 3 } });
+    expect({ home: await stat(), row: await jonas(), events: await events() }).toEqual(reviewing);
+    expect(await transcriptList()).toEqual({ items: [], nextCursor: null, aggregate: { completed: 0, minimumGroup: 3 } });
+
+    // Two more people share on the 9th. Three hidden completions are counted together, from the 10th.
+    clock = new Date("2026-12-09T10:00:00.000Z");
+    await finish("member:b");
+    await finish("member:c");
+    clock = new Date("2026-12-09T23:59:59.000Z");
+    expect(await sessions.discloseCompletions()).toBe(0);
+    expect(await stat()).toMatchObject({ value: 0, detail: "of 4 invited" });
+    const before = (await events()).length;
+    clock = new Date("2026-12-10T00:00:00.000Z");
+    expect(await sessions.discloseCompletions()).toBe(3);
+    expect(await sessions.discloseCompletions()).toBe(0);
+    expect(await stat()).toMatchObject({ value: 3, detail: "of 4 invited" });
+    expect((await transcriptList()).aggregate).toEqual({ completed: 3, minimumGroup: 3 });
+    // The total moved; no name did. Each sharer's row reads exactly as it did during review.
+    expect(await doneNames()).toEqual([]);
+    expect(await jonas()).toEqual(reviewing.row);
     // An open Home is told to refresh, with the day only.
-    expect((await events()).slice(reviewing.events.length)).toMatchObject([{ type: "session.state", payload: { interviewId: iid }, at: "2026-12-09T00:00:00.000Z" }]);
+    expect((await events()).slice(before)).toMatchObject([{ type: "session.state", payload: { interviewId: iid }, at: "2026-12-10T00:00:00.000Z" }]);
     clock = new Date("2026-12-11T09:00:00.000Z");
     const reminded = await (await app.request(req(`${interviewPath()}/invitations/remind`, { method: "POST", body: { invitationIds: [reviewing.row!.id] } }))).json();
     expect(reminded).toMatchObject({ reminded: [], skipped: [{ id: reviewing.row!.id, reason: "not_open" }] });
@@ -188,6 +200,47 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect((await invitationRows()).map(({ status, progress }) => ({ status, progress }))).toEqual([...reviewing, { status: "in_progress", progress: "Finished · reviewing" }]);
     const rows = await handle.db.selectFrom("discovery_interview_sessions as s").innerJoin("discovery_participants as p", "p.id", "s.participant_id").select(["p.actor_id", "s.organiser"]).execute();
     expect(rows.filter((row) => row.organiser).map((row) => row.actor_id)).toEqual(["owner_1"]);
+  });
+
+  const inviteTo = (team: string, ...actorIds: string[]) =>
+    runtime.interviews!.invite(pid, iid, { people: actorIds.map((actorId) => ({ kind: "member" as const, actorId, displayName: `Person ${actorId}`, roleLabel: "Clerk", teamLabel: team })), message: "", dueAt: null });
+
+  it("shows a team's hidden-name completions in steps of three, and named ones at once", async () => {
+    const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
+    const coverage = async () => {
+      const { done, byTeam } = await runtime.interviews!.coverage(pid);
+      return { done, Finance: byTeam.Finance!.done, Sales: byTeam.Sales!.done };
+    };
+    await inviteTo("Finance", "f1", "f2", "f3", "named");
+    await inviteTo("Sales", "s1", "s2", "s3");
+    await finish("member:named", true);
+    for (const who of ["f1", "f2", "s1"] as const) await finish(`member:${who}`);
+    expect(await coverage()).toEqual({ done: 1, Finance: 1, Sales: 0 });
+    clock = new Date("2026-12-09T00:00:00.000Z");
+    expect(await sessions.discloseCompletions()).toBe(3);
+    // Three completions join the total. No team has three, so no team row says whose they are.
+    expect(await coverage()).toEqual({ done: 4, Finance: 1, Sales: 0 });
+    for (const who of ["f3", "s2", "s3"] as const) await finish(`member:${who}`);
+    expect(await coverage()).toEqual({ done: 4, Finance: 1, Sales: 0 });
+    clock = new Date("2026-12-10T00:00:00.000Z");
+    expect(await sessions.discloseCompletions()).toBe(3);
+    expect(await coverage()).toEqual({ done: 7, Finance: 4, Sales: 3 });
+  });
+
+  it("previews the fallback label until this person's own cohort is released, whoever else shares", async () => {
+    await inviteTo("Finance", "viewer", "mate1", "mate2");
+    const view = async () => RespondentSessionSchema.parse(await (await app.request(req(`/api/discovery/sessions/${session.id}`, { actor: "member:viewer" }))).json());
+    let session = RespondentSessionSchema.parse(await (await postStart("member:viewer")).json());
+    session = RespondentSessionSchema.parse(await (await control(session, "end", "member:viewer")).json());
+    expect(session.hiddenNameLabel).toBe("a participant");
+    await finish("member:mate1");
+    await finish("member:mate2");
+    // A label counted from live shares would change here, the moment a known teammate pressed Share.
+    expect((await view()).hiddenNameLabel).toBe("a participant");
+    // Once the viewer's own cohort is released, the label is the one its transcripts carry.
+    const own = RespondentSessionSchema.parse(await (await share(session, "member:viewer")).json());
+    expect(own.hiddenNameLabel).toBe("Clerk, Finance");
+    expect((await transcriptList()).items.map(({ attribution }) => attribution)).toEqual(["Clerk, Finance", "Clerk, Finance", "Clerk, Finance"]);
   });
 
   it("checks who organises today when it publishes an anonymous cohort and each time it serves one", async () => {

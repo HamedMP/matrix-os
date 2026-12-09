@@ -23,7 +23,7 @@ import { DiscoveryError } from "./errors.js";
 import { appendDiscoveryEvent } from "./events.js";
 import { newDiscoveryId } from "./ids.js";
 import { lockDiscoveryProgramme, type InterviewService } from "./interview-service.js";
-import { currentOrganisers, listReleasedTranscripts, populationFor, publishSharedTranscripts, type CohortEligibility, type OrganiserLookup, type SharedParticipant } from "./session-publication.js";
+import { currentOrganisers, listReleasedTranscripts, populationFor, publishSharedTranscripts, type CohortEligibility, type OrganiserLookup } from "./session-publication.js";
 
 type SessionRow = Selectable<DiscoverySessionsTable>;
 
@@ -97,33 +97,66 @@ export class SessionService {
   }
 
   /**
-   * Shows recorded completions to the organiser. Completion is stored at Share
-   * (`completed_at`) and is independent of release, but a hidden-name completion becomes
-   * visible (roster status, Home counts, the transcript aggregate) only from the next UTC day,
-   * in one step with everyone else who shared that day. Pressing Share therefore changes no
-   * status or count an organiser can observe at that moment, and the step is not tied to any
-   * cohort. (A Share that completes a cohort still makes that cohort's transcripts appear.)
-   * The hourly sweep calls this; each programme gets one day-stamped event so Home refreshes.
+   * What an organiser may learn about a completion (spec 2790 R10, R12). Completion is stored at
+   * Share (`completed_at`), apart from release, and is shown under this rule:
+   *
+   * 1. Named roster. A row changes at Share only for someone who shares with their name: it
+   *    reads Done at once, like their transcript. A hidden-name sharer's row never changes
+   *    because of Share. It keeps the review stage it had before, with the same reminder
+   *    answer, so no named row tells when, or whether, that person pressed Share.
+   * 2. Totals (Home's interview count, the transcript aggregate). A hidden-name completion is
+   *    counted only as part of a group: at least ATTRIBUTION_K uncounted hidden-name completions
+   *    in one interview whose authors do not organise the programme, all from before the current
+   *    UTC day. The whole group is counted in one step, so a total never moves by fewer than
+   *    ATTRIBUTION_K and a step dates nobody's Share closer than the group's span of days.
+   *    An organiser's own completion joins a group but never makes one.
+   * 3. Team rows. A team shows its named completions plus its counted hidden-name ones rounded
+   *    down to a multiple of ATTRIBUTION_K (InterviewService.coverage), so a small team's row
+   *    never singles out one colleague.
+   * 4. A group is not a transcript cohort and writes nothing a cohort release reads.
+   *
+   * Accepted residual: an unshared review expires after SESSION_LIMITS.unsharedIdleDays, so a
+   * row still in review after that implies a Share within that window, with no day.
+   *
+   * The hourly sweep calls this. Groups that are ready are selected before the limit, in a
+   * fixed order, so interviews still short of a group cannot crowd them out. Each counted
+   * group appends one day-stamped event so an open Home refreshes.
    */
   async discloseCompletions(now: Date = this.now(), batch = 200): Promise<number> {
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const due = await this.options.db.selectFrom("discovery_invitations").select("programme_id").distinct()
-      .where("completed_at", "<", dayStart).where("status", "<>", "done").limit(batch).execute();
-    let disclosed = 0;
-    for (const { programme_id: programmeId } of due) {
-      disclosed += await this.options.db.transaction().execute(async (trx) => {
-        await lockDiscoveryProgramme(trx, programmeId);
-        const rows = await trx.updateTable("discovery_invitations")
-          .set({ status: "done", progress: "Done", updated_at: now })
-          .where("programme_id", "=", programmeId).where("completed_at", "<", dayStart).where("status", "<>", "done")
-          .returning("interview_id").execute();
-        for (const interviewId of new Set(rows.map((row) => row.interview_id))) {
+    const uncounted = (db: DiscoveryDb | DiscoveryTrx) => db.selectFrom("discovery_invitations as i")
+      .innerJoin("discovery_interview_sessions as s", (join) => join.onRef("s.invitation_id", "=", "i.id").on("s.state", "=", "shared"))
+      .where("i.completed_at", "<", dayStart).where("i.status", "<>", "done").where("i.completion_counted_at", "is", null);
+    const due = await uncounted(this.options.db)
+      .select(["i.programme_id", "i.interview_id"])
+      .groupBy(["i.programme_id", "i.interview_id"])
+      .having((eb) => eb(eb.fn.count<number>("i.id").filterWhere("s.organiser", "=", false), ">=", ATTRIBUTION_K))
+      .orderBy("i.programme_id", "asc").orderBy("i.interview_id", "asc")
+      .limit(batch).execute();
+    let counted = 0;
+    let failure: unknown;
+    for (const { programme_id: programmeId, interview_id: interviewId } of due) {
+      try {
+        counted += await this.options.db.transaction().execute(async (trx) => {
+          await lockDiscoveryProgramme(trx, programmeId);
+          // Read again under the lock: the group is whoever is uncounted now.
+          const group = await uncounted(trx).select(["i.id", "s.organiser"])
+            .where("i.programme_id", "=", programmeId).where("i.interview_id", "=", interviewId)
+            .limit(INTERVIEW_LIMITS.invitesPerProgrammeMax).execute();
+          if (group.filter((member) => !member.organiser).length < ATTRIBUTION_K) return 0;
+          // Only the day is stored, and `updated_at` stays: nothing by name records this step.
+          await trx.updateTable("discovery_invitations").set({ completion_counted_at: dayStart })
+            .where("id", "in", group.map((member) => member.id)).execute();
           await appendDiscoveryEvent(trx, programmeId, "session.state", { interviewId }, now);
-        }
-        return rows.length;
-      });
+          return group.length;
+        });
+      } catch (error: unknown) {
+        // One interview failing must not hold back the groups after it. The sweep still reports it.
+        failure ??= error;
+      }
     }
-    return disclosed;
+    if (failure) throw failure;
+    return counted;
   }
 
   /** The consent card for a draft, with the hash an agreement must send back and the record stores. */
@@ -294,7 +327,13 @@ export class SessionService {
     const live = answered < script.length && ["active", "paused", "consented"].includes(row.state);
     const currentTopic = live ? script[answered]!.topicId : null;
     const unanswered = new Set(script.slice(answered).map((q) => q.topicId));
-    const population = populationFor(await this.sharedParticipants(row.programme_id), participant.role_label, participant.team_label, participant.id);
+    // The hidden-name preview (R10). Until this person's own transcript is released the label
+    // is the guaranteed fallback: a label counted from live shares would change the moment a
+    // teammate pressed Share, and whoever watches their own preview would see that. After the
+    // release it is the label the transcript carries, which was fixed with its cohort.
+    const hiddenNameLabel = !row.show_name && row.released_attribution
+      ? row.released_attribution
+      : attributionFor({ roleLabel: participant.role_label, teamLabel: participant.team_label, displayName: participant.display_name, showName: false }, { sameRoleInTeam: 0, inTeam: 0 }).label;
     return {
       id: row.id,
       interviewId: row.interview_id,
@@ -311,21 +350,9 @@ export class SessionService {
       maxMinutes: row.max_minutes,
       startedAt: isoOrNull(row.started_at),
       endedAt: isoOrNull(row.ended_at),
-      hiddenNameLabel: attributionFor({ roleLabel: participant.role_label, teamLabel: participant.team_label, displayName: participant.display_name, showName: false }, population).label,
+      hiddenNameLabel,
       displayName: participant.display_name,
     };
-  }
-
-  /** Participants with a shared session in the programme (R12's population). */
-  private async sharedParticipants(programmeId: string): Promise<SharedParticipant[]> {
-    return this.options.db
-      .selectFrom("discovery_interview_sessions as s")
-      .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
-      .select(["p.id", "p.role_label", "p.team_label"])
-      .where("s.programme_id", "=", programmeId)
-      .where("s.state", "=", "shared")
-      .distinct()
-      .execute();
   }
 
   /** Revision-checked single write from the allowed source states; returns the new row or throws 409. */
@@ -437,7 +464,7 @@ export class SessionService {
       }).execute();
       // Completion is recorded now, whatever happens to the transcript. Someone who shows their
       // name is published under it in this transaction, so the roster can say so at once.
-      // A hidden-name share changes no status or count the organiser can read: see discloseCompletions.
+      // A hidden-name share changes no named row, now or later, and no count: see discloseCompletions.
       await trx.updateTable("discovery_invitations")
         .set({ completed_at: at, ...(choices.showName ? { status: "done" as const, progress: "Done", updated_at: at } : {}) })
         .where("id", "=", row.invitation_id).execute();
