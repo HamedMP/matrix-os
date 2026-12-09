@@ -23,6 +23,19 @@ async function openGoal(name: RegExp) {
 }
 
 describe("85.1 Board · program rows, stalls stand out", () => {
+  it("opens a newly recorded goal without inventing agent work, and replays its request only once", async () => {
+    const api = client();
+    const input = {
+      programId: "studio-v2", title: "Review the release", clientRequestId: "37e0b215-8272-4432-a055-eb9c7d68c664",
+      computerIds: ["computer:primary", "computer:build-server"], agentMix: [{ harness: "codex" as const, count: 2 }],
+      needsYouRouting: "parent" as const, stopAt: { budgetMinor: 1000, maxHours: 1 },
+    };
+    const first = await api.goals.create(input);
+    expect(await api.goals.create(input)).toEqual(first);
+    await expect(api.goals.create({ ...input, title: "Different release" })).rejects.toThrow("conflict");
+    expect((await api.goals.list()).goals.filter(goal => goal.id === first.id)).toHaveLength(1);
+    expect(await api.goals.get({ goalId: first.id })).toMatchObject({ goal: { agentCount: 0 }, plan: input, children: [], layers: [] });
+  });
   it("shows the fleet strip, the program header, eight rows worst first and the hidden-goals footer", async () => {
     render(<MissionControlApp client={client()} now={NOW} />);
     const rows = await screen.findAllByTestId("board-row");

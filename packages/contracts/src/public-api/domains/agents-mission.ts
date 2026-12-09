@@ -3,7 +3,7 @@ import type { AppOsOperation } from "#app-os/operations";
 import type { AppOsScopeDefinition } from "#app-os/scopes";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
-  AgentPageSchema, BacklinkSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalDetailSchema, GoalsListRequestSchema, GoalsListResponseSchema,
+  AgentPageSchema, BacklinkSchema, BoardGoalCreateRequestSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalDetailSchema, GoalSummarySchema, GoalsListRequestSchema, GoalsListResponseSchema,
   HeavySlotInputSchema, HeavySlotResultSchema, HeavyQueueItemSchema, JobComputerCreateRequestSchema, JobComputerQuoteSchema, JobComputerSchema, MentionTargetSchema, MissionActivitySchema, MissionId,
   MoveOptionsResponseSchema, MoveRequestSchema, MoveSchema, PageSendRequestSchema, PermissionRuleCreateRequestSchema, PermissionRuleRevokeRequestSchema,
   PermissionRuleSchema, PermissionRulesResponseSchema, ReclaimProposalSchema, ReclaimRequestSchema,
@@ -25,6 +25,7 @@ export const OPERATIONS = {
   "agents.heavy": { ...call, scope: "agents.write", input: HeavySlotInputSchema, output: HeavySlotResultSchema },
   "agents.goals.list": { ...call, scope: "agents.read", input: GoalsListRequestSchema, output: GoalsListResponseSchema },
   "agents.goals.get": { ...call, scope: "agents.read", input: z.strictObject({ goalId: MissionId }), output: GoalDetailSchema },
+  "agents.goals.create": { ...call, scope: "agents.write", input: BoardGoalCreateRequestSchema, output: GoalSummarySchema },
   "agents.fleet.get": { ...call, scope: "agents.read", input: empty, output: FleetSnapshotSchema },
   "agents.moves.list": { ...call, scope: "agents.read", input: empty, output: z.strictObject({ moves: z.array(MoveSchema).max(50) }) },
   "agents.moves.options": { ...call, scope: "agents.read", input: z.strictObject({ nodeId: MissionId }), output: MoveOptionsResponseSchema },
@@ -66,6 +67,7 @@ export const BINDINGS = {
   "agents.heavy": { ...b("Acquire, renew or release a heavy capacity slot", ["token"]), cli: { group: "agents", verb: "heavy" }, mcp: { server: "agents", name: "heavy" } },
   "agents.goals.list": b("List the Board's goals", read),
   "agents.goals.get": b("Show a goal", read),
+  "agents.goals.create": b("Create a goal on the Board", ["token"]),
   "agents.fleet.get": b("Show computer health and usage left", read),
   "agents.moves.list": b("List agent moves", read),
   "agents.moves.options": b("List where an agent can move", read),

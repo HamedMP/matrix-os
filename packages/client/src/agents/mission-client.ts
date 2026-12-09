@@ -1,5 +1,5 @@
 import type {
-  AgentPage, Backlink, CapacityOverview, FleetSnapshot, GoalDetail, GoalsListRequest, GoalsListResponse, HeavyQueueItem, JobComputer, JobComputerQuote,
+  AgentPage, Backlink, BoardGoalCreateRequest, CapacityOverview, FleetSnapshot, GoalDetail, GoalSummary, GoalsListRequest, GoalsListResponse, HeavyQueueItem, JobComputer, JobComputerQuote,
   MentionTarget, MissionActivity, Move, MoveOptionsResponse, MoveRequest, PageSendRequest, PermissionRule, PermissionRuleCreateRequest,
   PermissionRulesResponse, ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
@@ -13,6 +13,7 @@ import type { CallOptions } from "../transport.js";
  */
 export interface AgentsMissionClient {
   goals: {
+    create(input: BoardGoalCreateRequest, options?: CallOptions): Promise<GoalSummary>;
     list(input?: GoalsListRequest, options?: CallOptions): Promise<GoalsListResponse>;
     get(input: { goalId: string }, options?: CallOptions): Promise<GoalDetail>;
   };
@@ -74,7 +75,11 @@ export function createAgentsMissionClient(computer: Pick<GatewayNamespaces, "age
   if (cached) return cached;
   const a = computer.agents;
   const client: AgentsMissionClient = {
-    goals: { list: (input, o) => a.goals.list(input ?? {}, o), get: (input, o) => a.goals.get(input, o) },
+    goals: {
+      list: (input, o) => a.goals.list(input ?? {}, o),
+      get: (input, o) => a.goals.get(input, o),
+      create: (input, o) => a.goals.create(input, o),
+    },
     fleet: { get: (o) => a.fleet.get({}, o) },
     moves: {
       list: async (o) => (await a.moves.list({}, o)).moves,

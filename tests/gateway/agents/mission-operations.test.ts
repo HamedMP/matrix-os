@@ -47,6 +47,28 @@ describe("agents mission App OS operations", () => {
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: false, error: { code: "unavailable" } });
   });
 
+  it("creates a durable Board goal, preserves its complete plan, and binds retries to that intent", async () => {
+    const programId = "30fa9f49-fce7-498c-843e-c1cbabadc808";
+    await fixture.db.insertInto("agent_spaces").values({ id: programId, owner_id: OWNER, name: "Release",
+      project_id: null, archived_at: null, created_at: new Date(), revision: 1 }).execute();
+    const input = {
+      programId, clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596166", title: "Verify launch",
+      specPath: "specs/launch.md", specComputerId: "primary", computerIds: ["primary"], plannedLayers: 2,
+      repo: "owner/repo", agentMix: [{ harness: "codex", count: 2 }], needsYouRouting: "inbox_phone", stopAt: { budgetMinor: 2500, maxHours: 4 },
+    };
+    const create = (body: typeof input) => call("agents.goals.create", body);
+    expect(await call("agents.goals.create", input, { userId: "elsewhere", source: "jwt" })).toMatchObject({ ok: false });
+    expect(await create({ ...input, computerIds: ["other"] })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await create({ ...input, specComputerId: "other" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await create({ ...input, programId: "unknown" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    const [first, retry] = await Promise.all([create(input), create(input)]);
+    expect(first).toMatchObject({ ok: true, result: { id: input.clientRequestId, agentCount: 0, layersPlanned: 2 } });
+    expect(retry).toEqual(first);
+    expect(await create({ ...input, stopAt: { budgetMinor: 5000, maxHours: 8 } })).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(await call("agents.goals.list", { programId })).toMatchObject({ result: { program: { name: "Release", goalCount: 1 } } });
+    expect(await call("agents.goals.get", { goalId: input.clientRequestId })).toMatchObject({ result: { plan: input, children: [] } });
+  });
+
   it("keeps approve-scoped operations to an interactive owner session and maps errors to App OS codes", async () => {
     const token = { userId: OWNER, source: "api-token" };
     const move = { nodeIds: ["n1"], to: { harness: "codex", accountId: "a" }, clientRequestId: "6f1c3b9e-2b7a-4c1e-9d55-1b2a3c4d5e6f" };
