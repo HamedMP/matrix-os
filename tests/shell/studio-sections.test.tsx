@@ -29,10 +29,34 @@ describe("Studio v2 section skeletons on Web Desktop / Web Canvas", () => {
     expect(useCommandStore.getState().commands.size).toBe(0);
     flags.add("browser_agent_runs");
     rerender();
+    // Fault: browser use shows with studio_v2 or studio_v2_ws9 off (spec 2787 browser-use §Flags).
+    expect(useCommandStore.getState().commands.size).toBe(0);
+    flags.add("studio_v2");
+    flags.add("studio_v2_ws9");
+    rerender();
     const command = useCommandStore.getState().commands.get("app:__browser-runs__");
     expect(command?.label).toBe("Browser runs");
     command!.execute();
     expect(open).toHaveBeenCalledWith("__browser-runs__", "Browser runs");
+  });
+
+  // Fault: Watch and Take control do nothing in Web Desktop/Canvas (calls queue for a Studio that isn't mounted).
+  it("binds Watch to the Browser runs window and Take control to the Browser window while mounted", async () => {
+    const { useBrowserRunNavigation } = await import("@matrix-os/ui/browser-runs");
+    const open = vi.fn();
+    const mounted = renderHook(() => useStudioSectionCommands(open));
+    const nav = renderHook(() => useBrowserRunNavigation());
+    const run = { runId: "run-1", computerId: "computer:primary" } as never;
+    nav.result.current.watch!(run);
+    expect(open).toHaveBeenCalledWith("__browser-runs__", "Browser runs");
+    nav.result.current.openRunWindow!(run);
+    expect(open).toHaveBeenCalledWith("__browser__", "Browser");
+    mounted.unmount();
+    nav.rerender();
+    expect(nav.result.current.watch).not.toBe(undefined);
+    open.mockClear();
+    nav.result.current.watch!(run);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("mounts every section path as a restorable built-in window", () => {

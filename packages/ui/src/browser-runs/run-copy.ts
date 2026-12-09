@@ -5,7 +5,7 @@ import type { PillTone } from "../studio/primitives/primitive-model.js";
 import { formatMoney } from "./format.js";
 
 /** Actions a run card can offer; the card renders them in this order. */
-export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake";
+export type RunCardAction = "allow" | "not_now" | "watch" | "take_control" | "stop" | "review" | "hand_back" | "open" | "steps" | "retry" | "wake" | "skip";
 
 /** Figma `Browser/Run card` button weights: one dark primary, one outlined, the rest quiet. */
 export type RunActionWeight = "primary" | "outline" | "ghost";
@@ -25,11 +25,11 @@ export interface RunCardCopy {
 
 export const RUN_ACTION_LABELS: Record<RunCardAction, string> = {
   allow: "Allow", not_now: "Not now", watch: "Watch", take_control: "Take control", stop: "Stop", review: "Review", hand_back: "Hand back",
-  open: "Open in Browser", steps: "Steps", retry: "Retry", wake: "Wake",
+  open: "Open in Browser", steps: "Steps", retry: "Retry", wake: "Wake", skip: "Skip this site",
 };
 
 const PRIMARY_ACTIONS: ReadonlySet<RunCardAction> = new Set(["allow", "review", "hand_back"]);
-const OUTLINE_ACTIONS: ReadonlySet<RunCardAction> = new Set(["watch", "retry", "open"]);
+const OUTLINE_ACTIONS: ReadonlySet<RunCardAction> = new Set(["watch", "retry", "open", "skip"]);
 
 /** The weight of `action` on a card in `state` (84.0): Take control is primary only on a hand-off. */
 export function runActionWeight(state: BrowserRunState, action: RunCardAction, index: number): RunActionWeight {
@@ -78,9 +78,18 @@ function firstClause(text: string | null): string | null {
   return head ? head.charAt(0).toLowerCase() + head.slice(1) : null;
 }
 
-/** The state table of spec 2787 browser-use §States: one source for card, live view, Activity and mobile. */
-export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean } = {}): RunCardCopy {
+/** A hand-off on a host that can't show the agent's window: where to finish it. */
+export function handoffElsewhere(run: BrowserRun): string {
+  return `${handoffNoun(run.approval)} needed · open the Browser on ${run.computerName} to finish it`;
+}
+
+/**
+ * The state table of spec 2787 browser-use §States: one source for card, live view, Activity and mobile.
+ * `canTakeControl: false` is a host with no window for the owner to act in: Take control is hidden.
+ */
+export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean; canTakeControl?: boolean } = {}): RunCardCopy {
   const state: BrowserRunState = run.state;
+  const control = options.canTakeControl !== false;
   switch (state) {
     case "first_use":
       return { pill: "First browser task", tone: "brand", line: "Uses your Agents profile. Risky steps ask first.", actions: ["allow", "not_now"], attention: false, live: false };
@@ -93,12 +102,14 @@ export function runCardCopy(run: BrowserRun, options: { computerOnline?: boolean
       return { pill: "Waiting for a browser", tone: "neutral", line, actions: ["stop"], attention: false, live: false };
     }
     case "browsing":
-      return { pill: "Browsing", tone: "working", line: run.lastStep, actions: ["watch", "take_control", "stop"], attention: false, live: true };
+      return { pill: "Browsing", tone: "working", line: run.lastStep, actions: control ? ["watch", "take_control", "stop"] : ["watch", "stop"], attention: false, live: true };
     case "waiting_approval":
       return { pill: "Needs your approval", tone: "needs-you", line: run.lastStep ?? run.approval?.title ?? null, actions: ["review", "stop"], attention: true, live: true };
     case "handoff": {
       const noun = handoffNoun(run.approval);
       const pill = noun === "Sign-in" ? "Sign-in needed" : "Verification needed";
+      // No window to act in on this host: say where to finish it, and offer Skip or Stop, never a dead end.
+      if (!control) return { pill, tone: "needs-you", line: handoffElsewhere(run), actions: ["skip", "stop"], attention: true, live: true };
       return { pill, tone: "needs-you", line: run.lastStep ?? `${noun} required · hidden from agent`, actions: ["take_control", "stop"], attention: true, live: true };
     }
     case "owner_control":
@@ -137,16 +148,20 @@ export interface ControlBarCopy {
  * Figma `Browser/Control bar` (84.0): the strip above a watched window. `wide` is the Browser tab form
  * ("codex is browsing in this window on Main computer · Agents profile"); the right panel uses the short one.
  */
-export function controlBarCopy(run: BrowserRun, wide = false): ControlBarCopy {
+export function controlBarCopy(run: BrowserRun, wide = false, canTakeControl = true): ControlBarCopy {
   switch (run.state) {
     case "browsing":
       return {
-        mode: "agent", actions: ["watch", "take_control", "stop"], primary: "take_control",
+        mode: "agent", actions: canTakeControl ? ["watch", "take_control", "stop"] : ["watch", "stop"], primary: canTakeControl ? "take_control" : null,
         text: wide ? `${run.actorLabel} is browsing in this window on ${run.computerName} · Agents profile` : `${run.actorLabel} browsing · ${run.computerName}`,
       };
     case "waiting_approval":
-      return { mode: "waiting", actions: ["review", "take_control", "stop"], primary: "review", text: `Waiting for you · ${firstClause(run.lastStep) ?? "a risky step"}` };
+      return {
+        mode: "waiting", actions: canTakeControl ? ["review", "take_control", "stop"] : ["review", "stop"], primary: "review",
+        text: `Waiting for you · ${firstClause(run.lastStep) ?? "a risky step"}`,
+      };
     case "handoff":
+      if (!canTakeControl) return { mode: "handoff", actions: ["skip", "stop"], primary: null, text: handoffElsewhere(run) };
       return { mode: "handoff", actions: ["take_control", "stop"], primary: "take_control", text: `${handoffNoun(run.approval)} needed · you only` };
     case "owner_control":
       return { mode: "you", actions: ["hand_back", "stop"], primary: "hand_back", text: `You have control · ${run.actorLabel} paused` };

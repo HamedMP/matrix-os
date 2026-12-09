@@ -12,7 +12,7 @@ afterEach(cleanup);
 
 function mount(chatId: string, extra: Partial<React.ComponentProps<typeof ChatBrowserRuns>> = {}) {
   const client = createBrowserRunsFixtureClient({ now });
-  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onRetry={vi.fn()} {...extra} />);
+  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onRetry={vi.fn()} onOpenRunWindow={vi.fn()} {...extra} />);
   return client;
 }
 

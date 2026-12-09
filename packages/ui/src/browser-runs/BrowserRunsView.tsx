@@ -13,7 +13,7 @@ import { groupRunsByComputer, hasActiveRun, type ComputerRunGroup } from "./run-
 import { groupCapacityLine } from "./format.js";
 import { useFocusedBrowserRun } from "./run-focus.js";
 import { StepList } from "./StepList.js";
-import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh } from "./use-live-refresh.js";
+import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh, useRefreshHealth } from "./use-live-refresh.js";
 import { useRunActions, type RunActions } from "./use-run-actions.js";
 
 function ComputerGroup({ group, access, onOpen }: { group: ComputerRunGroup; access?: BrowserAgentAccess; onOpen: (run: BrowserRun) => void }) {
@@ -30,19 +30,19 @@ function ComputerGroup({ group, access, onOpen }: { group: ComputerRunGroup; acc
   );
 }
 
-function SelectedRun({ client, run, actions }: { client: BrowserRunsClient; run: BrowserRun; actions: RunActions }) {
+function SelectedRun({ client, run, actions, canTakeControl }: { client: BrowserRunsClient; run: BrowserRun; actions: RunActions; canTakeControl: boolean }) {
   const steps = useSectionResource((signal) => client.steps({ runId: run.runId }, { signal }), `steps:${run.runId}:${run.stepCount}`);
   const busy = actions.busyRunId === run.runId;
   return (
-    <>
-      <RunCard run={run} busy={busy} onAction={actions.run} omit={["watch", "review", "open", "retry", "steps", "wake"]} />
+    <div className="ph-no-capture">
+      <RunCard run={run} busy={busy} onAction={actions.run} omit={["watch", "review", "open", "retry", "steps", "wake"]} canTakeControl={canTakeControl} />
       {run.state === "waiting_approval" && run.approval ? (
-        <ApprovalCard approval={run.approval} computerName={run.computerName} busy={busy}
-          onDecide={(decision) => actions.decide(run, decision)} onTakeControl={() => actions.run("take_control", run)} />
+        <ApprovalCard key={run.approval.approvalId} approval={run.approval} computerName={run.computerName} busy={busy}
+          onDecide={(decision) => actions.decide(run, decision)} onTakeControl={canTakeControl ? () => actions.run("take_control", run) : undefined} />
       ) : null}
       <h3 className="bu-overline">Steps</h3>
       <StepList steps={steps.data?.steps ?? []} />
-    </>
+    </div>
   );
 }
 
@@ -51,8 +51,14 @@ function SelectedRun({ client, run, actions }: { client: BrowserRunsClient; run:
  * queue after the live windows. Selecting a tile shows its card, any approval and the step trail. WS-4's
  * Running view mounts the same tiles under its "Browsers" filter.
  */
-export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }: { client: BrowserRunsClient; refreshMs?: number }) {
+export function BrowserRunsView({ client, onOpenRunWindow, refreshMs = BROWSER_RUNS_REFRESH_MS }: {
+  client: BrowserRunsClient;
+  /** Opens the window the run drives after Take control. Without it Take control is hidden. */
+  onOpenRunWindow?: (run: BrowserRun) => void;
+  refreshMs?: number;
+}) {
   const runs = useSectionResource((signal) => client.list({ limit: 100 }, { signal }), "runs:all");
+  const health = useRefreshHealth(runs.status, refreshMs);
   const access = useSectionResource((signal) => client.agentAccess.list({ signal }), "access:all");
   // A Watch or Steps from Chat selects its run, here or in an already-open tab.
   const focused = useFocusedBrowserRun();
@@ -62,9 +68,9 @@ export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }:
     setSeenFocus(focused);
     setSelected(focused);
   }
-  const actions = useRunActions(client, runs.reload, (_action, run) => setSelected(run.runId));
+  const actions = useRunActions(client, runs.reload, (_action, run) => setSelected(run.runId), { openRunWindow: onOpenRunWindow });
   const list = runs.data?.runs ?? [];
-  useLiveRefresh(hasActiveRun(list), runs.reload, refreshMs);
+  useLiveRefresh(hasActiveRun(list) || health.failing, runs.reload, health.intervalMs);
   const selectedRun = list.find((run) => run.runId === selected) ?? null;
   const accessById = new Map((access.data?.computers ?? []).map((row) => [row.computerId, row]));
   const subtitle = runs.data
@@ -86,11 +92,15 @@ export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }:
   }
 
   return (
-    <SectionPage icon={Globe} title="Browser runs" subtitle={subtitle} info="Agents browse in their own windows on each computer. Risky steps wait for you."
-      testId="browser-runs-view" aside={selectedRun ? <SelectedRun key={selectedRun.runId} client={client} run={selectedRun} actions={actions} /> : undefined}>
-      {runs.status === "error" && runs.data ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
-      {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
-      {body}
-    </SectionPage>
+    <div className="ph-no-capture bu-contents" data-testid="browser-runs-masked">
+      <SectionPage icon={Globe} title="Browser runs" subtitle={subtitle} info="Agents browse in their own windows on each computer. Risky steps wait for you."
+        testId="browser-runs-view" aside={selectedRun
+          ? <SelectedRun key={selectedRun.runId} client={client} run={selectedRun} actions={actions} canTakeControl={Boolean(onOpenRunWindow)} />
+          : undefined}>
+        {health.failing && runs.data ? <SectionStaleBanner text="Showing the last update" onRetry={runs.reload} /> : null}
+        {actions.error ? <p role="alert" className="bu-caption">{actions.error}</p> : null}
+        {body}
+      </SectionPage>
+    </div>
   );
 }

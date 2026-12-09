@@ -20,6 +20,9 @@
 .bu-tiles { display: flex; gap: 8px; min-width: 0; }
 .bu-tile { flex: 1; min-width: 0; height: 80px; border-radius: 6px; background: var(--studio-surface-base); border: 1px solid var(--studio-border-default); }
 .bu-tile[data-active="true"] { background: var(--studio-tint-working); border: 1px dashed var(--studio-status-working); }
+.bu-contents { display: contents; }
+.bu-live, .bu-page { position: relative; }
+.bu-live-unavailable { position: absolute; left: 50%; top: 55%; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 999px; background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); font: var(--studio-text-caption-medium); color: var(--studio-text-muted); white-space: nowrap; }
 .bu-frame { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--studio-border-default); }
 
 /* Browser/Approval */

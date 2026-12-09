@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import type { BrowserDecision, BrowserRun } from "@matrix-os/contracts/browser-runs";
 import type { RunCardAction } from "./run-copy.js";
@@ -8,28 +8,62 @@ export interface RunActions {
   /** Safe copy for the last failed write, or null. */
   error: string | null;
   run(action: RunCardAction, run: BrowserRun): void;
+  /** Answers the approval the owner saw: `approvalId` is the one on screen, never re-read later. */
   decide(run: BrowserRun, decision: BrowserDecision): void;
+}
+
+export interface RunActionsOptions {
+  /** After Take control succeeds: open the window the run drives (see `BrowserRunNavigation`). */
+  openRunWindow?: (run: BrowserRun) => void;
+}
+
+export const CHANGED_REQUEST_COPY = "This request changed. Check it again.";
+export const WRITE_FAILED_COPY = "That didn't go through. Nothing changed.";
+
+/** A revision or approval that moved on under the owner: the screen was out of date, not the write lost. */
+function isStale(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  const code = (cause as { code?: unknown }).code;
+  return code === "conflict" || cause.name === "BrowserRunsFixtureConflict" || cause.message === "stale_approval" || cause.message === "conflict";
 }
 
 /**
  * Writes for one surface. Local state is replaced only after the server confirms; a failed write keeps
- * what is on screen and says so (quality bar §3). Navigation actions go to `onNavigate`.
+ * what is on screen and says so (quality bar §3). One write per run at a time: the guard is a ref, so a
+ * held ⌘↵ or a double click can't send a second decision before React re-renders.
  */
-export function useRunActions(client: BrowserRunsClient, onChanged: () => void, onNavigate: (action: RunCardAction, run: BrowserRun) => void): RunActions {
+export function useRunActions(
+  client: BrowserRunsClient, onChanged: () => void, onNavigate: (action: RunCardAction, run: BrowserRun) => void, options: RunActionsOptions = {},
+): RunActions {
   const [busyRunId, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef<string | null>(null);
 
-  const perform = (run: BrowserRun, write: () => Promise<unknown>) => {
+  const perform = (run: BrowserRun, write: () => Promise<unknown>, after?: () => void) => {
+    if (inFlight.current !== null) return;
+    inFlight.current = run.runId;
     setBusy(run.runId);
     setError(null);
     write().then(
-      () => onChanged(),
-      (cause: unknown) => {
-        console.warn("[browser-runs] write failed", cause instanceof Error ? cause.name : "UnknownError");
-        setError("That didn't go through. Nothing changed.");
+      () => {
+        after?.();
         onChanged();
       },
-    ).finally(() => setBusy(null));
+      (cause: unknown) => {
+        console.warn("[browser-runs] write failed", cause instanceof Error ? cause.name : "UnknownError");
+        setError(isStale(cause) ? CHANGED_REQUEST_COPY : WRITE_FAILED_COPY);
+        onChanged();
+      },
+    ).finally(() => {
+      inFlight.current = null;
+      setBusy(null);
+    });
+  };
+
+  const decide = (run: BrowserRun, decision: BrowserDecision) => {
+    const approvalId = run.approval?.approvalId;
+    if (!approvalId) return;
+    perform(run, () => client.decide({ runId: run.runId, approvalId, decision, via: "studio" }));
   };
 
   return {
@@ -39,8 +73,15 @@ export function useRunActions(client: BrowserRunsClient, onChanged: () => void, 
       const control = { runId: run.runId, baseRevision: run.revision };
       switch (action) {
         case "stop": perform(run, () => client.stop(control)); return;
-        case "take_control": perform(run, () => client.takeControl(control)); return;
+        case "take_control": {
+          // Without a window to act in, Take control would only pause the agent: hosts hide it instead.
+          const open = options.openRunWindow;
+          if (!open) return;
+          perform(run, () => client.takeControl(control), () => open(run));
+          return;
+        }
         case "hand_back": perform(run, () => client.handBack(control)); return;
+        case "skip": decide(run, "not_now"); return;
         case "allow":
         case "not_now":
           perform(run, () => client.agentAccess.get({ computerId: run.computerId }).then((access) => client.agentAccess.set({
@@ -50,9 +91,6 @@ export function useRunActions(client: BrowserRunsClient, onChanged: () => void, 
         default: onNavigate(action, run);
       }
     },
-    decide(run, decision) {
-      if (!run.approval) return;
-      perform(run, () => client.decide({ runId: run.runId, approvalId: run.approval!.approvalId, decision, via: "studio" }));
-    },
+    decide,
   };
 }

@@ -31,7 +31,7 @@ import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
-import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
+import { bindBrowserRunNavigation, registerBrowserRunsStudio, studioBrowserRunNavigation } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
 import "@matrix-os/ui/browser-runs.css";
 
 const host = studioHost.host;
@@ -51,6 +51,9 @@ registerBrainStudio(host);
 registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
 registerBrowserRunsStudio(host); // WS-9 agent browser use
+// Electron can't show the agent's (VPS) window until WS-9 streams the Agents profile here: no openRunWindow,
+// so Take control is hidden and hand-offs say where to finish them.
+bindBrowserRunNavigation({ watch: studioBrowserRunNavigation.watch, openSettings: studioBrowserRunNavigation.openSettings });
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1

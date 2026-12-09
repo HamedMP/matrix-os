@@ -32,7 +32,7 @@ export function LiveTile({ run, frameUrl, onOpen }: LiveTileProps) {
   const harness = run.actor.kind === "chat_agent" ? run.actor.harness : run.actorLabel.toLowerCase();
   const attention = run.state === "waiting_approval" || run.state === "handoff";
   return (
-    <button type="button" className="bu-live-tile" data-testid="browser-live-tile" data-state={run.state} data-attention={attention ? "true" : undefined}
+    <button type="button" className="bu-live-tile ph-no-capture" data-testid="browser-live-tile" data-state={run.state} data-attention={attention ? "true" : undefined}
       aria-label={`${run.actorLabel} · ${run.title}: ${tilePill(run)}`} onClick={() => onOpen(run)}>
       <span className="bu-live-tile-head">
         {isAgentMarkKind(harness) ? <AgentMark agent={harness} /> : null}
