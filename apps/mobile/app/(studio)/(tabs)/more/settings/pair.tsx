@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useAuth } from "@clerk/clerk-expo";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from "expo-camera";
 import * as LocalAuthentication from "expo-local-authentication";
 import {
   enrollmentDecisionBody,
@@ -107,7 +107,7 @@ export default function PairComputerScreen() {
         <View style={styles.section}>
           {scanning && permission?.granted ? (
             <View style={styles.camera}>
-              <CameraView style={styles.fill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => scanned(data)} />
+              <CameraView style={styles.fill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }: BarcodeScanningResult) => scanned(data)} />
             </View>
           ) : (
             <Button
