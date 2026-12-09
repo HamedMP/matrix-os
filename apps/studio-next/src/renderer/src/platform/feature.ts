@@ -112,6 +112,11 @@ export interface FeatureRegistration {
   sidebar?: ComponentType;
   /** Main area while this feature's rail item is active and no tab is open. */
   home?: ComponentType;
+  /**
+   * The home takes over the main card while this rail item is active: no tab bar or right panel,
+   * open tabs stay mounted but hidden (Settings, Figma 3g.1 `3048:9886`).
+   */
+  takeover?: boolean;
   surfaces?: Record<string, SurfaceDefinition>;
   commands?: readonly CommandDefinition[];
   sessions?: SessionSource;

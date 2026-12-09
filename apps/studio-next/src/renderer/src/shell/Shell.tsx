@@ -67,14 +67,17 @@ function SidebarHost() {
   );
 }
 
+const useTakeover = () => useWorkspace((state) => registry.features.find((feature) => feature.id === state.rail)?.takeover === true);
+
 function MainCard({ flushTop = false }: { flushTop?: boolean }) {
+  const takeover = useTakeover();
   return (
     <main className={`flex h-full min-w-0 flex-1 flex-col pr-1.5 ${flushTop ? "" : "pt-1.5"}`}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-default bg-surface-base">
-        <TabBar />
+        {takeover ? null : <TabBar />}
         <div className="flex min-h-0 flex-1">
           <Workspace />
-          <RightPanel />
+          {takeover ? null : <RightPanel />}
         </div>
       </div>
     </main>
@@ -88,12 +91,13 @@ function Workspace() {
   const home = registry.features.find((feature) => feature.id === rail)?.home
     ?? registry.features.find((feature) => feature.id === "studio")?.home;
   const Home = home;
+  const takeover = useTakeover();
   return (
     <div className="relative flex min-w-0 flex-1 flex-col bg-surface-base">
       {/* Every open tab stays mounted (terminals keep their sockets); only the active one shows. */}
       {tabs.map((tab) => {
         const surface = registry.surfaces.get(tab.kind);
-        const active = tab.id === activeTabId;
+        const active = tab.id === activeTabId && !takeover;
         const Surface = surface?.component;
         return (
           <section key={tab.id} role="tabpanel" aria-label={tab.title} hidden={!active} className="min-h-0 flex-1 flex-col data-[on=true]:flex" data-on={active}>
@@ -101,7 +105,7 @@ function Workspace() {
           </section>
         );
       })}
-      {!activeTabId && Home ? <Home /> : null}
+      {(takeover || !activeTabId) && Home ? <Home /> : null}
     </div>
   );
 }
