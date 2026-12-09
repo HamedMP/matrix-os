@@ -38,7 +38,7 @@
 .agents-card-tool:hover, .agents-card-tool[aria-expanded="true"], .agents-card-tool[aria-pressed="true"] { background: var(--studio-action-secondary, var(--studio-surface-sunken)); color: var(--studio-text-primary); }
 .agents-card-tool:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
 .agents-running-notice { margin-left: auto; font: var(--studio-text-small); color: var(--studio-text-muted); }
-.agents-tabs[data-tab="activity"], .agents-tabs[data-tab="rabbits"] { border-bottom: 1px solid var(--studio-border-default); }
+.agents-tabs[data-tab="activity"], .agents-tabs[data-tab="rabbits"], .agents-tabs[data-tab="board"] { border-bottom: 1px solid var(--studio-border-default); }
 
 /* Activity (Figma 3c.3 `3039:5283`): 380 px list, the selected item's pane on the right. */
 .agents-page[data-tab="activity"] .agents-page-header { padding-top: 20px; }

@@ -22,10 +22,10 @@ import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import "./agents-page.css";
 
-type AgentsTab = "running" | "races" | "rabbits" | "activity";
+type AgentsTab = "running" | "races" | "board" | "rabbits" | "activity";
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
-export function AgentsPage({ store, onOpen, device, computerCount, rabbits, windowTitled, onOpenComputers, onBack }: {
+export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, windowTitled, onOpenComputers, onBack }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
@@ -33,6 +33,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   windowTitled?: boolean;
   onOpenComputers?: () => void;
   rabbits?: { count: number | null; content: ReactNode };
+  /** Mission control's Board (Figma 90.1 Running · Board · Rabbits · Activity), supplied by hosts that run it. */
+  board?: { count: number | null; content: ReactNode };
   /** Full-page presentation (Figma 3c.x / 4.3): the host returns to the app it covered. */
   onBack?: () => void;
 }) {
@@ -48,7 +50,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   useEffect(() => {
     if (review) setTab("activity");
   }, [review]);
-  const tab = selectedTab === "rabbits" && !rabbits ? "activity" : selectedTab;
+  const tab = (selectedTab === "rabbits" && !rabbits) || (selectedTab === "board" && !board) ? "activity" : selectedTab;
   const [grouping, setGrouping] = useState<RunningGrouping>("Status");
   const [runningView, setRunningView] = useState<RunningView>("cards");
   const [selecting, setSelecting] = useState(false);
@@ -69,6 +71,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   const spawnClient = spawnComputer ? store.clientFor(spawnComputer) : null;
   const tabs: ReadonlyArray<{ id: AgentsTab; label: string; count?: number | null; color?: string }> = [
     { id: "running", label: "Running", count: runningCount },
+    ...(board ? [{ id: "board" as const, label: "Board", count: board.count }] : []),
     ...(rabbits ? [{ id: "rabbits" as const, label: "Rabbits", count: rabbits.count }] : []),
     { id: "activity", label: "Activity", count: needsCount, color: "var(--studio-status-needs-you, currentColor)" },
   ];
@@ -107,7 +110,8 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
         {entry.label} {entry.count != null ? <span className="agents-tab-count" data-tone={entry.color && entry.count ? "needs-you" : undefined}>{entry.count}</span> : null}
       </button>)}
     </nav>
-    {tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
+    {tab === "board" ? <div className="min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
+    tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
       <AgentsTabBody onSpaceTree={id => { setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
         display={{ view: runningView, setView: setRunningView, selecting, setSelecting }} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} />}
@@ -138,7 +142,7 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
   onNewRace(): void;
 }) {
   const reasonId = useId();
-  if (tab === "rabbits") return null;
+  if (tab === "rabbits" || tab === "board") return null;
   if (tab === "activity") {
     return allRead ? null : <Button tone="studio" variant="ghost" size="sm"
       onClick={onMarkAllRead}><CheckCheck aria-hidden size={14} />Mark all read</Button>;

@@ -8,6 +8,7 @@ import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 import { rabbitInventoryCount } from "@matrix-os/ui/rabbits";
 import RabbitsTab, { useDesktopRabbitsSource } from "../rabbits/RabbitsTab";
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { MISSION_CONTROL_FLAG, MissionControlSurface } from "@matrix-os/ui/mission-control";
 
 type PageProps = React.ComponentProps<typeof AgentsPage>;
 
@@ -35,6 +36,8 @@ export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {
   const props: PageProps = {
     store: desktopAgentsInbox.store(), onOpen: open, device: "electron",
     onOpenComputers: canOpenComputers ? openComputers : undefined, onBack,
+    // Figma 90.1: mission control's Board is an Agents tab, reachable with a click.
+    ...(flag(MISSION_CONTROL_FLAG) ? { board: { count: null, content: <MissionControlSurface /> } } : {}),
   };
   return <div key={`${scope}|${generation}`} className="h-full overflow-hidden" style={{ background: "var(--bg-surface)", color: "var(--text-primary)" }}>
     {flag("studio_v2_rabbits") ? <AgentsWithRabbits {...props} /> : <AgentsPage {...props} />}

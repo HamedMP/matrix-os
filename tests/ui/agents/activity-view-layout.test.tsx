@@ -98,6 +98,10 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" onBack={back} />);
   fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
   expect(back).toHaveBeenCalledOnce();
+  // Figma 90.1: a host that runs mission control adds Board as a clickable Agents tab.
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Board 17" }));
+  expect(screen.getByTestId("agents-board")).toHaveTextContent("Goals board");
 
   const at = "2026-12-08T10:00:00.000Z";
   const item = ActivityInboxItemSchema.parse({
