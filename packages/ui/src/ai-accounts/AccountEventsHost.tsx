@@ -9,6 +9,7 @@ export const ACCOUNT_EVENTS_POLL_MS = 30_000;
 /** A switch older than this is history, not news: no toast. */
 const TOAST_WINDOW_MS = 2 * 60_000;
 const SEEN_CAP = 64;
+const currentTime = () => new Date();
 
 function untilLabel(resetsAt: string, now: Date): string | undefined {
   const minutes = Math.round((Date.parse(resetsAt) - now.getTime()) / 60_000);
@@ -36,7 +37,7 @@ const TO_CHOICE: Readonly<Record<NoAccountsChoice, NoAccountsChoiceId>> = { wait
  * LC-19) until WS-5's toast host takes them. Polls every 30 s; each switch
  * toasts once (bounded seen set); a prompt stays until its answer is saved.
  */
-export function AccountEventsHost({ client, now = () => new Date(), harnessLabel = (harness) => harness, onAddAccount }: {
+export function AccountEventsHost({ client, now = currentTime, harnessLabel = (harness) => harness, onAddAccount }: {
   client: AccountEventsClient;
   now?: () => Date;
   harnessLabel?: (harness: string) => string;
@@ -47,18 +48,19 @@ export function AccountEventsHost({ client, now = () => new Date(), harnessLabel
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seen] = useState(() => new Set<string>());
+  const [resumeState, setResumeState] = useState<"idle" | "busy" | "failed">("idle");
 
   useEffect(() => {
     const controller = new AbortController();
     const poll = () => {
       void client.switches(controller.signal).then((events) => {
-        const fresh = events.find((event) => event.outcome === "switched" && !event.undoneAt && !seen.has(event.id)
+        const fresh = events.find((event) => event.outcome === "asked" && event.window && !event.resumedAt && !seen.has(event.id)
           && now().getTime() - Date.parse(event.decidedAt) <= TOAST_WINDOW_MS);
         for (const event of events) {
           seen.add(event.id);
           if (seen.size > SEEN_CAP) seen.delete(seen.values().next().value!);
         }
-        if (fresh && !controller.signal.aborted) setToast(fresh);
+        if (fresh && !controller.signal.aborted) { setToast(fresh); setResumeState("idle"); }
       }, (failure: unknown) => console.warn("[ai-accounts] switch events unavailable", failure instanceof Error ? failure.name : typeof failure));
       void client.exhausted(controller.signal).then((prompts) => {
         if (!controller.signal.aborted) setPrompt((current) => current ?? prompts[0] ?? null);
@@ -88,12 +90,19 @@ export function AccountEventsHost({ client, now = () => new Date(), harnessLabel
       {toast ? (
         <SwitchToast
           event={toast}
-          onUndo={() => {
+          waitLabel={toast.resetsAt ? untilLabel(toast.resetsAt, now()) : undefined}
+          error={resumeState === "failed"}
+          busy={resumeState === "busy"}
+          onResume={() => {
+            if (resumeState === "busy") return;
+            setResumeState("busy");
             const id = toast.id;
-            // The toast goes only once the server has undone the switch.
-            void client.undo(id).then(
+            void client.resume(id).then(
               () => setToast((current) => (current?.id === id ? null : current)),
-              (failure: unknown) => console.warn("[ai-accounts] undo failed", failure instanceof Error ? failure.name : typeof failure),
+              (failure: unknown) => {
+                console.warn("[ai-accounts] resume failed", failure instanceof Error ? failure.name : typeof failure);
+                setResumeState("failed");
+              },
             );
           }}
           onDismiss={() => setToast(null)}

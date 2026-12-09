@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { AccountSwitchEventSchema, ExhaustedPromptSchema } from "@matrix-os/contracts/ai-accounts";
+import { AccountSwitchEventSchema, ExhaustedPromptSchema, RUN_POLICY_MEDIA_TYPE } from "@matrix-os/contracts/ai-accounts";
 import { AccountEventsHost, type AccountEventsClient } from "@matrix-os/ui/ai-accounts";
 import { z } from "zod/v4";
 import type { ApiClient } from "../../lib/api";
@@ -14,10 +14,11 @@ const HARNESS_LABELS: Readonly<Record<string, string>> = { claude: "Claude", cod
 export function createDesktopAccountEventsClient(api: ApiClient): AccountEventsClient {
   const options = { timeoutMs: 10_000, cache: "no-store" as const };
   return {
-    switches: async (signal) => SwitchesSchema.parse(await api.get("/api/ai/accounts/switches", { ...options, ...(signal ? { signal } : {}) })).events,
+    switches: async (signal) => SwitchesSchema.parse(await api.get("/api/ai/accounts/switches", { ...options, headers: { accept: RUN_POLICY_MEDIA_TYPE }, ...(signal ? { signal } : {}) })).events,
     exhausted: async (signal) => PromptsSchema.parse(await api.get("/api/ai/accounts/exhausted", { ...options, ...(signal ? { signal } : {}) })).prompts,
     choose: async (eventId, choice) => { await api.post(`/api/ai/accounts/exhausted/${encodeURIComponent(eventId)}/choice`, { choice }, options); },
     undo: async (eventId) => { await api.post(`/api/ai/accounts/switches/${encodeURIComponent(eventId)}/undo`, {}, options); },
+    resume: async (eventId) => { await api.post(`/api/ai/accounts/switches/${encodeURIComponent(eventId)}/resume`, {}, options); },
   };
 }
 
