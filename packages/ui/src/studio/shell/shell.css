@@ -180,6 +180,7 @@
 .st-row-meta[data-tone="needs-you"] { color: var(--studio-tint-text-needs-you); }
 .st-row-meta[data-tone="failed"] { color: var(--studio-tint-text-failed); }
 .st-row-meta[data-tone="working"] { color: var(--studio-tint-text-working); }
+.st-row-meta[data-tone="done"] { color: var(--studio-tint-text-done); }
 .st-row svg { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
 /* Status keeps its own tone and size (Figma 3030:9: 12 px spinner, 14 px dot box). */
 .st-row .st-status svg { color: inherit; width: 12px; height: 12px; }

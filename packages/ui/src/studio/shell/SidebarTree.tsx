@@ -3,10 +3,8 @@ import { useState, type CSSProperties, type KeyboardEvent, type ReactElement, ty
 type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
 import type { SidebarRow } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
-import { ComputerRow, ProjectRow, SessionRow, SidebarItem } from "./SidebarRows.js";
+import { ComputerRow, ProjectRow, SessionRow } from "./SidebarRows.js";
 import { SectionHeader } from "./SectionHeader.js";
-import { Status } from "../primitives/Status.js";
-import { STUDIO_KIND_ICONS } from "../icon-map.js";
 
 export const SIDEBAR_ROW_HEIGHT = 28;
 
@@ -120,11 +118,10 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
       case "session":
         element = <SessionRow {...common} level={row.depth + 1} title={row.session.title} kind={row.session.kind} status={row.session.status} meta={row.session.meta} indent={row.depth === 3 ? 28 : 14} dim={row.session.status === "offline"} />;
         break;
-      case "chat": {
-        const Icon = STUDIO_KIND_ICONS.chat;
-        element = <SidebarItem {...common} label={row.chat.title} meta={row.chat.meta} lead={<><Status status={row.chat.status} /><Icon aria-hidden strokeWidth={1.75} /></>} />;
+      case "chat":
+        // Figma 3b.2: a chat row reads like a session row (status, chat glyph, title, meta in the status tint).
+        element = <SessionRow {...common} level={2} title={row.chat.title} kind="chat" status={row.chat.status} meta={row.chat.meta} indent={0} />;
         break;
-      }
       case "section":
         return <div key={row.key} style={style} role="presentation"><SectionHeader label={row.label} count={row.count} section={row.section} actions={sectionActions?.(row.section)} /></div>;
       case "cap":

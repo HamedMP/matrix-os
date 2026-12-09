@@ -87,9 +87,10 @@ describe("Electron Studio root", () => {
 
   it("shows Nothing open with actions and no spinner when no tab is open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
+    const home = screen.getByRole("region", { name: /Nothing open in/ });
+    // The sidebar's Chats header also offers New chat (Figma 3b.2); these are the empty state's own actions.
+    expect(within(home).getByRole("button", { name: /New chat/ })).toBeInTheDocument();
+    expect(within(home).getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
   });
 
@@ -283,7 +284,7 @@ describe("Electron Studio root", () => {
 
   it("new chat takes focus from Studio chrome, preserving text entry outside the pane", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    const button = screen.getByRole("button", { name: "New chat" });
+    const button = within(screen.getByRole("region", { name: /Nothing open in/ })).getByRole("button", { name: "New chat" });
     button.focus();
     act(() => { runStudioShortcut("tabs.new-context"); });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Chat input" }));
@@ -400,7 +401,7 @@ describe("Electron Studio root", () => {
   it("New chat opens a draft; Customize in Settings asks for Shortcuts", async () => {
     const { useUi } = await import("@desktop/renderer/src/stores/ui");
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    fireEvent.click(within(screen.getByRole("region", { name: /Nothing open in/ })).getByRole("button", { name: /New chat/ }));
     const chat = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
     expect(chat?.chatView).toBe("draft");
     fireEvent.keyDown(window, { key: "?" });

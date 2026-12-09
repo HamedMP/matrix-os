@@ -386,6 +386,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={computers}
+            onNewChat={newChat}
             rows={rows}
             selection={selection}
             onSelect={setSelection}

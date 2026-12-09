@@ -42,6 +42,22 @@ describe("Chats docked at the bottom of the sidebar", () => {
     expect(within(screen.getByRole("tree", { name: "Chats" })).getByText("Chats")).toBeInTheDocument();
   });
 
+  // fid-chat (3b.2 `3036:826`): the Chats header lacked Filter and +, and chat rows showed no age or status.
+  it("the Chats header offers Filter and New chat, and chat rows show their meta in the status tint", async () => {
+    const { StudioSidebar } = await import("@matrix-os/ui/studio");
+    const computers = [busy(3)];
+    const onNewChat = vi.fn();
+    const rows = buildSessionTree({ computers, selection: "all", chats: [{ id: "c1", title: "Plan my week", status: "idle", meta: "1h" }, { id: "c2", title: "Research", status: "done", meta: "Done" }] });
+    render(<StudioSidebar computers={computers} rows={rows} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} onNewChat={onNewChat} />);
+    const dock = screen.getByRole("tree", { name: "Chats" });
+    fireEvent.click(within(dock).getByRole("button", { name: "Filter chats" }));
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search" }));
+    fireEvent.click(within(dock).getByRole("button", { name: "New chat" }));
+    expect(onNewChat).toHaveBeenCalledTimes(1);
+    expect(within(dock).getByText("1h")).toBeInTheDocument();
+    expect(within(dock).getByText("Done")).toHaveAttribute("data-tone", "done");
+  });
+
   it("a session tree at its row cap still lists every chat", () => {
     const rows = buildSessionTree({ computers: [busy(10_050)], selection: "all", chats });
     expect(rows.filter((row) => row.type === "cap")).toHaveLength(1);
