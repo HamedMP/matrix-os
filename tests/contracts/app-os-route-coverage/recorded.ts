@@ -42,6 +42,9 @@ export interface ImprecisePath { path: string; file: string; covers: string[] }
 const imprecise = (path: string, files: string[], covers: string[]): ImprecisePath[] => files.map((file) => ({ path, file, covers }));
 
 export const IMPRECISE_PATHS: readonly ImprecisePath[] = [
+  // The board client uses this base only to build the three request paths below.
+  ...imprecise("/api/projects/:p/board", ["packages/ui/src/project-board/http-client.ts"],
+    ["attachable-sessions", "members", "settings"].map((suffix) => `/api/projects/:p/board/${suffix}`)),
   ...imprecise("/api/speech", [SPEECH_WEB, SPEECH_MOBILE], ["/api/speech/capabilities", "/api/speech/transcriptions", "/api/speech/transcriptions/:p"]),
   // The full path is /apps/browser-lab/api/<endpoint>
   ...imprecise("/api/:p", ["packages/ui/src/browser/transport.ts"], BROWSER_ENDPOINTS.map((name) => `/apps/browser-lab/api/${name}`)),

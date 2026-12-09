@@ -11,6 +11,17 @@ const gateway = async (source: string, files: Record<string, string> = {}): Prom
 const FILE = "shell/src/a.ts";
 
 describe("methods of a client route", () => {
+  it("registers only the action names from a literal tuple loop", async () => {
+    const registrations = await gateway(`
+      for (const [action, archived] of [["archive", true], ["unarchive", false]] as const) {
+        app.post("/api/tasks/:id/" + action, handler);
+      }
+      app.get("/api/tasks/:id/activity", handler);`);
+    expect(methodsOf("/api/tasks/:p/activity", registrations)).toEqual(["GET"]);
+    expect(methodsOf("/api/tasks/:p/archive", registrations)).toEqual(["POST"]);
+    expect(methodsOf("/api/tasks/:p/unarchive", registrations)).toEqual(["POST"]);
+  });
+
   it("reads a closing rest parameter as every further segment", async () => {
     const { Hono } = await import("hono");
     const real = new Hono().delete("/api/grants/:target{.+}", (c) => c.text("ok"));

@@ -31,6 +31,12 @@ export function findDefinition(use: ts.Identifier): Definition | null {
 
 function searchDefinition(use: ts.Identifier): Definition | null {
   for (let scope: ts.Node | undefined = use.parent; scope; scope = scope.parent) {
+    if (ts.isForOfStatement(scope) && ts.isVariableDeclarationList(scope.initializer)) {
+      for (const declaration of scope.initializer.declarations) {
+        const binding = bound(declaration, use.text);
+        if (binding) return { kind: "binding", binding };
+      }
+    }
     if (ts.isFunctionLike(scope)) {
       for (const parameter of scope.parameters) {
         const found = bound(parameter, use.text);

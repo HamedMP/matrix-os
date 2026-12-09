@@ -107,6 +107,28 @@ function evaluateParameter(parameter: ts.ParameterDeclaration, modules: Modules,
   return calls.length > 0 ? distinct(calls.flatMap((call) => argumentValues(call, parameter, modules, outside))) : [HOLE];
 }
 
+/** Read a string column in a literal tuple loop, such as the task archive/unarchive registrations. */
+function loopStrings(binding: ts.Node): string[] {
+  if (!ts.isBindingElement(binding) || !ts.isArrayBindingPattern(binding.parent)
+    || binding.dotDotDotToken || binding.initializer) return [HOLE];
+  const declaration = binding.parent.parent;
+  if (!ts.isVariableDeclaration(declaration) || !ts.isVariableDeclarationList(declaration.parent)
+    || !(declaration.parent.flags & ts.NodeFlags.Const)) return [HOLE];
+  const loop = declaration.parent.parent;
+  if (!ts.isForOfStatement(loop)) return [HOLE];
+  const rows = ts.isAsExpression(loop.expression) ? loop.expression.expression : loop.expression;
+  if (!ts.isArrayLiteralExpression(rows)) return [HOLE];
+  const index = binding.parent.elements.indexOf(binding);
+  const values: string[] = [];
+  for (const row of rows.elements) {
+    if (!ts.isArrayLiteralExpression(row) || row.elements.slice(0, index + 1).some(ts.isSpreadElement)) return [HOLE];
+    const value = row.elements[index];
+    if (!value || !ts.isStringLiteralLike(value)) return [HOLE];
+    values.push(value.text);
+  }
+  return distinct(values);
+}
+
 /** Every string an expression can be, with `HOLE` for the parts this cannot follow. */
 export function evaluate(node: ts.Expression, modules: Modules, trail: Trail = START): string[] {
   if (trail.depth > MAX_DEPTH) return [HOLE];
@@ -128,6 +150,7 @@ export function evaluate(node: ts.Expression, modules: Modules, trail: Trail = S
   if (ts.isCallExpression(node)) return evaluateCall(node, modules, deeper);
   if (!ts.isIdentifier(node)) return [HOLE];
   const definition = findDefinition(node);
+  if (definition?.kind === "binding") return loopStrings(definition.binding);
   if (definition?.kind === "parameter") return evaluateParameter(definition.parameter, modules, deeper);
   const value = valueOf(node, modules);
   return value && !ts.isFunctionDeclaration(value) ? next(value) : [HOLE];
