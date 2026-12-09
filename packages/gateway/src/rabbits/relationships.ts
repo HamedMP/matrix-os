@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import {
-  RABBIT_RELATIONSHIP_CAP, RabbitRelationshipSchema, wouldCreateCycle, type RabbitRelationship,
+  RABBIT_RELATIONSHIP_CAP, RabbitGraphRefSchema, RabbitRelationshipSchema, wouldCreateCycle, type RabbitGraphRef, type RabbitRelationship,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
 
@@ -12,15 +12,55 @@ const toRelationship = (row: Row): RabbitRelationship | null => {
   return parsed.success ? parsed.data : null;
 };
 
+async function relationshipRows(db: Kysely<unknown> | Transaction<unknown>, ownerId: string): Promise<RabbitRelationship[]> {
+  const result = await sql<Row>`SELECT relationship_id, from_kind, from_ref, to_kind, to_ref, kind, created_at FROM rabbit_relationships
+    WHERE owner_id = ${ownerId} ORDER BY created_at LIMIT ${RABBIT_RELATIONSHIP_CAP}`.execute(db);
+  return result.rows.flatMap((row) => { const edge = toRelationship(row); return edge ? [edge] : []; });
+}
+
+/**
+ * Who a rabbit reports to (Hatch "Reports to"): its reports_to link, the oldest when the graph holds several. A link
+ * to a rabbit that is no longer live reads as none.
+ */
+export async function readReportsTo(db: Kysely<unknown> | Transaction<unknown>, ownerId: string, rabbitId: string): Promise<RabbitGraphRef | null> {
+  const result = await sql<{ to_kind: string; to_ref: string }>`
+    SELECT link.to_kind, link.to_ref FROM rabbit_relationships link
+    WHERE link.owner_id = ${ownerId} AND link.kind = 'reports_to' AND link.from_kind = 'rabbit' AND link.from_ref = ${rabbitId}
+      AND (link.to_kind = 'person' OR EXISTS (SELECT 1 FROM rabbit_profiles manager
+        WHERE manager.owner_id = link.owner_id AND manager.rabbit_id = link.to_ref AND manager.archived_at IS NULL))
+    ORDER BY link.created_at, link.relationship_id LIMIT 1`.execute(db);
+  const parsed = RabbitGraphRefSchema.safeParse(result.rows[0] ? { kind: result.rows[0].to_kind, ref: result.rows[0].to_ref } : null);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Makes `target` the one node a rabbit reports to: removes its reports_to links and adds the new one; null only
+ * removes. Runs in the caller's transaction, which must hold the owner lock (as `add` does), so the loop check and the
+ * insert cannot interleave with another link. Anything but `ok` wrote a removal the caller must roll back.
+ */
+export async function replaceReportsTo(trx: Transaction<unknown>, ownerId: string, rabbitId: string, target: RabbitGraphRef | null,
+  at: string): Promise<"ok" | "cycle" | "capacity"> {
+  await sql`DELETE FROM rabbit_relationships WHERE owner_id = ${ownerId} AND kind = 'reports_to'
+    AND from_kind = 'rabbit' AND from_ref = ${rabbitId}`.execute(trx);
+  if (target === null) return "ok";
+  const edge = { from: { kind: "rabbit" as const, ref: rabbitId }, to: target, kind: "reports_to" as const };
+  if (target.kind === "rabbit" && target.ref === rabbitId) return "cycle";
+  const count = await sql<{ count: string | number }>`SELECT count(*) AS count FROM rabbit_relationships WHERE owner_id = ${ownerId}`.execute(trx);
+  if (Number(count.rows[0]?.count ?? 0) >= RABBIT_RELATIONSHIP_CAP) return "capacity";
+  if (wouldCreateCycle(await relationshipRows(trx, ownerId), edge)) return "cycle";
+  await sql`
+    INSERT INTO rabbit_relationships (owner_id, relationship_id, from_kind, from_ref, to_kind, to_ref, kind, created_at)
+    VALUES (${ownerId}, ${`rel_${randomBytes(10).toString("hex")}`}, 'rabbit', ${rabbitId}, ${target.kind}, ${target.ref}, 'reports_to', ${at})`.execute(trx);
+  return "ok";
+}
+
 /** R.8 relationships (FR-22). Cycle check and insert share the owner lock, so concurrent adds can't close a loop. */
 export class RabbitRelationshipService {
   constructor(private readonly db: Kysely<unknown>, private readonly lockOwner: (trx: Transaction<unknown>, ownerId: string) => Promise<void>,
     private readonly now: () => Date = () => new Date()) {}
 
-  private async rows(db: Kysely<unknown> | Transaction<unknown>, ownerId: string): Promise<RabbitRelationship[]> {
-    const result = await sql<Row>`SELECT relationship_id, from_kind, from_ref, to_kind, to_ref, kind, created_at FROM rabbit_relationships
-      WHERE owner_id = ${ownerId} ORDER BY created_at LIMIT ${RABBIT_RELATIONSHIP_CAP}`.execute(db);
-    return result.rows.flatMap((row) => { const edge = toRelationship(row); return edge ? [edge] : []; });
+  private rows(db: Kysely<unknown> | Transaction<unknown>, ownerId: string): Promise<RabbitRelationship[]> {
+    return relationshipRows(db, ownerId);
   }
 
   list(ownerId: string): Promise<RabbitRelationship[]> {

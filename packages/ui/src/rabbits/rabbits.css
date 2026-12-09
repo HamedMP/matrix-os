@@ -1,5 +1,10 @@
 /* Rabbits (spec 2784, Figma 75 R.1/R.13). Colours come from theme variables and brand
    tokens passed in as --rabbit-tone; no raw hex here. */
+/* M6.10 parity: Works (custom days and times) and Reports to. */
+.matrix-rabbit-works-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; }
+.matrix-rabbit-works-days { display: flex; flex-wrap: wrap; gap: 4px; }
+.matrix-rabbit-works-days label { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; }
+.matrix-rabbit-works-custom input[type="time"], .matrix-rabbit-reports-to input { padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: inherit; }
 [data-studio-v2] :is([data-rabbits-studio], .matrix-rabbits-rail-pane) {
   --background: var(--studio-surface-base);
   --card: var(--studio-surface-raised);
@@ -282,15 +287,24 @@
 .matrix-rabbit-approval-review dl div { display: flex; gap: 6px; }
 .matrix-rabbit-approval-review dt { font-weight: 500; }
 .matrix-rabbit-approval-review dd { margin: 0; color: var(--foreground); }
-.matrix-rabbit-simple { display: flex; flex-direction: column; gap: 16px; max-width: 640px; }
-.matrix-rabbit-advanced { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; font-size: 13px; }
-.matrix-rabbit-advanced dt { font-size: 11px; color: var(--muted-foreground); }
-.matrix-rabbit-advanced dd { margin: 2px 0 0; }
+/* Live Figma R.12: two cards side by side over a full-width Advanced panel of key-value rows in monospace. */
+.matrix-rabbit-simple { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.matrix-rabbit-simple > .matrix-rabbit-section { padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; }
+.matrix-rabbit-simple > .matrix-hatch-advanced { grid-column: 1 / -1; background: var(--muted); }
+.matrix-rabbit-advanced { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; margin: 10px 0 0; font-size: 12px; }
+.matrix-rabbit-advanced div { display: contents; }
+.matrix-rabbit-advanced dt { font-weight: 500; color: var(--foreground); }
+.matrix-rabbit-advanced dd { margin: 0; font-family: var(--font-mono, ui-monospace, monospace); color: var(--muted-foreground); }
 .matrix-rabbit-advanced pre { max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
-.matrix-rabbit-needs-you { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; }
-.matrix-rabbit-needs-you h2 { margin: 0; font-size: 15px; font-weight: 500; }
-.matrix-rabbit-needs-you ul { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.matrix-rabbit-needs-you li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+/* Live Figma R.10: a raised card per need; its one fix sits in a tinted strip with the primary action on the right. */
+.matrix-rabbit-needs-you { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--card, var(--background)); box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 8%, transparent); }
+.matrix-rabbit-needs-you h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.matrix-rabbit-needs-you ul { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-needs-you li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px;
+  color: var(--primary-accent, var(--ring)); background: color-mix(in srgb, var(--primary-accent, var(--ring)) 10%, var(--background));
+}
+.matrix-rabbit-needs-you li strong { color: var(--foreground); }
 .matrix-rabbit-needs-you li p { margin: 2px 0 0; color: var(--muted-foreground); }
 .matrix-rabbit-templates { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
 .matrix-rabbit-template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 210px)); gap: 10px; margin: 0; padding: 0; list-style: none; }
@@ -312,25 +326,50 @@
 .matrix-warren-side { display: flex; flex-direction: column; gap: 10px; overflow: auto; }
 .matrix-warren-side h2 { margin: 0; font-size: 15px; font-weight: 500; }
 .matrix-warren-member { display: flex; align-items: center; gap: 8px; }
+/* Live Figma R.6: a calm card (its Move control shows on hover or keyboard focus), book-marked memory, people named in a line. */
+.matrix-warren-card [aria-label^="Move "] { opacity: 0; transition: opacity 120ms ease; }
+.matrix-warren-card:hover [aria-label^="Move "], .matrix-warren-card:focus-within [aria-label^="Move "], .matrix-warren-card [aria-label^="Move "][data-state="open"] { opacity: 1; }
+@media (hover: none) { .matrix-warren-card [aria-label^="Move "] { opacity: 1; } }
+.matrix-warren-memory, .matrix-warren-members { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.matrix-warren-memory li { display: flex; align-items: flex-start; gap: 8px; }
+.matrix-warren-memory svg, .matrix-warren-people svg { flex: none; margin-top: 2px; color: var(--muted-foreground); }
+.matrix-warren-people { display: flex; gap: 8px; margin: 0; font-size: 13px; color: var(--muted-foreground); }
 .matrix-warren-member span { margin-left: auto; font-size: 11px; color: var(--muted-foreground); }
 @container (max-width: 900px) { .matrix-warren-body { grid-template-columns: minmax(0, 1fr); } }
 .matrix-warren-stack { display: inline-flex; }
 .matrix-warren-stack > * + * { margin-left: -6px; }
 .matrix-rabbits-sidebar form input { width: calc(100% - 16px); margin: 2px 8px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
 .matrix-rabbit-relationships { display: flex; flex-direction: column; gap: 14px; padding: 20px; overflow: auto; color: var(--foreground); }
-.matrix-rabbit-graph { position: relative; flex: none; color: var(--muted-foreground); }
-.matrix-rabbit-graph-node { position: absolute; display: inline-flex; flex-direction: column; align-items: center; width: 60px; gap: 2px; font-size: 11px; color: var(--foreground); text-align: center; }
-.matrix-rabbit-graph-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted-foreground); }
-.matrix-rabbit-graph-legend li { display: inline-flex; align-items: center; gap: 6px; }
+/* Live Figma R.8: a soft graph panel, labelled edges, people as initials, and a side legend in words. */
+.matrix-rabbit-relationships-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.matrix-rabbit-graph { position: relative; flex: none; max-width: 100%; border-radius: 14px; background: var(--muted); color: var(--border); overflow: hidden; }
+.matrix-rabbit-graph-node { position: absolute; transform: translate(-50%, -24px); display: inline-flex; flex-direction: column; align-items: center; width: 110px; gap: 2px; font-size: 12px; color: var(--foreground); text-align: center; }
+.matrix-rabbit-graph-name { font-weight: 500; }
+.matrix-rabbit-graph-person { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--primary-accent, var(--ring)) 14%, var(--background)); color: var(--primary-accent, var(--ring)); font-weight: 600; }
+.matrix-rabbit-graph-edge-label { position: absolute; transform: translate(-50%, -50%); padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--background); color: var(--muted-foreground); font-size: 11px; white-space: nowrap; }
+.matrix-rabbit-graph-legend { flex: 1 1 220px; font-size: 12px; }
+.matrix-rabbit-graph-legend h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.matrix-rabbit-graph-legend dl { display: grid; gap: 6px; margin: 0; }
+.matrix-rabbit-graph-legend dl div { display: flex; align-items: center; gap: 8px; }
+.matrix-rabbit-graph-legend dt { padding: 1px 6px; border-radius: 4px; background: var(--secondary); }
+.matrix-rabbit-graph-legend dd { margin: 0; color: var(--muted-foreground); }
 .matrix-hatch-options select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
 .matrix-rabbit-routine { display: flex; flex-direction: column; gap: 12px; padding: 20px; overflow: auto; color: var(--foreground); }
-.matrix-rabbit-routine-rows { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.matrix-rabbit-routine-rows li { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; }
-.matrix-rabbit-routine-who { display: inline-flex; align-items: center; gap: 6px; }
-.matrix-rabbit-routine-track { position: relative; height: 22px; border-radius: 6px; background: var(--secondary); }
-.matrix-rabbit-routine-block { position: absolute; top: 3px; width: 6px; height: 16px; margin-left: -3px; border-radius: 3px; background: var(--muted-foreground); opacity: 0.5; }
-.matrix-rabbit-routine-block[data-active] { background: var(--foreground); opacity: 1; }
-.matrix-rabbit-routine-hours { display: flex; justify-content: space-between; margin-left: 150px; font-size: 11px; color: var(--muted-foreground); }
+/* Live Figma R.7: rows split by rules, labelled time chips, a tinted all-day chip for frequent routines, axis on top. */
+.matrix-rabbit-routine-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-routine-rows li { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 56px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.matrix-rabbit-routine-who { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.matrix-rabbit-routine-track { position: relative; height: 32px; }
+.matrix-rabbit-routine-block {
+  position: absolute; top: 2px; max-width: 30%; padding: 6px 8px; border-radius: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 12px; color: var(--primary-accent, var(--ring)); background: color-mix(in srgb, var(--primary-accent, var(--ring)) 12%, var(--background)); opacity: 0.55;
+}
+.matrix-rabbit-routine-block[data-active] { opacity: 1; }
+.matrix-rabbit-routine-block[data-frequent] { left: 0; right: 0; max-width: none; color: var(--warning, var(--destructive)); background: color-mix(in srgb, var(--warning, var(--destructive)) 12%, var(--background)); }
+.matrix-rabbit-routine-block[data-frequent] + .matrix-rabbit-routine-block { top: 2px; }
+.matrix-rabbit-routine-hours { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; font-size: 11px; color: var(--muted-foreground); }
+.matrix-rabbit-routine-axis { position: relative; height: 16px; }
+.matrix-rabbit-routine-axis span { position: absolute; transform: translateX(-50%); }
 .matrix-hatch-photo { display: flex; flex-direction: column; gap: 8px; }
 .matrix-hatch-photo-upload { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px dashed var(--border); border-radius: 10px; background: var(--secondary); color: var(--foreground); font: inherit; font-size: 13px; cursor: pointer; }
 .matrix-hatch-photo-upload:hover { background: var(--accent); }

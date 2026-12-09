@@ -8,31 +8,34 @@ import { LivePreviewCard } from "./LivePreviewCard.js";
 import { EnvironmentStep, HATCH_AUTONOMY_STEPS, PersonalityStep, PurposeStep, SkillsStep } from "./hatch-steps.js";
 import { characterPreview } from "../rabbit-format.js";
 import { hatchSettings } from "../hatch-draft-edits.js";
+import { formatReportsTo, formatWorkHours, useReportsToRabbits, type ReportsToRabbit } from "../work-schedule-fields.js";
 
 const STEP_LABEL: Record<HatchStep, string> = { purpose: "Purpose", personality: "Personality", skills: "Skills", environment: "Environment", hatch: "Hatch" };
 
-function HatchReview({ payload }: { payload: HatchDraftPayload }) {
+function HatchReview({ payload, rabbits }: { payload: HatchDraftPayload; rabbits: readonly ReportsToRabbit[] }) {
   const heading = useId();
-  const { autonomy, budget, email, slack } = hatchSettings(payload);
+  const { autonomy, budget, email, slack, workHours, reportsTo } = hatchSettings(payload);
   return <section className="matrix-hatch-step" aria-labelledby={heading}>
     <h2 id={heading}>Ready to hatch</h2>
     <dl className="matrix-rabbit-inventory">
       <div><dt>Autonomy</dt><dd>{HATCH_AUTONOMY_STEPS.find((step) => step.value === autonomy)?.label}</dd></div>
       <div><dt>Daily budget</dt><dd>{budget === null ? "No daily limit" : `$${(budget / 1_000_000).toFixed(2)}`}</dd></div>
+      <div><dt>Works</dt><dd>{formatWorkHours(workHours)}</dd></div>
+      <div><dt>Reports to</dt><dd>{formatReportsTo(reportsTo, rabbits)}</dd></div>
       {email ? <div><dt>Work email</dt><dd>{email}</dd></div> : null}
       {slack ? <div><dt>Slack</dt><dd>{slack}</dd></div> : null}
     </dl>
   </section>;
 }
 
-function StepBody({ hatch }: { hatch: ReturnType<typeof useHatchDraft> }) {
+function StepBody({ hatch, rabbits }: { hatch: ReturnType<typeof useHatchDraft>; rabbits: readonly ReportsToRabbit[] }) {
   const { step, payload, update, work } = hatch;
   switch (step) {
     case "purpose": return <PurposeStep payload={payload} update={update} />;
     case "personality": return <PersonalityStep payload={payload} update={update} />;
     case "skills": return <SkillsStep payload={payload} update={update} />;
-    case "environment": return <EnvironmentStep payload={payload} update={update} work={work} />;
-    case "hatch": return <HatchReview payload={payload} />;
+    case "environment": return <EnvironmentStep payload={payload} update={update} work={work} rabbits={rabbits} />;
+    case "hatch": return <HatchReview payload={payload} rabbits={rabbits} />;
     default: {
       const unreachable: never = step;
       return unreachable;
@@ -86,6 +89,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
   onCancel: () => void;
 }) {
   const hatch = useHatchDraft(client, templateId ? { templateId } : {});
+  const rabbits = useReportsToRabbits(client);
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
   const workBlocksNext = hatch.step === "environment" && hatch.work.invalid;
@@ -123,7 +127,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
           <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
             onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
           <fieldset className="matrix-hatch-fields" disabled={!hatch.ready || hatch.hatching || hatch.claimed || hatch.hasConflict}>
-            <StepBody hatch={hatch} />
+            <StepBody hatch={hatch} rabbits={rabbits} />
           </fieldset>
           {hatch.hasConflict ? <div className="matrix-rabbits-stale" role="alert">
             These fields changed in another window. Choose which edits to keep.

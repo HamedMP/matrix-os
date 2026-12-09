@@ -10,8 +10,9 @@ export function createBotRoutineScheduler(deps: {
   authorize(routine: BotRoutine): Promise<boolean>;
   run(routine: BotRoutine, fire: BotRoutineFire, signal: AbortSignal): Promise<RoutineRunResult>;
   /**
-   * Whether the routine's bot is paused by its owner (a paused rabbit, FR-35). The broker refuses every model and
-   * tool call of a paused bot, so starting its run would only spend the occurrence on a failed run. A held routine
+   * Whether the routine's bot is held by its owner: a paused rabbit (FR-35), or a rabbit outside the working hours
+   * its owner set. The broker refuses every model and tool call of a paused bot, so starting its run would only
+   * spend the occurrence on a failed run, and a rabbit's routines do not start outside its hours. A held routine
    * is not claimed and a held fire is not dispatched or settled: the occurrence stays as it is and runs once after
    * resume, at the first pass that finds the bot unpaused. Only that one occurrence is caught up, because claiming
    * moves the routine to its next future time. It is read before the claim, before authorization, and right before

@@ -3,6 +3,8 @@ import { DEFAULT_RABBIT_SLIDERS, compileRabbitInstructions, sliderBandPhrase, ty
 import { NeedsMeters } from "./NeedsMeters.js";
 import type { RabbitProfileFields } from "./profile-edit.js";
 import { characterPreview } from "./rabbit-format.js";
+import { AUTONOMY_LEVEL_LABEL } from "./AutonomyControl.js";
+import { formatWorkHours } from "./work-schedule-fields.js";
 
 /** R.12 Simple mode: how it behaves (two sliders) and what it needs; Advanced shows the real compiled configuration. */
 export function SimpleProfileView({ profile, edit }: { profile: RabbitProfile; edit: (fields: RabbitProfileFields) => void }) {
@@ -36,7 +38,8 @@ export function SimpleProfileView({ profile, edit }: { profile: RabbitProfile; e
           <dl className="matrix-rabbit-advanced">
             <div><dt>Model</dt><dd>Matrix AI (managed) · falls back to your own key when credit runs out</dd></div>
             <div><dt>Runs on</dt><dd>{profile.home.label}</dd></div>
-            <div><dt>Policy</dt><dd>{profile.autonomy.replace("_", " ")}{Object.keys(profile.actionOverrides).length ? ` · ${Object.keys(profile.actionOverrides).length} overrides` : ""}</dd></div>
+            <div><dt>Schedule</dt><dd>{formatWorkHours(profile.workHours)}</dd></div>
+            <div><dt>Policy</dt><dd>{AUTONOMY_LEVEL_LABEL[profile.autonomy]}{Object.keys(profile.actionOverrides).length ? ` · ${Object.keys(profile.actionOverrides).length} overrides` : ""}</dd></div>
             <div><dt>Instructions</dt><dd><pre aria-label="Compiled instructions">{characterPreview(compileRabbitInstructions({
               name: profile.name, career: profile.career, purpose: profile.purpose ?? "", aspirations: profile.aspirations,
               traitChips: profile.traitChips, sliders,

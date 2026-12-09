@@ -2,8 +2,9 @@ import { z } from "zod/v4";
 import { canonicalSafeLabel } from "#canonical-chat-primitives";
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitSummarySchema } from "#rabbits/profile";
+import { RabbitGraphRefSchema } from "#rabbits/relationships";
 import { RabbitSlidersSchema, RabbitTraitChipsSchema } from "#rabbits/traits";
-import { RabbitRoleSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
+import { RabbitRoleSchema, RabbitWorkHoursSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
 
 const Revision = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 export const RabbitAspirationSchema = z.string().trim().min(1).max(120);
@@ -23,6 +24,11 @@ export const RabbitProfileSchema = RabbitSummarySchema.extend({
   /** FR-16 per-action overrides (validated by RabbitActionOverridesSchema on write). */
   actionOverrides: z.record(z.string(), z.object({ rule: z.enum(["allow", "ask", "deny"]), thresholdMicroUsd: z.number().int().min(0).optional() }).strict()),
   pausedUntil: z.iso.datetime({ offset: true }).nullable(),
+  // Defaults let clients read profiles from computers running an older host bundle.
+  /** When the rabbit's routines may start; null is no limit. Chats the owner starts are never limited. */
+  workHours: RabbitWorkHoursSchema.nullable().default(null),
+  /** Who the rabbit reports to: its reports_to relationship, or null. Edited through PATCH, never here. */
+  reportsTo: RabbitGraphRefSchema.nullable().default(null),
 }).strict();
 export type RabbitProfile = z.infer<typeof RabbitProfileSchema>;
 export const RabbitProfileResponseSchema = z.object({ profile: RabbitProfileSchema }).strict();
@@ -39,6 +45,10 @@ export const RabbitPatchRequestSchema = z.object({
   traitChips: RabbitTraitChipsSchema.optional(),
   sliders: RabbitSlidersSchema.optional(),
   look: RabbitLookSchema.optional(),
+  /** null removes the limit. */
+  workHours: RabbitWorkHoursSchema.nullable().optional(),
+  /** Replaces the rabbit's reports_to relationship; null removes it. */
+  reportsTo: RabbitGraphRefSchema.nullable().optional(),
 }).strict().refine((value) => Object.keys(value).length > 1, { message: "An update is required" });
 export type RabbitPatchRequest = z.infer<typeof RabbitPatchRequestSchema>;
 

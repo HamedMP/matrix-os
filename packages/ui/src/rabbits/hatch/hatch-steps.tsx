@@ -11,6 +11,7 @@ import { PhotoLookPanel } from "./PhotoLookPanel.js";
 import { RabbitSelect } from "../RabbitSelect.js";
 import { RabbitWorkSection } from "../RabbitWorkSection.js";
 import type { RabbitWorkEditor } from "../use-rabbit-work-fields.js";
+import { ReportsToField, WorkHoursField, type ReportsToRabbit } from "../work-schedule-fields.js";
 
 export interface StepProps { payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }
 const label = (value: string) => value.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
@@ -136,12 +137,12 @@ export function SkillsStep({ payload, update }: StepProps) {
 }
 
 export const HATCH_AUTONOMY_STEPS = [
-  { value: "ask_all", label: "Ask me first" }, { value: "ask_risky", label: "Ask before risky steps" },
+  { value: "ask_all", label: "Ask before everything" }, { value: "ask_risky", label: "Ask before risky" },
   { value: "act_report", label: "Act and report" }, { value: "full", label: "Full autonomy" },
 ] as const;
 
 /** R.5b Environment: home computer, autonomy (4 steps) and daily budget ($0.50 steps, default $5). */
-export function EnvironmentStep({ payload, update, work }: StepProps & { work: RabbitWorkEditor }) {
+export function EnvironmentStep({ payload, update, work, rabbits = [] }: StepProps & { work: RabbitWorkEditor; rabbits?: readonly ReportsToRabbit[] }) {
   const budget = payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd;
   return (
     <div className="matrix-hatch-step">
@@ -164,6 +165,8 @@ export function EnvironmentStep({ payload, update, work }: StepProps & { work: R
             if (Number.isFinite(micro) && micro >= 0) update({ dailyBudgetMicroUsd: micro });
           }} />
       </label>
+      <WorkHoursField value={payload.workHours ?? null} onChange={(workHours) => update({ workHours })} />
+      <ReportsToField value={payload.reportsTo ?? null} rabbits={rabbits} onChange={(reportsTo) => update({ reportsTo })} />
       <RabbitWorkSection work={work} />
     </div>
   );

@@ -21,6 +21,7 @@ function client(update: (patch: RabbitPatchRequest) => Promise<RabbitMutation>) 
   const call = (_rabbitId: string, patch: RabbitPatchRequest) => update(patch);
   return {
     profile: vi.fn(async () => profile(3)),
+    list: vi.fn(async () => ({ rabbits: [], nextCursor: null, asOf: at })),
     lifeEvents: vi.fn(async () => [{ kind: "hatched" as const, at, label: "Hatched" }]),
     skills: vi.fn(async () => [{ area: "Frontend", level: 1, progress: 0, points: 0, caption: null }]),
     needsYou: vi.fn(async () => []),
@@ -226,14 +227,30 @@ describe("Rabbit profile work fields", () => {
   });
 });
 
+describe("AutonomyControl matches live Figma R.11", () => {
+  it("uses the R.11 labels and offers Never, which saves a Deny rule", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { actionOverrides: { push_main: { rule: "deny" } } }) }));
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByRole("combobox", { name: "Merge a PR" });
+    expect(screen.getAllByRole("radio").map((radio) => radio.textContent))
+      .toEqual(["Ask before everything", "Ask before risky", "Act and report", "Full autonomy"]);
+    expect(screen.getByRole("combobox", { name: "Message people outside the team" })).toBeTruthy();
+    await chooseOption("Push to main", "Never");
+    await act(async () => { await Promise.resolve(); });
+    expect(setAutonomy).toHaveBeenCalledWith("bot_0123456789abcdef", expect.objectContaining({ overrides: { push_main: { rule: "deny" } } }));
+  });
+});
+
 describe("AutonomyControl (R.11)", () => {
   it("sets the level and a merge override through the human-only route", async () => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
     const setAutonomy = vi.fn(async () => ({ ok: true as const, profile: profile(4, { autonomy: "act_report", actionOverrides: { merge_pr: { rule: "ask" } } }) }));
     (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
-    await screen.findByRole("combobox", { name: "Merge a pull request" });
-    await chooseOption("Merge a pull request", "Ask");
+    await screen.findByRole("combobox", { name: "Merge a PR" });
+    await chooseOption("Merge a PR", "Ask before");
     await act(async () => { await Promise.resolve(); });
     expect(setAutonomy).toHaveBeenCalledWith("bot_0123456789abcdef", { baseRevision: 3, autonomy: "act_report", overrides: { merge_pr: { rule: "ask" } } });
     expect(await screen.findByText(/Act and report/, { selector: "[role=radio][aria-checked=true]" })).toBeTruthy();
@@ -250,9 +267,9 @@ describe("quick changes and failed saves (round 2)", () => {
     });
     (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
-    await screen.findByRole("combobox", { name: "Merge a pull request" });
-    await chooseOption("Merge a pull request", "Ask");
-    await chooseOption("Push to main", "Ask");
+    await screen.findByRole("combobox", { name: "Merge a PR" });
+    await chooseOption("Merge a PR", "Ask before");
+    await chooseOption("Push to main", "Ask before");
     await act(async () => { await vi.runAllTimersAsync(); });
     expect(setAutonomy.mock.calls.at(-1)![1].overrides).toEqual({ merge_pr: { rule: "ask" }, push_main: { rule: "ask" } });
   });

@@ -28,4 +28,23 @@ describe("RelationshipsGraph (R.8)", () => {
     expect(add).toHaveBeenCalledWith({ fromRabbitId: scout.rabbitId, toRabbitId: pixel.rabbitId, kind: "hands_off_to" });
     expect(screen.getByRole("alert").textContent).toContain("That would make a loop");
   });
+
+  it("draws people and their links too, labels each edge, and leaves unlinked rabbits off the graph (live Figma R.8)", async () => {
+    const quill = rabbit("bot_cccccccccccccccc", "Quill");
+    const edge = (n: number, from: object, to: object, kind: string) => ({ relationshipId: `rel_000000000000000${n}`, from, to, kind, createdAt: at });
+    const client = { relationships: { remove: vi.fn(), add: vi.fn(), list: vi.fn(async () => [
+      edge(1, { kind: "rabbit", ref: pixel.rabbitId }, { kind: "person", ref: "Hamed" }, "reports_to"),
+      edge(2, { kind: "rabbit", ref: pixel.rabbitId }, { kind: "rabbit", ref: scout.rabbitId }, "works_with"),
+      edge(3, { kind: "rabbit", ref: pixel.rabbitId }, { kind: "person", ref: "Yuhan" }, "reviews"),
+    ]) } } as unknown as RabbitsClient;
+    render(<RelationshipsGraph client={client} rabbits={[pixel, scout, quill]} onBack={() => undefined} />);
+    expect(await screen.findByText(/Pixel reports to Hamed/)).toBeTruthy();
+    expect(screen.getByText(/Pixel reviews Yuhan/)).toBeTruthy();
+    const graph = screen.getByRole("img", { name: /Relationships graph/ });
+    const nodes = [...graph.querySelectorAll(".matrix-rabbit-graph-node")].map((node) => node.getAttribute("data-node"));
+    expect(nodes.sort()).toEqual(["person:Hamed", "person:Yuhan", `rabbit:${pixel.rabbitId}`, `rabbit:${scout.rabbitId}`].sort());
+    expect([...graph.querySelectorAll(".matrix-rabbit-graph-edge-label")].map((label) => label.textContent).sort()).toEqual(["reports to", "reviews", "works with"]);
+    // R.8 side legend explains each kind in words.
+    expect(screen.getByText("Who it answers to")).toBeTruthy();
+  });
 });

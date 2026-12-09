@@ -39,7 +39,7 @@ export function RabbitCard({ rabbit, now, stale = false, onOpen, onIntent, menu 
         <RabbitAvatar look={rabbit.look} size={48} />
         <div className="matrix-rabbit-card-title">
           <span className="matrix-rabbit-card-name">{rabbit.name}</span>
-          <span className="matrix-rabbit-card-role">{rabbit.isMatrixRabbit ? `${rabbit.career} · everywhere` : rabbit.career}</span>
+          <span className="matrix-rabbit-card-role">{rabbit.career}</span>
         </div>
         <RabbitStatePill status={rabbit.status} now={now} />
         {menu ? <RabbitMenu rabbit={rabbit} actions={menu} open={menuOpen} onOpenChange={setMenuOpen} /> : null}

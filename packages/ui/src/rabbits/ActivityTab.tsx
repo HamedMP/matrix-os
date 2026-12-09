@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RabbitRun, RabbitRunDetail, RabbitRunStep } from "@matrix-os/contracts/rabbits";
 import { ApprovalReview } from "./ApprovalReview.js";
+import { LoadError } from "./LoadError.js";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
 
 const TRIGGER = { chat: "Chat", schedule: "Schedule", hand_off: "Hand-off" } as const;
@@ -73,7 +74,7 @@ function RunDetails({ client, rabbitId, taskId, onClose, onDecided, onOpenChat }
         <button type="button" className="matrix-rabbit-back" aria-label="Close run details" onClick={onClose}>Close</button>
       </header>
       {!detail && !failed ? <p className="matrix-rabbit-empty-line">Loading…</p> : null}
-      {failed ? <p className="matrix-rabbit-empty-line" role="alert">This run couldn't load.</p> : null}
+      {failed ? <LoadError message="This run couldn't load." onRetry={() => { setFailed(false); setGeneration((value) => value + 1); }} /> : null}
       {detail ? <>
         {detail.steps.length === 0 ? <p className="matrix-rabbit-empty-line">No tool steps in this run.</p> : (
           <ol className="matrix-rabbit-run-steps">
@@ -111,6 +112,7 @@ export function ActivityTab({ client, rabbitId, onOpenChat }: { client: RabbitsC
   const [selected, setSelected] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
   const openers = useRef(new Map<string, HTMLButtonElement>());
+  const firstPage = useRef(false);
   useEffect(() => {
     let cancelled = false;
     client.activity(rabbitId).then(
@@ -123,7 +125,8 @@ export function ActivityTab({ client, rabbitId, onOpenChat }: { client: RabbitsC
           const known = new Set(current.map((run) => run.taskId));
           return [...page.runs.filter((run) => !known.has(run.taskId)), ...current.map((run) => fresh.get(run.taskId) ?? run)];
         });
-        if (generation === 0) setCursor(page.nextCursor);
+        // The first successful page owns the cursor; later reloads (after a decision) only refresh the rows.
+        if (!firstPage.current) { firstPage.current = true; setCursor(page.nextCursor); }
       },
       (error: unknown) => {
         console.warn("[rabbits] activity unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -151,7 +154,7 @@ export function ActivityTab({ client, rabbitId, onOpenChat }: { client: RabbitsC
       setLoadingMore(false);
     }
   };
-  if (failed && runs === null) return <p className="matrix-rabbit-empty-line">Activity couldn't load.</p>;
+  if (failed && runs === null) return <LoadError message="Activity couldn't load." onRetry={() => { setFailed(false); setGeneration((value) => value + 1); }} />;
   if (runs === null) return null;
   if (runs.length === 0) return <p className="matrix-rabbit-empty-line">No runs yet.</p>;
   return (

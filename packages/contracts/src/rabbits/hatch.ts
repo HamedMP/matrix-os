@@ -4,9 +4,10 @@ import { canonicalSafeLabel } from "#canonical-chat-primitives";
 import { RabbitIdSchema } from "#rabbits/ids";
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitAspirationSchema, RabbitPurposeSchema } from "#rabbits/patch";
+import { RabbitGraphRefSchema } from "#rabbits/relationships";
 import { RabbitTemplateIdSchema } from "#rabbits/templates";
 import { RabbitSlidersSchema, RabbitTraitChipsSchema } from "#rabbits/traits";
-import { RabbitRoleSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
+import { RabbitRoleSchema, RabbitWorkHoursSchema, RabbitWorkIdentitySchema } from "#rabbits/work";
 
 /** FR-6: Purpose → Personality → Skills → Environment → Hatch. */
 export const HATCH_STEPS = ["purpose", "personality", "skills", "environment", "hatch"] as const;
@@ -41,6 +42,10 @@ export const HatchDraftPayloadSchema = z.object({
   homeDedicated: z.boolean().optional(),
   autonomy: RabbitAutonomySchema.optional(),
   dailyBudgetMicroUsd: RabbitDailyBudgetSchema.nullable().optional(),
+  /** "Works": when the rabbit's routines may start; null or omitted means any time. */
+  workHours: RabbitWorkHoursSchema.nullable().optional(),
+  /** "Reports to": a person (free text) or one of the owner's rabbits; saved as the rabbit's reports_to relationship. */
+  reportsTo: RabbitGraphRefSchema.nullable().optional(),
 }).strict().refine((value) => new TextEncoder().encode(JSON.stringify(value)).length <= 32 * 1024, { message: "Draft is too large" });
 export type HatchDraftPayload = z.infer<typeof HatchDraftPayloadSchema>;
 

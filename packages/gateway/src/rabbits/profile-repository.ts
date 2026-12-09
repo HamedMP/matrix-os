@@ -1,7 +1,9 @@
-import { sql, type Kysely } from "kysely";
-import type { RabbitLook, RabbitSliders, RabbitWorkIdentity } from "@matrix-os/contracts/rabbits";
+import { sql, type Kysely, type Transaction } from "kysely";
+import type { RabbitGraphRef, RabbitLook, RabbitSliders, RabbitWorkHours, RabbitWorkIdentity } from "@matrix-os/contracts/rabbits";
+import { readReportsTo } from "./relationships.js";
 
 export interface RabbitDetailRow {
+  work_hours: unknown;
   pronouns: string | null;
   purpose: string | null;
   aspirations: string[];
@@ -16,6 +18,7 @@ export interface RabbitProfileFields {
   career?: string;
   role?: string | null;
   workIdentity?: RabbitWorkIdentity | null;
+  workHours?: RabbitWorkHours | null;
   purpose?: string | null;
   aspirations?: string[];
   traitChips?: string[];
@@ -63,11 +66,36 @@ const MAX_BLOCK_HASHES = 8;
 export class RabbitProfileRepository {
   constructor(private readonly db: Kysely<unknown>) {}
 
+  /** For an edit that writes more than the profile row (the reports-to link): pass the transaction to `patch`. */
+  transaction<T>(work: (trx: Transaction<unknown>) => Promise<T>): Promise<T> {
+    return this.db.transaction().execute(work);
+  }
+
   async detail(ownerId: string, rabbitId: string): Promise<RabbitDetailRow | null> {
     const result = await sql<RabbitDetailRow>`
-      SELECT pronouns, purpose, aspirations, trait_chips, sliders, autonomy, action_overrides FROM rabbit_profiles
+      SELECT pronouns, purpose, aspirations, trait_chips, sliders, autonomy, action_overrides, work_hours FROM rabbit_profiles
       WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL`.execute(this.db);
     return result.rows[0] ?? null;
+  }
+
+  /** Who the rabbit reports to: see `readReportsTo`. */
+  reportsTo(ownerId: string, rabbitId: string): Promise<RabbitGraphRef | null> {
+    return readReportsTo(this.db, ownerId, rabbitId);
+  }
+
+  /**
+   * Whether this database knows the zone name. The routine scheduler evaluates working hours in SQL, where an unknown
+   * zone is an error, so a zone is stored only after the database itself has accepted it.
+   */
+  async knowsTimeZone(zone: string): Promise<boolean> {
+    try {
+      await sql`SELECT now() AT TIME ZONE ${zone}`.execute(this.db);
+      return true;
+    } catch (error: unknown) {
+      // invalid_parameter_value: "time zone … not recognized".
+      if (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "22023") return false;
+      throw error;
+    }
   }
 
   /**
@@ -75,8 +103,11 @@ export class RabbitProfileRepository {
    * same statement, so a crash or a failed agent write after it always leaves the gap on record.
    */
   async patch(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields, at: string,
-    character?: RabbitCharacterEdit): Promise<WriteOutcome<{ revision: number }>> {
+    character?: RabbitCharacterEdit, db: Kysely<unknown> | Transaction<unknown> = this.db): Promise<WriteOutcome<{ revision: number }>> {
     const sets = [
+      sql`revision = revision + 1`,
+      sql`updated_at = ${at}`,
+      fields.workHours !== undefined ? sql`work_hours = ${fields.workHours === null ? null : JSON.stringify(fields.workHours)}::jsonb` : null,
       character ? sql`instructions_pending_revision = revision + 1` : null,
       character?.blockHashes ? sql`character_block_hashes = COALESCE(character_block_hashes, ${character.blockHashes}::text[])` : null,
       fields.pronouns !== undefined ? sql`pronouns = ${fields.pronouns}` : null,
@@ -95,15 +126,15 @@ export class RabbitProfileRepository {
       fields.actionOverrides !== undefined ? sql`action_overrides = ${JSON.stringify(fields.actionOverrides)}::jsonb` : null,
     ].filter((value) => value !== null);
     const result = await sql<{ revision: number | string }>`
-      UPDATE rabbit_profiles SET ${sql.join(sets)}, revision = revision + 1, updated_at = ${at}
+      UPDATE rabbit_profiles SET ${sql.join(sets)}
       WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL AND revision = ${baseRevision}
-      RETURNING revision`.execute(this.db);
+      RETURNING revision`.execute(db);
     if (result.rows[0]) return { kind: "ok", row: { revision: Number(result.rows[0].revision) } };
-    return (await this.exists(ownerId, rabbitId)) ? { kind: "conflict" } : { kind: "not_found" };
+    return (await this.exists(ownerId, rabbitId, db)) ? { kind: "conflict" } : { kind: "not_found" };
   }
 
-  async exists(ownerId: string, rabbitId: string): Promise<boolean> {
-    const result = await sql`SELECT 1 FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL`.execute(this.db);
+  async exists(ownerId: string, rabbitId: string, db: Kysely<unknown> | Transaction<unknown> = this.db): Promise<boolean> {
+    const result = await sql`SELECT 1 FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL`.execute(db);
     return result.rows.length > 0;
   }
 

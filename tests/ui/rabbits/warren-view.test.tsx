@@ -25,6 +25,12 @@ describe("WarrenView (R.6)", () => {
     expect(screen.getByText("Warren · 0 rabbits, 2 people")).toBeTruthy();
   });
 
+  it("names the people in the warren under Members, as live Figma R.6 does", async () => {
+    const client = { warrens: { get: vi.fn(async () => warren({ members: [{ kind: "person", ref: "Hamed" }, { kind: "person", ref: "Yuhan" }] })) } } as unknown as RabbitsClient;
+    render(<WarrenView client={client} warrenId="wrn_0123456789abcdef" rabbits={[]} onBack={() => undefined} />);
+    expect(await screen.findByText("Hamed and Yuhan are in this warren")).toBeTruthy();
+  });
+
   it("moves a card at once and sends the move against its revision", async () => {
     const moveCard = vi.fn(async () => ({ cardId: "wcd_0123456789abcdef", title: "Draft notes for 0.1.33", column: "doing", rank: 1, assignee: null, revision: 2, updatedAt: at }));
     const client = { warrens: { get: vi.fn(async () => warren()), moveCard } } as unknown as RabbitsClient;

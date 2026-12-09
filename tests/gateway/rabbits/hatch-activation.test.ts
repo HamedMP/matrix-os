@@ -145,6 +145,32 @@ describe("Hatch activation", () => {
     expect((await h.request("/api/rabbits/resolve-handle?handle=pixel")).status).toBe(200);
   });
 
+  it("commits working hours and the reports-to link with the activation, and leaves neither when it fails", async () => {
+    const h = await setup();
+    const workHours = { days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", tz: "Europe/Stockholm" };
+    const created = await h.request("/api/rabbits/drafts", "POST", { clientRequestId: "req_hours_draft",
+      payload: { name: "Pixel", purpose: "Summarize today's notes", workHours, reportsTo: { kind: "person", ref: "Sam" } } });
+    const draft = HatchDraftResponseSchema.parse(await created.json()).draft;
+    const path = `/api/rabbits/drafts/${draft.draftId}/hatch`;
+    const request = { baseRevision: draft.revision, clientRequestId: "req_hatch_hours" };
+    const saved = async () => ({
+      hours: (await sql<{ work_hours: unknown }>`SELECT work_hours FROM rabbit_profiles WHERE owner_id = ${OWNER} AND NOT is_matrix_rabbit`.execute(h.db)).rows,
+      links: (await sql<{ from_ref: string; to_kind: string; to_ref: string; kind: string }>`
+        SELECT from_ref, to_kind, to_ref, kind FROM rabbit_relationships WHERE owner_id = ${OWNER}`.execute(h.db)).rows,
+    });
+    h.faults.abortActivation = true;
+    expect((await h.request(path, "POST", request)).status).toBe(503);
+    expect(await saved()).toEqual({ hours: [], links: [] });
+    h.faults.abortActivation = false;
+    const retried = await h.request(path, "POST", request);
+    expect(retried.status).toBe(200);
+    const { rabbitId } = HatchCommitResponseSchema.parse(await retried.json());
+    expect(await saved()).toEqual({ hours: [{ work_hours: workHours }], links: [{ from_ref: rabbitId, to_kind: "person", to_ref: "Sam", kind: "reports_to" }] });
+    // A replay of the finished hatch adds no second link.
+    expect((await h.request(path, "POST", request)).status).toBe(200);
+    expect((await saved()).links).toHaveLength(1);
+  });
+
   it("keeps a draft whose reserved rabbit was never finished through Start over and expiry, until its hatch settles (Codex P1)", async () => {
     const h = await setup();
     const draft = await h.createDraft();

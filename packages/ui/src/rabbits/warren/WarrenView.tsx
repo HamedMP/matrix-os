@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { WARREN_COLUMNS, type RabbitSummary, type Warren, type WarrenCard, type WarrenColumn } from "@matrix-os/contracts/rabbits";
+import { BookOpen, Users } from "lucide-react";
 import { RabbitAvatar } from "../RabbitAvatar.js";
+import { LoadError } from "../LoadError.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
 import { RabbitSelect } from "../RabbitSelect.js";
 
@@ -19,6 +21,12 @@ function Card({ card, rabbits, onMove, busy }: { card: WarrenCard; rabbits: read
       <RabbitSelect label={`Move ${card.title}`} value={card.column} options={COLUMN_OPTIONS} disabled={busy} onChange={onMove} />
     </li>
   );
+}
+
+/** R.6 "Hamed and Yuhan are in this warren": people members named in one line. */
+function peopleLine(names: readonly string[]): string {
+  const list = names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `${list} ${names.length === 1 ? "is" : "are"} in this warren`;
 }
 
 /** R.6 Warren: a board (Up next, Doing, Waiting on people, Done today), shared memory and members. */
@@ -105,10 +113,11 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
 
   if (!warren) {
     return <div className="matrix-rabbit-profile"><button type="button" className="matrix-rabbit-back" onClick={onBack}>Back to rabbits</button>
-      {error ? <div className="matrix-rabbits-error" role="alert"><p>{error}</p><button type="button" onClick={reload}>Retry</button></div> : null}</div>;
+      {error ? <LoadError message={error} onRetry={() => { setError(null); reload(); }} /> : null}</div>;
   }
   const memberIds = new Set(warren.rabbitIds);
   const members = rabbits.filter((rabbit) => memberIds.has(rabbit.rabbitId));
+  const people = warren.members.filter((member) => member.kind === "person").map((member) => member.ref);
   const candidates = rabbits.filter((rabbit) => !memberIds.has(rabbit.rabbitId));
   return (
     <div className="matrix-warren">
@@ -138,11 +147,12 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
         </div>
         <aside className="matrix-warren-side">
           <h2>Shared memory</h2>
-          <ul className="matrix-rabbit-events">{warren.memory.map((item) => <li key={item.itemId}>{item.text}</li>)}</ul>
+          <ul className="matrix-warren-memory">{warren.memory.map((item) => <li key={item.itemId}><BookOpen aria-hidden="true" size={14} />{item.text}</li>)}</ul>
           <form onSubmit={addMemory}><input aria-label="Add to shared memory" placeholder="Add something everyone should know" maxLength={500} value={newMemory} onChange={(event) => setNewMemory(event.target.value)} /></form>
           <h2>Members</h2>
           {members.length === 0 ? <p className="matrix-rabbit-empty-line">No rabbits yet.</p> : null}
-          <ul className="matrix-rabbit-events">{members.map((rabbit) => <li key={rabbit.rabbitId} className="matrix-warren-member"><RabbitAvatar look={rabbit.look} size={20} />{rabbit.name}<span>{rabbit.career}</span></li>)}</ul>
+          <ul className="matrix-warren-members">{members.map((rabbit) => <li key={rabbit.rabbitId} className="matrix-warren-member"><RabbitAvatar look={rabbit.look} size={24} />{rabbit.name}<span>{rabbit.career}</span></li>)}</ul>
+          {people.length ? <p className="matrix-warren-people"><Users aria-hidden="true" size={14} />{peopleLine(people)}</p> : null}
         </aside>
       </div>
     </div>

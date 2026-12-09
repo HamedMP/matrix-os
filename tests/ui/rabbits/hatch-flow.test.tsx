@@ -16,6 +16,7 @@ function draftServer(options: { existing?: boolean; hatchRequestId?: string } = 
   const updates: Array<{ baseRevision: number; payload?: HatchDraftPayload; step?: string }> = [];
   let live = options.existing ?? false;
   const client = {
+    list: vi.fn(async () => ({ rabbits: [], nextCursor: null, asOf: at })),
     drafts: {
       list: vi.fn(async () => live ? [draft] : []),
       discard: vi.fn(async () => { live = false; }),
@@ -286,7 +287,7 @@ describe("HatchFlow (R.3–R.5c)", () => {
     for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await act(async () => { await Promise.resolve(); });
     const review = within(screen.getByRole("region", { name: "Ready to hatch" }));
-    expect(review.getByText("Ask before risky steps")).toBeTruthy();
+    expect(review.getByText("Ask before risky")).toBeTruthy();
     server.otherWindow({ autonomy: "full" });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
     expect(server.client.drafts.hatch).not.toHaveBeenCalled();

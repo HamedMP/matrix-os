@@ -72,7 +72,7 @@ import type { ScopeRuntimeHost } from "../scope-runtime-host/index.js";
 import { createPrivateBotAdmission } from "../bots/admission.js";
 import { BotBrokerActionError, createBotBrokerActions, registerBotBroker, type BotToolDispatcher } from "../bots/broker-actions.js";
 import { createRabbitActionGate, createRabbitPauseCheck } from "../rabbits/action-gate.js";
-import { createRabbitActionPolicy, createRabbitPauseHold, createRabbitPauseReader } from "../rabbits/action-policy.js";
+import { createRabbitActionPolicy, createRabbitPauseHold, createRabbitPauseReader, createRabbitRoutineHoldReader } from "../rabbits/action-policy.js";
 import { envRabbitFeatureGate } from "../rabbits/feature-gate.js";
 import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
 import { createRabbitInstructionAdmission, type RabbitInstructionAdmission } from "../rabbits/profile-service.js";
@@ -316,10 +316,13 @@ export async function startBots(options: {
   // TODO(D25)). The broker and the dispatch wrapper below check before a tool starts; each concrete tool with slow
   // work of its own (integration call, GitHub action, file write) also gets `assertEffect` as its last check.
   const rabbitActionGate = createRabbitActionGate(createRabbitActionPolicy(db), rabbitGate);
-  // The scheduler reads the pause twice over: `paused` before it claims or authorizes, and `pauseHold` inside the
-  // repository's own scans and dispatch transaction, where the pause and the occurrence are decided together.
+  // The scheduler reads the hold twice over: `paused` before it claims or authorizes, and `pauseHold` inside the
+  // repository's own scans and dispatch transaction, where the hold and the occurrence are decided together. Its
+  // hold is the pause plus the rabbit's working hours; the broker gate above reads the pause alone, so working hours
+  // never stop a chat or task the owner starts.
   const routines=createBotRoutineExecution({db,transact,approvals:routineApprovals,available:()=>Boolean(options.host?.available),
-    paused:createRabbitPauseCheck(rabbitGate),pauseHold:createRabbitPauseHold(rabbitGate),now:options.now});
+    paused:createRabbitPauseCheck({enabled:rabbitGate.enabled,paused:createRabbitRoutineHoldReader(db)}),
+    pauseHold:createRabbitPauseHold(rabbitGate),now:options.now});
   // A run never starts on instructions a saved character edit has not reached yet. Built here from the profile
   // repository alone; the rabbits module connects its sync through `BotServices.rabbitInstructions` when it starts.
   const rabbitInstructions = createRabbitInstructionAdmission({ enabled: rabbitGate.enabled,

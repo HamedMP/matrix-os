@@ -333,6 +333,7 @@ describe("instructions sync is recorded and retried", () => {
         lockOwner: (trx, ownerId) => lockChatAgentOwner(trx as never, { type: "personal", ownerId }),
       }),
       repository: new RabbitProfileRepository(db),
+      lockOwner: (trx, ownerId) => lockChatAgentOwner(trx as never, { type: "personal", ownerId }),
       now: () => new Date(clock),
       agents: {
         get: (o, agentId) => h.agents.get(o, agentId),

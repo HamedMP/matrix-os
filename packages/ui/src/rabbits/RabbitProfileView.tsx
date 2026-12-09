@@ -14,6 +14,7 @@ import { RabbitStatePill } from "./RabbitStatePill.js";
 import { RabbitWorkSection } from "./RabbitWorkSection.js";
 import { AtSign, Cloud, Laptop, Mail, Server } from "lucide-react";
 import type { RabbitsClient } from "./rabbits-client.js";
+import { ReportsToField, WorkHoursField, useReportsToRabbits } from "./work-schedule-fields.js";
 import { useRabbitProfile } from "./use-rabbit-profile.js";
 import type { RabbitProfileFields } from "./profile-edit.js";
 
@@ -166,6 +167,16 @@ function SaveNotice({ state }: { state: ProfileState }) {
   ) : null;
 }
 
+/** M6.10 parity on the profile: Works and Reports to, saved like every other profile field (optimistic, revision-checked). */
+function WorkScheduleFields({ profile, client, edit }: { profile: RabbitProfile; client: RabbitsClient; edit: (fields: RabbitProfileFields) => void }) {
+  const rabbits = useReportsToRabbits(client, profile.rabbitId);
+  return <>
+    <WorkHoursField value={profile.workHours ?? null} onChange={(workHours) => edit({ workHours })} />
+    <ReportsToField key={profile.reportsTo ? `${profile.reportsTo.kind}:${profile.reportsTo.ref}` : "none"} value={profile.reportsTo ?? null}
+      rabbits={rabbits} onChange={(reportsTo) => edit({ reportsTo })} />
+  </>;
+}
+
 function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProfile; state: ProfileState; client: RabbitsClient; rabbitId: string }) {
   return (
     <div className="matrix-rabbit-profile-columns">
@@ -186,6 +197,7 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
         {profile.isMatrixRabbit ? null : (
           <RabbitWorkSection work={state.work}>
             <p className="matrix-rabbit-caption">{profile.home.dedicated && profile.home.computerId ? "Own computer" : "Shared computer"}</p>
+            <WorkScheduleFields profile={profile} client={client} edit={state.edit} />
           </RabbitWorkSection>
         )}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
