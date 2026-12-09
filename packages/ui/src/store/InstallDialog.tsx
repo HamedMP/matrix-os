@@ -6,6 +6,7 @@ import {
   type StoreConnection,
   type StoreInstallJob,
   type StoreInstallPlan,
+  type StoreInstallSource,
   type StoreListingView,
   type StoreWorksWith,
 } from "@matrix-os/contracts/store";
@@ -22,6 +23,8 @@ const POLL_HEALTHY: { failures: number; stalled: boolean } = { failures: 0, stal
 
 export interface InstallDialogProps {
   listing: StoreListingView;
+  /** Where in the Store the owner pressed Get (reported for the publisher's "where installs came from"). */
+  source?: StoreInstallSource;
   client: StoreClient;
   port: Pick<StorePort, "connect" | "iconUrl" | "updateSystem">;
   inventory: StoreConnection[] | null | undefined;
@@ -275,7 +278,7 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
   );
 }
 
-export function InstallDialog({ listing, client, port, inventory, refreshInventory, onInstalled, onOpen, onClose, onBackgroundJob }: InstallDialogProps) {
+export function InstallDialog({ listing, source, client, port, inventory, refreshInventory, onInstalled, onOpen, onClose, onBackgroundJob }: InstallDialogProps) {
   const [plan, setPlan] = useState<StoreInstallPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [step, setStep] = useState<InstallStep | null>(null);
@@ -385,7 +388,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
   const install = () => {
     if (!plan) return;
     setStarting(true);
-    client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skipped.map(s => s.id), shareWithOrg: false }).then(
+    client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skipped.map(s => s.id), shareWithOrg: false, ...(source ? { source } : {}) }).then(
       next => {
         if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
         if (closedRef.current) {

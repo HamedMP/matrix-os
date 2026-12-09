@@ -6,8 +6,10 @@ import {
   type StoreCategoryId,
   type StoreHome,
   type StoreInstallJob,
+  type StoreInstallSource,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
+import { storeInstallSource } from "./store-install-source.js";
 import { StoreDiscover, StoreSectionPage, type StoreHomeSectionKey } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
 import { StoreInstalledToast, type StoreInstalledAnnouncement } from "./StoreInstalledToast.js";
@@ -304,7 +306,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const [route, setRoute] = useState<Route>(() => initialRoute(initialView, initialListingId));
   const [home, retryHome] = useStoreLoad("home", signal => client.home(signal));
   const [inventory, refreshInventory] = useStoreLoad("inventory", signal => client.connections(signal));
-  const [installing, setInstalling] = useState<StoreListingView | null>(null);
+  const [installing, setInstalling] = useState<{ listing: StoreListingView; source: StoreInstallSource } | null>(null);
   // R-OR-1: the <Org> store tab appears for org members only.
   const [orgs] = useStoreLoad("orgs", signal => client.orgs(signal));
   const [listingRevision, setListingRevision] = useState(0);
@@ -327,9 +329,9 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   const select = (listing: StoreListingView) => setRoute(current => ({ kind: "listing", id: listing.id, from: current.kind === "listing" ? current.from : current }));
   const actions = {
     onSelect: select,
-    onGet: (listing: StoreListingView) => {
+    onGet: (listing: StoreListingView, source?: StoreInstallSource) => {
       rememberIcon(listing.id, iconUrl(listing));
-      setInstalling(listing);
+      setInstalling({ listing, source: source ?? storeInstallSource(route, initialListingId) });
     },
     onOpen: (listing: StoreListingView) => { if (listing.launchPath) port.openApp(listing.launchPath, listing.name); },
     // R-ER-4: a release this computer is too old for offers the host's system update, when it has one.
@@ -347,7 +349,8 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
       </main>
       {installing ? (
         <InstallDialog
-          listing={installing}
+          listing={installing.listing}
+          source={installing.source}
           client={client}
           port={port}
           inventory={inventoryValue}

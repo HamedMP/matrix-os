@@ -233,7 +233,15 @@ export function createStoreClient(port: StorePort): StoreClient {
     search: async (query, signal) => parse(StoreSearchPageSchema, await port.search(query, signal)),
     listing: async (id, signal) => parse(StoreListingViewSchema, await port.listing(id, signal)),
     installPlan: async (listingId, signal) => parse(StoreInstallPlanSchema, await port.installPlan(listingId, signal)),
-    installStart: async body => parse(StoreInstallJobSchema, await port.installStart(body)),
+    // An older gateway refuses the optional `source` (strict schema): the install is retried once without it.
+    installStart: async body => {
+      try { return parse(StoreInstallJobSchema, await port.installStart(body)); }
+      catch (error) {
+        if (!(error instanceof StoreRequestError) || error.code !== "invalid_request" || body.type !== "start" || !("source" in body)) throw error;
+        const { source: _source, ...withoutSource } = body;
+        return parse(StoreInstallJobSchema, await port.installStart(withoutSource));
+      }
+    },
     installJob: async (jobId, signal) => parse(StoreInstallJobSchema, await port.installJob(jobId, signal)),
     async connections(signal) {
       try {

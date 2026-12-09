@@ -40,7 +40,7 @@ function harness(installJob: () => Promise<StoreInstallJob>, installed: () => Pr
   const calls: number[] = [];
   const port = {
     iconUrl: () => "", connect: async () => "connected" as const,
-    installPlan: async () => plan, installStart: async () => running,
+    installPlan: async () => plan, installStart: vi.fn(async () => running),
     installJob: vi.fn(async () => { calls.push(Date.now()); return installJob(); }),
     installed: vi.fn(installed),
   };
@@ -201,5 +201,18 @@ describe("an install the Matrix Store paused", () => {
     expect(within(dialog).getByRole("heading", { name: "Notes didn't install · Nothing was changed on Maya's Matrix. The Matrix Store is paused right now. Try again later." })).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Done" })).toBeTruthy();
+  });
+});
+
+// Codex r8 P1-6: the dialog starts the install with where Get was pressed.
+describe("the install start says where it came from", () => {
+  it("sends the dialog's source with the start", async () => {
+    vi.useFakeTimers();
+    const h = harness(async () => finished);
+    render(<InstallDialog listing={listing} source="search" client={h.client} port={h.port} inventory={[]} refreshInventory={vi.fn()} onInstalled={vi.fn()} onOpen={vi.fn()} onClose={vi.fn()} />);
+    await advance(0);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Install Notes" })).getByRole("button", { name: "Allow and install" }));
+    await advance(0);
+    expect(h.port.installStart).toHaveBeenCalledWith(expect.objectContaining({ type: "start", source: "search" }));
   });
 });

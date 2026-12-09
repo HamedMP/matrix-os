@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { StoreCreator, StoreIncompatibility, StoreIntegrationState, StoreListingView, StoreWorksWith } from "@matrix-os/contracts/store";
+import type { StoreCreator, StoreIncompatibility, StoreInstallSource, StoreIntegrationState, StoreListingView, StoreWorksWith } from "@matrix-os/contracts/store";
 import { storeCategoryLabel } from "@matrix-os/contracts/store";
 import { formatInstalls } from "./store-format.js";
 import { Button } from "../Button.js";
@@ -61,7 +61,8 @@ export function StoreMeta({ listing, withCategory }: { listing: StoreListingView
 
 export interface StoreActionProps {
   listing: StoreListingView;
-  onGet(listing: StoreListingView): void;
+  /** `source`: where Get was pressed, when the page alone does not say (Made for you on Discover). */
+  onGet(listing: StoreListingView, source?: StoreInstallSource): void;
   onOpen(listing: StoreListingView): void;
   /** The host's system update for this computer (`StorePort.updateSystem`), when it has one. */
   onUpdateSystem?(): void;

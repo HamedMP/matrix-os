@@ -190,7 +190,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
           </SectionHead>
           <div className="mxst-tiles">
             {madeForYou.map(listing => (
-              <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} onUpdateSystem={props.onUpdateSystem} />
+              <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={item => props.onGet(item, "made_for_you")} onOpen={props.onOpen} onUpdateSystem={props.onUpdateSystem} />
             ))}
           </div>
         </section>
