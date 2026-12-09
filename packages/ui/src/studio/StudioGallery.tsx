@@ -15,6 +15,7 @@ import { Status } from "./primitives/Status.js";
 import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
+import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
@@ -101,6 +102,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
         <StatusItem tone="accent">2 need you</StatusItem>
       </Board>
       <ShellGallery />
+      <BudgetsGallery />
       {children}
     </div>
   );
