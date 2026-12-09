@@ -85,7 +85,7 @@ export function ComputerTabSurface({ tab }: SurfaceProps) {
       <h2 className="type-body-medium m-0 mt-6 text-text-primary">Terminals and agents</h2>
       <div className="mt-3 grid grid-cols-[repeat(auto-fill,300px)] gap-3">
         {figma ? FIXTURE_COMPUTER_TAB.sessions.map((session) => (
-          <TerminalCard key={session.title} title={session.title} status={session.status} where={session.meta} lastLine={session.line} onSelect={() => run("terminal.open")} />
+          <TerminalCard key={session.title} title={session.title} status={session.status} where={session.meta} lastLine={session.line} onSelect={() => notify({ tone: "info", title: "Design fixture", body: "These sample sessions have no terminal behind them." })} />
         )) : sessions.map((row) => (
           <TerminalCard key={row.id} title={row.title} status={row.status} where={row.project?.name ?? card.name} {...(row.meta ? { meta: row.meta } : {})} onSelect={() => row.open(shellContext(client))} />
         ))}

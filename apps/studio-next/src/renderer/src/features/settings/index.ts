@@ -26,5 +26,8 @@ export default defineFeature({
     { id: "settings.shortcuts", title: "Settings · Shortcuts", group: "Settings", run: () => openSettings("shortcuts") },
     { id: "settings.appearance", title: "Settings · Appearance", group: "Settings", run: () => openSettings("appearance") },
     { id: "settings.computers", title: "Settings · Computers", group: "Settings", run: () => openSettings("computers") },
+    { id: "settings.cli", title: "Settings · CLI", group: "Settings", run: () => openSettings("cli") },
+    { id: "settings.mcp", title: "Settings · MCP & connectors", group: "Settings", run: () => openSettings("mcp") },
+    { id: "settings.task-sources", title: "Settings · Task sources", group: "Settings", run: () => openSettings("task-sources") },
   ],
 });

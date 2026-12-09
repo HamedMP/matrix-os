@@ -1,7 +1,7 @@
+import { notify } from "@/platform/notifications";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { fixtureActive } from "@/platform/launch";
-import { useRunCommand } from "@/shell/commands";
 import mascot from "@/assets/mascot-rabbit-flat.svg";
 import { Button, cx, Dot, ErrorBanner, Icon, InfoTip, Input, Pill } from "@matrix-os/studio-ui";
 import { PAIR_CODE, type PendingEnrollment } from "./api";
@@ -120,7 +120,6 @@ function CodeEntry({ onLookUp }: { onLookUp(code: string): void }) {
 }
 
 function ReadinessPanel({ readiness }: { readiness: PairingController["previewReadiness"] }) {
-  const run = useRunCommand();
   const [details, setDetails] = useState(false);
   const rows = readiness ? readinessRows(readiness) : WAITING_ROWS.map((row, index) => ({ id: row.id, title: `${index + 1}. ${row.label}`, detail: "After you approve", state: "pending" as const, pill: { label: "Waiting", tone: "neutral" as const } }));
   return (
@@ -141,7 +140,7 @@ function ReadinessPanel({ readiness }: { readiness: PairingController["previewRe
         // DESIGN FIXTURE: the platform has no tool detection yet (87.5); live pages omit this callout.
         <div className="mt-[13px] flex h-14 items-center gap-3 rounded-lg border border-tint-text-info bg-tint-info px-3">
           <span className="type-small min-w-0 flex-1 text-tint-text-info">Found Claude Code (312) and tmux (2 live).</span>
-          <Button variant="primary" onClick={() => run("setup.import")}>Import</Button>
+          <Button variant="primary" onClick={() => notify({ tone: "info", title: "Design fixture", body: "Tool import (87.5) needs detection from the computer first." })}>Import</Button>
         </div>
       ) : null}
       <button type="button" aria-expanded={details} onClick={() => setDetails((open) => !open)} className="type-caption mt-3.5 inline-flex items-center gap-0.5 self-start rounded-sm text-text-primary hover:underline">
