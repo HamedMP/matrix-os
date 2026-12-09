@@ -150,6 +150,14 @@
 .mxb-empty__title { margin: 0; font-size: 13px; font-weight: 600; }
 .mxb-empty__body { margin: 0; max-width: 300px; color: var(--mxb-muted); font-size: 12px; line-height: 1.45; }
 .mxb-empty__actions { display: flex; gap: 6px; margin-top: 10px; }
+/* L6.3 Studio/Empty state (3032:443): 40 px glyph, 12 px rhythm, 28 px buttons. */
+[data-studio-v2] .mxb-root--studio .mxb-empty { gap: 12px; padding: 24px; }
+[data-studio-v2] .mxb-root--studio .mxb-empty__icon { width: 40px; height: 40px; margin: 0; background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+[data-studio-v2] .mxb-root--studio .mxb-empty__title { font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); margin-bottom: -8px; }
+[data-studio-v2] .mxb-root--studio .mxb-empty__body { max-width: 340px; font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); }
+[data-studio-v2] .mxb-root--studio .mxb-empty__actions { gap: 8px; margin: 0; }
+[data-studio-v2] .mxb-root--studio .mxb-empty__actions .mxb-button { height: 28px; padding: 0 10px; border-radius: var(--studio-radius-md); font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
+[data-studio-v2] .mxb-root--studio .mxb-empty__actions .mxb-button:not(.mxb-button--primary) { border-color: var(--studio-border-strong); background: var(--studio-surface-base); }
 
 .mxb-button {
   display: inline-flex; align-items: center; gap: 6px;
