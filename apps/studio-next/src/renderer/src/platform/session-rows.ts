@@ -10,13 +10,19 @@ import { registry } from "./registry";
  * multiplied their effects: on load the chat list was fetched six times. The shell mounts
  * <SessionRowsHost/> once; everyone else reads `useSessionRows()`.
  */
-interface SessionRowsState { rows: readonly SessionRow[] }
+export interface SourceRows { sourceId: string; rows: readonly SessionRow[] }
+interface SessionRowsState { rows: readonly SessionRow[]; bySource: readonly SourceRows[] }
 
-export const useSessionRowsStore = create<SessionRowsState>(() => ({ rows: [] }));
+export const useSessionRowsStore = create<SessionRowsState>(() => ({ rows: [], bySource: [] }));
 
 /** All rows, in feature order. Stable between changes, so it is safe as a selector result. */
 export function useSessionRows(): readonly SessionRow[] {
   return useSessionRowsStore((state) => state.rows);
+}
+
+/** The same rows, per source id ("terminals", "chat", "agents"), e.g. to group them by kind. */
+export function useSessionRowsBySource(): readonly SourceRows[] {
+  return useSessionRowsStore((state) => state.bySource);
 }
 
 const sameRows = (a: readonly SessionRow[], b: readonly SessionRow[]): boolean =>
@@ -38,9 +44,14 @@ export function rowsChanged(previous: readonly SessionRow[], next: readonly Sess
 function Gather({ sources }: { sources: readonly SessionSource[] }): ReactNode {
   // The registry is fixed at build time, so this loop keeps a stable hook order.
   const rows: SessionRow[] = [];
-  for (const source of sources) rows.push(...source.useRows());
+  const bySource: SourceRows[] = [];
+  for (const source of sources) {
+    const own = source.useRows();
+    rows.push(...own);
+    bySource.push({ sourceId: source.id, rows: own });
+  }
   useEffect(() => {
-    if (rowsChanged(useSessionRowsStore.getState().rows, rows)) useSessionRowsStore.setState({ rows });
+    if (rowsChanged(useSessionRowsStore.getState().rows, rows)) useSessionRowsStore.setState({ rows, bySource });
   });
   return null;
 }
