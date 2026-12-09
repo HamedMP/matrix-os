@@ -62,7 +62,11 @@ export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   app.use(`${STORE_PERMALINK_PATH}/*`, pausedWhenClosed<E>(open));
   app.route('/store', createStorePermalinkRoutes({ db: deps.db, edgeSecret: deps.edgeSecret }));
   let stopping = false;
-  const seeding: Promise<void> = deps.db.ready
+  // The platform database always carries its migration promise; a bare test fixture may not, and the
+  // Store then mounts without seeding rather than failing the whole app's construction.
+  const ready: Promise<unknown> | undefined = typeof deps.db?.ready?.then === 'function' ? deps.db.ready : undefined;
+  if (!ready) console.warn('[store] first-party seed skipped', 'database not ready');
+  const seeding: Promise<void> = !ready ? Promise.resolve() : ready
     .then(async () => { if (!stopping) await seedStoreFromBundledGallery(deps.db); })
     .catch((error: unknown) => { if (!stopping) console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'); });
   const worker = artifacts ? createStoreChecksWorker({ db: deps.db, artifacts, signer, enabled: open }) : null;

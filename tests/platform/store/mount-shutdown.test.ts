@@ -55,6 +55,14 @@ describe('Matrix Store mount shutdown drains the first-party seed', () => {
     expect(control.seedStarted()).toBe(false);
   });
 
+  it('a database without a readiness promise (a bare test fixture) mounts without seeding instead of throwing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let stop: (() => Promise<void>) | undefined;
+    expect(() => { stop = mount({} as PlatformDB); }).not.toThrow();
+    await stop?.();
+    expect(warn).toHaveBeenCalledWith('[store] first-party seed skipped', 'database not ready');
+  });
+
   it('a database that never becomes ready doesn\'t hold shutdown past the drain bound', async () => {
     const control = controlledDb();
     const stop = mount(control.db, 30);
