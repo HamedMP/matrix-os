@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { joinGatewayPath } from "@/platform/gateway-path";
 import { currentBearer } from "@/platform/client";
 
 /**
@@ -33,7 +34,7 @@ export interface HarnessState extends HarnessInfo { state: InstallState }
 
 /** The harnesses with this computer's install state. Unknown when the computer can't say. */
 export async function listHarnesses(base: string): Promise<HarnessState[]> {
-  const response = await fetch(`${base}/api/agents`, {
+  const response = await fetch(base ? joinGatewayPath(base, "/api/agents") : "/api/agents", {
     headers: { authorization: `Bearer ${await currentBearer()}` },
     signal: AbortSignal.timeout(10_000),
   });

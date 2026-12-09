@@ -1,4 +1,5 @@
 import type { MatrixClient } from "@matrix-os/client";
+import { joinGatewayPath } from "@/platform/gateway-path";
 import { useEffect } from "react";
 import { z } from "zod/v4";
 import { create } from "zustand";
@@ -45,7 +46,7 @@ async function call(base: string, path: string, init: RequestInit = {}): Promise
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${await currentBearer()}`);
   if (init.body) headers.set("content-type", "application/json");
-  const response = await fetch(`${base}${path}`, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const response = await fetch(base ? joinGatewayPath(base, path) : path, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) {
     console.warn("[studio] projects", init.method ?? "GET", path.split("?")[0], response.status);
     throw new ProjectError(response.status === 409 ? "exists" : response.status === 400 ? "invalid" : response.status === 429 ? "busy" : "failed");

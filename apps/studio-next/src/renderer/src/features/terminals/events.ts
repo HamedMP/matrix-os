@@ -1,5 +1,6 @@
 import type { MatrixClient } from "@matrix-os/client";
 import { currentBearer } from "@/platform/client";
+import { isGatewayPath, joinGatewayPath } from "@/platform/gateway-path";
 import { listWorkspaces } from "./api";
 import { applyFrame, EventsFrameSchema, factsKey, type TerminalFacts } from "./model";
 import { useTerminals } from "./store";
@@ -38,7 +39,8 @@ export function computerBase(client: MatrixClient, computer: string): Promise<st
   if (!base) {
     base = client.computers.get(computer).then((item) => {
       const path = (item as { gatewayPath?: string | null }).gatewayPath ?? "";
-      if (!/^\/vm\/[a-z0-9-]{1,64}$/.test(path)) throw new Error("computer has no gateway path");
+      // "/vm/<handle>" or "/vm/<handle>?runtime=<slot>"; every URL is built with joinGatewayPath.
+      if (!path || !isGatewayPath(path)) throw new Error("computer has no gateway path");
       return path;
     });
     base.catch(() => bases.delete(computer));
@@ -48,7 +50,7 @@ export function computerBase(client: MatrixClient, computer: string): Promise<st
 }
 
 function wsUrl(base: string, path: string, token: string): string {
-  const url = new URL(`${base}${path}`, globalThis.location?.href);
+  const url = new URL(base ? joinGatewayPath(base, path) : path, globalThis.location?.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("token", token);
   return url.toString();

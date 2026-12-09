@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { currentBearer } from "@/platform/client";
+import { joinGatewayPath } from "@/platform/gateway-path";
 
 /**
  * The computer's terminal workspace API (gateway `/api/terminal/workspaces`) for what the
@@ -54,7 +55,8 @@ async function request(base: string, path: string, init: RequestInit = {}): Prom
   if (init.body) headers.set("content-type", "application/json");
   const timeout = AbortSignal.timeout(TIMEOUT_MS);
   const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-  const response = await fetch(`${base}/api/terminal${path}`, { ...init, headers, signal });
+  const url = base ? joinGatewayPath(base, `/api/terminal${path}`) : `/api/terminal${path}`;
+  const response = await fetch(url, { ...init, headers, signal });
   if (!response.ok) {
     console.warn("[studio] terminal api", init.method ?? "GET", path.split("/").slice(0, 3).join("/"), response.status);
     const code = response.status === 429 ? "rate_limited" : response.status === 404 ? "not_found" : response.status === 409 ? "conflict"
