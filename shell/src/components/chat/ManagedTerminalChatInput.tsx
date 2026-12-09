@@ -55,17 +55,17 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
     conversation.remove();
     setChoice({ key: pickerKey });
   };
+  const isCurrentTarget = () => current.current === bound && (props.isCurrentAuthority?.() ?? true);
+  const stage = conversation.stage;
+  const stageTerminalSelection = stage ? () => {
+    if (!scope || !isCurrentTarget()) return false;
+    stage();
+    return true;
+  } : undefined;
   const onSubmit: Props["onSubmit"] = async (text, files, options) => {
     if (selectionPending || needsSelection) return false;
     if (!bound || options?.retrySubmission) return (await props.onSubmit(text, files, options)) !== false;
-    if (!scope || current.current !== bound || (props.isCurrentAuthority && !props.isCurrentAuthority())) {
-      return false;
-    }
-    if (conversation.stage) {
-      if (files?.length || options?.resources?.length || options?.projectSkillProjectId) return false;
-      conversation.stage();
-      return true;
-    }
+    if (!scope || !isCurrentTarget() || stage) return false;
     current.current = undefined;
     dismiss();
     const attachmentRequestId = recovery?.upload.attachments === props.composer.attachments ? recovery.upload.requestId : undefined;
@@ -111,6 +111,7 @@ export function ManagedTerminalChatInput({ managedTerminalScope, terminalDiscove
     </div>}
     <ChatInput {...props} matrixGatewayUrl={gatewayUrl} onSubmit={onSubmit}
       terminalControlPending={selectionPending || needsSelection}
+      onStageTerminalSelection={stageTerminalSelection}
       canRestoreTerminalDraft={matchingScope(managedTerminalScope, props.composer.failedSend?.submission?.managedTerminalControl)}
       onChooseManagedTerminal={key ? () => openPicker(key) : undefined} />
   </>;

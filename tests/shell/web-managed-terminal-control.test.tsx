@@ -24,6 +24,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function Harness({ submit, attachments = false, ...props }: {
   submit: ReturnType<typeof vi.fn>; attachments?: boolean;
   terminalDiscovery?: Parameters<typeof ManagedTerminalChatInput>[0]["terminalDiscovery"];
+  draftRequest?: Parameters<typeof ManagedTerminalChatInput>[0]["draftRequest"];
 }) {
   const composer = useChatComposerDraft(source.chatId, "owner");
   return <ManagedTerminalChatInput {...props} composer={composer} scope={source.chatId} managedTerminalScope={source}
@@ -525,14 +526,15 @@ it("rejects a replaced recommended session and verifies a fresh explicit reply",
   }));
 });
 
-it("stages a Web terminal with no Chat or PTY submission until the task arrives", async () => {
+it.each([false, true])("stages a Web terminal with no Chat or PTY submission until the task arrives (handoff=%s)", async handoff => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
   const submit = vi.fn(() => true);
-  render(<Harness submit={submit} terminalDiscovery={{ id: "choice", choices: [],
+  const selection = "Use the recommended terminal";
+  render(<Harness submit={submit} draftRequest={handoff ? { id: 1, text: selection } : undefined} terminalDiscovery={{ id: "choice", choices: [],
     recommendation: { address: "matrix:dest/t2", title: "Build", revision },
   }} />);
   const editor = screen.getByRole("textbox", { name: "Message chat" });
-  fireEvent.change(editor, { target: { value: "Use the recommended terminal" } });
+  if (!handoff) fireEvent.change(editor, { target: { value: selection } });
   await screen.findByText(/Terminal control for this message/);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(editor).toHaveProperty("value", ""));
@@ -544,6 +546,28 @@ it("stages a Web terminal with no Chat or PTY submission until the task arrives"
   expect(submit).toHaveBeenCalledWith(text, undefined, expect.objectContaining({
     managedTerminalControl: { ...source, target: { kind: "terminal_session", id: workspaceId + ":tt_" + "2".repeat(32), revision, label: "Build" } },
   }));
+});
+
+it.each(["attachment", "reference"])("explains why a terminal selection alone cannot send a draft with a %s", async extra => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => terminalInventory(path) ?? new Response(null, { status: 404 })));
+  const submit = vi.fn(() => true);
+  const selection = "Use the recommended terminal";
+  render(<Harness submit={submit} attachments draftRequest={{ id: 1, text: selection,
+    resources: extra === "reference" ? [{ kind: "chat", id: "chat_notes", label: "Notes" }] : [],
+  }} terminalDiscovery={{ id: "choice", choices: [],
+    recommendation: { address: "matrix:dest/t2", title: "Build", revision },
+  }} />);
+  if (extra === "attachment") fireEvent.change(screen.getByLabelText("Attach files", { selector: "input" }), {
+    target: { files: [new File(["test instructions"], "instructions.txt", { type: "text/plain" })] },
+  });
+  const editor = screen.getByRole("textbox", { name: "Message chat" });
+  await screen.findByText(/Terminal control for this message/);
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent",
+    "Include the terminal task in the message before sending attachments or references.");
+  expect(submit).not.toHaveBeenCalled();
+  expect(editor).toHaveProperty("value", selection);
+  expect(screen.getByText(extra === "attachment" ? "instructions.txt" : "Notes")).toBeTruthy();
 });
 
 

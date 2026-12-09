@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createHerdrAdapter } from "../../packages/gateway/src/herdr/adapter.js";
+import { createHerdrAdapter, HERDR_MAX_ATTACHMENTS } from "../../packages/gateway/src/herdr/adapter.js";
 import { herdrTerminalRef } from "../../packages/gateway/src/herdr/refs.js";
 import { createTerminalInputActivity } from "../../packages/gateway/src/terminal-agent/input-activity.js";
 import { discoverChatTerminals } from "../../packages/gateway/src/chat/herdr-discovery.js";
@@ -140,6 +140,64 @@ async function remoteSetup() {
 }
 
 describe("direct remote terminal selection from Chat", () => {
+  it("can recommend a metadata-only candidate when the real attachment slots are full", async () => {
+    const { adapter, core, root } = await remoteSetup();
+    for (let index = 0; index < HERDR_MAX_ATTACHMENTS; index += 1) {
+      await adapter.attach("devbox/t2", { cols: 80, rows: 24 }, {
+        output: (_data, consumed) => consumed(),
+        closed: () => undefined,
+      });
+    }
+    expect(core.viewers).toHaveLength(HERDR_MAX_ATTACHMENTS);
+    const inspect = createHerdrCandidateInspection({ adapter, inputActivity: createTerminalInputActivity() });
+    const scope = new AbortController().signal;
+    const caller = new AbortController().signal;
+    const address = "machine:devbox/t2";
+    const request = await inspect({ action: "inspect", address }, scope, caller, { worktreeId: "wt_abcdef012345", executionRoot: root });
+    expect(request).toMatchObject({ candidate: { address, context: "Building test workspace" }, inspection: { state: "unavailable" } });
+    expect(await inspect({ action: "recommend", address }, scope, caller)).toMatchObject({
+      recommendation: { address, revision: expect.stringMatching(/^[a-f0-9]{64}$/) },
+    });
+    expect(core.viewers).toHaveLength(HERDR_MAX_ATTACHMENTS);
+  });
+
+  it.each(["unavailable", "denied", "aborted"])(
+    "treats optional output failures appropriately when the terminal check is %s",
+    async (failure) => {
+      const { adapter, core, root } = await remoteSetup();
+      const caller = new AbortController();
+      const abortReason = new Error("Caller stopped inspecting");
+      const inspect = createHerdrCandidateInspection({
+        adapter: {
+          listForChatControl: adapter.listForChatControl,
+          async bindChatTerminal(...args) {
+            const handle = await adapter.bindChatTerminal(...args);
+            // Inventory is healthy and the process binds, but its next read-time list can fail.
+            core.failList(failure === "denied" ? "denied" : "unavailable");
+            if (failure === "aborted") caller.abort(abortReason);
+            return handle;
+          },
+        },
+        inputActivity: createTerminalInputActivity(),
+      });
+      const scope = new AbortController().signal;
+      const address = "machine:devbox/t2";
+      const result = inspect({ action: "inspect", address }, scope, caller.signal, { worktreeId: "wt_abcdef012345", executionRoot: root });
+      if (failure === "unavailable") {
+        await expect(result).resolves.toMatchObject({ candidate: { address, context: "Building test workspace" }, inspection: { state: "unavailable" } });
+      } else if (failure === "denied") {
+        await expect(result).rejects.toMatchObject({ kind: "denied" });
+      } else {
+        await expect(result).rejects.toBe(abortReason);
+      }
+      core.failList(null);
+      const recommendation = await inspect({ action: "recommend", address }, scope, new AbortController().signal);
+      if (failure === "unavailable") expect(recommendation).toMatchObject({ recommendation: { address } });
+      else expect(recommendation).toBeNull();
+      expect(core.viewers).toHaveLength(0);
+    },
+  );
+
   it("limits direct candidate context to a mapped worktree and watches without sending input", async () => {
     const { adapter, core, root } = await remoteSetup();
     const inspect = createHerdrCandidateInspection({ adapter, inputActivity: createTerminalInputActivity() });
