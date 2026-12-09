@@ -1,0 +1,236 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import type { MatrixClient, TerminalConnection } from "@matrix-os/client";
+import { useEffect, useRef, useState } from "react";
+import { useClient } from "@/platform/client";
+import { host } from "@/platform/client";
+import { Button, ErrorBanner } from "@matrix-os/studio-ui";
+import { useAttachmentGranted } from "./attach-budget";
+import { isAppShortcut } from "./keymap";
+import type { PaneTarget } from "./layout";
+import { TERMINAL_FONT, terminalTheme } from "./xterm-theme";
+
+/**
+ * One terminal (xterm.js) streaming a computer terminal through the SDK's
+ * `terminal.tab.attach`. It keeps its screen while detached (a cold tab paints its last
+ * frame), re-attaches when granted, sends input and soft resizes, and leaves app
+ * shortcuts to the window (spec 2706: a focused terminal never swallows them).
+ */
+
+export interface PaneTerminal { term: Terminal; search: SearchAddon; focus(): void }
+const live = new Map<string, PaneTerminal>();
+/** The xterm of a pane, for find, copy and paste. */
+export const paneTerminal = (paneId: string): PaneTerminal | undefined => live.get(paneId);
+
+export type LinkState = "idle" | "connecting" | "live" | "observer" | "ended" | "error";
+
+const clampSize = (cols: number, rows: number) => ({ cols: Math.min(500, Math.max(20, cols)), rows: Math.min(200, Math.max(5, rows)) });
+
+function attachFor(client: MatrixClient, computer: string) {
+  return computer === "primary" ? client.terminal.tab.attach : client.computer(computer).terminal.tab.attach;
+}
+
+export function XtermView({ paneId, target, focused, active, fixture, onFocus, onState }: {
+  paneId: string;
+  target: PaneTarget;
+  focused: boolean;
+  active: boolean;
+  /** DESIGN FIXTURE: ANSI text to show instead of a live terminal (`?fixture=figma`). */
+  fixture?: string;
+  onFocus(): void;
+  onState?(state: LinkState): void;
+}) {
+  const client = useClient();
+  const box = useRef<HTMLDivElement>(null);
+  const termRef = useRef<{ term: Terminal; fit: FitAddon } | null>(null);
+  const connection = useRef<TerminalConnection | null>(null);
+  const canonical = useRef<{ cols: number; rows: number } | null>(null);
+  const presentRef = useRef<() => void>(() => undefined);
+  const granted = useAttachmentGranted(paneId);
+  const [state, setState] = useState<LinkState>("idle");
+  const [attempt, setAttempt] = useState(0);
+  const onFocusRef = useRef(onFocus);
+  onFocusRef.current = onFocus;
+  const onStateRef = useRef(onState);
+  onStateRef.current = onState;
+  useEffect(() => { onStateRef.current?.(state); }, [state]);
+
+  // The xterm instance lives as long as the pane.
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const term = new Terminal({
+      ...TERMINAL_FONT,
+      theme: terminalTheme(),
+      allowProposedApi: true,
+      cursorBlink: false,
+      scrollback: 5_000,
+      macOptionIsMeta: false,
+      drawBoldTextInBrightColors: false,
+      fontWeight: "400",
+      fontWeightBold: "500",
+    });
+    const fit = new FitAddon();
+    const search = new SearchAddon();
+    term.loadAddon(fit);
+    term.loadAddon(search);
+    term.attachCustomKeyEventHandler((event) => !isAppShortcut(event));
+    term.open(element);
+    if (host) {
+      // GPU rendering in Electron; the DOM renderer is the fallback (and the web page default).
+      void import("@xterm/addon-webgl").then(({ WebglAddon }) => {
+        try { term.loadAddon(new WebglAddon()); }
+        catch (error: unknown) { console.warn("[studio] terminal webgl unavailable", error instanceof Error ? error.name : "unknown"); }
+      }).catch((error: unknown) => console.warn("[studio] terminal webgl load failed", error instanceof Error ? error.name : "unknown"));
+    }
+    termRef.current = { term, fit };
+    live.set(paneId, { term, search, focus: () => term.focus() });
+    const textarea = element.querySelector("textarea");
+    const handleFocus = () => onFocusRef.current();
+    textarea?.addEventListener("focus", handleFocus);
+
+    const themeObserver = new MutationObserver(() => { term.options.theme = terminalTheme(); });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+
+    // Computer terminals share their workspace's canonical grid (the gateway sizes it; App OS
+    // attachments are soft). The pane shows that grid and shrinks the font to fit it, never below 9px.
+    // Without a canonical grid (fixtures, before attach) the pane fits its own grid.
+    const present = () => {
+      if (!element.offsetParent || element.clientWidth < 40) return;
+      const grid = canonical.current;
+      if (!grid) {
+        try { fit.fit(); }
+        catch (error: unknown) { console.warn("[studio] terminal fit failed", error instanceof Error ? error.name : "unknown"); }
+        return;
+      }
+      if (term.cols !== grid.cols || term.rows !== grid.rows) term.resize(grid.cols, grid.rows);
+      const style = getComputedStyle(element);
+      const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const height = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      // Cell size at the design font: 13px Geist Mono is about 0.6em wide; rows follow lineHeight.
+      const cellWidth = TERMINAL_FONT.fontSize * 0.6;
+      const cellHeight = TERMINAL_FONT.fontSize * TERMINAL_FONT.lineHeight * 1.1;
+      const scale = Math.min(1, width / (grid.cols * cellWidth), height / (grid.rows * cellHeight));
+      const size = Math.max(9, Math.floor(TERMINAL_FONT.fontSize * scale * 2) / 2);
+      if (term.options.fontSize !== size) term.options.fontSize = size;
+    };
+    presentRef.current = present;
+    const observer = new ResizeObserver(() => requestAnimationFrame(present));
+    observer.observe(element);
+    requestAnimationFrame(present);
+
+    const input = term.onData((data) => {
+      try { connection.current?.send({ type: "input", data }); }
+      catch (error: unknown) { console.warn("[studio] terminal input not sent", error instanceof Error ? error.name : "unknown"); }
+    });
+    return () => {
+      input.dispose();
+      observer.disconnect();
+      themeObserver.disconnect();
+      textarea?.removeEventListener("focus", handleFocus);
+      live.delete(paneId);
+      termRef.current = null;
+      term.dispose();
+    };
+  }, [paneId]);
+
+  // DESIGN FIXTURE: static Figma content.
+  useEffect(() => {
+    const current = termRef.current;
+    if (!current || fixture === undefined) return;
+    current.term.reset();
+    current.term.write(fixture);
+  }, [fixture]);
+
+  // Live attachment while granted.
+  useEffect(() => {
+    const current = termRef.current;
+    if (!current || fixture !== undefined || !granted) return;
+    let cancelled = false;
+    let opened: TerminalConnection | null = null;
+    setState("connecting");
+    const size = clampSize(current.term.cols, current.term.rows);
+    attachFor(client, target.computer)(
+      { ref: { workspaceId: target.workspaceId, tabId: target.tabId }, mode: "control", ...size },
+      {
+        onEvent(event) {
+          if (cancelled) return;
+          if ("canonicalSize" in event) {
+            canonical.current = event.canonicalSize;
+            presentRef.current();
+          }
+          switch (event.type) {
+            case "attached":
+              // An attachment starts as an observer and becomes the writer at once; only a revoked lease shows.
+              if (event.ownership !== "observer") setState("live");
+              break;
+            case "snapshot":
+              current.term.reset();
+              current.term.write(event.ansi);
+              break;
+            case "output":
+              current.term.write(event.data);
+              break;
+            case "lease-revoked":
+              setState("observer");
+              break;
+            case "exit":
+              setState("ended");
+              current.term.write(`\r\n\x1b[2m[ended${event.exitCode != null ? ` · exit ${event.exitCode}` : ""}]\x1b[0m\r\n`);
+              break;
+            case "error":
+              setState("error");
+              break;
+            default:
+              break;
+          }
+        },
+        onClose(reason) {
+          if (cancelled) return;
+          connection.current = null;
+          setState((previous) => (previous === "ended" ? previous : reason === "closed" ? "idle" : "error"));
+        },
+      },
+    ).then((conn) => {
+      if (cancelled) { conn.close(); return; }
+      opened = conn;
+      connection.current = conn;
+      setState((previous) => (previous === "connecting" ? "live" : previous));
+    }).catch((error: unknown) => {
+      if (cancelled) return;
+      console.warn("[studio] terminal attach failed", (error as { code?: string }).code ?? (error instanceof Error ? error.name : "unknown"));
+      setState("error");
+    });
+    return () => {
+      cancelled = true;
+      opened?.close();
+      if (connection.current === opened) connection.current = null;
+      setState((previous) => (previous === "ended" ? previous : "idle"));
+    };
+  }, [client, target.computer, target.workspaceId, target.tabId, granted, fixture, attempt]);
+
+  // Keyboard goes to the focused pane of the visible tab.
+  useEffect(() => {
+    if (focused && active) termRef.current?.term.focus();
+  }, [focused, active]);
+
+  return (
+    // Focusing xterm's hidden textarea scrolls the nearest clipped box; keep every box pinned.
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-term-bg" onScroll={(event) => { event.currentTarget.scrollTop = 0; }}>
+      {state === "error" ? (
+        <div className="absolute inset-x-3 top-2 z-10">
+          <ErrorBanner message="Lost the connection to this terminal." action={<Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>Reconnect</Button>} />
+        </div>
+      ) : null}
+      {state === "observer" ? (
+        <div className="absolute top-2 right-3 z-10 flex items-center gap-2 rounded-md border border-border-default bg-surface-raised py-1 pr-1 pl-2.5 shadow-[var(--shadow-card)]">
+          <span className="type-small text-text-muted">Typing from another window</span>
+          <Button size="sm" variant="ghost" onClick={() => setAttempt((value) => value + 1)}>Take over</Button>
+        </div>
+      ) : null}
+      <div ref={box} className="studio-xterm min-h-0 flex-1 overflow-hidden px-[14px] py-[10px]" onMouseDown={() => onFocusRef.current()} onScroll={(event) => { event.currentTarget.scrollTop = 0; }} />
+    </div>
+  );
+}
