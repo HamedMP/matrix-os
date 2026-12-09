@@ -54,6 +54,7 @@
     "./date-picker": "./src/date-picker/index.ts",
     "./owned-computers": "./src/owned-computers/index.ts",
     "./studio": "./src/studio/index.ts",
+    "./studio/model": "./src/studio/model/index.ts",
     "./studio.css": "./src/studio/studio.css"
   },
   "dependencies": {
