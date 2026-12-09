@@ -195,6 +195,12 @@ Individual owners come first. Org members see the same UI; org permissions come 
 - **B-12** Password-manager extensions are installed per profile and gated by an owner-session confirmation (no WS-4 policy API in v1; 2780 interfaces.md).
 - **B-13** Annotate and design mode (34.14, 17.7, 5.8): hover to pick an element and see its tag and size, describe the change, and send it to an agent or a new chat with the URL, selector, computed styles and a cropped screenshot (WS-5 `chats.create` / `chat.send`, R19). On a streamed tab the pick happens through the broker's CDP DOM snapshot instead of a preload.
 - **B-14** Studio right panel, Browser preview tab (3b.15), registered through `registerRightPanelTab`: previews a dev server next to the terminal that runs it. Ports opened from WS-3's 17.3 status segment land here. ⌘↵ promotes it to a full Browser tab. Electron routes it through the port's computer; Web streams it (PE-1).
+  - **Local simulator target (17.5, `3084:34013`): Electron Desktop only, an explicit platform limitation.**
+    - The tab offers a "Local simulator" target only when the host injects `renderLocalSimulator?: (props: { active: boolean }) => ReactNode`.
+    - Electron injects WS-15's `LocalSimulatorPreview`, which owns the macOS producer and the Linux unavailable state.
+    - **Web Canvas, Web Desktop, Web Mobile and Native Mobile: N/A.** A browser cannot reach a simulator on the user's own Mac, so Web shows nothing for this target: no entry and no disabled stub.
+    - The target is separate from computer route selection. Only `active` crosses into local IPC: no computer or project ids, and no URLs.
+    - Contract: `studio-v2-swarm/requests/ws15-ws9-simulator-preview.md`.
 
 ## Quality-bar rules, applied
 
