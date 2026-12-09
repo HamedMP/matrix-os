@@ -4,6 +4,8 @@ import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCar
 import { ChatNoticeCard } from "../../chat/ChatNoticeCard.js";
 import { ChatDiffCard } from "../../chat/ChatDiffCard.js";
 import { ChatPlanCard } from "../../chat/ChatPlanCard.js";
+import { ChatMessageFileLink } from "../../chat/ChatInspectorTabs.js";
+import { ChatReplyMeta } from "../../chat/ChatReplyMeta.js";
 import { ChatRunOnMenu } from "../../chat/composer/ChatRunOnMenu.js";
 import { ComputerMark } from "../primitives/ComputerMark.js";
 import { StudioModelPickerContent } from "../../chat/composer/StudioModelPicker.js";
@@ -33,6 +35,13 @@ export function ChatWorkGallery() {
         </div>
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+        <div data-testid="chat-reply-gallery">
+          <p style={{ margin: 0, font: "var(--studio-text-body)", color: "var(--studio-text-primary)" }}>
+            The <ChatMessageFileLink path="plugins/README.md" label="README.md" onOpen={() => undefined} /> explains that plugins live in a directory with
+            a <code>matrixos.plugin.json</code> manifest and an <code>index.ts</code> exporting <code>register()</code>, which adds tools through the plugin API.
+          </p>
+          <ChatReplyMeta model="Opus 5" durationMs={14_000} onCopy={() => undefined} />
+        </div>
         <ChatPlanCard title="Reconnect fix" estimate="about 25 min" onApprove={() => undefined} onEdit={() => undefined} onKeepPlanning={() => undefined} steps={[
           "Reproduce the race with a 2 s close delay in a test",
           "Make reconnect wait for the close event, not a timer",
@@ -52,7 +61,7 @@ export function ChatWorkGallery() {
           The model stopped before finishing. Your message is saved.
         </ChatNoticeCard>
         <SupervisedToolApprovalCard
-          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, allowForChat: true, decline: true }}
+          approval={{ kind: "waiting", title: "Run a command · “bun run test -- terminal/reconnect”", summary: "Matrix wants to run a command on your computer. Nothing runs until you allow it.", bar: "Run a command", allowOnce: true, allowForChat: true, decline: true }}
           context="in matrix-os · Main computer"
           onDecision={() => undefined}
         />

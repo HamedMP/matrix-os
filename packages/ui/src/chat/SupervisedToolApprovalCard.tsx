@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { CanonicalChatApprovalDecision } from "@matrix-os/contracts";
-import { supervisedToolRetryPrompt, type SupervisedToolApproval } from "@matrix-os/contracts";
+import { supervisedToolApprovalSubject, supervisedToolRetryPrompt, type SupervisedToolApproval } from "@matrix-os/contracts";
 import { Kbd } from "../studio/primitives/Kbd.js";
 import {
   approveShortcutAria, captureTranscriptPlace, isApproveShortcut, restoreTranscriptPlace, useChatApprovalDock, useChatApprovalDockSnapshot,
@@ -244,6 +244,8 @@ function ApprovalCardBody({
     target?.focus();
   }, [focusSeq]);
   const expired = approval.kind === "expired";
+  // Figma 3b.4: Studio shows the tool name, then the request's subject (command, path, query) in mono instead of prose.
+  const subject = approval.kind === "waiting" ? supervisedToolApprovalSubject(approval) : undefined;
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!studio || !isApproveShortcut(event)) return;
     if (approveByShortcut({ approval, submitting, onDecision }) !== "approved") return;
@@ -253,7 +255,7 @@ function ApprovalCardBody({
   // One DOM, two layouts (chat-transcript.css): classic "Needs your approval" kicker over the title, or
   // Studio's Figma 4.2 head (dot · title · pill) with the kicker hidden.
   return (
-    <div id={anchorId} ref={groupRef} tabIndex={studio ? -1 : undefined} role="group" aria-label={expired ? "Request expired" : "Needs your approval"} className="st-approval" data-expired={expired ? "true" : undefined}
+    <div id={anchorId} ref={groupRef} tabIndex={studio ? -1 : undefined} role="group" aria-label={expired ? "Request expired" : "Needs your approval"} className="st-approval" data-expired={expired ? "true" : undefined} data-has-subject={subject ? "true" : undefined}
       onKeyDown={onKeyDown}
       onBlur={(event) => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) onFocusLeave?.(); }}>
       {expired ? null : <span aria-hidden className="st-approval-dot" />}
@@ -263,10 +265,15 @@ function ApprovalCardBody({
           See details
         </button>
       ) : null}
-      <p className="st-approval-title">{approval.title}</p>
+      <p className="st-approval-title">
+        {subject && approval.kind === "waiting"
+          ? <><span className="st-approval-title-head">{approval.bar}</span><span className="st-approval-title-subject">{approval.title.slice(approval.bar.length)}</span></>
+          : approval.title}
+      </p>
       <span className="st-approval-pill" data-tone={expired ? "neutral" : "needs-you"}>{expired ? "Expired" : "Needs you"}</span>
+      {subject ? <code className="st-approval-command">{subject}</code> : null}
       <div className="st-approval-summary">
-        {approval.summary}
+        <span className="st-approval-summary-text">{approval.summary}</span>
         {detailsOpen && approval.kind === "waiting" && approval.details ? <pre className="st-approval-pre">{approval.details}</pre> : null}
       </div>
       {approval.kind === "waiting" ? (
