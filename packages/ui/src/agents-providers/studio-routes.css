@@ -38,7 +38,9 @@
 }
 .matrix-ap-route button::after { position: absolute; inset: 0; content: ""; }
 .matrix-ap-route:has(:focus-visible) { outline: var(--studio-focus-outline, 2px solid var(--matrix-ap-focus)); outline-offset: -1px; }
-.matrix-ap-route button:focus-visible { outline: none; } /* the row carries the one ring */
+/* The row carries the one ring. Two classes so it beats `.matrix-agents-providers button:focus-visible`,
+   which agents-providers.css declares after importing this file. */
+.matrix-ap-routes .matrix-ap-route button:focus-visible { outline: none; }
 .matrix-ap-route:hover { background: var(--matrix-ap-sunken); }
 .matrix-ap-route:has([aria-expanded="true"]) { background: var(--studio-selected-bg, var(--matrix-ap-sunken)); }
 .matrix-ap-route td:nth-child(2) { color: var(--matrix-ap-muted); }
