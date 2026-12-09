@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
+import { StudioModelPickerContent } from "../../chat/composer/StudioModelPicker.js";
+import { STUDIO_PICKER_FIXTURE } from "./studio-picker-fixture.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
 import { useStudioActiveViewMarker } from "../use-studio-flags.js";
 
@@ -31,6 +33,10 @@ export function ChatWorkGallery() {
           context="in matrix-os · Main computer"
           onDecision={() => undefined}
         />
+        <div style={{ width: 380, alignSelf: "flex-end", border: "1px solid var(--studio-border-default)", borderRadius: 14, background: "var(--studio-surface-raised)", boxShadow: "var(--studio-shadow-float)" }}>
+          <StudioModelPickerContent {...STUDIO_PICKER_FIXTURE} selected={STUDIO_PICKER_FIXTURE.choices[0]!} onSelect={() => undefined}
+            computerLabel="Main computer" paidThrough="Claude Max · hamed@" effort={{ value: "high", options: [{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }], onChange: () => undefined }} />
+        </div>
       </div>
     </section>
   );
