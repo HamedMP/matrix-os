@@ -161,5 +161,5 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-broadcast-input::placeholder { color: var(--studio-text-faint); }
 .agents-broadcast-outcome { display: flex; flex: 1 1 0; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px 10px; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .agents-broadcast-outcome ul { display: contents; list-style: none; }
-.agents-broadcast-summary { margin: 0; font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.agents-broadcast p.agents-broadcast-summary { margin: 0; font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
 .agents-broadcast-error { margin: 0; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
