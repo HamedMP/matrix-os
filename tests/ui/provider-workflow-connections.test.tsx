@@ -7,6 +7,7 @@ import { HarnessWorkflowPanel } from "../../packages/ui/src/agents-providers/Har
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability } from "../../packages/ui/src/agents-providers/types";
 import { useHarnessWorkflowController } from "../../packages/ui/src/agents-providers/use-harness-workflow-controller";
 import { keyFailureMessage } from "../../packages/ui/src/agents-providers/key-format.js";
+import { OPENCODE_TERMINAL_SIGN_IN } from "@matrix-os/contracts";
 import type { ProviderAccessSource, ProviderAccount, ProviderHarnessInstance } from "../../packages/contracts/src/index.js";
 import { isNativeAccountSource } from "../../packages/ui/src/agents-providers/harness-connection.js";
 import { resolvedWorkflowRowStatus } from "../../packages/ui/src/agents-providers/workflow-row-status.js";
@@ -22,6 +23,22 @@ function setup() {
  render(<HarnessWorkflowPanel harness={{id: "pi", harness: "pi", displayName: "Pi", installState: "installed", authState: "unauthenticated"}} capability={capability} client={client} disabled={false} onRefresh={vi.fn()} onOpenTerminal={vi.fn()} />);
  return client;
 }
+it("opens the OpenCode provider chooser in Terminal alongside the API key option", async () => {
+ const onTerminalSignIn = vi.fn().mockResolvedValue(true);
+ const terminalSignIn = OPENCODE_TERMINAL_SIGN_IN;
+ const client = { startConnection: vi.fn(), submitConnectionKey: vi.fn() } as unknown as ProviderWorkflowClient;
+ const props = { harness: {id:"native_opencode",harness:"opencode",displayName:"OpenCode",installState:"installed",authState:"unauthenticated"} as const,
+   capability: {...capability,harness:"opencode" as const,harnessInstanceId:"native_opencode",loginMethods:[],connectionOptions:[options[1]],terminalSignIn},
+   client,disabled:false,onRefresh:vi.fn(),onOpenTerminal:vi.fn(),onTerminalSignIn };
+ const view = render(<HarnessWorkflowPanel {...props}/>);
+ expect(screen.getByRole("button", {name:/Anthropic API key/})).toBeEnabled();
+ fireEvent.click(screen.getByRole("button", {name:/Sign in with OpenCode in Terminal/}));
+ await waitFor(() => expect(onTerminalSignIn).toHaveBeenCalledWith(terminalSignIn));
+ expect(client.submitConnectionKey).not.toHaveBeenCalled();
+ expect(client.startConnection).not.toHaveBeenCalled();
+ view.rerender(<HarnessWorkflowPanel {...props} terminalAvailable={false}/>);
+ expect(screen.queryByRole("button", {name:/Sign in with OpenCode in Terminal/})).toBeNull();
+});
 it("chooses an exact provider/method before native key saving", async () => {
  const client = setup();
  expect(client.startConnection).not.toHaveBeenCalled();

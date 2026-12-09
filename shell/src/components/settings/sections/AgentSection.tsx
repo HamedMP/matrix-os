@@ -147,6 +147,10 @@ export function AgentSection({
             }
           },
         }) : Promise.resolve(false)}
+        onTerminalSignIn={onOpenTerminal ? async (action) => {
+          if (computer) await computer.verify();
+          return openWebProviderAgentSetup("opencode", openTerminal, identityKey, isCurrent, action);
+        } : undefined}
         onSetupHarness={onOpenTerminal ? async (harness) => {
           if (computer) await computer.verify();
           return openWebProviderAgentSetup(harness, openTerminal, identityKey, isCurrent);

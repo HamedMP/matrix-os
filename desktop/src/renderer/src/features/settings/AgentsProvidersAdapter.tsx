@@ -223,6 +223,7 @@ function ConnectedAgentsProvidersAdapter({
           },
         });
       }}
+      onTerminalSignIn={(action) => openDesktopProviderAgentSetup(runtimeApi, "opencode", isIdentityCurrent, action)}
       onSetupHarness={(harness) => openDesktopProviderAgentSetup(runtimeApi, harness, isIdentityCurrent)}
       onOpenTerminal={openTerminal}
       onOpenBrowser={openBrowser}

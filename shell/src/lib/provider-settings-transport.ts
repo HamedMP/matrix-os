@@ -12,6 +12,7 @@ import {
   type ProviderSettingsMutationResponse,
   type ProviderSettingsSnapshot,
   type ProviderHarnessKind,
+  type ProviderTerminalSignIn,
 } from "@matrix-os/contracts";
 import { readProviderSettingsStream, openProviderAgentSetup, ProviderSettingsTransportError, canonicalChatProviderCatalogPath, providerSettingsSnapshotPath, providerSettingsActionsPath, providerSettingsManagedCreditPath } from "@matrix-os/ui";
 import { terminalRefKey } from "../components/terminal/terminal-session-id";
@@ -218,10 +219,12 @@ export async function openWebProviderAgentSetup(
   onOpenTerminal: (sessionId: string) => void,
   runtimeUrl = getGatewayUrl(),
   isCurrent = () => getGatewayUrl() === runtimeUrl,
+  terminalSignIn?: ProviderTerminalSignIn,
 ): Promise<boolean> {
   if (!isCurrent()) return false;
   return openProviderAgentSetup({
     harness,
+    terminalSignIn,
     getCatalog: () => fetchJson(fetch, canonicalChatProviderCatalogPath(true, true), {
       signal: requestSignal(undefined, FUNDED_AI_READINESS_TIMEOUTS.rendererRequestMs), cache: "no-store",
     }, runtimeUrl),
