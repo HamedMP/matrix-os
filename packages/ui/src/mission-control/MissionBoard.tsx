@@ -16,6 +16,7 @@ const QA_TONE = { pass: "done", fail: "failed", not_reported: "neutral" } as con
 const QA_TEXT = { pass: "QA pass", fail: "QA fail", not_reported: "QA —" } as const;
 
 function LayersCell({ goal }: { goal: GoalSummary }) {
+  if (goal.layersPlanned === 0) return <span className="sx-meta">Not planned yet</span>;
   const ratio = goal.layersPlanned === 0 ? 0 : (goal.layersDone / goal.layersPlanned) * 100;
   return (
     <div className="mc-layers">
