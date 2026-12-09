@@ -337,13 +337,17 @@
 
 /* Studio terminal pane (D42, Figma 3b.1 `3035:1000`): header with title, directory, computer, controls, close */
 .st-terminal-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
-.st-pane-header { display: flex; align-items: center; gap: 8px; height: 36px; flex: none; padding: 0 6px 0 12px; min-width: 0; white-space: nowrap; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-base); }
+/* Pane header `3034:845` and pane hints `3035:638` (Figma 3b.1) */
+.st-pane-header { display: flex; align-items: center; gap: 8px; height: 30px; flex: none; padding: 0 4px 0 10px; min-width: 0; white-space: nowrap; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-base); }
 .st-pane-header-glyph { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
-.st-pane-header-title { font: 600 13px/18px var(--studio-font-mono); color: var(--studio-text-primary); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.st-pane-header-context { font: 400 12px/16px var(--studio-font-mono); color: var(--studio-text-faint); flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-pane-header-title { font: 500 12px/18px var(--studio-font-mono); color: var(--studio-text-primary); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-pane-header-context { font: 400 12px/18px var(--studio-font-mono); color: var(--studio-text-faint); flex: 1 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .st-pane-header-spacer { flex: 1; min-width: 8px; }
 .st-pane-header-controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
-.st-pane-header > .st-machine-chip, .st-pane-header > button { flex: none; }
+.st-pane-header-controls:empty { display: none; }
+.st-pane-header > .st-machine-chip, .st-pane-header > button, .st-pane-header > .st-status { flex: none; }
+.st-pane-hints { display: flex; align-items: center; gap: 16px; height: 26px; flex: none; padding: 0 4px; font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; }
+.st-pane-hints-spacer { flex: 1; min-width: 8px; }
 .st-terminal-pane-body { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 
 /* Studio Chat tab subheader (D38, Figma 3b.2 `3036:826`): overlaid like the OSWindow top bar */

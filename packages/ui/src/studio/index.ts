@@ -67,3 +67,4 @@ export * from "./shell/RegistryRowMenu.js";
 export * from "./shell/SetupChecklist.js";
 export * from "./shell/StudioHome.js";
 export * from "./computers/ComputersPage.js";
+export * from "./shell/StudioPaneHeader.js";
