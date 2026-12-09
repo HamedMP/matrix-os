@@ -25,7 +25,7 @@ export interface BrowserRunNavigation {
   openRunWindow?: (run: BrowserRun) => void;
 }
 
-/** Studio (Web): the host is bound while Studio is mounted. */
+/** Studio's routes; bound by `useStudioBrowserRuns` while Studio is mounted. */
 export const studioBrowserRunNavigation: BrowserRunNavigation = {
   watch: (run) => {
     focusBrowserRun(run.runId);
@@ -57,10 +57,13 @@ function gated(navigation: BrowserRunNavigation): BrowserRunNavigation {
   };
 }
 
-let current: BrowserRunNavigation = gated(studioBrowserRunNavigation);
+/** No host bound (Web Mobile, a Chat outside any shell): no routes, so Watch, Steps and Settings hide. */
+const NO_ROUTES: BrowserRunNavigation = {};
+
+let current: BrowserRunNavigation = NO_ROUTES;
 
 function settle(): void {
-  current = gated(bindings.at(-1) ?? studioBrowserRunNavigation);
+  current = gated(bindings.at(-1) ?? NO_ROUTES);
   for (const listener of listeners) listener();
 }
 
@@ -80,7 +83,7 @@ export function declareBrowserRunWindow(): () => void {
   };
 }
 
-/** A host (Web Desktop, Electron) binds its routes while mounted; returns the release. */
+/** A host (Studio, Web Desktop, Electron) binds its routes while mounted; returns the release. */
 export function bindBrowserRunNavigation(navigation: BrowserRunNavigation): () => void {
   if (bindings.length >= MAX_BINDINGS) bindings.shift();
   bindings.push(navigation);

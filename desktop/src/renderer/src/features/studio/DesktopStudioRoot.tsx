@@ -31,8 +31,14 @@ import { useChecklistObservation, useFocusActivePane, useOverlayLease, useShowRe
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
+import { studioBrowserRunNavigation, useStudioBrowserRuns, type BrowserRunNavigation } from "@matrix-os/ui/browser-runs";
 
 const REFRESH_MS = 30_000;
+// WS-9 agent browser use: Electron can't show the agent's (VPS) window yet, so no run-window route;
+// Take control stays hidden and hand-offs say they can't be finished here.
+const ELECTRON_BROWSER_RUN_NAVIGATION: BrowserRunNavigation = {
+  watch: studioBrowserRunNavigation.watch!, openSettings: studioBrowserRunNavigation.openSettings!,
+};
 const NO_FACTS: readonly LocalTerminalFact[] = [];
 const NO_MACHINES: readonly LocalMachine[] = [];
 
@@ -102,6 +108,7 @@ export interface DesktopStudioRootProps {
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- composition root for the Electron Studio shell: keys, overlay lease, checklist and row opening already live in desktop-studio-hooks.ts / studio-actions.ts; what remains is slot wiring
 export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: DesktopStudioRootProps) {
   const isFlagOn = useDesktopFlagLookup();
+  useStudioBrowserRuns(studioHost.host, isFlagOn, ELECTRON_BROWSER_RUN_NAVIGATION); // WS-9 agent browser use
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
   const tabs = useTabs((s) => s.tabs);

@@ -53,13 +53,14 @@ export function BrowserHandoffCard({ run, actorKind, busy, onTakeControl, onSkip
       <ControlBar run={run} busy={busy} text={`${noun} needed · ${run.computerName} paused`} canTakeControl={Boolean(onTakeControl)}
         omit={onSkip ? undefined : ["skip"]} onAction={onAction} />
       <LivePage run={run} />
-      <div className="bu-actions">
-        {onTakeControl
-          ? <Button tone="studio" size="sm" variant="primary" disabled={busy} onClick={() => onTakeControl(run)}>Take control</Button>
-          : null}
-        <Button tone="studio" size="sm" variant="ghost" disabled={busy} onClick={() => onStop(run)}>Stop the run</Button>
-        <span className="bu-caption">{onTakeControl ? "Take control · one-time hand-off" : `Open the Browser on ${run.computerName} to finish this step.`}</span>
-      </div>
+      {/* Without a take-over route the bar already says so and carries Skip and Stop: no second copy. */}
+      {onTakeControl ? (
+        <div className="bu-actions">
+          <Button tone="studio" size="sm" variant="primary" disabled={busy} onClick={() => onTakeControl(run)}>Take control</Button>
+          <Button tone="studio" size="sm" variant="ghost" disabled={busy} onClick={() => onStop(run)}>Stop the run</Button>
+          <span className="bu-caption">Take control · one-time hand-off</span>
+        </div>
+      ) : null}
     </article>
   );
 }

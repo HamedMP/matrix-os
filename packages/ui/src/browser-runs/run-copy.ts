@@ -78,10 +78,16 @@ function firstClause(text: string | null): string | null {
   return head ? head.charAt(0).toLowerCase() + head.slice(1) : null;
 }
 
-/** A hand-off on a host that can't show the agent's window: where to finish it. */
+/**
+ * A hand-off where no Browser can show the agent's window yet: say so plainly (never point at a Browser
+ * that would open the owner's own pages instead). The card offers Skip and Stop.
+ */
 export function handoffElsewhere(run: BrowserRun): string {
-  return `${handoffNoun(run.approval)} needed · open the Browser on ${run.computerName} to finish it`;
+  return `${handoffNoun(run.approval)} needed · you can't finish it from here yet`;
 }
+
+/** The approval and Needs you note for the same case. */
+export const HANDOFF_UNAVAILABLE_NOTE = "You can't finish this step from here yet. Skip this site or stop the run.";
 
 /**
  * The state table of spec 2787 browser-use §States: one source for card, live view, Activity and mobile.

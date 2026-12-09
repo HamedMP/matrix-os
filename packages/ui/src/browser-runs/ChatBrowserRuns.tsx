@@ -19,7 +19,7 @@ export interface ChatBrowserRunsProps {
   client: BrowserRunsClient;
   chatId: string;
   variant?: "thread" | "overlay";
-  /** Watch / Steps: open the right panel's Agent browser tab following this run. */
+  /** Watch / Steps: the host's route to this run (Studio: Browser runs tab; Web Desktop: its window). Absent hides them. */
   onWatch?: (run: BrowserRun) => void;
   /** Open in Browser: promote the page to a Browser tab. */
   onOpenInBrowser?: (url: string) => void;

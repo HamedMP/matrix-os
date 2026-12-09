@@ -4,7 +4,7 @@ import { browserDecisionsFor, type BrowserApproval, type BrowserDecision } from 
 import { Button } from "../Button.js";
 import { Kbd } from "../studio/primitives/Kbd.js";
 import { Pill } from "../studio/primitives/Pill.js";
-import { approvalAmount, approvalDecisionLabel } from "./run-copy.js";
+import { approvalAmount, approvalDecisionLabel, HANDOFF_UNAVAILABLE_NOTE } from "./run-copy.js";
 
 /** Sign-in and credential steps are hand-offs: only the owner can do them, so the card offers Take control. */
 const HANDOFF_CLASSES: ReadonlySet<BrowserApproval["riskClass"]> = new Set(["sign_in", "credentials"]);
@@ -85,7 +85,7 @@ export function ApprovalCard({ approval, computerName, busy, onDecide, onTakeCon
               <Button tone="studio" size="sm" variant="primary" disabled={busy} onClick={onTakeControl}>
                 <Keyboard aria-hidden strokeWidth={1.75} />Take control
               </Button>
-            ) : <span className="bu-caption" role="note">Open the Browser on {computerName} to finish this step.</span>}
+            ) : <span className="bu-caption" role="note">{HANDOFF_UNAVAILABLE_NOTE}</span>}
             <Button tone="studio" size="sm" variant={onTakeControl ? "ghost" : "outline"} disabled={busy} onClick={() => onDecide("not_now")}>Skip this site</Button>
           </>
         ) : (

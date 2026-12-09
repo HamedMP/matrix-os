@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
   AgentAccessSettings, AgentBrowserPanel, ApprovalCard, BrowserHandoffCard, BrowserRunsView, ChatBrowserRuns, CHANGED_REQUEST_COPY,
-  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, createBrowserRunsFixtureClient, declareBrowserRunWindow, studioBrowserRunNavigation, useBrowserRunNavigation, useFocusedBrowserRun, useRunActions,
+  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, bindBrowserRunNavigation, createBrowserRunsFixtureClient, declareBrowserRunWindow, studioBrowserRunNavigation, useBrowserRunNavigation, useFocusedBrowserRun, useRunActions,
 } from "../../../packages/ui/src/browser-runs/index.js";
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 import { useRefreshHealth } from "../../../packages/ui/src/browser-runs/use-live-refresh.js";
@@ -47,7 +47,7 @@ describe("P1 · Take control opens the run's window, or says where to go", () =>
     render(<ChatBrowserRuns client={client} chatId="chat-repo-audit" refreshMs={0} />);
     const card = await screen.findByTestId("browser-run-card");
     expect(within(card).queryByRole("button", { name: "Take control" })).toBeNull();
-    expect(within(card).getByText("2FA needed · open the Browser on build-server to finish it")).toBeTruthy();
+    expect(within(card).getByText("2FA needed · you can't finish it from here yet")).toBeTruthy();
     fireEvent.click(within(card).getByRole("button", { name: "Skip this site" }));
     await waitFor(async () => expect((await client.get({ runId: "run-2fa" })).state).toBe("browsing"));
   });
@@ -70,7 +70,7 @@ describe("P1 · Take control opens the run's window, or says where to go", () =>
   it("gives the Needs you card the same fallback", async () => {
     render(<BrowserHandoffCard run={await seeded("run-2fa")} onStop={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
-    expect(screen.getByText("Open the Browser on build-server to finish this step.")).toBeTruthy();
+    expect(screen.getByText("2FA needed · you can't finish it from here yet")).toBeTruthy();
   });
 });
 
@@ -159,6 +159,7 @@ describe("Greptile on b22e9f6f2a", () => {
 
   // Fault: Take control opens a Browser that can't show the agent's window yet (WS-9 not wired), a dead end.
   it("offers the run window only once the Browser declares it can show agent runs", () => {
+    const releaseStudio = bindBrowserRunNavigation(studioBrowserRunNavigation);
     const nav = renderHook(() => useBrowserRunNavigation());
     expect(nav.result.current.openRunWindow).toBeUndefined();
     expect(nav.result.current.watch).toBeDefined();
@@ -167,6 +168,7 @@ describe("Greptile on b22e9f6f2a", () => {
     expect(nav.result.current.openRunWindow).toBeDefined();
     act(() => release());
     expect(nav.result.current.openRunWindow).toBeUndefined();
+    act(() => releaseStudio());
   });
 
   // Fault: the Needs you fallback shows Skip this site with nothing behind it.

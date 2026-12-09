@@ -54,10 +54,9 @@ describe("Studio v2 section skeletons on Web Desktop / Web Canvas", () => {
     expect(open).toHaveBeenCalledWith("__browser__", "Browser");
     mounted.unmount();
     nav.rerender();
-    expect(nav.result.current.watch).not.toBe(undefined);
-    open.mockClear();
-    nav.result.current.watch!(run);
-    expect(open).not.toHaveBeenCalled();
+    // Unmounted: no host routes, so the actions hide instead of reaching a closed desktop.
+    expect(nav.result.current.watch).toBeUndefined();
+    expect(nav.result.current.openRunWindow).toBeUndefined();
     releaseBrowser();
   });
 

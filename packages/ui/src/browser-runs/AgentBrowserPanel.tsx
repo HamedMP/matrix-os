@@ -76,7 +76,8 @@ export function AgentBrowserPanel({ client, computerId, onOpenInBrowser, onOpenR
   const run = followedRun(list, pinned);
 
   if (!runs.data) {
-    return runs.status === "error"
+    // The error stays up through each automatic retry (no flash back to a loading screen).
+    return health.failing
       ? <SectionError title="Agent browser unavailable" onRetry={runs.reload} />
       : <SectionLoading slow={runs.slow} label="Loading agent browser" />;
   }

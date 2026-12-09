@@ -78,7 +78,8 @@ export function BrowserRunsView({ client, onOpenRunWindow, refreshMs = BROWSER_R
     : undefined;
 
   let body;
-  if (!runs.data) body = runs.status === "error" ? <SectionError title="Browser runs unavailable" onRetry={runs.reload} /> : <SectionLoading slow={runs.slow} label="Loading browser runs" />;
+  // The error stays up through each automatic retry (no flash back to a loading screen).
+  if (!runs.data) body = health.failing ? <SectionError title="Browser runs unavailable" onRetry={runs.reload} /> : <SectionLoading slow={runs.slow} label="Loading browser runs" />;
   else if (list.length === 0) body = <EmptyState icon={Globe} title="No agent is browsing" description="Agents open pages here when a task needs the web" />;
   else {
     body = (
