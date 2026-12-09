@@ -101,13 +101,26 @@ describe('platform billing checkout-attempt settling (spec 092)', () => {
     expect((await getLatestCheckoutAttempt(db, 'user_123'))?.status).toBe('expired');
   });
 
-  it('does not rewrite a terminal attempt on a duplicate/late completed event', async () => {
+  it('settles an expired attempt on completion and preserves its first paid timestamp on replays', async () => {
     await insertCheckoutAttempt(db, { id: 'a1', clerkUserId: 'user_123', stripeSessionId: 'cs_live_1', createdAt: '2026-06-11T11:55:00.000Z' });
+    const data = { object: { id: 'cs_live_1' } };
+    const expired = { id: 'evt_x', type: 'checkout.session.expired', created: 1_750_000_000, data };
+    const completed = { id: 'evt_y', type: 'checkout.session.completed', created: 1_750_000_100, data };
     const app = createApp();
-    await sendWebhook(app, { id: 'evt_x', type: 'checkout.session.expired', created: 1_750_000_000, data: { object: { id: 'cs_live_1' } } });
-    await sendWebhook(app, { id: 'evt_y', type: 'checkout.session.completed', created: 1_750_000_100, data: { object: { id: 'cs_live_1' } } });
-    // First terminal status wins; the later completed event must not flip expired->paid.
+    expect((await sendWebhook(app, expired)).status).toBe(200);
     expect((await getLatestCheckoutAttempt(db, 'user_123'))?.status).toBe('expired');
+
+    expect((await sendWebhook(app, completed)).status).toBe(200);
+    const paid = await getLatestCheckoutAttempt(db, 'user_123');
+    expect(paid?.status).toBe('paid');
+    expect(paid?.resolvedAt).toBeTruthy();
+
+    const later = createApp('2026-06-11T13:00:00.000Z');
+    for (const event of [completed, { ...completed, id: 'evt_z', created: completed.created + 1 },
+      { ...expired, id: 'evt_late_expiry', created: completed.created + 2 }]) {
+      expect((await sendWebhook(later, event)).status).toBe(200);
+      expect(await getLatestCheckoutAttempt(db, 'user_123')).toMatchObject({ status: 'paid', resolvedAt: paid?.resolvedAt });
+    }
   });
 
   it('settling checkout attempts prefer paid selections over newer open selections', async () => {

@@ -38,35 +38,17 @@ describe("BillingPanel preselect from publicMetadata", () => {
     );
   });
 
-  it("preselects Max profile when publicMetadata.selectedPlan is matrix_max", async () => {
-    const { BillingSection } = await loadBillingSection("matrix_max");
-
+  it.each([
+    { metadata: "matrix_max", selected: "Starter", other: "Builder" },
+    { metadata: "matrix_starter", selected: "Starter", other: "Builder" },
+    { metadata: undefined, selected: "Builder", other: "Starter" },
+  ])("selects $selected for publicMetadata.selectedPlan=$metadata from the offered plans", async ({ metadata, selected, other }) => {
+    const { BillingSection } = await loadBillingSection(metadata);
     render(<BillingSection />);
 
     await waitFor(() => expect(screen.getByTestId("billing-configurator-layout")).toBeTruthy());
-
-    // Max should be aria-pressed="true".
-    const maxButton = screen.getByRole("button", { name: /Max/ });
-    expect(maxButton.getAttribute("aria-pressed")).toBe("true");
-
-    // Builder should not be selected.
-    const builderButton = screen.getByRole("button", { name: /Builder/ });
-    expect(builderButton.getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("defaults to Builder profile when publicMetadata has no selectedPlan", async () => {
-    const { BillingSection } = await loadBillingSection();
-
-    render(<BillingSection />);
-
-    await waitFor(() => expect(screen.getByTestId("billing-configurator-layout")).toBeTruthy());
-
-    // Builder (index 1) should be aria-pressed="true".
-    const builderButton = screen.getByRole("button", { name: /Builder/ });
-    expect(builderButton.getAttribute("aria-pressed")).toBe("true");
-
-    // Max should not be selected.
-    const maxButton = screen.getByRole("button", { name: /Max/ });
-    expect(maxButton.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: new RegExp(selected), pressed: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: new RegExp(other), pressed: false })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Max/ })).toBeNull();
   });
 });
