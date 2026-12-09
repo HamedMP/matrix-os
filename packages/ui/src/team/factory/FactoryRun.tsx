@@ -38,7 +38,7 @@ export function FactoryRun({ ticketId }: { ticketId: string }) {
         <ul className="fx-checks">{checks.map(({ icon: Icon, label, value }) => <li key={label}><Icon size={16} /><strong>{label}</strong><span>{value}</span><Check size={14} /></li>)}</ul>
       </div>
       <aside className="fx-side fx-padding"><h2>Evidence</h2>
-        <div className="fx-evidence">{evidence.map(name => <Button key={name} tone="studio" variant="outline" aria-label={name} onClick={() => setDetail(name)} />)}</div>
+        <div className="fx-evidence">{evidence.map(name => <figure key={name}><Button tone="studio" variant="outline" aria-label={name} onClick={() => setDetail(name)} /><figcaption>{name}</figcaption></figure>)}</div>
         <p>Captured from the live preview by the verification step.</p>
         <Button tone="studio" size="md" onClick={() => setDetail("PR #4133")}><GitPullRequest />Open merge card</Button>
       </aside>

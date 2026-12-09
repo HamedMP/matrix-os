@@ -41,7 +41,7 @@ export function FactoryTriggers({ onOpenRun }: { onOpenRun?: (id: string) => voi
         setRows(prev => [...prev, { id: "local-" + prev.length, name: title, source: "Linear", context: "Project matrix-os", agent: "claude", computer: "cloud worker", enabled: true, today: 0 }]);
         setName(""); setAdding(false);
       }}>
-        <h2>New trigger</h2><label>Linear trigger name<Input value={name} onChange={event => setName(event.target.value)} required maxLength={100} /></label>
+        <h2>New trigger</h2><p>Linear · cloud worker</p><label>Name<Input value={name} onChange={event => setName(event.target.value)} required maxLength={100} /></label>
         <div><Button tone="studio" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
           <Button tone="studio" type="submit" disabled={!name.trim()}>Add trigger</Button></div>
       </form>

@@ -14,3 +14,11 @@ it("dispatches the selected fixture ticket and opens its run from the running la
   fireEvent.click(screen.getByRole("button", { name: "Rotate staging certificates" }));
   expect(openRun).toHaveBeenCalledWith("OPS-214");
 });
+
+it("filters the queue from the keyboard through the Studio source menu", async () => {
+  render(<FactoryQueue />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "Sources: all" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "GitHub" }));
+  expect(screen.getAllByRole("row")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Sources: GitHub" })).toBeTruthy();
+});

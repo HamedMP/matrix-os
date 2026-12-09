@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Cloud, Laptop, Plug, Server, Zap } from "lucide-react";
+import { ChevronDown, Cloud, Laptop, Plug, Server, Zap } from "lucide-react";
 import { Button } from "../../Button.js";
+import { Menu } from "../../studio/shell/Menu.js";
 import { MachineChip } from "../../studio/primitives/MachineChip.js";
 import { PageTabs } from "../../studio/primitives/PageTab.js";
 import { Pill } from "../../studio/primitives/Pill.js";
@@ -35,7 +36,11 @@ export function FactoryQueue({ onOpenRun }: { onOpenRun?: (id: string) => void }
     <div className="fx-split fx-queue">
       <div className="fx-main">
         <div className="fx-toolbar"><PageTabs label="Factory queue" items={lanes.map(id => ({ id, label: id + " · " + rowsFor(id).length }))} value={lane} onChange={setLane} />
-          <label className="fx-source-filter">Sources: <select aria-label="Filter by source" value={source} onChange={event => setSource(event.target.value)}><option value="all">all</option>{sources.map(s => <option key={s}>{s}</option>)}</select></label>
+          <Menu label="Filter by source" align="end"
+            trigger={<Button tone="studio" variant="outline" size="sm">Sources: {source}<ChevronDown /></Button>}
+            sections={[{ id: "sources", items: ["all", ...sources].map(value => ({
+              id: value, label: value, onSelect: () => setSource(value),
+            })) }]} />
         </div>
         <table className="fx-tickets" aria-label={lane}><tbody>{rowsFor(lane).map(ticket => {
           const running = ticket.lane === "Running" || dispatched.includes(ticket.id);
@@ -43,7 +48,7 @@ export function FactoryQueue({ onOpenRun }: { onOpenRun?: (id: string) => void }
             <td><span className="fx-source-id"><i className="fx-mark" data-source={ticket.source} role="img" aria-label={ticket.source} />{ticket.id}</span></td>
             <td className="fx-ticket-title">{onOpenRun && (running || ticket.lane !== "Queue") ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpenRun(ticket.id)}>{ticket.title}</Button> : ticket.title}</td>
             <td><Pill>{ticket.kind}</Pill></td><td className="fx-dispatch">Dispatch to</td>
-            <td><MachineChip name={ticket.worker} kind={workerKind[ticket.worker]} connection="connected" /></td>
+            <td><MachineChip name={ticket.worker === "This Mac" && !running ? "This Mac (idle)" : ticket.worker} kind={workerKind[ticket.worker]} connection="connected" /></td>
             <td>{running ? <Pill tone="working">Running</Pill> : ticket.lane === "Queue" ? <Button tone="studio" variant="outline" size="sm" onClick={() => dispatch([ticket.id])}>Dispatch</Button> : <Pill>{ticket.lane}</Pill>}</td>
           </tr>;
         })}</tbody></table>
