@@ -7,6 +7,7 @@
 //
 // Consumed as raw TS source by plain Node: import only from packages, never
 // from "./module.js" siblings.
+import { z } from "zod/v4";
 
 /** What surfaces draw; a subset of Studio's status kinds. */
 export type TerminalAgentStatusKind = "working" | "needs-you" | "failed" | "done" | "idle";
@@ -48,6 +49,8 @@ export interface ForegroundProcess {
   name: string;
   argv?: readonly string[] | null;
   cwd?: string | null;
+  /** The agent, when the computer already identified it from argv (argv never leaves the computer). */
+  agent?: string | null;
 }
 
 export interface TerminalAgentFacts {
@@ -172,7 +175,7 @@ function agentFromArgv(argv: readonly string[] | null | undefined): string | nul
 
 function agentOfForeground(foreground: ForegroundProcess | null | undefined): string | null {
   if (!foreground) return null;
-  return identifyAgent(foreground.name) ?? agentFromArgv(foreground.argv);
+  return identifyAgent(foreground.agent) ?? identifyAgent(foreground.name) ?? agentFromArgv(foreground.argv);
 }
 
 function isShell(name: string): boolean {
@@ -347,4 +350,108 @@ export function aggregateAgentStatus(statuses: Iterable<TerminalAgentStatusKind>
 /** The terminals `id` started (herdr-core `parent`), in list order. */
 export function childrenOf<T extends { id: string; parent?: string | null }>(id: string, terminals: readonly T[]): T[] {
   return terminals.filter((terminal) => terminal.parent === id);
+}
+
+// ---------------------------------------------------------------------------
+// Wire facts: what a computer sends about one terminal, so every surface runs
+// the resolver itself with its own clock. Bounded; argv never leaves the computer.
+// ---------------------------------------------------------------------------
+
+const Text = (max: number) => z.string().max(max);
+const Millis = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const Count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const WireReportSchema = z.strictObject({
+  state: Text(16),
+  kind: Text(16).optional(),
+  app: Text(32).optional(),
+  title: Text(MAX_TEXT).optional(),
+  msg: Text(MAX_ACTIVITY).optional(),
+  progress: z.number().int().min(0).max(100).optional(),
+  atMs: Millis.nullable(),
+});
+export const TerminalAgentWireFactsSchema = z.strictObject({
+  report: WireReportSchema.nullable().optional(),
+  records: z.record(Text(64), WireReportSchema)
+    .refine((records) => Object.keys(records).length <= TERMINAL_AGENT_MAX_RECORDS).optional(),
+  foreground: z.strictObject({
+    pid: z.number().int().min(0).max(2 ** 31).nullable().optional(),
+    name: Text(64),
+    cwd: Text(1_024).nullable().optional(),
+    agent: Text(32).nullable().optional(),
+  }).nullable().optional(),
+  turn: Count.nullable().optional(),
+  seenTurn: Count.nullable().optional(),
+  /** The parent terminal's `workspaceId:tabId`, when it is a Matrix tab on the same computer. */
+  parentKey: Text(80).optional(),
+  observedAtMs: Millis.nullable(),
+});
+export type TerminalAgentWireFacts = z.infer<typeof TerminalAgentWireFactsSchema>;
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function wireText(value: unknown, max: number): string | undefined {
+  return typeof value === "string" ? clean(value, max) ?? undefined : undefined;
+}
+
+function wireCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function wireReport(value: unknown, atMs: number | null): z.infer<typeof WireReportSchema> | null {
+  const raw = record(value);
+  const state = wireText(raw?.state, 16);
+  if (!raw || !state) return null;
+  const kind = wireText(raw.kind, 16);
+  const app = wireText(raw.app, 32);
+  const title = wireText(raw.title, MAX_TEXT);
+  const msg = wireText(raw.msg, MAX_ACTIVITY);
+  const progress = typeof raw.progress === "number" && Number.isInteger(raw.progress) && raw.progress >= 0 && raw.progress <= 100 ? raw.progress : undefined;
+  return {
+    state: state.toLowerCase(),
+    ...(kind ? { kind } : {}), ...(app ? { app } : {}), ...(title ? { title } : {}), ...(msg ? { msg } : {}),
+    ...(progress !== undefined ? { progress } : {}),
+    atMs,
+  };
+}
+
+/**
+ * Wire facts from one herdr-core terminal record (`terminal.list`/`get`): its
+ * 7501 root report and records, the program in front (named, with the agent
+ * identified here from argv, which is dropped), its turn and seen turn. A
+ * missing core time stays null; it is never replaced with now.
+ */
+export function agentWireFactsFromHc(raw: unknown, options: { observedAtMs: number | null; parentKey?: string }): TerminalAgentWireFacts {
+  const terminal = record(raw) ?? {};
+  const statusMs = wireCount(terminal.status_ms);
+  const report = wireReport(terminal.status, statusMs);
+  const rawRecords = record(terminal.records);
+  const records: Record<string, z.infer<typeof WireReportSchema>> = {};
+  if (rawRecords) {
+    for (const [id, value] of Object.entries(rawRecords).slice(0, TERMINAL_AGENT_MAX_RECORDS)) {
+      const key = clean(id, 64);
+      const parsed = wireReport(value, null);
+      if (key && parsed) records[key] = parsed;
+    }
+  }
+  const rawForeground = record(terminal.foreground);
+  const name = wireText(rawForeground?.name, 64);
+  const argv = Array.isArray(rawForeground?.argv) ? rawForeground.argv.filter((arg): arg is string => typeof arg === "string").slice(0, 8) : null;
+  const foreground = rawForeground && name ? {
+    pid: wireCount(rawForeground.pid),
+    name,
+    cwd: wireText(rawForeground.cwd, 1_024) ?? null,
+    agent: agentOfForeground({ name, argv }),
+  } : null;
+  const seen = Number.parseInt(String(record(terminal.labels)?.["herdr.seen"] ?? ""), 10);
+  return {
+    report,
+    ...(Object.keys(records).length > 0 ? { records } : {}),
+    foreground,
+    turn: wireCount(terminal.turn),
+    seenTurn: Number.isSafeInteger(seen) && seen >= 0 ? seen : null,
+    ...(options.parentKey ? { parentKey: options.parentKey.slice(0, 80) } : {}),
+    observedAtMs: options.observedAtMs,
+  };
 }

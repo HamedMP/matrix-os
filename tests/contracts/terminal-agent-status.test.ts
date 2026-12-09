@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentWireFactsFromHc,
+  TerminalAgentWireFactsSchema,
   aggregateAgentStatus,
   childrenOf,
   identifyAgent,
@@ -135,6 +137,37 @@ describe("resolveTerminalAgentStatus precedence (spec 2772 S2)", () => {
       expect(line).not.toMatch(/[\u0000-\u001f]/);
       expect(line.length).toBeLessThanOrEqual(160);
     }
+  });
+});
+
+describe("wire facts (gateway → every surface)", () => {
+  it("builds bounded wire facts from an hc terminal without argv, and resolves them the same way", () => {
+    const wire = agentWireFactsFromHc({
+      status: { state: "blocked", kind: "question", app: "claude-code", msg: "Which branch?" },
+      status_ms: NOW - 1_000,
+      records: { "a/b": { state: "working", app: "claude-code", title: "Run tests" } },
+      foreground: { pid: 7, name: "node", argv: ["node", "/x/node_modules/@openai/codex/bin/codex.js", "--secret-token=abc"], cwd: "/home/u/app" },
+      turn: 4, labels: { "herdr.seen": "3" }, cwd: "/home/u",
+    }, { observedAtMs: NOW });
+    expect(JSON.stringify(wire)).not.toContain("secret");
+    expect(wire.foreground).toEqual({ pid: 7, name: "node", cwd: "/home/u/app", agent: "codex" });
+    expect(TerminalAgentWireFactsSchema.parse(wire)).toEqual(wire);
+    const resolved = resolve(wire);
+    expect(resolved).toMatchObject({ agent: "claude", status: "needs-you", kind: "question", activity: "Which branch?" });
+    expect(resolved.records).toEqual([{ id: "a/b", agent: "claude", status: "working", title: "Run tests" }]);
+  });
+
+  it("keeps a missing core time unknown and tolerates junk", () => {
+    const wire = agentWireFactsFromHc({ status: { state: "working" }, status_ms: null, foreground: "junk", records: 5, turn: -1 }, { observedAtMs: NOW });
+    expect(wire.report).toEqual({ state: "working", atMs: null });
+    expect(wire.foreground).toBeNull();
+    expect(wire.records).toBeUndefined();
+    expect(wire.turn).toBeNull();
+  });
+
+  it("rejects oversized wire facts", () => {
+    const records = Object.fromEntries(Array.from({ length: 65 }, (_, index) => [`r${index}`, { state: "working", atMs: null }]));
+    expect(TerminalAgentWireFactsSchema.safeParse({ records, observedAtMs: NOW }).success).toBe(false);
   });
 });
 
