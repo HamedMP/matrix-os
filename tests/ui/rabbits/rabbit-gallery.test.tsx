@@ -41,6 +41,14 @@ describe("RabbitGallery (R.1, R.13)", () => {
     expect(chip.querySelector("svg.lucide-globe")).toBeNull();
   });
 
+  it("says 'Computer offline' and greys the computer chip when a rabbit's computer is offline (R.1)", () => {
+    const concierge = rabbit({ rabbitId: "bot_cccccccccccccccc", handle: "concierge", name: "Concierge",
+      status: { state: "offline", asOf: now.toISOString() }, home: { computerId: "kiki-staging", label: "kiki-staging", kind: "ssh" } });
+    renderGallery([slice([concierge])]);
+    expect(screen.getByRole("button", { name: /^Concierge, .*, Computer offline$/ })).toBeTruthy();
+    expect(screen.getByText("kiki-staging").closest(".matrix-rabbit-chip")?.hasAttribute("data-offline")).toBe(true);
+  });
+
   it("shows the Hatch invitation when the gallery is empty", () => {
     renderGallery([slice([])], { onNewRabbit: () => undefined });
     expect(screen.getByRole("heading", { name: "Make your first rabbit" })).toBeTruthy();

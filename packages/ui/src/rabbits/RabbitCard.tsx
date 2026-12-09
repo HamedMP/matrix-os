@@ -45,7 +45,7 @@ export function RabbitCard({ rabbit, now, stale = false, onOpen, onIntent, menu 
         {menu ? <RabbitMenu rabbit={rabbit} actions={menu} open={menuOpen} onOpenChange={setMenuOpen} /> : null}
       </header>
       <div className="matrix-rabbit-card-meta">
-        <span className="matrix-rabbit-chip" data-kind={rabbit.home.kind}>
+        <span className="matrix-rabbit-chip" data-kind={rabbit.home.kind} data-offline={rabbit.status.state === "offline" || undefined}>
           <span className="matrix-rabbit-chip-dot" data-online={!isStale || undefined} aria-hidden="true" />
           <ComputerIcon aria-hidden="true" size={12} />
           {rabbit.home.label}

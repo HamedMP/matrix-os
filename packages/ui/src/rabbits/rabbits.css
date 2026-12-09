@@ -127,6 +127,9 @@
 }
 .matrix-rabbit-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); }
 .matrix-rabbit-chip-dot[data-online] { background: var(--success, currentColor); }
+/* Live Figma R.1: a rabbit whose computer is offline reads "Computer offline" in the alert tone, its computer chip greyed. */
+.matrix-rabbit-pill[data-state="offline"] { background: color-mix(in srgb, var(--destructive) 12%, transparent); color: var(--destructive); }
+.matrix-rabbit-chip[data-offline] { opacity: 0.55; }
 .matrix-rabbit-card-today { font-size: 12px; color: var(--muted-foreground, var(--text-secondary)); }
 .matrix-rabbit-needs { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 6px; font-size: 12px; pointer-events: none; }
 .matrix-rabbit-needs-label { font-weight: 500; }
