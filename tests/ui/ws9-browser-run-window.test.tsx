@@ -6,7 +6,7 @@ import type { BrowserRunsClient } from "@matrix-os/client";
 import { BrowserApp, type BrowserComputer } from "../../packages/ui/src/browser-app";
 import { useBrowserTabRuns } from "../../packages/ui/src/browser-app/use-browser-tab-runs";
 import { BrowserRunsView } from "../../packages/ui/src/browser-runs/BrowserRunsView";
-import { createBrowserRunsFixtureClient, focusBrowserRun, useBrowserRunNavigation } from "../../packages/ui/src/browser-runs";
+import { bindBrowserRunNavigation, createBrowserRunsFixtureClient, focusBrowserRun, useBrowserRunNavigation } from "../../packages/ui/src/browser-runs";
 import { useWebDesktopBrowserRunNavigation } from "../../shell/src/components/browser-runs/use-web-desktop-browser-runs";
 
 /**
@@ -25,31 +25,44 @@ function navigationProbe() {
 }
 
 describe("Web: the Browser is the run window", () => {
-  it("offers Take control only while a Browser that follows runs is mounted, and it opens that Browser on the run", async () => {
+  // UI review (52a27af99f): the host that owns openRunWindow declares, so Take control doesn't need a
+  // Browser window to be open already. Its route opens the Browser, which follows runs whenever Browser
+  // runs exist (both need studio_v2_ws9).
+  it("Web Desktop / Canvas offer Take control while their host is mounted, and it opens the Browser on the run", async () => {
     const client = createBrowserRunsFixtureClient({ now });
     const run = (await client.list({ limit: 100 })).runs.find((candidate) => candidate.state === "browsing")!;
     // The real Web Desktop / Web Canvas host routes (section-desktop-commands mounts this hook).
     const open = vi.fn();
-    const host = renderHook(() => useWebDesktopBrowserRunNavigation(open));
     const probe = navigationProbe();
     expect(probe.result.current.openRunWindow).toBeUndefined();
-
-    const browser = render(<BrowserApp platform="web" computers={[main]} renderStreamed={() => <p>stream</p>} browserRunFor={() => ({ run, client })} />);
+    const host = renderHook(() => useWebDesktopBrowserRunNavigation(open));
     await waitFor(() => expect(probe.result.current.openRunWindow).toBeTypeOf("function"));
     act(() => probe.result.current.openRunWindow!(run));
     expect(open).toHaveBeenCalledWith("__browser__", "Browser");
+    host.unmount();
+    await waitFor(() => expect(probe.result.current.openRunWindow).toBeUndefined());
+  });
 
+  it("an open Browser that follows runs is itself a run window, and releases it on unmount", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const run = (await client.list({ limit: 100 })).runs.find((candidate) => candidate.state === "browsing")!;
+    // A host route that doesn't declare on its own (e.g. a Studio tab route).
+    const release = bindBrowserRunNavigation({ openRunWindow: vi.fn() });
+    const probe = navigationProbe();
+    expect(probe.result.current.openRunWindow).toBeUndefined();
+    const browser = render(<BrowserApp platform="web" computers={[main]} renderStreamed={() => <p>stream</p>} browserRunFor={() => ({ run, client })} />);
+    await waitFor(() => expect(probe.result.current.openRunWindow).toBeTypeOf("function"));
     browser.unmount();
     await waitFor(() => expect(probe.result.current.openRunWindow).toBeUndefined());
-    host.unmount();
+    release();
   });
 
   it("does not declare a window for a Browser that doesn't follow runs", () => {
-    const host = renderHook(() => useWebDesktopBrowserRunNavigation(vi.fn()));
+    const release = bindBrowserRunNavigation({ openRunWindow: vi.fn() });
     const probe = navigationProbe();
     render(<BrowserApp platform="web" computers={[main]} renderStreamed={() => <p>stream</p>} />);
     expect(probe.result.current.openRunWindow).toBeUndefined();
-    host.unmount();
+    release();
   });
 
   it("follows the run Take control named, not just the first live one", async () => {
