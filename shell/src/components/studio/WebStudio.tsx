@@ -276,7 +276,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         )}
         main={(
           <>
-            {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
+            {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onBuild={() => { setPage(null); openMatrixChat(); }} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={page !== null || settingsTakeover} aria-hidden={page !== null || settingsTakeover ? true : undefined}>
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />

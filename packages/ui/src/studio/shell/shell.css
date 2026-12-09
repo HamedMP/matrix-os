@@ -373,12 +373,26 @@
 .st-settings-page { padding: 24px; max-width: 720px; }
 .st-settings-group { margin-top: 16px; }
 .st-settings-row { display: flex; align-items: center; justify-content: space-between; height: 32px; border-bottom: 1px solid var(--studio-border-default); font: var(--studio-text-body); }
-.st-apps { padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow: auto; height: 100%; }
-.st-apps-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; }
-.st-apps-tile { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px; border: 0; border-radius: var(--studio-radius-lg); background: transparent; color: var(--studio-text-primary); font: var(--studio-text-small); cursor: pointer; }
+/* Apps `3037:3129` (Figma 3b.8): header + 188×122 cards */
+.st-apps { padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; overflow: auto; height: 100%; }
+.st-apps-header { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.st-apps-title { margin: 0; font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); color: var(--studio-text-primary); }
+.st-apps-count { font: var(--studio-text-body); color: var(--studio-text-faint); }
+.st-apps-spacer { flex: 1; min-width: 8px; }
+.st-apps-header > .st-apps-search { width: 240px; flex: none; height: 28px; }
+.st-apps-header > .st-btn svg { width: 14px; height: 14px; }
+.st-apps-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, 188px); gap: 16px; }
+.st-apps-tile {
+  width: 188px; height: 122px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; overflow: hidden;
+  border: 1px solid var(--studio-border-default); border-radius: 12px; background: var(--studio-surface-base); color: var(--studio-text-primary); cursor: pointer; text-align: left;
+}
+.st-apps-tile img { width: 48px; height: 48px; flex: none; object-fit: contain; }
 .st-apps-tile:hover { background: var(--studio-surface-hover); }
-.st-apps-tile:focus-visible { outline: 2px solid var(--studio-ring); }
-.st-apps-fallback { width: 48px; height: 48px; border-radius: 12px; background: var(--studio-action-secondary); display: flex; align-items: center; justify-content: center; font: var(--studio-text-heading); }
+.st-apps-tile:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+.st-apps-tile-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; }
+.st-apps-tile-name { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-tracking); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-apps-tile-detail { font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-apps-fallback { width: 48px; height: 48px; flex: none; border-radius: 12px; background: var(--studio-action-secondary); display: flex; align-items: center; justify-content: center; font: var(--studio-text-heading); }
 
 /* Right panel resize (overlay while dragging so tab content never shifts) */
 .st-right-panel-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
@@ -470,6 +484,8 @@
 .st-home-keys { margin: 20px 0 0; display: flex; align-items: center; gap: 20px; font: var(--studio-text-small); color: var(--studio-text-faint); }
 .st-home-keys > span { display: inline-flex; align-items: center; gap: 4px; }
 .st-page-covered { display: contents; }
+/* A full page (Apps) covers the tabs: isolate them so a tab's own overlays (Chat subheader, z 20) stay under it. */
+.st-page-overlay ~ .st-page-covered .st-tab-panels { isolation: isolate; }
 
 /* Computers page `3046:9018` and add chooser `3086:35717` */
 .st-add-computer { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
