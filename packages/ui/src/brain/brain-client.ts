@@ -113,7 +113,7 @@ export interface BrainClient {
 
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Ask waits for a model (30 s on the gateway) plus retrieval. */
-const ASK_TIMEOUT_MS = 40_000;
+export const BRAIN_ASK_TRANSPORT_TIMEOUT_MS = 40_000;
 const AskSourcesSchema = z.object({ sources: z.array(BrainAskSourceSchema), searched: z.record(z.string(), z.number().int().nonnegative()) });
 
 async function readError(response: Response): Promise<BrainRequestError> {
@@ -210,7 +210,7 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
       detect: (input) => call("POST", "/api/brain/captures/detect", (value) => BrainDetectionSchema.parse(value), input),
     },
     askSources: (input, signal) => call("POST", "/api/brain/ask/sources", (value) => AskSourcesSchema.parse(value), input, REQUEST_TIMEOUT_MS, signal),
-    ask: (input, signal) => call("POST", "/api/brain/ask", (value) => BrainAskResultSchema.parse(value), input, ASK_TIMEOUT_MS, signal),
+    ask: (input, signal) => call("POST", "/api/brain/ask", (value) => BrainAskResultSchema.parse(value), input, BRAIN_ASK_TRANSPORT_TIMEOUT_MS, signal),
     events: {
       subscribe(after, handlers) {
         if (!options.openStream) return () => undefined;

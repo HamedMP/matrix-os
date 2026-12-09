@@ -1,7 +1,7 @@
 export { BrainSurface, BrainSurfaceView, type BrainSurfaceProps } from "./BrainSurface.js";
 export { BrainStore, useBrainState, type BrainState, type BrainConnection } from "./brain-store.js";
 export {
-  createBrainClient, BrainConflictError, BrainRequestError, parseSseFrames,
+  createBrainClient, BrainConflictError, BrainRequestError, BRAIN_ASK_TRANSPORT_TIMEOUT_MS, parseSseFrames,
   type BrainClient, type BrainClientOptions, type BrainFetch,
 } from "./brain-client.js";
 export { SearchView, type SearchViewProps } from "./SearchView.js";

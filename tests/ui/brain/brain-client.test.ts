@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { graphQueryString } from "../../../packages/ui/src/brain/brain-client";
+import { BRAIN_ASK_TRANSPORT_TIMEOUT_MS, graphQueryString } from "../../../packages/ui/src/brain/brain-client";
 import { BrainConflictError, BrainRequestError, createBrainClient, parseSseFrames, type BrainFetch } from "../../../packages/ui/src/brain/brain-client";
 
 const ETAG = "a".repeat(32);
@@ -28,6 +28,19 @@ describe("parseSseFrames", () => {
 });
 
 describe("createBrainClient", () => {
+  it("uses the published answer deadline and the shorter retrieval deadline", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const client = createBrainClient({ fetch: async () => respond(503, { code: "unavailable" }) });
+      await expect(client.ask({ question: "fixture" })).rejects.toMatchObject({ status: 503 });
+      await expect(client.askSources({ question: "fixture" })).rejects.toMatchObject({ status: 503 });
+      expect(BRAIN_ASK_TRANSPORT_TIMEOUT_MS).toBe(40_000);
+      expect(timeout.mock.calls).toEqual([[BRAIN_ASK_TRANSPORT_TIMEOUT_MS], [15_000]]);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("cancels the answer and source requests when their caller stops a turn", async () => {
     const signals: AbortSignal[] = [];
     const client = createBrainClient({ fetch: async (_path, { signal }) => {
