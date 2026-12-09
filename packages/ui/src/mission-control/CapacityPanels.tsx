@@ -143,7 +143,8 @@ export function JobComputerDialog({ client, request, onClose, onCreated }: JobCo
     `quote:${request?.goalId ?? ""}:${request?.jobLabel ?? ""}`,
   );
   const action = useMissionAction();
-  const data = quote.data;
+  // A quote kept from an earlier request is never shown or approved for this one.
+  const data = quote.status === "ready" && quote.data && request && quote.data.goalId === request.goalId && quote.data.jobLabel === request.jobLabel ? quote.data : null;
   return (
     <StudioDialog open={request !== null} onClose={onClose} title={`Job computer · ${request?.jobLabel ?? ""}`}
       footer={<>

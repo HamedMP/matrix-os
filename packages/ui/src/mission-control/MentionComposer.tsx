@@ -21,6 +21,20 @@ export function mentionQuery(text: string): string | null {
   return match ? match[1]! : null;
 }
 
+/** The token a picked target inserts ("ws9-d1-broker/result"). */
+export function mentionToken(target: MentionTarget): string {
+  return target.label.split(" · ")[0]!;
+}
+
+/** The picked references whose `@token` is still in the message. */
+export function liveRefs(text: string, refs: readonly MentionTarget[]): MentionTarget[] {
+  return refs.filter((ref) => text.includes(`@${mentionToken(ref)}`));
+}
+
+function RefCount({ count }: { count: number }) {
+  return count > 0 ? <span className="sx-meta">{count} ref{count === 1 ? "" : "s"}</span> : null;
+}
+
 export interface MentionComposerProps {
   client: AgentsMissionClient;
   lineageId: string;
@@ -59,7 +73,7 @@ export function MentionComposer({ client, lineageId, onSent }: MentionComposerPr
   const open = query !== null && ordered.length > 0;
 
   const pick = (target: MentionTarget) => {
-    setText((prev) => `${prev.replace(/@([^\s@]{0,60})$/, "")}@${target.label.split(" · ")[0]} `);
+    setText((prev) => `${prev.replace(/@([^\s@]{0,60})$/, "")}@${mentionToken(target)} `);
     setRefs((prev) => (prev.length >= MAX_REFS || prev.some((ref) => ref.lineageId === target.lineageId && ref.blockId === target.blockId) ? prev : [...prev, target]));
     setResults([]);
   };
@@ -68,7 +82,9 @@ export function MentionComposer({ client, lineageId, onSent }: MentionComposerPr
     const body = text.trim();
     if (!body || state === "sending") return;
     setState("sending");
-    client.pages.send({ lineageId, text: body, refs: refs.map((ref) => ({ lineageId: ref.lineageId, blockId: ref.blockId })), clientRequestId: randomUUID() }).then(
+    // Only mentions still in the text are sent; a deleted token drops its reference.
+    const live = liveRefs(body, refs);
+    client.pages.send({ lineageId, text: body, refs: live.map((ref) => ({ lineageId: ref.lineageId, blockId: ref.blockId })), clientRequestId: randomUUID() }).then(
       () => { setText(""); setRefs([]); setState("idle"); onSent(); },
       (cause: unknown) => {
         console.warn("[mission-control] send failed", cause instanceof Error ? cause.name : "UnknownError");
@@ -119,11 +135,11 @@ export function MentionComposer({ client, lineageId, onSent }: MentionComposerPr
           <div className="mc-menu-foot mc-row">↵ inserts ref · up to 8 KB · owner only.<span className="sx-spacer" /><InfoTip label="The agent receives a bounded copy of what you mention. Mentions never reach outside your own agents, Brain and files." /></div>
         </div>
       ) : null}
-      <textarea aria-label="Message the agent" placeholder="Message, or @ to mention an agent or result" value={text} maxLength={8_000}
+      <textarea aria-label="Message the agent" placeholder="Message, or @ to mention an agent or result" value={text} maxLength={8_000} readOnly={state === "sending"}
         onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown} />
       <div className="mc-row">
         <Button tone="studio" variant="ghost" size="icon" aria-label="Mention" onClick={() => setText((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`)}><AtSign aria-hidden size={14} /></Button>
-        {refs.length > 0 ? <span className="sx-meta">{refs.length} ref{refs.length === 1 ? "" : "s"}</span> : null}
+        <RefCount count={liveRefs(text, refs).length} />
         {state === "failed" ? <span role="alert" className="sx-meta">Not sent. Try again.</span> : null}
         <span className="sx-spacer" />
         <Button tone="studio" size="icon" aria-label="Send" disabled={!text.trim() || state === "sending"} onClick={send}><ArrowUp aria-hidden size={14} /></Button>

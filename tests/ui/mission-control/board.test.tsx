@@ -2,7 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { MissionControlApp, createMissionFixtureClient, type MissionFixtureOptions } from "../../../packages/ui/src/mission-control/index.js";
+import { MissionBoard, MissionControlApp, createMissionFixtureClient, type MissionFixtureOptions } from "../../../packages/ui/src/mission-control/index.js";
 
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const now = () => NOW;
@@ -48,6 +48,17 @@ describe("85.13 Board · stale GitHub data, an unreachable computer and an empty
     expect(within(rows[0]!).getByText("GitHub · 34m ago")).toBeTruthy();
     expect(rows.some((row) => row.textContent?.includes("CI ✓"))).toBe(false);
     expect(screen.getByText("Connect GitHub")).toBeTruthy();
+    const drawer = await openGoal(/WS-9/);
+    expect(await within(drawer).findByText("5/5 · 1 finding")).toBeTruthy();
+    expect(within(drawer).queryByText(/ready$/)).toBeNull();
+  });
+
+  // Fault: picking an empty program hides the only program picker.
+  it("keeps the program picker above an empty program", () => {
+    const program = { id: "p2", name: "Empty", goalCount: 0, agentCount: 0, computerCount: 0, counts: { on_track: 0, stalled: 0, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
+    render(<MissionBoard data={{ programs: [program], program, goals: [], nextCursor: null }} onOpenGoal={vi.fn()} onProgram={vi.fn()} now={NOW} />);
+    expect(screen.getByText("No goals in this program")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Program" })).toBeTruthy();
   });
 
   it("explains an empty program and keeps cached rows out of an error", async () => {
@@ -185,6 +196,15 @@ describe("85.19 Board › placement plan and 85.21 temporary job computer", () =
     expect(within(dialog).getByText("never archived")).toBeTruthy();
     expect(within(dialog).getByText("Save yourself: downloads & files outside worktree.")).toBeTruthy();
     expect(create).not.toHaveBeenCalled();
+    // Fault: a quote from another request priced and approved for this one.
+    const quote = vi.spyOn(fixture.capacity, "quoteJobComputer").mockResolvedValueOnce({ ...(await fixture.capacity.quoteJobComputer({ goalId: "ws9", jobLabel: "ws9-race" })), jobLabel: "other-job" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(plan).getByRole("button", { name: "Review job computer…" }));
+    await waitFor(() => expect(quote).toHaveBeenCalled());
+    expect((screen.getByRole("button", { name: "Approve and create" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(plan).getByRole("button", { name: "Review job computer…" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Approve and create" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Approve and create" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ quoteId: "quote-1" })));
   });

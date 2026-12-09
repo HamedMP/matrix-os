@@ -70,4 +70,22 @@ describe("85.16 @-mention picker · agents, their results, Brain notes, files", 
       lineageId: "coordinator", text: "Compare @ws9-d1-broker/result with D2a", refs: [{ lineageId: "ws9-d1-broker", blockId: "b-br-8" }],
     })));
   });
+
+  // Faults: a deleted mention still sent as a reference; typing during a send erased when it finishes.
+  it("drops references whose token was deleted and locks the draft while sending", async () => {
+    const fixture = createMissionFixtureClient({ now });
+    let finish: (value: { sent: true; blockId: string }) => void = () => undefined;
+    const send = vi.spyOn(fixture.pages, "send").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<MissionControlApp client={fixture} initialAgent="coordinator" />);
+    const box = await screen.findByRole("textbox", { name: "Message the agent" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "@" } });
+    await screen.findByRole("listbox", { name: "Mention" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.change(box, { target: { value: "Something else entirely" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ refs: [] })));
+    expect(box.readOnly).toBe(true);
+    finish({ sent: true, blockId: "b-x" });
+    await waitFor(() => expect(box.readOnly).toBe(false));
+  });
 });

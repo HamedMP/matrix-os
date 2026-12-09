@@ -80,7 +80,8 @@ export function fixtureGoalDetail(goal: GoalSummary, now: Clock, story: MissionS
     goal,
     context: ws9 ? "Studio v2 launch · 4 agents · build-server, Main computer" : `Studio v2 launch · ${goal.subtitle}`,
     stall: goal.state === "stalled" ? { since: minutesAgo(now, 42), reason: ws9 ? "ws9-d2-runs" : `${goal.id}-agent`, detail: "Idle since 13:58 · Claude Max 96%.", moveToLabel: "Codex" } : null,
-    layers,
+    // MC-1.6: stale GitHub data never shows a layer as passing either.
+    layers: goal.stamp.stale ? layers.map((layer) => (layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)) : layers,
     findings: ws9 ? [
       { severity: "P1", title: "View socket has no idle timeout", path: "packages/gateway/src/browser-relay.ts", line: 88, prNumber: 4212 },
       { severity: "P2", title: "Thumbnail cache has no size cap", path: "packages/ui/src/thumbnails.ts", line: 41, prNumber: 4212 },

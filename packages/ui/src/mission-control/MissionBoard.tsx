@@ -82,8 +82,12 @@ export function MissionBoard({ data, onOpenGoal, onProgram, now = new Date() }: 
   const [expanded, setExpanded] = useState(false);
   if (!data.program || data.goals.length === 0) {
     return (
-      <EmptyState icon={LayoutList} title={data.program ? "No goals in this program" : "No goals yet"} description="Group agents into a program to track goals"
-        actions={<span className="sx-meta sx-mono">matrix agents goal add &lt;title&gt; --space &lt;s&gt;</span>} />
+      <>
+        {/* The program picker stays, so an empty program never strands the owner (85.13). */}
+        {data.program ? <ProgramHeader program={data.program} programs={data.programs} onProgram={onProgram} /> : null}
+        <EmptyState icon={LayoutList} title={data.program ? "No goals in this program" : "No goals yet"} description="Group agents into a program to track goals"
+          actions={<span className="sx-meta sx-mono">matrix agents goal add &lt;title&gt; --space &lt;s&gt;</span>} />
+      </>
     );
   }
   const program = data.program;
