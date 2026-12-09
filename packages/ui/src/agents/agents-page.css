@@ -259,3 +259,5 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-swarm-reply:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
 .agents-swarm p.agents-swarm-error, .agents-swarm p.agents-swarm-empty { margin: 0; padding: 0; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
 .agents-swarm p.agents-swarm-empty { padding: 24px 16px; color: var(--studio-text-muted); }
+.agents-race-pane-state[data-tone="done"] { color: var(--studio-tint-text-done); }
+.agents-race-pane-state[data-tone="failed"] { color: var(--studio-tint-text-failed); }
