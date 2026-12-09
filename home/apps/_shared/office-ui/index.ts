@@ -137,6 +137,7 @@ export {
   type StartSort,
 } from "./start-model";
 export { OfficeHome, type OfficeHomeProps } from "./home/OfficeHome";
+export { rabbitSource, type RabbitSource } from "./home/home-model";
 export { useOfficeHome, useOfficeHomeFlag, type OfficeHomeBridge, type OfficeHomeFlag, type OfficeHomeState } from "./home/office-home-client";
 export { OFFICE_HOME_MIGRATED_KEY, importSlotOnce, type SlotImportBridge } from "./home/slot-import";
 export { EmptyHome, type EmptyHomeAction, type EmptyHomeProps } from "./home/EmptyHome";

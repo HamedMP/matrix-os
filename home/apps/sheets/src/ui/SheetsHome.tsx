@@ -6,7 +6,7 @@
 import { Grid2x2, Plus, Table } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import type { MatrixOSOfficeHome, OfficeHomeItem } from "../../../_shared/matrix-os";
-import { OfficeHome, openIntegrationsSettings, type ConnectBridge, importSlotOnce, useOfficeHome, useServiceConnection, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
+import { OfficeHome, openIntegrationsSettings, type ConnectBridge, importSlotOnce, rabbitSource, useOfficeHome, useServiceConnection, type RabbitSource, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFiles } from "../session";
 import type { ResumeRequest } from "./home-anchor";
 import { templateArt } from "./template-art";
@@ -25,8 +25,11 @@ export interface SheetsHomeScreenProps {
   onOpenPicker: () => void;
   onTemplate: (id: SheetsTemplateId) => void;
   onImport: () => void;
-  /** Ask a rabbit: a new workbook where the Assistant proposes the cells; nothing is saved without a click. */
-  onAskRabbit?: (prompt: string) => void;
+  /**
+   * Ask a rabbit (HOME-7): a new unsaved workbook, from the Home file (a copy) or template the request
+   * names, where the Assistant proposes the cells; nothing is saved without a click.
+   */
+  onAskRabbit?: (prompt: string, source: RabbitSource | null) => void;
   /** Why the rabbit cannot help (no AI access), or null. */
   aiHint?: string | null;
   /** Opens a spreadsheet from this computer (the "This computer" source chip). */
@@ -72,7 +75,7 @@ export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenP
       {...(onAskRabbit ? {
         askRabbit: {
           example: "Build a cash-flow model for next quarter",
-          suggestions: RABBIT_SUGGESTIONS, onSubmit: onAskRabbit, busy: opening, lead: "Ask a rabbit to start one", unavailable: aiHint,
+          suggestions: RABBIT_SUGGESTIONS, onSubmit: (prompt: string) => onAskRabbit(prompt, rabbitSource(prompt, [...home.pinned, ...home.items], TEMPLATES)), busy: opening, lead: "Ask a rabbit to start one", unavailable: aiHint,
         },
       } : {})}
       empty={{
