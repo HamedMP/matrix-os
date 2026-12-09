@@ -6,11 +6,16 @@ import { createProviderSettingsRoutes } from '../../packages/gateway/src/ai-prov
 import { ProviderSettingsStore } from '../../packages/gateway/src/ai-providers/provider-settings-store.js';
 import { bindNativeAccountMetadata } from '../../packages/gateway/src/ai-providers/native-account-metadata-binding.js';
 import type { ClaudeNativeAccountMetadata } from '../../packages/gateway/src/ai-providers/claude-native-account-metadata.js';
-import { providerSettingsCanonicalFixture, PROVIDER_SETTINGS_NOW as now } from './provider-settings-test-support.js';
+import { PROVIDER_SETTINGS_NOW as now } from './provider-settings-test-support.js';
+import { terminalClaudeCanonicalFixture } from './fixtures/claude-terminal-auth.js';
 
 it('serves the owner snapshot during a stalled allowance read and rechecks the late account before showing it', async () => {
   const root = await mkdtemp(join(tmpdir(), 'settings-allowance-'));
   const pending = Promise.withResolvers<ClaudeNativeAccountMetadata | null>();
+  const codex = Promise.withResolvers<null>();
+  const codexReader = vi.fn(() => codex.promise);
+  const canonical = terminalClaudeCanonicalFixture();
+  canonical.drivers.push({ ...canonical.drivers[1]!, id: 'codex', displayName: 'Codex' });
   const readSignedOut = vi.fn(async () => null);
   const reader = Object.assign(vi.fn(() => pending.promise), { readSignedOut });
   const verify = vi.fn(async () => true);
@@ -23,7 +28,8 @@ it('serves the owner snapshot during a stalled allowance read and rechecks the l
   bindNativeAccountMetadata(metadata, verify, 'fixture-principal');
   try {
     const store = new ProviderSettingsStore({ homePath: join(root, 'home'), privateRootPath: join(root, 'private'),
-      now: () => now, providerSnapshotReader: { getSnapshot: async () => providerSettingsCanonicalFixture() }, claudeNativeAccountMetadataReader: reader });
+      now: () => now, providerSnapshotReader: { getSnapshot: async () => structuredClone(canonical) },
+      claudeNativeAccountMetadataReader: reader, codexNativeAccountMetadataReader: codexReader });
     const routes = createProviderSettingsRoutes({ store, getPrincipal: () => ({userId: 'owner'}), canReadNativeAccountMetadata: () => true });
     const read = async () => {
       const response = await routes.request('/provider-settings?includeAllowanceWindows=true&includeClaudeAccountDetails=true');
@@ -35,6 +41,7 @@ it('serves the owner snapshot during a stalled allowance read and rechecks the l
       expect(snapshot.harnesses.length).toBeGreaterThan(0);
       expect(snapshot.accessSources.find((source: {id: string}) => source.id === 'owner_claude_profile')?.usage?.windows).toBeUndefined();
     }
+    expect(codexReader).toHaveBeenCalledTimes(1);
     expect(reader).toHaveBeenCalledTimes(1);
     expect(readSignedOut).not.toHaveBeenCalled();
     pending.resolve(metadata);
@@ -43,6 +50,7 @@ it('serves the owner snapshot during a stalled allowance read and rechecks the l
     verify.mockResolvedValue(false);
     expect(JSON.stringify(await read())).not.toContain('five_hour');
   } finally {
+    codex.resolve(null);
     pending.resolve(null);
     await rm(root, {recursive: true, force: true});
   }
