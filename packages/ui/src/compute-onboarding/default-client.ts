@@ -1,6 +1,5 @@
 import { MatrixClientError, type ComputeNodesClient, type GatewayNamespaces } from "@matrix-os/client";
 import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
-import { createComputeNodesFixtureClient } from "./fixture-client.js";
 
 /** Spec 2798 compute nodes flag (frames 87.1-87.4). */
 export const COMPUTE_NODES_FLAG = "studio_v2_compute_nodes";
@@ -33,7 +32,6 @@ const DISCONNECTED: ComputeNodesClient = {
 
 let source: (() => ComputeNodesNamespace | null) | null = null;
 let cached: { ns: ComputeNodesNamespace; client: ComputeNodesClient } | null = null;
-let fixture: ComputeNodesClient | null = null;
 
 /**
  * The host binds its gateway client once at registration (Web: same-origin session; Electron: the
@@ -44,9 +42,9 @@ export function bindComputeNodesClient(next: (() => ComputeNodesNamespace | null
   cached = null;
 }
 
-/** The bound gateway client, stable while its connection is; the fixture only when no host bound one (tests, gallery). */
+/** The bound gateway client, stable while its connection is; unavailable until a host binds one (tests inject the fixture). */
 export function computeNodesClient(): ComputeNodesClient {
-  if (!source) return (fixture ??= createComputeNodesFixtureClient({ latencyMs: 120 }));
+  if (!source) return DISCONNECTED;
   const ns = source();
   if (!ns) return DISCONNECTED;
   if (cached?.ns !== ns) cached = { ns, client: computeNodesClientFrom(ns) };
