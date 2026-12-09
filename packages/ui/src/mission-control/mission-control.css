@@ -269,3 +269,8 @@ aside.mc-panel[aria-label="Never touched"] .mc-panel-body > .mc-title { font: va
 .mc-envelope-body { font: var(--studio-text-mono); }
 p.mc-tool, p.mc-agent-text, p.mc-bubble { margin: 0; }
 .mc-tool { min-height: 28px; }
+
+/* 85.16/85.18: a pending approval is framed in the needs-you colour; a note sits in a quiet box. */
+.mc-approval-block[data-tone="warn"] { border-color: var(--studio-status-needs-you); border-radius: var(--studio-radius-lg); }
+p.mc-note { margin: 0; padding: 8px 12px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); font: var(--studio-text-body); color: var(--studio-text-muted); }
+p.mc-note svg { color: var(--studio-text-muted); }

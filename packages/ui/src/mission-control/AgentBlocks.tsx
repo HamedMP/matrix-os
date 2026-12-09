@@ -177,7 +177,7 @@ const BLOCK_RENDERERS: { [K in AgentBlock["kind"]]: (block: BlockOf<K>, onOpenAg
   child_agent: (block, onOpenAgent) => <ChildAgentCard block={block} onOpenAgent={onOpenAgent} />,
   result: (block) => <ResultBlock block={block} />,
   approval: (block) => <ApprovalBlock block={block} />,
-  note: (block) => <p className="mc-row sx-meta"><Pencil aria-hidden />Note · {block.text}</p>,
+  note: (block) => <p className="mc-row mc-note"><Pencil aria-hidden />Note · {block.text}</p>,
   embed: (block, onOpenAgent) => <EmbedBlock block={block} onOpenAgent={onOpenAgent} />,
   marker: (block) => <p className="mc-row sx-meta" role="separator"><Check aria-hidden />{block.text}</p>,
 };
