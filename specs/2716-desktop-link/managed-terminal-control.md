@@ -18,4 +18,6 @@ The target terminal starts at the root of an existing Matrix-registered personal
 
 Install the capability separately on Platform and qualifying Gateways with `MATRIX_MANAGED_TERMINAL_CONTROL_ENABLED=1`. Platform evaluates the `managed-terminal-control` server flag for the verified owner's Clerk ID before minting a selection proof or serving any broker operation. Missing, unknown, unconfigured, and off all deny these operations. Authorized Stop still revokes a grant when rollout is paused, so it cannot resume after the flag is enabled again.
 
+Platform waits up to 1.5 seconds for the managed grant revocation. If the write fails or is slow, Platform still forwards Stop to the Gateway to cancel the run and close its live capability. A write that completes later can still record the revocation. Managed actions continue to require a successful grant-store check.
+
 Qualification requires an owner-authenticated Preview Chat, a second same-owner qualified Preview, the desktop disconnected, an explicit named terminal selection, and output with a command exit-code marker in the same Chat. Keep stable rollout separate. Public docs follow in the Matrix site repo once the live behavior is qualified.
