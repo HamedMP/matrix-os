@@ -1,0 +1,62 @@
+/* Studio v2 section skeletons (browser use, mission control, Academy, compute). Only --studio-* tokens, so
+   light and dark follow Settings › Appearance through the Studio root attributes. */
+
+.sx-page { display: flex; height: 100%; min-height: 0; background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.sx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-y: auto; padding: var(--studio-space-6) var(--studio-space-8); gap: var(--studio-space-4); }
+.sx-aside { width: 280px; flex: none; border-left: 1px solid var(--studio-border-default); padding: var(--studio-space-6) var(--studio-space-4); overflow-y: auto; display: flex; flex-direction: column; gap: var(--studio-space-4); }
+.sx-head { display: flex; align-items: center; gap: var(--studio-space-2); min-height: 32px; }
+.sx-head-icon { width: 18px; height: 18px; }
+.sx-title { font: var(--studio-text-title); letter-spacing: var(--studio-text-title-tracking); margin: 0; }
+.sx-subtitle { font: var(--studio-text-body); color: var(--studio-text-muted); }
+.sx-spacer { flex: 1; }
+.sx-tabs { border-bottom: 1px solid var(--studio-border-default); }
+.sx-body { display: flex; flex-direction: column; gap: var(--studio-space-4); min-height: 0; }
+.sx-section-title { font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); margin: 0; display: flex; align-items: center; gap: var(--studio-space-2); }
+
+.sx-info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; background: none; color: var(--studio-text-faint); cursor: help; border-radius: var(--studio-radius-full); }
+.sx-info svg { width: 13px; height: 13px; }
+.sx-info:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+
+.sx-card { background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); padding: var(--studio-space-4); display: flex; flex-direction: column; gap: var(--studio-space-2); min-width: 0; }
+.sx-card[data-selected="true"] { border-color: var(--studio-action-primary); }
+.sx-card[data-tone="warn"] { background: var(--studio-tint-needs-you); }
+.sx-card[data-dim="true"] { opacity: 0.6; }
+.sx-card-title { font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); margin: 0; }
+.sx-meta { font: var(--studio-text-small); letter-spacing: var(--studio-text-small-tracking); color: var(--studio-text-muted); }
+.sx-mono { font: var(--studio-text-mono); letter-spacing: var(--studio-text-mono-tracking); }
+.sx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--studio-space-3); }
+.sx-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-space-2); }
+
+.sx-stat-label { font: var(--studio-text-overline); letter-spacing: var(--studio-text-overline-tracking); color: var(--studio-text-muted); text-transform: uppercase; }
+.sx-stat-value { font: var(--studio-text-display); letter-spacing: var(--studio-text-display-tracking); }
+
+.sx-table { width: 100%; border-collapse: collapse; background: var(--studio-surface-raised); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); overflow: hidden; }
+.sx-table th { text-align: left; font: var(--studio-text-caption-medium); letter-spacing: var(--studio-text-caption-medium-tracking); color: var(--studio-text-muted); padding: var(--studio-space-2) var(--studio-space-3); border-bottom: 1px solid var(--studio-border-default); }
+.sx-table td { padding: var(--studio-space-2) var(--studio-space-3); border-bottom: 1px solid var(--studio-border-default); font: var(--studio-text-body); vertical-align: middle; }
+.sx-table tr:last-child td { border-bottom: 0; }
+.sx-table tr[data-tone="stalled"] td { background: var(--studio-tint-needs-you); }
+.sx-table tr[data-clickable="true"] { cursor: pointer; }
+.sx-table tr[data-clickable="true"]:hover td { background: var(--studio-surface-hover); }
+
+.sx-meter { height: 4px; border-radius: var(--studio-radius-full); background: var(--studio-action-secondary); overflow: hidden; min-width: 60px; }
+.sx-meter > span { display: block; height: 100%; background: var(--studio-status-info); }
+.sx-meter[data-level="warn"] > span, .sx-meter[data-level="stalled"] > span { background: var(--studio-status-needs-you); }
+.sx-meter[data-level="critical"] > span, .sx-meter[data-level="out"] > span, .sx-meter[data-level="failed"] > span { background: var(--studio-status-failed); }
+
+.sx-loading { display: flex; flex-direction: column; gap: var(--studio-space-2); min-height: 24px; }
+.sx-skeleton { display: block; height: 40px; border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); }
+.sx-banner { display: flex; align-items: center; gap: var(--studio-space-2); padding: var(--studio-space-2) var(--studio-space-3); border-radius: var(--studio-radius-md); background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); font: var(--studio-text-small); }
+.sx-banner svg { width: 14px; height: 14px; flex: none; }
+
+.sx-list { display: flex; flex-direction: column; gap: var(--studio-space-2); margin: 0; padding: 0; list-style: none; }
+.sx-list-row { display: flex; align-items: center; gap: var(--studio-space-2); min-width: 0; }
+.sx-thumb { width: 44px; height: 28px; border-radius: var(--studio-radius-sm); background: var(--studio-surface-sunken); border: 1px solid var(--studio-border-default); flex: none; }
+.sx-code { font: var(--studio-text-mono-13); letter-spacing: var(--studio-text-mono-13-tracking); background: var(--studio-term-bg); color: var(--studio-term-green); border-radius: var(--studio-radius-md); padding: var(--studio-space-3); overflow-x: auto; white-space: pre; }
+.sx-choice { text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.sx-choice:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+
+@media (max-width: 720px) {
+  .sx-page { flex-direction: column; }
+  .sx-main { padding: var(--studio-space-4); }
+  .sx-aside { width: auto; border-left: 0; border-top: 1px solid var(--studio-border-default); }
+}

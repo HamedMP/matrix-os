@@ -10,6 +10,7 @@ import { createSystemDescriber } from "./system.js";
 import { createViewKillListClient } from "../views/kill-list.js";
 import { registerViewOperations } from "../views/operations.js";
 import { registerThemeOperations } from "../themes/operations.js";
+import { registerBrowserRunOperations } from "../browser-runs/operations.js";
 import type { Kysely } from "kysely";
 import { ExternalActionLog } from "./external-action-log.js";
 import { createRevocationRoutes, REVOCATION_PATH } from "./revocation.js";
@@ -108,6 +109,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   });
   const closeTerminalEvents = deps.terminalEvents ? registerTerminalEventsSource(deps.terminalEvents, deps.terminalOwnerIds) : undefined;
   const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
+  const browserRuns = registerBrowserRunOperations({ kysely: ownerDb });
   // 90 days or 100k rows, and crash-left `pending` rows become `unknown` (spec 2773 K5).
   const sweep = setInterval(() => {
     void auditLog().then((log) => log?.sweep()).catch((error: unknown) => {
@@ -122,6 +124,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
       await handle.closeStreams();
       closeTerminalEvents?.();
       themes.close();
+      await browserRuns.close();
       await views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
     },
   };

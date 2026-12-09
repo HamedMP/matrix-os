@@ -25,6 +25,7 @@ import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-t
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { matrixClientFor } from "../../lib/matrix-client";
+import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useFocusActivePane, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
@@ -109,6 +110,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const hidden = useStudioTabsView((s) => s.hidden);
   const status = useConnection((s) => s.status);
   const api = useConnection((s) => s.api);
+  useBrowserRunsBinding(); // WS-9 agent browser use: gateway-backed client
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
   // This Mac and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.

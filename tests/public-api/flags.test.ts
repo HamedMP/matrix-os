@@ -6,9 +6,22 @@ import {
 const none = { env: {}, platform: null, devOverride: {} };
 
 describe("Studio v2 flags", () => {
-  it("has one umbrella per workstream 1-17 under studio_v2", () => {
+  it("has one umbrella per workstream 1-18 under studio_v2", () => {
     const umbrellas = STUDIO_V2_FLAG_NAMES.filter((flag) => STUDIO_V2_FLAGS[flag].parent === "studio_v2");
-    expect(new Set(umbrellas.map((flag) => STUDIO_V2_FLAGS[flag].workstream))).toEqual(new Set(Array.from({ length: 17 }, (_, i) => i + 1)));
+    expect(new Set(umbrellas.map((flag) => STUDIO_V2_FLAGS[flag].workstream))).toEqual(new Set(Array.from({ length: 18 }, (_, i) => i + 1)));
+  });
+
+  // Fault: a section skeleton flag hangs off the wrong umbrella, so its workstream's kill switch misses it.
+  it("puts the section skeleton flags under their owning umbrellas", () => {
+    expect(STUDIO_V2_FLAGS.browser_agent_runs.parent).toBe("studio_v2_ws9");
+    expect(STUDIO_V2_FLAGS.agents_mission_control.parent).toBe("studio_v2_agents");
+    expect(STUDIO_V2_FLAGS.studio_v2_academy_teams.parent).toBe("studio_v2_academy");
+    expect(STUDIO_V2_FLAGS.studio_v2_compute_nodes).toMatchObject({ parent: "studio_v2", workstream: 3 });
+    expect(STUDIO_V2_FLAGS.studio_v2_setup_import).toMatchObject({ parent: "studio_v2", workstream: 16 });
+    const on = resolveStudioV2Flags({ ...none, devOverride: parseMatrixFlagsEnv("studio_v2,studio_v2_ws9,browser_agent_runs,studio_v2_academy") });
+    expect(on.browser_agent_runs).toBe(true);
+    expect(on.studio_v2_academy_teams).toBe(false);
+    expect(resolveStudioV2Flags({ ...none, devOverride: parseMatrixFlagsEnv("studio_v2,browser_agent_runs") }).browser_agent_runs).toBe(false);
   });
 
   it("every chain ends at studio_v2 (no cycles, no orphan parents)", () => {

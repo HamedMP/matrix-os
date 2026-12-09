@@ -5,6 +5,7 @@ import {
 import type { CanonicalChatSummary } from "@matrix-os/contracts";
 import { routineOriginBrowserUrl } from "@matrix-os/ui/routine-origin";
 import { ConversationTranscript } from "../../components/conversation/transcript";
+import { ChatBrowserRunsMount } from "./ChatBrowserRunsMount"; // WS-9 agent browser use (additive)
 import { desktopRoutineConfirmationDestination } from "./routine-action-confirmation";
 import { invoke } from "../../lib/operator";
 
@@ -68,6 +69,7 @@ export function SourceChatRoutines({ client, chat, ordinary, events, revision, i
       return items ? <RoutineOriginApprovals state={state} items={items} notices={false} onReviewInBrowser={reviewInBrowser} /> : null;
     }}
     afterTurns={<>
+      <ChatBrowserRunsMount chatId={chat.id} />
       <RoutineOriginApprovals state={state} items={placement.currentChanges} onReviewInBrowser={reviewInBrowser} />
       {eligible && notice?.scope === scope ? <p role="status" className="text-xs">{notice.text}</p> : null}
     </>} />;
