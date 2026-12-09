@@ -133,4 +133,31 @@ describe("account switching", () => {
     const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     expect((await switcher.choices("claude")).map((choice) => choice.label)).toEqual(["Ava Max", "Ava Pro", "Team seat"]);
   });
+
+  it.each(["validation", "execution"])("acknowledges a resume committed during %s without launching twice", async (stage) => {
+    const now = () => new Date("2026-12-08T04:00:00Z");
+    const switcher = createAccountSwitcher({ homePath: "/tmp/unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" }, now });
+    const event = await switcher.onLimitSignal(await signal("88888888-8888-4888-8888-888888888888"));
+    const execute = vi.fn(async () => true);
+    const post = (app: ReturnType<typeof createSwitchRoutes>) => app.request(`/api/ai/accounts/switches/${event.id}/resume`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    const options = { events: async () => events, runtimeOwnerId: "owner", getOwnerId: () => "owner",
+      resumeExecutor: () => execute, env: { MATRIX_FLAGS: "all" }, now };
+    const first = createSwitchRoutes({ ...options, getResumeOffer: switcher.getResumeOffer });
+    const unavailable = createSwitchRoutes({ ...options, getResumeOffer: async () => null });
+    expect((await post(unavailable)).status).toBe(409);
+    const otherCommitted = async () => {
+      expect((await post(first)).status).toBe(200);
+      return false;
+    };
+    const replay = createSwitchRoutes({ ...options, getResumeOffer: async (id) => {
+      if (stage === "validation") await otherCommitted();
+      return switcher.getResumeOffer(id);
+    }, resumeExecutor: () => stage === "execution" ? otherCommitted : execute });
+    const response = await post(replay);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ resumed: true });
+    expect(execute).toHaveBeenCalledOnce();
+  });
 });
