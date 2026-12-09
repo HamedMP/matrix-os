@@ -106,7 +106,7 @@ function OrgRequestRow({ request, admin, busy, act }: { request: OrgRequest; adm
             {request.scopes.map(scope => <li key={scope}>{scopeLabel(scope)}</li>)}
           </ul>
         ) : null}
-        {named && !request.current ? <span className="mxst-muted" role="note">A newer version is live. Approving {request.version} won&apos;t let it in.</span> : null}
+        {named && !request.current ? <span className="mxst-muted" role="note">A newer version is live. It may ask for more access.</span> : null}
         {admin && !named ? <span className="mxst-muted" role="note">This request doesn&apos;t say which version. Decline it and ask for a new one.</span> : null}
       </span>
       {admin ? (

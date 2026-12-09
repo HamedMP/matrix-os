@@ -45,10 +45,13 @@ describe("Org store approvals name the release and its whole scope set (Codex r7
     expect(screen.getByText("gmail: scope 39")).toBeTruthy();
   });
 
-  it("a request for an earlier release says approving it won't let the live one in", async () => {
+  // UI review (8f11780da9): a newer release asking for the same or less access is covered, so the row
+  // may not claim it isn't; the decision result (coversLive) says which.
+  it("a request for an earlier release says a newer one is live and may ask for more access", async () => {
     const { client } = fixture("admin", { queue: [request({ current: false, version: "1.0.0" })] });
     render(<OrgStore client={client} orgId="org_acme" />);
-    expect(await screen.findByText("A newer version is live. Approving 1.0.0 won't let it in.")).toBeTruthy();
+    expect(await screen.findByText("A newer version is live. It may ask for more access.")).toBeTruthy();
+    expect(screen.queryByText(/won't let it in/)).toBeNull();
   });
 
   it("a request from before requests named a release can only be declined", async () => {
