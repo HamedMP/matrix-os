@@ -1,34 +1,16 @@
 import { useState } from "react";
 import type { AcademyOrgClient } from "@matrix-os/client";
-import type { AssignmentTarget, TeamOverview, TrackSummary } from "@matrix-os/contracts/academy";
+import type { TrackSummary } from "@matrix-os/contracts/academy";
 import { Button } from "../Button.js";
 import { Input } from "../Input.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
-import { weekdayDate } from "./parts.js";
-
-type Overview = Extract<TeamOverview, { status: "enabled" }>;
-type Choice = { key: string; label: string; people: number; target: AssignmentTarget };
+import { weekdayDate } from "./format.js";
+import { assignChoices, trackOptions, type EnabledOverview as Overview } from "./team-model.js";
 
 const DUE_DAYS = [7, 10, 14, 28] as const;
-
-export function assignChoices(overview: Overview): Choice[] {
-  return [
-    ...overview.roles.map((role) => ({ key: `role:${role.role}`, label: `Role: ${role.label}`, people: role.people, target: { kind: "role", role: role.role } as const })),
-    ...overview.rows.filter((row) => row.people >= 5).map((row) => ({ key: `group:${row.groupId}`, label: `Team: ${row.name}`, people: row.people, target: { kind: "group", groupId: row.groupId } as const })),
-  ];
-}
-
-/** Catalog tracks first, then the tracks recommended for roles and teams. */
-export function trackOptions(tracks: TrackSummary[], overview: Overview): Array<{ id: string; label: string }> {
-  const options = tracks.map((track) => ({ id: track.id, label: `${track.title} · ${track.lessonCount} lessons · ${track.estimate}` }));
-  for (const ref of [...overview.roles.map((role) => role.track), ...overview.rows.map((row) => row.track)]) {
-    if (ref && !options.some((option) => option.id === ref.id)) options.push({ id: ref.id, label: ref.title });
-  }
-  return options;
-}
 
 export interface AssignDialogProps {
   open: boolean;
@@ -53,7 +35,8 @@ export function AssignDialog({ open, onClose, onAssigned, client, orgId, overvie
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const selected = choices.filter((choice) => picked.includes(choice.key));
+  const pickedKeys = new Set(picked);
+  const selected = choices.filter((choice) => pickedKeys.has(choice.key));
   const people = selected.reduce((sum, choice) => sum + choice.people, 0);
   const dueAt = (days: string) => (days === "none" ? null : new Date(now().getTime() + Number(days) * 86_400_000).toISOString());
   const toggle = (key: string) => setPicked((current) => (current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key]));
@@ -93,7 +76,7 @@ export function AssignDialog({ open, onClose, onAssigned, client, orgId, overvie
           <span className="st-field-label">Assign to</span>
           <div className="ac-row ac-wrap" role="group" aria-label="Assign to">
             {choices.map((choice) => (
-              <button key={choice.key} type="button" className="ac-chip" style={{ background: "none", padding: 0 }} aria-pressed={picked.includes(choice.key)} onClick={() => toggle(choice.key)}>
+              <button key={choice.key} type="button" className="ac-chip" style={{ background: "none", padding: 0 }} aria-pressed={pickedKeys.has(choice.key)} onClick={() => toggle(choice.key)}>
                 <Pill>{choice.label} · {choice.people}</Pill>
               </button>
             ))}

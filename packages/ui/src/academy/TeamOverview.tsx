@@ -1,24 +1,9 @@
 import { BarChart3, ChevronRight, GaugeCircle, GraduationCap, Mail, ShieldCheck, Users } from "lucide-react";
-import type { TeamOverview } from "@matrix-os/contracts/academy";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
 import { Bar, IconTile, StatTile } from "./parts.js";
-
-type Overview = Extract<TeamOverview, { status: "enabled" }>;
-
-export const ACADEMY_TEAMS_URL = "https://matrix-os.com/academy/teams";
-
-/** CSV of the aggregate rows only (hidden groups stay hidden). */
-export function teamOverviewCsv(overview: Overview): string {
-  const cell = (value: string | number | null) => {
-    const text = value === null ? "" : String(value);
-    // Neutralize spreadsheet formulas and quote every cell.
-    return `"${(/^[=+\-@]/.test(text) ? `'${text}` : text).replaceAll("\"", "\"\"")}"`;
-  };
-  const rows = overview.rows.map((row) => [row.name, row.people, row.adoptionPct, row.activeWeekly, row.topGap?.label ?? null, row.topGap?.pct ?? null, row.track?.title ?? null]);
-  return [["Team", "People", "Adoption %", "Active weekly", "Top gap", "Never tried %", "Recommended track"], ...rows].map((line) => line.map(cell).join(",")).join("\n");
-}
+import { ACADEMY_TEAMS_URL, type EnabledOverview as Overview } from "./team-model.js";
 
 /** Academy › Team overview (Figma 86.9): aggregates only; groups under 5 read "Hidden (<5 people)". */
 export function TeamOverviewBody({ overview, onAssign }: { overview: Overview; onAssign: (preset: { trackId?: string; targetKey?: string }) => void }) {

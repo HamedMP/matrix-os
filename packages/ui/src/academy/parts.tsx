@@ -6,7 +6,7 @@ import {
 import type { SkillId, SkillState, TrackSummary } from "@matrix-os/contracts/academy";
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
-import type { PillTone } from "../studio/primitives/primitive-model.js";
+
 
 /** Figma 86.0 Academy/Stat tile. */
 export function StatTile({ label, value, detail }: { label: string; value: string; detail: string }) {
@@ -43,8 +43,6 @@ export function StackBar({ parts, label }: { parts: Array<{ value: number; tone:
   );
 }
 
-export const SKILL_TONE: Record<SkillState, PillTone> = { strong: "done", growing: "info", never_tried: "neutral", losing_time: "needs-you" };
-export const SKILL_LABEL: Record<SkillState, string> = { strong: "Strong", growing: "Growing", never_tried: "Never tried", losing_time: "Losing time" };
 
 /** Figma 86.0 Academy/Skill row level: five segments, coloured by state. */
 export function LevelMeter({ level, state }: { level: number; state: SkillState }) {
@@ -100,19 +98,6 @@ export function SectionHead({ title, children }: { title: string; children?: Rea
       {children}
     </div>
   );
-}
-
-const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-const LONG_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const WEEKDAY_DATE = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-
-export function shortDate(iso: string): string { return SHORT_DATE.format(new Date(iso)); }
-export function longDate(iso: string): string { return LONG_DATE.format(new Date(iso)); }
-export function weekdayDate(iso: string): string { return WEEKDAY_DATE.format(new Date(iso)); }
-
-/** 48_200_000 → "48.2M". */
-export function compactNumber(value: number): string {
-  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
 /** The Academy page frame: each tab renders its own header actions, aside and subtitle into it. */

@@ -7,7 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Pill } from "../studio/primitives/Pill.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { Bar, IconTile, TrackCard, shortDate } from "./parts.js";
+import { shortDate } from "./format.js";
+import { Bar, IconTile, TrackCard } from "./parts.js";
 
 /** Tracks › all tracks ("Browse tracks", "See all"). */
 export function TracksListView({ client, onOpenTrack }: { client: AcademyClient; onOpenTrack: (trackId: string) => void }) {

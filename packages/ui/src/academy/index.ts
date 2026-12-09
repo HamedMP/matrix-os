@@ -9,6 +9,8 @@ export * from "./FirstRun.js";
 export * from "./LessonRun.js";
 export * from "./SkillProfileView.js";
 export * from "./TeamOverview.js";
+export * from "./team-model.js";
+export * from "./format.js";
 export * from "./TeamAssigned.js";
 export * from "./TeamTab.js";
 export * from "./TrackViews.js";
