@@ -8,7 +8,7 @@ type Messages = Awaited<ReturnType<NonNullable<MatrixOSBridge["employeeInbox"]>>
 
 function transientFailure(error: unknown) {
   const status = error instanceof Error && "status" in error ? error.status : undefined;
-  return status === undefined || status === 429 || (typeof status === "number" && status >= 500);
+  return status === 429 || (typeof status === "number" && status >= 500);
 }
 
 export function EmployeeInboxes({ bridge, children }: { bridge?: Pick<MatrixOSBridge, "employeeMailboxes" | "employeeInbox">; children: ReactNode }) {
