@@ -3,7 +3,7 @@ import { useState, type ComponentProps } from "react";
 import type { BrowserPermissionChoice, CanonicalChatApprovalDecision, CanonicalChatInputView, CanonicalSubmitChatInputRequest } from "@matrix-os/contracts";
 import { ChatRunContextSchema, supervisedToolApproval, supervisedToolRetryDraft } from "@matrix-os/contracts";
 import {
-  BrowserPermissionReminder, CanonicalChatInputForm, ChatAttachments, ChatContextMenu, ChatContextReceipt, PROJECT_SETUP_COLUMN_CLASS,
+  BrowserPermissionReminder, CanonicalChatInputForm, ChatApprovalDock, ChatApprovalDockProvider, ChatAttachments, ChatContextMenu, ChatContextReceipt, PROJECT_SETUP_COLUMN_CLASS,
   PROJECT_SETUP_COMPOSER_CLASS, RoutineMessageMeta, RoutineOriginApprovals, RoutineReceipt, ScheduledMessageMeta, SupervisedToolApprovalBar,
   BotModelFailureNotice, type BrowserPermissionClient, type ChatAgentDraftRequest, type routineApprovalPlacement, type useRoutineOrigin,
 } from "@matrix-os/ui";
@@ -83,6 +83,8 @@ export interface WebChatConversationColumnProps {
   onOpenPermissionMode: () => void;
   approvalPermissionMode?: string;
   onApprovalPermissionMode?: (mode: string) => void;
+  /** Studio's "in <project> · <computer>" caption on the approval card (Figma 4.2). */
+  approvalContext?: string;
 }
 
 type ScheduledOccurrence = Parameters<ComponentProps<typeof BotTranscriptMessages>["children"]>[2];
@@ -233,6 +235,7 @@ function WebChatComposerArea(props: WebChatConversationColumnProps) {
   return (
     <div className={composerAreaClass(setupView, mobile)}>
       <WebChatComposerNotices show={mobile && !setupAnswer && !busy} messages={messages} waitingTool={waitingTool} submit={submit} />
+      <ChatApprovalDock />
       <ChatInput
         {...composerProps}
         key={composerKey}
@@ -255,6 +258,8 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
   const { composer } = composerProps;
   const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null);
   return (
+    // Studio docks the oldest waiting approval above the composer (Figma 4.2); the classic Chat keeps it inline.
+    <ChatApprovalDockProvider studio={Boolean(composerProps.studio)} context={props.approvalContext}>
     <div className="relative flex flex-1 flex-col min-h-0">
       {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
           The scope wraps the menu: the menu trigger's asChild child must stay the DOM-forwarding Conversation. */}
@@ -307,5 +312,6 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
 
       <WebChatComposerArea {...props} />
     </div>
+    </ChatApprovalDockProvider>
   );
 }
