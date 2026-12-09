@@ -97,7 +97,11 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     const key = inboxRowKey(row);
     const select = () => setSelectedKey(key);
     if (isPreventedWait(row)) return <PreventedWaitRow key={key} row={row} selected={row === selected} onSelect={select} />;
-    if (expanded && isBlockedRow(row)) return <BlockedRow key={key} row={row} actions={blockedActions} onOpen={() => void actions.run(row, "open")} />;
+    if (expanded && isBlockedRow(row)) {
+      const callbacks = row.item.actions.some(action => action.type === "not_blocked")
+        ? { not_blocked: () => void actions.run(row, "not_blocked"), ...blockedActions } : blockedActions;
+      return <BlockedRow key={key} row={row} actions={callbacks} onOpen={() => void actions.run(row, "open")} />;
+    }
     if (expanded && isWatchdogRow(row)) {
       const computer = computers.find(entry => entry.computerId === row.computerId);
       const node = row.item.sourceRef.startsWith("stall:") ? computer?.nodes[row.item.sourceRef.slice(6)] : undefined;

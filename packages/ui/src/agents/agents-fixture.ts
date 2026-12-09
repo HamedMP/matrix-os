@@ -161,8 +161,8 @@ function watchdogItems(nodes: readonly AgentNode[], now: number, next: () => num
       preview: "Paused · work saved · policy Ask.", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: "ws4-agents" },
       actions: [{ type: "open", label: "Open" }], createdAt: at(5), updatedAt: at(5), seq: next() },
     { ...base, id: uuid(), source: "watchdog", sourceRef: "fixture:maybe", kind: "agents.maybe_input", title: "Might be waiting for input", harness: "pi",
-      preview: "Last line: \"Continue? (y/n)\"", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: "release-soak" },
-      actions: [{ type: "open", label: "Open" }], createdAt: at(1), updatedAt: at(1), seq: next() },
+      preview: "Last line: \"Continue? (y/n)\"", target: { kind: "node", nodeId: soak.id },
+      actions: [{ type: "open", label: "Open pane" }, { type: "not_blocked", label: "Not blocked" }], createdAt: at(1), updatedAt: at(1), seq: next() },
   ];
 }
 
@@ -253,6 +253,9 @@ function fixtureTransport(computerId: string, now: () => number, scenario: Fixtu
         if (!item) return json({ error: "not_found" }, 404);
         if (body.baseRevision !== item.revision) return json({ error: "stale_revision" }, 409);
         const type = String(body.type);
+        if (type === "not_blocked" && item.kind === "agents.maybe_input") {
+          return json({ item: touchItem(item, { state: "dismissed", snoozedUntil: new Date(now() + 30 * MINUTE).toISOString() }) });
+        }
         if (type === "dismiss") return json({ item: touchItem(item, { state: "dismissed" }) });
         if (type === "snooze") return json({ item: touchItem(item, { state: "snoozed", snoozedUntil: new Date(now() + 24 * 60 * MINUTE).toISOString() }) });
         if (type === "reopen") return json({ item: touchItem(item, { state: "open", snoozedUntil: null }) });

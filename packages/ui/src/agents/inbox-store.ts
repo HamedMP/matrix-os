@@ -344,7 +344,7 @@ export function createAgentsInboxStore(options: {
         const latest = controllers.get(computerId)?.snapshot;
         return latest === initialSnapshot ? null : latest;
       };
-      const optimisticState = request.type === "dismiss" ? "dismissed" : request.type === "snooze" ? "snoozed" : request.type === "resolve" ? "resolved" : "open";
+      const optimisticState = request.type === "dismiss" || request.type === "not_blocked" ? "dismissed" : request.type === "snooze" ? "snoozed" : request.type === "resolve" ? "resolved" : "open";
       update(computerId, (state) => applyInboxItem(state, { ...item, state: optimisticState, revision: item.revision }, null, now()));
       try {
         const next = await computer.client.inbox.act(item.id, request);
