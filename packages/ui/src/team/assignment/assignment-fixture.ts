@@ -1,19 +1,22 @@
 import type { BoardMember, ProjectTask, TaskStatus } from "../../project-board/types.js";
+import { galleryPeople } from "../gallery-people.js";
 
 export interface Assignee extends BoardMember {
   kind: "person" | "rabbit";
   detail: string;
   open: number;
+  avatarColor?: "purple" | "teal" | "rust";
 }
 
 export const members: Assignee[] = [
-  { actor: "user:yuhan", handle: "yuhan", name: "Yuhan", kind: "person", detail: "Owner", open: 4 },
-  { actor: "user:nima", handle: "nima", name: "Nima", kind: "person", detail: "Engineer", open: 2 },
+  { actor: "user:yuhan", handle: "yuhan", name: "Yuhan", kind: "person", detail: galleryPeople.user_yuhan.title, avatarColor: galleryPeople.user_yuhan.avatarColor, open: 4 },
+  { actor: "user:nima", handle: "nima", name: "Nima", kind: "person", detail: galleryPeople.user_nima.title, avatarColor: galleryPeople.user_nima.avatarColor, open: 2 },
   { actor: "agent:nova", handle: "nova", name: "Nova", kind: "rabbit", detail: "Support · Nova’s computer", open: 3 },
   { actor: "agent:rex", handle: "rex", name: "Rex", kind: "rabbit", detail: "QA · Rex’s computer", open: 1 },
 ];
 
 const createdAt = "2026-12-01T10:00:00Z";
+export const boardPreviewTime = Date.parse(createdAt);
 function ticket(key: string, title: string, status: TaskStatus, assignee: ProjectTask["assignee"], labels: string[]): ProjectTask {
   const number = Number(key.replace(/\D/g, ""));
   return {

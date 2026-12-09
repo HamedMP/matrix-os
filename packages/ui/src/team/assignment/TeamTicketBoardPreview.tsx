@@ -3,7 +3,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { Button } from "../../Button.js";
 import { TaskCard } from "../../project-board/TaskCard.js";
 import { BOARD_COLUMN_STATUSES, TASK_STATUS_LABEL, type ActorRef } from "../../project-board/types.js";
-import { members, tickets, type Assignee } from "./assignment-fixture.js";
+import { boardPreviewTime, members, tickets, type Assignee } from "./assignment-fixture.js";
 import { TicketAssigneePicker } from "./TicketAssigneePicker.js";
 import "./ticket-assignment.css";
 
@@ -33,7 +33,7 @@ export function TeamTicketBoardPreview() {
       return <section className="team-ticket-lane" key={status}><h3>{TASK_STATUS_LABEL[status]} <small>{lane.length}</small></h3>
         {lane.map(task => <div key={task.key} className="team-ticket-slot">
           <Popover.Root open={picker === task.key} onOpenChange={open => setPicker(open ? task.key : null)}>
-            <Popover.Anchor asChild><div><TaskCard task={task} members={members} nowMs={0} onOpen={() => setPicker(task.key)} /></div></Popover.Anchor>
+            <Popover.Anchor asChild><div><TaskCard task={task} members={members} nowMs={boardPreviewTime} onOpen={() => setPicker(task.key)} /></div></Popover.Anchor>
             {picker === task.key && <TicketAssigneePicker ticketKey={task.key} selected={task.assignee} members={totals} onSelect={member => assign(task.key, member)} />}
           </Popover.Root>
           {runs[task.key] && <Button tone="studio" size="sm" variant="ghost" onClick={() => setActiveRun(task.key)}>View {task.key} run</Button>}
