@@ -90,7 +90,7 @@ const AUTHORIZE_TIMEOUT_MS = 5_000;
  * The publication's last check, bounded: it runs with the owner-file lock held. Its refusal is
  * thrown as it is; one that does not answer in time is `unavailable` (nothing is published).
  */
-async function authorizePublication(authorize: (() => Promise<void>) | undefined, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+export async function authorizePublication(authorize: (() => Promise<void>) | undefined, timeoutMs: number = AUTHORIZE_TIMEOUT_MS, signal?: AbortSignal): Promise<void> {
   if (!authorize) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<"late">(resolve => { timer = setTimeout(() => resolve("late"), timeoutMs); timer.unref?.(); });

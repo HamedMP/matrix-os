@@ -18,7 +18,7 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
-import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreCommitLookup, type StoreNamespaceLookup } from "./community-installer.js";
+import { authorizePublication, createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreCommitLookup, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 import { storeComputerName } from "./computer-name.js";
 
@@ -231,10 +231,17 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   // artifact is downloaded. A community app is asked about once more, by release, right before it
   // is published (`authorize`): an approval can be revoked, or never have covered this release,
   // while it was downloaded, staged and migrated. A refusal or an unreadable policy fails the job
-  // with nothing installed.
+  // with nothing installed. A starter is asked about once more by the gallery itself, with the
+  // owner-file lock held, right before it copies (`authorize`, bounded: the lock is held across
+  // it): an approval revoked while the publication waited for that lock publishes nothing. The
+  // first question stays, so a refusal is known before the wait.
   const approvedGallery: AppGalleryService = {
     list: () => gallery.list(),
-    install: async id => { await approval.require(firstPartyListingId(id)); return gallery.install(id); },
+    install: async id => {
+      const allowed = () => approval.require(firstPartyListingId(id));
+      await allowed();
+      return gallery.install(id, { authorize: () => authorizePublication(allowed, options.installJobTiming?.authorizeMs) });
+    },
     ...(gallery.recoverIncomplete ? { recoverIncomplete: (id: string) => gallery.recoverIncomplete!(id) } : {}),
   };
   const jobs = createStoreInstallJobs({

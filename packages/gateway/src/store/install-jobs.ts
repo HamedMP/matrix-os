@@ -74,7 +74,13 @@ interface ActiveJob {
   noProgress: ReturnType<typeof setTimeout>;
   task: Promise<void>;
 }
-export interface StoreInstallJobTiming { deadlineMs?: number; noProgressMs?: number; shutdownMs?: number; /** First wait before saved work that needs an answer asks again. */ retryMs?: number }
+export interface StoreInstallJobTiming {
+  deadlineMs?: number; noProgressMs?: number; shutdownMs?: number;
+  /** First wait before saved work that needs an answer asks again. */
+  retryMs?: number;
+  /** How long a starter's publication holds the owner-file lock for the org's answer. */
+  authorizeMs?: number;
+}
 
 function actionSet(caps: readonly { id: string; actions: readonly string[] }[]): string {
   return caps.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).sort().join(",");

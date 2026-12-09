@@ -26,9 +26,18 @@ export interface AppGalleryOptions {
   templatePath?: string;
   limits?: Partial<GalleryLimits>;
 }
+export interface GalleryInstallOptions {
+  /**
+   * The caller's last word before anything is published (the Matrix Store's org approval). The
+   * gallery calls it with the owner-file lock held, right before it copies, so no other writer can
+   * stretch the time between the answer and the publication. A rejection is thrown as it is and
+   * nothing is published. The caller bounds it: the lock is held for as long as it takes.
+   */
+  authorize?: () => Promise<void>;
+}
 export interface AppGalleryService {
   list(): Promise<GalleryAppListing[]>;
-  install(id: string): Promise<GalleryInstallResult>;
+  install(id: string, options?: GalleryInstallOptions): Promise<GalleryInstallResult>;
   /**
    * Moves this starter's unfinished copy (one that stopped before its manifest) out of apps/<id>,
    * to Trash. True when it did; false when the folder is absent, finished, or not the gallery's.
@@ -290,7 +299,7 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         return result;
       } finally { try { await apps?.close(); } finally { await owner.close(); } }
     },
-    async install(id) {
+    async install(id, options) {
       if (!IdSchema.safeParse(id).success) throw new GalleryError(400, "Invalid app id");
       const definition = (await catalog()).apps.find(app => app.id === id);
       if (!definition) throw new GalleryError(404, "App not found");
@@ -302,7 +311,10 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         return { status: "already_installed", slug: id, name: entry.installedName!, path: entry.launchPath! };
       }
       if (inFlight.size >= 2) throw new GalleryError(503, "Gallery is busy");
-      const job = withOwnerFileMutation(home, () => installDefinition(definition));
+      const job = withOwnerFileMutation(home, async () => {
+        await options?.authorize?.();
+        return installDefinition(definition);
+      });
       inFlight.set(id, job);
       try { return await job; } finally { inFlight.delete(id); }
     },

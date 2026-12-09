@@ -1,53 +1,77 @@
-import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
-import { AppGalleryCatalogSchema, type GalleryAppListing, type GalleryInstallResult } from "../../../packages/contracts/src/app-gallery.js";
 import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
+import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
+import { withOwnerFileMutation } from "../../../packages/gateway/src/owner-file-mutations.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStoreInstallApproval } from "../../../packages/gateway/src/store/install-plan.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { mapStoreError, registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 
-const gallery = AppGalleryCatalogSchema.parse(catalogJson);
-const starter = gallery.apps[0]!;
-const LISTING_ID = `matrix:${starter.id}`;
+const PLACEHOLDER = "__MATRIX_APP_DEFINITION__";
+const folio = { id: "folio", name: "Folio", collection: "personal", category: "Finance", description: "A ledger", tagline: "Your spending", icon: "wallet", accent: "forest", view: "finance", entity: "Expense", fields: [{ key: "amount", label: "Amount", kind: "money" }], services: [], importGoal: "Extract receipts", highlights: ["Currency totals"] };
+const LISTING_ID = "matrix:folio";
 type Decision = { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] };
 /** The platform's answer: its decision and the release it judged. */
 type Gate = Decision & { versionId: string | null; scopes: string[] };
 const LIVE = "live-release";
 
-let root: string;
+let root: string, homePath: string;
 let runtime: StoreRuntime | undefined;
-beforeEach(async () => { root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-org-approval-")); });
+beforeEach(async () => {
+  root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-org-approval-"));
+  homePath = join(root, "home");
+  await mkdir(homePath);
+  await mkdir(join(root, "starter/dist"), { recursive: true });
+  await mkdir(join(root, "starter/src"));
+  await writeFile(join(root, "catalog.json"), JSON.stringify({ version: 1, apps: [folio] }));
+  await writeFile(join(root, "starter/dist/index.html"), `<script type="application/json" id="matrix-app-definition">${PLACEHOLDER}</script>`);
+  await writeFile(join(root, "starter/index.html"), `<script>${PLACEHOLDER}</script>`);
+  await writeFile(join(root, "starter/src/definition.json"), "{}");
+  await writeFile(join(root, "starter/package.json"), '{"scripts":{"build":"vite build"}}');
+});
 afterEach(async () => { await runtime?.close(); runtime = undefined; await rm(root, { recursive: true, force: true }); });
 
-/** The real gateway routes and platform client; only the platform's HTTP answers are scripted. */
-function build(answer: { gate: Decision; onGateCheck?(nth: number): void }) {
+/**
+ * The real gateway routes, platform client and starter gallery; only the platform's HTTP answers
+ * are scripted. `beforeInstall` runs when the Store hands the starter to the gallery, before the
+ * gallery takes the owner-file lock. `gate` may answer with a promise (a platform that is slow).
+ */
+function build(answer: { gate: Decision; onGateCheck?(nth: number): void | Promise<void>; beforeInstall?(): void | Promise<void>; authorizeMs?: number }) {
   let gateChecks = 0;
-  const install = vi.fn(async (): Promise<GalleryInstallResult> => { throw new Error("the starter must not be published"); });
   const platform = createStorePlatformClient({
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async url => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
       if (path.endsWith("/store/switches")) return Response.json({ install: true, publish: true });
       if (path.endsWith("/store/orgs")) return Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] });
-      if (path.endsWith("/store/gate")) { gateChecks += 1; answer.onGateCheck?.(gateChecks); return Response.json({ ...answer.gate, versionId: LIVE, scopes: [] }); }
+      if (path.endsWith("/store/gate")) { gateChecks += 1; await answer.onGateCheck?.(gateChecks); return Response.json({ ...answer.gate, versionId: LIVE, scopes: [] }); }
       return new Response(null, { status: 404 });
     },
   });
+  const real = createAppGalleryService({ homePath, catalogPath: join(root, "catalog.json"), templatePath: join(root, "starter") });
+  const gallery: AppGalleryService = { ...real, install: async (id, options) => { await answer.beforeInstall?.(); return real.install(id, options); } };
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   runtime = registerStoreRoutes(app, {
-    homePath: root, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform,
+    homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform, gallery,
+    installJobTiming: { shutdownMs: 50, ...(answer.authorizeMs ? { authorizeMs: answer.authorizeMs } : {}) },
     appRegistry: { register: async () => undefined }, computer: { name: "Maya's Matrix", version: "2026.12.1" },
-    gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: false })); }, install },
   });
-  return { app, install, gateChecks: () => gateChecks };
+  return { app, gateChecks: () => gateChecks };
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const installedApps = () => readdir(join(homePath, "apps")).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return [] as string[]; throw error; });
+async function startStarter(app: Hono): Promise<string> {
+  const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+  expect(plan.org).toMatchObject({ id: "org_acme", decision: "instant" });
+  const started = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: plan.integrations.map(s => s.id) });
+  expect(started.status).toBe(202);
+  return StoreInstallJobSchema.parse(await started.json()).id;
+}
 
 async function waitForTerminal(app: Hono, id: string): Promise<StoreInstallJob> {
   for (let i = 0; i < 200; i += 1) {
@@ -65,16 +89,57 @@ describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix i
     const answer: Parameters<typeof build>[0] = { gate: { decision: "instant", risk: "low", reasons: [] } };
     // Checks 1 and 2 are the plan and the start; the third is the job, right before it publishes.
     answer.onGateCheck = nth => { if (nth === 3) answer.gate = { decision: "approval_required", risk: "low", reasons: [] }; };
-    const { app, install, gateChecks } = build(answer);
-    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
-    expect(plan.org).toMatchObject({ id: "org_acme", decision: "instant" });
-    const started = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: plan.integrations.map(s => s.id) });
-    expect(started.status).toBe(202);
-    const job = await waitForTerminal(app, StoreInstallJobSchema.parse(await started.json()).id);
+    const { app, gateChecks } = build(answer);
+    const job = await waitForTerminal(app, await startStarter(app));
     expect(job).toMatchObject({ state: "failed", launchPath: null });
     expect(gateChecks()).toBe(3);
-    expect(install).not.toHaveBeenCalled();
-    expect(await readdir(root)).not.toContain("apps");
+    expect(await installedApps()).toEqual([]);
+  });
+
+  it("with the org's approval in place the starter installs", async () => {
+    const { app } = build({ gate: { decision: "instant", risk: "low", reasons: [] } });
+    expect(await waitForTerminal(app, await startStarter(app))).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+    expect(await installedApps()).toEqual(["folio"]);
+  });
+
+  // Codex r8 (r5 P0-2 remainder). Outcome: a starter is published only on an approval that is
+  // still in force when the publication holds the owner-file lock.
+  // Fault: the Store asked the org and then handed the starter to the gallery, which waits for
+  // that lock. An approval the admin revoked during the wait was already read, so the starter
+  // was published anyway.
+  it("an approval revoked while the starter waited for the owner-file lock publishes nothing", async () => {
+    const answer: Parameters<typeof build>[0] = { gate: { decision: "instant", risk: "low", reasons: [] } };
+    const release = Promise.withResolvers<void>();
+    let held = false;
+    let holder: Promise<void> | undefined;
+    // Another writer of the owner's files has the lock when the gallery asks for it.
+    answer.beforeInstall = async () => {
+      holder = withOwnerFileMutation(homePath, async () => { held = true; await release.promise; });
+      await vi.waitFor(() => expect(held).toBe(true));
+    };
+    const { app } = build(answer);
+    const id = await startStarter(app);
+    await vi.waitFor(() => expect(held).toBe(true));
+    // The admin revokes while the publication waits.
+    answer.gate = { decision: "approval_required", risk: "low", reasons: [] };
+    release.resolve();
+    expect(await waitForTerminal(app, id)).toMatchObject({ state: "failed", launchPath: null });
+    expect(await installedApps()).toEqual([]);
+    await holder;
+  });
+
+  // Fault guarded: a check made with the lock held must not hold it for as long as the platform
+  // takes. No answer in time publishes nothing, and the next writer of the owner's files runs.
+  it("an org check that does not answer in time publishes nothing and frees the owner-file lock", async () => {
+    const answer: Parameters<typeof build>[0] = { gate: { decision: "instant", risk: "low", reasons: [] }, authorizeMs: 40 };
+    const never = new Promise<void>(() => undefined);
+    // Checks 1 to 3 are the plan, the start and the job before it waits for the lock. The fourth
+    // is made with the lock held, and never gets an answer.
+    answer.onGateCheck = nth => nth >= 4 ? never : undefined;
+    const { app } = build(answer);
+    expect(await waitForTerminal(app, await startStarter(app))).toMatchObject({ state: "failed", launchPath: null });
+    expect(await installedApps()).toEqual([]);
+    expect(await withOwnerFileMutation(homePath, async () => "next")).toBe("next");
   });
 });
 
