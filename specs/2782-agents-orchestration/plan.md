@@ -323,6 +323,10 @@ Three GitHub native stacks with 6, 4 and 6 layers. Every layer:
 
 Both frames need signed-in Studio evidence in Electron Light and Dark. Existing Activity P1s and visual QA retain priority. WS-5 keeps its D22 Changes/source-control surface.
 
+### J9 secret detected in a commit (ENG-760)
+
+Frame 29.2 (`3135:78286`) is unbuilt. Specs 2789 and 2792 assign the blocked-commit warning to WS-4. The planned terminal content shows a masked finding, its file and line, the blocked push and the three actions shown in Figma. Coordinate placement inside the existing terminal pane with WS-1. The fixture uses a display-only masked value and local action state. Verify the warning in saved Studio Light and Dark. Real redaction, false-positive review and credential rotation require their respective runtime owners.
+
 ### C6 refactor(agents): contract the legacy registry file and Desktop inbox
 
 - **Gate:** at least one stable release after A3. The coordinator confirms no rollback target reads the file.
