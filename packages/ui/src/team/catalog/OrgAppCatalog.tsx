@@ -4,11 +4,9 @@ import { Button } from "../../Button.js";
 import { Input } from "../../Input.js";
 import { Pill } from "../../studio/primitives/Pill.js";
 import { orgApps, type OrgAppPreview } from "./catalog-fixtures.js";
+import { OrgAppCover } from "./OrgAppCover.js";
+import { OrgAppDetail } from "./OrgAppDetail.js";
 import "./org-app-catalog.css";
-
-export function OrgAppCover({ app }: { app: OrgAppPreview }) {
-  return <div className="org-app-cover" data-app={app.id} aria-hidden="true"><i /></div>;
-}
 
 export function OrgAppCatalog({ onSelect, onNew }: { onSelect: (app: OrgAppPreview) => void; onNew: () => void }) {
   const [query, setQuery] = useState("");
@@ -38,7 +36,11 @@ export function OrgAppCatalog({ onSelect, onNew }: { onSelect: (app: OrgAppPrevi
 
 export function OrgAppCatalogGallery() {
   const [selection, setSelection] = useState<OrgAppPreview | "new" | null>(null);
+  const [requestSent, setRequestSent] = useState(false);
   if (!selection) return <OrgAppCatalog onSelect={setSelection} onNew={() => setSelection("new")} />;
+  if (selection !== "new" && selection.id === "budget") {
+    return <OrgAppDetail app={selection} sent={requestSent} onSend={() => setRequestSent(true)} onBack={() => setSelection(null)} />;
+  }
   return <section className="org-app-catalog org-app-groups"><h2>{selection === "new" ? "New app" : selection.name}</h2>
     <Button tone="studio" size="sm" variant="outline" onClick={() => setSelection(null)}>Back to org apps</Button>
   </section>;
