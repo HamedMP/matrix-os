@@ -3,7 +3,8 @@ import type { ComputerStatus, StudioComputer } from "@matrix-os/contracts/mobile
 
 type CardStatus = ComputerStatus | "checking";
 
-const DOT: Record<CardStatus, string> = { online: "bg-emerald-500", working: "bg-amber-500", reconnecting: "bg-amber-500", offline: "bg-muted-foreground/50", sleeping: "bg-sky-500", checking: "bg-muted-foreground/50" };
+// Theme status tokens, so Dark and custom themes follow (ui-review 3ea5b4a9b0).
+const DOT: Record<CardStatus, string> = { online: "bg-success", working: "bg-warning", reconnecting: "bg-warning", offline: "bg-muted-foreground/50", sleeping: "bg-[var(--info)]", checking: "bg-muted-foreground/50" };
 const WORD: Record<ComputerStatus, string> = { online: "Online", working: "Working", reconnecting: "Reconnecting", offline: "Offline", sleeping: "Asleep" };
 
 /** Web twin of M/Computer card `3211:258`. */

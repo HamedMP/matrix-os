@@ -62,7 +62,12 @@ function SessionStoppedOverlay({ ended, exitCode, onRestart, onRestarted, onRetr
       <Text style={styles.overlayTitle}>{ended ? `Ended${exitCode !== null ? ` · exit ${exitCode}` : ""}` : "Can't reach this session"}</Text>
       <Text style={styles.overlayText}>{ended ? "Its output stays on the computer." : "The computer didn't answer in time."}</Text>
       {ended && onRestart ? <Button testID="session-restart" label="Restart" loading={restarting} onPress={() => restart(onRestart)} /> : null}
-      {ended && !onRestart ? <Text style={styles.overlayText}>Restart unavailable</Text> : null}
+      {ended && !onRestart ? (
+        <>
+          <Text style={styles.overlayText}>Restart unavailable</Text>
+          <Text style={styles.overlayText}>Restart needs the computer to replay this command. Coming soon.</Text>
+        </>
+      ) : null}
       {ended ? null : <Button testID="session-retry" label="Retry" onPress={onRetry} />}
       {restartFailed ? <Text accessibilityRole="alert" style={styles.overlayText}>Could not restart this session. Try again.</Text> : null}
     </View>

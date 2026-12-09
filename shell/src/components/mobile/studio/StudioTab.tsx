@@ -16,6 +16,8 @@ import {
 
 import { useState } from "react";
 
+import { Button } from "@/components/ui/button";
+
 import { WebComputerCard } from "../m/ComputerCard";
 import { AddGlyph, CloseGlyph, SearchGlyph } from "../m/icons";
 import { WebSessionRow } from "../m/SessionRow";
@@ -63,7 +65,7 @@ export function StudioTab({ data, now, onOpen, onNewSession }: {
       {data.failed && data.computers.length === 0 ? (
         <div role="alert" className="mx-4 flex items-center justify-between rounded-md border border-destructive px-3 py-2 text-sm">
           Couldn&apos;t load your computers.
-          <button type="button" className="min-h-11 px-2 font-medium" onClick={() => void data.refresh()}>Retry</button>
+          <Button variant="ghost" className="min-h-11" onClick={() => void data.refresh()}>Retry</Button>
         </div>
       ) : null}
       {data.computers.length > 0 ? (
@@ -150,7 +152,7 @@ function SectionNote({ section, onRetry }: { section: SessionSection; onRetry: (
     return (
       <div role="alert" className="mt-2 flex items-center justify-between bg-destructive/10 px-4 py-1 text-sm text-destructive">
         {computerLoadFailed(section.title)}
-        <button type="button" onClick={onRetry} className="min-h-11 pl-4 font-medium text-foreground">Retry</button>
+        <Button variant="ghost" className="min-h-11 text-foreground" onClick={onRetry}>Retry</Button>
       </div>
     );
   }

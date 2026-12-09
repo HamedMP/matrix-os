@@ -396,6 +396,7 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     await act(async () => { last().options.onMessage({ type: "exit", exitCode: 2 }); });
 
     expect(screen.getByText("Restart unavailable")).toBeTruthy();
+    expect(screen.getByText("Restart needs the computer to replay this command. Coming soon.")).toBeTruthy();
     expect(screen.queryByTestId("session-restart")).toBeNull();
     expect(mockReplace).not.toHaveBeenCalled();
   });
