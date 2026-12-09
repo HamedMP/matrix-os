@@ -8,7 +8,7 @@ import { invoke, onEvent } from "../../lib/operator";
 export type DesktopLinkEnableFailure = "denied" | "not_paired" | "unavailable";
 
 export const DESKTOP_LINK_ENABLE_FAILURE: Record<DesktopLinkEnableFailure, string> = {
-  denied: "Only your primary computer can use this device.",
+  denied: "Only your Main or an enrolled owned computer can use this device.",
   not_paired: "This device isn't paired with your computer any more. Pair it again.",
   unavailable: "Couldn't reach your computer. Try again.",
 };

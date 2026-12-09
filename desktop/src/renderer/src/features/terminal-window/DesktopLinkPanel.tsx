@@ -22,15 +22,16 @@ function statusLine(entry: DesktopLinkStatusEntry): string {
   return STATE_TEXT[entry.state](entry.computerName);
 }
 
-/** Shown in the Terminal window's sidebar: the paired computer's link, and how to pair. */
-export function DesktopLinkPanel({ link }: { link: DesktopLinkView }) {
+const isPaired = (entry: DesktopLinkStatusEntry) => entry.state !== "removed" && entry.state !== "error";
+
+/** Shown in the Terminal window's sidebar: the links and pairing for the selected computer. */
+export function DesktopLinkPanel({ link, runtimeSlot = "primary" }: { link: DesktopLinkView; runtimeSlot?: string }) {
   if (!link.available) return null;
-  const entry = link.computers.find((computer) => computer.slot === "primary");
-  const paired = entry !== undefined && entry.state !== "removed" && entry.state !== "error";
+  const paired = link.computers.some((entry) => entry.slot === runtimeSlot && isPaired(entry));
   return (
     <section aria-label="Computers using this device" className="mt-2 border-t px-2 pt-2 text-[12px]" style={{ borderColor: "var(--border-subtle)" }}>
-      {entry ? (
-        <div data-desktop-link={entry.slot} data-state={entry.state} className="flex items-center gap-2 py-1">
+      {link.computers.map((entry) => (
+        <div key={entry.slot} data-desktop-link={entry.slot} data-state={entry.state} className="flex items-center gap-2 py-1">
           <Laptop size={12} aria-hidden="true" style={secondaryText} />
           <span role="status" className="min-w-0 flex-1 truncate">{statusLine(entry)}</span>
           {entry.state === "off" ? (
@@ -38,14 +39,14 @@ export function DesktopLinkPanel({ link }: { link: DesktopLinkView }) {
               aria-label={`Let ${entry.computerName} use this device`} onClick={() => void link.enable(entry.slot, entry.computerName)}>
               Turn on
             </Button>
-          ) : paired ? (
+          ) : isPaired(entry) ? (
             <Button type="button" variant="ghost" size="sm" disabled={link.busySlot === entry.slot}
               aria-label={`Stop ${entry.computerName} using this device`} onClick={() => void link.disable(entry.slot)}>
               Turn off
             </Button>
           ) : null}
         </div>
-      ) : null}
+      ))}
       {link.failure ? <p role="alert" className="m-0 py-1 text-[12px]">{DESKTOP_LINK_ENABLE_FAILURE[link.failure]}</p> : null}
       {paired ? null : (
         <Button variant="ghost" size="sm" disabled={link.pairing} onClick={() => void link.pair()}

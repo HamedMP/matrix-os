@@ -440,7 +440,8 @@ export default function TerminalWindowApp() {
           onToggleRail={view.sidebar.toggleRail}
           width={prefs.width}
           onResize={view.sidebar.setWidth}
-          notices={<>{notice}<DesktopLinkPanel link={desktopLink} /></>}
+          notices={<>{notice}<DesktopLinkPanel link={desktopLink}
+            runtimeSlot={view.machines.state.status === "ready" ? view.machines.state.runtimeSlot : undefined} /></>}
           onAddMachine={view.local.state.status === "ready" ? () => setAdding(true) : undefined}
           hiddenSpaceGroups={prefs.hiddenSpaceGroups} onToggleSpaceGroup={view.sidebar.toggleSpaceGroup}
           previewsOpen={view.previewsOpen} onTogglePreviews={view.togglePreviews}
