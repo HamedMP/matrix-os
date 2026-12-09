@@ -20,7 +20,7 @@ it("filters the populated Team frame without mixing people, rabbits and tickets"
   expect(screen.getByText("Nova")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Tickets" }));
   expect(screen.queryByText("Support engineer")).toBeNull();
-  expect(screen.getByRole("heading", { name: "Tickets" })).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Team ticket board" })).getByRole("button", { name: /^ENG-745:/ })).toBeTruthy();
 });
 
 it("opens the selected person's message and the selected rabbit's computer in the gallery", () => {
