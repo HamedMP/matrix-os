@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { CanonicalChatDetailResponseSchema } from "@matrix-os/contracts";
-import type { Ws5ChatRequest } from "./ws5-chat-client.js";
+import { createWs5ChatClient, type Ws5ChatRequest } from "./ws5-chat-client.js";
 
 /** "Forked from <title>" with a link back to the parent (R1, information scent). */
 export function ForkProvenanceBanner({ parentTitle, onOpenParent }: { parentTitle: string; onOpenParent?: () => void }) {
@@ -30,7 +29,8 @@ export function ChatForkProvenance({ request, chatId, onOpenParent }: {
   useEffect(() => {
     if (!request || !chatId?.startsWith("chat_")) return;
     let live = true;
-    const titleOf = async (id: string) => CanonicalChatDetailResponseSchema.parse(await request(`/api/chats/${encodeURIComponent(id)}?limit=1`, "GET")).record.chat;
+    const client = createWs5ChatClient(request);
+    const titleOf = (id: string) => client.chatRecord(id);
     void (async () => {
       try {
         const provenance = (await titleOf(chatId)).forkProvenance;

@@ -4,7 +4,7 @@
  * package; the host transport keeps authentication, timeouts and response negotiation, as the other UI clients do.
  */
 import {
-  CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
+  CanonicalChatDetailResponseSchema, CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
   CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse, ChatCreateRequestSchema, ChatMasterScopeSchema,
   MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTarget, chatCreateTitle,
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
@@ -27,6 +27,8 @@ export interface Ws5ChatClient {
   startWithContext(input: Omit<ChatCreateRequest, "intent">): Promise<ChatCreateResult>;
   ensureMaster(scope: ChatMasterScope): Promise<MasterChatResponse>;
   listMasters(): Promise<MasterChatResponse[]>;
+  /** One Chat's record (title, fork provenance) through a bounded one-message detail read. */
+  chatRecord(chatId: string): Promise<CanonicalChatRecord["chat"]>;
   /** WS-14 `resolveDefaultMatrixChat`: idempotent on the server. */
   resolveDefaultMatrixChat(): Promise<MasterChatResponse>;
   /** R1 fork from a reply into a new private chat. Advertises the `chats.fork` capability. */
@@ -57,6 +59,7 @@ export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
     startWithContext: (input) => create({ ...input, intent: "context" }),
     ensureMaster,
     listMasters: async () => MasterChatListResponseSchema.parse(await request("/api/chats/master", "GET")).masters,
+    chatRecord: async (chatId) => CanonicalChatDetailResponseSchema.parse(await request(`${chatPath(chatId)}?limit=1`, "GET")).record.chat,
     resolveDefaultMatrixChat: () => ensureMaster("global"),
     fork: async (chatId, input) => CanonicalForkChatResponseSchema.parse(
       await request(`${chatPath(chatId)}/fork`, "POST", CanonicalForkChatRequestSchema.parse(input))),
