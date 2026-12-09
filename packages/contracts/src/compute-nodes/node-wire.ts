@@ -216,12 +216,18 @@ export const ComputeNodeHostGrantSchema = z.strictObject({
   hostEpoch,
 });
 
-export const ComputeNodeHostHeartbeatSchema = z.strictObject({
+const hostGrantIdentity = {
   runtimeSlot: OwnedMachineRuntimeSlotSchema,
   hostEpoch,
-  connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
-});
+};
+export const ComputeNodeHostHeartbeatSchema = z.discriminatedUnion("state", [
+  z.strictObject({ ...hostGrantIdentity, state: z.literal("granted") }),
+  z.strictObject({
+    ...hostGrantIdentity,
+    connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
+  }),
+]);
 export type ComputeNodeHostHeartbeat = z.infer<typeof ComputeNodeHostHeartbeatSchema>;
 
 export const ComputeNodeHeartbeatRequestSchema = z.object({
