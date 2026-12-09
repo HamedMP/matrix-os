@@ -1,5 +1,5 @@
 import { createMatrixClient, type MatrixClient } from "@matrix-os/client";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { devDeviceBearer } from "../../../shared/dev-auth";
 import type { StudioHostBridge } from "../../../shared/host";
 
@@ -41,9 +41,12 @@ export function createStudioClient(): MatrixClient {
 
 const ClientContext = createContext<MatrixClient | null>(null);
 
+// One client for the window's lifetime. Disposing it on unmount broke StrictMode: React's
+// dev double-mount disposed the client, and every later terminal attach failed "unavailable".
+let appClient: MatrixClient | null = null;
+
 export function ClientProvider({ children, client: injected }: { children: ReactNode; client?: MatrixClient }) {
-  const [client] = useState(() => injected ?? createStudioClient());
-  useEffect(() => () => { if (!injected) client.dispose(); }, [client, injected]);
+  const client = injected ?? (appClient ??= createStudioClient());
   return <ClientContext.Provider value={client}>{children}</ClientContext.Provider>;
 }
 
