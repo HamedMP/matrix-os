@@ -35,6 +35,7 @@ import { toast } from "sonner";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
+import { useShellMatrixAgentEnabled } from "@/components/matrix-agent/use-shell-matrix-agent-enabled";
 
 const loadInstalledViews = () => getShellMatrixClient().views.list();
 const webRailClient = () => getShellMatrixClient() as unknown as RailSdkClient;
@@ -235,9 +236,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   const newTerminal = () => open("Terminal", "__terminal__");
+  const agentEnabled = useShellMatrixAgentEnabled();
   const viewMenu = (
     <StudioViewMenu
       currentView="studio"
+      agentMark={agentEnabled ? <ShellRabbitMark part="rabbit" /> : undefined}
       onViewChange={onViewChange}
       onManageViews={() => openSettings("views-plugins")}
       loadViews={shellFlagLookup("studio_v2_api") ? loadInstalledViews : undefined}
@@ -252,7 +255,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
         rail={<Rail activeId={settingsTakeover ? "settings" : page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
           railPane.select(id);
           if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));

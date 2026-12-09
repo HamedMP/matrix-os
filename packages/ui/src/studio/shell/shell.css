@@ -72,6 +72,9 @@
   background: transparent; color: inherit; cursor: default; flex: none; min-width: 0;
 }
 .st-titlebar-brand:hover, .st-titlebar-brand[data-state="open"] { background: var(--studio-sidebar-hover); }
+/* One rabbit: with the Matrix agent on, its live rabbit takes the static mark's place, 8px before "Matrix". */
+.st-titlebar-agent-mark { display: inline-flex; flex: none; margin-left: -6px; color: var(--studio-logo-mark); }
+.st-titlebar-brand[data-agent-mark] { margin-left: -8px; padding-left: 4px; }
 .st-titlebar-brand:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
 .st-view-menu {
   --text-primary: var(--studio-text-primary); --text-secondary: var(--studio-text-muted);

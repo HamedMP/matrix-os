@@ -35,6 +35,7 @@ import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, use
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
+import { useDesktopMatrixAgentEnabled } from "../matrix-agent/use-desktop-matrix-agent-enabled";
 
 const REFRESH_MS = 30_000;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
@@ -302,6 +303,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     </>
   );
 
+  const agentEnabled = useDesktopMatrixAgentEnabled();
   return (
     <div className="st-studio-root" data-testid="studio-root">
       <ShellLayout
@@ -313,8 +315,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           <Titlebar
             trafficLights={desktopTrafficLights()}
             signedIn={status === "signed-in"}
-            agentSlot={<DesktopRabbitMark />}
-            brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} />}
+            agentSlot={<DesktopRabbitMark part="talk" />}
+            brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} agentMark={agentEnabled ? <DesktopRabbitMark part="rabbit" /> : undefined} />}
             sidebarCollapsed={layout.sidebarCollapsed}
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
