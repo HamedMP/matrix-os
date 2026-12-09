@@ -2,13 +2,34 @@ import { useId, useRef } from "react";
 import { GripVertical, X } from "lucide-react";
 import type { PoolMember } from "@matrix-os/contracts/ai-accounts";
 import { IconButton } from "../studio/primitives/IconButton.js";
+import { Pill } from "../studio/primitives/Pill.js";
 import { AccountMark, type AccountObservation } from "./AccountQuotaList.js";
+import { resetsIn } from "./AccountsOverview.js";
 
-export function PoolFallbackOrder({ members, observations, onReorder, onRemove }: {
+const KIND_LABEL: Record<PoolMember["kind"], string> = {
+  personal_subscription: "Subscription",
+  team_seat: "Team plan",
+  api_key: "Pay as you go",
+  matrix_credit: "Matrix AI credit",
+};
+
+function tightest(observation?: AccountObservation) {
+  return observation?.windows.reduce<AccountObservation["windows"][number] | undefined>(
+    (worst, window) => (!worst || window.percent > worst.percent ? window : worst), undefined);
+}
+
+/**
+ * Figma 34.11 (revised, 3148:94294): the order for new runs as account rows. Each row shows the tightest usage
+ * window and a state: Limit reached, Next (where new runs start) or Standby. Rows reorder by drag or arrow keys.
+ */
+export function PoolFallbackOrder({ members, observations, onReorder, onRemove, now = Date.now(), footer }: {
   members: PoolMember[];
   observations?: Readonly<Record<string, AccountObservation>>;
   onReorder(members: PoolMember[]): void;
   onRemove(member: PoolMember): void;
+  now?: number;
+  /** The last row of the card (Add to order). */
+  footer?: React.ReactNode;
 }) {
   const dragged = useRef<string | null>(null);
   const instructions = useId();
@@ -20,11 +41,17 @@ export function PoolFallbackOrder({ members, observations, onReorder, onRemove }
     let position = 0;
     onReorder(members.map(member => member.enabled && member.autoSwitchTarget ? reordered[position++]! : member));
   };
-  return <>
-    <h4>Fallback order</h4>
+  const limited = (member: PoolMember) => (tightest(observations?.[member.accountRef])?.percent ?? 0) >= 100;
+  const nextId = eligible.find(member => !limited(member))?.id;
+  return <div className="mx-settings-card mx-pool__order-card">
     <span className="sr-only" id={instructions}>Use the up and down arrow keys to change fallback order.</span>
+    {eligible.length === 0 ? <p className="mx-pool__empty-row">No accounts in the order yet. Add a team seat, API key or credit.</p> : null}
     <ol className="mx-pool__list" aria-label="Fallback order">{eligible.map((member, index) => {
       const observed = observations?.[member.accountRef];
+      const worst = tightest(observed);
+      const atLimit = limited(member);
+      const subtitle = (atLimit ? resetsIn(worst?.resetsAt, now) : null) ?? KIND_LABEL[member.kind];
+      const usage = worst ? `${worst.label} ${Math.round(worst.percent)}%` : observed?.fallbackDetail;
       return <li className="mx-pool__member" key={member.id}
         onDragOver={event => { if (dragged.current) event.preventDefault(); }}
         onDrop={event => {
@@ -32,7 +59,7 @@ export function PoolFallbackOrder({ members, observations, onReorder, onRemove }
           move(eligible.findIndex(item => item.id === dragged.current), index);
           dragged.current = null;
         }}>
-        <IconButton icon={GripVertical} label={`Reorder ${member.label}`} draggable aria-describedby={instructions}
+        <IconButton className="mx-pool__grip" icon={GripVertical} label={`Reorder ${member.label}`} draggable aria-describedby={instructions}
           onDragStart={event => {
             dragged.current = member.id;
             event.dataTransfer.effectAllowed = "move";
@@ -44,12 +71,13 @@ export function PoolFallbackOrder({ members, observations, onReorder, onRemove }
             event.preventDefault();
             move(index, index + (event.key === "ArrowUp" ? -1 : 1));
           }} />
-        <span className="mx-pool__order">{index + 1}</span>
         <AccountMark member={member} observation={observed} />
-        <span className="mx-pool__label">{member.label}</span>
-        {observed?.fallbackDetail && <small>{observed.fallbackDetail}</small>}
+        <span className="mx-pool__label"><strong>{member.label}</strong><small>{subtitle}</small></span>
+        {usage ? <span className="mx-pool__usage">{usage}</span> : null}
+        {atLimit ? <Pill tone="failed">Limit reached</Pill> : member.id === nextId ? <Pill tone="info">Next</Pill> : <Pill>Standby</Pill>}
         <IconButton className="mx-pool__remove" icon={X} label={`Remove ${member.label}`} onClick={() => onRemove(member)} />
       </li>;
     })}</ol>
-  </>;
+    {footer}
+  </div>;
 }

@@ -99,6 +99,27 @@ describe("AccountPoolCard", () => {
     expect(api.remove).toHaveBeenCalledWith(id(1));
   });
 
+  // Figma 34.11 (revised, 3148:94294): "Account pool · Claude Code" over a card of account rows (usage, then
+  // Limit reached / Next / Standby), and a separate "Behavior" card holding the switches.
+  // Fault: rows without state, or the switches mixed into the order card.
+  it("shows the order as Figma rows with state, and the switches in a Behavior card", async () => {
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "key-b", "key-c"])) });
+    const soon = new Date(Date.now() + 2 * 3_600_000 + 14 * 60_000).toISOString();
+    render(<AccountPoolCard client={api} observations={{
+      "key-a": { windows: [{ label: "5h", percent: 100, detail: "100%", resetsAt: soon }] },
+      "key-b": { windows: [{ label: "5h", percent: 41, detail: "41%" }] },
+    }} />);
+    expect(await screen.findByRole("heading", { name: "Account pool · Claude Code" })).toBeTruthy();
+    const rows = within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Limit reached", "Next", "Standby"]);
+    expect(rows[0]!.textContent).toContain("5h 100%");
+    expect(rows[0]!.textContent).toMatch(/resets in 2h 1[34]m/);
+    expect(rows[2]!.textContent).toContain("Pay as you go");
+    const behavior = screen.getByRole("region", { name: "Behavior" });
+    expect(within(behavior).getByRole("switch", { name: "Auto-switch for new runs" })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Fallback order" })).queryByRole("switch")).toBeNull();
+  });
+
   it("adds Matrix AI credit from the candidates", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
