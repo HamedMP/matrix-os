@@ -249,7 +249,8 @@ function DecisionNotice({ view, onUndo }: { view: DecisionView | undefined; onUn
   );
 }
 
-function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: MergedInboxItem; busy: boolean; offline: boolean; now: number; onDecide: (option: ApprovalOption) => void }) {
+/** The approval's summary, binding and Deny/Approve (M4.4); also a blocked child's request in its parent (M3.10). */
+export function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: MergedInboxItem; busy: boolean; offline: boolean; now: number; onDecide: (option: ApprovalOption) => void }) {
   const approval = item.approval;
   if (!approval) return null;
   const live = approval.expiresAt > now;

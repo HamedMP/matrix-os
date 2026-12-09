@@ -136,7 +136,7 @@ export async function createWebTerminal(gatewayUrl: string, fetchImpl: typeof fe
  */
 export async function spawnWebAgent(
   gatewayUrl: string,
-  choice: { harness: SpawnRequest["harness"]; task: string; name: string },
+  choice: { harness: SpawnRequest["harness"]; task: string; name: string; parentNodeId?: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<string | null> {
   const request = SpawnRequestSchema.parse({
@@ -144,6 +144,7 @@ export async function spawnWebAgent(
     harness: choice.harness,
     ...(choice.task ? { task: choice.task } : {}),
     name: choice.name,
+    ...(choice.parentNodeId ? { parentNodeId: choice.parentNodeId } : {}),
     background: true,
     clientRequestId: globalThis.crypto.randomUUID(),
   });

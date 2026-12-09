@@ -57,3 +57,24 @@ describe("M3.10 Child blocked", () => {
     expect(childBlockedLabel(child("api-tests", "needs_you"), "fix-ci")).toBe("api-tests · child of fix-ci");
   });
 });
+
+describe("M3.10 which Inbox item a blocked child waits on", () => {
+  it("matches by the item id the node names, else by the child's session on its computer", async () => {
+    const { blockedChildItems } = await import("../../packages/contracts/src/mobile-session-agents.js");
+    const items = [
+      { id: "inb_a", computerId: "alice:primary", sessionRef: "w:t1" },
+      { id: "inb_b", computerId: "alice:mac", sessionRef: "w:t2" },
+      { id: "inb_c", computerId: "alice:primary", sessionRef: "w:t2" },
+    ];
+    const children = [
+      child("named", "needs_you", { inboxItemId: "inb_a" }),
+      child("by-pane", "needs_you", { sessionRef: "w:t2", where: { computerId: "alice:mac", label: "This Mac" } }),
+      child("working", "working", { sessionRef: "w:t1" }),
+      child("unknown", "needs_you", { sessionRef: "w:t9" }),
+    ];
+    expect(blockedChildItems(children, items, "alice:primary").map(({ child: c, item }) => [c.id, item.id])).toEqual([
+      ["named", "inb_a"],
+      ["by-pane", "inb_b"],
+    ]);
+  });
+});

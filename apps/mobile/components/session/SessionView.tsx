@@ -98,7 +98,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
     if (child.sessionRef) router.push(sessionHref(child.where.computerId ?? computerId, child.sessionRef) as never);
   };
   // M3.10: children waiting on the person, answered here through their Inbox item.
-  const blocked = (agents.children ?? []).filter((child) => child.status === "needs_you" && child.inboxItemId);
+  const blocked = (agents.children ?? []).filter((child) => child.status === "needs_you");
 
   const typed = (data: string) => {
     const { data: out, used } = applyArmedCtrl(data, ctrlArmed);
@@ -152,7 +152,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         </View>
       ) : null}
       {agents.children ? <ChildCardStrip nodes={agents.children} onOpen={openChild} /> : null}
-      {blocked.length > 0 ? <ChildBlockedCards blocked={blocked} parentName={name} now={Date.now()} onOpenChild={openChild} /> : null}
+      {blocked.length > 0 ? <ChildBlockedCards blocked={blocked} parentName={name} parentComputerId={computerId} now={Date.now()} onOpenChild={openChild} /> : null}
       {agents.notice ? <View style={styles.inset}><MBanner testID="session-agents-notice" tone={agents.notice.tone} message={agents.notice.message} /></View> : null}
       {mode.leaseRevoked && mode.phase === "observing" ? (
         <View style={styles.inset}><MBanner testID="session-lease-revoked" tone="info" message="Another device took control. You're watching." /></View>

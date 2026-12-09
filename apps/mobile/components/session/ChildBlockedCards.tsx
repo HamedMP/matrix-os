@@ -1,4 +1,4 @@
-import { childBlockedLabel, type AgentNode } from "@matrix-os/contracts/mobile";
+import { blockedChildItems, childBlockedLabel, type AgentNode } from "@matrix-os/contracts/mobile";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
@@ -11,18 +11,16 @@ import { mTokens } from "@/lib/m-tokens";
  * It is the child's Inbox item, so answering here clears it everywhere once.
  * A question (no approval) shows its title and opens in the child.
  */
-export function ChildBlockedCards({ blocked, parentName, now, onOpenChild }: {
-  /** Children that need the person and name their Inbox item. */
+export function ChildBlockedCards({ blocked, parentName, parentComputerId, now, onOpenChild }: {
+  /** Children that need the person. */
   blocked: readonly AgentNode[];
   parentName: string;
+  parentComputerId: string;
   now: number;
   onOpenChild: (child: AgentNode) => void;
 }) {
   const { inbox, decide, viewOf, isOffline } = useInboxContext();
-  const items = blocked.flatMap((child) => {
-    const item = inbox.merged.needsYou.find((candidate) => candidate.id === child.inboxItemId);
-    return item ? [{ child, item }] : [];
-  });
+  const items = blockedChildItems(blocked, inbox.merged.needsYou, parentComputerId);
   if (items.length === 0) return null;
   return (
     <View testID="child-blocked" style={styles.wrap}>

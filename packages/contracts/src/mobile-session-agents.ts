@@ -78,3 +78,22 @@ export function childrenSheetView(children: readonly AgentNode[], now: number) {
 export function childBlockedLabel(child: AgentNode, parentName: string): string {
   return `${child.name} · child of ${parentName}`;
 }
+
+/**
+ * Each blocked child with the Inbox item it waits on: named by `inboxItemId`
+ * where the node carries one, else the item whose session is the child's
+ * (WS-4 nodes do not name their Inbox item; its target names the pane).
+ */
+export function blockedChildItems<T extends { id: string; computerId: string; sessionRef?: string }>(
+  children: readonly AgentNode[],
+  needsYou: readonly T[],
+  parentComputerId: string,
+): { child: AgentNode; item: T }[] {
+  return children.flatMap((child) => {
+    if (child.status !== "needs_you") return [];
+    const computerId = child.where.computerId ?? parentComputerId;
+    const item = needsYou.find((candidate) => (child.inboxItemId ? candidate.id === child.inboxItemId
+      : Boolean(child.sessionRef) && candidate.sessionRef === child.sessionRef && candidate.computerId === computerId));
+    return item ? [{ child, item }] : [];
+  });
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { allSessions, needsYouCount, type StudioSession } from "@matrix-os/contracts/mobile";
+import { allSessions, needsYouCount, type MergedInboxItem, type StudioComputer, type StudioSession } from "@matrix-os/contracts/mobile";
 
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { parseTerminalRefKey } from "@/components/terminal/terminal-session-id";
@@ -19,6 +19,7 @@ import { WebMobileOverlays } from "./web-mobile-overlays";
 import { isThisComputer } from "./web-mobile-data";
 import { useWebNewSession } from "./use-web-new-session";
 import { WebNewSessionSheet } from "./WebNewSessionSheet";
+import { WebSessionAgents } from "./WebSessionAgents";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
 
 function useNow(intervalMs: number): number {
@@ -38,7 +39,19 @@ const SESSION_PARAM = "mobileSession";
 export const WEB_MOBILE_TERMINAL_LAYOUT = "term-layout_7765622d6d6f62696c652d7374756469";
 
 /** The open session full screen, titled by its name (copy pass visual-copy-mobile #3). */
-function WebMobileSessionScreen({ openSession, sessions, onBack }: { openSession: string; sessions: readonly StudioSession[]; onBack: () => void }) {
+function WebMobileSessionScreen({ openSession, sessions, onBack, agents }: {
+  openSession: string;
+  sessions: readonly StudioSession[];
+  onBack: () => void;
+  /** M3.7–M3.10 on this page's own computer; left out while it is not known. */
+  agents?: {
+    computer: StudioComputer;
+    needsYou: readonly MergedInboxItem[];
+    decisions: ReturnType<typeof useWebDecide>;
+    now: number;
+    onOpenChild: (computerId: string, sessionRef: string) => void;
+  };
+}) {
   const sessionId = openSession.slice(openSession.indexOf("/") + 1);
   const listed = sessions.find((session) => session.id === sessionId);
   const title = listed ? (listed.agent ? `${listed.name} · ${listed.agent}` : listed.name) : "Terminal";
@@ -50,6 +63,7 @@ function WebMobileSessionScreen({ openSession, sessions, onBack }: { openSession
         </button>
         <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>
       </div>
+      {agents ? <WebSessionAgents key={sessionId} sessionId={sessionId} name={listed?.name ?? "agent"} {...agents} /> : null}
       <div className="min-h-0 flex-1">
         {/* Its own durable layout: never the user's saved layout, and never ephemeral (an ephemeral terminal deletes its tabs on close, ending the session). */}
         <TerminalApp key={sessionId} mobile initialSessionId={sessionId} layoutId={WEB_MOBILE_TERMINAL_LAYOUT} />
@@ -84,18 +98,19 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
     if (parseTerminalRefKey(ref)) openSessionView(`here/${ref}`);
   }, [openSessionView]);
 
-  const open = (session: StudioSession) => {
-    const computer = data.computers.find((candidate) => candidate.id === session.computerId);
+  const openRef = (computerId: string, sessionRef: string) => {
+    const computer = data.computers.find((candidate) => candidate.id === computerId);
     if (!computer) return;
     // This page talks to its own computer's terminals; another computer opens in its own page, at the session.
     if (isThisComputer(computer, gateway)) {
-      openSessionView(`${session.computerId}/${session.id}`);
+      openSessionView(`${computerId}/${sessionRef}`);
     } else {
       const target = new URL(computer.baseUrl);
-      target.searchParams.set(SESSION_PARAM, session.id);
+      target.searchParams.set(SESSION_PARAM, sessionRef);
       window.location.assign(target.toString());
     }
   };
+  const open = (session: StudioSession) => openRef(session.computerId, session.id);
 
   // M2.1 "+" opens M2.11: a new agent, terminal or chat on this page's own computer, opened in place.
   const openInClassic = useMobileShellStore((state) => state.openInClassic);
@@ -108,7 +123,17 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
     refresh: () => void data.refresh(),
   });
 
-  if (openSession) return <WebMobileSessionScreen openSession={openSession} sessions={allSessions(data.states)} onBack={() => openSessionView(null)} />;
+  const thisComputer = data.computers.find((computer) => isThisComputer(computer, gateway));
+  if (openSession) {
+    return (
+      <WebMobileSessionScreen
+        openSession={openSession}
+        sessions={allSessions(data.states)}
+        onBack={() => openSessionView(null)}
+        agents={thisComputer ? { computer: thisComputer, needsYou: data.inbox.needsYou, decisions, now, onOpenChild: openRef } : undefined}
+      />
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">

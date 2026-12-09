@@ -14,6 +14,10 @@ import {
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
   moveRequestFor,
+  broadcastRequestFor,
+  sessionNodes,
+  Ws4NodesListSchema,
+  type AgentNode,
   Ws6RabbitListSchema,
   Ws6RabbitSchema,
   Ws7AskResultSchema,
@@ -209,4 +213,23 @@ export async function startAcademyLesson(computer: StudioComputer, lessonId: str
 /** M18.1 dismiss a pick from AI Insights. */
 export async function dismissAcademyPick(computer: StudioComputer, id: string, fetchImpl: typeof fetch = fetch): Promise<void> {
   await call(endpoint(computer.baseUrl, "/api/v1/academy.picks.dismiss"), { method: "POST", body: { id } }, fetchImpl);
+}
+
+// swarm-stub: WS-4 `GET /api/agents/nodes`, `POST /api/agents/nodes/:id/send` and
+// `agents.broadcast` (draft #4264), as Native Mobile calls them (M3.7/M3.9/M3.10).
+
+/** This session's agent node and its children; a plain shell has no node. */
+export async function readSessionAgents(computer: StudioComputer, sessionId: string, fetchImpl: typeof fetch = fetch): Promise<{ nodeId: string | null; children: AgentNode[] }> {
+  const list = Ws4NodesListSchema.parse(await call(endpoint(computer.baseUrl, "/api/agents/nodes"), { method: "GET" }, fetchImpl));
+  return sessionNodes(list.nodes, sessionId, (id) => (id === null || id === computer.id ? computer.label : id));
+}
+
+/** Steer now: the agent reads the note at its next step. */
+export async function steerNode(computer: StudioComputer, nodeId: string, text: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, `/api/agents/nodes/${encodeURIComponent(nodeId)}/send`), { method: "POST", body: { text } }, fetchImpl);
+}
+
+/** Send to all: one note to every child still running, at most 20. */
+export async function broadcastToChildren(computer: StudioComputer, children: readonly AgentNode[], text: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, "/api/v1/agents.broadcast"), { method: "POST", body: broadcastRequestFor(children, text, globalThis.crypto.randomUUID()) }, fetchImpl);
 }
