@@ -60,15 +60,16 @@
 .team-roster-stale { padding: 8px 24px; color: var(--matrix-muted-fg); }
 .team-capability { display: inline-flex; align-items: center; height: 22px; box-sizing: border-box; border: 1px solid var(--matrix-border); border-radius: 999px; padding: 0 8px; color: var(--matrix-muted-fg); font-size: 11px; }
 .team-service-mark { flex: none; display: inline-block; width: 14px; height: 14px; background-position: center; background-size: contain; background-repeat: no-repeat; }
-[data-studio-theme="dark"] .team-service-mark[data-service="GitHub"],
-[data-studio-theme="dark"] .team-service-mark[data-service="Slack"] { filter: brightness(0) invert(1); }
+/* GitHub is a one-colour mark: draw it in the text colour so it reads in Light and Dark. */
+.team-service-mark[data-service="GitHub"] { background: currentColor; -webkit-mask: url("./marks/github.svg") center / contain no-repeat; mask: url("./marks/github.svg") center / contain no-repeat; }
+:is([data-studio-theme="dark"], [data-theme="dark"]) .team-service-mark[data-service="Slack"] { filter: brightness(0) invert(1); }
+@media (prefers-color-scheme: dark) { :root:not([data-studio-theme="light"]):not([data-theme="light"]) .team-service-mark[data-service="Slack"] { filter: brightness(0) invert(1); } }
 @container (max-width: 740px) {
   .team-roster-tools { gap: 4px; }
   .team-ticket-sources { padding-bottom: 6px; }
   .team-roster-columns[data-split="true"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
 .team-service-mark[data-service="Linear"] { background-image: url("./marks/linear.svg"); }
-.team-service-mark[data-service="GitHub"] { background-image: url("./marks/github.svg"); }
 .team-service-mark[data-service="GitLab"] { background-image: url("./marks/gitlab.svg"); }
 .team-service-mark[data-service="Jira"] { background-image: url("./marks/jira.svg"); }
 .team-service-mark[data-service="Gmail"] { background-image: url("./marks/gmail.svg"); }

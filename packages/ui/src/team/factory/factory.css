@@ -24,9 +24,10 @@
 .fx-mark[data-source="Linear"] { background-image: url("../marks/linear.svg"); }
 .fx-mark[data-source="Jira"] { background-image: url("../marks/jira.svg"); }
 .fx-mark[data-source="Slack"] { background-image: url("../marks/slack.svg"); }
-.fx-mark[data-source="GitHub"] { background-image: url("../marks/github.svg"); }
-[data-studio-theme="dark"] .fx-mark[data-source="GitHub"],
-[data-studio-theme="dark"] .fx-mark[data-source="Slack"] { filter: brightness(0) invert(1); }
+/* GitHub is a one-colour mark: draw it in the text colour so it reads in Light and Dark. */
+.fx-mark[data-source="GitHub"] { background: currentColor; -webkit-mask: url("../marks/github.svg") center / contain no-repeat; mask: url("../marks/github.svg") center / contain no-repeat; }
+:is([data-studio-theme="dark"], [data-theme="dark"]) .fx-mark[data-source="Slack"] { filter: brightness(0) invert(1); }
+@media (prefers-color-scheme: dark) { :root:not([data-studio-theme="light"]):not([data-theme="light"]) .fx-mark[data-source="Slack"] { filter: brightness(0) invert(1); } }
 .fx-agent-tile { flex: none; display: inline-block; width: 16px; height: 16px; border-radius: 4px; background: center / contain no-repeat; }
 .fx-agent-tile[data-agent="claude"] { background-image: url("../marks/claude-tile.svg"); }
 .fx-agent-tile[data-agent="codex"] { background-image: url("../marks/codex-tile.svg"); }
