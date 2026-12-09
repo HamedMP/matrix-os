@@ -2,6 +2,8 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { providerPoolObservations } from "../../../packages/ui/src/ai-accounts/provider-observations.js";
+import { snapshot as fundedSnapshot } from "../provider-managed-credit-fixture.js";
 import type { AccountPool, AccountPoolUpdate } from "@matrix-os/contracts/ai-accounts";
 import { AccountPoolCard, POOL_UNDO_MS } from "../../../packages/ui/src/ai-accounts/AccountPoolCard.js";
 import { createAccountPoolClient, PoolConflictError, type AccountPoolClient } from "../../../packages/ui/src/ai-accounts/pool-client.js";
@@ -179,13 +181,20 @@ describe("AccountPoolCard", () => {
   });
 
   // Lead 34.11: the credit row's subline names its funding instead of repeating "Matrix AI credit".
-  it("labels a Matrix AI credit row by its funding", async () => {
+  it("labels a Matrix AI credit row and explains when its daily spending period starts", async () => {
     const credit = pool(3, ["key-a"]);
     credit.members.push({ ...credit.members[0]!, id: id(2), accountRef: "matrix-ai-credit", label: "Matrix AI credit", provider: "matrix", kind: "matrix_credit", position: 1 });
-    render(<AccountPoolCard client={client({ get: vi.fn(async () => credit) })} />);
+    const now = Date.now();
+    const data = fundedSnapshot();
+    Object.assign(data.accessSources[0]!.usage, { spentTodayMicrousd: 12_000_000, asOf: new Date(now).toISOString() });
+    render(<AccountPoolCard client={client({ get: vi.fn(async () => credit) })}
+      observations={providerPoolObservations(data, now)} />);
     const rows = within(await screen.findByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
     expect(rows[1]!.querySelector("strong")?.textContent).toBe("Matrix AI credit");
     expect(rows[1]!.querySelector("small")?.textContent).toBe("Prepaid credit");
+    expect(within(rows[1]!).getByText("$12.00 today")).toBeTruthy();
+    fireEvent.focus(within(rows[1]!).getByRole("button", { name: "About Matrix AI credit usage" }));
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Since 00:00 UTC");
   });
 });
 
