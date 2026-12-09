@@ -21,6 +21,7 @@ import { computerIcon, launch, LaunchPicker, type LaunchKind } from "./LaunchPic
 import { useFollowProjects, useProjectsStore } from "./projects";
 import { buildSessionTree, countStatuses, KIND_LABEL, rowCount, type ComputerGroup, type KindGroup, type ProjectGroup, type SessionKind } from "./tree";
 import { useKindedRows } from "./use-sessions";
+import { ComputerMenu, ProjectMenu } from "./menus";
 
 /**
  * Studio/Sidebar "all computers" (3088:39760, 3b.13): search, the Computers pane, then every session
@@ -169,9 +170,14 @@ function ComputerSection({ group, rows }: { group: ComputerGroup; rows: readonly
   const reconnecting = computer.health === "reconnecting";
   const offline = computer.health === "offline";
   const meta = computerMeta(computer, rows);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (
     <>
-      <div className={cx("group flex h-7 shrink-0 items-center gap-[7px] rounded-md pr-1 pl-1.5 hover:bg-sidebar-hover", offline && "opacity-60")}>
+      <div
+        className={cx("group flex h-7 shrink-0 items-center gap-[7px] rounded-md pr-1 pl-1.5 hover:bg-sidebar-hover", offline && "opacity-60")}
+        onContextMenu={(event) => { if (offline) return; event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); }}
+      >
+        {menu ? <ComputerMenu computer={computer.slot} label={computer.label} at={menu} onClose={() => setMenu(null)} /> : null}
         <button type="button" aria-expanded={open} onClick={toggle} className="flex max-w-[150px] min-w-0 shrink-0 items-center gap-[7px] rounded-sm text-left">
           <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />
           <Icon icon={computerIcon(computer.kind)} size={14} className="shrink-0 text-text-primary" />
@@ -201,9 +207,15 @@ function ProjectSection({ computer, project }: { computer: string; project: Proj
   // A project with nothing running has nothing to open: no chevron, its "+" starts something.
   const empty = count === 0;
   const open = stored && !empty;
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const known = project.project;
   return (
     <>
-      <div className="group flex h-7 w-full shrink-0 items-center rounded-md pr-1 hover:bg-sidebar-hover">
+      <div
+        className="group flex h-7 w-full shrink-0 items-center rounded-md pr-1 hover:bg-sidebar-hover"
+        onContextMenu={(event) => { if (!known) return; event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); }}
+      >
+        {menu && known ? <ProjectMenu computer={computer} project={{ ...known, name: project.name }} at={menu} onClose={() => setMenu(null)} /> : null}
         <ToggleArea empty={empty} open={open} onToggle={toggle}>
           {empty ? <span className="size-3 shrink-0" aria-hidden /> : <Icon icon={open ? ChevronDown : ChevronRight} size={12} className="shrink-0 text-text-muted" />}
           <LetterTile letter={project.letter} />

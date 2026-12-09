@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import { create } from "zustand";
 import { currentBearer, useClient } from "@/platform/client";
 import { fixtureActive } from "@/platform/launch";
+import type { ShellContext } from "@/platform/feature";
 import { computerBase } from "@/features/terminals/events";
 
 /**
@@ -72,6 +73,31 @@ export async function createProject(client: MatrixClient, computer: string, inpu
   const response = await call(base, "/api/projects", { method: "POST", body: JSON.stringify(body) });
   const project = z.object({ project: ProjectSchema.passthrough() }).parse(await response.json()).project;
   return { id: project.id, name: project.name || project.slug, slug: project.slug, cwd: projectCwd(project.localPath, project.slug) };
+}
+
+const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+async function lifecycle(client: MatrixClient, computer: string, slug: string, type: "archive" | "restore"): Promise<void> {
+  if (!SLUG.test(slug)) throw new ProjectError("invalid");
+  await call(await computerBase(client, computer), `/api/projects/${slug}/actions`, { method: "POST", body: JSON.stringify({ type }) });
+  await useProjectsStore.getState().refresh(client, computer);
+}
+
+/** Archive (L10.3): the project leaves the sidebar; Undo restores it. Running sessions keep running. */
+export async function archiveProject(client: MatrixClient, computer: string, project: { slug: string; name: string }, ctx: Pick<ShellContext, "notify">): Promise<void> {
+  try {
+    await lifecycle(client, computer, project.slug, "archive");
+    ctx.notify({
+      id: `project-archived-${project.slug}`, tone: "info", title: `${project.name} archived`,
+      action: { label: "Undo", run: () => { void lifecycle(client, computer, project.slug, "restore").catch((error: unknown) => {
+        console.warn("[studio] project restore failed", error instanceof Error ? error.message : "unknown");
+        ctx.notify({ id: "project-restore-failed", tone: "error", title: "Couldn't restore the project", body: "Try again in a moment." });
+      }); } },
+    });
+  } catch (error: unknown) {
+    console.warn("[studio] project archive failed", error instanceof Error ? error.message : "unknown");
+    ctx.notify({ id: "project-archive-failed", tone: "error", title: "Couldn't archive the project", body: "It may still have running sessions." });
+  }
 }
 
 interface ProjectsState {
