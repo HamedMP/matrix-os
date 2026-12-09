@@ -105,3 +105,35 @@ it("groups Running cards by the attention their agents need across computers", (
   fireEvent.click(within(sections[0]!).getByRole("button", { name: /ux-pass/ }));
   expect(open).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "w1", tabId: "ux" }, { computerId: "main" });
 });
+
+it("filters watchdog Activity without treating a filtered list as a caught-up computer", () => {
+  const at = "2026-12-09T08:00:00Z";
+  const stalled = ActivityInboxItemSchema.parse({
+    id: "00000000-0000-4000-8000-000000000001", source: "watchdog", sourceRef: "stall:soak",
+    kind: "stalled", state: "open", revision: 1, title: "Release soak", preview: "No progress for 14 min",
+    harness: "claude", computerId: "build", target: { kind: "terminal", workspaceId: "w", tabId: "soak" },
+    actions: [{ type: "open", label: "Open" }], suggestedReplies: [], readAt: null, readDevice: null,
+    snoozedUntil: null, seq: 1, createdAt: at, updatedAt: at,
+  });
+  const question = ActivityInboxItemSchema.parse({ ...stalled, id: "00000000-0000-4000-8000-000000000002",
+    source: "terminal", sourceRef: "w:scope", kind: "question", title: "Confirm scope", seq: 2 });
+  const computers = [{ ...emptyComputerInbox("build", "Build computer"), status: "ready" as const, connection: "live" as const,
+    items: { [stalled.id]: stalled, [question.id]: question } }];
+  const store: AgentsInboxStore = { getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(),
+    clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn() };
+  const open = vi.fn();
+  render(<AgentsPage store={store} onOpen={open} device="test" />);
+  const filters = within(screen.getByRole("group", { name: "Activity filters" }));
+  fireEvent.click(filters.getByRole("button", { name: "Stalled" }));
+  expect(filters.getByRole("button", { name: "Stalled · 1" })).toHaveAttribute("aria-pressed", "true");
+  const list = within(screen.getByRole("region", { name: "Activity items" }));
+  expect(list.queryByText("Confirm scope")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "Open" }));
+  expect(open).toHaveBeenCalledWith(stalled.target, { computerId: "build", item: stalled });
+  fireEvent.click(filters.getByRole("button", { name: "Permissions" }));
+  expect(screen.queryByText("You're all caught up")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("No permission requests");
+  fireEvent.click(filters.getByRole("button", { name: "Questions" }));
+  expect(screen.getByRole("article", { name: "Confirm scope" })).toBeVisible();
+});

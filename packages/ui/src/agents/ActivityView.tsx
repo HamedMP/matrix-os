@@ -1,12 +1,14 @@
 import { StallInspector } from "./StallInspector.js";
 import type { AgentsClient } from "./agents-client.js";
-import { useId, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button.js";
 import { inboxPill, isNeedsYou, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
 import { inboxRowKey, inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
+import { ActivityFilters, emptyFilterLabel, type ActivityFilter } from "./ActivityFilters.js";
+import { ActivityWatchdogRow } from "./ActivityWatchdogRow.js";
 import { InboxRow } from "./InboxRow.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 import { UndoBar } from "./ActivityInbox.js";
@@ -33,11 +35,18 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   const computers = useAgentsInbox(store);
   const now = useNow();
   const rows = useMemo(() => inboxRows(computers), [computers]);
-  const grouped = useMemo(() => groups(rows), [rows]);
+  const summary = summarizeInbox(computers);
+  const expanded = rows.some(isWatchdogRow) || summary.kind === "partial" ||
+    (summary.kind === "items" && summary.unreachable.length > 0);
+  const [filter, setFilter] = useState<ActivityFilter>("all");
+  const activeFilter = expanded ? filter : "all";
+  const visible = useMemo(() => activeFilter === "all" ? rows : rows.filter(row => row.item.kind === activeFilter), [activeFilter, rows]);
+  const grouped = useMemo(() => groups(visible), [visible]);
   const ordered = useMemo(() => grouped.flatMap((group) => group.rows), [grouped]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const selected = ordered.find((row) => inboxRowKey(row) === selectedKey) ?? ordered[0] ?? null;
-  const summary = summarizeInbox(computers);
+  const inspector = useRef<HTMLDivElement>(null);
+  const [cycleActionsTarget, setCycleActionsTarget] = useState<HTMLDivElement | null>(null);
   const actions = useInboxActions(store, onOpen);
 
   useEffect(() => {
@@ -53,24 +62,43 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
     return () => window.removeEventListener("keydown", onKey);
   }, [ordered, selected]);
 
-  return <div className={selected
-    ? "relative grid min-h-0 flex-1 grid-cols-[minmax(240px,320px)_minmax(0,1fr)]"
-    : "relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto"}
-    style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
-    {selected ? <>
-      <div className="min-h-0 overflow-y-auto border-r p-2" style={border}>
+  function rowButton(row: InboxRowModel) {
+    const key = inboxRowKey(row);
+    const select = () => setSelectedKey(key);
+    if (expanded && isWatchdogRow(row)) return <ActivityWatchdogRow key={key} row={row} now={now}
+      selected={row === selected} onSelect={select} cycleActionsRef={setCycleActionsTarget}
+      onShowCycle={() => { select(); inspector.current?.focus(); }} onAction={type => actions.run(row, type)} />;
+    return <InboxRow key={key} row={row} now={now} selected={row === selected} onSelect={select} />;
+  }
+
+  return <div className="relative flex min-h-0 flex-1 flex-col">
+    {expanded && <ActivityFilters active={activeFilter} onChange={setFilter} rows={rows} />}
+    {selected ? <div className={expanded
+      ? "grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto px-7 pb-5 md:grid-cols-[minmax(0,min(39%,520px))_minmax(0,1fr)]"
+      : "grid min-h-0 flex-1 grid-cols-[minmax(240px,320px)_minmax(0,1fr)]"}>
+      <section aria-label="Activity items" className={expanded ? "flex min-w-0 flex-col gap-3 md:overflow-y-auto" : "min-h-0 overflow-y-auto border-r p-2"} style={border}>
         {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
-        {grouped.map((group) => <div key={group.id} className="mb-2">
+        {expanded ? ordered.map(rowButton) : grouped.map(group => <div key={group.id} className="mb-2">
           <p className="px-3 pb-1 pt-2 text-[11px] font-medium" style={muted}>{group.label}</p>
-          {group.rows.map((row) => <InboxRow key={inboxRowKey(row)} row={row} now={now} selected={row === selected} onSelect={() => setSelectedKey(inboxRowKey(row))} />)}
+          {group.rows.map(rowButton)}
         </div>)}
+      </section>
+      <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 outline-none md:overflow-y-auto" : "min-h-0 overflow-y-auto p-4 outline-none"}>
+        <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)}
+          approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget)} onAction={type => actions.run(selected, type)} />
       </div>
-      <div className="min-h-0 overflow-y-auto p-4">
-        <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)} approval={approvalFor(store, selected, device, true, onSpaceTree)} onAction={type => actions.run(selected, type)} />
-      </div>
-    </> : <InboxEmpty summary={summary} computers={computers} onRetry={store.retry} onOpenComputers={onOpenComputers} />}
+    </div> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto"
+      style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
+      {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
+      {summary.kind === "items" ? <p role="status" className="p-5 text-sm" style={muted}>{emptyFilterLabel(activeFilter)}</p>
+        : <InboxEmpty summary={summary} computers={computers} onRetry={store.retry} onOpenComputers={onOpenComputers} />}
+    </div>}
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
   </div>;
+}
+
+function isWatchdogRow(row: InboxRowModel): boolean {
+  return row.item.source === "watchdog" && (row.item.kind === "stalled" || row.item.kind === "deadlock");
 }
 
 function ItemPreview({ row, onAction, approval, client }: { row: InboxRowModel; client: AgentsClient | null; onAction(type: InboxActionType): Promise<void>; approval?: ReactNode }) {

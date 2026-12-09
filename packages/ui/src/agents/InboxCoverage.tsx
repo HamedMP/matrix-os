@@ -1,3 +1,4 @@
+import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { WifiOff } from "lucide-react";
 import { Button } from "../Button.js";
 import { Status } from "../studio/primitives/Status.js";
@@ -29,6 +30,7 @@ export function InboxCoverage({ computers, answered, onRetry, onOpenComputers }:
     <div role="status" className="flex flex-wrap items-center gap-2 rounded-[10px] border px-3.5 py-2.5 text-[13px]"
       style={{ ...PILL_STYLE.needs_you, borderColor: DOT.needs_you }}>
       {failed.length > 0 ? <WifiOff aria-hidden size={16} /> : <Status status="working" />}<span>{[heading, detail].filter(Boolean).join(" · ")}</span>
+      <AgentsInfoTip text="Activity includes the computers that answered. Retry to check the others." />
       {failed.length > 0 && <Button tone="studio" variant="secondary" size="sm" className="ml-auto" onClick={retryFailed}>Retry</Button>}
     </div>
     {heading && <div role="status" data-testid="agents-inbox-partial" className="flex flex-1 flex-col items-center justify-center gap-[18px] px-4 pb-10 pt-14 text-center">

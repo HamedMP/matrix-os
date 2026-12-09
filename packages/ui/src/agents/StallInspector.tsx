@@ -1,3 +1,4 @@
+import { Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { StallDetail } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
@@ -50,15 +51,18 @@ export function StallInspector({ client, itemId, title, subtitle }: { client: Ag
   return <>{header}
     <dl className="grid gap-2 sm:grid-cols-3">
       {signals.map(([label, value]) => <div key={label} className="min-w-0 rounded-[10px] border px-3.5 py-3" style={border}>
-        <dt className="text-xs" style={muted}>{label}</dt><dd className="mt-1 text-[13px] font-medium">{value}</dd>
+        <dt className="text-xs" style={muted}>{label}</dt><dd className="mt-1 text-[13px] font-medium" style={label === "Last progress" ? { color: PILL_STYLE.stalled.color } : undefined}>{value}</dd>
       </div>)}
     </dl>
     <div className="rounded-[10px] border px-3.5 py-3" style={{ ...border, background: "var(--studio-surface-sunken, var(--muted))" }}>
-      <p className="mb-1 text-xs" style={muted}>Last output
+      <p className="mb-1 flex items-center gap-2 text-xs" style={muted}><Terminal size={14} aria-hidden />Last output
         {detail.sampledAt && detail.snapshot !== null && <time dateTime={detail.sampledAt}> · sampled {new Date(detail.sampledAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>}
       </p>
       {detail.snapshot ? <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">{detail.snapshot}</pre>
         : <p className="text-xs" style={muted}>{detail.snapshot === "" ? "The terminal screen was empty." : detail.screenState === "changed" ? "Output changed since the alert." : "No terminal snapshot available."}</p>}
+      {detail.screenState === "unchanged" && age && age !== "now" && <p className="mt-2 font-mono text-xs" style={muted}>
+        No progress for {age} · watchdog threshold 10m
+      </p>}
     </div>
   </>;
 }

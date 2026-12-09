@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { Button } from "../Button.js";
 import type { WaitEdge } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
@@ -16,12 +18,14 @@ const ops = new URL("./wait-ops.webp", import.meta.url).href;
  * 80.8 Deadlock: who waits for whom, and "Break the cycle": let one agent run
  * without one of its waits, or stop an agent. A cycle that already broke says so.
  */
-export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone }: {
+export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, actionsTarget, detectedAt }: {
   client: AgentsClient;
   cycleId?: string;
   computer?: ComputerInboxState;
   onSpaceTree?(): void;
   onDone?(): void;
+  actionsTarget?: HTMLElement | null;
+  detectedAt?: string;
 }) {
   const [cycle, setCycle] = useState<WaitEdge[] | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -81,12 +85,20 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone }:
     const Arrow = reverse ? ArrowLeft : ArrowRight;
     return <span key={edge.id} aria-label={`${edge.waiter.name} waits for ${edge.target.name}`}
       className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px]" style={{ ...raised, color: DOT.failed }}>
-      <Arrow size={14} aria-hidden />{edge.reason.replaceAll("_", " ")} · {leaseLabel(edge, now)}
+      {reverse && <Arrow size={14} aria-hidden />}{edge.reason.replaceAll("_", " ")} ({remainingLease(edge, now)})
+      {!reverse && <Arrow size={14} aria-hidden />}
     </span>;
   }
+  const cancel = <Button tone="studio" size="sm" disabled={busy}
+    onClick={() => void act(() => client.waitGraph.release(primary.id))}>Cancel {primary.waiter.name}'s wait</Button>;
+  const stop = cycle.find(edge => edge.waiter.kind === "node");
+  const stopButton = stop && <Button tone="studio" variant="secondary" size="sm" disabled={busy}
+    onClick={() => void act(() => client.sessions.stop(stop.waiter.id))}>Stop {stop.waiter.name}</Button>;
   return <section aria-label="Deadlock" data-testid="deadlock-card" className="flex min-w-0 flex-col gap-4 text-xs">
-    <div className="flex items-center gap-2"><h3 className="flex-1 text-base font-semibold">Deadlock cycle</h3>
-      <span className="rounded px-2 py-0.5 font-medium" style={PILL_STYLE.failed}>Deadlock</span></div>
+    <div className="flex items-center gap-2"><h3 className="text-base font-semibold">Deadlock cycle</h3>
+      <span className="rounded px-2 py-0.5 font-medium" style={PILL_STYLE.failed}>Deadlock</span>
+      <AgentsInfoTip text="Each agent is waiting on the next agent in the cycle." />
+      <span className="ml-auto text-xs" style={muted}>{[computer?.name, detectedAt && formatAge(detectedAt, now)].filter(Boolean).join(" · ")}</span></div>
     <div role="group" aria-label="Wait cycle" className="flex flex-wrap items-center justify-center gap-4 rounded-[10px] border p-5"
       style={{ background: PILL_STYLE.failed.background, borderColor: DOT.failed }}>
       {cycle.length === 2 ? <>
@@ -102,14 +114,15 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone }:
       {cycle.map(edge => <li key={edge.id} className="flex flex-wrap items-center gap-2 border-b px-3 py-2 last:border-b-0" style={border}>
         <div className="min-w-0 flex-1"><p className="font-medium">{edge.waiter.name} → {edge.target.name}</p>
           <p style={muted}>{edge.reason.replaceAll("_", " ")}</p></div>
-        <span className="font-mono" style={muted}>{leaseLabel(edge, now)}</span>
+        <span className="font-mono" style={muted}>lease {remainingLease(edge, now)}</span>
         <Button tone="studio" variant="outline" size="sm" disabled={busy} aria-label={`Cancel wait for ${edge.waiter.name} on ${edge.target.name}`}
           onClick={() => void act(() => client.waitGraph.release(edge.id))}>Cancel wait</Button>
       </li>)}
     </ul>
     <div className="flex flex-wrap items-center gap-2">
-      <Button tone="studio" size="sm" disabled={busy} onClick={() => void act(() => client.waitGraph.release(primary.id))}>Cancel {primary.waiter.name}'s wait</Button>
-      {cycle.filter(edge => edge.waiter.kind === "node").map(edge =>
+      {actionsTarget && createPortal(<>{cancel}{stopButton}</>, actionsTarget)}
+      {cancel}
+      {actionsTarget ? stopButton : cycle.filter(edge => edge.waiter.kind === "node").map(edge =>
         <Button key={edge.id} tone="studio" variant="outline" size="sm" disabled={busy}
           onClick={() => void act(() => client.sessions.stop(edge.waiter.id))}>Stop {edge.waiter.name}</Button>)}
       {onSpaceTree && <Button tone="studio" variant="ghost" size="sm" onClick={onSpaceTree}>Space tree</Button>}
@@ -118,7 +131,7 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone }:
   </section>;
 }
 
-function leaseLabel(edge: WaitEdge, now: number): string {
+function remainingLease(edge: WaitEdge, now: number): string {
   const expires = Date.parse(edge.leaseExpiresAt);
-  return Number.isFinite(expires) ? `lease ${Math.max(0, Math.ceil((expires - now) / 1000))}s` : "Lease unavailable";
+  return Number.isFinite(expires) ? `${Math.max(0, Math.ceil((expires - now) / 1000))}s` : "unavailable";
 }
