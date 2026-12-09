@@ -2,6 +2,7 @@
 @import "@matrix-os/brand/studio/tokens.css";
 @import "./shell/shell.css";
 @import "./primitives/work-steps.css";
+@import "./primitives/chat-transcript.css";
 
 .st-root {
   font: var(--studio-text-body);

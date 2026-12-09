@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
 import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
 
 const STEPS: WorkStep[] = [
@@ -15,7 +16,10 @@ export function ChatWorkGallery() {
     <section className="st-gallery-board" aria-label="Chat work steps">
       <h3>Chat work steps</h3>
       <p>3b.3 3036:1861 · Work header 3034:660 + Tool call rows; 4.2 3064:23175 finished and closed.</p>
-      <div style={{ display: "flex", flexDirection: "column", gap: 28, width: 720 }} data-testid="chat-work-gallery">
+      <div style={{ display: "flex", flexDirection: "column", gap: 14, width: 720 }} data-testid="chat-work-gallery">
+        <div data-slot="bubble" style={{ alignSelf: "flex-end" }}>
+          <ChatHumanMessageBubble>The reconnect test fails about 1 in 5 runs on CI. Can you find why and fix it?</ChatHumanMessageBubble>
+        </div>
         <WorkSteps steps={STEPS} running startedAt={startedAt} />
         <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
       </div>

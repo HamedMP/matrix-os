@@ -1,0 +1,27 @@
+/* Studio Chat transcript, Figma 3b.3 `3036:1861` / 4.2 `3064:23175`: Studio/Message user (`3034:640`) and
+   Studio/Message assistant (`3034:651`). Scoped to Studio; Web Desktop and Electron's classic Chat keep their look.
+   Electron: ChatHumanMessageBubble (data-chat-human-bubble). Web: ai-elements MessageContent inside Message from="user". */
+[data-studio-v2] [data-chat-human-bubble] {
+  --chat-human-bubble-bg: var(--studio-chat-user-bubble);
+  --chat-human-bubble-border: transparent;
+  border-radius: 16px;
+  padding: 10px 14px;
+  font: var(--studio-text-chat);
+  letter-spacing: var(--studio-text-chat-tracking);
+  color: var(--studio-text-primary);
+}
+[data-studio-v2] [data-slot="bubble"]:has(> [data-chat-human-bubble]) { max-width: min(448px, 85%); }
+[data-studio-v2] .is-user > [data-slot="message-content"] {
+  background: var(--studio-chat-user-bubble);
+  border-radius: 16px;
+  padding: 10px 14px;
+  font: var(--studio-text-chat);
+  letter-spacing: var(--studio-text-chat-tracking);
+  color: var(--studio-text-primary);
+}
+[data-studio-v2] .is-user:has(> [data-slot="message-content"]) { max-width: min(448px, 85%); }
+[data-studio-v2] .is-assistant > [data-slot="message-content"] {
+  font: var(--studio-text-chat);
+  letter-spacing: var(--studio-text-chat-tracking);
+  color: var(--studio-text-primary);
+}
