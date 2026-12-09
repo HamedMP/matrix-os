@@ -24,6 +24,7 @@ function statusLine(entry: DesktopLinkStatusEntry): string {
 
 /** Shown in the Terminal window's sidebar: the paired computer's link, and how to pair. */
 export function DesktopLinkPanel({ link }: { link: DesktopLinkView }) {
+  if (!link.available) return null;
   const entry = link.computers.find((computer) => computer.slot === "primary");
   const paired = entry !== undefined && entry.state !== "removed" && entry.state !== "error";
   return (

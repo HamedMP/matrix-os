@@ -12,16 +12,17 @@ type Channel = (typeof DESKTOP_LINK_INVOKE_CHANNELS)[number];
 
 export function registerDesktopLinkIpc(
   ipcMain: IpcMainLike,
-  service: DesktopLinkService,
+  service: DesktopLinkService | null,
   authorizeSender: (event: unknown, channel: string) => boolean,
   emit: (channel: "desktop-link:changed", payload: unknown) => void,
   /** Opens 2698's pairing dialog; resolves when the person closed it. */
   openPairing: () => Promise<void> = async () => {},
 ): () => void {
   const handlers: Record<Channel, (request: never) => Promise<unknown>> = {
-    "desktop-link:status": async () => ({ computers: service.statuses() }),
-    "desktop-link:this-device": async () => ({ deviceIds: service.deviceIds() }),
+    "desktop-link:status": async () => ({ available: service !== null, computers: service?.statuses() ?? [] }),
+    "desktop-link:this-device": async () => ({ deviceIds: service?.deviceIds() ?? [] }),
     "desktop-link:enable": async ({ slot, computerName }: { slot: string; computerName: string }) => {
+      if (!service) return { ok: false, reason: "unavailable" };
       try {
         await service.enable(slot, computerName);
         return { ok: true };
@@ -32,6 +33,7 @@ export function registerDesktopLinkIpc(
       }
     },
     "desktop-link:pair": async () => {
+      if (!service) return { ok: false };
       try {
         await openPairing();
         return { ok: true };
@@ -41,6 +43,7 @@ export function registerDesktopLinkIpc(
       }
     },
     "desktop-link:disable": async ({ slot }: { slot: string }) => {
+      if (!service) return { ok: false };
       try {
         await service.disable(slot);
         return { ok: true };
@@ -60,5 +63,5 @@ export function registerDesktopLinkIpc(
       return response.data;
     });
   }
-  return service.onStatus((status) => emit("desktop-link:changed", status));
+  return service?.onStatus((status) => emit("desktop-link:changed", status)) ?? (() => undefined);
 }

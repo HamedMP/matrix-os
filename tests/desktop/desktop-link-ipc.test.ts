@@ -6,7 +6,7 @@ import { registerDesktopLinkIpc } from "../../desktop/src/main/desktop-link/ipc"
 import { DesktopLinkEnableError, type DesktopLinkService, type DesktopLinkStatus } from "../../desktop/src/main/desktop-link/service";
 import { TERMINAL_WINDOW_INVOKE_CHANNELS, windowMayInvoke } from "../../desktop/src/shared/terminal-window";
 
-function setup(overrides: Partial<DesktopLinkService> = {}) {
+function setup(overrides: Partial<DesktopLinkService> = {}, available = true) {
   const handlers = new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>();
   const listeners: Array<(status: DesktopLinkStatus) => void> = [];
   const service = {
@@ -20,12 +20,22 @@ function setup(overrides: Partial<DesktopLinkService> = {}) {
   const emit = vi.fn();
   const authorize = vi.fn((event: unknown) => event === "terminal-window");
   const openPairing = vi.fn(async () => {});
-  registerDesktopLinkIpc({ handle: (channel, listener) => { handlers.set(channel, listener as never); } }, service, authorize, emit, openPairing);
+  registerDesktopLinkIpc({ handle: (channel, listener) => { handlers.set(channel, listener as never); } }, available ? service : null, authorize, emit, openPairing);
   const call = (channel: string, payload: unknown, event: unknown = "terminal-window") => handlers.get(channel)!(event, payload);
   return { service, emit, call, listeners, openPairing };
 }
 
 describe("Desktop link IPC", () => {
+  it("cannot pair or enable from the renderer when the local terminal backend is absent", async () => {
+    const { call, openPairing } = setup({}, false);
+    await expect(call("desktop-link:status", {})).resolves.toEqual({ available: false, computers: [] });
+    await expect(call("desktop-link:this-device", {})).resolves.toEqual({ deviceIds: [] });
+    await expect(call("desktop-link:pair", {})).resolves.toEqual({ ok: false });
+    await expect(call("desktop-link:enable", { slot: "primary", computerName: "matrix-demo" }))
+      .resolves.toEqual({ ok: false, reason: "unavailable" });
+    expect(openPairing).not.toHaveBeenCalled();
+  });
+
   it("changes and reports links only from the Terminal window; both windows may ask which desktop this is", () => {
     for (const channel of ["desktop-link:status", "desktop-link:enable", "desktop-link:disable", "desktop-link:pair"] as const) {
       expect(TERMINAL_WINDOW_INVOKE_CHANNELS).toContain(channel);
@@ -54,7 +64,7 @@ describe("Desktop link IPC", () => {
     await expect(call("desktop-link:disable", { slot: "primary" })).resolves.toEqual({ ok: true });
     expect(service.disable).toHaveBeenCalledWith("primary");
     await expect(call("desktop-link:this-device", {})).resolves.toEqual({ deviceIds: ["c".repeat(64)] });
-    await expect(call("desktop-link:status", {})).resolves.toEqual({ computers: [{ slot: "primary", computerName: "matrix-demo", state: "on" }] });
+    await expect(call("desktop-link:status", {})).resolves.toEqual({ available: true, computers: [{ slot: "primary", computerName: "matrix-demo", state: "on" }] });
   });
 
   it("opens 2698's pairing dialog from the Terminal window only", async () => {

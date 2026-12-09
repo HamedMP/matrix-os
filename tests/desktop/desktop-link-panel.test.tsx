@@ -18,7 +18,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   listeners.clear();
-  replies = { "desktop-link:status": { computers: [] }, "desktop-link:enable": { ok: true }, "desktop-link:disable": { ok: true }, "desktop-link:pair": { ok: true } };
+  replies = { "desktop-link:status": { available: true, computers: [] }, "desktop-link:enable": { ok: true }, "desktop-link:disable": { ok: true }, "desktop-link:pair": { ok: true } };
   window.operator = {
     invoke: vi.fn(async (channel: string) => replies[channel]),
     on: (channel, callback) => {
@@ -35,10 +35,20 @@ function Harness() {
 }
 
 describe("Desktop link panel", () => {
+  it("does not show pairing while checking whether the desktop can share terminals, or when main says it cannot", async () => {
+    let resolveStatus: (result: unknown) => void = () => undefined;
+    const status = new Promise(resolve => { resolveStatus = resolve; });
+    replies["desktop-link:status"] = status;
+    render(<Harness />);
+    expect(screen.queryByRole("button", { name: "Pair this device with your computer…" })).toBeNull();
+    await act(async () => resolveStatus({ available: false, computers: [] }));
+    expect(screen.queryByRole("region", { name: "Computers using this device" })).toBeNull();
+  });
+
   it("links nothing itself: pairing happens in 2698's native dialog, which main opens", async () => {
     render(<Harness />);
     expect(screen.queryByRole("status")).toBeNull();
-    const pairButton = screen.getByRole("button", { name: "Pair this device with your computer…" });
+    const pairButton = await screen.findByRole("button", { name: "Pair this device with your computer…" });
     expect(pairButton.classList.contains("matrix-btn-ghost")).toBe(true);
     fireEvent.click(pairButton);
     await waitFor(() => expect(window.operator.invoke).toHaveBeenCalledWith("desktop-link:pair", {}));
@@ -48,7 +58,7 @@ describe("Desktop link panel", () => {
   it("reports when main cannot open pairing and lets the owner retry", async () => {
     replies["desktop-link:pair"] = { ok: false };
     render(<Harness />);
-    const pairButton = screen.getByRole("button", { name: "Pair this device with your computer…" });
+    const pairButton = await screen.findByRole("button", { name: "Pair this device with your computer…" });
     fireEvent.click(pairButton);
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Couldn't reach your computer. Try again.");
     expect(pairButton).toHaveProperty("disabled", false);
@@ -61,6 +71,7 @@ describe("Desktop link panel", () => {
 
   it("shows what main reports, turns the link off at once, and back on after Stop", async () => {
     render(<Harness />);
+    await screen.findByRole("region", { name: "Computers using this device" });
     emit("desktop-link:changed", { slot: "primary", computerName: "matrix-demo", state: "on" });
     expect(screen.getByRole("status").textContent).toBe("matrix-demo can use this device");
     expect(screen.queryByText("Pair this device with your computer…")).toBeNull();
@@ -74,6 +85,7 @@ describe("Desktop link panel", () => {
   it("offers pairing again once the computer removed this device, and ignores malformed reports", async () => {
     replies["desktop-link:enable"] = { ok: false, reason: "not_paired" };
     render(<Harness />);
+    await screen.findByRole("region", { name: "Computers using this device" });
     emit("desktop-link:changed", { slot: "primary", state: "on" });
     expect(screen.queryByRole("status")).toBeNull();
     emit("desktop-link:changed", { slot: "primary", computerName: "matrix-demo", state: "removed" });
