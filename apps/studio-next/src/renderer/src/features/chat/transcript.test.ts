@@ -98,6 +98,14 @@ describe("chatTabStatus", () => {
     expect(chatTabStatus(detail({ runs: [run({ status: "failed", outcome: "failed" })] }))).toBe("failed");
     expect(chatTabStatus(detail({ runs: [] }))).toBe("idle");
   });
+
+  // Fault: every finished chat kept a green "Done" dot forever, so nothing stood out.
+  it("goes quiet once the completion has been seen", () => {
+    const seen = detail();
+    const record = { ...seen.record, latestSuccessfulCompletion: { runId: "run_1", completedAt: T0, unacknowledged: false } };
+    expect(chatTabStatus({ ...seen, record })).toBe("idle");
+    expect(chatTabStatus({ ...seen, record: { ...record, latestSuccessfulCompletion: { ...record.latestSuccessfulCompletion, unacknowledged: true } } })).toBe("done");
+  });
 });
 
 describe("durationLabel", () => {

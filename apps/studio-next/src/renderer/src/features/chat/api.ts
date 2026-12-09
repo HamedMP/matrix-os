@@ -198,6 +198,10 @@ export function createChatApi(base: () => Promise<string>) {
       const body = CanonicalUpdateChatProjectRequestSchema.parse({ projectId, baseRevision });
       return request(`${chatPath(chatId)}/project`, (value) => CanonicalChatRecordSchema.parse(value), { method: "PATCH", body });
     },
+    /** Seen: clears the "Done" badge of a finished run once the user has looked at the chat. */
+    acknowledge(chatId: string, runId: string) {
+      return request(`${chatPath(chatId)}/runs/${encodeURIComponent(runId)}/acknowledge`, (value) => CanonicalChatRecordSchema.parse(value), { method: "POST", body: {} });
+    },
     markUnread(chatId: string) {
       return request(`${chatPath(chatId)}/read-state`, (value) => CanonicalChatRecordSchema.parse(value), { method: "PATCH", body: { type: "mark_unread" } });
     },

@@ -18,7 +18,7 @@ import { ChatHeader, ChatLayout, MasterScopeSwitch, NewChatHero, SeesRow, Thread
 import { masterTabTitle } from "./master";
 import { openChatMenu } from "./menu";
 import { useChatProjects } from "./projects";
-import { applyAdmission, chatApi, loadDetail, noteMaster, setDetail, updateDetail, useCatalog, useChatEvents, useChatStore } from "./store";
+import { applyAdmission, chatApi, loadDetail, noteMaster, putRecord, setDetail, updateDetail, useCatalog, useChatEvents, useChatStore } from "./store";
 import { activeRun, approvalPresentation, chatTabStatus, transcriptItems } from "./transcript";
 
 const EMPTY_DETAIL = { messages: [], turns: [], runs: [], activities: [] };
@@ -106,6 +106,17 @@ export function LiveChat({ tab, active }: SurfaceProps) {
     if (status && status !== tab.status) patch.status = status;
     if (Object.keys(patch).length) useWorkspace.getState().updateTab(tab.id, patch);
   }, [title, status, tab.id, tab.title, tab.status]);
+
+  // Looking at a finished chat clears its "Done" (once per run; a failure just leaves the badge).
+  const completion = detail?.record.latestSuccessfulCompletion;
+  const acknowledged = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !chatId || !completion?.unacknowledged || acknowledged.current === completion.runId) return;
+    acknowledged.current = completion.runId;
+    api.acknowledge(chatId, completion.runId).then((record) => putRecord(slot, record), (error: unknown) => {
+      console.warn("[chat] completion not acknowledged", error instanceof Error ? error.name : "UnknownError");
+    });
+  }, [active, api, chatId, completion, slot]);
 
   const send = useCallback(async () => {
     const body = composer.draft.trim();

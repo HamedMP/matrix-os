@@ -230,13 +230,14 @@ export function modelFallbackLabel(model: string): string {
 }
 
 /** The tab and sidebar status for a chat. */
-export function chatTabStatus(detail: Pick<ChatDetail, "runs">): AgentStatus {
+export function chatTabStatus(detail: Pick<ChatDetail, "runs"> & { record?: Pick<ChatDetail["record"], "latestSuccessfulCompletion"> }): AgentStatus {
   const runs = [...latestRuns(detail).values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const latest = runs[0];
   if (!latest) return "idle";
   if (latest.status === "waiting_for_approval" || latest.status === "waiting_for_input") return "needs-you";
   if (isRunActive(latest)) return "working";
   if (latest.status === "failed") return "failed";
-  if (latest.status === "completed") return "done";
+  // "Done" is news until the user has seen it; an acknowledged completion goes quiet.
+  if (latest.status === "completed") return detail.record?.latestSuccessfulCompletion?.unacknowledged === false ? "idle" : "done";
   return "idle";
 }
