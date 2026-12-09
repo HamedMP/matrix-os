@@ -65,12 +65,12 @@ function RunningTab({ client, fleet, queue, moves, now, onMove, onChanged }: {
   );
 }
 
-function ActivityTab({ client, capacity, activity, onMove, onOpenRules, onCapacityChanged }: {
-  client: AgentsMissionClient; capacity: CapacityOverview | null; activity: SectionResource<MissionActivity>; onMove: OpenMove; onOpenRules?: () => void; onCapacityChanged: () => void;
+function ActivityTab({ client, capacity, activity, onMove, onOpenRules, onCapacityChanged, onOpenAgent }: {
+  client: AgentsMissionClient; capacity: CapacityOverview | null; activity: SectionResource<MissionActivity>; onMove: OpenMove; onOpenRules?: () => void; onCapacityChanged: () => void; onOpenAgent?: (nodeId: string) => void;
 }) {
   const proposals = capacity?.reclaim.filter((proposal) => proposal.state === "proposed") ?? [];
   let body;
-  if (activity.data) body = <ActivityPanels client={client} activity={activity.data} onChanged={activity.reload} onMove={onMove} onOpenRules={onOpenRules} />;
+  if (activity.data) body = <ActivityPanels client={client} activity={activity.data} onChanged={activity.reload} onMove={onMove} onOpenRules={onOpenRules} onOpenAgent={onOpenAgent} />;
   else if (activity.status === "error") body = <SectionError title="Activity unavailable" onRetry={activity.reload} />;
   else body = <SectionLoading slow={activity.slow} label="Loading activity" />;
   return (
@@ -164,7 +164,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
         {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest}
           onNewGoal={createGoal && board.data?.program ? () => setNewGoal(true) : undefined} /> : null}
         {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
-        {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} /> : null}
+        {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} onOpenAgent={setAgent} /> : null}
       </SectionPage>
       {drawer?.kind === "goal" ? (
         <MissionSheet key={drawer.goalId} label={drawer.title} onClose={closeDrawer}>

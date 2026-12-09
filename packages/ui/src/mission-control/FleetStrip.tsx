@@ -6,7 +6,8 @@ import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { computerLoadLine, harnessUsage, pct } from "./board-model.js";
 
-const HEALTH_DOT = { ok: "connected", busy: "reconnecting", saturated: "offline", offline: "signed-out" } as const;
+// Figma 85.10: a saturated computer reads orange (needs you), never grey like an offline one.
+const HEALTH_DOT = { ok: "connected", busy: "reconnecting", saturated: "saturated", offline: "signed-out" } as const;
 
 export interface FleetStripProps {
   fleet: FleetSnapshot;

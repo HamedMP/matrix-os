@@ -236,3 +236,4 @@ button.mc-choice:disabled { opacity: 0.5; cursor: not-allowed; }
 .mc-share-table td { overflow: hidden; text-overflow: ellipsis; }
 .mc-share-table td:nth-child(1) { width: 24%; }
 .mc-share-table td:nth-child(3) { width: 92px; }
+.mc-chip .st-dot[data-state="saturated"] { background: var(--studio-status-needs-you); }

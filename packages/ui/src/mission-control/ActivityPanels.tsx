@@ -89,7 +89,7 @@ const NEEDS_YOU_TEXT: Record<NeedsYouItem["kind"], string> = {
   question: "Question", permission: "Permission", auth: "Sign-in", out_of_usage: "Out of usage", stalled: "Stalled", deadlock: "Deadlock", maybe_input: "Guessed from output",
 };
 
-function NeedsYouRow({ item, onAct, onMove }: { item: NeedsYouItem; onAct: (item: NeedsYouItem, act: "dismiss") => void; onMove: (nodeIds: string[]) => void }) {
+function NeedsYouRow({ item, onAct, onMove, onOpenAgent }: { item: NeedsYouItem; onAct: (item: NeedsYouItem, act: "dismiss") => void; onMove: (nodeIds: string[]) => void; onOpenAgent?: (nodeId: string) => void }) {
   const guess = item.kind === "maybe_input";
   return (
     <li className="mc-approval" data-kind={item.kind} aria-label={`${item.agentLabel}: ${item.title}`}>
@@ -105,6 +105,8 @@ function NeedsYouRow({ item, onAct, onMove }: { item: NeedsYouItem; onAct: (item
         {item.kind === "out_of_usage" && item.actionTarget ? <Button tone="studio" size="sm" onClick={() => onMove([item.nodeId])}>Move to {item.actionTarget}…</Button> : null}
         {item.kind === "auth" && item.actionTarget ? <span className="sx-meta">Sign in to {item.actionTarget} in Settings › Agents &amp; providers</span> : null}
         {guess ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onAct(item, "dismiss")}>Not blocked</Button> : null}
+        {/* A question, stall or deadlock is answered on the agent's own page (its node id is the page's lineage id). */}
+        {!guess && onOpenAgent ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onOpenAgent(item.nodeId)}>Open agent</Button> : null}
       </div>
     </li>
   );
@@ -116,13 +118,15 @@ export interface ActivityPanelsProps {
   onChanged: () => void;
   onMove: (nodeIds: string[]) => void;
   onOpenRules?: () => void;
+  /** Opens an agent's page (Needs you rows). */
+  onOpenAgent?: (nodeId: string) => void;
 }
 
 /**
  * Activity in mission control (Figma 85.8, 85.11): the rule hint, permission cards with Always allow, approvals
  * today, and every blocked kind; guesses sit apart under Maybe blocked and never act on the agent.
  */
-export function ActivityPanels({ client, activity, onChanged, onMove, onOpenRules }: ActivityPanelsProps) {
+export function ActivityPanels({ client, activity, onChanged, onMove, onOpenRules, onOpenAgent }: ActivityPanelsProps) {
   const [hint, setHint] = useState(true);
   const [dismissed, setDismissed] = useState<string[]>([]);
   const suggestion = hint ? activity.suggestion : null;
@@ -158,7 +162,7 @@ export function ActivityPanels({ client, activity, onChanged, onMove, onOpenRule
           {structured.length > 0 ? (
             <section className="sx-body ph-no-capture" aria-label="Needs you">
               <h2 className="mc-group-label"><Status status="needs-you" />Needs you <span className="mc-tab-count">{structured.length + activity.approvals.length}</span></h2>
-              <ul className="mc-panel sx-list">{structured.map((item) => <NeedsYouRow key={item.id} item={item} onMove={onMove} onAct={() => undefined} />)}</ul>
+              <ul className="mc-panel sx-list">{structured.map((item) => <NeedsYouRow key={item.id} item={item} onMove={onMove} onOpenAgent={onOpenAgent} onAct={() => undefined} />)}</ul>
             </section>
           ) : null}
           {guesses.length > 0 ? (
