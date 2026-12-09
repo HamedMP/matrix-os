@@ -2,6 +2,7 @@ import { Settings } from "lucide-react";
 import { defineFeature } from "@/platform/feature";
 import { SettingsHome } from "./SettingsHome";
 import { SettingsSidebar } from "./SettingsSidebar";
+import { useUsage } from "./data/usage-store";
 import { openSettings } from "./store";
 
 /**
@@ -18,6 +19,8 @@ export default defineFeature({
     { id: "settings.open", title: "Open Settings", keys: "mod+,", group: "Settings", run: () => openSettings() },
     { id: "settings.agents", title: "Settings · Agents & providers", group: "Settings", run: () => openSettings("agents-providers") },
     { id: "settings.accounts", title: "Settings · Accounts and usage", group: "Settings", run: () => openSettings("accounts") },
+    { id: "settings.usage", title: "Settings · AI usage", group: "Settings", run: () => openSettings("ai-usage") },
+    { id: "settings.budgets", title: "Settings · Budgets & forecast", group: "Settings", run: () => { useUsage.getState().set({ mode: "limits" }); openSettings("ai-usage"); } },
     { id: "settings.appearance", title: "Settings · Appearance", group: "Settings", run: () => openSettings("appearance") },
     { id: "settings.computers", title: "Settings · Computers", group: "Settings", run: () => openSettings("computers") },
   ],

@@ -2,12 +2,12 @@ import type { ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { create } from "zustand";
 import { useWorkspace } from "@/platform/workspace";
 import { fetchProviderSettings } from "./data/api";
-import { groupOf, type PageId } from "./nav";
+import { ALL_PAGES, groupOf, type PageId } from "./nav";
 
 /** Settings navigation and the provider snapshot, shared by the sidebar and the page. */
 interface SettingsState {
   page: PageId;
-  /** Harness detail (34.11 account pool) under Agents & providers, or null. */
+  /** Sub-page id, or null: the harness (34.11 account pool) under Agents & providers, the computer slot under Computers. */
   harness: string | null;
   openGroup: string;
   query: string;
@@ -23,10 +23,20 @@ const FRESH_MS = 30_000;
 let loadedAt = 0;
 let inFlight: Promise<void> | null = null;
 
+/** Deep link and captures: `?settings=<page>&sub=<harness or computer slot>`. */
+function initialPage(): { page: PageId; sub: string | null } {
+  if (typeof location === "undefined") return { page: "agents-providers", sub: null };
+  const params = new URLSearchParams(location.search);
+  const page = ALL_PAGES.find((candidate) => candidate.id === params.get("settings"))?.id ?? "agents-providers";
+  const sub = params.get("sub");
+  return { page, sub: sub && /^[A-Za-z0-9_.:-]{1,64}$/.test(sub) ? sub : null };
+}
+const initial = initialPage();
+
 export const useSettings = create<SettingsState>((set, get) => ({
-  page: "agents-providers",
-  harness: null,
-  openGroup: "ai",
+  page: initial.page,
+  harness: initial.sub,
+  openGroup: groupOf(initial.page).id,
   query: "",
   provider: { status: "idle", snapshot: null, refreshing: false },
   open(page, harness = null) {

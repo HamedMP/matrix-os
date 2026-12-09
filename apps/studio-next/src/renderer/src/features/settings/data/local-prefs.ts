@@ -27,6 +27,13 @@ export interface LocalPrefs {
   material: boolean;
   reduceMotion: boolean;
   wallpaper: string;
+  /** 11.3 "If no accounts are left": needs a budgets field for the out-of-accounts action. */
+  noAccountsLeft: string;
+  /** 3g.10 CLI behaviour: needs an owner CLI preferences route. */
+  cliOpenLinks: boolean;
+  cliShellIntegration: boolean;
+  /** 3g.11 rebinding: command id -> keys ("" = unbound). Needs a keybindings route to follow the owner across devices. */
+  shortcuts: Record<string, string>;
   set<K extends Exclude<keyof LocalPrefs, "set">>(key: K, value: LocalPrefs[K]): void;
 }
 
@@ -45,5 +52,9 @@ export const useLocalPrefs = create<LocalPrefs>()(persist((set) => ({
   material: true,
   reduceMotion: false,
   wallpaper: "calm",
+  noAccountsLeft: "pause-ask",
+  cliOpenLinks: true,
+  cliShellIntegration: true,
+  shortcuts: {},
   set: (key, value) => set({ [key]: value } as Partial<LocalPrefs>),
 }), { name: "studio-next.settings.local", version: 1 }));

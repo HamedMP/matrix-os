@@ -8,8 +8,11 @@ import {
 } from "@matrix-os/contracts";
 import {
   AccountPoolSchema,
+  BudgetsSchema,
   PoolCandidateSchema,
   type AccountPool,
+  type Budgets,
+  type BudgetsUpdate,
   type AccountPoolUpdate,
   type PoolCandidate,
   type PoolHarness,
@@ -83,6 +86,20 @@ export function savePool(update: AccountPoolUpdate): Promise<AccountPool> {
 const Candidates = z.object({ candidates: z.array(PoolCandidateSchema).max(64) });
 export async function fetchPoolCandidates(harness: PoolHarness): Promise<PoolCandidate[]> {
   return (await request(`/api/ai/accounts/pool/candidates?harness=${harness}`, Candidates)).candidates;
+}
+
+function timeZone(): string {
+  return encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+}
+
+/** 11.3 Budgets & forecast: caps, month-to-date spend and the forecast (`GET /api/ai/budgets`). */
+export function fetchBudgets(): Promise<Budgets> {
+  return request(`/api/ai/budgets?timeZone=${timeZone()}`, BudgetsSchema, { timeoutMs: 30_000 });
+}
+
+/** Revision-checked replace of every cap; a 409 means another window saved first. */
+export function saveBudgets(update: BudgetsUpdate): Promise<Budgets> {
+  return request(`/api/ai/budgets?timeZone=${timeZone()}`, BudgetsSchema, { method: "PUT", body: update, timeoutMs: 30_000 });
 }
 
 export function fetchChatDefaults(): Promise<ChatDefaults> {

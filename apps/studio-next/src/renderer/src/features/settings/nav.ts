@@ -25,7 +25,7 @@ export const NAV: readonly NavGroup[] = [
   { id: "ai", label: "AI", pages: [
     { id: "agents-providers", label: "Agents & providers", icon: SwarmIcon, figma: "3048:9886", built: true },
     { id: "accounts", label: "Accounts", icon: Wallet, figma: "3063:19360", built: true },
-    { id: "ai-usage", label: "AI usage", icon: Gauge, figma: "3077:27602" },
+    { id: "ai-usage", label: "AI usage", icon: Gauge, figma: "3077:27602", built: true },
     { id: "orchestration", label: "Orchestration", icon: Workflow, figma: "3079:28244" },
     { id: "mcp", label: "MCP & connectors", icon: Plug, figma: "3062:18339" },
     { id: "connect-agent", label: "Connect your agent", icon: KeyRound, figma: "3117:66816" },

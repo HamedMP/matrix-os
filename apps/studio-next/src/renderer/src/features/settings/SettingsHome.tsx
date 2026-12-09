@@ -1,7 +1,11 @@
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { EmptyState, IconButton } from "@matrix-os/studio-ui";
-import { pageById, type NavPage } from "./nav";
+import { cx, EmptyState, IconButton } from "@matrix-os/studio-ui";
+import { pageById, type NavPage, type PageId } from "./nav";
+import { AiUsagePage } from "./pages/AiUsage";
+
+/** Pages Figma draws on a 1000px column (3g.2 AI usage); the rest use 720px. */
+const WIDE: ReadonlySet<PageId> = new Set(["ai-usage"]);
 import { AccountPoolPage } from "./pages/AccountPool";
 import { AccountsPage } from "./pages/Accounts";
 import { AgentsProvidersPage } from "./pages/AgentsProviders";
@@ -51,7 +55,7 @@ export function SettingsHome() {
         <IconButton icon={X} label="Close Settings" onClick={leaveSettings} />
       </header>
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-[720px] max-w-[calc(100%-48px)] flex-col pt-7 pb-16">
+        <div className={cx("mx-auto flex max-w-[calc(100%-48px)] flex-col pt-7 pb-16", WIDE.has(pageId) && !harness ? "w-[1000px]" : "w-[720px]")}>
           <PageBody page={page} harness={harness} />
         </div>
       </div>
@@ -65,6 +69,8 @@ function PageBody({ page, harness }: { page: NavPage; harness: string | null }) 
       return harness ? <AccountPoolPage harness={harness} /> : <AgentsProvidersPage />;
     case "accounts":
       return <AccountsPage />;
+    case "ai-usage":
+      return <AiUsagePage />;
     case "appearance":
       return <AppearancePage />;
     case "computers":
