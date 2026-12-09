@@ -1,13 +1,18 @@
+import { Rabbit } from "lucide-react";
+import { matrixAgentStudioCommands, STUDIO_VOICE_FLAG } from "@matrix-os/ui/matrix-agent";
+import { isMacPlatform, registerRightPanelTab, registerStudioCommand, type StudioHost } from "@matrix-os/ui/studio";
 import { registerShellVoiceSettingsPage } from "../voice/voice-settings-page";
-import { matrixAgentStudioCommands } from "@matrix-os/ui/matrix-agent";
-import { registerStudioCommand, type StudioHost } from "@matrix-os/ui/studio";
+import { DOCK_COMMAND, requestWebAgentPanel, ShellMatrixAgentPanelSlot, WEB_AGENT_PANEL } from "./ShellMatrixAgentPanel";
 
-/**
- * WS-14 Studio registrations for Web (program D12/D13): the ⌘K commands. The docked
- * side panel registers on Electron; Web Studio's right panel arrives with WS-3 A4.
- */
-export function registerVoiceStudio(_host: StudioHost): void {
-  const platform = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "mac" : "other";
-  for (const command of matrixAgentStudioCommands(platform)) registerStudioCommand(command);
+/** A Studio host from before the right-panel capability can still open the overlay and Talk. */
+export function registerVoiceStudio(host: StudioHost & { openRightPanel?: (tabId: string) => void }): void {
+  const openPanel = host.openRightPanel?.bind(host);
+  if (openPanel) {
+    registerRightPanelTab({ id: WEB_AGENT_PANEL, label: "Matrix", icon: Rabbit, component: ShellMatrixAgentPanelSlot, flag: STUDIO_VOICE_FLAG });
+  }
+  for (const command of matrixAgentStudioCommands(isMacPlatform() ? "mac" : "other")) {
+    if (command.id !== DOCK_COMMAND) registerStudioCommand(command);
+    else if (openPanel) registerStudioCommand({ ...command, run: () => requestWebAgentPanel(openPanel) });
+  }
   registerShellVoiceSettingsPage();
 }
