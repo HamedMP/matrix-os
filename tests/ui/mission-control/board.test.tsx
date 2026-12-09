@@ -163,6 +163,21 @@ describe("85.22 Goal › archive from a destroyed job computer", () => {
 });
 
 describe("85.5 Fleet · usage left per provider, account and agent", () => {
+  // Fault (WS-4, 85.13): an account source that never answered must not read as "No accounts yet".
+  it("says Usage unavailable when the account source is missing, and No accounts yet only for an empty inventory", async () => {
+    for (const [source, text, absent] of [["unavailable", "Usage unavailable", "No accounts yet"], ["ok", "No accounts yet", "Usage unavailable"]] as const) {
+      const fixture = client({ story: "saturated" });
+      const get = fixture.fleet.get.bind(fixture.fleet);
+      vi.spyOn(fixture.fleet, "get").mockImplementation(async (request) => ({ ...(await get(request)), accounts: [], agents: [], limits: [], accountsSource: source }));
+      render(<MissionControlApp client={fixture} now={NOW} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Open fleet" }));
+      const drawer = await screen.findByTestId("fleet-drawer");
+      expect(await within(drawer).findByText(new RegExp(`^${text}`))).toBeTruthy();
+      expect(within(drawer).queryByText(new RegExp(`^${absent}`))).toBeNull();
+      cleanup();
+    }
+  });
+
   it("shows 5-hour and weekly windows, credit, per-agent share and a limit with Move", async () => {
     render(<MissionControlApp client={client({ story: "saturated" })} now={NOW} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open fleet" }));

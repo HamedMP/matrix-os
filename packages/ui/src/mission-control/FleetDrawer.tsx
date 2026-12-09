@@ -103,7 +103,10 @@ function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; on
     <>
       <span className="sx-meta">Account usage · computer load · {ago(fleet.observedAt, now)}</span>
       <div className="mc-block-head"><span>Accounts</span><span>5-hour and weekly windows</span></div>
-      {fleet.accounts.length === 0 ? <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span> : (
+      {/* Only a completed account read can say the inventory is empty (85.13); a missing source says so instead. */}
+      {fleet.accounts.length === 0 ? (fleet.accountsSource === "unavailable"
+        ? <span className="sx-meta">Usage unavailable · this computer can't read provider accounts yet</span>
+        : <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span>) : (
         <ul className="mc-grid-2 sx-list" style={{ display: "grid" }}>
           {fleet.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} topAgent={topAgentOf(fleet.agents, account.accountId)} />)}
         </ul>
