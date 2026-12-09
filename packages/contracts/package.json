@@ -37,6 +37,7 @@
     "./routine-destination": "./src/routine-destination.ts",
     "./runtime-lifecycle": "./src/runtime-lifecycle.ts",
     "./free-plan-copy": "./src/free-plan-copy.ts",
+    "./lifecycle": "./src/lifecycle/index.ts",
     "./app-files": "./src/app-files.ts",
     "./app-os": "./src/app-os/index.ts",
     "./app-data": "./src/app-data.ts",
