@@ -12,7 +12,13 @@ import { RabbitService, type RabbitAgentSource } from "../rabbits/service.js";
 import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
 import { RabbitProfileService } from "../rabbits/profile-service.js";
 import type { ChatAgentStore } from "../chat/agent-store.js";
+import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/contracts";
+import { HatchDraftRepository } from "../rabbits/drafts.js";
+import { RabbitHatchRefusedError, RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
 import { RabbitError } from "../rabbits/errors.js";
+import { BotInstantiationError } from "../bots/instantiation.js";
+import { RabbitWarrenService } from "../rabbits/warrens.js";
+import { RabbitRelationshipService } from "../rabbits/relationships.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
@@ -26,8 +32,12 @@ export interface StartRabbitsOptions {
   getPrincipal(context: Context): RequestPrincipal;
   env?: Record<string, string | undefined>;
   featureGate?: RabbitFeatureGate;
+  /** Bot services; the hatch commit uses their managed-custom instantiation. */
+  bots?: { instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> } };
   /** Test seam: replaces the schema migration step (single-flight either way). */
   migrate?: (db: Kysely<unknown>) => Promise<unknown>;
+  /** Test seam: replaces the bot instantiation behind the hatch commit. */
+  hatcher?: RabbitHatcher;
   /** Called once with the runtime close; lets the host drain rabbits with bot services. */
   onClose?: (close: () => Promise<void>) => void;
 }
@@ -60,12 +70,52 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
       setInstructions: async (o, id, baseRevision, instructions) => { await options.agents.update(o, id, { baseRevision, instructions }); },
     },
   });
+  const lockOwner = (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId });
+  const drafts = new HatchDraftRepository(db, lockOwner);
+  const hatcher: RabbitHatcher = options.hatcher ?? {
+    async create(ownerId, input) {
+      const instantiation = options.bots?.instantiation;
+      if (!instantiation) throw new RabbitHatchRefusedError("unavailable");
+      let result;
+      try {
+        result = await instantiation.createCustom(ownerId, {
+          clientRequestId: input.clientRequestId, name: input.name, description: input.description, instructions: input.instructions,
+          selection: { instanceId: MATRIX_PI_CHAT_INSTANCE_ID, model: FREE_MANAGED_MODEL_ID },
+        });
+      } catch (error: unknown) {
+        // Map the bot runtime's typed codes; "unavailable" covers a computer without the managed Matrix AI runtime.
+        const code = error instanceof BotInstantiationError ? error.code : null;
+        console.warn("[rabbits] hatch instantiation failed", { code: code ?? (error instanceof Error ? error.name : "UnknownError") });
+        if (code === "rate_limited") throw new RabbitHatchRefusedError("capacity");
+        if (code === "conflict") throw new RabbitError("conflict");
+        if (code === "invalid_request") throw new RabbitHatchRefusedError("invalid_request");
+        throw new RabbitError("unavailable");
+      }
+      return { agentId: result.agent.id, operation: result.operation };
+    },
+  };
+  const hatching = { drafts, hatch: new RabbitHatchService({ drafts, rabbits: service, hatcher, db, lockOwner }) };
+  let sweepTimer: ReturnType<typeof setInterval> | undefined;
+  let sweeping: Promise<unknown> | undefined;
+  let closed = false;
+  const warrens = new RabbitWarrenService(db, lockOwner);
+  /** Hourly sweep of expired drafts and long-deleted warrens; never overlaps itself, and close waits for it. */
+  const startSweeper = () => {
+    if (sweepTimer || closed) return;
+    sweepTimer = setInterval(() => {
+      sweeping ??= drafts.sweep().then(() => warrens.sweep()).catch((error: unknown) => {
+        console.warn("[rabbits] sweep failed", error instanceof Error ? error.name : "UnknownError");
+      }).finally(() => { sweeping = undefined; });
+    }, 60 * 60 * 1000);
+    sweepTimer.unref();
+  };
   // Migrations run once, on the first enabled request (or now, when the flag is already on),
   // so a flag that turns on later needs no restart and a flag that stays off starts nothing.
   let ready: Promise<void> | null = null;
   const ensureReady = () => {
     // Single-flight: concurrent first requests share this promise; a failure clears it so the next request retries.
     ready ??= (options.migrate ?? runRabbitMigrations)(db).then(() => {
+      startSweeper();
       // After a restart: finish, in the background, the instruction syncs a crash or failed agent write left pending.
       void profiles.retryPendingInstructions();
     }, (error: unknown) => {
@@ -90,6 +140,10 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const routes = createRabbitRoutes({
     service,
     profiles,
+    hatching,
+    db,
+    warrens,
+    relationships: new RabbitRelationshipService(db, lockOwner),
     gate: requestGate,
     getPrincipal: options.getPrincipal,
   });
@@ -97,6 +151,10 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     routes,
     service,
     close: async () => {
+      closed = true;
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = undefined;
+      await sweeping;
       await profiles.close();
     },
   };

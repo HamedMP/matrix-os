@@ -39,6 +39,8 @@ export function createBotRoutineExecution(deps: {
   approvals: BotRoutineApprovals;
   transact?: BotStateTransactions;
   available?: () => boolean;
+  /** Whether the routine's bot is paused by its owner; the scheduler holds its due occurrences until resume. */
+  paused?: (ownerId: string, botId: string) => Promise<boolean>;
   now?: () => Date;
 }) {
   const now = () => (deps.now?.() ?? new Date()).toISOString();
@@ -282,6 +284,7 @@ export function createBotRoutineExecution(deps: {
         },
         authorize: deps.approvals.authorize,
         run: createBotRoutineCanonicalRunner(value),
+        ...(deps.paused ? { paused: deps.paused } : {}),
         now: deps.now
       });
       await scheduler.start();

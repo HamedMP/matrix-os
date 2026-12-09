@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  MATRIX_RABBIT_ID, RABBIT_CHARACTER_BEGIN, RABBIT_CHARACTER_END,
+  HatchCommitResponseSchema, HatchDraftResponseSchema, MATRIX_RABBIT_ID, RABBIT_CHARACTER_BEGIN, RABBIT_CHARACTER_END,
   RABBIT_PAUSED_INDEFINITELY, RabbitConflictBodySchema, RabbitMemoryItemResponseSchema,
   RabbitMemoryListResponseSchema, RabbitProfileResponseSchema, rabbitCharacterBlocks,
 } from "../../../packages/contracts/src/rabbits/index.js";
@@ -72,6 +72,22 @@ describe("profile edits (FR-4)", () => {
     expect(await stored()).not.toContain("Meticulous");
   });
 
+  it("replaces a hatched rabbit's character block when its character is edited", async () => {
+    harness = await createRabbitHarness();
+    const h = harness;
+    const draft = HatchDraftResponseSchema.parse(await (await send(h, "POST", "/api/rabbits/drafts", {
+      clientRequestId: "req_draft_block", source: "blank", payload: { name: "Pixel", purpose: "Keep the landing page polished", traitChips: ["Tidy"] },
+    })).json()).draft;
+    const hatched = HatchCommitResponseSchema.parse(await (await send(h, "POST", `/api/rabbits/drafts/${draft.draftId}/hatch`, { baseRevision: draft.revision, clientRequestId: "req_hatch_block" })).json());
+    const stored = async () => (await h.agents.get({ type: "personal", ownerId: OWNER }, hatched.rabbitId))!.instructions;
+    expect(await stored()).toBe(characterBlock(await stored()));
+    const profile = await profileOf(h, hatched.rabbitId);
+    expect((await send(h, "PATCH", `/api/rabbits/${hatched.rabbitId}`, { baseRevision: profile.revision, purpose: "Keep CI green" })).status).toBe(200);
+    expect(await stored()).toBe(characterBlock(await stored()));
+    expect(await stored()).toContain('<owner-text kind="purpose">Keep CI green</owner-text>');
+    expect(await stored()).not.toContain("Keep the landing page polished");
+  });
+
   it("keeps a paired marker block the owner wrote, verbatim, and only ever replaces the block the system wrote", async () => {
     harness = await createRabbitHarness();
     const h = harness;
@@ -111,6 +127,24 @@ describe("profile edits (FR-4)", () => {
     expect(blocks).toEqual([example, blocks[1], tail]);
     expect(blocks[1]).toContain("Calm");
     expect(await stored()).toBe(`${own}\n\n${blocks[1]}\n\n${tail}`);
+  });
+
+  it("replaces a hatched rabbit's block on its first edit even after the rabbit was renamed", async () => {
+    harness = await createRabbitHarness();
+    const h = harness;
+    const owner = { type: "personal" as const, ownerId: OWNER };
+    const draft = HatchDraftResponseSchema.parse(await (await send(h, "POST", "/api/rabbits/drafts", {
+      clientRequestId: "req_draft_rename", source: "blank", payload: { name: "Pixel", purpose: "Keep the landing page polished", traitChips: ["Tidy"] },
+    })).json()).draft;
+    const hatched = HatchCommitResponseSchema.parse(await (await send(h, "POST", `/api/rabbits/drafts/${draft.draftId}/hatch`, { baseRevision: draft.revision, clientRequestId: "req_hatch_rename" })).json());
+    const agent = (await h.agents.get(owner, hatched.rabbitId))!;
+    await h.agents.update(owner, hatched.rabbitId, { baseRevision: agent.revision, name: "Sprite", instructions: `${agent.instructions}\n\nSign off as Sprite.` });
+    const profile = await profileOf(h, hatched.rabbitId);
+    expect((await send(h, "PATCH", `/api/rabbits/${hatched.rabbitId}`, { baseRevision: profile.revision, purpose: "Keep CI green" })).status).toBe(200);
+    const stored = (await h.agents.get(owner, hatched.rabbitId))!.instructions;
+    expect(stored).toBe(`${characterBlock(stored)}\n\nSign off as Sprite.`);
+    expect(stored).toContain("You are Sprite, a Matrix rabbit");
+    expect(stored).not.toContain("Keep the landing page polished");
   });
 
   it("refuses a character edit that cannot fit beside the owner's instructions, and saves nothing", async () => {
