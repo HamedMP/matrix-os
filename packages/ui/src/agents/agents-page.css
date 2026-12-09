@@ -254,7 +254,7 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-swarm-search input { flex: 1 1 0; min-width: 0; border: 0; outline: none; background: transparent; color: var(--studio-text-primary); font: var(--studio-text-body); }
 .agents-swarm-search:focus-within { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
 .agents-swarm-group ul { margin: 0; padding: 0; list-style: none; }
-.agents-swarm-group h3.agents-swarm-group-head { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); font: var(--studio-text-body-medium); }
+.agents-swarm-group h3.agents-swarm-group-head { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); font: var(--studio-text-body-medium); }
 .agents-swarm-group-head small { margin-left: auto; font: var(--studio-text-mono); color: var(--studio-text-faint); }
 .agents-swarm-row { border-bottom: 1px solid var(--studio-border-default); }
 .agents-swarm-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 16px; border: 0; background: none; cursor: pointer; color: inherit; text-align: left; }
@@ -291,3 +291,5 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-blocked-section span { margin-left: 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .agents-pane-body p.agents-pane-detail { color: var(--studio-text-muted); }
 .agents-swarm-group-detail { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-swarm-group-head > svg { flex: none; color: var(--studio-text-muted); }
+.agents-swarm-kbd { margin-left: 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }

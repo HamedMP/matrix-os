@@ -14,6 +14,16 @@ function countdown(until: string, now: number): string {
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
 }
 
+/** "Expires in 21 h 42 min" / "Expires in 12 min" / "Expires in 40 s": a plain expiry (Figma 5.2, 3c.3). */
+export function expiryText(until: string, now: number): string {
+  const left = Math.max(0, Math.floor((Date.parse(until) - now) / 1000));
+  if (left < 60) return `Expires in ${left} s`;
+  const minutes = Math.floor(left / 60);
+  if (minutes < 60) return `Expires in ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `Expires in ${hours} h ${minutes % 60} min` : `Expires in ${hours} h`;
+}
+
 function reducedMotion(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -137,8 +147,10 @@ function ApprovalPhaseView({ phase, now, shortcutEnabled, onDecide }: { shortcut
         {deciding && phase.decision === option.decision ? `${option.label}…` : option.label}{shortcutEnabled && option.decision === "allow_once" ? <span className="ml-1.5 opacity-70" aria-hidden="true">{formatShortcut("Mod+Enter")}</span> : null}
       </button>)}
     </div>
-    <p className="text-[11px]" style={muted}>
-      This answer is bound to this exact prompt · gen {approval.sessionGeneration.slice(0, 8)} · request {approval.requestId.slice(0, 8)} · digest {digestPrefix(approval.actionDigest)} · expires in {countdown(approval.holdUntil, now)}
+    {/* The binding ids stay one hover away for checking; the card itself shows a plain expiry. */}
+    <p className="text-[11px]" style={muted} data-testid="approval-expiry"
+      title={`This answer is bound to this exact prompt · gen ${approval.sessionGeneration.slice(0, 8)} · request ${approval.requestId.slice(0, 8)} · digest ${digestPrefix(approval.actionDigest)} · ${countdown(approval.holdUntil, now)} left`}>
+      {expiryText(approval.holdUntil, now)}
     </p>
   </div>;
 }
