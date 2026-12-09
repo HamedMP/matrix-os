@@ -22,6 +22,7 @@ export * from "./mobile-academy.js";
 export * from "./mobile-chat-branching.js";
 export * from "./mobile-chat-credit.js";
 export * from "./mobile-chat-memory.js";
+export * from "./mobile-session-agents.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";
