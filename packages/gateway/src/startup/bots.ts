@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getGithubDeveloperStatus } from "../github-developer-status.js";
+import { createGithubDeveloperReviewClient } from "../bots/github-developer-review.js";
 import { createGithubDeveloperService } from "../bots/github-developer-service.js";
 import { createBotGithubDeveloperTools } from "../bots/github-developer-tools.js";
 import { parseIsolatedChatEnvelope } from "@matrix-os/contracts";
@@ -93,7 +94,7 @@ import type { BotContinuationAdmitter } from "../bots/continuations.js";
 import { createBotStateTransactions } from "../bots/events.js";
 import { createBotGrantService, type BotGrantService } from "../bots/grants-service.js";
 import { createBotResourceGrantService, type BotResourceGrantService } from "../bots/resource-grant-service.js";
-import { createBotResourceCandidates, readBotResourceGitHubReviewConfig } from "../bots/resource-grant-candidates.js";
+import { createBotResourceCandidates, resolveBotResourceGitHubReviewAccess } from "../bots/resource-grant-candidates.js";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../bots/integration-client.js";
 import { createBotIntegrationTools } from "../bots/integration-tools.js";
 import { createBotInteractionService, type BotInteractionService } from "../bots/interactions.js";
@@ -336,9 +337,23 @@ export async function startBots(options: {
   startupCleanup.push(stopConnections);
   const memory = createBotMemoryService({ transact });
   const grants = createBotGrantService({ transact });
+  const githubDeveloperStatus = (signal: AbortSignal) => getGithubDeveloperStatus({ homePath: options.homePath,
+    runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
+      encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) });
+  const githubReviewAccess = resolveBotResourceGitHubReviewAccess({
+    env: process.env,
+    identity: { ownerId: options.runtimeOwnerId, computerId: options.computerId, runtime: options.routineActionPlatform },
+    legacyClient: options.integrations ? integrationClient : undefined,
+    createPreviewClient: ({ ownerId, repository }) => createGithubDeveloperReviewClient({
+      homePath: options.homePath, ownerId, repository,
+      async status(signal) {
+        const status = await githubDeveloperStatus(signal);
+        return { user: status.user, ready: status.authenticated && status.gitProtocol === "ssh" && status.sshStatus === "verified" };
+      },
+    }),
+  });
   const resourceGrants = createBotResourceGrantService({ transact, now, isActiveManagedAgent, providers: createBotResourceCandidates({
-    client: options.integrations ? integrationClient : undefined,
-    githubReview: readBotResourceGitHubReviewConfig(process.env), runtimeOwnerId: options.runtimeOwnerId,
+    ...githubReviewAccess, runtimeOwnerId: options.runtimeOwnerId,
   }) });
   const stopSweep = startBotInteractionSweeper({ intervalMs: INTERACTION_SWEEP_MS, expire: () => interactions.expireAllDue() });
   startupCleanup.push(stopSweep);
@@ -477,9 +492,7 @@ export async function startBots(options: {
     ...(options.sharedBrowser ? { sharedBrowser: options.sharedBrowser } : {}),
     ...(integrationClient ? { integrations: integrationClient } : {}),
     ...(options.managedMcp ? { mcp: options.managedMcp.client, approvals: options.managedMcp.approvals } : {}) });
-  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: signal => getGithubDeveloperStatus({ homePath: options.homePath,
-      runCommand: (command, args, commandOptions) => promisify(execFile)(command, args, { ...commandOptions,
-        encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) }) });
+  const githubDeveloperService = createGithubDeveloperService({ homePath: options.homePath, status: githubDeveloperStatus });
   const githubDeveloper = createBotGithubDeveloperTools({ transact, now: options.now, service: githubDeveloperService,
     authorizeManaged: (binding, request, plan, signal) => ownerTools.authorizeGithub(binding, request, plan, signal),
   });

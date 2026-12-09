@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { createBotResourceCandidates, resolveBotResourceGitHubReviewAccess } from "../../../packages/gateway/src/bots/resource-grant-candidates.js";
 import { createBotRoutes } from "../../../packages/gateway/src/bots/routes.js";
 import { markVerifiedRuntimeBearer, MissingRequestPrincipalError } from "../../../packages/gateway/src/request-principal.js";
 
@@ -91,4 +92,79 @@ describe("owner Agent resource grant HTTP routes", () => {
     expect((await browser.request(path, json("POST", { candidateId }))).status).toBe(200);
     expect(resourceGrants.grant).toHaveBeenCalledExactlyOnceWith(ownerId, agentId, candidateId);
   });
+});
+
+const repository = { repositoryId: "328", fullName: "owner/review" };
+const repo = { id: 328, full_name: repository.fullName, private: true, permissions: { pull: true } };
+const connectionId = "github-developer:42";
+const accountLabel = "owner-dev";
+const listRepos = { service: "github", action: "list_repos", read: true, connectionId, label: accountLabel,
+  params: { page: 1, per_page: 30 } };
+
+const previewOwner = "user_preview";
+const previewHandle = "pv-3612-ab123456";
+const previewMachine = "36d147e1-5d19-42e8-850e-dacdbcffbb8e";
+const previewIdentity = { ownerId: previewOwner, computerId: previewHandle,
+  runtime: { handle: previewHandle, runtimeSlot: previewHandle, machineId: previewMachine } };
+const previewProfile = JSON.stringify({ ownerId: previewOwner, handle: previewHandle, machineId: previewMachine, repository });
+const previewEnv = { MATRIX_RUNTIME_SLOT: previewHandle, MATRIX_AGENT_GITHUB_REVIEW_PRIVATE_PREVIEW: previewProfile };
+
+function configurePreviewGitHub() {
+  const developer = {
+    inventory: vi.fn(async () => [{ service: "github", connectionId, label: accountLabel }]),
+    call: vi.fn(async (): Promise<{ data: unknown }> => ({ data: [repo] })),
+  };
+  return { developer, createPreviewClient: vi.fn(() => developer),
+    legacyClient: { inventory: vi.fn(async () => []), call: vi.fn(async () => ({ data: [] })) } };
+}
+
+it("discovers the exact private Preview repo using only the matched owner Developer connection", async () => {
+  const { createPreviewClient, legacyClient, developer } = configurePreviewGitHub();
+  const access = resolveBotResourceGitHubReviewAccess({ env: previewEnv, identity: previewIdentity, createPreviewClient, legacyClient });
+  expect(createPreviewClient).toHaveBeenCalledExactlyOnceWith({ ownerId: previewOwner, repository });
+  const provider = createBotResourceCandidates({ ...access, runtimeOwnerId: previewOwner });
+  const target = { ownerId: previewOwner, agentId: "bot_preview", chatId: "chat_preview" };
+  await expect(provider.list({ ...target, ownerId: "user_other" })).resolves.toEqual([]);
+  expect(developer.inventory).not.toHaveBeenCalled();
+  await expect(provider.list(target)).resolves.toEqual([{ connectionId, label: repository.fullName,
+    scope: { kind: "github_repository", ...repository } }]);
+  expect(developer.call).toHaveBeenCalledExactlyOnceWith(previewOwner, listRepos, expect.any(AbortSignal));
+  for (const result of [{ ...repo, private: false }, { ...repo, private: undefined }, { ...repo, id: 999 }, { ...repo, full_name: "owner/other" }]) {
+    developer.call.mockResolvedValueOnce({ data: [result] });
+    await expect(provider.list(target)).resolves.toEqual([]);
+  }
+  expect(legacyClient.inventory).not.toHaveBeenCalled();
+  expect(legacyClient.call).not.toHaveBeenCalled();
+});
+
+it("fails closed without another transport on mismatched or incomplete Private Preview identity", () => {
+  const { createPreviewClient, legacyClient } = configurePreviewGitHub();
+  for (const identity of [previewIdentity, { ...previewIdentity, ownerId: "user_wrong" },
+    { ...previewIdentity, computerId: "pv-3612-aaaabbbb" },
+    { ...previewIdentity, runtime: undefined },
+    { ...previewIdentity, runtime: { ...previewIdentity.runtime, runtimeSlot: "dev" } },
+    { ...previewIdentity, runtime: { ...previewIdentity.runtime, handle: "pv-3612-aaaabbbb" } },
+    { ...previewIdentity, runtime: { ...previewIdentity.runtime, machineId: "36d147e1-5d19-42e8-850e-dacdbcffbb8f" } }]) {
+    const env = identity === previewIdentity ? { ...previewEnv, MATRIX_AGENT_GITHUB_REVIEW_PRIVATE_PREVIEW: "{" } : previewEnv;
+    expect(resolveBotResourceGitHubReviewAccess({ env, identity, createPreviewClient, legacyClient })).toEqual({});
+  }
+  for (const profile of [undefined, "x".repeat(1025), JSON.stringify({ ownerId: previewOwner, machineId: "wrong", handle: previewHandle, repository }),
+    JSON.stringify({ ownerId: previewOwner, machineId: previewMachine, handle: previewHandle, repository: { repositoryId: "0", fullName: repository.fullName } })]) {
+    const env = { ...previewEnv, MATRIX_AGENT_GITHUB_REVIEW_PRIVATE_PREVIEW: profile };
+    expect(resolveBotResourceGitHubReviewAccess({ env, identity: previewIdentity, createPreviewClient, legacyClient })).toEqual({});
+  }
+  expect(createPreviewClient).not.toHaveBeenCalled();
+});
+
+it("retains the existing Dev resource grant transport and ignores Preview configuration outside the matching runtime", () => {
+  const { createPreviewClient, legacyClient } = configurePreviewGitHub();
+  const env = { ...previewEnv, MATRIX_RUNTIME_SLOT: "dev", MATRIX_AGENT_GITHUB_REVIEW_REPOSITORY_ID: repository.repositoryId,
+    MATRIX_AGENT_GITHUB_REVIEW_REPOSITORY_FULL_NAME: repository.fullName };
+  const identity = { ownerId: previewOwner, computerId: "test-dev",
+    runtime: { handle: "test-dev", runtimeSlot: "dev", machineId: previewMachine } };
+  expect(resolveBotResourceGitHubReviewAccess({ env, identity, createPreviewClient, legacyClient }))
+    .toEqual({ client: legacyClient, githubReview: repository });
+  expect(resolveBotResourceGitHubReviewAccess({ env: { ...env, MATRIX_RUNTIME_SLOT: "primary" }, identity, createPreviewClient, legacyClient }))
+    .toEqual({ client: legacyClient, githubReview: undefined });
+  expect(createPreviewClient).not.toHaveBeenCalled();
 });
