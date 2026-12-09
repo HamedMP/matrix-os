@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { pushBlockedRow, type PushPermission } from "@matrix-os/contracts/mobile";
 
 import { InboxScreen } from "@/components/inbox/InboxScreen";
+import { MoveAgentSheet } from "@/components/fleet/MoveSheet";
 import { useHomeFleet, useHomeMissionNeedsYou } from "@/lib/fleet/use-home-fleet";
 import { useInboxContext } from "@/lib/inbox/inbox-context";
 import { readPushPermission } from "@/lib/push-permission-timing";
@@ -13,7 +14,8 @@ export default function InboxTab() {
   const router = useRouter();
   const { home, snapshot } = useHomeFleet();
   const missionItems = useHomeMissionNeedsYou();
-  // Move… opens Fleet until the M17.3 Move sheet lands; Sign in opens Agents and providers.
+  // M17.3: the agent whose Move sheet is open. Sign in opens Agents and providers.
+  const [moving, setMoving] = useState<string | null>(null);
   const openFleet = () => { if (home) router.push(`/fleet/${encodeURIComponent(home.id)}` as never); };
   const [permission, setPermission] = useState<PushPermission | null>(null);
   useEffect(() => {
@@ -34,6 +36,7 @@ export default function InboxTab() {
     };
   }, []);
   return (
+    <>
     <InboxScreen
       inbox={inbox}
       computerCount={computerCount}
@@ -41,7 +44,9 @@ export default function InboxTab() {
       blockedRow={permission ? pushBlockedRow(permission, "native") : null}
       onOpenNotificationSettings={() => void Linking.openSettings()}
       fleet={home && snapshot ? { snapshot, onOpen: openFleet } : null}
-      mission={{ items: missionItems, onMove: openFleet, onSignIn: () => router.push("/(studio)/(tabs)/more/settings/providers" as never) }}
+      mission={{ items: missionItems, onMove: (item) => setMoving(item.nodeId), onSignIn: () => router.push("/(studio)/(tabs)/more/settings/providers" as never) }}
     />
+    {home && moving ? <MoveAgentSheet computerId={home.id} nodeId={moving} onClose={() => setMoving(null)} /> : null}
+    </>
   );
 }

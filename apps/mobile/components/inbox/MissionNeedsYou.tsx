@@ -39,7 +39,7 @@ export function NeedsYouFilters({ categories, selected, onSelect }: { categories
 }
 
 /**
- * A mission-control row. Move… and Sign in act now; Nudge and Open join with the
+ * A mission-control row. Move… opens the Move sheet (M17.3) and Sign in opens Agents and providers; Nudge and Open join with the
  * agent page (M17.6), and a Maybe never acts.
  */
 export function MissionRow({ item, onMove, onSignIn }: { item: MobileNeedsYouItem; onMove: () => void; onSignIn: () => void }) {

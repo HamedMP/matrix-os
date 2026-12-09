@@ -2,6 +2,7 @@
 // swarm-stub: studio.computerSummary from WS-3
 // The React Native adapter for @matrix-os/client (spec 2794 MB-F4). Screens use
 // only this module; until WS-2 ships the SDK, it reads today's endpoints.
+import { randomUUID } from "expo-crypto";
 import { useAuth } from "@clerk/clerk-expo";
 import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
 import type { MatrixComputerList } from "@matrix-os/contracts";
@@ -31,7 +32,11 @@ import {
   SpawnResultSchema,
   MobileFleetSnapshotSchema,
   MobileMissionActivitySchema,
+  MobileMoveOptionsSchema,
+  moveRequestFor,
   type MobileFleetSnapshot,
+  type MobileMoveOption,
+  type MobileMoveOptions,
   type MobileNeedsYouItem,
   Ws4NodesListSchema,
   Ws6RabbitListSchema,
@@ -153,6 +158,9 @@ export interface ComputerClient {
     fleet(): Promise<MobileFleetSnapshot>;
     // swarm-stub: WS-4 `agents.activity.get` (draft #4264) → its Needs-you items, `POST /api/v1/agents.activity.get`.
     needsYou(): Promise<MobileNeedsYouItem[]>;
+    // swarm-stub: WS-4 `agents.moves.{options,start}` (draft #4264).
+    moveOptions(nodeId: string): Promise<MobileMoveOptions>;
+    startMove(nodeId: string, option: MobileMoveOption): Promise<void>;
     nodes: {
       /** This session's agent node and its children (WS-4 `GET /api/agents/nodes`). */
       forSession(sessionId: string, labelOf: (computerId: string | null) => string): Promise<{ nodeId: string | null; children: AgentNode[] }>;
@@ -364,6 +372,14 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         needsYou: async () => {
           const entry = await entryOf();
           return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.activity.get", { method: "POST", body: {} }, (value) => MobileMissionActivitySchema.parse(value).needsYou);
+        },
+        moveOptions: async (nodeId) => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.moves.options", { method: "POST", body: { nodeId } }, (value) => MobileMoveOptionsSchema.parse(value));
+        },
+        startMove: async (nodeId, option) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/agents.moves.start", { method: "POST", body: moveRequestFor(nodeId, option, randomUUID()) }, () => undefined);
         },
         nodes: {
           forSession: async (sessionId, labelOf) => {
