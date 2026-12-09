@@ -199,7 +199,10 @@
   display: inline-flex; align-items: center; justify-content: center; font: var(--studio-text-caption-medium); color: var(--studio-text-primary);
 }
 .st-row-tile svg { width: 11px; height: 11px; }
-.st-row-hover-action { display: none; }
+/* Hidden until the row is hovered, focused or selected. `.st-row` raises it over `.st-icon-btn { display: inline-flex }`,
+   which studio.css declares after importing this file (a bare class here lost, so every row's "+" always showed). */
+.st-row .st-row-hover-action { display: none; }
+.st-row .st-row-hover-action[aria-expanded="true"] { display: inline-flex; }
 .st-row:hover .st-row-hover-action, .st-row:focus-within .st-row-hover-action, .st-row[aria-selected="true"] .st-row-hover-action { display: inline-flex; }
 .st-row:hover .st-row-meta-hideable { display: none; }
 .st-row-cap { font: var(--studio-text-caption); color: var(--studio-text-faint); padding: 6px 8px; }
