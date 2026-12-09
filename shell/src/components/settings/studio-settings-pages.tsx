@@ -89,7 +89,10 @@ const PAGES: SettingsPage[] = [
   },
   {
     id: "messaging", group: "connect", order: 1, label: "Messaging", icon: MessageSquareIcon, keywords: ["telegram", "slack", "whatsapp"],
-    load: async () => (await import("./sections/MessagingSection")).MessagingSection,
+    load: async () => {
+      const { MessagingSection } = await import("./sections/MessagingSection");
+      return function MessagingPage() { return <MessagingSection studio />; };
+    },
   },
   {
     // Same id as Electron (`runtime`); Web's old `computers` id redirects here. Self-hosted keeps it too.
