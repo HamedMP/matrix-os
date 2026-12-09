@@ -41,8 +41,9 @@ export async function mailIdentities(client: MailClient, owner: string, a: MailA
 const gmailList = z.object({ messages: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) })).max(10).optional() });
 const graphRecipient = z.object({ emailAddress: z.object({ address: z.string() }) });
 const graphList = z.object({ value: z.array(z.object({ id: z.string().min(1).max(512), from: graphRecipient.optional(), subject: z.string(),
+  receivedDateTime: z.iso.datetime({ offset: true }).optional(), sentDateTime: z.iso.datetime({ offset: true }).optional(),
   toRecipients: z.array(graphRecipient), ccRecipients: z.array(graphRecipient), bodyPreview: z.string(), body: z.object({ contentType: z.string(), content: z.string() }).optional() })).max(10) });
-const gmailMessage = z.object({ id: z.string(), snippet: z.string().optional(), payload: z.object({
+const gmailMessage = z.object({ id: z.string(), snippet: z.string().optional(), labelIds: z.array(z.string()), payload: z.object({
   headers: z.array(z.object({ name: z.string(), value: z.string() })), mimeType: z.string().optional(),
   body: z.object({ data: z.string().optional() }).optional(),
   parts: z.array(z.object({ mimeType: z.string(), filename: z.string().optional(), body: z.object({ data: z.string().optional() }).optional() })).optional(),
@@ -51,27 +52,33 @@ const gmailMessage = z.object({ id: z.string(), snippet: z.string().optional(), 
 export async function readEmployeeInbox(client: MailClient, owner: string, a: MailAccount, address: string, signal?: AbortSignal): Promise<MailboxMessage[]> {
   const read = async (action: string, params: Record<string, unknown>) => (await client.call(owner, { ...a, action, params, read: true }, signal)).data;
   if (a.service === "microsoft_outlook") {
-    const rows = graphList.parse(await read("employee_inbox", { address })).value;
-    return rows.filter(m => [...m.toRecipients, ...m.ccRecipients].some(r => r.emailAddress.address.toLowerCase() === address))
-      .map(m => ({ id: m.id, subject: m.subject.slice(0, 500), from: (m.from?.emailAddress.address ?? "").slice(0, 512),
-        text: (m.body?.contentType.toLowerCase() === "text" ? m.body.content : m.bodyPreview).slice(0, 6000) }));
+    const [inbox, sentItems] = await Promise.all(["employee_inbox", "employee_sent"].map(action => read(action, { address })));
+    const received = graphList.parse(inbox).value
+      .filter(m => [...m.toRecipients, ...m.ccRecipients].some(r => r.emailAddress.address.toLowerCase() === address))
+      .map(m => ({ m, sent: false, at: m.receivedDateTime }));
+    const sent = graphList.parse(sentItems).value.filter(m => m.from?.emailAddress.address.toLowerCase() === address)
+      .map(m => ({ m, sent: true, at: m.sentDateTime }));
+    return [...received, ...sent].sort((a, b) => Date.parse(b.at ?? "1970-01-01") - Date.parse(a.at ?? "1970-01-01"))
+      .slice(0, 10).map(({ m, sent }) => ({ id: m.id, subject: m.subject.slice(0, 500), from: (m.from?.emailAddress.address ?? "").slice(0, 512),
+        ...(sent ? { sent: true } : {}), text: (m.body?.contentType.toLowerCase() === "text" ? m.body.content : m.bodyPreview).slice(0, 6000) }));
   }
   // Message search is scoped on the provider. Never fetch an ID supplied by the employee, or expand a whole thread.
-  const list = gmailList.parse(await read("list_messages", { query: `in:inbox {to:${address} cc:${address} deliveredto:${address}}`, maxResults: 10 }));
+  const list = gmailList.parse(await read("list_messages", { query: `{to:${address} cc:${address} deliveredto:${address} from:${address}} -in:spam -in:trash`, maxResults: 10 }));
   const messages: MailboxMessage[] = [];
   for (const { id } of list.messages ?? []) {
     const m = gmailMessage.parse(await read("get_message", { messageId: id }));
     if (m.id !== id) throw new RabbitError("unavailable");
     const header = (name: string) => m.payload.headers.find(h => h.name.toLowerCase() === name)?.value ?? "";
     // Confirm an exact recipient after search. Strip quoted display names before splitting an address list.
-    const addressed = m.payload.headers.filter(h => ["to", "cc", "delivered-to"].includes(h.name.toLowerCase()))
+    const matchesAddress = (names: string[]) => m.payload.headers.filter(h => names.includes(h.name.toLowerCase()))
       .some(h => h.value.replace(/"(?:[^"\\]|\\.)*"/g, "").split(",").some(part => {
         const match = /^(?:[^<>]*<([^<>]+)>|([^<>]+))$/.exec(part.trim());
         return (match?.[1] ?? match?.[2])?.trim().toLowerCase() === address;
       }));
-    if (!addressed) continue;
+    const sent = m.labelIds.includes("SENT") && matchesAddress(["from"]);
+    if (!sent && !(m.labelIds.includes("INBOX") && matchesAddress(["to", "cc", "delivered-to"]))) continue;
     const body = m.payload.mimeType === "text/plain" ? m.payload.body : m.payload.parts?.find(p => !p.filename && p.mimeType === "text/plain")?.body;
-    messages.push({ id, from: header("from").slice(0, 512), subject: header("subject").slice(0, 500),
+    messages.push({ id, ...(sent ? { sent: true } : {}), from: header("from").slice(0, 512), subject: header("subject").slice(0, 500),
       text: (body?.data ? Buffer.from(body.data, "base64url").toString("utf8") : m.snippet ?? "").slice(0, 6000) });
   }
   return messages;

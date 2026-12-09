@@ -65,18 +65,21 @@ export class EmployeeMailboxes {
     return mailIdentities(this.client, owner, await this.account(owner, key, signal), signal);
   }
 
-  async update(owner: string, id: string, base: number, selection: MailboxSelection | null, signal?: AbortSignal) {
+  async update(owner: string, id: string, base: number, selection: MailboxSelection | null, signal?: AbortSignal, organization?: string | null) {
     if (selection) {
       const account = await this.account(owner, selection.key, signal);
       if (account.service !== selection.service || !(await mailIdentities(this.client, owner, account, signal)).addresses.includes(selection.address)) {
         throw new RabbitError("forbidden");
       }
     }
-    const current = await this.current(owner, id);
+    const current = await this.current(owner, id, organization);
     if (!current) throw new RabbitError("not_found");
+    if (current.revision !== base) throw new RabbitError("conflict");
     const r = await sql<StateRow>`UPDATE rabbit_profiles SET mailbox = ${selection ? JSON.stringify(selection) : null}::jsonb,
       mailbox_revision = mailbox_revision + 1 WHERE owner_id = ${owner} AND rabbit_id = ${id} AND ${employee}
-      AND mailbox_revision = ${base} RETURNING mailbox_revision, mailbox`.execute(this.db);
+      AND mailbox_revision = ${base}
+      ${organization === undefined ? sql`` : sql`AND scope = ${organization ? "org" : "personal"} AND organization_id IS NOT DISTINCT FROM ${organization}`}
+      RETURNING mailbox_revision, mailbox`.execute(this.db);
     if (!r.rows[0]) throw new RabbitError("conflict");
     return state(r.rows[0]);
   }

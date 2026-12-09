@@ -17,7 +17,7 @@ export function registerEmployeeMailboxes(routes: Hono, mail: EmployeeMailboxes 
     const state = await mail.current(p.userId, id.data, scope.data.organizationId ?? null);
     if (!state) throw new RabbitError("not_found");
     c.header("Cache-Control", "private, no-store");
-    return { owner: p.userId, id: id.data, state, mail,
+    return { owner: p.userId, id: id.data, state, mail, organization: scope.data.organizationId ?? null,
       signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(25_000)]) };
   }
   const path = "/api/rabbits/:rabbitId/mailbox";
@@ -41,6 +41,6 @@ export function registerEmployeeMailboxes(routes: Hono, mail: EmployeeMailboxes 
     const a = await access(c);
     const request = MailboxUpdate.safeParse(await c.req.json());
     if (!request.success) throw new RabbitError("invalid_request");
-    return c.json(await a.mail.update(a.owner, a.id, request.data.baseRevision, request.data.selection, a.signal));
+    return c.json(await a.mail.update(a.owner, a.id, request.data.baseRevision, request.data.selection, a.signal, a.organization));
   });
 }

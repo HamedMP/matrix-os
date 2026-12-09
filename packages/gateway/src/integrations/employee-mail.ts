@@ -1,3 +1,4 @@
+import { subjectHeader, toBase64Url, wrapBase64 } from "./gmail-mime.js";
 import { z } from "zod/v4";
 import type { ServiceAction } from "./types.js";
 
@@ -21,25 +22,30 @@ function identities(url: string): ServiceAction {
 }
 export const EMPLOYEE_MAIL_WRITES = {
   gmail: { send_employee_mail: send(`${google}/messages/send`, p => {
-    const headers = [`From: ${p.from}`, `To: ${p.to}`, `Subject: =?UTF-8?B?${Buffer.from(p.subject).toString("base64")}?=`,
+    const headers = [`From: ${p.from}`, `To: ${p.to}`, subjectHeader(p.subject),
       "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64"];
-    return { raw: Buffer.from([...headers, "", Buffer.from(p.body).toString("base64")].join("\r\n")).toString("base64url") };
+    return { raw: toBase64Url([...headers, "", wrapBase64(Buffer.from(p.body).toString("base64"))].join("\r\n")) };
   }) },
   microsoft_outlook: { send_employee_mail: send(`${graph}/sendMail`, p => ({
     message: { from: { emailAddress: { address: p.from } }, toRecipients: [{ emailAddress: { address: p.to } }],
       subject: p.subject, body: { contentType: "Text", content: p.body } }, saveToSentItems: true,
   })) },
 };
+function graphFolder(folder: "inbox" | "sentitems"): ServiceAction {
+  const match = folder === "inbox" ? "recipients" : "from";
+  return { risk: "read", description: `Read recent employee mail in ${folder}`,
+    params: { address: field }, paramsSchema: z.strictObject({ address: employeeAddress }),
+    directApi: { method: "GET", url: `${graph}/mailFolders/${folder}/messages`, mapParams: p => ({
+      "$search": `"${match}:${employeeAddress.parse(p.address)}"`, "$top": "10",
+      "$select": "id,subject,from,toRecipients,ccRecipients,bodyPreview,body,receivedDateTime,sentDateTime",
+    }), staticHeaders: { Prefer: 'outlook.body-content-type="text"' } },
+  };
+}
+
 export const EMPLOYEE_MAIL_READS: Record<string, Record<string, ServiceAction>> = {
   gmail: { mailbox_identities: identities(`${google}/settings/sendAs?fields=sendAs(sendAsEmail,isPrimary,verificationStatus)`) },
   microsoft_outlook: {
     mailbox_identities: identities(`${graph}?$select=mail,proxyAddresses`),
-    employee_inbox: { risk: "read", description: "Read recent messages in the connected Inbox",
-      params: { address: field }, paramsSchema: z.strictObject({ address: employeeAddress }),
-      directApi: { method: "GET", url: `${graph}/mailFolders/inbox/messages`, mapParams: p => ({
-        "$search": `"recipients:${employeeAddress.parse(p.address)}"`, "$top": "10",
-        "$select": "id,subject,from,toRecipients,ccRecipients,bodyPreview,body",
-      }), staticHeaders: { Prefer: 'outlook.body-content-type="text"' } },
-    },
+    employee_inbox: graphFolder("inbox"), employee_sent: graphFolder("sentitems"),
   },
 };

@@ -3,6 +3,8 @@ import { bodyLimit } from "hono/body-limit";
 import { AppCapabilityRequestSchema, MAX_APP_CAPABILITY_BYTES } from "@matrix-os/contracts";
 import { BotIntegrationError, type BotIntegrationClient } from "../bots/integration-client.js";
 import { validateActionParams } from "../integrations/parameter-validation.js";
+import { BotBrokerActionError } from "../bots/broker-actions.js";
+import { RabbitError } from "../rabbits/errors.js";
 import type { EmployeeMailboxes } from "../rabbits/mailboxes.js";
 import { isTrustedFirstPartyApp, appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "./policy.js";
 
@@ -59,7 +61,7 @@ export function createAppCapabilityRoutes(options: Options): Hono {
         const mail = options.employeeMail?.();
         if (!mail) return input.kind === "employeeMail.list" ? context.json({ mailboxes: [] }) : context.json(failures.unavailable, 503);
         const allowed = (service: string, policy: typeof access) => ["mailbox_identities", ...(service === "gmail"
-          ? ["list_messages", "get_message"] : ["employee_inbox"])].every(action => appCapabilityActionAllowed(policy, service, action));
+          ? ["list_messages", "get_message"] : ["employee_inbox", "employee_sent"])].every(action => appCapabilityActionAllowed(policy, service, action));
         if (input.kind === "employeeMail.list") return context.json({ mailboxes: (await mail.list(owner)).flatMap(row =>
           row.binding && allowed(row.binding.service, access) ? [{ rabbitId: row.id, name: row.name, revision: row.revision, address: row.binding.address }] : []) });
         const state = await mail.current(owner, input.rabbitId);
@@ -111,6 +113,8 @@ export function createAppCapabilityRoutes(options: Options): Hono {
       }
     } catch (error: unknown) {
       console.warn("[app-capabilities] request failed", error instanceof Error ? error.name : "UnknownError");
+      if (error instanceof BotBrokerActionError && error.code === "not_granted"
+        || error instanceof RabbitError && ["forbidden", "not_found"].includes(error.code)) return context.json(failures.denied, 403);
       if (error instanceof BotIntegrationError) {
         if (error.effectUnknown) return context.json({ error: "Integration result is uncertain. Check the service before retrying." }, 502);
         if (error.code === "resync_required") return context.json({

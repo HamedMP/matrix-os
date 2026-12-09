@@ -131,7 +131,7 @@ function addressHeader(name: string, recipients: readonly MimeAddress[] | undefi
   return [foldHeader(name, tokens)];
 }
 
-function subjectHeader(subject: string): string {
+export function subjectHeader(subject: string): string {
   const clean = sanitizeHeaderText(subject);
   if (clean === "") return "Subject:";
   if (PLAIN_SUBJECT.test(clean) && !clean.includes("=?")) return foldHeader("Subject", clean.split(" "));

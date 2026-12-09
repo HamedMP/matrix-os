@@ -336,15 +336,19 @@ export function createBotTaskOrchestrator(deps: {
     }
     if (!botId || !agent || agent.archived || !agent.recipeRef) return { status: "failed" };
     let recipe;
+    let mailboxInstructions = "";
     try {
       if (isManagedCustomBot(agent) && (!deps.resolveProcedure || !sameCustomCoordinatorSelection(input.selection, agent.selection))) return { status: "failed" };
       recipe = deps.resolveProcedure ? await setup(() => deps.resolveProcedure!(input.ownerId, agent)) : deps.recipes.resolve(agent.recipeRef);
-      if (!group && !input.backgroundTaskId && isManagedCustomBot(agent) && deps.mailboxes) {
-        const state = await setup(() => deps.mailboxes!.current(input.ownerId, botId));
+      if (!group && !input.backgroundTaskId && deps.mailboxes) {
+        const state = await setup(() => deps.mailboxes!.current(input.ownerId, botId).catch((error: unknown) => {
+          console.warn("[bots] delegated mailbox unavailable:", error instanceof Error ? error.name : "UnknownError");
+          return null;
+        }));
         if (state?.binding) {
           const mailbox = state.binding;
-          recipe = { ...recipe, capabilities: [...new Set([...recipe.capabilities, "integration.call" as const])],
-            instructions: recipe.instructions + `\nYour delegated mailbox is ${mailbox.address}. Use integration.call with service ${mailbox.service}, connectionId employee_mailbox_${state.revision}, action list_messages and empty params to read it.${mailbox.send ? " Use send_employee_mail with to, subject and body for an owner-approved send." : " This mailbox is read-only."}` };
+          recipe = { ...recipe, capabilities: [...new Set([...recipe.capabilities, "integration.call" as const])] };
+          mailboxInstructions = `\nYour delegated mailbox is ${mailbox.address}. Use integration.call with service ${mailbox.service}, connectionId employee_mailbox_${state.revision}, action list_messages and empty params to read it.${mailbox.send ? " Use send_employee_mail with to, subject and body for an owner-approved send." : " This mailbox is read-only."}`;
         }
       }
     } catch (error: unknown) {
@@ -482,7 +486,7 @@ export function createBotTaskOrchestrator(deps: {
       }
       run.spec = BotRunSpecSchema.parse({
         route: resolved.route,
-        systemPrompt: buildBotSystemPrompt({ botName: agent.name, instructions: isManagedCustomBot(agent) ? recipe.instructions : agent.instructions, recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
+        systemPrompt: buildBotSystemPrompt({ botName: agent.name, instructions: (isManagedCustomBot(agent) ? recipe.instructions : agent.instructions) + (isolatedModel ? "" : mailboxInstructions), recipe, memory, ownerSoul, reservedSuffix: !group && deps.routineExecution ? input.backgroundTaskId ? ROUTINE_OCCURRENCE_CONTEXT_SUFFIX : deps.routineExecution.describeChatPhase ? ROUTINE_CHAT_CONTEXT_RESERVATION : undefined : undefined, audience: group ? "group" : "personal", now: new Date(now()) }),
         capabilities,
         limits: isolatedModel ? { maxToolActions: 1, maxInferenceCalls: 1 } : limits,
         turn: { kind: "prompt", text: run.inputs.prompt(input.text), ...(run.inputs.imageCount ? { imageCount: run.inputs.imageCount } : {}) },

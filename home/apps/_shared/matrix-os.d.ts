@@ -353,7 +353,7 @@ export interface MatrixOSBridge {
 
   capabilities(): Promise<MatrixOSCapabilities>;
   employeeMailboxes?(): Promise<Array<{ rabbitId: string; revision: number; address: string; name: string }>>;
-  employeeInbox?(rabbitId: string, revision: number): Promise<Array<{ id: string; from: string; subject: string; text: string }>>;
+  employeeInbox?(rabbitId: string, revision: number): Promise<Array<{ id: string; sent?: boolean; from: string; subject: string; text: string }>>;
   /** Connected accounts this app may use. */
   integrations(): Promise<MatrixOSConnectedService[]>;
   describeService(service: string): Promise<MatrixOSServiceDescription>;

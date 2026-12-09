@@ -2,7 +2,7 @@
 
 ## Delegating an existing mailbox
 
-The interactive owner connects their Workspace or Microsoft 365 account in Settings → Integrations. On the employee profile they select its connection and a provider-verified sending identity, grant inbox reading, and optionally authorize sending subject to the existing per-message approval. Mail continues to read the underlying connected account. The profile shows recent mail delivered to the selected address. Saving an email as contact information confers no authority.
+The interactive owner connects their Workspace or Microsoft 365 account in Settings → Integrations. On the employee profile they select its connection and a provider-verified sending identity, grant inbox reading, and optionally authorize sending subject to the existing per-message approval. Mail continues to read the underlying connected account. Both the employee profile and the employee’s tab in Mail show up to ten recent messages received at or sent from the selected address. Outgoing mail is marked Sent. For aliases, the adapter checks the recipient on incoming mail and the sender on messages in the provider’s Sent folder. Saving an email as contact information confers no authority.
 
 | Operation | Authority |
 | --- | --- |
@@ -10,7 +10,7 @@ The interactive owner connects their Workspace or Microsoft 365 account in Setti
 | Bind or revoke | Interactive owner, expected revision, active employee |
 | Employee inbox and send | Direct employee runtime, live binding, exact connection and identity, current effect permissions and pause policy. Send also requires approval of recipient and contents. |
 
-Store the binding in the owner's Postgres. Never copy provider credentials. Recheck the immutable connection ID and verified address before use. An alias shares its parent mailbox, so expose only mail addressed to the alias. A disconnect, account replacement, or revoked binding must stop future calls. For Exchange aliases, the admin must enable SendFromAliasEnabled to preserve the From address. Acceptance uses provider fixtures for delivery, From, unrelated mail, revocation and retries on Web and Electron. Publish a companion site docs PR before launch.
+Store the binding in the owner's Postgres. Never copy provider credentials. Recheck the immutable connection ID and verified address before use. An alias shares its parent mailbox, so expose only mail addressed to the alias. A disconnect, account replacement, or revoked binding must stop future calls. For Exchange aliases, the admin must enable SendFromAliasEnabled to preserve the From address. The supported Workspace connection here is Gmail through the existing Integrations connector. Matrix-native Gmail pilot accounts additionally require an eligible processing route and a consent envelope. Employee delegation does not generate that envelope. Test profiles and Mail use provider fixtures on Web and Electron. Employee reads and per-message send approval run in private, tool-enabled employee chats. Publish a companion site docs PR before launch.
 
 ## Matrix-issued addresses · proposal for Hamed
 

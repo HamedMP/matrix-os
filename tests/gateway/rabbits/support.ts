@@ -25,8 +25,8 @@ export const FLAGS_ON = { MATRIX_FLAGS: "studio_v2,studio_v2_rabbits" };
 export async function createRabbitHarness(options: {
   env?: Record<string, string | undefined>;
   featureGate?: RabbitFeatureGate;
-  /** Wraps the hatcher, e.g. to inject a crash after the bot is created. */
   mailClient?: MailClient;
+  /** Wraps the hatcher, e.g. to inject a crash after the bot is created. */
   wrapHatcher?: (hatcher: RabbitHatcher) => RabbitHatcher;
   beforeBotWorkspace?: (botId: string) => Promise<void>;
   migrate?: (db: import("kysely").Kysely<unknown>) => Promise<unknown>;
@@ -73,7 +73,7 @@ export async function createRabbitHarness(options: {
     return app.request(path, { ...init, headers });
   };
   return {
-    db: database.db, agents, rabbits, app, request, createAgent,
+    db: database.db, home, agents, rabbits, app, request, createAgent,
     async close() {
       await rabbits.close();
       await agents.close();

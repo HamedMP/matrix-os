@@ -1,5 +1,5 @@
 import { MatrixClientError } from "@matrix-os/client";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { EmployeeMailboxState, MailboxChoice, MailboxMessage, MailboxSelection } from "@matrix-os/contracts/rabbits";
 import { DestructiveConfirmDialog } from "../DestructiveConfirmDialog.js";
 import { Switch } from "../studio/primitives/Switch.js";
@@ -15,6 +15,7 @@ const limits = { timeoutMs: 30_000 };
 function AddressPicker({ api, rabbitId, organizationId, account, onSave }: {
   api: MailClient; rabbitId: string; organizationId?: string; account: MailboxChoice; onSave: (selection: MailboxSelection) => Promise<void>;
 }) {
+  const permissionId = useId();
   const [addresses, setAddresses] = useState<string[]>([]);
   const [address, setAddress] = useState("");
   const [primary, setPrimary] = useState<string | null>(null);
@@ -33,7 +34,8 @@ function AddressPicker({ api, rabbitId, organizationId, account, onSave }: {
       <SelectContent>{addresses.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent>
     </Select>
     {error ? <p role="alert">Couldn’t verify this account’s addresses. Check its connection in Settings.</p> : null}
-    <div className="matrix-mailbox-permission"><Switch checked={send} onCheckedChange={setSend} label="Allow sending with my approval" /> Allow sending with my approval
+    <div className="matrix-mailbox-permission"><Switch id={permissionId} checked={send} onCheckedChange={setSend} label="Allow sending with my approval" />
+      <label htmlFor={permissionId}>Allow sending with my approval</label>
       {send && primary && address !== primary && account.service === "microsoft_outlook"
         ? <InfoTip label="About Microsoft 365 aliases">Your Microsoft 365 administrator must enable sending from aliases to use this address.</InfoTip> : null}
     </div>
@@ -94,13 +96,13 @@ export function EmployeeMailbox({ api, rabbitId, organizationId, name }: { api: 
     {state?.binding ? <>
       <strong>{state.binding.address}</strong>
       <p className="matrix-mailbox-permission">{state.binding.send ? "Can read and request approval to send" : "Read-only access"}
-        <InfoTip label="About mailbox access">{state.binding.send ? "Each outgoing message needs your approval in the employee’s private chat." : "The employee can read recent messages addressed to this inbox. Sending is turned off."}</InfoTip>
+        <InfoTip label="About mailbox access">{state.binding.send ? "Each outgoing message needs your approval in the employee’s private chat." : "The employee can read recent mail to and from this address. Sending is turned off."}</InfoTip>
       </p>
       <Button tone="studio" size="sm" variant="secondary" disabled={saving} onClick={() => setConfirm(true)}>Revoke access</Button>
       <DestructiveConfirmDialog open={confirm} title={`Revoke ${name}’s access to ${state.binding.address}?`}
         body="The employee will lose access to this inbox. You can delegate the address again later." confirmLabel="Revoke access"
         busy={saving} error={error || null} onCancel={() => setConfirm(false)} onConfirm={() => void save(null)} />
-      {messages?.length ? <ul>{messages.map(m => <li key={m.id}><details><summary>{m.subject || "(No subject)"}</summary><p>{m.from}</p><p>{m.text}</p></details></li>)}</ul> : messages ? <p>No recent mail for this address.</p> : null}
+      {messages?.length ? <ul>{messages.map(m => <li key={m.id}><details><summary>{m.sent && "Sent · "}{m.subject || "(No subject)"}</summary><p>{m.from}</p><p>{m.text}</p></details></li>)}</ul> : messages ? <p>No recent mail for this address.</p> : null}
     </> : state ? <fieldset disabled={saving}>
       <Button tone="studio" size="sm" variant="secondary" onClick={() => studioHost.host.openSettings("integrations")}>Connect a mail account</Button>
       {accounts.length ? <Select value={key} onValueChange={setKey}>

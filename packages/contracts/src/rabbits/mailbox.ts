@@ -12,7 +12,7 @@ export const EmployeeMailboxState = z.strictObject({
 });
 export const MailboxUpdate = z.strictObject({ baseRevision: z.number().int().nonnegative(), selection: MailboxSelection.nullable() });
 export const MailIdentities = z.strictObject({ key: accountKey });
-export const MailboxMessage = z.strictObject({ id: z.string().min(1).max(512), from: z.string().max(512),
+export const MailboxMessage = z.strictObject({ id: z.string().min(1).max(512), sent: z.boolean().optional(), from: z.string().max(512),
   subject: z.string().max(500), text: z.string().max(6000) });
 export const MailboxInbox = z.strictObject({ messages: z.array(MailboxMessage).max(10) });
 export type EmployeeMailboxState = z.infer<typeof EmployeeMailboxState>;

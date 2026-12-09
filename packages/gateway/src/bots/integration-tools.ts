@@ -79,7 +79,7 @@ function serviceName(service: string): string {
 
 export function createBotIntegrationTools(deps: {
   client: BotIntegrationClient;
-  mailboxes?: EmployeeMailboxes;
+  mailboxes?: Pick<EmployeeMailboxes, "current" | "execute">;
   homePath?: string;
   transact: BotStateTransactions;
   recipes: BotRecipeCatalog;
@@ -308,7 +308,7 @@ export function createBotIntegrationTools(deps: {
     async call(binding: BotRuntimeBinding, args: CallArgs, signal?: AbortSignal): Promise<BotToolResult> {
       if (args.connectionId.startsWith("employee_mailbox_")) {
         const mail = deps.mailboxes;
-        if (!mail || binding.group || binding.requestClass !== "interactive" || binding.managedDefinitionRevision === undefined) throw new BotBrokerActionError("denied");
+        if (!mail || binding.group || binding.requestClass !== "interactive") throw new BotBrokerActionError("denied");
         const state = await mail.current(binding.ownerId, binding.botId);
         if (!state?.binding || args.connectionId !== `employee_mailbox_${state.revision}` || args.service !== state.binding.service) throw new BotBrokerActionError("not_granted");
         const guard = async (s: AbortSignal) => {
@@ -321,11 +321,12 @@ export function createBotIntegrationTools(deps: {
           if (!parsed.success) throw new BotBrokerActionError("invalid_arguments");
           message = parsed.data;
           const preview = `Send from ${state.binding.address} to ${message.to}\nSubject: ${message.subject}\n\n${message.body}`;
-          const decision = await approved(binding, args, { accountLabel: state.binding.address, revision: state.revision }, preview);
+          const decision = await approved(binding, args, { accountLabel: "Employee mailbox", revision: state.revision }, preview);
           if (!decision.approved) return text(decision.message);
         } else if (args.action !== "list_messages" || Object.keys(args.params).length) throw new BotBrokerActionError("denied");
-        await guard(signal ?? AbortSignal.timeout(10_000));
-        return text(JSON.stringify(await mail.execute(binding.ownerId, binding.botId, state.revision, message, signal, guard)));
+        const bounded = AbortSignal.any([AbortSignal.timeout(25_000), ...(signal ? [signal] : [])]);
+        await guard(bounded);
+        return text(JSON.stringify(await mail.execute(binding.ownerId, binding.botId, state.revision, message, bounded, guard)));
       }
       const attachment = binding.group && args.service === "gmail" && args.action === "get_attachment"
         ? parseSharedGmailAttachmentParams(args.params) : undefined;

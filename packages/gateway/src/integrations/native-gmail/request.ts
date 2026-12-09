@@ -51,6 +51,8 @@ export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, met
     if (key === 'startHistoryId' && !/^\d{1,20}$/.test(value)) throw new NativeGmailRequestError();
     if (key === 'format' && !['full', 'minimal', 'metadata'].includes(value)) throw new NativeGmailRequestError();
   }
+  if (target.pathname.endsWith('/settings/sendAs') && (target.searchParams.size !== 1
+    || target.searchParams.get('fields') !== 'sendAs(sendAsEmail,isPrimary,verificationStatus)')) throw new NativeGmailRequestError();
   // Gmail defaults list calls to 100; use one bounded page unless explicitly requested.
   if (method === 'GET' && /\/(messages|threads|history)$/.test(target.pathname) && !target.searchParams.has('maxResults')) target.searchParams.set('maxResults', '100');
   return target;
