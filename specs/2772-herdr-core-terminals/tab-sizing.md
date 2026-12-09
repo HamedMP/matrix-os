@@ -25,10 +25,13 @@ grid can follow each terminal's viewers.
   tab's viewers (`canonical-size`). Other tabs keep their size.
 - T3. The size returned for a herdr tab (attach `attached`/`snapshot` frames, `Resize`
   results) is that tab's size. Before any viewer of the tab declares a size, it is the
-  workspace's last size, as today. The workspace's stored size still records the latest
-  size and remains the default for new tabs.
+  grid used to open the PTY. When the last viewer leaves, the attachment closes.
+  A later attachment starts with the stored workspace grid until a hard viewer resizes it.
 - T4. Zellij-engine tabs keep the workspace-wide arbitration: tabs of one Zellij session
-  share its size.
+  share its size. While any Zellij tab exists, that session owns the stored workspace
+  grid. A Herdr resize only changes its own attachment and a Zellij resize only
+  considers and notifies Zellij tabs. In a workspace containing only Herdr tabs, the
+  latest accepted size remains the default for a new attachment.
 - T5. With the flag off, nothing changes.
 
 ## Wire and state

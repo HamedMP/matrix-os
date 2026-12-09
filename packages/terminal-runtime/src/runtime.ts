@@ -32,7 +32,7 @@ import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type Termi
 import { readTerminalCommandObservation } from './terminal-command-observation.js';
 import { archiveEndedTerminalTab, TerminalEndedTabArchiveInputSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
 import { TerminalMouseModeState } from "./mouse-mode-state.js";
-import { applyWorkspaceResize, tabSizingEnabled, workspaceResizeProposal, type TerminalSizeListener } from "./workspace-resize.js";
+import { applyWorkspaceResize, tabSizingEnabled, workspaceResizeProposal, zellijResizeAttachments, type TerminalSizeListener } from "./workspace-resize.js";
 import { createViewerOutput } from "./viewer-output.js";
 import { sweepHeldPaneExits, type HeldPaneExitSweepResult } from "./held-pane-exit-sweep.js";
 import type { TerminalExitRecorder } from "./exit-recorder.js";
@@ -646,16 +646,20 @@ export class TerminalRuntime {
       const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
       const tab = workspace.tabs[ref.tabId];
       if (!tab || (expectedIncarnation && terminalTabIncarnation(tab) !== expectedIncarnation)) throw new TerminalRuntimeError("not_found");
-      if (tabSizingEnabled() && storedTabEngine(workspace, tab) === "herdr") return this.resizeTab(ref, input, viewerId);
+      const perHerdrTab = tabSizingEnabled();
+      if (perHerdrTab && storedTabEngine(workspace, tab) === "herdr") return this.resizeTab(ref, input, viewerId);
       if (input.mode === "soft" && !viewerId) return (await this.listWorkspaces()).find((item) => item.id === ref.workspaceId)!;
       await this.sweepStaleViewers();
-      const size = workspaceResizeProposal({ ref, size: input.size, mode: input.mode, viewerId, attachments: this.attachments.values() });
+      const attachments = () => perHerdrTab
+        ? zellijResizeAttachments(workspace, this.attachments.values())
+        : this.attachments.values();
+      const size = workspaceResizeProposal({ ref, size: input.size, mode: input.mode, viewerId, attachments: attachments() });
       if (!size) return (await this.listWorkspaces()).find((item) => item.id === ref.workspaceId)!;
       const updated = await this.store.updateCanonicalSize(ref.workspaceId, size);
       await applyWorkspaceResize({
         workspace: updated,
         resizeSession: async () => { await this.zellij.resizeSession?.(tabSessionName(workspace, tab), updated.canonicalSize); },
-        attachments: this.attachments.values(),
+        attachments: attachments(),
         closeEmpty: (attachmentRef) => this.closeAttachment(refKey(attachmentRef)),
       });
       return updated;
@@ -664,8 +668,7 @@ export class TerminalRuntime {
 
   /**
    * Spec 2772 tab-sizing: a herdr terminal owns its PTY, so its grid follows its own
-   * viewers only. Runs inside the caller's workspace mutation. The workspace keeps the
-   * latest size as the default for new tabs; other tabs are neither resized nor told.
+   * viewers only. Runs inside the caller's workspace mutation.
    */
   private async resizeTab(ref: TerminalRef, input: {
     mode: "hard" | "soft";
@@ -682,7 +685,7 @@ export class TerminalRuntime {
     const attachment = this.attachments.get(key);
     const size = workspaceResizeProposal({ ref, size: input.size, mode: input.mode, viewerId, attachments: attachment ? [attachment] : [] });
     if (!size) return tabView();
-    const updated = await this.store.updateCanonicalSize(ref.workspaceId, size);
+    const updated = await this.store.updateCanonicalSize(ref.workspaceId, size, "herdr-tab");
     if (attachment) attachment.size = { ...size };
     await applyWorkspaceResize({
       workspace: updated,
@@ -912,6 +915,7 @@ export class TerminalRuntime {
         handle: undefined as unknown as ZellijAttachment,
         viewers: new Map(),
         mouseModes: new TerminalMouseModeState(),
+        ...(tabSizingEnabled() && storedTabEngine(workspace, tab) === "herdr" ? { size: workspace.canonicalSize } : {}),
       };
       let openingExit: { exitCode: number | null; release: () => void } | undefined;
       try {
