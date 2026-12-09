@@ -69,6 +69,20 @@ describe("PaneGrid in Studio", () => {
     expect(events).toEqual([{ paneId: "p2", action: "search" }]);
   });
 
+  // Figma 19.5: right-click a pane opens its menu; Split right and Close act on that pane.
+  it("right-click opens the Figma pane menu and its items act on that pane", async () => {
+    const actions: unknown[] = [];
+    const listener = (event: Event) => actions.push((event as CustomEvent).detail);
+    window.addEventListener("matrix:terminal-pane-action", listener);
+    render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    fireEvent.contextMenu(screen.getAllByTestId("pane")[1]!);
+    const menu = await screen.findByRole("menu", { name: "Pane" });
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Split right⌘D", "Split down⌘⇧D", "Clear scrollback⌘K", "Close pane⌘W"].map((label) => /mac/i.test(navigator.platform) ? label : label.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+")));
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
+    window.removeEventListener("matrix:terminal-pane-action", listener);
+    expect(actions).toEqual([{ paneId: "p2", action: { type: "split", direction: "right" } }]);
+  });
+
   it("keeps the floating controls and no header outside Studio", () => {
     render(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
     expect(screen.queryByRole("group", { name: /pane$/ })).toBeNull();

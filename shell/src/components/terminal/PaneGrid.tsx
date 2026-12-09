@@ -2,7 +2,8 @@
 
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
-import { StudioPaneHeader } from "@matrix-os/ui/studio";
+import { ContextMenu, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
 import { isHerdrRefKey } from "./herdr-shell-session";
@@ -79,6 +80,23 @@ function paneDirectory(cwd: string | undefined): string | null {
 /** Figma 3b.1: in Studio each pane carries the shared pane header; its controls portal into the header slot. */
 function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: { chrome: StudioPaneChrome; paneId: string; sessionId?: string; cwd?: string; focused: boolean; children: ReactNode }) {
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  // Rename requests: F2 on the focused pane (chrome) or this pane's own menu, one counter for the header.
+  const [renameRequest, setRenameRequest] = useState(0);
+  const chromeRename = chrome.renameRequest ?? 0;
+  const [seenChromeRename, setSeenChromeRename] = useState(chromeRename);
+  if (chromeRename !== seenChromeRename) {
+    setSeenChromeRename(chromeRename);
+    if (focused && chromeRename > seenChromeRename) setRenameRequest((n) => n + 1);
+  }
+  const canRename = Boolean(chrome.rename && sessionId);
+  // Figma 19.5 pane menu on right-click (and Shift+F10): this pane's own actions.
+  const menu = terminalPaneMenuSections({
+    splitRight: () => dispatchTerminalPaneAction(paneId, { type: "split", direction: "right" }),
+    splitDown: () => dispatchTerminalPaneAction(paneId, { type: "split", direction: "down" }),
+    rename: canRename ? () => setRenameRequest((n) => n + 1) : undefined,
+    clearScrollback: () => window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "clear" } })),
+    close: () => dispatchTerminalPaneAction(paneId, { type: "close" }),
+  });
   // Herdr Cmd+F: a new request opens the focused pane's find bar (the pane listens for its own input events).
   const findRequest = chrome.findRequest ?? 0;
   const seenFind = useRef(findRequest);
@@ -92,11 +110,13 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, children }: 
     <div className="st-terminal-pane st-pane-card" data-focused={focused ? "true" : undefined}>
       <StudioPaneHeader
         title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost}
-        onRename={chrome.rename && sessionId ? (name) => chrome.rename!(sessionId, name) : undefined}
-        renameRequest={focused ? chrome.renameRequest : undefined}
+        onRename={canRename ? (name) => chrome.rename!(sessionId!, name) : undefined}
+        renameRequest={renameRequest}
       />
       <PaneControlsHostContext.Provider value={controlsHost}>
-        <div className="st-terminal-pane-body">{children}</div>
+        <ContextMenu sections={menu} label="Pane">
+          <div className="st-terminal-pane-body">{children}</div>
+        </ContextMenu>
       </PaneControlsHostContext.Provider>
     </div>
   );

@@ -503,6 +503,7 @@ export function TerminalPane({
         setSearchOpen((prev) => !prev);
         return;
       }
+      if (detail.action === "clear") { termRef.current?.clear(); return; }
       if (detail.action === "paste") {
         pasteTerminalClipboardEvent(detail.submit === true);
         return;
