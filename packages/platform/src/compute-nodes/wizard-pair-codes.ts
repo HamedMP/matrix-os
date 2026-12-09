@@ -53,6 +53,19 @@ function newCode(): string {
 }
 
 /**
+ * Re-issues a code with the wizard's current options. A node start may claim the code between the
+ * reuse lookup and this statement (the claim does not take the owner's issuer lock), so the guard
+ * lives in this UPDATE itself: a claimed or expired code is never handed out again.
+ */
+export async function refreshWizardPairCode(trx: PlatformDB, owner: string, userCode: string, options: WizardPairCodeRequest): Promise<{ userCode: string; expiresAt: string } | null> {
+  const row = (await sql<{ user_code: string; expires_at: Date }>`
+    UPDATE compute_node_pair_codes SET options = ${JSON.stringify(options)}::jsonb
+    WHERE user_code = ${userCode} AND owner_id = ${owner} AND claimed_at IS NULL AND expires_at > clock_timestamp()
+    RETURNING user_code, expires_at`.execute(trx.executor)).rows[0];
+  return row ? { userCode: row.user_code, expiresAt: new Date(row.expires_at).toISOString() } : null;
+}
+
+/**
  * A live code for this owner: the newest unclaimed one under 10 minutes old, or a new one. Expired
  * codes of this owner are swept first. A new code never matches a live enrollment's code.
  */
@@ -61,12 +74,12 @@ export async function issueWizardPairCode(db: PlatformDB, owner: string, options
     // One issuer per owner at a time, so the reuse check and the cap cannot race.
     await sql`SELECT pg_advisory_xact_lock(279800010, hashtext(${owner}))`.execute(trx.executor);
     await sql`DELETE FROM compute_node_pair_codes WHERE owner_id = ${owner} AND expires_at <= clock_timestamp()`.execute(trx.executor);
-    const reusable = (await sql<{ user_code: string; expires_at: Date }>`
-      UPDATE compute_node_pair_codes SET options = ${JSON.stringify(options)}::jsonb
-      WHERE user_code = (SELECT user_code FROM compute_node_pair_codes WHERE owner_id = ${owner} AND claimed_at IS NULL
-        AND created_at > clock_timestamp() - make_interval(mins => ${WIZARD_PAIR_CODE_REUSE_MINUTES}) ORDER BY created_at DESC LIMIT 1)
-      RETURNING user_code, expires_at`.execute(trx.executor)).rows[0];
-    if (reusable) return { userCode: reusable.user_code, expiresAt: new Date(reusable.expires_at).toISOString() };
+    const candidate = (await sql<{ user_code: string }>`SELECT user_code FROM compute_node_pair_codes
+      WHERE owner_id = ${owner} AND claimed_at IS NULL AND expires_at > clock_timestamp()
+        AND created_at > clock_timestamp() - make_interval(mins => ${WIZARD_PAIR_CODE_REUSE_MINUTES})
+      ORDER BY created_at DESC LIMIT 1`.execute(trx.executor)).rows[0];
+    const reusable = candidate ? await refreshWizardPairCode(trx, owner, candidate.user_code, options) : null;
+    if (reusable) return reusable;
     const open = (await sql<{ total: string }>`SELECT count(*) AS total FROM compute_node_pair_codes
       WHERE owner_id = ${owner} AND claimed_at IS NULL`.execute(trx.executor)).rows[0];
     if (Number(open?.total ?? 0) >= WIZARD_PAIR_CODE_MAX_OPEN) return "capacity" as const;

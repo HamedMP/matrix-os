@@ -10,7 +10,7 @@ import { stubOrchestrator } from "../proxy-routing-test-utils.js";
 import { createManagedEnrollmentApp } from "../../../packages/platform/src/compute-nodes/managed-enrollment-app.js";
 import { migrateComputeEnrollment } from "../../../packages/platform/src/compute-nodes/enrollment-migration.js";
 import { migrateComputeNetwork } from "../../../packages/platform/src/compute-nodes/network-migration.js";
-import { migrateWizardPairCodes, WIZARD_PAIR_CODE_MAX_OPEN } from "../../../packages/platform/src/compute-nodes/wizard-pair-codes.js";
+import { migrateWizardPairCodes, refreshWizardPairCode, WIZARD_PAIR_CODE_MAX_OPEN } from "../../../packages/platform/src/compute-nodes/wizard-pair-codes.js";
 
 let db: PlatformDB | undefined;
 let activeApp: ReturnType<typeof createApp> | undefined;
@@ -124,6 +124,27 @@ it("binds the issued transport and footprint and keeps the code's original expir
   await sql`DELETE FROM compute_node_pair_codes`.execute(db!.executor);
   const full = await (await post("/api/auth/compute-enrollments/pair-codes", { ...wizard, footprint: "full" }, a)).json();
   expect((await post("/api/compute-nodes/enroll/start", { publicKey: key(), footprint: "lightweight", transport: "ssh", pairCode: full.userCode, host })).status).toBe(400);
+});
+
+// Fault (WS-15, composite 01f75adb9e): a node start claims the code between the issuer's reuse lookup and its
+// refresh, and the refresh hands the claimed code back to the wizard. The fixture runs one session at a
+// time, so the interleaving is replayed step by step: lookup → claim → refresh.
+it("never refreshes a code that a node claimed or that expired in between", async () => {
+  const { post, a } = await setup();
+  const { userCode } = await (await post("/api/auth/compute-enrollments/pair-codes", wizard, a)).json();
+  const lookedUp = (await sql<{ user_code: string }>`SELECT user_code FROM compute_node_pair_codes
+    WHERE owner_id = 'owner_a' AND claimed_at IS NULL`.execute(db!.executor)).rows[0]!.user_code;
+  expect(lookedUp).toBe(userCode);
+  const start = await post("/api/compute-nodes/enroll/start", { publicKey: generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x, footprint: "lightweight", transport: "ssh", pairCode: userCode, host });
+  expect(start.status).toBe(200);
+  expect(await refreshWizardPairCode(db!, "owner_a", lookedUp, { ...wizard, browserSidecar: true })).toBeNull();
+  const fresh = await (await post("/api/auth/compute-enrollments/pair-codes", wizard, a)).json();
+  expect(fresh.userCode).not.toBe(userCode);
+  await sql`UPDATE compute_node_pair_codes SET expires_at = now() - interval '1 second' WHERE user_code = ${fresh.userCode}`.execute(db!.executor);
+  expect(await refreshWizardPairCode(db!, "owner_a", fresh.userCode, wizard)).toBeNull();
+  // Another owner's code is never refreshed either.
+  const other = await (await post("/api/auth/compute-enrollments/pair-codes", wizard, { authorization: "Bearer owner-b" })).json();
+  expect(await refreshWizardPairCode(db!, "owner_a", other.userCode, wizard)).toBeNull();
 });
 
 it("expires wizard codes after 15 minutes and caps open codes per owner", async () => {
