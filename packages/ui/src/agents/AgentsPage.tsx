@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
-import { CheckCheck, Plus } from "lucide-react";
+import { useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { CheckCheck, ChevronDown, Plus } from "lucide-react";
 import { Button } from "../Button.js";
 import { Tooltip } from "../Tooltip.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -19,10 +19,11 @@ import { ActivityView } from "./ActivityView.js";
 import { RacesTab } from "./RacesTab.js";
 import { RaceLauncher } from "./RaceLauncher.js";
 import { StudioPageHeader } from "../studio/shell/StudioPage.js";
-import { ContextMenu, type MenuSection } from "../studio/shell/Menu.js";
+import { ContextMenu, Menu, type MenuSection } from "../studio/shell/Menu.js";
 import "./agents-page.css";
 
 type AgentsTab = "running" | "races" | "board" | "rabbits" | "activity";
+const noCommand = () => null;
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
 export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, windowTitled, onOpenComputers, onBack, blockedActions }: {
@@ -56,6 +57,14 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const [grouping, setGrouping] = useState<RunningGrouping>("Status");
   const [runningView, setRunningView] = useState<RunningView>("cards");
   const [selecting, setSelecting] = useState(false);
+  const command = useSyncExternalStore(store.subscribe, store.runningCommand?.current ?? noCommand, noCommand);
+  useEffect(() => {
+    if (!command || !onBack) return;
+    setTab("running");
+    setRunningView(command === "space-tree" ? "tree" : command === "swarm-list" ? "list" : "cards");
+    setSelecting(command === "send-to-several");
+    store.runningCommand?.select(null);
+  }, [command, store, onBack]);
   const [scopeId, setScopeId] = useState<string | null>(null);
   const loadProjects = useCallback(async (computerId: string, signal: AbortSignal) =>
     [...new Set([...(await store.workspaceProjects(computerId, signal)).values()].filter((id): id is string => id !== null))].sort(), [store]);
@@ -110,12 +119,16 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
     <nav role="tablist" aria-label="Agents views" className="agents-tabs" data-tab={activeTab}>
       {tabs.map(entry => {
         const partial = entry.id === "running" && partialCount;
+        const hasMenu = entry.id === "running" && runningMenu.length > 0;
         const button = <button key={entry.id} type="button" role="tab" aria-selected={activeTab === entry.id} onClick={() => setTab(entry.id)}
           className="st-page-tab agents-tab-item" title={partial ? "Agents shown from available or cached results" : undefined}>
           {entry.label} {entry.count != null ? <span className="agents-tab-count" data-tone={entry.color ? "needs-you" : undefined}>
             {entry.count}{partial ? " shown" : null}</span> : null}
+          {hasMenu && <ChevronDown aria-hidden size={12} />}
         </button>;
-        return entry.id === "running" ? <ContextMenu key={entry.id} label="More agent views" sections={runningMenu}>{button}</ContextMenu> : button;
+        return hasMenu ? <ContextMenu key={entry.id} label="Agent views" sections={runningMenu}>
+          <span className="contents"><Menu label="Agent views" trigger={button} sections={runningMenu} /></span>
+        </ContextMenu> : button;
       })}
     </nav>
     {tab === "board" ? <div className="agents-board-body min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
