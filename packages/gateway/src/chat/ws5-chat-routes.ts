@@ -5,6 +5,7 @@ import type { ChatRepository } from "./repository.js";
 import { MasterChatRepository } from "./master-chat-repository.js";
 import { createMasterChatRoutes } from "./master-chat-routes.js";
 import { ChatForkRepository } from "./fork-repository.js";
+import { ChatRewindRepository } from "./rewind-repository.js";
 import { createChatBranchingRoutes } from "./branching-routes.js";
 import { MemoryRepository } from "../memory/repository.js";
 import { createMemoryRoutes } from "../memory/routes.js";
@@ -30,6 +31,7 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
   }));
   app.route("/", createChatBranchingRoutes({
     fork: chatRepository ? new ChatForkRepository(chatRepository) : null,
+    rewind: chatRepository ? new ChatRewindRepository(chatRepository) : null,
     getPrincipal, env,
   }));
   app.route("/", createMemoryRoutes({

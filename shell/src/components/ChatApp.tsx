@@ -1,6 +1,7 @@
 "use client";
 import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
 import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
+import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
@@ -11,7 +12,7 @@ import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
+import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -560,7 +561,7 @@ function ChatAppContent({
       ...(promptText === text ? {} : { promptText }),
       instanceId: providerState.selected.instanceId,
       model: providerState.selected.modelId,
-      interactionMode: providerState.selected.interactionMode,
+      interactionMode: mentionOptions?.interactionMode ?? providerState.selected.interactionMode,
       permissionMode: mentionOptions?.permissionMode ?? providerState.selected.permissionMode,
       ...(mentionOptions?.resources?.length ? { resources: mentionOptions.resources } : {}),
       ...(mentionOptions?.projectSkillProjectId ? { projectSkillProjectId: mentionOptions.projectSkillProjectId } : {}),
@@ -657,7 +658,7 @@ function ChatAppContent({
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} plan={{ canApprove: !busy && messages.at(-1)?.role === "assistant", draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   const sidebarToggle = mobile && sidebarOpen ? null : (
@@ -915,7 +916,8 @@ function ChatAppContent({
         ) : (
           <div className="flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            <div className="contents">
+            {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too. */}
+            <WebChatBranchingScope chatId={sessionId} transcriptKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
@@ -989,7 +991,7 @@ function ChatAppContent({
                     />
                       )}
                     {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
-                    {!setupControls && sessionId && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions chatId={sessionId} messageId={msg.id} onOpenChat={onSwitchConversation} /> : null}
+                    {!setupControls && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions messageId={msg.id} onOpenChat={onSwitchConversation} /> : null}
                     <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                     <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
                     {review}
@@ -1009,7 +1011,7 @@ function ChatAppContent({
               </ConversationContent>
               <ConversationScrollButton />
             </Conversation>
-            </div>
+            </WebChatBranchingScope>
             </ChatContextMenu>
 
             {/* Suggestions + Input */}

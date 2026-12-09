@@ -1,0 +1,132 @@
+import { randomUUID } from "node:crypto";
+import { sql, type Transaction } from "kysely";
+import {
+  CanonicalChatIdSchema, CanonicalChatRewindIdSchema, CanonicalRewindChatRequestSchema, CanonicalUndoRewindRequestSchema,
+  type CanonicalChatRewind, type CanonicalRewindChatRequest, type CanonicalUndoRewindRequest,
+} from "@matrix-os/contracts";
+import type { ChatDatabase } from "./database.js";
+import { ChatBusyError, ChatConflictError, ChatNotFoundError } from "./errors.js";
+import type { ChatOwner, ChatRecord } from "./records.js";
+import type { ChatRepository } from "./repository.js";
+
+/** Undo is no longer possible (a turn was admitted since), or there is nothing after the chosen reply. */
+export class ChatRewindUnavailableError extends Error {
+  constructor(readonly reason: "nothing_to_rewind" | "undo_expired" | "target") {
+    super("Rewind unavailable"); this.name = "ChatRewindUnavailableError";
+  }
+}
+
+const ACTIVE_RUNS = ["accepted", "running", "waiting_for_approval", "waiting_for_input"];
+
+interface RewindRow {
+  id: string; chat_id: string; through_message_id: string; through_seq: string; hidden_messages: number;
+  revision_after: string; status: "applied" | "undone"; files_restored: boolean; created_at: string | Date;
+}
+
+function toRewind(row: RewindRow): CanonicalChatRewind {
+  return {
+    id: row.id, chatId: row.chat_id, throughMessageId: row.through_message_id, throughSeq: Number(row.through_seq),
+    hiddenMessages: row.hidden_messages, revisionAfter: Number(row.revision_after), status: row.status,
+    filesRestored: row.files_restored, createdAt: new Date(row.created_at).toISOString(),
+  };
+}
+
+export interface ChatRewindResult { rewind: CanonicalChatRewind; record: ChatRecord }
+
+/**
+ * R2 rewind with Undo. Every write takes the chat row lock first (chat → messages → adapter state), checks the
+ * revision in the same transaction, and never runs a cancel, git or harness call inside it. Rewound messages are
+ * kept (hidden by the shared visibility predicate); `message_count` keeps tracking the highest seq because turn
+ * admission allocates the next seq from it.
+ */
+export class ChatRewindRepository {
+  constructor(private readonly chats: ChatRepository) {}
+
+  private async lockChat(tx: Transaction<ChatDatabase>, owner: ChatOwner, chatId: string) {
+    const row = await sql<{ revision: string; lifecycle: string }>`SELECT revision::text AS revision, lifecycle FROM chats
+      WHERE id=${chatId} AND owner_type=${owner.type} AND owner_id=${owner.ownerId} FOR UPDATE`.execute(tx);
+    if (!row.rows[0]) throw new ChatNotFoundError(chatId);
+    return { revision: Number(row.rows[0].revision), lifecycle: row.rows[0].lifecycle };
+  }
+
+  async rewind(owner: ChatOwner, chatIdInput: string, input: CanonicalRewindChatRequest): Promise<ChatRewindResult> {
+    const chatId = CanonicalChatIdSchema.parse(chatIdInput);
+    const request = CanonicalRewindChatRequestSchema.parse(input);
+    const rewindId = await this.chats.withTransaction(async (scoped) => {
+      const tx = scoped.kysely as Transaction<ChatDatabase>;
+      await sql`SET LOCAL statement_timeout = '3s'`.execute(tx);
+      const chat = await this.lockChat(tx, owner, chatId);
+      const prior = await sql<{ id: string }>`SELECT id FROM chat_rewinds WHERE chat_id=${chatId} AND client_request_id=${request.clientRequestId}`.execute(tx);
+      if (prior.rows[0]) return prior.rows[0].id;
+      if (chat.lifecycle !== "active" || chat.revision !== request.baseRevision) throw new ChatConflictError(chatId, chat.revision);
+      const active = await sql`SELECT 1 FROM chat_runs WHERE chat_id=${chatId} AND status IN (${sql.join(ACTIVE_RUNS)})`.execute(tx);
+      if (active.rows.length) throw new ChatBusyError(chatId);
+      const target = await sql<{ seq: string; search_text: string }>`SELECT seq::text AS seq, search_text FROM chat_messages
+        WHERE chat_id=${chatId} AND id=${request.throughMessageId} AND state='committed' AND rewound_by IS NULL`.execute(tx);
+      if (!target.rows[0]) throw new ChatRewindUnavailableError("target");
+      const id = `rwd_${randomUUID().replaceAll("-", "")}`;
+      const hidden = await sql<{ id: string }>`UPDATE chat_messages SET rewound_by=${id}
+        WHERE chat_id=${chatId} AND seq > ${target.rows[0].seq}::bigint AND rewound_by IS NULL RETURNING id`.execute(tx);
+      const hiddenCount = hidden.rows.length;
+      if (hiddenCount === 0) throw new ChatRewindUnavailableError("nothing_to_rewind");
+      // The stale native session must never be resumed: the next run starts fresh with canonical replay.
+      await sql`UPDATE chat_run_adapter_state SET invalidated_at=now()
+        WHERE invalidated_at IS NULL AND run_id IN (SELECT id FROM chat_runs WHERE chat_id=${chatId})`.execute(tx);
+      const revisionAfter = chat.revision + 1;
+      await sql`UPDATE chats SET revision=${revisionAfter}, last_message_preview=${target.rows[0].search_text.slice(0, 280) || null},
+        updated_at=now() WHERE id=${chatId}`.execute(tx);
+      await sql`INSERT INTO chat_rewinds (id, chat_id, owner_type, owner_id, client_request_id, through_message_id, through_seq,
+          hidden_messages, revision_after, status)
+        VALUES (${id}, ${chatId}, ${owner.type}, ${owner.ownerId}, ${request.clientRequestId}, ${request.throughMessageId},
+          ${target.rows[0].seq}::bigint, ${hiddenCount}, ${revisionAfter}, 'applied')`.execute(tx);
+      await scoped.appendOutboxEvent(owner, chatId, revisionAfter, "chat.updated", { rewound: hiddenCount });
+      return id;
+    });
+    return this.result(owner, chatId, rewindId);
+  }
+
+  /** Undo succeeds only while `chats.revision` still equals the rewind's `revision_after` (no turn admitted since). */
+  async undo(owner: ChatOwner, chatIdInput: string, rewindIdInput: string, input: CanonicalUndoRewindRequest): Promise<ChatRewindResult> {
+    const chatId = CanonicalChatIdSchema.parse(chatIdInput);
+    const rewindId = CanonicalChatRewindIdSchema.parse(rewindIdInput);
+    const request = CanonicalUndoRewindRequestSchema.parse(input);
+    await this.chats.withTransaction(async (scoped) => {
+      const tx = scoped.kysely as Transaction<ChatDatabase>;
+      await sql`SET LOCAL statement_timeout = '3s'`.execute(tx);
+      const chat = await this.lockChat(tx, owner, chatId);
+      const row = await sql<RewindRow>`SELECT * FROM chat_rewinds WHERE id=${rewindId} AND chat_id=${chatId}`.execute(tx);
+      const rewind = row.rows[0];
+      if (!rewind) throw new ChatNotFoundError(chatId);
+      if (rewind.status === "undone") return;
+      if (chat.revision !== Number(rewind.revision_after) || chat.revision !== request.baseRevision) {
+        throw new ChatRewindUnavailableError("undo_expired");
+      }
+      const revision = chat.revision + 1;
+      await sql`UPDATE chat_messages SET rewound_by=NULL WHERE chat_id=${chatId} AND rewound_by=${rewindId}`.execute(tx);
+      const last = await sql<{ search_text: string }>`SELECT search_text FROM chat_messages WHERE chat_id=${chatId} AND rewound_by IS NULL
+        ORDER BY seq DESC LIMIT 1`.execute(tx);
+      await sql`UPDATE chats SET revision=${revision}, last_message_preview=${last.rows[0]?.search_text.slice(0, 280) || null}, updated_at=now()
+        WHERE id=${chatId}`.execute(tx);
+      await sql`UPDATE chat_rewinds SET status='undone', undone_at=now() WHERE id=${rewindId}`.execute(tx);
+      await scoped.appendOutboxEvent(owner, chatId, revision, "chat.updated", { rewindUndone: rewindId });
+    });
+    return this.result(owner, chatId, rewindId);
+  }
+
+  /** The newest applied rewind whose Undo is still available, so a reload keeps offering it. */
+  async latest(owner: ChatOwner, chatIdInput: string): Promise<CanonicalChatRewind | null> {
+    const chatId = CanonicalChatIdSchema.parse(chatIdInput);
+    const row = await sql<RewindRow>`SELECT r.* FROM chat_rewinds r JOIN chats c ON c.id = r.chat_id
+      WHERE r.chat_id=${chatId} AND c.owner_type=${owner.type} AND c.owner_id=${owner.ownerId}
+        AND r.status='applied' AND r.revision_after = c.revision
+      ORDER BY r.created_at DESC LIMIT 1`.execute(this.chats.kysely);
+    return row.rows[0] ? toRewind(row.rows[0]) : null;
+  }
+
+  private async result(owner: ChatOwner, chatId: string, rewindId: string): Promise<ChatRewindResult> {
+    const row = await sql<RewindRow>`SELECT * FROM chat_rewinds WHERE id=${rewindId}`.execute(this.chats.kysely);
+    const record = await this.chats.get(owner, chatId);
+    if (!row.rows[0] || !record) throw new ChatNotFoundError(chatId);
+    return { rewind: toRewind(row.rows[0]), record };
+  }
+}

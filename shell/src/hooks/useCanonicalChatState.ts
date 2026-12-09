@@ -425,6 +425,9 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
             detailRef.current = merged;
             setDetail(merged);
             setDetailError(null);
+            // A metadata-only update (rewind, Undo) may hide or restore messages: reread the transcript. The
+            // gateway's projection sends an empty array, not a missing key, when an update carries no messages.
+            if (event.eventType === "chat.updated" && !event.content.content.messages?.length) selectedRefresh.schedule(EVENT_INVALIDATION_COALESCE_MS);
           } else selectedRefresh.schedule();
         }
         return;

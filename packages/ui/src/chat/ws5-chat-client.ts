@@ -5,7 +5,9 @@
  */
 import {
   CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
-  CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse, ChatCreateRequestSchema, ChatMasterScopeSchema,
+  CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse,
+  CanonicalChatRewindStateSchema, CanonicalRewindChatRequestSchema, CanonicalRewindChatResponseSchema, CanonicalUndoRewindRequestSchema,
+  CanonicalChatRewindIdSchema, type CanonicalChatRewind, type CanonicalRewindChatRequest, type CanonicalRewindChatResponse, ChatCreateRequestSchema, ChatMasterScopeSchema,
   MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTarget, chatCreateTitle,
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
 } from "@matrix-os/contracts";
@@ -31,6 +33,12 @@ export interface Ws5ChatClient {
   resolveDefaultMatrixChat(): Promise<MasterChatResponse>;
   /** R1 fork from a reply into a new private chat. Advertises the `chats.fork` capability. */
   fork(chatId: string, input: CanonicalForkChatRequest): Promise<CanonicalForkChatResponse>;
+  /** The chat's current revision, read just before a revision-checked write. */
+  revision(chatId: string): Promise<number>;
+  rewind(chatId: string, input: CanonicalRewindChatRequest): Promise<CanonicalRewindChatResponse>;
+  undoRewind(chatId: string, rewindId: string, baseRevision: number): Promise<CanonicalRewindChatResponse>;
+  /** The newest rewind whose Undo is still available, or null. */
+  latestRewind(chatId: string): Promise<CanonicalChatRewind | null>;
 }
 
 const chatPath = (chatId: string) => `/api/chats/${encodeURIComponent(CanonicalChatIdSchema.parse(chatId))}`;
@@ -60,5 +68,17 @@ export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
     resolveDefaultMatrixChat: () => ensureMaster("global"),
     fork: async (chatId, input) => CanonicalForkChatResponseSchema.parse(
       await request(`${chatPath(chatId)}/fork`, "POST", CanonicalForkChatRequestSchema.parse(input))),
+    async revision(chatId) {
+      const detail = await request(`${chatPath(chatId)}?limit=1`, "GET") as { record?: { chat?: { revision?: unknown } } };
+      const value = detail.record?.chat?.revision;
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new Error("Chat revision unavailable");
+      return value;
+    },
+    rewind: async (chatId, input) => CanonicalRewindChatResponseSchema.parse(
+      await request(`${chatPath(chatId)}/rewind`, "POST", CanonicalRewindChatRequestSchema.parse(input))),
+    undoRewind: async (chatId, rewindId, baseRevision) => CanonicalRewindChatResponseSchema.parse(await request(
+      `${chatPath(chatId)}/rewinds/${encodeURIComponent(CanonicalChatRewindIdSchema.parse(rewindId))}/undo`, "POST",
+      CanonicalUndoRewindRequestSchema.parse({ baseRevision }))),
+    latestRewind: async (chatId) => CanonicalChatRewindStateSchema.parse(await request(`${chatPath(chatId)}/rewinds/latest`, "GET")).latest,
   };
 }
