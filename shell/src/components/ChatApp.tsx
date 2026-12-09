@@ -2,6 +2,7 @@
 import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
 import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
 import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
+import { useWebRecoveryFork } from "./chat/use-web-row-fork";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
@@ -457,7 +458,7 @@ function ChatAppContent({
   const [modelPickerRequest, setModelPickerRequest] = useState(0);
   // react-doctor-disable-next-line react-hooks-js/refs -- lazy initializer performs one bounded localStorage read.
   const [channels] = useState(() => new Set(getInitialHermesSetup().channels));
-  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls });
+  const providerState = useChatProviderState(providerSelection, boundProviderInstanceId, { chatId: sessionId, scopeKey: authorityKey, executionControls }); const recoveryFork = useWebRecoveryFork(sessionId, onSwitchConversation);
   const agentProviderCatalog = useMemo(() => createAgentProviderCatalogSource({
     catalog: providerState.catalog,
     hasTrustedCatalog: providerState.hasTrustedCatalog,
@@ -958,7 +959,7 @@ function ChatAppContent({
                           retry: onRetryTurn ? async (turnId) => { if (!await onRetryTurn(turnId)) throw new Error("RetryUnavailable"); } : undefined,
                           open_setup_terminal: collaborationView ? undefined : openProviderSettings,
                           select_provider: composerToolbar ? () => setModelPickerRequest((request) => request + 1) : undefined,
-                          start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
+                          fork_chat: recoveryFork, start_new_chat: () => startComposingChat(chatProjectId ?? (mobile ? undefined : focusedProject?.id)),
                         }} />
                       ) : msg.role === "system" ? (
                         <CanonicalApprovalMessage

@@ -17,7 +17,7 @@ import { admitCanonicalRetry } from "./retry-admission.js";
 import { createOrderedRunControls } from "./ordered-run-controls.js";
 import { admitCanonicalTurn } from "./turn-admission.js";
 import { supportsProjectSetupInterviewProvider } from "./project-setup-interview-context.js";
-import { chatContextMessages, chatContextRequestHash, contextPrompt, type ChatAgentContext } from "./agent-context.js";
+import { chatContextMessages, chatContextRequestHash, chatDispatchContext, contextPrompt, type ChatAgentContext } from "./agent-context.js";
 import type { GoogleModelHistoryReader } from "../google-data/runtime/model-history-reader.js";
 import { assertChatContinuation, type ChatContinuationControl } from './continuation-admission.js';
 import { promptFor } from "./orchestration-input.js";
@@ -699,9 +699,11 @@ export class CanonicalChatOrchestrator {
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
       const parts = chatMessageContentParts(message.parts);
-      const preparePrompt = (prompt: string) => contextPrompt(prompt, run.context, {
-        deferIntegrationGuidance: run.driverKind === "claude_code",
-      });
+      // Owner memories are read now, for this attempt only, and never stored on the run.
+      const dispatchContext = (recordUsage: boolean) => chatDispatchContext(this.options.agentContext, owner, run,
+        { shared: Boolean(sharedScopeId), requestHash: () => chatContextRequestHash({ ...run, parts }), recordUsage });
+      const context = await dispatchContext(true);
+      const preparePrompt = (prompt: string) => contextPrompt(prompt, context, { deferIntegrationGuidance: run.driverKind === "claude_code" });
       const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
       const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
       await this.options.repository.markRunRunning(owner, {
@@ -719,7 +721,7 @@ export class CanonicalChatOrchestrator {
         chatId: run.chatId,
         turnId: run.turnId,
         runId: run.id,
-        ...(run.context ? { context: run.context } : {}),
+        ...(context ? { context } : {}),
         prompt: followUpFiltering ? candidate
           : preparePrompt(typeof promptOverride === "string" ? promptOverride : promptFor(parts)),
         parts,
@@ -744,7 +746,7 @@ export class CanonicalChatOrchestrator {
               .sort((left, right) => left.seq - right.seq);
             return withChatSessionHistory({ chatId: run.chatId, title: detail.record.chat.title,
               throughSeq: messages.at(-1)!.seq, messages, truncated: detail.nextBeforeSeq !== undefined,
-              requestHash: run.context?.requestHash ?? chatContextRequestHash({ ...run, parts }), context: run.context });
+              requestHash: run.context?.requestHash ?? chatContextRequestHash({ ...run, parts }), context: await dispatchContext(false) });
           },
         } : {}),
         signal: controller.signal,

@@ -4,6 +4,7 @@
  * run-scoped bearer Claude Code does.
  */
 import { createMatrixMcpCapabilityRegistry } from "../chat/matrix-mcp-launch.js";
+import type { OpenCodeCodingAgentProviderOptions } from "../coding-agents/opencode-provider.js";
 
 export function createGatewayMatrixMcpCapabilities(env: NodeJS.ProcessEnv) {
   const registry = createMatrixMcpCapabilityRegistry({
@@ -18,5 +19,9 @@ export function createGatewayMatrixMcpCapabilities(env: NodeJS.ProcessEnv) {
     const grant = registry.issue({ owner: { type: "personal", ownerId }, runId, scope });
     return grant ? { token: grant.token, scope, revoke: grant.revoke, renew: () => grant.renew?.() ?? false } : null;
   };
-  return { registry, issueCoreMcpRunCapability };
+  // OpenCode runs for the configured owner only; the registry refuses any other owner.
+  const issueOpenCodeCoreMcpRunCapability: NonNullable<OpenCodeCodingAgentProviderOptions["issueMatrixCoreMcp"]> =
+    ({ runId, sandboxMode }) => env.MATRIX_CLERK_USER_ID
+      ? issueCoreMcpRunCapability(env.MATRIX_CLERK_USER_ID, runId, sandboxMode === "read_only" ? "discovery" : "call") : null;
+  return { registry, issueCoreMcpRunCapability, issueOpenCodeCoreMcpRunCapability };
 }

@@ -213,8 +213,8 @@ export class ChatAgentContext {
     const historyText = needsHistory ? transcript(chatContextMessages(current.messages, current.runs), 12_000) : undefined;
     const chats: ChatContextSnapshot[] = [];
     for (const reference of chatReferences) chats.push(await this.snapshot(owner, reference.id, 8_000, chatId));
-    const memory = agent ? undefined : await this.memoryFor(owner, chatId, current.record.projectId);
-    const context: ChatRunContext | undefined = agent || chats.length || needsHistory || driveReferences.length || memory
+    // Owner memories are not resolved here: this context is stored on the run, and memory is read at dispatch.
+    const context: ChatRunContext | undefined = agent || chats.length || needsHistory || driveReferences.length
       ? ChatRunContextSchema.parse({
           version: 1, requestHash: chatContextRequestHash(input),
           ...(agent ? { agent: {
@@ -226,7 +226,6 @@ export class ChatAgentContext {
           } } : {}),
           chats,
           ...(driveReferences.length ? { drives: driveReferences } : {}),
-          ...(memory ? { memory } : {}),
           ...(needsHistory ? { history: {
             chatId, title: current.record.chat.title,
             throughSeq: current.messages.at(-1)?.seq ?? current.record.chat.messageCount,
@@ -243,11 +242,14 @@ export class ChatAgentContext {
     };
   }
 
-  /** Memory never blocks a run: an unavailable store means the run proceeds without it. */
-  private async memoryFor(owner: ChatOwner, chatId: string, projectId: string | undefined) {
+  /**
+   * Owner memories for one provider call of this chat (WS-5 C3), read now. Memory never blocks a run: an
+   * unavailable store means the run proceeds without it.
+   */
+  async memoryForDispatch(owner: ChatOwner, chatId: string, options?: { recordUsage?: boolean }) {
     if (!this.options.memory) return undefined;
     try {
-      return await this.options.memory.forChat(owner, { chatId, ...(projectId ? { projectId } : {}), shared: false });
+      return await this.options.memory.forRun(structuredClone(owner), chatId, options);
     } catch (error: unknown) {
       console.warn("[chat/context] Memory unavailable:", error instanceof Error ? error.name : "UnknownError");
       return undefined;
@@ -313,6 +315,33 @@ export class ChatAgentContext {
       }
     }
   }
+}
+
+/**
+ * The context one provider call is sent (WS-5 C3): the run's stored context plus the owner memories eligible right
+ * now. Memory text is never stored on the run, whose context is durable and readable with the run, so every
+ * dispatch (first attempt, queued turn, retry, steering restart) resolves again and a memory that was forgotten,
+ * edited or moved out of scope since admission is not sent. Text found in a stored context is discarded. A shared
+ * run, a saved Agent, a recipe bot and a project setup interview receive no owner memory.
+ */
+export async function chatDispatchContext(
+  source: Pick<ChatAgentContext, "memoryForDispatch"> | undefined,
+  owner: ChatOwner,
+  run: { chatId: string; instanceId: string; context?: ChatRunContext },
+  input: { shared: boolean; requestHash: () => string; recordUsage?: boolean },
+): Promise<ChatRunContext | undefined> {
+  let stored = run.context;
+  if (stored?.memory) {
+    const { memory: _admitted, ...rest } = stored;
+    stored = rest;
+  }
+  if (!source || input.shared || stored?.agent || stored?.projectSetupDraft?.mode === "interview"
+    || run.instanceId === MATRIX_BOT_INSTANCE_ID) return stored;
+  const memory = await source.memoryForDispatch(owner, run.chatId, { recordUsage: input.recordUsage });
+  if (!memory) return stored;
+  // Memory is dropped, not the run, when it would push the context past its byte limit.
+  const resolved = ChatRunContextSchema.safeParse({ ...(stored ?? { version: 1, requestHash: input.requestHash(), chats: [] }), memory });
+  return resolved.success ? resolved.data : stored;
 }
 
 export function contextPrompt(prompt: string, context?: ChatRunContext, options?: {
