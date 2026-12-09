@@ -39,8 +39,13 @@ function client(overrides: Partial<AccountPoolClient> = {}): AccountPoolClient &
 describe("AccountPoolCard", () => {
   it("lists members in order and marks a personal subscription manual only", async () => {
     render(<AccountPoolCard client={client()} />);
-    expect(await screen.findByText("Personal · manual only")).toBeTruthy();
-    expect(screen.getAllByRole("listitem").map((row) => row.textContent?.slice(0, 6))).toEqual(["1key-a", "2perso"]);
+    expect(await screen.findByText("Manual only")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByRole("listitem").textContent).toContain("key-a");
+    expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+    const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
+    expect(shared.getAttribute("aria-checked")).toBe("true");
+    expect(shared.hasAttribute("disabled")).toBe(true);
   });
 
   it("shows measured account windows and saves the limit rule for the selected harness", async () => {
@@ -59,23 +64,23 @@ describe("AccountPoolCard", () => {
   });
 
   it("reorders at once and saves with the current revision", async () => {
-    const api = client();
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "personal-max", "key-b"])) });
     render(<AccountPoolCard client={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Move personal-max up" }));
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
     await act(async () => undefined);
-    expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "personal-max" }, { accountRef: "key-a" }] });
+    expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "key-b" }, { accountRef: "personal-max" }, { accountRef: "key-a" }] });
   });
 
   it("keeps the owner's order on a conflict and offers Keep mine / Use theirs", async () => {
-    const api = client({ update: vi.fn().mockRejectedValueOnce(new PoolConflictError()).mockImplementation(async (update: AccountPoolUpdate) => pool(update.baseRevision + 1, update.members.map((m) => m.accountRef))) });
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "key-b"])), update: vi.fn().mockRejectedValueOnce(new PoolConflictError()).mockImplementation(async (update: AccountPoolUpdate) => pool(update.baseRevision + 1, update.members.map((m) => m.accountRef))) });
     render(<AccountPoolCard client={api} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Move personal-max up" }));
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
     expect(await screen.findByText(/Changed on another device/)).toBeTruthy();
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
     fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
     await vi.waitFor(() => expect(screen.queryByText(/Changed on another device/)).toBeNull());
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("personal-max");
+    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
   });
 
   it("waits 5 s before removing, and Undo cancels it", async () => {
