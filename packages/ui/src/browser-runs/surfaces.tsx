@@ -15,9 +15,12 @@ import { useBrowserRunNavigation } from "./run-navigation.js";
 // their live Approve buttons while the new list loads. Without a bound gateway client (connecting, signed
 // out) surfaces say so; product code never falls back to the fixture.
 
-/** Shown while no host has bound the gateway client. */
+/**
+ * Shown while no host has bound the gateway client (connecting, or signed out). It updates by itself when a
+ * client binds, so it asks for nothing.
+ */
 export function BrowserRunsUnavailable() {
-  return <EmptyState icon={Globe} title="Browser use is unavailable" description="Connecting to your computer. Try again in a moment." />;
+  return <EmptyState icon={Globe} title="Browser use is unavailable" description="Not connected to a computer. This updates when Matrix connects." />;
 }
 
 /** Right panel › Agent browser, bound to the shared client. */
