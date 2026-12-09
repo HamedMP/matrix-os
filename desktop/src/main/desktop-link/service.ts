@@ -11,6 +11,7 @@ import {
   DesktopLinkChallengeFrameSchema, DesktopLinkServerFrameSchema, desktopLinkProofMessage,
 } from "@matrix-os/contracts/desktop-link";
 import type { HcSocket } from "@matrix-os/herdr-core-client/client";
+import { TERMINAL_WINDOW_MAX_COMPUTERS } from "../../shared/terminal-window";
 import type { DesktopLinkGrantScope, PairedLinkIdentity } from "../desktop-pairing";
 import { isDesktopPairingRuntimeSlot } from "../desktop-pairing/transport";
 import { createDesktopLinkConsent, type DesktopLinkConsent, type DesktopLinkConsentRequest } from "./consent";
@@ -104,6 +105,7 @@ interface Link {
   state: DesktopLinkState;
   socket: DesktopLinkSocket | null;
   admitted: boolean;
+  stopGeneration: number;
   lastSeen: number;
   failures: number;
   /** When the computer opened its recent streams (rate limit). */
@@ -136,11 +138,14 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
   const events = new EventEmitter();
   // One entry per computer the person switched on, capped by the preference store.
   const links = new Map<string, Link>();
+  // A per-computer Stop also fences enables that have not populated links yet.
+  const pendingEnables = new Map<string, symbol>();
+  let stoppedDuringRestore: Set<string> | undefined;
   let prefs: DesktopLinkPreferences = { computers: {} };
   let disposed = false;
   // Who was signed in when last told: undefined before the first auth notice.
   let signedInAs: string | null | undefined;
-  // Counts Stops and sign-outs, so an enable that was still reading the pairing cannot undo one.
+  // Global Stop and sign-out fence every in-progress enable and startup restore.
   let stops = 0;
   const heartbeat = setInterval(() => sweep(), DESKTOP_LINK_PING_MS);
   heartbeat.unref?.();
@@ -158,6 +163,15 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
   async function savePrefs(next: DesktopLinkPreferences): Promise<void> {
     prefs = next;
     await options.preferences.save(next);
+  }
+
+  function trackedSlots(): Set<string> {
+    return new Set([...links.keys(), ...Object.keys(prefs.computers), ...pendingEnables.keys()]);
+  }
+
+  function canTrack(slot: string): boolean {
+    const tracked = trackedSlots();
+    return tracked.has(slot) || tracked.size < TERMINAL_WINDOW_MAX_COMPUTERS;
   }
 
   function endStream(link: Link, tell: boolean): void {
@@ -196,8 +210,9 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     }
   }
 
-  function canDial(link: Link, generation = stops): boolean {
-    return generation === stops && !disposed && links.get(link.slot) === link && !link.socket && prefs.computers[link.slot]?.enabled === true;
+  function canDial(link: Link, generation = link.stopGeneration): boolean {
+    return generation === link.stopGeneration && !disposed && links.get(link.slot) === link
+      && !link.socket && prefs.computers[link.slot]?.enabled === true;
   }
 
   function scheduleRetry(link: Link, immediately = false): void {
@@ -357,7 +372,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
 
   async function dial(link: Link): Promise<void> {
     if (!canDial(link)) return;
-    const generation = stops;
+    const generation = link.stopGeneration;
     setState(link, link.state === "on" ? "offline" : "connecting");
     let identity: PairedLinkIdentity | null;
     let token: string | null;
@@ -418,7 +433,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     }
     if (code === DESKTOP_LINK_CLOSE.auth) {
       // Recheck refused pairing and back off only while still eligible.
-      const generation = stops;
+      const generation = link.stopGeneration;
       let identity: PairedLinkIdentity | null | undefined;
       try {
         identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS), link.slot);
@@ -459,7 +474,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     let link = links.get(slot);
     if (!link) {
       const created: Link = {
-        slot, computerName, state: "off", socket: null, admitted: false, lastSeen: 0, failures: 0, opens: [], retry: null, stream: null,
+        slot, computerName, state: "off", socket: null, admitted: false, stopGeneration: 0, lastSeen: 0, failures: 0, opens: [], retry: null, stream: null,
         identity: null,
         consent: createDesktopLinkConsent({
           ask: (request, signal) => options.consent.ask(created.computerName, request, signal),
@@ -479,20 +494,40 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     /** Loads saved choices and reconnects every computer that is switched on. */
     async start(): Promise<void> {
       const stopsAtStart = stops;
-      const loadedPrefs = await options.preferences.load();
-      if (disposed || stops !== stopsAtStart) return;
-      prefs = loadedPrefs;
+      const stopped = new Set<string>();
+      stoppedDuringRestore = stopped;
+      try {
+        const loadedPrefs = await options.preferences.load();
+        if (disposed || stops !== stopsAtStart || stoppedDuringRestore !== stopped) return;
+        const computers = { ...prefs.computers };
+        const tracked = trackedSlots();
+        for (const [slot, saved] of Object.entries(loadedPrefs.computers)) {
+          if (!isDesktopPairingRuntimeSlot(slot) || Object.hasOwn(computers, slot)
+            || (!tracked.has(slot) && tracked.size >= TERMINAL_WINDOW_MAX_COMPUTERS)) continue;
+          computers[slot] = saved;
+          tracked.add(slot);
+        }
+        for (const slot of stopped) {
+          const saved = computers[slot];
+          if (saved) computers[slot] = { ...saved, enabled: false };
+        }
+        prefs = { computers };
+      } finally {
+        if (stoppedDuringRestore === stopped) stoppedDuringRestore = undefined;
+      }
+      const persistStopped = stopped.size > 0 ? options.preferences.save(prefs) : undefined;
       for (const [slot, saved] of Object.entries(prefs.computers)) {
-        if (!isDesktopPairingRuntimeSlot(slot)) continue;
+        if (stopped.has(slot) || !isDesktopPairingRuntimeSlot(slot)) continue;
         const link = linkFor(slot, saved.computerName);
         if (saved.enabled) void dial(link);
       }
-      await this.showPaired();
+      if (persistStopped) await persistStopped;
+      else await this.showPaired();
     },
 
     /** Show an already paired device with no saved choice as off. */
     async showPaired(computerName = "Matrix computer", runtimeSlot?: string): Promise<void> {
-      if (runtimeSlot && links.has(runtimeSlot)) return;
+      if (runtimeSlot && (!isDesktopPairingRuntimeSlot(runtimeSlot) || links.has(runtimeSlot) || !canTrack(runtimeSlot))) return;
       const generation = stops;
       let identity: PairedLinkIdentity | null;
       try {
@@ -501,7 +536,8 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
         log(`pairing read failed: ${error instanceof Error ? error.name : "UnknownError"}`);
         return;
       }
-      if (!identity || links.has(identity.runtimeSlot) || disposed || generation !== stops) return;
+      if (!identity || !isDesktopPairingRuntimeSlot(identity.runtimeSlot) || links.has(identity.runtimeSlot)
+        || !canTrack(identity.runtimeSlot) || disposed || generation !== stops) return;
       changed(linkFor(identity.runtimeSlot, computerName.slice(0, 64)));
     },
 
@@ -514,33 +550,48 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     /** Turns on the paired computer after pairing or an explicit user action. */
     async enable(slot: string, computerName: string): Promise<void> {
       if (!isDesktopPairingRuntimeSlot(slot)) throw new DesktopLinkEnableError("denied");
-      // A Stop (or sign-out) while the pairing is read wins: this enable then does nothing.
+      if (!canTrack(slot)) throw new DesktopLinkEnableError("unavailable");
+      const request = Symbol();
+      pendingEnables.set(slot, request);
       const stopsAtStart = stops;
-      let identity: PairedLinkIdentity | null;
+      const current = () => !disposed && stops === stopsAtStart && pendingEnables.get(slot) === request;
       try {
-        identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS), slot);
-      } catch (error: unknown) {
-        log(`pairing read failed: ${error instanceof Error ? error.name : "UnknownError"}`);
-        throw new DesktopLinkEnableError("unavailable");
+        let identity: PairedLinkIdentity | null;
+        try {
+          identity = await options.pairing.linkIdentity(AbortSignal.timeout(HTTP_TIMEOUT_MS), slot);
+        } catch (error: unknown) {
+          if (!current()) return;
+          log(`pairing read failed: ${error instanceof Error ? error.name : "UnknownError"}`);
+          throw new DesktopLinkEnableError("unavailable");
+        }
+        if (!current()) return;
+        if (!identity || identity.runtimeSlot !== slot) throw new DesktopLinkEnableError("not_paired");
+        stoppedDuringRestore?.delete(slot);
+        const link = linkFor(slot, computerName.slice(0, 64));
+        await savePrefs({ computers: { ...prefs.computers, [slot]: {
+          enabled: true, computerName: link.computerName, machineId: identity.machineId, revision: identity.revision,
+        } } });
+        if (!current()) return;
+        link.failures = 0;
+        if (link.retry) { clearTimeout(link.retry); link.retry = null; }
+        if (link.socket) hangUp(link);
+        void dial(link);
+      } finally {
+        if (pendingEnables.get(slot) === request) pendingEnables.delete(slot);
       }
-      if (!identity || identity.runtimeSlot !== slot) throw new DesktopLinkEnableError("not_paired");
-      if (stops !== stopsAtStart || disposed) return;
-      const link = linkFor(slot, computerName.slice(0, 64));
-      await savePrefs({ computers: { ...prefs.computers, [slot]: {
-        enabled: true, computerName: link.computerName, machineId: identity.machineId, revision: identity.revision,
-      } } });
-      if (stops !== stopsAtStart || disposed) return;
-      link.failures = 0;
-      if (link.retry) { clearTimeout(link.retry); link.retry = null; }
-      if (link.socket) hangUp(link);
-      void dial(link);
     },
 
     /** The person switched it off: the link closes now, before the preference is written. */
     async disable(slot: string): Promise<void> {
-      stops += 1;
+      if (!isDesktopPairingRuntimeSlot(slot)) return;
+      pendingEnables.delete(slot);
+      if (stoppedDuringRestore && !stoppedDuringRestore.has(slot)) {
+        if (stoppedDuringRestore.size >= TERMINAL_WINDOW_MAX_COMPUTERS) stoppedDuringRestore = undefined;
+        else stoppedDuringRestore.add(slot);
+      }
       const link = links.get(slot);
       if (link) {
+        link.stopGeneration += 1;
         if (link.retry) { clearTimeout(link.retry); link.retry = null; }
         // Stop: every approval on screen ends, and nothing approved is remembered.
         link.consent.reset();
@@ -567,6 +618,14 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
         log(`Full Access viewer close failed: ${error instanceof Error ? error.name : "UnknownError"}`);
         endStream(link, true);
       }
+    },
+
+    /** The app-menu kill switch: every computer is switched off at once. */
+    async disableAll(): Promise<void> {
+      // The first enable may still be reading its identity before it adds a link.
+      stops += 1;
+      pendingEnables.clear();
+      await Promise.all([...links.keys()].map((slot) => this.disable(slot)));
     },
 
     /** Woke from sleep or the network came back: reconnect now instead of waiting out the backoff. */
@@ -602,6 +661,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
     /** Signed out or the account changed: every link closes, choices are forgotten. */
     async signedOut(): Promise<void> {
       stops += 1;
+      pendingEnables.clear();
       for (const link of links.values()) {
         if (link.retry) { clearTimeout(link.retry); link.retry = null; }
         link.consent.reset();
@@ -615,6 +675,7 @@ export function createDesktopLinkService(options: DesktopLinkServiceOptions) {
 
     dispose(): void {
       disposed = true;
+      pendingEnables.clear();
       clearInterval(heartbeat);
       for (const link of links.values()) {
         if (link.retry) clearTimeout(link.retry);
