@@ -237,3 +237,7 @@ button.mc-choice:disabled { opacity: 0.5; cursor: not-allowed; }
 .mc-share-table td:nth-child(1) { width: 24%; }
 .mc-share-table td:nth-child(3) { width: 92px; }
 .mc-chip .st-dot[data-state="saturated"] { background: var(--studio-status-needs-you); }
+/* 85.7: move cards keep their own height (a failed move is short) and sit 12 px under the Moving heading. */
+.mc-root section[aria-label="Moving"] { gap: var(--studio-space-3); }
+.mc-root section[aria-label="Moving"] .mc-grid-2 { align-items: start; }
+h2.mc-group-label { margin: 0; }
