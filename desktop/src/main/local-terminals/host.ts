@@ -26,7 +26,7 @@ import {
 } from "./hc-events";
 import { prepareChatTerminalProbe } from "./chat-terminal-probe";
 import { openExistingTerminalReader } from "./existing-terminal";
-import { createLocalAgentDetector } from "./agent-detection";
+import { createLocalAgentDetector, type LocalAgentDetection } from "./agent-detection";
 
 const SESSION = "mx";
 // The longest socket herdr-core creates is `<session>.holder.<8 hex>.sock`.
@@ -51,6 +51,10 @@ const AGENT_COMMANDS: Record<LocalTerminalAgent, string> = {
 // `.zshrc` or `.bashrc` apply as in their own terminal, then leaves that shell
 // open, as Herdr does. `$1` is the shell and `$2` the fixed agent command.
 const AGENT_LAUNCHER = '"$1" -l -i -c "$2"; exec "$1" -l';
+// For an agent found only in a version manager's folder (Pi under a non-default
+// fnm Node): that folder goes first on the agent's PATH. The folder travels in
+// the environment, never in the command text.
+const withAgentFolder = (command: string) => `PATH="$MATRIX_AGENT_DIR:$PATH" ${command}`;
 
 export class LocalTerminalFolderError extends Error {
   constructor() { super("terminal folder is not a folder in your home"); this.name = "LocalTerminalFolderError"; }
@@ -100,6 +104,8 @@ export interface LocalTerminalHostOptions {
   runCoreCli?: MachineCoreRunner;
   /** Owns the verified update connection (tests replace it). */
   withUpdateConnection?: WithUpdateConnection;
+  /** Which agents this computer can start, and from where (tests replace it). */
+  detectAgents?: () => Promise<LocalAgentDetection>;
 }
 
 export class LocalTerminalUnknownError extends Error {
@@ -366,13 +372,19 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
     return resolved;
   }
 
-  const detectAgents = createLocalAgentDetector({ shell: options.shell, env: localShellEnv(options.env), extraPath: join(options.dataDir, "bin") });
+  const detectAgents = options.detectAgents
+    ?? createLocalAgentDetector({ shell: options.shell, env: localShellEnv(options.env), home: options.home, extraPath: join(options.dataDir, "bin") });
+  // A failed check starts the agent as before, through the login shell's own PATH.
+  const agentFolder = async (agent: LocalTerminalAgent): Promise<string | undefined> => {
+    try { return (await detectAgents()).folders[agent]; }
+    catch (error: unknown) { console.warn("[local-terminals] agent check failed:", describeError(error)); return undefined; }
+  };
 
   return {
     status: (): LocalTerminalHostStatus => status,
     list: sessions.list,
     /** Which known agents the user's login shell finds, as the agent terminal would. */
-    agents: detectAgents,
+    agents: async () => (await detectAgents()).agents,
 
     /**
      * Starts the user's login shell, or one of the known agents in it, at home or
@@ -389,14 +401,17 @@ export function createLocalTerminalHost(options: LocalTerminalHostOptions, sink:
       }
       const cwd = launch.folder ? await folderUnderHome(launch.folder) : options.home;
       const unset = CORE_ONLY_ENV.flatMap((name) => ["-u", name]);
+      const folder = launch.agent ? await agentFolder(launch.agent) : undefined;
+      const command = launch.agent ? (folder ? withAgentFolder(AGENT_COMMANDS[launch.agent]) : AGENT_COMMANDS[launch.agent]) : undefined;
       return sessions.run({
-        argv: launch.agent
-          ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, AGENT_COMMANDS[launch.agent]]
+        argv: command
+          ? ["/usr/bin/env", ...unset, "/bin/sh", "-c", AGENT_LAUNCHER, "matrix-agent", options.shell, command]
           : ["/usr/bin/env", ...unset, options.shell, "-l"],
         cwd,
         ...(launch.agent ? { labels: { "matrix.agent": launch.agent } } : {}),
         env: { TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "MatrixOS",
-          PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}` },
+          PATH: `${join(options.dataDir, "bin")}:${options.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
+          ...(folder ? { MATRIX_AGENT_DIR: folder } : {}) },
         size,
         no_parent: true,
         no_notify: true,

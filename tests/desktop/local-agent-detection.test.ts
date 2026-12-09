@@ -4,15 +4,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLocalAgentDetector } from "@desktop/main/local-terminals/agent-detection";
 
-function detector(stdout: string | Error, now = { t: 0 }) {
+// A fake home: directory listings and executable files under it.
+function fakeHome(tree: Record<string, string[]> = {}, executables: string[] = []) {
+  return {
+    list: vi.fn(async (dir: string) => tree[dir] ?? []),
+    isExecutable: vi.fn(async (file: string) => executables.includes(file)),
+  };
+}
+
+function detector(stdout: string | Error, now = { t: 0 }, home = fakeHome()) {
   const run = vi.fn(async (_shell: string, _args: string[], _options: { env: Record<string, string>; timeoutMs: number; maxOutputBytes: number }) => {
     if (stdout instanceof Error) throw stdout;
     return stdout;
   });
-  const detect = createLocalAgentDetector({
-    shell: "/bin/zsh", env: { PATH: "/usr/bin:/bin", HOME: "/Users/me" }, extraPath: "/app/bin", run, now: () => now.t,
+  const detector = createLocalAgentDetector({
+    shell: "/bin/zsh", env: { PATH: "/usr/bin:/bin", HOME: "/Users/me" }, home: "/Users/me", extraPath: "/app/bin", run, now: () => now.t, ...home,
   });
-  return { detect, run, now };
+  return { detect: async () => (await detector()).agents, detector, run, now, home };
 }
 
 describe("This Mac agent detection", () => {
@@ -53,5 +61,38 @@ describe("This Mac agent detection", () => {
     await expect(detect()).rejects.toThrow();
     await expect(detect()).rejects.toThrow();
     expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  // Pi installed under fnm Node 24.13.1 while the default is 24.18.0: the shell can't find it.
+  it("finds an agent the shell misses in a version manager's bin folder, newest Node first", async () => {
+    const fnm = "/Users/me/.local/share/fnm/node-versions";
+    const home = fakeHome(
+      { [fnm]: ["v24.9.0", "v24.13.1", "v24.18.0", ".DS_Store"] },
+      [`${fnm}/v24.9.0/installation/bin/pi`, `${fnm}/v24.13.1/installation/bin/pi`],
+    );
+    const { detector: detect } = detector("matrix-agent:opencode\n", { t: 0 }, home);
+    await expect(detect()).resolves.toEqual({
+      agents: { claude: false, codex: false, opencode: true, pi: true },
+      folders: { pi: `${fnm}/v24.13.1/installation/bin` },
+    });
+  });
+
+  it("looks only in the allowlisted folders under home", async () => {
+    const home = fakeHome({}, []);
+    const { detector: detect } = detector("", { t: 0 }, home);
+    await detect();
+    const looked = [...home.list.mock.calls.map(([dir]) => dir), ...home.isExecutable.mock.calls.map(([file]) => file)];
+    expect(looked.length).toBeGreaterThan(0);
+    for (const path of looked) expect(path.startsWith("/Users/me/")).toBe(true);
+    expect(looked.some((path) => path.includes(".nvm/versions/node"))).toBe(true);
+    expect(looked.some((path) => path.includes(".volta/bin"))).toBe(true);
+  });
+
+  it("does not search when the shell already finds every agent", async () => {
+    const home = fakeHome();
+    const { detector: detect } = detector("matrix-agent:claude\nmatrix-agent:codex\nmatrix-agent:opencode\nmatrix-agent:pi\n", { t: 0 }, home);
+    await expect(detect()).resolves.toEqual({ agents: { claude: true, codex: true, opencode: true, pi: true }, folders: {} });
+    expect(home.list).not.toHaveBeenCalled();
+    expect(home.isExecutable).not.toHaveBeenCalled();
   });
 });
