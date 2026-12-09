@@ -1,5 +1,5 @@
 import { Laptop, Monitor, Server } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useClient } from "@/platform/client";
 import type { SurfaceProps } from "@/platform/feature";
 import { shellContext } from "@/platform/shell-context";
@@ -13,7 +13,7 @@ import { FindBar } from "./FindBar";
 import { hintKeys } from "./hints";
 import { FIXTURE_FACTS, FIXTURE_SCREENS, fixtureLayout } from "./fixtures";
 import { TERMINAL_KEYS } from "./keymap";
-import { dividers, leafRects, leaves, setSizes, type DividerSpec, type PaneLayout, type PaneLeaf, type Rect } from "./layout";
+import { dividers, leafRects, leaves, moveLeaf, nearestEdge, setSizes, type Direction, type DividerSpec, type PaneLayout, type PaneLeaf, type Rect } from "./layout";
 import { agentOf, displayPath, factsKey, statusOf, type TerminalFacts } from "./model";
 import { PaneMenu } from "./PaneMenu";
 import { useTerminals } from "./store";
@@ -179,6 +179,11 @@ function Divider({ tabId, spec, size }: { tabId: string; spec: DividerSpec; size
 
 const KIND_ICON = { cloud: Monitor, "this-mac": Laptop, ssh: Server, "offline-laptop": Laptop } as const;
 
+/** The pane whose header is being dragged (dataTransfer can't be read during dragover). */
+let paneDrag: { tabId: string; leafId: string } | null = null;
+const ZONE_LABEL: Record<Direction, string> = { left: "Split left", right: "Split right", up: "Split up", down: "Split down" };
+const ZONE_RECT: Record<Direction, string> = { left: "inset-y-0 left-0 w-1/2", right: "inset-y-0 right-0 w-1/2", up: "inset-x-0 top-0 h-1/2", down: "inset-x-0 bottom-0 h-1/2" };
+
 function Pane({ leaf, tabId, focused, single, active, priority, fixture, renaming, hidden, zoomed, style }: {
   leaf: PaneLeaf; tabId: string; focused: boolean; single: boolean; active: boolean; priority: number; fixture: boolean; renaming: boolean; hidden: boolean; zoomed: boolean;
   style: { left: number; top: number; width: number; height: number };
@@ -195,6 +200,12 @@ function Pane({ leaf, tabId, focused, single, active, priority, fixture, renamin
   const path = sample?.path ?? (facts ? displayPath(facts.cwd) : "");
   const machineState: MachineState = computer?.health === "offline" ? "offline" : computer?.health === "reconnecting" ? "reconnecting" : "connected";
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [zone, setZone] = useState<Direction | null>(null);
+  const dropTarget = (event: DragEvent<HTMLElement>): Direction | null => {
+    if (!paneDrag || paneDrag.tabId !== tabId || paneDrag.leafId === leaf.id) return null;
+    const rect = event.currentTarget.getBoundingClientRect();
+    return nearestEdge((event.clientX - rect.left) / Math.max(1, rect.width), (event.clientY - rect.top) / Math.max(1, rect.height));
+  };
 
   // A pane on screen gets a live attachment; a warm tab's panes keep theirs.
   useEffect(() => {
@@ -215,8 +226,36 @@ function Pane({ leaf, tabId, focused, single, active, priority, fixture, renamin
       style={{ ...style, display: hidden ? "none" : "flex" }}
       onScroll={(event) => { event.currentTarget.scrollTop = 0; }}
       onContextMenu={(event) => { event.preventDefault(); paneActions.focus(tabId, leaf.id); setMenu({ x: event.clientX, y: event.clientY }); }}
+      onDragOver={(event) => {
+        const edge = dropTarget(event);
+        if (!edge) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        if (edge !== zone) setZone(edge);
+      }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setZone(null); }}
+      onDrop={(event) => {
+        const edge = dropTarget(event);
+        setZone(null);
+        if (!edge || !paneDrag) return;
+        event.preventDefault();
+        const moved = paneDrag.leafId;
+        paneDrag = null;
+        update(tabId, (layout) => moveLeaf(layout, moved, leaf.id, edge));
+      }}
     >
-      <div onMouseDown={() => paneActions.focus(tabId, leaf.id)} onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; useTerminals.setState({ renaming: leaf.id }); }}>
+      <div
+        draggable={!single && !renaming}
+        onDragStart={(event) => {
+          if ((event.target as HTMLElement).closest("button,input")) { event.preventDefault(); return; }
+          paneDrag = { tabId, leafId: leaf.id };
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", name);
+        }}
+        onDragEnd={() => { paneDrag = null; }}
+        onMouseDown={() => paneActions.focus(tabId, leaf.id)}
+        onDoubleClick={(event) => { if ((event.target as HTMLElement).closest("button")) return; useTerminals.setState({ renaming: leaf.id }); }}
+      >
         <PaneHeader
           focused={focused || single}
           zoomed={zoomed}
@@ -235,6 +274,11 @@ function Pane({ leaf, tabId, focused, single, active, priority, fixture, renamin
         />
       </div>
       <XtermSlot leaf={leaf} tabId={tabId} focused={focused} active={active && !hidden} fixture={fixtureScreen} />
+      {zone ? (
+        <div aria-hidden className={`pointer-events-none absolute z-10 flex items-center justify-center rounded-md border border-tint-text-info bg-tint-info ${ZONE_RECT[zone]}`}>
+          <span className="type-small-medium text-tint-text-info">{ZONE_LABEL[zone]}</span>
+        </div>
+      ) : null}
       {menu ? <PaneMenu tabId={tabId} leafId={leaf.id} at={menu} onClose={() => setMenu(null)} /> : null}
     </section>
   );

@@ -103,6 +103,44 @@ export function removeLeaf(layout: PaneLayout, leafId: string): PaneLayout | nul
   return { root, focused, zoomed: layout.zoomed === leafId ? null : layout.zoomed };
 }
 
+/**
+ * Drag to rearrange (spec 2706 "Panes"): takes `leafId` out and puts it on the `edge` side of
+ * `ontoId`, splitting that pane. The moved leaf keeps its id (its terminal stays attached) and
+ * takes focus. Dropping a pane on itself changes nothing.
+ */
+export function moveLeaf(layout: PaneLayout, leafId: string, ontoId: string, edge: Direction): PaneLayout {
+  if (leafId === ontoId) return layout;
+  const moving = findLeaf(layout, leafId);
+  if (!moving || !findLeaf(layout, ontoId)) return layout;
+  const removed = removeLeaf(layout, leafId);
+  if (!removed) return layout;
+  const axis: Axis = edge === "left" || edge === "right" ? "row" : "column";
+  const before = edge === "left" || edge === "up";
+  const visit = (node: PaneNode): PaneNode => {
+    if (node.kind === "leaf") {
+      if (node.id !== ontoId) return node;
+      return { kind: "split", id: newPaneId("s"), axis, children: before ? [moving, node] : [node, moving], sizes: [0.5, 0.5] };
+    }
+    const index = node.children.findIndex((child) => child.kind === "leaf" && child.id === ontoId);
+    if (index !== -1 && node.axis === axis) {
+      const children = [...node.children];
+      children.splice(before ? index : index + 1, 0, moving);
+      const sizes = [...node.sizes];
+      const half = (sizes[index] ?? 0) / 2;
+      sizes.splice(index, 1, half, half);
+      return { ...node, children, sizes: normalize(sizes) };
+    }
+    return { ...node, children: node.children.map(visit) };
+  };
+  return { root: visit(removed.root), focused: leafId, zoomed: null };
+}
+
+/** The edge of a pane nearest a point (fractions 0..1 across it), for the drop zone. */
+export function nearestEdge(x: number, y: number): Direction {
+  const distances: Array<[Direction, number]> = [["left", x], ["right", 1 - x], ["up", y], ["down", 1 - y]];
+  return distances.reduce((best, next) => (next[1] < best[1] ? next : best))[0];
+}
+
 export interface Rect { x: number; y: number; w: number; h: number }
 
 /** Each leaf's rectangle in a unit square, for directional focus and swap. */

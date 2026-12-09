@@ -9,6 +9,7 @@ import { focusedLeaf, type Direction } from "./layout";
 import { AgentMenu } from "./AgentMenu";
 import { TerminalPicker } from "./Picker";
 import { useTerminalRows } from "./sessions";
+import { cycleTerminal } from "./nav";
 import { useTerminals } from "./store";
 import { TerminalKeys } from "./TerminalKeys";
 import { TerminalSurface } from "./TerminalSurface";
@@ -48,8 +49,8 @@ const commands: CommandDefinition[] = [
     run: (ctx) => (isTerminalTab(ctx.activeTab) && layoutOf(ctx.activeTab) ? splitPane(ctx, ctx.activeTab.id, "down") : undefined),
   },
   { id: "terminal.zoom", title: "Zoom pane", keys: TERMINAL_KEYS.zoom, group: "Panes", enabled: onTerminal, run: withTab(paneActions.zoom) },
-  { id: "terminal.next-pane", title: "Next pane", keys: TERMINAL_KEYS.nextPane, group: "Panes", enabled: onTerminal, run: withTab((tabId) => paneActions.cycle(tabId, 1)) },
-  { id: "terminal.previous-pane", title: "Previous pane", keys: TERMINAL_KEYS.previousPane, group: "Panes", enabled: onTerminal, run: withTab((tabId) => paneActions.cycle(tabId, -1)) },
+  { id: "terminal.next-pane", title: "Next terminal", keys: TERMINAL_KEYS.nextPane, group: "Terminals", run: (ctx) => cycleTerminal(ctx, 1) },
+  { id: "terminal.previous-pane", title: "Previous terminal", keys: TERMINAL_KEYS.previousPane, group: "Terminals", run: (ctx) => cycleTerminal(ctx, -1) },
   ...DIRECTIONS.map((direction): CommandDefinition => ({
     id: `terminal.focus-${direction}`, title: `Focus pane ${direction}`, keys: TERMINAL_KEYS.focus(direction), group: "Panes", hidden: true, enabled: onTerminal,
     run: withTab((tabId) => paneActions.focusDirection(tabId, direction)),
