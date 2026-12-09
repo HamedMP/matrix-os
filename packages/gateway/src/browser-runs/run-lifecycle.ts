@@ -113,6 +113,13 @@ export class BrowserRunLifecycle {
    */
   async gateRiskyStep(runId: string, input: RiskyStepInput): Promise<GateVerdict> {
     return this.db.transaction().execute(async (trx): Promise<GateVerdict> => {
+      // Lock order matches setAccess (access row, then runs), so an action check never deadlocks with
+      // the owner turning access off. A run's computer never changes, so the unlocked read is safe.
+      const computer = (await sql<{ computer_id: string }>`SELECT computer_id FROM browser_runs WHERE run_id = ${runId}`.execute(trx)).rows[0];
+      if (!computer) throw new BrowserRunsError("not_found");
+      // Every action re-reads the computer's access: once it is off (or the row is gone) nothing runs.
+      const access = (await sql<{ state: string; mode: string }>`
+        SELECT state, mode FROM browser_agent_access WHERE computer_id = ${computer.computer_id} FOR SHARE`.execute(trx)).rows[0];
       const row = (await sql<Row>`SELECT * FROM browser_runs WHERE run_id = ${runId} FOR UPDATE`.execute(trx)).rows[0];
       if (!row) throw new BrowserRunsError("not_found");
       const run = toRun(row);
@@ -121,10 +128,10 @@ export class BrowserRunLifecycle {
         throw new BrowserRunsError("invalid_action");
       }
       if (run.state !== "browsing") throw new BrowserRunsError("invalid_action");
+      if (access?.state !== "allowed") throw new BrowserRunsError("no_access");
       let riskClass = input.riskClass;
       if (riskClass === null) {
-        const mode = (await sql<{ mode: string }>`SELECT mode FROM browser_agent_access WHERE computer_id = ${run.computerId}`.execute(trx)).rows[0]?.mode;
-        if (mode !== "every_action") return { kind: "allow" };
+        if (access.mode !== "every_action") return { kind: "allow" };
         riskClass = "unknown";
       }
       if (row.decision_digest === input.actionDigest && row.decision_consumed === false
@@ -133,12 +140,14 @@ export class BrowserRunLifecycle {
         return row.decision === "allow" ? { kind: "allow" } : { kind: "denied" };
       }
       const handoff = HANDOFF_RISK_CLASSES.includes(riskClass);
+      // "Before every action": standing grants and pre-approvals don't apply; every action is asked.
+      const standing = !handoff && access.mode !== "every_action";
       const chatId = run.actor.kind === "swarm_child" ? null : run.actor.chatId ?? null;
-      if (!handoff && chatId && !(NO_CHAT_GRANT_RISK_CLASSES as readonly BrowserRiskClass[]).includes(riskClass)) {
+      if (standing && chatId && !(NO_CHAT_GRANT_RISK_CLASSES as readonly BrowserRiskClass[]).includes(riskClass)) {
         const grant = await sql`SELECT 1 FROM browser_run_chat_grants WHERE chat_id = ${chatId} AND origin = ${input.origin} AND risk_class = ${riskClass}`.execute(trx);
         if (grant.rows.length > 0) return { kind: "allow" };
       }
-      if (!handoff && run.actor.kind === "rabbit" && run.actor.routineId && run.actor.routineRevision !== undefined
+      if (standing && run.actor.kind === "rabbit" && run.actor.routineId && run.actor.routineRevision !== undefined
         && (PREAPPROVABLE_RISK_CLASSES as readonly string[]).includes(riskClass)) {
         const pre = await sql<Row>`
           SELECT max_amount_minor, currency FROM browser_routine_preapprovals

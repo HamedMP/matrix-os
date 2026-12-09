@@ -14,6 +14,8 @@ export interface RunCardProps {
   onAction?: (action: RunCardAction, run: BrowserRun) => void;
   /** Actions this host cannot perform (no Browser tab, no retry path): hidden rather than inert. */
   omit?: readonly RunCardAction[];
+  /** False where the host can't open the run's window: Take control is hidden and hand-offs offer Skip. */
+  canTakeControl?: boolean;
 }
 
 function cardTitle(run: BrowserRun): string {
@@ -30,11 +32,11 @@ function cardWhere(run: BrowserRun): string {
  * Figma `Browser/Run card` `3272:205142`: one agent browser run, inline in a chat thread, rabbit Activity,
  * the overlay or a swarm list. Head (title, where, state pill), live view, then the foot line and actions.
  */
-export function RunCard({ run, computerOnline, busy, frameUrl, onAction, omit }: RunCardProps) {
-  const copy = runCardCopy(run, { computerOnline });
+export function RunCard({ run, computerOnline, busy, frameUrl, onAction, omit, canTakeControl = true }: RunCardProps) {
+  const copy = runCardCopy(run, { computerOnline, canTakeControl });
   const hidden = omit && omit.length > 0 ? new Set(omit) : null;
   return (
-    <article className="bu-card" data-testid="browser-run-card" data-state={run.state} data-attention={copy.attention ? "true" : undefined} aria-label={cardTitle(run)}>
+    <article className="bu-card ph-no-capture" data-testid="browser-run-card" data-state={run.state} data-attention={copy.attention ? "true" : undefined} aria-label={cardTitle(run)}>
       <div className="bu-head">
         <Globe aria-hidden strokeWidth={1.75} />
         <div className="bu-head-text">

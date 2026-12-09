@@ -44,8 +44,13 @@ export function desktopTrafficLights(): "native" | "none" {
 
 let registryLookup: RegistryFlagLookup | null = null;
 
+/** The renderer's one registry flag lookup, for registrations made outside React. */
+export function desktopRegistryFlagLookup(): RegistryFlagLookup {
+  registryLookup ??= createRegistryFlagLookup(createDesktopFeatureFlagSource(), LOCAL_FLAG_OVERRIDES);
+  return registryLookup;
+}
+
 /** Per-flag lookup for registry entries owned by other workstreams: hidden when off, follows PostHog. */
 export function useDesktopFlagLookup(): (flag: string) => boolean {
-  registryLookup ??= createRegistryFlagLookup(createDesktopFeatureFlagSource(), LOCAL_FLAG_OVERRIDES);
-  return useRegistryFlagLookup(registryLookup);
+  return useRegistryFlagLookup(desktopRegistryFlagLookup());
 }
