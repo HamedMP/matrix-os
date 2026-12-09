@@ -49,18 +49,22 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { cb(0); return 0; });
   useTabs.setState({ tabs: [], activeTabId: null });
+  useStudioTabsView.setState({ paletteOpen: false });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("Electron Studio root", () => {
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
-    const { registerTabSurface, tabSurfaces } = await import("@matrix-os/ui/studio");
-    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
+    const { registerRailItem, registerStudioBuiltins, registerTabSurface, railItems, STUDIO_RAIL_ICONS, tabSurfaces } = await import("@matrix-os/ui/studio");
+    registerStudioBuiltins();
+    if (!railItems.get("page-rail")) registerRailItem({ id: "page-rail", label: "Page rail", icon: STUDIO_RAIL_ICONS.agents });
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", railId: "page-rail", page: true, component: () => null });
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
     const first = useTabs.getState().activeTabId;
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     const shell = () => document.querySelector(".st-shell");
+    const railButton = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
     const openPage = () => act(() => {
       useTabs.getState().openTab({ kind: "studio", title: "Page test", studioRef: { kind: "builtin", computerId: "local", path: "__page-test__" } });
       activateStudioTab(useTabs.getState().activeTabId!);
@@ -68,6 +72,9 @@ describe("Electron Studio root", () => {
     openPage();
     expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
     expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    // QA receipt (fid-polish 5a15ef5): the rail kept Studio current on the Agents page; the page's rail is current.
+    expect(railButton("Page rail")).toHaveAttribute("aria-current", "page");
+    expect(railButton("Studio")).not.toHaveAttribute("aria-current");
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useTabs.getState().activeTabId).toBe(first);
     expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
@@ -80,10 +87,33 @@ describe("Electron Studio root", () => {
 
   it("shows Nothing open with actions and no spinner when no tab is open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
+    const home = screen.getByRole("region", { name: /Nothing open in/ });
+    // The sidebar's Chats header also offers New chat (Figma 3b.2); these are the empty state's own actions.
+    expect(within(home).getByRole("button", { name: /New chat/ })).toBeInTheDocument();
+    expect(within(home).getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
+  });
+
+  // Integration lead (3b.9–3b.11 on e500): ⌘K in Studio opened the legacy Desktop palette ("Type a command or
+  // search…", All/Apps/Actions tabs). Studio shows its own palette: open tabs under Recent, Studio commands under Actions.
+  it("⌘K in Studio opens the Studio palette with open tabs and registered commands, and a second ⌘K closes it", async () => {
+    const { registerStudioCommand } = await import("@matrix-os/ui/studio");
+    const run = vi.fn();
+    const undo = registerStudioCommand({ id: "test.palette.cmd", title: "Open Team", group: "Go to", run });
+    try {
+      useTabs.getState().openTab({ kind: "terminal", title: "fix-ci · claude", sessionName: "tws_0123:t1" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      act(() => { runStudioShortcut("nav.palette"); });
+      const input = screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" });
+      expect(screen.queryByPlaceholderText("Type a command or search…")).toBeNull();
+      expect(screen.getByRole("option", { name: /fix-ci · claude/ })).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "team" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(run).toHaveBeenCalledTimes(1);
+      act(() => { runStudioShortcut("nav.palette"); });
+      act(() => { runStudioShortcut("nav.palette"); });
+      expect(screen.queryByRole("combobox", { name: "Search terminals, chats, files and actions" })).toBeNull();
+    } finally { undo(); }
   });
 
   // Fault (D38): the Chat tab rendered WorkTab with no chrome host, so it showed the legacy Chat
@@ -254,7 +284,7 @@ describe("Electron Studio root", () => {
 
   it("new chat takes focus from Studio chrome, preserving text entry outside the pane", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    const button = screen.getByRole("button", { name: "New chat" });
+    const button = within(screen.getByRole("region", { name: /Nothing open in/ })).getByRole("button", { name: "New chat" });
     button.focus();
     act(() => { runStudioShortcut("tabs.new-context"); });
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Chat input" }));
@@ -285,7 +315,9 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("a");
     act(() => { runStudioShortcut("tabs.close"); });
     expect(useTabs.getState().tabs.map((t) => t.title)).toEqual(["b"]);
-    expect(runStudioShortcut("nav.palette")).toBe(false);
+    // ⌘K is Studio's own palette now (3b.9); the legacy Desktop palette no longer takes it while Studio is shown.
+    act(() => { expect(runStudioShortcut("nav.palette")).toBe(true); });
+    expect(useStudioTabsView.getState().paletteOpen).toBe(true);
   });
 
   it("does not take Desktop shortcuts once Studio unmounts", () => {
@@ -369,7 +401,7 @@ describe("Electron Studio root", () => {
   it("New chat opens a draft; Customize in Settings asks for Shortcuts", async () => {
     const { useUi } = await import("@desktop/renderer/src/stores/ui");
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    fireEvent.click(within(screen.getByRole("region", { name: /Nothing open in/ })).getByRole("button", { name: /New chat/ }));
     const chat = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
     expect(chat?.chatView).toBe("draft");
     fireEvent.keyDown(window, { key: "?" });
@@ -529,12 +561,19 @@ describe("Electron Studio root", () => {
         let pending: Promise<void> = Promise.resolve();
         act(() => { pending = openNewStudioTerminal(); });
         act(() => { activateStudioTab(first); });
+        // UI review (86f09e597b nit): the late terminal must never be the active tab, not even for one store update,
+        // or a subscriber (the shared pane-focus hook) could act on it.
+        const activeSeen: Array<string | null> = [];
+        const stop = useTabs.subscribe((state) => { activeSeen.push(state.activeTabId); });
         await act(async () => {
           finish({ name: "tws_0123:t7", subtitle: "shell 7", workspaceId: "tws_0123", tabId: "t7", revision: 1, workspaceRevision: 1, cwd: "~" });
           await pending;
         });
+        stop();
+        const terminal = useTabs.getState().tabs.find((t) => t.sessionName === "tws_0123:t7");
+        expect(terminal).toBeDefined();
+        expect(activeSeen).not.toContain(terminal!.id);
         expect(useTabs.getState().activeTabId).toBe(first);
-        expect(useTabs.getState().tabs.some((t) => t.sessionName === "tws_0123:t7")).toBe(true);
       } finally { restore(); }
     });
 

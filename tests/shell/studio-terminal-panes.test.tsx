@@ -10,12 +10,12 @@ import type { TerminalPaneAction } from "@matrix-os/contracts";
 
 vi.mock("@clerk/nextjs", () => { const getToken = async () => null; return { useAuth: () => ({ getToken, userId: "fixture-owner", sessionId: "fixture-session" }) }; });
 
-const grid = vi.hoisted(() => ({ props: [] as Array<{ paneTree: PaneTreeLike; focusedPaneId?: string | null }>, run: [] as Array<RunPaneAction | null> }));
+const grid = vi.hoisted(() => ({ props: [] as Array<{ paneTree: PaneTreeLike; focusedPaneId?: string | null; zoomedPaneId?: string | null }>, run: [] as Array<RunPaneAction | null> }));
 type RunPaneAction = (paneId: string, action: TerminalPaneAction) => void;
 type PaneTreeLike = { type: "pane"; id: string; sessionId?: string; cwd: string } | { type: "split"; direction: string; children: [PaneTreeLike, PaneTreeLike] };
 
 vi.mock("../../shell/src/components/terminal/PaneGrid.js", () => ({
-  PaneGrid: (props: { paneTree: PaneTreeLike; focusedPaneId?: string | null }) => {
+  PaneGrid: (props: { paneTree: PaneTreeLike; focusedPaneId?: string | null; zoomedPaneId?: string | null }) => {
     grid.props.push(props);
     grid.run.push(useContext(StudioClientPaneActionsContext));
     return <div data-testid="terminal-pane-grid" />;
@@ -138,10 +138,13 @@ describe("Studio Terminal tab panes run on the client pane tree", () => {
     expect(grid.props.at(-1)!.focusedPaneId).toBe(paneId);
     act(() => lastRun()!(added, { type: "fullscreen" }));
     await settle();
-    expect(lastTree()).toMatchObject({ type: "pane", id: added });
+    // Zoom keeps the whole tree mounted (Herdr parity) and names the pane shown over the others.
+    expect(lastTree()).toEqual(split);
+    expect(grid.props.at(-1)!.zoomedPaneId).toBe(added);
     act(() => lastRun()!(added, { type: "fullscreen" }));
     await settle();
     expect(lastTree()).toEqual(split);
+    expect(grid.props.at(-1)!.zoomedPaneId).toBeNull();
   });
 
   it("the pane menu's dispatched actions reach the client tree through the pane's controls", async () => {

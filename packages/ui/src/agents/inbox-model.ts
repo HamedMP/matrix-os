@@ -196,9 +196,13 @@ export function formatAge(iso: string, now: number): string {
   return `${Math.floor(elapsed / (24 * 60 * MINUTE))}d`;
 }
 
+/** The one "just now" rule: formatAge's "now" reads "just now", anything else "<age> ago" (never "now ago"). */
+export function agoText(age: string): string {
+  return age === "now" ? "just now" : `${age} ago`;
+}
+
 export function inboxLastSeen(timestamp: number, now: number): string {
-  const age = formatAge(new Date(timestamp).toISOString(), now);
-  return age === "now" ? "Last seen just now" : `Last seen ${age} ago`;
+  return `Last seen ${agoText(formatAge(new Date(timestamp).toISOString(), now))}`;
 }
 
 /** Applies a node from the list or the stream; an older revision never overwrites a newer one. */
@@ -219,6 +223,6 @@ export function applyNodeList(state: ComputerInboxState, nodes: readonly AgentNo
 export function runningInventory(computers: readonly ComputerInboxState[]) {
   const unavailable = computers.filter((computer) => computer.nodesStatus === "error" || computer.connection === "offline" || computer.connection === "reconnecting");
   const complete = computers.length > 0 && unavailable.length === 0 && computers.every((computer) => computer.nodesStatus === "ready");
-  const count = complete ? computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0) : null;
-  return { count, unavailable };
+  const shown = computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0);
+  return { count: complete ? shown : null, shown, unavailable };
 }

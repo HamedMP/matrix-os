@@ -10,7 +10,7 @@ import { clampPaneSplit } from "../model/layout.js";
 import { ComputerRow } from "./SidebarRows.js";
 import { assignComputerIdentities, type ComputerIdentity } from "../computers/computer-identity.js";
 import { SectionHeader } from "./SectionHeader.js";
-import { SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
+import { SIDEBAR_ROW_HEIGHT, SidebarTree, type SidebarTreeProps } from "./SidebarTree.js";
 import { EmptyState } from "./EmptyState.js";
 
 /** The top pane scrolls after 6 computer rows (Figma "many computers" `3194:179399`). */
@@ -31,6 +31,8 @@ export interface StudioSidebarProps extends Omit<SidebarTreeProps, "rows"> {
   onUseThisMac?: () => void;
   onSignIn?: () => void;
   onNew?: () => void;
+  /** The Chats header's "+" (Figma 3b.2); without it the header offers only Filter. */
+  onNewChat?: () => void;
   /** Rendered between the bottom pane header and the tree (setup checklist, banners). */
   notice?: ReactNode;
 }
@@ -148,7 +150,7 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
  * no computers (card), signed out (This Mac and SSH only + "Add a Matrix computer").
  */
 export function StudioSidebar(props: StudioSidebarProps) {
-  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, ...tree } = props;
+  const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, onNewChat, notice, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Computer identity (Figma section 89): the same deterministic marks the tabs use, only with several computers.
@@ -159,6 +161,9 @@ export function StudioSidebar(props: StudioSidebarProps) {
   const selected = computers.find((c) => c.id === selection);
   // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
   const focusSearch = () => searchRef.current?.focus();
+  const firstSection = rows.findIndex((row) => row.type === "section");
+  const treeRows = firstSection < 0 ? rows : rows.slice(0, firstSection);
+  const dockRows = firstSection < 0 ? [] : rows.slice(firstSection);
   return (
     <div className="st-sidebar" ref={container}>
       <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
@@ -182,7 +187,14 @@ export function StudioSidebar(props: StudioSidebarProps) {
         />
         {notice}
         {/* Figma 3b.13: "+" sits on each computer row; a host without per-computer targeting gets its New there. */}
-        <SidebarTree rows={rows} {...tree} onNewInComputer={tree.onNewInComputer ?? (onNew ? () => onNew() : undefined)} />
+        <SidebarTree rows={treeRows} {...tree} label="Sessions by computer" onNewInComputer={tree.onNewInComputer ?? (onNew ? () => onNew() : undefined)} />
+        {/* Figma 3b.2: Pinned and Chats dock at the bottom with their own scroll, so chat history stays reachable. */}
+        <div className="st-sidebar-dock">
+          <SidebarTree rows={dockRows} {...tree} label="Chats" initialHeight={dockRows.length * SIDEBAR_ROW_HEIGHT} sectionActions={tree.sectionActions ?? ((section) => (section === "chats" ? <>
+            <IconButton icon={ListFilter} label="Filter chats" onClick={focusSearch} />
+            {onNewChat ? <IconButton icon={Plus} label="New chat" onClick={onNewChat} /> : null}
+          </> : null))} />
+        </div>
       </div>
     </div>
   );

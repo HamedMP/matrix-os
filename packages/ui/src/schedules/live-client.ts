@@ -9,6 +9,7 @@ import {
 } from "@matrix-os/contracts/schedules";
 import { StudioGatewayError, type StudioScheduleGateway } from "@matrix-os/client";
 import { scheduleTemplates } from "./schedule-templates.js";
+import { nextCronOccurrence } from "./schedule-time.js";
 
 /**
  * Studio Schedules on real data (Figma 3e.1–3e.4), through `@matrix-os/client`'s schedule gateway:
@@ -23,6 +24,8 @@ export interface LiveScheduleClientOptions {
   computer: ScheduleComputer;
   /** Zone shown for cron jobs saved without one (they run in the server's zone). */
   fallbackTimeZone?: string;
+  /** Clock for the Next column; tests pin it. */
+  now?: () => Date;
 }
 
 const ROUTINE_PAGES = 3;
@@ -41,6 +44,7 @@ const CronJobSchema = z.object({
   ]),
   createdAt: z.string().max(64),
   lastRunAt: z.string().max(64).optional(),
+  paused: z.boolean().optional(),
 });
 type CronJob = z.infer<typeof CronJobSchema>;
 
@@ -62,6 +66,18 @@ function fireRun(fire: FireView, item: BotRoutineCenterItem, computer: ScheduleC
 export function createLiveScheduleClient(options: LiveScheduleClientOptions): ScheduleClient {
   const { computer, gateway } = options;
   const zone = options.fallbackTimeZone ?? "UTC";
+  const now = options.now ?? (() => new Date());
+  /** Gateway cron reports no per-job next run; derive it from the expression (or interval / one-time instant). */
+  function cronNext(job: CronJob, trigger: ScheduleTrigger): string | null {
+    if (job.paused === true) return null;
+    if (trigger.kind === "cron") return nextCronOccurrence(trigger.expr, trigger.tz, now());
+    if (trigger.kind === "once") return new Date(trigger.at).getTime() > now().getTime() ? trigger.at : null;
+    if (trigger.kind === "interval") {
+      const anchor = new Date(job.lastRunAt ?? job.createdAt).getTime();
+      return Number.isFinite(anchor) ? new Date(anchor + trigger.everyMs).toISOString() : null;
+    }
+    return null;
+  }
   const computerFor = (id: string | null): ScheduleComputer =>
     id === null || id === computer.computerId ? computer : { computerId: id, label: "Another computer", kind: "owned", online: false, alwaysOn: true };
 
@@ -85,11 +101,12 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
     return { kind: "once", at: job.schedule.at };
   }
   function fromCron(job: CronJob): Schedule | null {
+    const trigger = cronTrigger(job);
     const parsed = ScheduleSchema.safeParse({
-      id: job.id, name: clip(job.name, 120), prompt: clip(job.message, SCHEDULE_LIMITS.promptMax), trigger: cronTrigger(job), condition: null,
-      target: { kind: "agent", label: "Matrix", project: null }, runsOn: computer, enabled: true, pausable: false, notify: true, revision: 1,
+      id: job.id, name: clip(job.name, 120), prompt: clip(job.message, SCHEDULE_LIMITS.promptMax), trigger, condition: null,
+      target: { kind: "agent", label: "Matrix", project: null }, runsOn: computer, enabled: job.paused !== true, pausable: true, notify: true, revision: 1,
       lastRun: job.lastRunAt ? { runId: `cron-${job.id.slice(0, 50)}`, scheduleId: job.id, startedAt: job.lastRunAt, durationMs: null, status: "succeeded", computer, summary: "Sent to Matrix", exitCode: null, open: "chat", chatId: null } : null,
-      nextAt: null, runCount: 0, savedMinutesPerWeek: 0,
+      nextAt: cronNext(job, trigger), runCount: 0, savedMinutesPerWeek: 0,
     });
     if (!parsed.success) console.warn("[schedules] cron job skipped: unsupported shape");
     return parsed.success ? parsed.data : null;
@@ -152,7 +169,16 @@ export function createLiveScheduleClient(options: LiveScheduleClientOptions): Sc
       return { projects: [], computers: [computer], agents: [{ id: "matrix", label: "Matrix", detail: "" }] };
     },
     async setEnabled(id, body) {
-      if (!id.startsWith("rt_")) throw new Error("This schedule can't be paused yet.");
+      if (!id.startsWith("rt_")) {
+        try {
+          const job = fromCron(CronJobSchema.parse(await gateway.pauseCron(id, !body.enabled)));
+          if (!job) throw new Error(UNAVAILABLE);
+          return job;
+        } catch (failure: unknown) {
+          if (failure instanceof StudioGatewayError && failure.status === 409) throw new Error("This one-time schedule has already passed.");
+          throw failure;
+        }
+      }
       try {
         await gateway.controlRoutine(id, { status: body.enabled ? "active" : "paused", baseRevision: body.baseRevision });
       } catch (failure: unknown) {

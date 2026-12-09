@@ -7,7 +7,7 @@ import { Pill } from "../studio/primitives/Pill.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { age, money, pct, untilReset, USAGE_TONE } from "./board-model.js";
+import { age, ago, money, pct, untilReset, USAGE_TONE } from "./board-model.js";
 import { useLiveRefresh } from "./use-live-refresh.js";
 
 const POLICY_TEXT = { ask: "Ask at limit · pauses safely.", hand_off: "Hand off at limit · moves automatically.", stop: "Stop at limit." } as const;
@@ -101,9 +101,12 @@ function LimitCallout({ limit, onMove }: { limit: FleetLimit; onMove: (nodeIds: 
 function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; onMove: (nodeIds: string[]) => void }) {
   return (
     <>
-      <span className="sx-meta">Account usage · computer load · {age(fleet.observedAt, now)} ago</span>
+      <span className="sx-meta">Account usage · computer load · {ago(fleet.observedAt, now)}</span>
       <div className="mc-block-head"><span>Accounts</span><span>5-hour and weekly windows</span></div>
-      {fleet.accounts.length === 0 ? <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span> : (
+      {/* Only a completed account read can say the inventory is empty (85.13); a missing source says so instead. */}
+      {fleet.accounts.length === 0 ? (fleet.accountsSource === "unavailable"
+        ? <span className="sx-meta">Usage unavailable · this computer can't read provider accounts yet</span>
+        : <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span>) : (
         <ul className="mc-grid-2 sx-list" style={{ display: "grid" }}>
           {fleet.accounts.map((account) => <AccountCard key={account.accountId} account={account} now={now} topAgent={topAgentOf(fleet.agents, account.accountId)} />)}
         </ul>

@@ -11,7 +11,8 @@ export { chatRowStatus, chatRowStatusKind, chatRowStatusLabel, CHAT_ROW_STATUS_S
 export { MasterChatHeader } from "./MasterChatHeader.js";
 export { masterChatRow, useMasterChats, type MasterChatRow } from "./use-master-chats.js";
 export { masterChatSeesItems, type MasterChatSees } from "./master-chat-sees.js";
-export { MessageActionBar, type MessageActionBarProps } from "./MessageActionBar.js";
+export { MessageActionBar, MessageCopyAction, type MessageActionBarProps } from "./MessageActionBar.js";
+export { ChatReplyMeta, type ChatReplyMetaProps } from "./ChatReplyMeta.js";
 export { ChatForkProvenance, ForkProvenanceBanner } from "./ForkProvenanceBanner.js";
 export { useChatBranching, FORK_FAILED, FORK_TOO_LARGE } from "./use-chat-branching.js";
 export { useStudioV2Chat, parseStudioFlagList, STUDIO_V2_FLAG, STUDIO_V2_CHAT_FLAG } from "./studio-v2-chat-flag.js";

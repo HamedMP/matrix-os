@@ -25,7 +25,7 @@ export interface SchedulesStudioOptions {
 
 /**
  * Studio Schedules (Figma 3e.1–3e.4) and Tasks (3e.5) in both hosts: the Schedules rail item after Brain, the
- * Tasks rail item under "Not pinned" (D66), and their full pages as built-in tabs on their own rails (D68).
+ * Tasks rail item under "Not pinned" (D66), and their full pages (`page: true`, like Agents) on their own rails (D68).
  * A run or task opens its chat when it has one, otherwise Matrix Chat. Returns one function that removes them.
  */
 export function registerSchedulesStudio(host: StudioHost, options: SchedulesStudioOptions): () => void {
@@ -36,18 +36,20 @@ export function registerSchedulesStudio(host: StudioHost, options: SchedulesStud
     else host.openTab(builtin(CHAT_PATH), { title: "Chat" });
   };
 
-  function SchedulesTab({ tabId }: TabSurfaceProps) {
-    return <SchedulesPage client={options.schedules} onBack={() => options.closeTab(tabId)} onOpenRun={(run: ScheduleRun) => openChat(run.chatId, run.scheduleName)} />;
+  // Full pages (page: true): the host hides the sidebar and tab strip and passes onBack ("Back to app").
+  const back = (tabId: string, onBack: (() => void) | undefined) => () => (onBack ? onBack() : options.closeTab(tabId));
+  function SchedulesTab({ tabId, onBack }: TabSurfaceProps) {
+    return <SchedulesPage client={options.schedules} onBack={back(tabId, onBack)} onOpenRun={(run: ScheduleRun) => openChat(run.chatId, run.scheduleName)} />;
   }
-  function TasksTab({ tabId }: TabSurfaceProps) {
-    return <TasksPage client={options.tasks} onBack={() => options.closeTab(tabId)} onOpen={(task: Task) => openChat(task.chatId, task.title)} onConnectSource={() => host.openSettings("integrations")} />;
+  function TasksTab({ tabId, onBack }: TabSurfaceProps) {
+    return <TasksPage client={options.tasks} onBack={back(tabId, onBack)} onOpen={(task: Task) => openChat(task.chatId, task.title)} onConnectSource={() => host.openSettings("integrations")} />;
   }
 
   const undo = [
     registerRailItem({ id: "schedules", label: "Schedules", icon: CalendarClock, flag: SCHEDULES_FLAG, onSelect: () => host.openTab(builtin(SCHEDULES_PATH), { title: "Schedules" }) }),
-    registerTabSurface({ id: `builtin:${SCHEDULES_PATH}`, kind: "builtin", path: SCHEDULES_PATH, title: "Schedules", icon: CalendarClock, railId: "schedules", flag: SCHEDULES_FLAG, component: SchedulesTab }),
+    registerTabSurface({ id: `builtin:${SCHEDULES_PATH}`, kind: "builtin", path: SCHEDULES_PATH, title: "Schedules", icon: CalendarClock, railId: "schedules", page: true, flag: SCHEDULES_FLAG, component: SchedulesTab }),
     registerRailItem({ id: "tasks", label: "Tasks", icon: ListTodo, flag: TASKS_FLAG, defaultHidden: true, onSelect: () => host.openTab(builtin(TASKS_PATH), { title: "Tasks" }) }),
-    registerTabSurface({ id: `builtin:${TASKS_PATH}`, kind: "builtin", path: TASKS_PATH, title: "Tasks", icon: ListTodo, railId: "tasks", flag: TASKS_FLAG, component: TasksTab }),
+    registerTabSurface({ id: `builtin:${TASKS_PATH}`, kind: "builtin", path: TASKS_PATH, title: "Tasks", icon: ListTodo, railId: "tasks", page: true, flag: TASKS_FLAG, component: TasksTab }),
   ];
   return () => { for (const remove of undo.reverse()) remove(); };
 }

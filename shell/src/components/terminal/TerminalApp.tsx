@@ -1354,7 +1354,8 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
                 ) : null}
                 {!suspended ? (
                   <PaneGrid
-                    paneTree={studioPanes.view(activeTab.paneTree)}
+                    paneTree={activeTab.paneTree}
+                    zoomedPaneId={studioPanes.zoomedIn(activeTab.paneTree)}
                     theme={designTheme}
                     focusedPaneId={focusedPaneId}
                     focusRequestId={focusRequestId}

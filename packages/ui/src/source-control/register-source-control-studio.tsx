@@ -1,11 +1,12 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { GitBranch } from "lucide-react";
-import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
+import { STUDIO_LOCAL_COMPUTER_ID, type StudioComputerId } from "@matrix-os/contracts/studio";
 import {
   registerRightPanelTab, registerStudioCommand, registerTabSurface, rightPanelTabs, studioCommands, tabSurfaces,
   type RightPanelContext, type TabSurfaceProps,
 } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
+import { getActiveContext } from "../studio/registry/top-bar-slots.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlChangesPanel } from "./SourceControlChangesPanel.js";
 import { SourceControlView } from "./SourceControlView.js";
@@ -76,7 +77,12 @@ export function registerSourceControlStudio(host: StudioHost, createPort: Create
     registerStudioCommand({
       id: "source-control.open", title: "Source control", group: "Navigate", icon: GitBranch, flag: SOURCE_CONTROL_FLAG,
       keywords: ["changes", "diff", "commit", "git", "branch", "pull request"],
-      run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: SOURCE_CONTROL_TAB_PATH }, { title: "Source control" }),
+      // The focused computer's changes; This Mac only when nothing is focused (Web cannot reach This Mac).
+      run: () => host.openTab({
+        kind: "builtin",
+        computerId: (getActiveContext().computerId ?? STUDIO_LOCAL_COMPUTER_ID) as StudioComputerId,
+        path: SOURCE_CONTROL_TAB_PATH,
+      }, { title: "Source control" }),
     });
   }
 }

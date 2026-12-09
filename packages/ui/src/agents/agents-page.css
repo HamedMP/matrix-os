@@ -43,11 +43,19 @@
 /* Activity (Figma 3c.3 `3039:5283`): 380 px list, the selected item's pane on the right. */
 .agents-page[data-tab="activity"] .agents-page-header { padding-top: 20px; }
 .agents-page[data-tab="activity"] .agents-tabs { margin-top: 12px; }
+.agents-page[data-tab] > .st-page-header + .agents-tabs { margin-top: 12px; }
 .agents-activity { display: grid; flex: 1 1 0; min-height: 0; grid-template-columns: minmax(260px, 380px) minmax(0, 1fr); }
 .agents-activity-list { min-height: 0; overflow-y: auto; padding: 8px; border-right: 1px solid var(--studio-border-default); }
 .agents-activity-group { display: flex; flex-direction: column; gap: 2px; }
 .agents-activity-section { margin: 0; padding: 10px 10px 4px; font: var(--studio-text-caption); letter-spacing: var(--studio-text-caption-tracking); color: var(--studio-text-faint); }
 .agents-activity-preview { min-height: 0; overflow-y: auto; padding: 8px; outline: none; }
+.agents-activity[data-preview="closed"] { grid-template-columns: minmax(0, 1fr); }
+.agents-activity[data-preview="closed"] .agents-activity-preview { display: none; }
+.agents-activity-preview[data-split] { display: grid; gap: 8px; }
+.agents-activity-preview[data-split="right"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.agents-activity-preview[data-split="down"] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.agents-activity-preview[data-split] .agents-pane { min-height: 0; min-width: 0; overflow: auto; }
+.agents-activity-preview[data-split="right"] .agents-pane-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .agents-inbox-row { box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; width: 100%; min-height: 53px; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--studio-radius-md, 8px); background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .agents-inbox-row:hover { background: var(--studio-surface-hover, var(--studio-selected-bg)); }
 .agents-inbox-row[aria-current="true"] { background: var(--studio-selected-bg, var(--studio-sidebar-selected)); }
@@ -154,7 +162,13 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 
 /* 3c.6 Send to several (`3096:50432`): checkboxes beside live cards, a floating bar at the bottom. */
 .agents-card[data-selectable="true"] { margin-left: 22px; }
-.agents-card-select { position: absolute; top: 1px; left: -22px; width: 14px; height: 14px; margin: 0; accent-color: var(--studio-text-primary); }
+.agents-card-select { position: absolute; top: 1px; left: -22px; width: 14px; height: 14px; margin: 0; appearance: none; cursor: pointer; border: 1px solid var(--studio-border-strong, var(--studio-border-default)); border-radius: 4px; background: var(--studio-surface-base); }
+/* Figma 3c.6: a dark rounded chip with a white check. */
+.agents-card-select:checked { border-color: var(--studio-action-primary); background: var(--studio-action-primary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3.5 7.2l2.3 2.3 4.7-4.8' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat; }
+.agents-card-select:disabled { opacity: 0.4; cursor: default; }
+.agents-card-select:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 2px; }
+/* While picking agents, the card's hover tools stay out of the way. */
+.agents-card[data-selectable="true"] .agents-card-tools { display: none; }
 .agents-running[data-selecting="true"] { padding-bottom: 96px; }
 .agents-broadcast { position: absolute; left: 50%; bottom: 24px; z-index: 2; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: min(760px, calc(100% - 56px)); min-height: 48px; padding: 8px 8px 8px 12px; transform: translateX(-50%); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg, 10px); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); }
 .agents-broadcast-input { flex: 1 1 0; min-width: 0; height: 28px; padding: 0; border: 0; outline: none; background: transparent; color: var(--studio-text-primary); font: var(--studio-text-body); }
@@ -165,7 +179,7 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-broadcast-error { margin: 0; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
 
 /* 17.8 Session history (`3086:35034`): 760 px, search, one row per session. */
-.st-dialog.agents-history { width: min(760px, 94vw); padding: 16px 8px 8px; border-radius: 14px; }
+.st-dialog.agents-history { box-sizing: border-box; width: min(760px, 94vw); padding: 16px 8px 8px; border-radius: 14px; }
 .agents-history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 8px 12px; }
 .agents-history-head h2 { margin: 0; font: var(--studio-text-heading); color: var(--studio-text-primary); }
 .agents-history-head span { font: var(--studio-text-caption); color: var(--studio-text-faint); }
@@ -261,6 +275,8 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-race-pane-state[data-tone="done"] { color: var(--studio-tint-text-done); }
 .agents-race-pane-state[data-tone="failed"] { color: var(--studio-tint-text-failed); }
 .agents-board-body { padding: 12px var(--agents-gutter) 24px; }
+.st-status-item[data-agent-status="working"] svg { color: var(--studio-status-working); }
+.st-status-item[data-agent-status="needs-you"] svg { color: var(--studio-status-needs-you); }
 
 /* 85.11 blocked kinds (`3324:218308`): sign-in, out of usage, and guessed "maybe" cards. */
 .agents-blocked { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--studio-border-default); border-radius: 10px; background: var(--studio-surface-base); color: var(--studio-text-primary); }
@@ -273,3 +289,5 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-blocked[data-maybe="true"] h3 { color: var(--studio-text-muted); font: var(--studio-text-body-medium); }
 .agents-blocked-section { margin: 6px 0 -4px; font: var(--studio-text-body-medium); color: var(--studio-text-muted); }
 .agents-blocked-section span { margin-left: 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.agents-pane-body p.agents-pane-detail { color: var(--studio-text-muted); }
+.agents-swarm-group-detail { font: var(--studio-text-small); color: var(--studio-text-muted); }

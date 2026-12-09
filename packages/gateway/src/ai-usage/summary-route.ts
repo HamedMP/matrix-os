@@ -95,7 +95,12 @@ export function createUsageSummaryRoutes(options: UsageSummaryRouteOptions) {
       : todayRow
         ? { ...todayRow, sessions: 0, activeDays: 1, daily: [todayRow], models: [] }
         : summarizeUsage([], { timeZone, endDay, days: 1 });
-    return toUsageStatusSummary({ today, last30, observedAt: at });
+    const todayByHarness = snapshot.events.length ? undefined : snapshot.history?.reports.flatMap(report => {
+      if (report.id !== "30" || !report.agent) return [];
+      const day = report.summary.daily.find(row => row.day === endDay);
+      return day?.requests ? [{ agent: report.agent, estimatedUsd: day.estimatedUsd, tokens: day.tokens }] : [];
+    });
+    return toUsageStatusSummary({ today, todayByHarness, last30, observedAt: at });
   }
 
   const routes = new Hono();

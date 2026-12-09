@@ -5,6 +5,7 @@ import { READINESS_CHECKS, type PendingEnrollment, type Readiness, type Readines
 import { Button } from "../Button.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
+import { ReadinessChecklist } from "./ReadinessChecklist.js";
 import { READINESS_TITLES, expiresIn, handshakePill, hostIdentityLines, readinessPill, readinessSettled } from "./compute-model.js";
 import { NetworkConsent, type NetworkChoice } from "./NetworkConsent.js";
 import { DetailsToggle, PageHero } from "./PageHero.js";
@@ -144,17 +145,7 @@ function ReadinessCard({ pending, checks, slow, importHint, done, stalled }: {
   return (
     <section className="cx-card" aria-label="Readiness checks">
       <h2 className="cx-card-title">Readiness checks</h2>
-      <ol className="cx-checklist" aria-label="Readiness checks">
-        {checks.map((check, index) => {
-          const pill = readinessPill(check.state);
-          return (
-            <li key={check.id} className="cx-row-card">
-              <div><span className="cx-card-title">{index + 1}. {READINESS_TITLES[check.id]}</span>{check.detail ? <span className="cx-meta">{check.detail}</span> : null}</div>
-              <Pill tone={pill.tone}>{pill.label}</Pill>
-            </li>
-          );
-        })}
-      </ol>
+      <ReadinessChecklist checks={checks} />
       {slow ? <p role="status" className="cx-meta">Taking longer than a minute. Still checking every 10 s; you can leave this page.</p> : null}
       {stalled ? (
         <div className="cx-actions">

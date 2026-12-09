@@ -48,6 +48,44 @@ it("offers New agent when a later computer has a launch client", () => {
   };
   render(<AgentsPage store={store} device="electron" onOpen={vi.fn()} onBack={vi.fn()} />);
   expect(screen.getByRole("button", { name: "New agent" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "More agent views" })).toBeNull();
+});
+
+it.each(["web", "electron"])("keeps ordinary Activity grouped and lets %s compare and close read-only details during a partial outage", (device) => {
+  const at = "2026-12-08T10:00:00.000Z";
+  const entries = ["question", "done", "done"].map((kind, index) => ActivityInboxItemSchema.parse({
+    id: `00000000-0000-4000-8000-00000000000${index + 1}`, source: index === 2 ? "rabbit" : "terminal", sourceRef: `task-${index}`,
+    kind, state: "open", revision: 1, title: ["Review changes", "Completed run", "Rabbit update"][index],
+    preview: "Last report", computerId: "main", target: { kind: "terminal", workspaceId: "ws", tabId: `tab-${index}` },
+    harness: null, readAt: null, readDevice: null, snoozedUntil: null,
+    actions: [], suggestedReplies: [], seq: index + 1, createdAt: at, updatedAt: at,
+  }));
+  const computers = [{ ...emptyComputerInbox("main", "Main computer"), status: "ready" as const, connection: "live" as const,
+    items: Object.fromEntries(entries.map(item => [item.id, item])) },
+    { ...emptyComputerInbox("remote", "Remote computer"), status: "error" as const, connection: "offline" as const }];
+  const store: AgentsInboxStore = { getSnapshot: () => computers, subscribe: () => () => undefined, start: vi.fn(), stop: vi.fn(),
+    retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn() };
+  const open = vi.fn();
+  render(<AgentsPage store={store} device={device} onOpen={open} onBack={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
+  expect(screen.queryByRole("group", { name: "Activity filters" })).toBeNull();
+  const list = within(screen.getByRole("region", { name: "Activity items" }));
+  for (const name of ["Needs you · 1", "Finished", "Rabbits"]) expect(list.getByRole("heading", { name })).toBeVisible();
+  const detail = (name: string) => within(screen.getByRole("article", { name }));
+  for (const direction of ["right", "down"]) {
+    fireEvent.click(detail("Review changes").getByRole("button", { name: `Split ${direction}` }));
+    fireEvent.click(list.getByRole("button", { name: /Rabbit update/ }));
+    expect(detail("Review changes").getByText("Last report")).toBeVisible();
+    expect(screen.getByRole("article", { name: "Rabbit update" }).parentElement).toHaveAttribute("data-split", direction);
+    fireEvent.click(detail("Rabbit update").getByRole("button", { name: "Close preview" }));
+    expect(screen.queryByRole("article", { name: "Rabbit update" })).toBeNull();
+  }
+  fireEvent.click(detail("Review changes").getByRole("button", { name: "Close preview" }));
+  expect(screen.queryByRole("article")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: /Completed run/ }));
+  expect(screen.getByRole("article", { name: "Completed run" })).toBeVisible();
+  expect(store.act).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("keeps the connected Rabbits view selected as its inventory count changes", () => {
@@ -105,6 +143,12 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
   fireEvent.click(screen.getByRole("tab", { name: "Board 17" }));
   expect(screen.getByTestId("agents-board")).toHaveTextContent("Goals board");
+  // Figma 85.1/85.13: Board keeps the page's grouping, computer filter and New agent; picking a grouping shows Running.
+  expect(screen.getByRole("group", { name: "Group agents by" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /All computers/ })).toBeVisible();
+  fireEvent.click(within(screen.getByRole("group", { name: "Group agents by" })).getByRole("button", { name: "Machine" }));
+  expect(screen.getByRole("tab", { name: /^Running/ })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("tab", { name: /^Activity/ }));
 
   const at = "2026-12-08T10:00:00.000Z";
   const item = ActivityInboxItemSchema.parse({
@@ -190,4 +234,33 @@ it("filters watchdog Activity without treating a filtered list as a caught-up co
   expect(screen.getByRole("status")).toHaveTextContent("No permission requests");
   fireEvent.click(filters.getByRole("button", { name: /^Questions( \d+)?$/ }));
   expect(screen.getByRole("article", { name: "Confirm scope" })).toBeVisible();
+});
+
+// Figma 3c.3 pane header: the agent's terminal name ("ux-pass") heads the pane, its harness is the faint
+// line, and the question moves into the tinted prompt. Fault detected: the header showed the question and
+// no agent, so two waits from one agent looked unrelated.
+it("names the waiting agent's terminal in the pane header and puts the question in the prompt", () => {
+  const at = "2026-12-08T10:00:00.000Z";
+  const node = AgentNodeSchema.parse({
+    id: "main:w1:ux:1", computerId: "main", workspaceId: "w1", tabId: "ux", parentNodeId: null, spaceId: null, name: "ux-pass", labels: {},
+    harness: "codex", template: null, placement: "tab", focus: false, lifetime: "outlive", state: "live", createdBy: "user", depth: 0,
+    exitCode: null, agentStatus: "blocked", statusMessage: null, pinned: false, archived: false, revision: 1, createdAt: at, lastProgressAt: at,
+  });
+  const item = ActivityInboxItemSchema.parse({
+    id: "00000000-0000-4000-8000-000000000041", source: "terminal", sourceRef: "w1:ux", kind: "question", state: "open", revision: 1,
+    title: "Allow codex to edit 3 files?", preview: "Wants to edit 3 files in shell/src/components", harness: "codex", computerId: "main",
+    target: { kind: "terminal", workspaceId: "w1", tabId: "ux" }, actions: [], suggestedReplies: [], readAt: null, readDevice: null, snoozedUntil: null,
+    seq: 1, createdAt: at, updatedAt: at,
+  });
+  const computers = [{ ...applyNodeList(emptyComputerInbox("main", "Main computer"), [node]), status: "ready" as const, connection: "live" as const, items: { [item.id]: item } }];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  render(<AgentsPage store={store} onOpen={vi.fn()} device="test" />);
+  const pane = within(screen.getByRole("article", { name: "Allow codex to edit 3 files?" }));
+  expect(pane.getByText("ux-pass")).toHaveClass("agents-pane-name");
+  expect(pane.getByText("codex")).toHaveClass("agents-pane-where");
+  expect(pane.getByText("Allow codex to edit 3 files?").closest(".agents-pane-prompt")).not.toBeNull();
+  expect(pane.getByText("Wants to edit 3 files in shell/src/components")).toHaveClass("agents-pane-detail");
 });

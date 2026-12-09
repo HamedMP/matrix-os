@@ -6,7 +6,7 @@ import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingW
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
+  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, STUDIO_KIND_ICONS, StudioPalette, useStudioCommandItems, projectPathsByComputer, rightPanelContextFor, type RailSdkClient, type SidebarRow, type StudioPaletteItem,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -29,9 +29,14 @@ import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
+import { WebStudioNewProject } from "@/components/studio/WebStudioNewProject";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openNewWebTerminal, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { useWebRuntimeComputerId } from "@/hooks/useWebRuntimeComputerId";
+import { webPanelScope } from "./web-panel-scope";
+import { WebFileAuthorityRef } from "./WebFileAuthorityRef";
+import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
 import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
 import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
@@ -51,6 +56,7 @@ const COMPUTER_LABEL = "Main computer";
 
 export interface WebStudioProps extends WebStudioStartupProps {
   chat?: ChatState;
+  /** The Desktop palette. Unused while Studio shows: Studio has its own palette (3b.9) and claims ⌘K. */
   onOpenCommandPalette?: () => void;
   onViewChange: (mode: ClientViewMode) => void;
 }
@@ -81,7 +87,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(shellFlagLookup);
   // Customize the rail (D66): the signed-in account's rail, kept across computers.
-  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient);
+  // A dev build with no signed-in owner still customizes the rail, for this session only (section 91 on dev).
+  const railCustomize = useAccountRailPreferences(startup.cacheScope?.userId ?? null, webRailClient, { sessionFallback: process.env.NODE_ENV === "development" });
 
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);
@@ -175,12 +182,22 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
     railPane.select("studio");
     leavePage();
   };
-  const panelContext = useMemo<RightPanelContext>(() => ({
-    computerId: COMPUTER_ID,
-    projectPath: null,
-    activeTab: activeWindow ? (activeWindow.path.startsWith("__") ? null : { kind: "app", computerId: COMPUTER_ID, path: activeWindow.path }) : null,
-    openFile: (path, at) => studioHost.host.openFile?.(COMPUTER_ID, path, at),
-  }), [activeWindow]);
+  // The right panel (D22, Tests & CI 3h.3) sees the computer this page is served by and the active terminal's
+  // project; until /api/system/info names the computer, no panel tab is bound to a guess.
+  const panelComputerId = useWebRuntimeComputerId();
+  const panelComputerRef = useRef<string | null>(null);
+  const fileAuthorityRef = useRef<string | null>(null);
+  useEffect(() => { panelComputerRef.current = panelComputerId; }, [panelComputerId]);
+  const activePath = activeWindow?.path;
+  const panelScope = useMemo(
+    () => (panelComputerId ? webPanelScope({ computerId: panelComputerId, activeWindow: activePath ? { path: activePath } : undefined, openedTerminal, sessions: terminals.sessions }) : null),
+    [panelComputerId, activePath, openedTerminal, terminals.sessions],
+  );
+  const projectPathOf = useMemo(() => projectPathsByComputer(panelComputerId ? [{ computerId: panelComputerId, projects: terminals.projects }] : []), [panelComputerId, terminals.projects]);
+  const panelContext = useMemo<RightPanelContext | null>(
+    () => (panelScope ? rightPanelContextFor(panelScope, projectPathOf, (id, path, at) => studioHost.host.openFile?.(id, path, at)) : null),
+    [panelScope, projectPathOf],
+  );
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
   // Opening or activating a tab closes a full page over it, so the requested tab is visible.
@@ -221,8 +238,17 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");
     },
-    openFile() {
-      open("Files", "__file-browser__");
+    openFile(computerId, path) {
+      // Web serves one computer: a file on another computer never opens here at the same path.
+      if (computerId !== panelComputerRef.current) {
+        console.warn("[studio] openFile for another computer is not available on Web");
+        toast.error("That file is on another computer.");
+        return;
+      }
+      const authority = fileAuthorityRef.current;
+      if (!authority) { open("Files", "__file-browser__"); return; }
+      usePreviewWindow.getState().openFile(path, { authority, mode: "source", focus: true });
+      open("Preview", "__preview-window__");
     },
     openSettings(pageId) {
       if (pageId === "billing" || pageId === "organization") openSettings(pageId);
@@ -291,9 +317,36 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
   // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
   const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
+  // Figma L5.1/L5.2: New project clones or creates on this computer, then opens a terminal in it.
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const newProject = () => setNewProjectOpen(true);
   // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
-  const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" } });
+  const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" }, newProject: { run: newProject } });
   const agentEnabled = useShellMatrixAgentEnabled();
+
+  // Studio's own ⌘K palette (3b.9–3b.11). The capture listener claims ⌘K while Studio is mounted and prevents it,
+  // so the shell's global handler (which skips prevented events) never opens the Desktop palette here.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onCapture = (event: KeyboardEvent) => {
+      if (event.repeat || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      setPaletteOpen((current) => !current);
+    };
+    window.addEventListener("keydown", onCapture, true);
+    return () => window.removeEventListener("keydown", onCapture, true);
+  }, []);
+  const paletteActions = useStudioCommandItems(shellFlagLookup);
+  const paletteRecent = useMemo<StudioPaletteItem[]>(() => windows
+    .filter((win) => win.path.startsWith("__terminal__") || win.path === "__chat__")
+    .slice(-8).reverse()
+    .map((win) => ({
+      id: `window:${win.id}`,
+      label: win.title,
+      icon: win.path === "__chat__" ? STUDIO_KIND_ICONS.chat : STUDIO_KIND_ICONS.terminal,
+      context: COMPUTER_LABEL,
+      run: () => activate(win.id),
+    })), [windows]); // eslint-disable-line react-hooks/exhaustive-deps
   const viewMenu = (
     <StudioViewMenu
       currentView="studio"
@@ -313,7 +366,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={settingsTakeover ? "settings" : page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={settingsTakeover ? "settings" : page ?? (pageActive && activeRail ? activeRail : railPane.activeId)} isFlagOn={shellFlagLookup} onSelect={(id) => {
           // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
           if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);
@@ -330,7 +383,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           {settingsTakeover ? <div ref={setSettingsSidebarSlot} className="st-settings-slot" /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
-            onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
+            onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal} onNewChat={newChat}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={selectedTerminalKey}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
@@ -347,7 +400,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
+                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} onAddProject={newProject} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
                   "terminal-opened": { label: "Open terminal", onClick: newTerminal },
                   "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
                 } }} />
@@ -362,7 +415,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             </div>
           </>
         )}
-        rightPanel={layout.rightPanel.open ? (
+        rightPanel={layout.rightPanel.open && panelContext ? (
           <RightPanelHost
             context={panelContext}
             tabId={layout.rightPanel.tab}
@@ -373,7 +426,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
-        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={onOpenCommandPalette} />}
+        statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={() => setPaletteOpen(true)} />}
+      />
+      <StudioPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        recent={paletteRecent}
+        actions={paletteActions}
+        computerLabel={COMPUTER_LABEL}
+        fallback={{ terminalContext: COMPUTER_LABEL, runInTerminal: newTerminal, searchOutput: newTerminal, askMatrix: newChat }}
       />
       <Settings
         open={settingsOpen}
@@ -388,9 +449,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         onOpenImportedChat={(chatId) => { chat?.switchConversation(chatId); setSettingsOpen(false); open("Chat", "__chat__"); }}
       />
       {/* The persistent Matrix agent host: Desktop.tsx (and its host) is unmounted while Studio shows (D47). */}
+      <WebFileAuthorityRef target={fileAuthorityRef} />
       <OnboardingWidgetHost chatOnly accountId={startup.cacheScope?.userId ?? null} onOpenChat={openOnboardingChat} onOpenSettings={openSettings} />
       <ShellMatrixAgentHost onboardingContent={<OnboardingChatSlot />} view="studio" showMinimizedRabbit={false} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
+      {newProjectOpen ? <WebStudioNewProject computerName={COMPUTER_LABEL} onClose={() => setNewProjectOpen(false)} /> : null}
     </div>
     {/* Desktop.tsx registers the shared notification host; Studio replaces Desktop, so it registers its own. */}
     <ShellNotificationStack placement="studio" />

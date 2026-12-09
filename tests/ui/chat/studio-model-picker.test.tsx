@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanonicalProviderCatalog } from "@matrix-os/contracts";
@@ -90,6 +90,21 @@ describe("Studio model picker (mobile M5.4 3223:6297 on desktop)", () => {
     expect(screen.getByText("This chat keeps its agent. Start a new chat to switch.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(onNewChat).toHaveBeenCalled();
+  });
+
+  // Fault: a local login check that goes stale keeps saying "found" (labels read Date.now() but nothing re-renders).
+  it("relabels a harness when its local login observation expires", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-09T18:00:00.000Z"));
+      const observed = { ...catalog, instances: catalog.instances.map((instance) => instance.id === "claude_default"
+        ? { ...instance, localObservation: { state: "present_unverified" as const, checkedAt: new Date().toISOString(), staleAfter: new Date(Date.now() + 5_000).toISOString() } }
+        : instance) } as CanonicalProviderCatalog;
+      render(<StudioModelPickerContent catalog={observed} choices={choices} selected={opus} onSelect={vi.fn()} />);
+      expect(screen.getByRole("radio", { name: "Claude, Local login found; access not verified" })).toBeTruthy();
+      act(() => { vi.advanceTimersByTime(5_001); });
+      expect(screen.getByRole("radio", { name: "Claude, Local login last found; access not verified" })).toBeTruthy();
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows effort as a segmented control and the paid-through source from the host", () => {

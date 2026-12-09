@@ -18,6 +18,7 @@ import {
   type CreateAgentThreadRequest,
   type SafeSetupAction,
   type UserInputAnswerRequest,
+  OPENCODE_TERMINAL_SIGN_IN,
 } from "@matrix-os/contracts";
 import { createProjectManager } from "../project-manager.js";
 import { createWorktreeManager } from "../worktree-manager.js";
@@ -728,7 +729,7 @@ export function createOpenCodeCodingAgentProvider(
       command: "sh -lc 'export MATRIX_NODE_PREFIX=\"${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}\"; export PATH=\"$MATRIX_NODE_PREFIX/bin:$PATH\"; npm install -g --prefix \"$MATRIX_NODE_PREFIX\" opencode-ai@latest'",
     }, {
       id: "opencode_connect", kind: "foreground_terminal", label: "Connect OpenCode",
-      command: "sh -lc 'export MATRIX_NODE_PREFIX=\"${MATRIX_NODE_PREFIX:-/opt/matrix/runtime/node}\"; export PATH=\"$MATRIX_NODE_PREFIX/bin:$PATH\"; opencode auth login'",
+      command: OPENCODE_TERMINAL_SIGN_IN.command,
     }]);
   }
 

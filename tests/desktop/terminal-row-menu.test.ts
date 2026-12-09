@@ -24,11 +24,10 @@ afterEach(() => { sidebarRowMenus.clear(); vi.restoreAllMocks(); });
 describe("terminal row menu (L10.2)", () => {
   it("offers Figma's working items for a running agent, in Figma's groups", () => {
     useShellSessions.setState({ sessions: [{ name: "tws_a:tt_1", subtitle: "fix-ci", agent: "claude", agentVisualStatus: "running", attachCommand: "matrix shell connect --tab fix-ci" } as never] });
+    // Figma L10.2: two groups, the row's actions then Stop agent / Archive / Delete (one divider, not one per item).
     expect(labels()).toEqual([
-      ["open", ["Open in new tab"]],
-      ["share", ["Copy resume command"]],
-      ["edit", ["Rename", "Stop agent"]],
-      ["destructive", ["Delete"]],
+      ["open", ["Open in new tab", "Rename", "Copy resume command"]],
+      ["destructive", ["Stop agent", "Delete"]],
     ]);
   });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FleetComputer } from "../../../packages/contracts/src/agents-orchestration/mission/fleet.js";
 import { NewGoalDialog } from "../../../packages/ui/src/mission-control/NewGoalDialog.js";
@@ -72,8 +72,8 @@ describe("93.8 a fresh owner's first goal (no program yet)", () => {
     const client = createMissionFixtureClient({ now: () => new Date("2026-12-09T10:00:00.000Z"), story: "first-goal" });
     const create = vi.spyOn(client.goals, "create");
     render(<MissionControlApp client={client} now={new Date("2026-12-09T10:00:00.000Z")} />);
-    expect(await screen.findByText("No goals yet")).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: "New goal" }));
+    expect(await screen.findByText("Your Board has no goals yet")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Add a goal" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), { target: { value: "Verify launch" } });
     fireEvent.click(screen.getByRole("button", { name: "Start goal" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
@@ -86,5 +86,10 @@ describe("93.8 a fresh owner's first goal (no program yet)", () => {
     expect(row.textContent).toContain("Not planned yet");
     expect(row.textContent).not.toContain("0 of 0 layers");
     expect(await screen.findByText("1 goal across 1 computer")).toBeTruthy();
+    // Its drawer says "No layers yet" once, without a "Layers · 0 of 0 merged" heading above it.
+    fireEvent.click(screen.getByRole("button", { name: /Verify launch/ }));
+    const drawer = await screen.findByRole("dialog", { name: /Verify launch/ });
+    expect(within(drawer).getByText("No layers yet")).toBeTruthy();
+    expect(drawer.textContent).not.toContain("0 of 0 merged");
   });
 });

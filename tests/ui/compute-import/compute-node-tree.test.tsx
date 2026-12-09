@@ -62,3 +62,21 @@ describe("compute nodes in the computers sidebar", () => {
     expect(list).toHaveBeenCalledTimes(3);
   });
 });
+
+// Same pattern for the node list (sidebar and Settings rows): a slow read lands.
+describe("node list refresh", () => {
+  it("lets a list read slower than the interval land", async () => {
+    vi.useFakeTimers();
+    const list = vi.fn((options?: { signal?: AbortSignal }) => new Promise<ComputeNode[]>((resolve, reject) => {
+      const timer = setTimeout(() => resolve([node()]), 1500);
+      options?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new DOMException("aborted", "AbortError")); });
+    }));
+    function Probe() {
+      const computers = useComputeNodeComputers({ enabled: true, client: () => ({ list } as never), intervalMs: 1000, now: () => NOW });
+      return <ul>{computers.map((computer) => <li key={computer.id}>{computer.label}</li>)}</ul>;
+    }
+    render(<Probe />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["old-thinkpad"]);
+  });
+});

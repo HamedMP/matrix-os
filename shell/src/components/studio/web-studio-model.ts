@@ -1,4 +1,4 @@
-import { tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
+import { relativeAge, tabSurfaceMeta, type TreeChat, type TreeComputer, type TreeSession, type TabView } from "@matrix-os/ui/studio";
 import { isStudioBuiltinPath, type StudioTabKind, type StudioTabRef } from "@matrix-os/contracts/studio";
 import type { AppWindow } from "@/hooks/useWindowManager";
 
@@ -52,7 +52,11 @@ export function webCurrentComputer(input: WebComputerInput): TreeComputer {
   };
 }
 
-export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number }>, limit = 50): TreeChat[] {
+export function webChats(conversations: ReadonlyArray<{ id: string; preview: string; updatedAt: number }>, limit = 50, now = Date.now()): TreeChat[] {
   return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit)
-    .map((c) => ({ id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status: "idle" as const }));
+    .map((c) => {
+      // Figma 3b.2: each chat row shows how long ago it changed ("1h").
+      const meta = Number.isFinite(c.updatedAt) ? relativeAge(new Date(c.updatedAt).toISOString(), now) : undefined;
+      return { id: c.id, title: c.preview.trim().slice(0, 80) || "New chat", status: "idle" as const, ...(meta ? { meta } : {}) };
+    });
 }

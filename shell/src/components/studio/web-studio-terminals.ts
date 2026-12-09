@@ -68,12 +68,12 @@ export function webStudioComputer(input: WebStudioComputerInput): TreeComputer {
 }
 
 const ProjectsSchema = z.object({
-  projects: z.array(z.object({ id: z.string().max(160).optional(), slug: z.string().min(1).max(160), name: z.string().min(1).max(200), defaultBranch: z.string().max(200).optional(), archivedAt: z.string().max(64).nullish() }).passthrough()).max(1_000),
+  projects: z.array(z.object({ id: z.string().max(160).optional(), slug: z.string().min(1).max(160), name: z.string().min(1).max(200), defaultBranch: z.string().max(200).optional(), archivedAt: z.string().max(64).nullish(), localPath: z.string().min(1).max(1024).optional() }).passthrough()).max(1_000),
 });
 
 /** Projects for grouping (`GET /api/workspace/projects`); a malformed body groups nothing. */
 export function webProjects(body: unknown): ProjectLike[] {
   const parsed = ProjectsSchema.safeParse(body);
   if (!parsed.success) return [];
-  return parsed.data.projects.map((p) => ({ slug: p.slug, name: p.name, ...(p.id ? { id: p.id } : {}), ...(p.defaultBranch ? { defaultBranch: p.defaultBranch } : {}), ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}) }));
+  return parsed.data.projects.map((p) => ({ slug: p.slug, name: p.name, ...(p.id ? { id: p.id } : {}), ...(p.defaultBranch ? { defaultBranch: p.defaultBranch } : {}), ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}), ...(p.localPath ? { localPath: p.localPath } : {}) }));
 }

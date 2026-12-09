@@ -42,8 +42,21 @@ describe("Schedules and Tasks in Studio", () => {
     expect(tabSurfaceMeta(opened[1]!.ref).railId).toBe("tasks");
   });
 
-  it("Back to app closes the page's tab", async () => {
+  it("opens Schedules and Tasks as full pages (Figma 3e: no sidebar or tab strip), like Agents", () => {
+    register();
+    for (const path of [SCHEDULES_PATH, TASKS_PATH]) expect(tabSurfaceMeta({ kind: "builtin", computerId: "local", path }).page).toBe(true);
+  });
+
+  it("Back to app uses the host's page back, and closes the tab only where the host gives none", async () => {
     const { closeTab } = register();
+    const onBack = vi.fn();
+    const ref: StudioTabRef = { kind: "builtin", computerId: "local", path: SCHEDULES_PATH };
+    const Surface = resolveTabSurface(ref)!.component;
+    const { unmount } = render(<Surface tabId="tab-9" tabRef={ref} active onBack={onBack} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Back to app" }));
+    expect(onBack).toHaveBeenCalled();
+    expect(closeTab).not.toHaveBeenCalled();
+    unmount();
     page(SCHEDULES_PATH);
     fireEvent.click(await screen.findByRole("button", { name: "Back to app" }));
     expect(closeTab).toHaveBeenCalledWith("tab-9");

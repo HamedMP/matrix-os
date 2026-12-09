@@ -41,7 +41,7 @@ function rowProps(base: RowBase, label: string) {
   };
 }
 
-const META_TONE: Partial<Record<StudioStatusKind, string>> = { "needs-you": "needs-you", failed: "failed" };
+const META_TONE: Partial<Record<StudioStatusKind, string>> = { "needs-you": "needs-you", failed: "failed", done: "done" };
 
 export interface ComputerRowProps extends RowBase {
   label: string;

@@ -30,9 +30,10 @@ export function MissionControlSurface(props: Partial<TabSurfaceProps>) {
  * Agents › Board (Figma 90.1): the Board without its own page header or tabs, for the host's Agents page tab.
  * Fleet strip, goal rows, goal/Fleet sheets, Move, New goal and agent pages, bound to `computerId` (default: local).
  */
-export function MissionBoardPanel({ computerId }: { computerId?: string }) {
+/** Agents › Board; hosts pass New chat / New terminal for the empty Board (85.13). */
+export function MissionBoardPanel({ computerId, onNewChat, onNewTerminal }: { computerId?: string; onNewChat?: () => void; onNewTerminal?: () => void }) {
   const client = useMissionClient(computerId);
-  return <MissionControlApp key={keyOf(client)} client={client} chrome="board" />;
+  return <MissionControlApp key={keyOf(client)} client={client} chrome="board" onNewChat={onNewChat} onNewTerminal={onNewTerminal} />;
 }
 
 /** The Board tab badge: the current program's goal count, or null when there is no program or the Board is unavailable. */

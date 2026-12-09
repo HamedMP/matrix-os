@@ -14,6 +14,10 @@ export interface CanonicalToolActivity {
   preview?: string;
   previewKind?: "command" | "path" | "text";
   detail?: string;
+  /** First event for this step (ISO). With `endedAt` it gives the step's duration (Figma 3b.3 tool rows). */
+  startedAt?: string;
+  /** Last event once the step settled (completed, failed, cancelled or partial); absent while it runs. */
+  endedAt?: string;
 }
 
 export function canonicalChatToolActivityState(
@@ -61,14 +65,16 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
   const agentActivities = new Map<string, Extract<CanonicalChatRunActivity, { type: "agent.activity" }>>();
   const toolOutput = new Map<string, string[]>();
   const order: Array<{ type: "tool" | "agent"; id: string }> = [];
+  // First event per step (bounded by the 500-activity window above).
+  const firstAt = new Map<string, string>();
 
   for (const activity of ordered) {
     if (activity.type === "tool.progress") {
-      if (!toolProgress.has(activity.toolCallId)) order.push({ type: "tool", id: activity.toolCallId });
+      if (!toolProgress.has(activity.toolCallId)) { order.push({ type: "tool", id: activity.toolCallId }); firstAt.set(`tool:${activity.toolCallId}`, activity.occurredAt); }
       toolProgress.set(activity.toolCallId, activity);
     } else if (activity.type === "agent.activity") {
       if (isDuplicateProviderModelStatus(run, activity)) continue;
-      if (!agentActivities.has(activity.activityId)) order.push({ type: "agent", id: activity.activityId });
+      if (!agentActivities.has(activity.activityId)) { order.push({ type: "agent", id: activity.activityId }); firstAt.set(`agent:${activity.activityId}`, activity.occurredAt); }
       agentActivities.set(activity.activityId, activity);
     } else if (activity.type === "tool.output") {
       // Managed Pi publishes bounded complete snapshots, not append-only chunks.
@@ -78,17 +84,24 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
     }
   }
 
+  const timing = (key: string, last: { occurredAt: string }, state: CanonicalToolActivityState) => {
+    const startedAt = firstAt.get(key);
+    return { ...(startedAt ? { startedAt } : {}), ...(state !== "running" ? { endedAt: last.occurredAt } : {}) };
+  };
+
   return order.flatMap(({ type, id }): CanonicalToolActivity[] => {
     if (type === "agent") {
       const activity = agentActivities.get(id);
       if (!activity) return [];
       const preview = activity.preview ?? activity.summary;
       const detail = canonicalChatToolDetail(activity.detail ?? activity.summary, toolOutput.get(activity.activityId), activity.previewKind === "command" ? activity.preview : undefined);
+      const state = canonicalChatToolActivityState(run, activity.status);
       return [{
         id: activity.activityId,
         kind: activity.kind,
-        state: canonicalChatToolActivityState(run, activity.status),
+        state,
         label: activity.label,
+        ...timing(`agent:${id}`, activity, state),
         ...(activity.subagent ? { subagent: projectChatSubagent(activity.subagent, run.status) } : {}),
         ...(preview ? { preview, previewKind: activity.previewKind ?? "text" } : {}),
         ...(detail ? { detail } : {}),
@@ -97,11 +110,13 @@ export function canonicalChatToolActivities(run: CanonicalChatRun, activities: C
     const activity = toolProgress.get(id);
     if (!activity) return [];
     const detail = canonicalChatToolDetail(undefined, toolOutput.get(activity.toolCallId));
+    const state = canonicalChatToolActivityState(run, activity.status);
     return [{
       id: activity.toolCallId,
       kind: "tool",
-      state: canonicalChatToolActivityState(run, activity.status),
+      state,
       label: activity.label,
+      ...timing(`tool:${id}`, activity, state),
       ...(detail ? { detail } : {}),
     }];
   });

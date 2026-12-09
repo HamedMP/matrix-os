@@ -69,6 +69,8 @@ export type FleetLimit = z.infer<typeof FleetLimitSchema>;
 export const FleetSnapshotSchema = z.strictObject({
   computers: z.array(FleetComputerSchema).max(64),
   accounts: z.array(FleetAccountSchema).max(32),
+  /** Older gateways omit this field. Only a completed account read can confirm an empty inventory. */
+  accountsSource: z.enum(["ok", "unavailable"]).optional(),
   /** Matrix AI credit in minor units; null when the account has none. */
   creditMinor: z.number().int().nonnegative().nullable(),
   /** The credit the fallback pool started with ("$4.20 / $10 left"). */
@@ -78,7 +80,8 @@ export const FleetSnapshotSchema = z.strictObject({
   warning: z.boolean(),
   observedAt: MissionTimestamp,
 });
-export type FleetSnapshot = z.infer<typeof FleetSnapshotSchema>;
+type FleetSnapshotWire = z.infer<typeof FleetSnapshotSchema>;
+export type FleetSnapshot = FleetSnapshotWire & { accountsSource: NonNullable<FleetSnapshotWire["accountsSource"]> };
 
 export const MOVE_STATES = ["requested", "summarizing", "approvals_cancelled", "starting", "verifying", "stopping_old", "done", "failed", "cancelled"] as const;
 export const MoveStateSchema = z.enum(MOVE_STATES);

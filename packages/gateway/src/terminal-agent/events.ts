@@ -117,7 +117,7 @@ interface Listed {
 
 function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string, {
   status: TerminalAgentStatus; message?: string; reportedAt?: string;
-}>, agentFacts: AgentFactsRead = NO_AGENT_FACTS): Listed {
+}>, agentFacts: AgentFactsRead = NO_AGENT_FACTS, parents: ReadonlyMap<string, string> = new Map()): Listed {
   const facts = new Map<string, TerminalTabFacts>();
   const done = new Map<string, DoneTab>();
   // Every owner tab, so lifecycle changes (an exit and its code) are diffed before any
@@ -128,7 +128,11 @@ function factsFrom(workspaces: TerminalWorkspace[], statuses: ReadonlyMap<string
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const finished = tab.status === "exited" || tab.status === "failed";
     const status = finished ? undefined : statuses.get(terminalRefKey(ref));
-    const agent = finished ? undefined : agentFacts.entries.get(terminalRefKey(ref));
+    const herdrFacts = finished ? undefined : agentFacts.entries.get(terminalRefKey(ref));
+    // Children started through the agent registry (agents/run, `matrix shell run`) have
+    // no herdr-core parent; the registry's parent is the same relation (S3).
+    const registryParent = parents.get(terminalRefKey(ref));
+    const agent = herdrFacts && !herdrFacts.parentKey && registryParent ? { ...herdrFacts, parentKey: registryParent } : herdrFacts;
     if (finished) done.set(terminalRefKey(ref), { at: tab.updatedAt, finished: true });
     // An untimed `done` is dated by the tab's last saved change, a stable time, never the read.
     else if (status?.status === "done") done.set(terminalRefKey(ref), { at: status.reportedAt ?? tab.updatedAt, finished: false });
@@ -218,6 +222,8 @@ export function createTerminalEventHub(options: {
   autoStart?: boolean;
   /** When each tab was last opened. Without it the hub sends no attention frames and accepts no marks. */
   seen?: TerminalSeenStore;
+  /** Child tab key → parent tab key from the agent registry, for children herdr-core has no parent for. */
+  parents?: () => Promise<ReadonlyMap<string, string>>;
 }): TerminalEventHub {
   const now = options.now ?? Date.now;
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
@@ -297,10 +303,15 @@ export function createTerminalEventHub(options: {
       if (now() - subscriber.lastTouched > staleMs) evict(subscriber);
     }
     if (subscribers.size === 0) return;
-    const [workspaces, statuses, agentFacts] = await Promise.all([
+    const [workspaces, statuses, agentFacts, parents] = await Promise.all([
       options.runtime.listWorkspaces(), options.status.list(), options.status.agentFacts?.() ?? NO_AGENT_FACTS,
+      options.parents?.().catch((error: unknown) => {
+        // Advisory: without it, registry children only lose their parent link on screen.
+        console.warn("[gateway] terminal agent parents unavailable", error instanceof Error ? error.name : "unknown_error");
+        return new Map<string, string>();
+      }) ?? new Map<string, string>(),
     ]);
-    const listed = factsFrom(workspaces, statuses, agentFacts);
+    const listed = factsFrom(workspaces, statuses, agentFacts, parents);
     const next = listed.facts;
     const events = facts ? diff(facts, next) : [];
     facts = next;

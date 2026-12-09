@@ -2,6 +2,7 @@ import {
   GOAL_ROW_STATES, type FleetAccount, type FleetComputer, type GoalLayer, type GoalRowState, type GoalSummary, type ProgramSummary, type UsageLevel,
 } from "@matrix-os/contracts/agents-mission";
 import type { PillTone } from "../studio/primitives/primitive-model.js";
+import { agoText } from "../agents/inbox-model.js";
 import { AGENT_MARK_NAMES, isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import type { StudioStatusKind } from "../studio/icon-map.js";
 
@@ -53,8 +54,7 @@ export function age(iso: string | null, now: Date = new Date()): string {
 /** "5m ago", or "just now" under a minute (never "now ago"). */
 export function ago(iso: string | null, now: Date = new Date()): string {
   if (!iso) return "—";
-  const value = age(iso, now);
-  return value === "now" ? "just now" : `${value} ago`;
+  return agoText(age(iso, now));
 }
 
 /** "1 goal", "0 agents", "3 computers". */

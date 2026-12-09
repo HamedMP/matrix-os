@@ -49,11 +49,12 @@ describe("session tree", () => {
     expect(filtered.slice(0, 4).map((r) => r.type)).toEqual(["computer", "project", "workspace", "session"]);
   });
 
-  it("caps at 10,000 rows and appends the cap row", () => {
+  it("caps the session tree at 10,000 rows with the cap row after it; the docked Chats section follows", () => {
     const big: TreeComputer = { ...main, projects: [{ id: "p", name: "p", sessions: Array.from({ length: 10_050 }, (_, i) => ({ id: `s${i}`, title: `s${i}`, kind: "terminal" as const, status: "idle" as const })) }] };
     const rows = buildSessionTree({ computers: [big], selection: "all" });
-    expect(rows).toHaveLength(10_001);
-    expect(rows.at(-1)).toMatchObject({ type: "cap", shown: 10_000 });
+    expect(rows).toHaveLength(10_002);
+    expect(rows[10_000]).toMatchObject({ type: "cap", shown: 10_000 });
+    expect(rows.at(-1)).toMatchObject({ type: "section", section: "chats" });
   });
 });
 

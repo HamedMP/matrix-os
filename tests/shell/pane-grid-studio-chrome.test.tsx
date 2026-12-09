@@ -88,7 +88,11 @@ describe("PaneGrid in Studio", () => {
     render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
     fireEvent.contextMenu(screen.getAllByTestId("pane")[1]!);
     const menu = await screen.findByRole("menu", { name: "Pane" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Split right⌘D", "Split down⌘⇧D", "Clear scrollback⌘K", "Close pane⌘W"].map((label) => /mac/i.test(navigator.platform) ? label : label.replace("⌘⇧", "Ctrl+Shift+").replace("⌘", "Ctrl+")));
+    // Web names the keys that work there (the browser keeps ⌘W/⌘K; Ctrl+D is the shell's EOF).
+    const mac = /mac/i.test(navigator.platform);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(mac
+      ? ["Split right⌘D", "Split down⇧⌘D", "Clear scrollback", "Close pane"]
+      : ["Split rightCtrl+Shift+D", "Split downCtrl+Shift+E", "Clear scrollback", "Close pane"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Split right/ }));
     window.removeEventListener("matrix:terminal-pane-action", listener);
     expect(actions).toEqual([{ paneId: "p2", action: { type: "split", direction: "right" } }]);
@@ -108,6 +112,14 @@ describe("PaneGrid in Studio", () => {
     window.removeEventListener("matrix:terminal-pane-action", listener);
     expect(actions).toEqual([{ paneId: "p2", action: { type: "close" } }]);
     slot.remove();
+  });
+
+  // Fault (4a35b1e441): a // comment inside the JSX fragment rendered as a text banner above every terminal.
+  it("renders no stray source text in the pane grid, in or out of Studio", () => {
+    const { container, rerender } = render(<StudioPaneChromeContext.Provider value={chrome}><PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" /></StudioPaneChromeContext.Provider>);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
+    rerender(<PaneGrid paneTree={tree} theme={{ mode: "light", colors: {} } as never} focusedPaneId="p1" />);
+    expect(container.textContent).not.toMatch(/\/\/|Figma/);
   });
 
   it("keeps the floating controls and no header outside Studio", () => {

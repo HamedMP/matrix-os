@@ -1,19 +1,22 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { TERMINAL_INPUT_EVENT, type TerminalInputEventDetail } from "./terminal-input-event";
-import { ContextMenu, presenceActivity, StudioPaneHeader, terminalPaneMenuSections } from "@matrix-os/ui/studio";
+import { ContextMenu, isMacPlatform, presenceActivity, StudioPaneHeader, terminalPaneMenuSections, webTerminalPaneMenuKeys } from "@matrix-os/ui/studio";
 import { dispatchTerminalPaneAction } from "./terminal-pane-actions";
 import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
 import { isHerdrRefKey } from "./herdr-shell-session";
+import { dividerStyle, layoutPaneTree, slotStyle, splitKey, type PaneDivider, type PaneLeaf } from "./pane-grid-layout";
 import type { TerminalPaneOwnership } from "./terminal-pane-types";
 import type { PaneNode } from "@/stores/terminal-store";
 import type { Theme } from "@/hooks/useTheme";
 
 interface PaneGridProps {
   paneTree: PaneNode;
+  /** Shows only this pane, over the others; they stay mounted (and attached) behind it. */
+  zoomedPaneId?: string | null;
   theme: Theme;
   focusedPaneId?: string | null;
   focusRequestId?: number;
@@ -30,45 +33,104 @@ interface PaneGridProps {
   onSessionEnded?: (sessionId: string) => void;
 }
 
-export function PaneGrid({ paneTree, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds = [], onRecoverSession, onSessionEnded }: PaneGridProps) {
+/**
+ * Herdr parity: every pane renders in one flat layer keyed by pane id, positioned from the tree. Splitting,
+ * closing or zooming a pane never re-parents the others, so their TerminalPane (xterm, scrollback, socket and
+ * write lease) stays mounted. Only a pane that leaves the tree unmounts.
+ */
+export function PaneGrid({ paneTree, zoomedPaneId = null, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds = [], onRecoverSession, onSessionEnded }: PaneGridProps) {
   const studioChrome = useContext(StudioPaneChromeContext);
-  const leaves = paneLeaves(paneTree);
-  const focusedLeaf = leaves.find((leaf) => leaf.id === focusedPaneId) ?? leaves[0];
+  const gridRef = useRef<HTMLDivElement>(null);
+  // Divider drags: a live, local ratio per split (the tree's ratio until dragged).
+  const [dragRatios, setDragRatios] = useState<Record<string, number>>({});
+  const { slots, dividers } = layoutPaneTree(paneTree, (node) => dragRatios[splitKey(node)] ?? node.ratio);
+  const zoomed = slots.length > 1 && slots.some(({ leaf }) => leaf.id === zoomedPaneId) ? zoomedPaneId : null;
+  const split = slots.length > 1 && !zoomed;
+  const focusedLeaf = slots.find(({ leaf }) => leaf.id === focusedPaneId)?.leaf ?? slots[0]?.leaf;
   const focusedTitle = studioChrome ? studioChrome.titleOf(focusedLeaf?.sessionId) ?? "Terminal" : null;
-  const summary = focusedTitle ? (leaves.length > 1 ? `${leaves.length} panes · ${focusedTitle}` : focusedTitle) : null;
+  const summary = focusedTitle ? (split ? `${slots.length} panes · ${focusedTitle}` : focusedTitle) : null;
+
+  const startDividerDrag = (event: React.MouseEvent, divider: PaneDivider) => {
+    event.preventDefault();
+    const grid = gridRef.current?.getBoundingClientRect();
+    if (!grid) return;
+    const row = divider.direction === "horizontal";
+    const start = row ? grid.left + divider.rect.x * grid.width : grid.top + divider.rect.y * grid.height;
+    const size = row ? divider.rect.w * grid.width : divider.rect.h * grid.height;
+    if (size <= 0) return;
+    const onMouseMove = (ev: MouseEvent) => {
+      const ratio = Math.max(0.15, Math.min(0.85, ((row ? ev.clientX : ev.clientY) - start) / size));
+      // Keep only splits still in the tree, so closed splits leave no entries behind.
+      setDragRatios((current) => {
+        const live = new Set(layoutPaneTree(paneTree).dividers.map((d) => d.key));
+        const next: Record<string, number> = {};
+        for (const [key, value] of Object.entries(current)) if (live.has(key)) next[key] = value;
+        next[divider.key] = ratio;
+        return next;
+      });
+    };
+    const onMouseUp = () => {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = row ? "col-resize" : "row-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+  };
+
+  // In Studio the 8 px between pane cards is the Studio surface, never the Terminal app's dark body (Figma 3b.1/4.1).
   return (<>
     {summary && studioChrome?.summarySlot ? createPortal(summary, studioChrome.summarySlot) : null}
-    // In Studio the 8 px between pane cards is the Studio surface, never the Terminal app's dark body (Figma 3b.1/4.1).
-    <div className={studioChrome ? "flex-1 min-h-0 min-w-0 overflow-hidden st-pane-grid" : "flex-1 min-h-0 min-w-0 overflow-hidden"}>
-      <PaneNodeRenderer
-        node={paneTree}
-        theme={theme}
-        focusedPaneId={focusedPaneId}
-        focusRequestId={focusRequestId}
-        onFocusPane={onFocusPane}
-        onSessionAttached={onSessionAttached}
-        shouldCachePane={shouldCachePane}
-        shouldDestroyPane={shouldDestroyPane}
-        allowRemoteResize={allowRemoteResize}
-        suppressNativeKeyboard={suppressNativeKeyboard}
-        ownership={ownership}
-        canvasZoom={canvasZoom}
-        unavailableSessionIds={unavailableSessionIds}
-        onRecoverSession={onRecoverSession}
-        onSessionEnded={onSessionEnded}
-        split={leaves.length > 1}
-      />
+    <div ref={gridRef} className={studioChrome ? "flex-1 min-h-0 min-w-0 overflow-hidden st-pane-grid" : "flex-1 min-h-0 min-w-0 overflow-hidden"} style={{ position: "relative" }}>
+      {slots.map(({ leaf, rect }) => {
+        // Zoom shows one pane over the grid; the rest keep their size and stay mounted, hidden (Herdr zoom).
+        const hidden = zoomed !== null && leaf.id !== zoomed;
+        return (
+          <PaneSlot
+            key={leaf.id}
+            node={leaf}
+            style={{ position: "absolute", ...slotStyle(leaf.id === zoomed ? { x: 0, y: 0, w: 1, h: 1 } : rect), zIndex: leaf.id === zoomed ? 1 : undefined, visibility: hidden ? "hidden" : undefined }}
+            hidden={hidden}
+            split={split}
+            theme={theme}
+            focusedPaneId={focusedPaneId}
+            focusRequestId={focusRequestId}
+            onFocusPane={onFocusPane}
+            onSessionAttached={onSessionAttached}
+            shouldCachePane={shouldCachePane}
+            shouldDestroyPane={shouldDestroyPane}
+            allowRemoteResize={allowRemoteResize}
+            suppressNativeKeyboard={suppressNativeKeyboard}
+            ownership={ownership}
+            canvasZoom={canvasZoom}
+            unavailableSessionIds={unavailableSessionIds}
+            onRecoverSession={onRecoverSession}
+            onSessionEnded={onSessionEnded}
+          />
+        );
+      })}
+      {zoomed ? null : dividers.map((divider) => (
+        // react-doctor-disable-next-line react-doctor/no-static-element-interactions -- presentational pointer-only resize affordance: the 4px gutter starts a mouse/pointer drag to repan the split. It carries no control semantics, has no keyboard equivalent (panes auto-fit on resize), and adding an interactive role would require a non-trivial keyboard-resize behavior change out of scope for this pass.
+        <div
+          key={divider.key}
+          data-pane-divider=""
+          className="hover:opacity-100 opacity-50 transition-opacity"
+          style={{ position: "absolute", ...dividerStyle(divider), cursor: divider.direction === "horizontal" ? "col-resize" : "row-resize", background: "var(--border)" }}
+          onMouseDown={(event) => startDividerDrag(event, divider)}
+        />
+      ))}
     </div>
   </>);
 }
 
-/** The panes of a tree, in reading order. */
-function paneLeaves(node: PaneNode): Array<Extract<PaneNode, { type: "pane" }>> {
-  return node.type === "pane" ? [node] : node.children.flatMap((child) => paneLeaves(child));
-}
-
-interface PaneNodeRendererProps {
-  node: PaneNode;
+interface PaneSlotProps {
+  node: PaneLeaf;
+  style: CSSProperties;
+  hidden: boolean;
+  split: boolean;
   theme: Theme;
   focusedPaneId?: string | null;
   focusRequestId?: number;
@@ -111,7 +173,7 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
     rename: canRename ? () => setRenameRequest((n) => n + 1) : undefined,
     clearScrollback: () => window.dispatchEvent(new CustomEvent<TerminalInputEventDetail>(TERMINAL_INPUT_EVENT, { detail: { paneId, action: "clear" } })),
     close: () => dispatchTerminalPaneAction(paneId, { type: "close" }),
-  });
+  }, webTerminalPaneMenuKeys(isMacPlatform()));
   // Herdr Cmd+F: a new request opens the focused pane's find bar (the pane listens for its own input events).
   const findRequest = chrome.findRequest ?? 0;
   const seenFind = useRef(findRequest);
@@ -139,195 +201,57 @@ function StudioPaneFrame({ chrome, paneId, sessionId, cwd, focused, split, child
   );
 }
 
-function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded, split = false }: PaneNodeRendererProps) {
+function PaneSlot({ node, style, hidden, split, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: PaneSlotProps) {
   const studioChrome = useContext(StudioPaneChromeContext);
-  if (node.type === "pane") {
-    const focused = focusedPaneId === node.id;
-    const frame = (content: ReactNode) => (studioChrome
-      ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused} split={split}>{content}</StudioPaneFrame>
-      : content);
-    return (
-      <div
-        key={node.id}
-        className="h-full w-full min-h-0 min-w-0"
-        data-terminal-session={node.sessionId}
-        style={{
-          // In Studio the pane card draws its own border and focus (Figma 3b.1 / 4.1).
-          boxShadow: studioChrome ? undefined : focused
-            ? "inset 0 0 0 2px var(--primary), inset 0 0 0 3px color-mix(in srgb, var(--background) 68%, transparent)"
-            : "inset 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent)",
-          position: "relative",
-        }}
-      >
-        {frame(node.sessionId && unavailableSessionIds.includes(node.sessionId) && isHerdrRefKey(node.sessionId) ? (
-          <EndedHerdrSessionPane />
-        ) : node.sessionId && unavailableSessionIds.includes(node.sessionId) ? (
-          <RecoverableSessionPane
-            sessionId={node.sessionId}
-            cwd={node.cwd}
-            onRecoverSession={onRecoverSession}
-          />
-        ) : (
-          <TerminalPane
-            key={node.id}
-            paneId={node.id}
-            cwd={node.cwd}
-            theme={theme}
-            isFocused={focused}
-            focusRequestId={focusRequestId}
-            sessionId={node.sessionId}
-            claudeMode={node.claudeMode === true}
-            startupCommand={node.startupCommand}
-            compatMode={node.compatMode}
-            onFocus={onFocusPane}
-            onSessionAttached={onSessionAttached}
-            onSessionEnded={onSessionEnded}
-            shouldCacheOnUnmount={shouldCachePane}
-            shouldDestroyOnUnmount={shouldDestroyPane}
-            allowRemoteResize={allowRemoteResize}
-            suppressNativeKeyboard={suppressNativeKeyboard}
-            ownership={ownership}
-            canvasZoom={canvasZoom}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  return (
-    <SplitContainer
-      direction={node.direction}
-      ratio={node.ratio}
-      left={node.children[0]}
-      right={node.children[1]}
-      theme={theme}
-      focusedPaneId={focusedPaneId}
-      focusRequestId={focusRequestId}
-      onFocusPane={onFocusPane}
-      onSessionAttached={onSessionAttached}
-      shouldCachePane={shouldCachePane}
-      shouldDestroyPane={shouldDestroyPane}
-      allowRemoteResize={allowRemoteResize}
-      suppressNativeKeyboard={suppressNativeKeyboard}
-      ownership={ownership}
-      canvasZoom={canvasZoom}
-      unavailableSessionIds={unavailableSessionIds}
-      onRecoverSession={onRecoverSession}
-      onSessionEnded={onSessionEnded}
-    />
-  );
-}
-
-interface SplitContainerProps {
-  direction: "horizontal" | "vertical";
-  ratio: number;
-  left: PaneNode;
-  right: PaneNode;
-  theme: Theme;
-  focusedPaneId?: string | null;
-  focusRequestId?: number;
-  onFocusPane?: (paneId: string) => void;
-  onSessionAttached?: (paneId: string, sessionId: string) => void;
-  shouldCachePane?: (paneId: string) => boolean;
-  shouldDestroyPane?: (paneId: string) => boolean | string;
-  allowRemoteResize?: boolean;
-  suppressNativeKeyboard?: boolean;
-  ownership?: TerminalPaneOwnership;
-  canvasZoom?: number;
-  unavailableSessionIds: string[];
-  onRecoverSession?: (sessionId: string, cwd: string) => Promise<boolean>;
-  onSessionEnded?: (sessionId: string) => void;
-}
-
-function SplitContainer({ direction, ratio, left, right, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: SplitContainerProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  // react-doctor-disable-next-line react-doctor/no-derived-useState -- local drag buffer, not a mirror of `ratio`: it is seeded from the prop, then diverges live as the user drags the split divider (setCurrentRatio in onMouseMove). It must NOT stay in sync with `ratio` or the divider would snap back mid-drag; it holds uncommitted pointer-driven layout state.
-  const [currentRatio, setCurrentRatio] = useState(ratio);
-
-  const isHorizontal = direction === "horizontal";
-
-  const handleDragStart = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const container = containerRef.current;
-    if (!container) return;
-
-    const rect = container.getBoundingClientRect();
-
-    function onMouseMove(ev: MouseEvent) {
-      const pos = isHorizontal
-        ? (ev.clientX - rect.left) / rect.width
-        : (ev.clientY - rect.top) / rect.height;
-      setCurrentRatio(Math.max(0.15, Math.min(0.85, pos)));
-    }
-
-    function onMouseUp() {
-      document.removeEventListener("mousemove", onMouseMove);
-      document.removeEventListener("mouseup", onMouseUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    }
-
-    document.body.style.cursor = isHorizontal ? "col-resize" : "row-resize";
-    document.body.style.userSelect = "none";
-    document.addEventListener("mousemove", onMouseMove);
-    document.addEventListener("mouseup", onMouseUp);
-  };
-
-  const firstSize = `${currentRatio * 100}%`;
-  const secondSize = `${(1 - currentRatio) * 100}%`;
-
+  const focused = focusedPaneId === node.id;
+  const frame = (content: ReactNode) => (studioChrome
+    ? <StudioPaneFrame chrome={studioChrome} paneId={node.id} sessionId={node.sessionId} cwd={node.cwd} focused={focused} split={split}>{content}</StudioPaneFrame>
+    : content);
   return (
     <div
-      ref={containerRef}
-      className="h-full w-full min-h-0 min-w-0"
-      style={{ display: "flex", flexDirection: isHorizontal ? "row" : "column" }}
+      data-pane-slot={node.id}
+      aria-hidden={hidden || undefined}
+      className="min-h-0 min-w-0"
+      data-terminal-session={node.sessionId}
+      style={{
+        ...style,
+        // In Studio the pane card draws its own border and focus (Figma 3b.1 / 4.1).
+        boxShadow: studioChrome ? undefined : focused
+          ? "inset 0 0 0 2px var(--primary), inset 0 0 0 3px color-mix(in srgb, var(--background) 68%, transparent)"
+          : "inset 0 0 0 1px color-mix(in srgb, var(--border) 62%, transparent)",
+      }}
     >
-      <div style={{ [isHorizontal ? "width" : "height"]: firstSize, minWidth: 0, minHeight: 0, overflow: "hidden" }}>
-        <PaneNodeRenderer
-          split
-          node={left}
+      {frame(node.sessionId && unavailableSessionIds.includes(node.sessionId) && isHerdrRefKey(node.sessionId) ? (
+        <EndedHerdrSessionPane />
+      ) : node.sessionId && unavailableSessionIds.includes(node.sessionId) ? (
+        <RecoverableSessionPane
+          sessionId={node.sessionId}
+          cwd={node.cwd}
+          onRecoverSession={onRecoverSession}
+        />
+      ) : (
+        <TerminalPane
+          key={node.id}
+          paneId={node.id}
+          cwd={node.cwd}
           theme={theme}
-          focusedPaneId={focusedPaneId}
+          isFocused={focused}
           focusRequestId={focusRequestId}
-          onFocusPane={onFocusPane}
+          sessionId={node.sessionId}
+          claudeMode={node.claudeMode === true}
+          startupCommand={node.startupCommand}
+          compatMode={node.compatMode}
+          onFocus={onFocusPane}
           onSessionAttached={onSessionAttached}
-          shouldCachePane={shouldCachePane}
-          shouldDestroyPane={shouldDestroyPane}
+          onSessionEnded={onSessionEnded}
+          shouldCacheOnUnmount={shouldCachePane}
+          shouldDestroyOnUnmount={shouldDestroyPane}
           allowRemoteResize={allowRemoteResize}
           suppressNativeKeyboard={suppressNativeKeyboard}
           ownership={ownership}
           canvasZoom={canvasZoom}
-          unavailableSessionIds={unavailableSessionIds}
-          onRecoverSession={onRecoverSession}
-          onSessionEnded={onSessionEnded}
         />
-      </div>
-      {/* react-doctor-disable-next-line react-doctor/no-static-element-interactions -- presentational pointer-only resize affordance: the 4px gutter starts a mouse/pointer drag to repan the split. It carries no control semantics, has no keyboard equivalent (panes auto-fit on resize), and adding an interactive role would require a non-trivial keyboard-resize behavior change out of scope for this pass. */}
-      <div
-        className="shrink-0 hover:opacity-100 opacity-50 transition-opacity"
-        style={{ [isHorizontal ? "width" : "height"]: "4px", cursor: isHorizontal ? "col-resize" : "row-resize", background: "var(--border)" }}
-        onMouseDown={handleDragStart}
-      />
-      <div style={{ [isHorizontal ? "width" : "height"]: secondSize, minWidth: 0, minHeight: 0, overflow: "hidden" }}>
-        <PaneNodeRenderer
-          split
-          node={right}
-          theme={theme}
-          focusedPaneId={focusedPaneId}
-          focusRequestId={focusRequestId}
-          onFocusPane={onFocusPane}
-          onSessionAttached={onSessionAttached}
-          shouldCachePane={shouldCachePane}
-          shouldDestroyPane={shouldDestroyPane}
-          allowRemoteResize={allowRemoteResize}
-          suppressNativeKeyboard={suppressNativeKeyboard}
-          ownership={ownership}
-          canvasZoom={canvasZoom}
-          unavailableSessionIds={unavailableSessionIds}
-          onRecoverSession={onRecoverSession}
-          onSessionEnded={onSessionEnded}
-        />
-      </div>
+      ))}
     </div>
   );
 }

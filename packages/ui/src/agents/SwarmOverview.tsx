@@ -11,6 +11,7 @@ import { approvalFor, type InboxOpenHandler } from "./inbox-actions.js";
 import { formatAge, type ComputerInboxState } from "./inbox-model.js";
 import { nodeAttention, type NodeAttention } from "./nodes-model.js";
 import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
+import { useRunningProjects } from "./running-projects.js";
 import "./agents-page.css";
 
 type Filter = "all" | "needs_you" | "working" | "done" | "failed";
@@ -21,6 +22,12 @@ const PILL: Record<NodeAttention, { label: string; tone: "needs-you" | "working"
   needs_you: { label: "Needs you", tone: "needs-you" }, working: { label: "Working", tone: "working" }, done: { label: "Done", tone: "done" },
   failed: { label: "Failed", tone: "failed" }, idle: { label: "Idle", tone: "neutral" },
 };
+/** "Connected · 18 ms" (Figma 5.2 computer headers); the route kind arrives with the computers inventory. */
+export function connectionDetail(computer: Pick<ComputerInboxState, "connection" | "latencyMs">): string {
+  const state = { live: "Connected", connecting: "Connecting", reconnecting: "Reconnecting", offline: "Offline" }[computer.connection];
+  return computer.connection === "live" && computer.latencyMs !== undefined ? `${state} · ${Math.round(computer.latencyMs)} ms` : state;
+}
+
 const STATUS = { needs_you: "needs-you", working: "working", done: "done", failed: "failed", idle: "idle" } as const;
 
 /** The open needs-you inbox item that points at this agent's terminal, if any. */
@@ -83,6 +90,10 @@ export function SwarmOverview({ store, onOpen, onNewTask }: { store: AgentsInbox
   const visible = all.filter((row) => (filter === "all" || row.attention === filter)
     && (!needle || [row.node.name, row.node.harness ?? "", row.computer.name].some((text) => text.toLowerCase().includes(needle))));
   const computerCount = computers.filter((computer) => Object.keys(computer.nodes).length > 0).length;
+  // Figma 5.2 rows read "name  project · branch": the project comes from each computer's terminal workspaces.
+  const projectKey = JSON.stringify(computers.filter((computer) => Object.keys(computer.nodes).length).map((computer) =>
+    [computer.computerId, [...new Set(Object.values(computer.nodes).map((node) => node.workspaceId))].sort()]));
+  const { projects } = useRunningProjects(store, projectKey);
 
   return <section aria-label="Swarm" className="agents-swarm">
     <header className="agents-swarm-head">
@@ -102,7 +113,9 @@ export function SwarmOverview({ store, onOpen, onNewTask }: { store: AgentsInbox
       const rows = visible.filter((row) => row.computer.computerId === computer.computerId);
       if (rows.length === 0) return null;
       return <section key={computer.computerId} aria-label={computer.name} className="agents-swarm-group">
-        <h3 className="agents-swarm-group-head"><span>{computer.name}</span><small>{rows.length} {rows.length === 1 ? "agent" : "agents"}</small></h3>
+        <h3 className="agents-swarm-group-head"><span>{computer.name}</span>
+          <span className="agents-swarm-group-detail">{connectionDetail(computer)}</span>
+          <small>{rows.length} {rows.length === 1 ? "agent" : "agents"}</small></h3>
         <ul>
           {rows.map(({ node, attention }) => {
             const item = attention === "needs_you" ? questionFor(computer, node) : null;
@@ -111,7 +124,7 @@ export function SwarmOverview({ store, onOpen, onNewTask }: { store: AgentsInbox
                 <Status status={STATUS[attention]} />
                 {node.harness && isAgentMarkKind(node.harness) ? <span aria-hidden><AgentMark agent={node.harness} /></span> : <span className="agents-swarm-nomark" aria-hidden />}
                 <span className="agents-swarm-name">{node.name}</span>
-                <span className="agents-swarm-harness">{node.harness ?? ""}</span>
+                <span className="agents-swarm-harness">{[projects?.get(computer.computerId)?.get(node.workspaceId), node.harness].filter(Boolean).join(" · ")}</span>
                 <span className="agents-swarm-status">{node.statusMessage ?? ""}</span>
                 <span className="agents-swarm-age">{formatAge(node.lastProgressAt, now)}</span>
                 <Pill tone={PILL[attention].tone}>{PILL[attention].label}</Pill>

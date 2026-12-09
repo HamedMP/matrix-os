@@ -35,7 +35,7 @@ describe("host binding follows the connection (P2-6)", () => {
     act(() => connection.set(createMissionFixtureClient({ now })));
     expect((await screen.findAllByText("Studio v2 launch")).length).toBeGreaterThan(0);
     act(() => connection.set(createMissionFixtureClient({ now, scenario: "empty" })));
-    expect(await screen.findByText("No goals yet")).toBeTruthy();
+    expect(await screen.findByText("Your Board has no goals yet")).toBeTruthy();
     undo();
   });
 

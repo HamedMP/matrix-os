@@ -56,4 +56,42 @@ describe("useTerminalFocusRequest", () => {
   it("safely ignores a terminal ref that is not focusable yet", () => {
     expect(() => render(<UnknownTerminalHarness terminal={{}} />)).not.toThrow();
   });
+
+  // Fault (QA :3890): a split's new pane asked for focus before its xterm existed, so focus never landed and the
+  // next pane key (Ctrl+Shift+Enter zoom) reached no pane.
+  it("focuses a terminal that is created shortly after the focus request", () => {
+    vi.useFakeTimers();
+    try {
+      const focus = vi.fn();
+      const ref: { current: unknown } = { current: null };
+      function Late() { useTerminalFocusRequest(ref as React.RefObject<unknown>, 1, true, false); return null; }
+      const view = render(<Late />);
+      expect(focus).not.toHaveBeenCalled();
+      ref.current = { focus };
+      vi.advanceTimersByTime(200);
+      expect(focus).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(5000);
+      expect(focus).toHaveBeenCalledOnce();
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting for a terminal that never appears, and on unmount", () => {
+    vi.useFakeTimers();
+    try {
+      const focus = vi.fn();
+      const ref: { current: unknown } = { current: null };
+      function Late() { useTerminalFocusRequest(ref as React.RefObject<unknown>, 1, true, false); return null; }
+      const view = render(<Late />);
+      view.unmount();
+      ref.current = { focus };
+      vi.advanceTimersByTime(5000);
+      expect(focus).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

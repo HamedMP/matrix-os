@@ -6,6 +6,7 @@ import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
 import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
+import { createProjectTerminal } from "@/lib/web-project-terminal";
 import { webProjects, webTerminalSessions } from "./web-studio-terminals";
 
 const API_TIMEOUT_MS = 10_000;
@@ -68,6 +69,16 @@ export function openNewWebTerminal(): void {
   if (existing) useWindowManager.getState().restoreAndFocusWindow(existing.id);
   else useWindowManager.getState().openWindow("Terminal", "__terminal__", 0);
   requestAnimationFrame(() => enqueueTerminalLaunch("shell", hostTerminalWindow()?.id));
+}
+
+/**
+ * L5.1/L5.2: opens a new terminal in a project's own workspace and shows it in the Studio Terminal tab.
+ * Resolves to the terminal ref, or null when it could not be created (the caller tells the owner).
+ */
+export async function openWebTerminalInProject(project: { slug: string; id?: string }): Promise<string | null> {
+  const ref = await createProjectTerminal(project);
+  if (ref) openWebTerminalRef(ref);
+  return ref;
 }
 
 /** Opens a sidebar terminal (`workspaceId:tabId`): focuses the Terminal tab and attaches it there. */

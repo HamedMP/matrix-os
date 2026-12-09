@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CheckCheck } from "lucide-react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
-import { formatAge } from "./inbox-model.js";
+import { agoText, formatAge } from "./inbox-model.js";
 import { nodeAttention, treeRows, type NodeAttention } from "./nodes-model.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { Pill } from "../studio/primitives/Pill.js";
@@ -96,7 +96,7 @@ export function SpaceTree({ nodes, computerName, now, onOpen }: { nodes: readonl
             <div><dt>Where</dt><dd>{whereText(selected, computerName)}</dd></div>
             <div><dt>Labels</dt><dd>{Object.keys(selected.labels).length ? Object.entries(selected.labels).map(([key, value]) => (value ? `${key}=${value}` : key)).join(" · ") : "—"}</dd></div>
             <div><dt>Lifetime</dt><dd>{selected.lifetime === "outlive" ? "Keeps running if the parent stops" : "Ends with the parent"}</dd></div>
-            <div><dt>Started</dt><dd>{formatAge(selected.createdAt, now)} ago · by {selected.createdBy === "agent" ? "an agent" : "you"}</dd></div>
+            <div><dt>Started</dt><dd>{agoText(formatAge(selected.createdAt, now))} · by {selected.createdBy === "agent" ? "an agent" : "you"}</dd></div>
           </dl>
           <div className="sx-row-actions">
             <Button tone="studio" size="sm" onClick={() => onOpen(selected)}>Focus</Button>

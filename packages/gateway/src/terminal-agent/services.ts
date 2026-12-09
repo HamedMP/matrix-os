@@ -12,7 +12,7 @@ import { createTerminalEventHub, type TerminalEventHub } from "./events.js";
 import { createTerminalSeenStore } from "./seen-store.js";
 import { createTerminalInputActivity, type TerminalInputActivity } from "./input-activity.js";
 import { createTerminalAgentRegistry, MAX_TERMINAL_LABELS } from "./registry.js";
-import { createTerminalAgentStatusSource, type TerminalAgentStatusSource } from "./status-source.js";
+import { createTerminalAgentStatusSource, terminalRefKey, type TerminalAgentStatusSource } from "./status-source.js";
 import { startTerminalAgentSupervisor } from "./supervisor.js";
 import { createTerminalTemplates, type TerminalTemplates } from "./templates.js";
 import { createTerminalAgentVerbs, type TerminalAgentVerbs } from "./verbs.js";
@@ -137,13 +137,24 @@ export function createTerminalAgentServices(options: {
   const seenLoaded = seen.load().catch((error: unknown) => {
     console.warn("[gateway] terminal seen load failed", error instanceof Error ? error.name : "unknown_error");
   });
-  const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen });
+  const registry = createTerminalAgentRegistry({ homePath });
+  // Registry children (agents/run) are children on screen too (spec 2772 agent-status S3).
+  // The registry is a file; the event hub polls every second, so its parents are cached briefly.
+  let parentsCache: { at: number; value: ReadonlyMap<string, string> } | null = null;
+  const parents = async (): Promise<ReadonlyMap<string, string>> => {
+    if (parentsCache && Date.now() - parentsCache.at < 2_000) return parentsCache.value;
+    const value = new Map((await registry.list()).flatMap((record) => (
+      record.parent ? [[terminalRefKey(record.ref), terminalRefKey(record.parent)] as const] : [])));
+    parentsCache = { at: Date.now(), value };
+    return value;
+  };
+  const events = createTerminalEventHub({ runtime: pipelineRuntime, status, seen, parents });
   const templates = createTerminalTemplates({ homePath });
   const agents = createTerminalAgents({
     runtime,
     verbs,
     status,
-    registry: createTerminalAgentRegistry({ homePath }),
+    registry,
     templates,
     admitWorkspace,
   });

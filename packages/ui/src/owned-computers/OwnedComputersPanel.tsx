@@ -1,23 +1,19 @@
 "use client";
-import { OwnedMachineNameSchema, type OwnedComputerSummary } from "@matrix-os/contracts";
+import type { OwnedComputerSummary } from "@matrix-os/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../Button";
-import { Crown, Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
+import { ChevronRight, Crown, Plus, RefreshCw, Server } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
-import { Pill } from "../studio/primitives/Pill";
+import { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
+import { ComputerDetailView, RemoveComputerDialog } from "./ComputerDetailView";
 import { Menu } from "../studio/shell/Menu";
-import { Input } from "../Input";
-import { Dialog } from "../Dialog";
-import { DialogFooter } from "../DialogFooter";
 import { HostComputerPanel } from "./HostComputerPanel";
-import { DialogTitle } from "../DialogTitle";
-import { InstallCommand, OwnedStatusDot } from "./owned-computer-controls";
+import { InstallCommand } from "./owned-computer-controls";
 import {
   OWNED_COMPUTERS_FAILURE_COPY,
   createOwnedComputersClient,
   ownedComputerLastSeenLabel,
   ownedComputerPlatformLabel,
-  ownedComputerStatusLabel,
   ownedComputersAtLimit,
   replaceOwnedComputer,
   withoutOwnedComputer,
@@ -72,16 +68,8 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   const [pending, setPending] = useState<Record<string, true>>({});
   const [failure, setFailure] = useState<{ machineId: string | null; kind: OwnedComputersFailure } | null>(null);
   const [removeTarget, setRemoveTarget] = useState<OwnedComputerSummary | null>(null);
-  const confirmOpen = removeTarget !== null;
-  // Escape belongs to the confirmation while it is open: a capture listener on
-  // window keeps it from reaching hosts (such as Settings) that close on Escape.
-  // The native dialog still receives its cancel, so only the confirmation closes.
-  useEffect(() => {
-    if (!confirmOpen) return;
-    const swallowEscape = (event: KeyboardEvent) => { if (event.key === "Escape") event.stopPropagation(); };
-    window.addEventListener("keydown", swallowEscape, true);
-    return () => window.removeEventListener("keydown", swallowEscape, true);
-  }, [confirmOpen]);
+  // Figma 3g.8 row chevron: the open computer's view replaces the list; Rename and Remove live there.
+  const [openId, setOpenId] = useState<string | null>(null);
   const [showHost, setShowHost] = useState(false);
   const [showInstall, setShowInstall] = useState(false);
   // List loads never race changes: a load is applied only if no change was in
@@ -225,13 +213,46 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
   const { list } = state;
   if (showHost) return <HostComputerPanel now={now} transport={transport} computers={list.computers} onBack={() => setShowHost(false)} />;
   const atLimit = ownedComputersAtLimit(list);
+  const removeDialog = (
+    <RemoveComputerDialog
+      open={removeTarget !== null}
+      name={removeTarget?.name ?? "computer"}
+      description="Matrix stops reaching this computer right away, and its share links, sites and shared sessions stop working. Files and data stay on the machine itself."
+      busy={removeTarget !== null && pending[removeTarget.machineId] === true}
+      onCancel={() => setRemoveTarget(null)}
+      onConfirm={() => { void confirmRemove(); }}
+    />
+  );
+  // A removed computer's view closes on its own: it is no longer in the list.
+  const opened = openId === null ? undefined : list.computers.find((computer) => computer.machineId === openId);
+  if (opened) {
+    const platform = ownedComputerPlatformLabel(opened);
+    return (
+      <>
+        <ComputerDetailView
+          name={opened.name}
+          status={pillStatus(opened.status)}
+          onBack={() => setOpenId(null)}
+          facts={[
+            { label: "Last seen", value: ownedComputerLastSeenLabel(opened.lastSeenAt, now) },
+            ...(platform ? [{ label: "System", value: platform }] : []),
+          ]}
+          rename={{ onSave: (name) => update(opened, { name }, "rename"), busy: pending[opened.machineId] === true }}
+          remove={{ onRequest: () => setRemoveTarget(opened), busy: pending[opened.machineId] === true }}
+          failure={failure?.machineId === opened.machineId ? OWNED_COMPUTERS_FAILURE_COPY[failure.kind] : null}
+        >
+          <p className="mx-computers__note">To update this computer, run the install command on it again.</p>
+        </ComputerDetailView>
+        {removeDialog}
+      </>
+    );
+  }
   return (
     // Figma 3g.8 `3049:12637`: one "Your computers" card of compact rows; Add is the one outline action.
     <section aria-label="Your own computers" className="mx-computers">
       <div className="mx-computers__head">
         <div className="min-w-0">
           <h3>Your computers</h3>
-          <p>Free on your own laptop or server · {list.computers.length} of {list.limit} used.</p>
         </div>
         <div className="mx-computers__actions">
           {/* Figma 3g.8 shows only Add; host choice and refresh stay one quiet icon away. */}
@@ -239,8 +260,8 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
           <IconButton icon={RefreshCw} label="Refresh" onClick={() => load("background")} />
           {onPairNode ? (
             // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
-            <Menu label="Add a computer" align="end" trigger={
-              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add a computer</Button>
+            <Menu label="Add computer" align="end" trigger={
+              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add computer</Button>
             } sections={[{ id: "add", items: [
               { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
               { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
@@ -254,7 +275,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
               aria-describedby={atLimit ? "owned-computers-limit" : undefined}
               onClick={() => setShowInstall((value) => !value)}
             >
-              <Plus aria-hidden size={12} />Add a computer
+              <Plus aria-hidden size={12} />Add computer
             </Button>
           ) : null}
         </div>
@@ -281,10 +302,8 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
               key={computer.machineId}
               computer={computer}
               now={now}
-              busy={pending[computer.machineId] === true}
               failure={failure?.machineId === computer.machineId ? OWNED_COMPUTERS_FAILURE_COPY[failure.kind] : null}
-              onUpdate={update}
-              onRemove={() => setRemoveTarget(computer)}
+              onOpen={() => setOpenId(computer.machineId)}
             />
           ))}
           {trailingRows}
@@ -292,17 +311,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
         <p className="mx-computers__note">To update this computer, run the install command on it again.</p>
         </>
       )}
-      <Dialog open={removeTarget !== null} onClose={() => setRemoveTarget(null)} aria-label="Remove computer">
-        <DialogTitle>Remove {removeTarget?.name ?? "computer"}?</DialogTitle>
-        <p className="text-sm">
-          Matrix stops reaching this computer right away, and its share links, sites and shared sessions stop working.
-          Files and data stay on the machine itself.
-        </p>
-        <DialogFooter>
-          <Button variant="secondary" size="sm" onClick={() => setRemoveTarget(null)}>Cancel</Button>
-          <Button variant="destructive" size="sm" disabled={removeTarget !== null && pending[removeTarget.machineId] === true} onClick={() => { void confirmRemove(); }}>Remove</Button>
-        </DialogFooter>
-      </Dialog>
+      {removeDialog}
     </section>
   );
 }
@@ -335,61 +344,35 @@ function EmptyState() {
 function OwnedComputerRow({
   computer,
   now,
-  busy,
   failure,
-  onUpdate,
-  onRemove,
+  onOpen,
 }: {
   computer: OwnedComputerSummary;
   now: Date;
-  busy: boolean;
   failure: string | null;
-  onUpdate: (computer: OwnedComputerSummary, patch: OwnedComputerUpdate, kind: OwnedComputersFailure) => Promise<boolean>;
-  onRemove: () => void;
+  onOpen: () => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const draftValid = draft !== null && OwnedMachineNameSchema.safeParse(draft).success;
   const platform = ownedComputerPlatformLabel(computer);
-
-  async function saveName() {
-    if (draft === null || !draftValid) return;
-    const name = OwnedMachineNameSchema.parse(draft);
-    if (name === computer.name) { setDraft(null); return; }
-    if (await onUpdate(computer, { name }, "rename")) setDraft(null);
-  }
-
   return (
     <li className="mx-computers__row">
       <div className="mx-computers__main">
         <span className="mx-computers__mark" aria-hidden="true"><Server size={16} strokeWidth={1.75} /></span>
         <div className="min-w-0 flex-1">
-          {draft === null ? (
-            <div className="flex items-center gap-2">
-              <OwnedStatusDot status={computer.status} />
-              <span className="truncate text-sm font-medium">{computer.name}</span>
-            </div>
-          ) : (
-            <form className="flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
-              <Input className="min-w-0 flex-1" aria-label="Computer name" value={draft} maxLength={64} autoFocus onChange={(event) => setDraft(event.target.value)} />
-              <Button type="submit" variant="primary" size="sm" disabled={!draftValid || busy}>Save</Button>
-              <Button variant="secondary" size="sm" onClick={() => setDraft(null)}>Cancel</Button>
-            </form>
-          )}
+          <span className="block truncate text-sm font-medium">{computer.name}</span>
           <p className="mt-1 truncate text-xs opacity-70">
             {ownedComputerLastSeenLabel(computer.lastSeenAt, now)}{platform ? ` · ${platform}` : ""}
           </p>
         </div>
-        {draft === null ? (
-          <div className="mx-computers__row-actions">
-            <Pill tone={computer.status === "online" ? "done" : computer.status === "offline" ? "neutral" : "working"}>
-              {computer.status === "online" ? "Connected" : ownedComputerStatusLabel(computer.status)}
-            </Pill>
-            <IconButton icon={Pencil} label={`Rename ${computer.name}`} disabled={busy} onClick={() => setDraft(computer.name)} />
-            <IconButton icon={Trash2} label={`Remove ${computer.name}`} disabled={busy} onClick={onRemove} />
-          </div>
-        ) : null}
+        <div className="mx-computers__row-actions">
+          <ComputerStatusPill status={pillStatus(computer.status)} />
+          <IconButton icon={ChevronRight} label={`Open ${computer.name}`} onClick={onOpen} />
+        </div>
       </div>
       {failure ? <p role="alert" className="mx-computers__failure">{failure}</p> : null}
     </li>
   );
+}
+
+function pillStatus(status: OwnedComputerSummary["status"]): ComputerStatus {
+  return status === "online" ? "connected" : status === "offline" ? "offline" : "connecting";
 }

@@ -42,10 +42,22 @@ describe("agents mission App OS operations", () => {
   it("serves the owner, refuses everyone else, and is unavailable unless both flags are on", async () => {
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: true, result: { program: null, goals: [] } });
     // The primary gateway's fallback name matches the sidebar (3980ea34e0).
-    expect(await call("agents.fleet.get", {})).toMatchObject({ ok: true, result: { computers: [{ name: "Main computer" }] } });
+    expect(await call("agents.fleet.get", {})).toMatchObject({ ok: true, result: { computers: [{ name: "Main computer" }], accounts: [], accountsSource: "unavailable" } });
     expect(await call("agents.goals.list", {}, { userId: "someone_else", source: "jwt" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     flags.delete("agents_mission_control");
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: false, error: { code: "unavailable" } });
+  });
+
+  it("reports a completed owner account read even when the inventory is empty", async () => {
+    const row = { accountId: "acct-1", harness: "claude", label: "Personal", level: "warn" as const,
+      fiveHourPct: 88, weeklyPct: null, resetsAt: null, weeklyResetsAt: null, agentCount: 1,
+      runOutEstimate: null, observedAt: new Date().toISOString(), stale: false };
+    const accounts = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([row]);
+    const board = createBoardService({ db: fixture.db as unknown as Kysely<MissionDatabase>,
+      fleet: { ...localFleetSource("primary"), accounts } });
+    expect(await board.fleet(OWNER)).toMatchObject({ accountsSource: "ok", accounts: [] });
+    expect(await board.fleet(OWNER)).toMatchObject({ accountsSource: "ok", accounts: [row], warning: true });
+    expect(accounts.mock.calls).toEqual([[OWNER], [OWNER]]);
   });
 
   it("creates a durable Board goal, preserves its complete plan, and binds retries to that intent", async () => {
@@ -119,6 +131,19 @@ describe("agents mission App OS operations", () => {
 });
 
 describe("createAgentsMissionClient", () => {
+  it("preserves explicit Fleet account status and reads older gateway snapshots", async () => {
+    const get = vi.fn();
+    const client = createAgentsMissionClient({ agents: { fleet: { get } } } as never);
+    for (const [wire, expected] of [
+      [{ accounts: [] }, "unavailable"],
+      [{ accounts: [{ accountId: "known" }] }, "ok"],
+      [{ accounts: [], accountsSource: "ok" }, "ok"],
+    ] as const) {
+      get.mockResolvedValueOnce({ computers: [], ...wire });
+      expect(await client.fleet.get()).toMatchObject({ ...wire, accountsSource: expected });
+    }
+  });
+
   it("labels the local load sample from its bound inventory row without changing its goal target", async () => {
     const [row] = await localFleetSource("studio-dev").computers(OWNER);
     expect(row).toMatchObject({ computerId: "studio-dev", name: "Main computer" });

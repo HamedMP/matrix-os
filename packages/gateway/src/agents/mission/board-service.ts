@@ -25,7 +25,8 @@ const MOVE_CANCELLABLE = ["requested", "summarizing", "approvals_cancelled", "st
 /** Where computer health and account usage come from (WS-3 computers, WS-15 `system.capacity` and `usage.summary`). */
 export interface FleetSource {
   computers(ownerId: string): Promise<FleetComputer[]>;
-  accounts(ownerId: string): Promise<FleetAccount[]>;
+  /** Null when the account inventory is unavailable, an empty array after a successful read. */
+  accounts(ownerId: string): Promise<FleetAccount[] | null>;
 }
 
 /** Runs a move's steps (MC-4.5) through WS-1 tabs and WS-15 accounts. Absent: Move answers `unavailable`, nothing starts. */
@@ -242,11 +243,12 @@ export function createBoardService(deps: BoardServiceDeps) {
     },
 
     async fleet(ownerId: string): Promise<FleetSnapshot> {
-      const [computers, accounts] = await Promise.all([deps.fleet.computers(ownerId), deps.fleet.accounts(ownerId)]);
+      const [computers, inventory] = await Promise.all([deps.fleet.computers(ownerId), deps.fleet.accounts(ownerId)]);
+      const accounts = inventory ?? [];
       const queuedCounts = await db.selectFrom("mission_heavy_jobs").select(["computer_id", sql<number>`count(*)::int`.as("n")]).where("owner_id", "=", ownerId).where("state", "=", "queued").groupBy("computer_id").execute();
       return {
         computers: computers.slice(0, 64).map((computer) => ({ ...computer, queuedCount: queuedCounts.find((entry) => entry.computer_id === computer.computerId)?.n ?? 0 })),
-        accounts: accounts.slice(0, 32), creditMinor: null, creditLimitMinor: null, agents: [], limits: [],
+        accountsSource: inventory === null ? "unavailable" : "ok", accounts: accounts.slice(0, 32), creditMinor: null, creditLimitMinor: null, agents: [], limits: [],
         warning: accounts.some((account) => account.level !== "ok") || computers.some((computer) => computer.state === "saturated"), observedAt: now().toISOString(),
       };
     },
@@ -258,7 +260,7 @@ export function createBoardService(deps: BoardServiceDeps) {
     async moveOptions(ownerId: string, nodeId: string): Promise<MoveOptionsResponse> {
       const node = await db.selectFrom("agent_nodes").select(["id", "name", "harness"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).where("deleted_at", "is", null).executeTakeFirst();
       if (!node) throw new AgentsError("not_found");
-      const accounts = await deps.fleet.accounts(ownerId);
+      const accounts = (await deps.fleet.accounts(ownerId)) ?? [];
       const current = accounts.find((account) => account.harness === node.harness);
       const options = accounts.filter((account) => account !== current).map((account) => {
         const left = account.fiveHourPct === null ? null : 100 - account.fiveHourPct;

@@ -1,6 +1,6 @@
-import { ArrowTurnBackwardIcon, BubbleChatQuestionIcon, GitForkIcon, Reply } from "@hugeicons/core-free-icons";
+import { ArrowTurnBackwardIcon, BubbleChatQuestionIcon, Copy01Icon, GitForkIcon, Reply, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Tooltip } from "../Tooltip.js";
 import { DANGER_TEXT_COLOR } from "../status-text.js";
 
@@ -37,6 +37,32 @@ function ActionButton({ label, text = label, shortcut, icon, onClick, busy }: {
         <span className="message-action-label" aria-hidden="true">{text}</span>
       </button>
     </Tooltip>
+  );
+}
+
+/**
+ * 34.12 toolbar Copy for MessageActionBar's `copy` slot: same button as Fork/Rewind/Reply, with a short
+ * "Copied" (or "Copy failed, retry") confirmation. The host supplies the clipboard write.
+ */
+export function MessageCopyAction({ onCopy }: { onCopy: () => Promise<void> | void }) {
+  const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const copy = async () => {
+    try {
+      await onCopy();
+      setFeedback("copied");
+    } catch (error) {
+      setFeedback("failed");
+      console.warn("[chat] message copy failed:", error instanceof Error ? error.name : "UnknownError");
+    }
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setFeedback("idle"), 1_500);
+  };
+  const label = feedback === "copied" ? "Copied" : feedback === "failed" ? "Copy failed, retry" : "Copy";
+  return (
+    <ActionButton label={label} text={feedback === "copied" ? "Copied" : "Copy"} shortcut={feedback === "idle" ? "⌘C" : undefined}
+      icon={feedback === "copied" ? Tick02Icon : Copy01Icon} onClick={() => { void copy(); }} busy={false} />
   );
 }
 

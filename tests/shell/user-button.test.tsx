@@ -24,11 +24,24 @@ const clerkState = vi.hoisted(() => ({
   isFetching: false,
   isError: false,
   fetchNext: vi.fn(),
+  // Like Clerk, the active organization is a subscription: changing it re-renders its readers, so a compiled parent
+  // that reuses a child element cannot hide the change (fid-polish React Compiler finding).
+  organizationListeners: new Set<() => void>(),
+  setOrganization(next: { id: string } | null) {
+    clerkState.organization = next;
+    for (const listener of clerkState.organizationListeners) listener();
+  },
 }));
 
 const replaceMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@clerk/nextjs", () => ({
+vi.mock("@clerk/nextjs", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    clerkState.organizationListeners.add(listener);
+    return () => { clerkState.organizationListeners.delete(listener); };
+  };
+  return {
   useAuth: () => ({
     isLoaded: clerkState.isLoaded,
     isSignedIn: clerkState.isSignedIn,
@@ -42,7 +55,7 @@ vi.mock("@clerk/nextjs", () => ({
     signOut: clerkState.signOut,
     openUserProfile: clerkState.openUserProfile,
   }),
-  useOrganization: () => ({ organization: clerkState.organization }),
+  useOrganization: () => ({ organization: useSyncExternalStore(subscribe, () => clerkState.organization) }),
   useOrganizationList: () => ({
     isLoaded: clerkState.organizationsLoaded,
     setActive: clerkState.setActive,
@@ -54,7 +67,8 @@ vi.mock("@clerk/nextjs", () => ({
       fetchNext: clerkState.fetchNext,
     },
   }),
-}));
+  };
+});
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -320,7 +334,7 @@ describe("UserButton", () => {
     expect(screen.getByRole("menuitemradio", { name: "Finna" }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Matrix Main" }));
     await waitFor(() => expect(clerkState.setActive).toHaveBeenCalledWith({ organization: "org_b" }));
-    clerkState.organization = { id: "org_b" };
+    act(() => clerkState.setOrganization({ id: "org_b" }));
     view.rerender(<UserButton variant="menubar" />);
     expect(screen.getByRole("menuitemradio", { name: "Matrix Main" }).getAttribute("aria-checked")).toBe("true");
   });

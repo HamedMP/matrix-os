@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
-import { CheckCheck, MoreHorizontal, Plus } from "lucide-react";
+import { useCallback, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { CheckCheck, ChevronDown, Plus } from "lucide-react";
 import { Button } from "../Button.js";
 import { Tooltip } from "../Tooltip.js";
-import type { AgentsInboxStore } from "./inbox-store.js";
+import type { AgentsInboxStore, AgentsStatusFilter } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsClient } from "./agents-client.js";
 import { useActivityReview, useAgentsInbox } from "./use-agents-inbox.js";
@@ -10,7 +10,7 @@ import { countsAsNeedsYou, runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { NewTaskDialog } from "./NewTaskDialog.js";
 import { SessionHistoryDialog } from "./SessionHistoryDialog.js";
-import { SwarmOverview } from "./SwarmOverview.js";
+import { connectionDetail, SwarmOverview } from "./SwarmOverview.js";
 import type { BlockedActions } from "./BlockedRow.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
 import { RunningTab, type RunningDisplay, type RunningView } from "./RunningTab.js";
@@ -19,11 +19,12 @@ import { ActivityView } from "./ActivityView.js";
 import { RacesTab } from "./RacesTab.js";
 import { RaceLauncher } from "./RaceLauncher.js";
 import { StudioPageHeader } from "../studio/shell/StudioPage.js";
-import { Menu } from "../studio/shell/Menu.js";
-import { IconButton } from "../studio/primitives/IconButton.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { ContextMenu, Menu, type MenuSection } from "../studio/shell/Menu.js";
 import "./agents-page.css";
 
 type AgentsTab = "running" | "races" | "board" | "rabbits" | "activity";
+const noCommand = () => null;
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
 export function AgentsPage({ store, onOpen, device, computerCount, rabbits, board, windowTitled, onOpenComputers, onBack, blockedActions }: {
@@ -49,20 +50,33 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const [tasking, setTasking] = useState(false);
   const [history, setHistory] = useState(false);
   const [selectedTab, setTab] = useState<AgentsTab>(onBack ? "running" : "activity");
+  const [statusFilter, setStatusFilter] = useState<AgentsStatusFilter | null>(null);
+  const [scopeId, setScopeId] = useState<string | null>(null);
   const review = useActivityReview(store);
   useEffect(() => {
-    if (review) setTab("activity");
+    if (review) { setStatusFilter(null); setTab("activity"); }
   }, [review]);
   const tab = (selectedTab === "rabbits" && !rabbits) || (selectedTab === "board" && !board) ? "activity" : selectedTab;
   const [grouping, setGrouping] = useState<RunningGrouping>("Status");
   const [runningView, setRunningView] = useState<RunningView>("cards");
   const [selecting, setSelecting] = useState(false);
-  const [scopeId, setScopeId] = useState<string | null>(null);
+  const command = useSyncExternalStore(store.subscribe, store.runningCommand?.current ?? noCommand, noCommand);
+  useEffect(() => {
+    if (!command || !onBack) return;
+    const filter = command === "working" || command === "needs-you" ? command : null;
+    setStatusFilter(filter);
+    if (filter) { setScopeId(null); setGrouping("Status"); }
+    setTab(filter === "needs-you" ? "activity" : "running");
+    setRunningView(command === "space-tree" ? "tree" : command === "swarm-list" ? "list" : "cards");
+    setSelecting(command === "send-to-several");
+    store.runningCommand?.select(null);
+  }, [command, store, onBack]);
   const loadProjects = useCallback(async (computerId: string, signal: AbortSignal) =>
     [...new Set([...(await store.workspaceProjects(computerId, signal)).values()].filter((id): id is string => id !== null))].sort(), [store]);
   const scope = computers.find((computer) => computer.computerId === scopeId);
   const needsCount = computers.reduce((total, computer) => total + Object.values(computer.items).filter((item) => countsAsNeedsYou(item.kind)).length, 0);
-  const { count: runningCount } = runningInventory(computers);
+  const { count: runningCount, shown: runningShown } = runningInventory(computers);
+  const partialCount = runningCount === null && runningShown > 0;
   const machineCount = computerCount ?? computers.length;
   const across = `across ${machineCount} ${machineCount === 1 ? "computer" : "computers"}`;
   // Figma 3c.1: "10 across 3 computers" on Running; the count is left out until every computer answered.
@@ -73,29 +87,33 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
   const spawnComputer = launchComputer?.computerId ?? null;
   const spawnClient = spawnComputer ? store.clientFor(spawnComputer) : null;
   const tabs: ReadonlyArray<{ id: AgentsTab; label: string; count?: number | null; color?: string }> = [
-    { id: "running", label: "Running", count: runningCount },
+    { id: "running", label: "Running", count: partialCount ? runningShown : runningCount },
     ...(board ? [{ id: "board" as const, label: "Board", count: board.count }] : []),
     ...(rabbits ? [{ id: "rabbits" as const, label: "Rabbits", count: rabbits.count }] : []),
     { id: "activity", label: "Activity", count: needsCount, color: "var(--studio-status-needs-you, currentColor)" },
   ];
 
-  const moreMenu = tab === "running" && spawnClient ? <Menu label="More agent views" align="end"
-    trigger={<IconButton icon={MoreHorizontal} label="More agent views" size="md" />}
-    sections={[{ id: "views", items: [
-      { id: "tree", label: runningView === "tree" ? "Cards" : "Space tree", onSelect: () => { setSelecting(false); setRunningView(runningView === "tree" ? "cards" : "tree"); } },
-      { id: "list", label: runningView === "list" ? "Cards" : "Swarm list", onSelect: () => { setSelecting(false); setRunningView(runningView === "list" ? "cards" : "list"); } },
-      { id: "several", label: "Send to several", disabled: runningView !== "cards", onSelect: () => setSelecting(true) },
+  function toggleRunningView(view: "tree" | "list") {
+    setStatusFilter(null);
+    setSelecting(false);
+    setRunningView(runningView === view ? "cards" : view);
+  }
+  const runningMenu: MenuSection[] = tab === "running" && spawnClient ? [{ id: "views", items: [
+      { id: "tree", label: runningView === "tree" ? "Cards" : "Space tree", onSelect: () => toggleRunningView("tree") },
+      { id: "list", label: runningView === "list" ? "Cards" : "Swarm list", onSelect: () => toggleRunningView("list") },
+      // The send bar has no close button (Figma 3c.6): this item, Escape or sending ends it.
+      { id: "several", label: selecting ? "Stop sending to several" : "Send to several", disabled: runningView !== "cards", onSelect: () => setSelecting(!selecting) },
     ] }, { id: "more", items: [
-      { id: "races", label: "Races", onSelect: () => setTab("races") },
+      { id: "races", label: "Races", onSelect: () => { setStatusFilter(null); setTab("races"); } },
       { id: "open-new", label: "Open new…", onSelect: () => setSpawning(true) },
       { id: "history", label: "Session history…", onSelect: () => setHistory(true) },
-    ] }]} /> : null;
+    ] }] : [];
 
   const raceTip = tab === "races" ? <AgentsInfoTip text="One task, several agents. Compare results." /> : null;
   const actions = <>
-    {tab === "running" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
-      grouping={grouping} onGrouping={(next) => { setGrouping(next); setRunningView("cards"); }} onComputer={setScopeId} /> : null}
-    {moreMenu}
+    {/* Figma 85.1/85.13: Running and Board share the header controls; a grouping picked on Board shows Running grouped. */}
+    {tab === "running" || tab === "board" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
+      grouping={grouping} onGrouping={(next) => { setStatusFilter(null); setGrouping(next); setRunningView("cards"); setTab("running"); }} onComputer={setScopeId} /> : null}
     <AgentsPageAction tab={tab} canLaunch={Boolean(spawnClient)} allRead={allRead}
       onMarkAllRead={() => { void store.markAllRead(device); }}
       onNewAgent={() => setTasking(true)} onNewRace={() => setRacing(true)} />
@@ -111,18 +129,32 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
         <div className="agents-page-actions">{actions}</div>
       </header>}
     <nav role="tablist" aria-label="Agents views" className="agents-tabs" data-tab={activeTab}>
-      {tabs.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={activeTab === entry.id} onClick={() => setTab(entry.id)}
-        className="st-page-tab agents-tab-item">
-        {entry.label} {entry.count != null ? <span className="agents-tab-count" data-tone={entry.color ? "needs-you" : undefined}>{entry.count}</span> : null}
-      </button>)}
+      {tabs.map(entry => {
+        const partial = entry.id === "running" && partialCount;
+        const hasMenu = entry.id === "running" && runningMenu.length > 0;
+        const button = <button key={entry.id} type="button" role="tab" aria-selected={activeTab === entry.id} onClick={() => { setStatusFilter(null); setTab(entry.id); }}
+          className="st-page-tab agents-tab-item" title={partial ? "Agents shown from available or cached results" : undefined}>
+          {entry.label} {entry.count != null ? <span className="agents-tab-count" data-tone={entry.color ? "needs-you" : undefined}>
+            {entry.count}{partial ? " shown" : null}</span> : null}
+          {hasMenu && <ChevronDown aria-hidden size={12} />}
+        </button>;
+        return hasMenu ? <ContextMenu key={entry.id} label="Agent views" sections={runningMenu}>
+          <span className="contents"><Menu label="Agent views" trigger={button} sections={runningMenu} /></span>
+        </ContextMenu> : button;
+      })}
     </nav>
+    {statusFilter && <div className="flex items-center gap-2 px-7 text-xs">
+      <Pill tone={statusFilter}>{statusFilter === "working" ? "Working" : "Needs you"}</Pill>
+      <Button tone="studio" size="sm" variant="ghost" onClick={() => setStatusFilter(null)}>Clear filter</Button>
+    </div>}
     {tab === "board" ? <div className="agents-board-body min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
     tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
-      <AgentsTabBody onSpaceTree={id => { setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
+      <AgentsTabBody statusFilter={statusFilter} onSpaceTree={id => { setStatusFilter(null); setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
         display={{ view: runningView, setView: setRunningView, selecting, setSelecting }} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setTasking(true) : undefined} onNewRace={() => setRacing(true)} blockedActions={blockedActions} />}
     {tasking || spawnClient ? <NewTaskDialog open={tasking} onClose={() => setTasking(false)} initialComputerId={spawnComputer}
       computers={computers.map((computer) => ({ computerId: computer.computerId, name: computer.name, client: store.clientFor(computer.computerId),
+        connection: connectionDetail(computer),
         running: computer.nodesStatus === "ready" ? Object.values(computer.nodes).filter((node) => node.state === "live" || node.state === "starting").length : null }))}
       loadProjects={loadProjects}
       onStarted={(node, computerId) => {
@@ -148,13 +180,13 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
   onNewRace(): void;
 }) {
   const reasonId = useId();
-  if (tab === "rabbits" || tab === "board") return null;
+  if (tab === "rabbits") return null;
   if (tab === "activity") {
     return allRead ? null : <Button tone="studio" variant="ghost" size="sm"
       onClick={onMarkAllRead}><CheckCheck aria-hidden size={14} />Mark all read</Button>;
   }
   if (!canLaunch) {
-    if (tab !== "running") return null;
+    if (tab !== "running" && tab !== "board") return null;
     const reason = "Connect a computer to start an agent.";
     return <Tooltip tone="studio" position="left" content={<span id={reasonId}>{reason}</span>} tabIndex={0} role="group"
       aria-label="New agent" aria-describedby={reasonId}>
@@ -163,13 +195,14 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
       </Button>
     </Tooltip>;
   }
-  return tab === "running"
+  return tab === "running" || tab === "board"
     ? <Button tone="studio" data-testid="new-agent" onClick={onNewAgent}><Plus aria-hidden size={14} />New agent</Button>
     : <Button tone="studio" data-testid="new-race" onClick={onNewRace}>Race</Button>;
 }
 
-function AgentsTabBody({ tab, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree, blockedActions }: {
+function AgentsTabBody({ tab, statusFilter, display, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers, onSpaceTree, blockedActions }: {
   tab: AgentsTab;
+  statusFilter: AgentsStatusFilter | null;
   blockedActions?: BlockedActions;
   display: RunningDisplay;
   onSpaceTree(computerId: string): void;
@@ -196,7 +229,7 @@ function AgentsTabBody({ tab, display, grouping, scope, store, onOpen, device, c
     return <div className="min-h-0 flex-1 overflow-y-auto"><SwarmOverview store={store} onOpen={onOpen} onNewTask={onNewAgent} /></div>;
   }
   if (tab === "running") {
-    return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} /></div>;
+    return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} workingOnly={statusFilter === "working"} display={display} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} /></div>;
   }
-  return <ActivityView onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} blockedActions={blockedActions} />;
+  return <ActivityView needsYouOnly={statusFilter === "needs-you"} onSpaceTree={onSpaceTree} onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} blockedActions={blockedActions} />;
 }

@@ -37,11 +37,16 @@ function client(overrides: Partial<AccountPoolClient> = {}): AccountPoolClient &
 }
 
 describe("AccountPoolCard", () => {
+  // t14m 34.11: a personal subscription keeps its recorded position in the order, labelled manual only; it never
+  // reorders or becomes Next (auto-switch stays with eligible accounts).
   it("lists members in order and marks a personal subscription manual only", async () => {
     render(<AccountPoolCard client={client()} />);
-    expect(await screen.findByText("Manual only")).toBeTruthy();
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
-    expect(screen.getByRole("listitem").textContent).toContain("key-a");
+    const list = await screen.findByRole("list", { name: "Fallback order" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(["key-a", "personal-max"]);
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Next", "Manual only"]);
+    expect(within(rows[1]!).queryByRole("button", { name: "Reorder personal-max" })).toBeNull();
+    expect(within(rows[0]!).getByRole("button", { name: "Reorder key-a" })).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
     const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
     expect(shared.getAttribute("aria-checked")).toBe("true");
@@ -67,7 +72,9 @@ describe("AccountPoolCard", () => {
     const api = client({ get: vi.fn(async () => pool(3, ["key-a", "personal-max", "key-b"])) });
     render(<AccountPoolCard client={api} />);
     fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
+    const order = () => within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem").map((row) => row.querySelector("strong")?.textContent);
+    // The personal subscription keeps its slot; only eligible accounts swap.
+    expect(order()).toEqual(["key-b", "personal-max", "key-a"]);
     await act(async () => undefined);
     expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "key-b" }, { accountRef: "personal-max" }, { accountRef: "key-a" }] });
   });
@@ -97,6 +104,68 @@ describe("AccountPoolCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove key-a" }));
     await act(async () => { vi.advanceTimersByTime(POOL_UNDO_MS + 100); });
     expect(api.remove).toHaveBeenCalledWith(id(1));
+  });
+
+  // Figma 34.11 (revised, 3148:94294): "Account pool · Claude Code" over a card of account rows (usage, then
+  // Limit reached / Next / Standby), and a separate "Behavior" card holding the switches.
+  // Fault: rows without state, or the switches mixed into the order card.
+  it("shows the order as Figma rows with state, and the switches in a Behavior card", async () => {
+    const api = client({ get: vi.fn(async () => pool(3, ["key-a", "key-b", "key-c"])) });
+    const soon = new Date(Date.now() + 2 * 3_600_000 + 14 * 60_000).toISOString();
+    render(<AccountPoolCard client={api} observations={{
+      "key-a": { windows: [{ label: "5h", percent: 100, detail: "100%", resetsAt: soon }] },
+      "key-b": { windows: [{ label: "5h", percent: 41, detail: "41%" }] },
+    }} />);
+    expect(await screen.findByRole("heading", { name: "Account pool · Claude Code" })).toBeTruthy();
+    const rows = within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Limit reached", "Next", "Standby"]);
+    expect(rows[0]!.textContent).toContain("5h 100%");
+    expect(rows[0]!.textContent).toMatch(/resets in 2h 1[34]m/);
+    expect(rows[2]!.textContent).toContain("Pay as you go");
+    // No provider-quota reset action exists: reset timing is text only, never a "Reset now" button.
+    expect(screen.queryByRole("button", { name: /Reset now/ })).toBeNull();
+    const behavior = screen.getByRole("region", { name: "Behavior" });
+    expect(within(behavior).getByRole("switch", { name: "Auto-switch for new runs" })).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Fallback order" })).queryByRole("switch")).toBeNull();
+  });
+
+  // Orchestrator 34.11: the harness is a compact picker on the heading's harness name, not a tab row.
+  it("switches harness from the picker on the heading", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const picker = await screen.findByRole("button", { name: "Harness: Claude Code" });
+    expect(picker.closest("h3")?.textContent).toContain("Account pool · Claude Code");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Codex" }));
+    expect(await screen.findByRole("button", { name: "Harness: Codex" })).toBeTruthy();
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith("codex", expect.anything()));
+  });
+
+  // Figma 34.11 "Reset now" (WS-15 contract): shown only while the pool read carries a local observedLimit for the
+  // member; it calls resetLimit(member.id, observedLimit.id) and re-reads the pool, on success or conflict.
+  it("names the account after a failed reset and clears the error after a successful retry", async () => {
+    const limited = () => {
+      const value = pool(3, ["key-a", "key-b"]);
+      (value.members[0] as typeof value.members[0] & { observedLimit?: unknown }).observedLimit =
+        { id: "obs-1", observedAt: new Date().toISOString(), cooldownUntil: new Date(Date.now() + 3_600_000).toISOString() };
+      return value;
+    };
+    const resetLimit = vi.fn(async () => ({ memberId: id(1), observationId: "obs-1", resetAt: new Date().toISOString() }));
+    resetLimit.mockRejectedValueOnce(new Error("pool unavailable"));
+    const api = Object.assign(client({ get: vi.fn().mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited())
+      .mockResolvedValue(pool(4, ["key-a", "key-b"])) }), { resetLimit });
+    render(<AccountPoolCard client={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reset now: key-a" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't reset key-a. Try again.");
+    const retry = screen.getByRole("button", { name: "Reset now: key-a" });
+    await vi.waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(resetLimit).toHaveBeenLastCalledWith(id(1), "obs-1"));
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Reset now: key-a" })).toBeNull());
+    expect(resetLimit).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reset now: key-b/ })).toBeNull();
   });
 
   it("adds Matrix AI credit from the candidates", async () => {

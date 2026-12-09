@@ -31,10 +31,14 @@ export interface AgentsInboxComputer {
 }
 
 export type ActivityReviewTarget = { computerId: string; itemId: string };
+export type RunningCommand = "space-tree" | "swarm-list" | "send-to-several";
+export type AgentsStatusFilter = "working" | "needs-you";
+type PageCommand = RunningCommand | AgentsStatusFilter;
 
 export interface AgentsInboxStore {
   /** A toast can select a row before the host mounts its Agents page. Scoped to this store and owner. */
   activityReview?: { current(): ActivityReviewTarget | null; select(target: ActivityReviewTarget | null): void };
+  runningCommand?: { current(): PageCommand | null; select(command: PageCommand | null): void };
   getSnapshot(): readonly ComputerInboxState[];
   subscribe(listener: () => void): () => void;
   start(): void;
@@ -88,6 +92,7 @@ export function createAgentsInboxStore(options: {
   const controllers = new Map<string, InboxController>();
   let running = false;
   let reviewTarget: ActivityReviewTarget | null = null;
+  let runningCommand: PageCommand | null = null;
   let lifecycle = new AbortController();
   const read = createInventoryReads(options.computers.length);
 
@@ -314,6 +319,10 @@ export function createAgentsInboxStore(options: {
     activityReview: {
       current: () => reviewTarget,
       select(target) { if (target !== reviewTarget) { reviewTarget = target; publish(); } },
+    },
+    runningCommand: {
+      current: () => runningCommand,
+      select(command) { if (runningCommand !== command) { runningCommand = command; publish(); } },
     },
     getSnapshot: () => states,
     subscribe(listener) {

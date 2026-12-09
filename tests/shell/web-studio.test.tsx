@@ -49,6 +49,9 @@ vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
   openNewWebTerminal: () => openNewWebTerminal(),
 }));
+// GET /api/system/info names this page's computer; a staging slot here, so nothing assumes computer:primary.
+vi.mock("@/hooks/useWebRuntimeComputerId", () => ({ useWebRuntimeComputerId: () => "computer:staging" }));
+vi.mock("@clerk/nextjs", async (importOriginal) => ({ ...(await importOriginal<object>()), useAuth: () => ({ userId: "user_web", sessionId: "sess_web" }) }));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
@@ -137,6 +140,24 @@ describe("Web Studio", () => {
     } finally {
       root.removeAttribute("data-theme");
     }
+  });
+
+  // Integration lead (3b.9–3b.11 on e500): Ctrl+K in Web Studio opened the legacy Web Desktop palette. Studio shows
+  // its own palette and the shell's global ⌘K handler (which skips prevented events) never sees it.
+  it("Ctrl+K in Studio opens the Studio palette, not the Desktop one, and lists open terminals and chats", () => {
+    const onOpenCommandPalette = vi.fn();
+    useWindowManager.setState({
+      windows: [{ id: "w1", title: "fix-ci · claude", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }],
+      focusedWindowId: "w1",
+    });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost onOpenCommandPalette={onOpenCommandPalette} />);
+    const event = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
+    act(() => { window.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+    expect(screen.getByRole("combobox", { name: "Search terminals, chats, files and actions" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /fix-ci · claude/ })).toBeInTheDocument();
+    expect(onOpenCommandPalette).not.toHaveBeenCalled();
   });
 
   it("shows open windows as tabs: open = tab, minimized = background tab", () => {
@@ -402,16 +423,21 @@ describe("Web Studio", () => {
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
-    const { registerTabSurface, studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
-    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
+    const { registerRailItem, registerTabSurface, railItems, STUDIO_RAIL_ICONS, studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
+    if (!railItems.get("page-rail")) registerRailItem({ id: "page-rail", label: "Page rail", icon: STUDIO_RAIL_ICONS.agents });
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", railId: "page-rail", page: true, component: () => null });
     useWindowManager.setState({ windows: [{ id: "t1", title: "First", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "t1" });
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     const shell = () => document.querySelector(".st-shell");
+    const railButton = (name: string) => within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name });
     const openPage = () => act(() => { studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__page-test__" }); });
     openPage();
     expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
     expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    // QA receipt (fid-polish 5a15ef5): the rail kept Studio current on the Agents page; the page's rail is current.
+    expect(railButton("Page rail")).toHaveAttribute("aria-current", "page");
+    expect(railButton("Studio")).not.toHaveAttribute("aria-current");
     fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
     expect(useWindowManager.getState().focusedWindowId).toBe("t1");
     expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
@@ -430,6 +456,22 @@ describe("Web Studio", () => {
     expect(screen.getByText("section:integrations")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "nav files" }));
     expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__file-browser__");
+  });
+
+  // Fault (bugs/ws3-phase1-tests-ci-project-context.md): Web's Open File ignored both the path and the computer,
+  // so a Tests & CI failure on another computer opened Files here, and one on this computer opened no file.
+  it("Open File opens the path in Preview on this page's computer and refuses another computer", async () => {
+    const { studioHost } = await import("@matrix-os/ui/studio");
+    const { usePreviewWindow } = await import("../../shell/src/hooks/usePreviewWindow");
+    usePreviewWindow.setState({ tabs: [], activeTabId: null });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    act(() => { studioHost.host.openFile?.("computer:primary", "projects/matrix-os/README.md"); });
+    expect(usePreviewWindow.getState().tabs).toHaveLength(0);
+    expect(useWindowManager.getState().windows.map((w) => w.path)).not.toContain("__preview-window__");
+    act(() => { studioHost.host.openFile?.("computer:staging", "projects/matrix-os/README.md"); });
+    expect(usePreviewWindow.getState().tabs.map((tab) => tab.path)).toEqual(["projects/matrix-os/README.md"]);
+    expect(useWindowManager.getState().windows.map((w) => w.path)).toContain("__preview-window__");
   });
 
   // Fault (Greptile #4106): selecting a sidebar session or opening a terminal from the sidebar left Apps covering it.
@@ -512,6 +554,20 @@ describe("Web Studio", () => {
     act(() => { useWindowManager.getState().closeWindow(useWindowManager.getState().windows[0]!.id); });
     view.rerender(<QueryClientProvider client={new QueryClient()}><WebViewHost /></QueryClientProvider>);
     expect(screen.getByRole("region", { name: "Set up Matrix" })).toHaveTextContent("3 of 5");
+  });
+
+  // Figma L5.1/L5.2 parity gap: Web Studio had no New project; Electron did. Home's Add project opens it, Cancel closes it.
+  it("Add project on the empty state opens New project on this computer", () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.open = false; };
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add project" }));
+    const dialog = screen.getByRole("dialog", { name: "New project" });
+    expect(within(dialog).getByText("Main computer")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "New project" })).toBeNull();
   });
 
   it("finds and opens Studio from the command palette", async () => {

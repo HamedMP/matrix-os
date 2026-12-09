@@ -35,6 +35,8 @@ export function createStudioScheduleGateway(request: StudioRequest) {
       call(`/api/bot-routines/${seg(routineId)}/control`, post(body)),
     listCron: (signal?: AbortSignal) => call("/api/cron", {}, signal),
     createCron: (body: { name: string; message: string; schedule: Record<string, unknown> }) => call("/api/cron", post(body)),
+    pauseCron: (jobId: string, paused: boolean) =>
+      call(`/api/cron/${seg(jobId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ paused }) }),
   };
 }
 export type StudioScheduleGateway = ReturnType<typeof createStudioScheduleGateway>;

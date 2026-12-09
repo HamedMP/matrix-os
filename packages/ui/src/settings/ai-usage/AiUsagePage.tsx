@@ -4,6 +4,7 @@ import { agentName, money, number } from "../../ai-usage/format.js";
 import { USAGE_RANGES, usageNotes, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
 import { SettingsEmptyCard } from "../SettingsEmptyCard.js";
 import { useFleetUsage } from "./use-fleet-usage.js";
+import { DailyUsageChart, UsageBreakdown } from "./UsageCharts.js";
 import { UsageSelect } from "../../ai-usage/UsageSelect.js";
 import { Button } from "../../Button.js";
 import { SettingsSegmented } from "../SettingsSegmented.js";
@@ -69,18 +70,7 @@ function Totals({ usage }: { usage: FleetUsage }) {
 }
 
 function Daily({ usage, view }: { usage: FleetUsage; view: View }) {
-  const values = usage.summary.daily.map((day) => (view === "cost" ? day.estimatedUsd ?? 0 : day.tokens));
-  const max = Math.max(...values, 0);
-  return (
-    <figure className="mx-usage-daily" aria-label={view === "cost" ? "Daily cost" : "Daily tokens"}>
-      <figcaption>{view === "cost" ? "Daily cost" : "Daily tokens"}</figcaption>
-      <div className="mx-usage-daily__bars">
-        {usage.summary.daily.map((day, index) => (
-          <span key={day.day} title={`${day.day}: ${amount(view, day)}`} style={{ height: `${max > 0 ? Math.max(2, (values[index]! / max) * 100) : 2}%` }} />
-        ))}
-      </div>
-    </figure>
-  );
+  return <DailyUsageChart usage={usage} view={view} />;
 }
 
 /**
@@ -186,17 +176,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
               </ul>
             </>
           ) : null}
-          {usage.summary.models.length > 0 ? (
-            <table className="mx-usage-models">
-              <caption>Breakdown by model</caption>
-              <thead><tr><th scope="col">Model</th><th scope="col">Cost</th><th scope="col">Tokens</th></tr></thead>
-              <tbody>
-                {usage.summary.models.slice(0, 20).map((row) => (
-                  <tr key={`${row.agent}:${row.model}`}><td>{row.model}</td><td>{money(row.estimatedUsd)}</td><td>{number(row.tokens)}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          ) : null}
+          <UsageBreakdown usage={usage} view={view} />
         </>
       )}
       {children}
