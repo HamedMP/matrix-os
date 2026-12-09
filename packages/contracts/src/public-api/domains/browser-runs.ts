@@ -6,6 +6,7 @@ import {
   BrowserAgentAccessListResponseSchema, BrowserAgentAccessSchema, BrowserAgentAccessSetRequestSchema, BrowserAgentModeSetRequestSchema,
   BrowserDecideRequestSchema, BrowserPreapprovalListResponseSchema, BrowserPreapprovalRevokeRequestSchema, BrowserRunControlRequestSchema,
   BrowserRunSchema, BrowserRunsListRequestSchema, BrowserRunsListResponseSchema, BrowserRunStepsRequestSchema, BrowserRunStepsResponseSchema,
+  BrowserStreamOpenRequestSchema, BrowserStreamOpenResponseSchema,
 } from "../../browser-runs/index.js";
 
 /**
@@ -36,6 +37,7 @@ export const OPERATIONS = {
   "browser.runs.takeControl": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserRunControlRequestSchema, output: BrowserRunSchema },
   "browser.runs.handBack": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserRunControlRequestSchema, output: BrowserRunSchema },
   "browser.runs.decide": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserDecideRequestSchema, output: BrowserRunSchema },
+  "browser.stream.open": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserStreamOpenRequestSchema, output: BrowserStreamOpenResponseSchema },
   "browser.agentAccess.get": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.read", input: ComputerId, output: BrowserAgentAccessSchema },
   "browser.agentAccess.list": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.read", input: z.strictObject({}), output: BrowserAgentAccessListResponseSchema },
   "browser.agentAccess.set": { since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "browser.control", input: BrowserAgentAccessSetRequestSchema, output: BrowserAgentAccessSchema },
@@ -53,6 +55,7 @@ export const BINDINGS = {
   "browser.runs.takeControl": { title: "Take control of an agent's browser", stability: "beta", grantableTo: [], http: true },
   "browser.runs.handBack": { title: "Hand a browser back to the agent", stability: "beta", grantableTo: [], http: true },
   "browser.runs.decide": { title: "Answer a risky browser step", stability: "beta", grantableTo: [], http: true },
+  "browser.stream.open": { title: "Watch an agent browser run live", stability: "beta", grantableTo: [], http: true },
   "browser.agentAccess.get": { title: "Show agent browser access on a computer", stability: "beta", grantableTo: read, http: true },
   "browser.agentAccess.list": { title: "List agent browser access on every computer", stability: "beta", grantableTo: read, http: true },
   "browser.agentAccess.set": { title: "Allow or block agent browsing on a computer", stability: "beta", grantableTo: [], http: true },

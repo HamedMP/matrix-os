@@ -7,6 +7,9 @@ import { BrowserRunsError, BrowserRunsStore } from "./store.js";
 /** How often expired holds stop and old runs are pruned. */
 export const BROWSER_RUNS_SWEEP_MS = 60_000;
 
+// A failed resume leaves the agent waiting (its next action fails safe); log it without page details.
+const reportBroker = (error: unknown) => console.warn("[browser-runs] broker control failed", error instanceof Error ? error.name : "UnknownError");
+
 const FAILURE: Record<BrowserRunsError["code"], Exclude<AppOsErrorCode, "approval_required">> = {
   not_found: "not_found", conflict: "conflict", stale_approval: "conflict", invalid_action: "invalid_request", no_access: "denied", rate_limited: "busy",
 };
@@ -16,7 +19,14 @@ const FAILURE: Record<BrowserRunsError["code"], Exclude<AppOsErrorCode, "approva
  * the owner database, behind `browser_agent_runs`. Owner-only operations refuse app callers here as well as
  * in the bindings (defence in depth). Errors are App OS codes only; nothing about pages or URLs is logged.
  */
-export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> | null; now?: () => Date }): {
+export function registerBrowserRunOperations(deps: {
+  kysely: () => Kysely<any> | null;
+  now?: () => Date;
+  /** The live view relay's ticket issuer, bound to the computer's owner; absent until the view is wired. */
+  viewTicket?: (run: { runId: string; windowId: string | null; state: string; phase: string }) => { ticket: string; expiresAt: string };
+  /** The shared Chrome broker's control of a ledger run; false when the run isn't active there. */
+  brokerControl?: (ledgerRunId: string, action: "takeover" | "resume") => Promise<boolean>;
+}): {
   close(): Promise<void>;
   store(): Promise<BrowserRunsStore | null>;
   /** The agent side (broker, bot runtime) over the same database; null without one. */
@@ -59,9 +69,29 @@ export function registerBrowserRunOperations(deps: { kysely: () => Kysely<any> |
   registerOperationHandler("browser.runs.get", (_p, input, ctx) => serve(ctx, (runs) => runs.get(input.runId)));
   registerOperationHandler("browser.runs.steps", (_p, input, ctx) => serve(ctx, (runs) => runs.steps(input.runId, input.cursor)));
   registerOperationHandler("browser.runs.stop", (_p, input, ctx) => serve(ctx, (runs) => runs.stop(input.runId, input.baseRevision)));
-  registerOperationHandler("browser.runs.takeControl", (_p, input, ctx) => serve(ctx, (runs) => runs.takeControl(input.runId, input.baseRevision), true));
-  registerOperationHandler("browser.runs.handBack", (_p, input, ctx) => serve(ctx, (runs) => runs.handBack(input.runId, input.baseRevision), true));
+  // V2b: the broker stops the agent before the store says the owner has control; a refused store write gives
+  // the page back. Hand back records first, then resumes the agent.
+  registerOperationHandler("browser.runs.takeControl", (_p, input, ctx) => serve(ctx, async (runs) => {
+    const took = deps.brokerControl ? await deps.brokerControl(input.runId, "takeover") : false;
+    try {
+      return await runs.takeControl(input.runId, input.baseRevision);
+    } catch (error: unknown) {
+      if (took) await deps.brokerControl!(input.runId, "resume").catch(reportBroker);
+      throw error;
+    }
+  }, true));
+  registerOperationHandler("browser.runs.handBack", (_p, input, ctx) => serve(ctx, async (runs) => {
+    const run = await runs.handBack(input.runId, input.baseRevision);
+    await deps.brokerControl?.(input.runId, "resume").catch(reportBroker);
+    return run;
+  }, true));
   registerOperationHandler("browser.runs.decide", (_p, input, ctx) => serve(ctx, (runs) => runs.decide(input.runId, input.approvalId, input.decision), true));
+  registerOperationHandler("browser.stream.open", async (_p, input, ctx) => {
+    const issue = deps.viewTicket;
+    if (!issue) return appOsFailure("unavailable");
+    // The run must exist and be the owner's before a ticket is minted for it.
+    return serve(ctx, async (runs) => issue(await runs.get(input.runId)), true);
+  });
   registerOperationHandler("browser.agentAccess.get", (_p, input, ctx) => serve(ctx, (runs) => runs.access(input.computerId)));
   registerOperationHandler("browser.agentAccess.list", (_p, _input, ctx) => serve(ctx, (runs) => runs.listAccess()));
   registerOperationHandler("browser.agentAccess.set", (_p, input, ctx) => serve(ctx, (runs) => runs.setAccess(input), true));

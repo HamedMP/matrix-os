@@ -89,6 +89,10 @@ export function registerLocalTerminalIpc(
       try { await host.kill(id); return { ok: true }; }
       catch (error: unknown) { logFailure("local-terminal:kill", error); return { ok: false }; }
     },
+    "local-terminal:agents": async () => {
+      try { return { status: "ready", agents: await host.agents() }; }
+      catch (error: unknown) { logFailure("local-terminal:agents", error); return unavailable(); }
+    },
     "local-terminal:machines": async () => {
       try { return { status: "ready", machines: await host.machines() }; }
       catch (error: unknown) { logFailure("local-terminal:machines", error); return unavailable(); }

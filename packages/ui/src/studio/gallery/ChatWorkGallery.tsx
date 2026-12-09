@@ -1,0 +1,34 @@
+import { useState } from "react";
+import { ChatHumanMessageBubble } from "../../chat/ChatHumanMessageBubble.js";
+import { SupervisedToolApprovalCard } from "../../chat/SupervisedToolApprovalCard.js";
+import { WorkSteps, type WorkStep } from "../primitives/WorkSteps.js";
+
+const STEPS: WorkStep[] = [
+  { id: "read", verb: "Read", icon: "read", detail: "packages/gateway/src/terminal/reconnect.ts", meta: "0.1s", state: "completed" },
+  { id: "search", verb: "Searched", icon: "search", detail: "“setTimeout(reconnect” in packages/", meta: "0.3s", state: "completed" },
+  { id: "ran", verb: "Ran", icon: "command", detail: "bun run test -- terminal/reconnect", meta: "exit 1", state: "failed", output: "1 test failed\n  reconnect › waits for close (2004 ms)" },
+  { id: "repeat", verb: "Ran", icon: "command", detail: "bun run test -- terminal/reconnect --repeat 20", meta: "12s", state: "running" },
+];
+
+/** Figma 3b.3 `3036:1861` (working, open) and 4.2 `3064:23175` (worked, closed): one 720 px thread column. */
+export function ChatWorkGallery() {
+  const [startedAt] = useState(() => Date.now() - 48_000);
+  return (
+    <section className="st-gallery-board" aria-label="Chat work steps">
+      <h3>Chat work steps</h3>
+      <p>3b.3 3036:1861 · Work header 3034:660 + Tool call rows; 4.2 3064:23175 finished and closed.</p>
+      <div style={{ display: "flex", flexDirection: "column", gap: 14, width: 720 }} data-testid="chat-work-gallery">
+        <div data-slot="bubble" style={{ alignSelf: "flex-end" }}>
+          <ChatHumanMessageBubble>The reconnect test fails about 1 in 5 runs on CI. Can you find why and fix it?</ChatHumanMessageBubble>
+        </div>
+        <WorkSteps steps={STEPS} running startedAt={startedAt} />
+        <WorkSteps steps={STEPS.map((step) => (step.state === "running" ? { ...step, state: "completed" } : step))} running={false} startedAt={0} endedAt={72_000} />
+        <SupervisedToolApprovalCard
+          approval={{ kind: "waiting", title: "claude wants to run a command", summary: "bun run test -- terminal/reconnect", bar: "Run command", allowOnce: true, decline: true }}
+          context="in matrix-os · Main computer"
+          onDecision={() => undefined}
+        />
+      </div>
+    </section>
+  );
+}

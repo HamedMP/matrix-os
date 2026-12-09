@@ -32,8 +32,15 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
   }
   return { WebTabSurface };
 });
-vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection }: { open: boolean; defaultSection?: string }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span></div> : null) }));
+vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection, studioSlots }: { open: boolean; defaultSection?: string; studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null } }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span><span>{studioSlots?.sidebar && studioSlots.main ? "studio slots" : "window"}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
+// The sidebar lists this computer's real terminal tabs (GET /api/terminal/workspaces); one fixed tab here.
+const terminalSessions = [{ name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const }];
+const openWebTerminalRef = vi.fn();
+vi.mock("@/components/studio/use-web-studio-terminals", () => ({
+  useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
+  openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
+}));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
@@ -194,6 +201,25 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
     expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
+  });
+
+  // Figma 3g.1: with the lifecycle Settings frame, Settings replaces the session sidebar and covers the tabs;
+  // the rail gear toggles it. Fault: Web Studio floated the legacy Settings window over Studio.
+  it("hands Settings the sidebar and main pane, and the gear toggles it", () => {
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell,studio_v2_lifecycle");
+    try {
+      useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
+      useWebStudioShell.setState({ active: true });
+      render(<WebViewHost />);
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(screen.getByText("studio slots")).toBeInTheDocument();
+      expect(screen.getByTestId("surface").closest("[inert]")).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      expect(screen.queryByText("settings open")).toBeNull();
+      expect(screen.getByTestId("surface").closest("[inert]")).toBeNull();
+    } finally {
+      vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", "studio_v2,studio_v2_shell");
+    }
   });
 
   it.each(["desktop", "canvas"] as const)("opens Organization settings from Team with no active org on Web %s", async (mode) => {
@@ -387,6 +413,8 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
+    expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();

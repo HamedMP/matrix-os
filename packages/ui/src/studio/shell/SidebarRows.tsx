@@ -62,12 +62,14 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
   return (
-    <div {...rowProps(base, `${label}, ${meta}`)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
+    <div {...rowProps(base, `${label}, ${meta}`)} data-computer={tree ? "tree" : "option"} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: (tree ? 6 : 8) + indent }}>
       {tree ? <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden /> : null}
       {identity ? <ComputerMark identity={identity} /> : <Icon aria-hidden strokeWidth={1.75} />}
       <span className="st-row-label" data-weight={tree ? "medium" : undefined}>{label}</span>
       <span className="st-dot" data-state={connection} data-stale={stale ? "true" : undefined} aria-hidden />
-      <span className={onNew ? "st-row-meta st-row-meta-hideable" : "st-row-meta"} data-tone={connection === "reconnecting" ? "working" : dim ? "failed" : undefined}>{meta}</span>
+      {tree ? null : <span className="st-row-spacer" aria-hidden />}
+      <span className="st-row-meta" data-tone={connection === "reconnecting" ? "working" : undefined}>{meta}</span>
+      {tree ? <span className="st-row-spacer" aria-hidden /> : null}
       {onNew ? (
         <button type="button" className="st-icon-btn st-row-hover-action" data-size="sm" aria-label={`New in ${label}`} onClick={(event) => { event.stopPropagation(); onNew(); }}>
           <Plus aria-hidden strokeWidth={1.75} />
@@ -81,7 +83,7 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
 export interface ProjectRowProps extends RowBase { name: string; meta?: string; indent?: number; loose?: boolean }
 
 /** Figma Project row `3031:122`: chevron, letter tile, name, branch meta. */
-export function ProjectRow({ name, meta, indent = 12, loose, ...base }: ProjectRowProps) {
+export function ProjectRow({ name, meta, indent = 0, loose, ...base }: ProjectRowProps) {
   return (
     <div {...rowProps(base, meta ? `${name}, ${meta}` : name)} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
@@ -103,7 +105,7 @@ export interface SessionRowProps extends RowBase {
 }
 
 /** Figma Session row `3031:150`: one status lane, kind icon, title, meta. */
-export function SessionRow({ title, kind, status, meta, indent = 26, dim, ...base }: SessionRowProps) {
+export function SessionRow({ title, kind, status, meta, indent = 14, dim, ...base }: SessionRowProps) {
   const Icon = kind === "chat" ? STUDIO_KIND_ICONS.chat : kind === "agent" ? STUDIO_KIND_ICONS.bot : STUDIO_KIND_ICONS.terminal;
   return (
     <div {...rowProps(base, meta ? `${title}, ${meta}` : title)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>

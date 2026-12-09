@@ -117,8 +117,9 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, scope, a
         {...hoverCard.focus}
       >
         {mark ? <ComputerMark identity={mark} label={computerLabel} /> : null}
-        {badge === "working" ? <Status status="working" /> : <Icon aria-hidden strokeWidth={1.75} />}
+        <Icon aria-hidden strokeWidth={1.75} />
         <span className="st-tab-label">{title}</span>
+        {badge === "working" ? <Status status="working" /> : null}
         {scope ? <span className="st-tab-scope">{scope}</span> : null}
         <TabBadgeDot badge={badge} />
         {showComputerName && !mark ? <MachineChip name={computer.name} shortName={shortComputerName(computer.name)} kind={computer.kind} connection={computer.connection} compact /> : null}

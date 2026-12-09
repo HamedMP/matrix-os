@@ -10,6 +10,7 @@
 @source "../../../../../packages/ui/src/chat-agents";
 @source "../../../../../packages/ui/src/collaboration";
 @source "../../../../../packages/ui/src/share";
+@source "../../../../../packages/ui/src/project-board";
 @source "../../../../../packages/ui/src/terminal-status-sidebar";
 @source "../../../../../packages/ui/src/terminal-agents";
 @source "../../../../../packages/ui/src/owned-computers";

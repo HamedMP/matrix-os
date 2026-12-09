@@ -1,0 +1,74 @@
+import { z } from "zod/v4";
+import { buildCurrentComputer, type ProjectLike, type SessionSummaryLike, type TreeComputer } from "@matrix-os/ui/studio/model";
+
+// Read leniently: a newer gateway may add fields; a malformed workspace or tab is skipped, never fatal.
+const TabSchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().min(1).max(512),
+  status: z.string().max(32),
+  accessScope: z.string().max(32).optional(),
+  updatedAt: z.string().max(64).optional(),
+  agent: z.object({ providerId: z.string().max(80) }).optional(),
+});
+const WorkspaceSchema = z.object({
+  id: z.string().min(1).max(128),
+  projectId: z.string().min(1).max(160).optional(),
+  tabs: z.array(z.unknown()).max(10_000),
+});
+const WorkspacesSchema = z.object({ workspaces: z.array(z.unknown()).max(1_000) });
+
+/** `GET /api/terminal/workspaces` → one summary per terminal tab; `name` is the canonical `workspaceId:tabId`. */
+export function webTerminalSessions(body: unknown): SessionSummaryLike[] {
+  const parsed = WorkspacesSchema.safeParse(body);
+  if (!parsed.success) return [];
+  const sessions: SessionSummaryLike[] = [];
+  for (const raw of parsed.data.workspaces) {
+    const workspace = WorkspaceSchema.safeParse(raw);
+    if (!workspace.success) continue;
+    for (const rawTab of workspace.data.tabs) {
+      const tab = TabSchema.safeParse(rawTab);
+      // A Chat-owned tab opens through its Chat, not as a Studio terminal.
+      if (!tab.success || tab.data.accessScope === "chat") continue;
+      const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
+      sessions.push({
+        name: `${workspace.data.id}:${tab.data.id}`,
+        title: tab.data.name,
+        status,
+        // A live shell is idle until an agent reports work; agent status arrives with WS-1's events.
+        ...(status === "active" ? { visualStatus: "idle" as const } : {}),
+        ...(workspace.data.projectId ? { projectId: workspace.data.projectId } : {}),
+        ...(tab.data.agent ? { agent: tab.data.agent.providerId } : {}),
+        ...(tab.data.updatedAt ? { updatedAt: tab.data.updatedAt } : {}),
+      });
+    }
+  }
+  return sessions;
+}
+
+export interface WebStudioComputerInput {
+  id: string;
+  label: string;
+  connected: boolean;
+  sessions: readonly SessionSummaryLike[];
+  projects: readonly ProjectLike[];
+  now: number;
+}
+
+/** This computer in the Web sidebar: its real terminals grouped by project (Figma 3b.13), the same model Electron uses. */
+export function webStudioComputer(input: WebStudioComputerInput): TreeComputer {
+  return buildCurrentComputer({
+    id: input.id, label: input.label, kind: "matrix", connection: input.connected ? "connected" : "offline",
+    projects: input.projects, sessions: input.sessions, now: input.now,
+  });
+}
+
+const ProjectsSchema = z.object({
+  projects: z.array(z.object({ id: z.string().max(160).optional(), slug: z.string().min(1).max(160), name: z.string().min(1).max(200), defaultBranch: z.string().max(200).optional(), archivedAt: z.string().max(64).nullish() }).passthrough()).max(1_000),
+});
+
+/** Projects for grouping (`GET /api/workspace/projects`); a malformed body groups nothing. */
+export function webProjects(body: unknown): ProjectLike[] {
+  const parsed = ProjectsSchema.safeParse(body);
+  if (!parsed.success) return [];
+  return parsed.data.projects.map((p) => ({ slug: p.slug, name: p.name, ...(p.id ? { id: p.id } : {}), ...(p.defaultBranch ? { defaultBranch: p.defaultBranch } : {}), ...(p.archivedAt ? { archivedAt: p.archivedAt } : {}) }));
+}

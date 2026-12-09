@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type ReactNode } from "react";
+import { X } from "lucide-react";
 import {
   settingsPages,
   visibleSettingsPages,
@@ -44,10 +45,11 @@ export function SettingsRegistryNav({ activeId, onNavigate, footer, ...registry 
   return <SettingsNav pages={pages} activeId={active?.id ?? null} onSelect={onNavigate} footer={footer} />;
 }
 
-/** The breadcrumb and 720 px column for the active page alone. */
-export function SettingsPageArea({ activeId, context, ...registry }: RegistryProps & {
+/** The breadcrumb and 720 px column for the active page alone; `onClose` adds the breadcrumb's × (Studio hosts). */
+export function SettingsPageArea({ activeId, context, onClose, ...registry }: RegistryProps & {
   activeId: string;
   context: SettingsHostContext;
+  onClose?: () => void;
 }) {
   const pages = useVisibleSettingsPages(registry);
   const active = resolveActiveSettingsPage(pages, activeId);
@@ -65,6 +67,11 @@ export function SettingsPageArea({ activeId, context, ...registry }: RegistryPro
         <span>Settings</span>
         <span aria-hidden="true"> / </span>
         <span className="mx-settings-breadcrumb__current">{active.label}</span>
+        {onClose ? (
+          <button type="button" className="mx-settings-breadcrumb__close" aria-label="Close Settings" onClick={onClose}>
+            <X aria-hidden="true" strokeWidth={1.75} />
+          </button>
+        ) : null}
       </header>
       <div className="mx-settings-scroll">
         <div className="mx-settings-column">

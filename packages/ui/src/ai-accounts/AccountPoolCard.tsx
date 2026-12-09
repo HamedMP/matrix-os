@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   POOL_HARNESSES,
   type AccountPool,
-  type PoolAccountKind,
   type PoolCandidate,
   type PoolHarness,
   type PoolLimitPolicy,
@@ -11,19 +10,21 @@ import { useProviderPoolObservations } from "./provider-observations.js";
 import { HARNESS_LABELS } from "./harness-labels.js";
 import { AccountQuotaList, type AccountObservation } from "./AccountQuotaList.js";
 import { PoolConflictError, type AccountPoolClient } from "./pool-client.js";
+import { PoolFallbackOrder } from "./PoolFallbackOrder.js";
+import { Menu } from "../studio/shell/Menu.js";
+import { IconButton } from "../studio/primitives/IconButton.js";
+import { Switch } from "../studio/primitives/Switch.js";
+import { Ellipsis } from "lucide-react";
 
 export const POOL_UNDO_MS = 5_000;
-const KIND_LABELS: Record<PoolAccountKind, string> = {
-  personal_subscription: "Personal · manual only", team_seat: "Team seat", api_key: "API key", matrix_credit: "Matrix AI credit",
-};
 const POLICY_LABELS: Record<PoolLimitPolicy, string> = {
-  ask: "Ask me", switch: "Switch account, same model", handoff: "Hand off to another harness",
+  ask: "Ask me", switch: "Switch account, same model", handoff: "Switch agent with a handoff",
 };
 
 const POLICY_HELP: Record<PoolLimitPolicy, string> = {
-  ask: "Pause the agent and show the switch dialog.",
-  switch: "Keeps the full context and uses the next eligible account.",
-  handoff: "Another harness continues from a summary and diff.",
+  ask: "Pause the agent and show the switch dialog",
+  switch: "Keeps the full context; next account in the order below",
+  handoff: "Another harness continues from summary and diff.",
 };
 
 type Members = AccountPool["members"];
@@ -42,13 +43,22 @@ const toUpdate = (pool: AccountPool, members: Members, patch: Partial<Pick<Accou
  * a conflict keeps the owner's order with Keep mine / Use theirs. Removing
  * has a 5 s Undo.
  */
-export function AccountPoolCard({ client, observations }: {
+type PoolCardProps = {
   client: AccountPoolClient;
   observations?: Readonly<Record<string, AccountObservation>>;
+};
+
+export function AccountPoolCard(props: PoolCardProps) {
+  const [harness, setHarness] = useState<PoolHarness>("claude");
+  return <HarnessAccountPool key={harness} {...props} harness={harness} setHarness={setHarness} />;
+}
+
+function HarnessAccountPool({ client, observations, harness, setHarness }: PoolCardProps & {
+  harness: PoolHarness;
+  setHarness(harness: PoolHarness): void;
 }) {
   const liveObservations = useProviderPoolObservations();
   const policyGroup = useId();
-  const [harness, setHarness] = useState<PoolHarness>("claude");
   const [pool, setPool] = useState<AccountPool | null>(null);
   const [local, setLocal] = useState<Members | null>(null);
   const [candidates, setCandidates] = useState<PoolCandidate[]>([]);
@@ -143,12 +153,15 @@ export function AccountPoolCard({ client, observations }: {
           <h3 className="mx-settings-card__title">Agents &amp; accounts</h3>
           <p className="mx-settings-card__description">Bring your subscriptions · auto-switches on limit.</p>
         </div>
+        <Menu label="Account pool settings" trigger={<IconButton icon={Ellipsis} label="Account pool settings" />}
+          sections={[{ id: "harness", label: "Account pool · " + HARNESS_LABELS[harness], items: POOL_HARNESSES.map(id => ({
+            id, label: HARNESS_LABELS[id], disabled: id === harness,
+            onSelect: () => { flushRemoval(); setHarness(id); },
+          })) }, ...(pool ? [{ id: "reset", items: [{
+            id: "auto-continue", label: pool.autoContinue ? "Pause after a limit resets" : "Continue automatically after a reset",
+            onSelect: () => void save(members, { autoContinue: !pool.autoContinue }),
+          }] }] : [])]} />
       </header>
-      <div role="tablist" aria-label="Harness" className="mx-segmented mx-pool__harness">
-        {POOL_HARNESSES.map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={harness === id} onClick={() => { flushRemoval(); setHarness(id); }}>{HARNESS_LABELS[id]}</button>
-        ))}
-      </div>
       {conflict ? (
         <p className="mx-pool__conflict" role="alert">
           Changed on another device.{" "}
@@ -171,18 +184,8 @@ export function AccountPoolCard({ client, observations }: {
           <span>{POLICY_LABELS[id]}<small>{POLICY_HELP[id]}</small></span>
         </label>)}
       </fieldset>}
-      <h4>Fallback order</h4>
-      <ol className="mx-pool__list">
-        {members.map((member, index) => (
-          <li key={member.id} className="mx-pool__member">
-            <span className="mx-pool__order" aria-hidden="true">{index + 1}</span>
-            <span className="mx-pool__label">{member.label}<small>{KIND_LABELS[member.kind]}</small></span>
-            <button type="button" className="mx-button mx-button--quiet" aria-label={`Move ${member.label} up`} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
-            <button type="button" className="mx-button mx-button--quiet" aria-label={`Move ${member.label} down`} disabled={index === members.length - 1} onClick={() => move(index, 1)}>↓</button>
-            <button type="button" className="mx-button mx-button--quiet" aria-label={`Remove ${member.label}`} onClick={() => removeMember(member)}>Remove</button>
-          </li>
-        ))}
-      </ol>
+      <PoolFallbackOrder members={members} observations={observations ?? liveObservations}
+        onReorder={next => void save(next)} onRemove={removeMember} />
       {pendingRemoval ? (
         <p className="mx-pool__undo" role="status">
           Removed {pendingRemoval.label}.{" "}
@@ -195,11 +198,10 @@ export function AccountPoolCard({ client, observations }: {
         </p>
       ) : null}
       {pool ? (
-        <details className="mx-pool__behavior">
-          <summary>Behavior</summary>
-          <label><input type="checkbox" checked={pool.autoContinue} onChange={(event) => void save(members, { autoContinue: event.target.checked })} /> Continue automatically when a limit resets</label>
-          <p>Automatic switching only moves to team seats, API keys or Matrix AI credit. Personal subscriptions stay manual, and never run on shared team workers.</p>
-        </details>
+        <div className="mx-pool__team-rule" title="Personal subscriptions are reserved for your own sessions.">
+          <span>Shared team workers use team keys only.</span>
+          <Switch label="Shared team workers use team keys only." checked disabled onCheckedChange={() => {}} />
+        </div>
       ) : null}
       </div>
     </section>

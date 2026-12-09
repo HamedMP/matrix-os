@@ -19,6 +19,7 @@ import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
+import { ChatWorkGallery } from "./gallery/ChatWorkGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
@@ -105,6 +106,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
         <StatusItem tone="accent">2 need you</StatusItem>
       </Board>
       <ShellGallery />
+      <ChatWorkGallery />
       <BudgetsGallery />
       <AccountPoolGallery />
       <ExhaustedAccountsGallery />

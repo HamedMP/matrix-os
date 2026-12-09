@@ -22,6 +22,7 @@ export function browserRunsClientFor(computer: BrowserRunsCaller): BrowserRunsCl
     takeControl: (input, options) => computer.call("browser.runs.takeControl", input, options),
     handBack: (input, options) => computer.call("browser.runs.handBack", input, options),
     decide: (input, options) => computer.call("browser.runs.decide", input, options),
+    openStream: (input, options) => computer.call("browser.stream.open", input, options),
     agentAccess: {
       get: (input, options) => computer.call("browser.agentAccess.get", input, options),
       set: (input, options) => computer.call("browser.agentAccess.set", input, options),

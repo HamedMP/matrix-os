@@ -132,12 +132,12 @@ describe("WS-9 B1 FilesExplorer on a real gateway", () => {
     const row = (name: string) => document.querySelector(`[data-file-row='${name}']`)!;
     fireEvent.click(row("docs"));
     fireEvent.click(row("readme.md"), { shiftKey: true });
-    expect(document.querySelectorAll("[aria-selected='true']")).toHaveLength(3);
+    expect(document.querySelectorAll("[data-file-row][aria-selected='true']")).toHaveLength(3);
     fireEvent.click(row("a.txt"), { metaKey: true });
-    expect([...document.querySelectorAll("[aria-selected='true']")].map((node) => node.getAttribute("data-file-row"))).toEqual(["docs", "readme.md"]);
+    expect([...document.querySelectorAll("[data-file-row][aria-selected='true']")].map((node) => node.getAttribute("data-file-row"))).toEqual(["docs", "readme.md"]);
     fireEvent.click(row("docs"));
     fireEvent.keyDown(document.querySelector("[data-files-scroll]")!, { key: "ArrowDown" });
-    expect([...document.querySelectorAll("[aria-selected='true']")].map((node) => node.getAttribute("data-file-row"))).toEqual(["a.txt"]);
+    expect([...document.querySelectorAll("[data-file-row][aria-selected='true']")].map((node) => node.getAttribute("data-file-row"))).toEqual(["a.txt"]);
   });
 
   it("opens files with ⌘-Down and leaves ⌘-Up to the parent-folder shortcut", async () => {

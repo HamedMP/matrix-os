@@ -13,7 +13,7 @@ export const TAG_LABELS: Readonly<Record<FileTag, string>> = {
   red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", blue: "Blue", purple: "Purple", gray: "Gray",
 };
 
-export type FilesCollection = { kind: "recents" } | { kind: "tag"; tag: FileTag };
+export type FilesCollection = { kind: "recents" } | { kind: "tag"; tag: FileTag } | { kind: "trash" };
 
 export function TagDot({ tag, size = 8 }: { tag: FileTag; size?: number }) {
   return <span aria-hidden="true" className="inline-block shrink-0 rounded-full" style={{ width: size, height: size, background: TAG_COLORS[tag] }} />;
@@ -50,7 +50,8 @@ export function useFolderTags(computer: FilesComputer | undefined, folder: strin
 /** F-1 Recent files and a colour tag's files on the selected computer. */
 export function FilesCollectionView({ computer, collection, onOpen, revision = 0 }: {
   computer: FilesComputer;
-  collection: FilesCollection;
+  /** Trash has its own view (`FilesTrashView`). */
+  collection: Exclude<FilesCollection, { kind: "trash" }>;
   /** Bumps after an open or tag change, so the list reloads. */
   revision?: number;
   onOpen: (folder: string, name: string) => void;

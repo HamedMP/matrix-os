@@ -15,3 +15,70 @@
   outline: 2px solid var(--studio-ring, var(--matrix-ring));
   outline-offset: 2px;
 }
+
+.team-roster {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--matrix-fg);
+  background: var(--studio-surface-base, var(--matrix-card));
+  font-family: var(--studio-font-sans, var(--matrix-font-sans));
+  container-type: inline-size;
+}
+.team-roster-header, .team-roster-tools, .team-roster-actions, .team-card-title, .team-chip-row, .team-ticket-sources, .team-ticket-sources > span {
+  display: flex;
+  align-items: center;
+}
+.team-roster-header { flex-wrap: wrap; gap: 10px; padding: 20px 28px 12px; }
+.team-roster-header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.team-subtitle, .team-card-title small { color: var(--studio-text-faint, var(--matrix-muted-fg)); }
+.team-subtitle { font-size: 13px; }
+.team-roster-actions { gap: 8px; margin-inline-start: auto; }
+.team-roster-tools { border-bottom: 1px solid var(--matrix-border); padding: 0 28px; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.team-roster-tools .st-page-tabs { border: 0; gap: 20px; }
+.team-ticket-sources { gap: 7px; color: var(--matrix-muted-fg); font-size: 12px; flex-wrap: wrap; }
+.team-ticket-sources > span { gap: 5px; color: var(--matrix-fg); }
+.team-roster-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 24px; gap: 24px; }
+.team-roster-columns[data-split="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.team-column { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.team-column h2, .team-roster-columns h2 { margin: 0 0 10px; font-size: 13px; line-height: 18px; font-weight: 500; }
+.team-employees { display: grid; align-content: start; gap: 10px; overflow: auto; list-style: none; margin: 0; padding: 0; }
+.team-roster-card { box-sizing: border-box; display: flex; align-items: flex-start; gap: 12px; height: 90px; padding: 12px; background: var(--studio-surface-base, var(--matrix-card)); border: 1px solid var(--matrix-border); border-radius: var(--studio-radius-lg, var(--matrix-radius-md)); }
+.team-avatar { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--studio-brand-on-accent, var(--matrix-primary-fg)); font-size: 15px; font-weight: 600; }
+.team-avatar[data-color="purple"] { background: var(--studio-avatar-purple, color-mix(in srgb, var(--studio-tint-text-working, var(--matrix-primary)) 45%, black)); }
+.team-avatar[data-color="teal"] { background: var(--studio-avatar-teal, color-mix(in srgb, var(--studio-tint-text-done, var(--matrix-accent)) 45%, black)); }
+.team-avatar[data-color="rust"] { background: var(--studio-avatar-rust, color-mix(in srgb, var(--studio-tint-text-needs-you, var(--matrix-warning)) 45%, black)); }
+.team-employee-avatar { border-radius: 11px; background: var(--studio-brand-accent, var(--matrix-accent)); color: var(--studio-brand-on-accent, var(--matrix-accent-fg)); }
+.team-card-body { display: grid; flex: 1; gap: 4px; min-width: 0; overflow: hidden; }
+.team-card-title, .team-chip-row { gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.team-card-title strong, .team-card-body p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.team-card-title strong { font-size: 13px; line-height: 18px; font-weight: 500; }
+.team-card-title small, .team-card-body p, .team-roster-stale { font-size: 12px; line-height: 16px; }
+.team-card-body p { margin: 0; color: var(--matrix-muted-fg); }
+.team-roster-stale { padding: 8px 24px; color: var(--matrix-muted-fg); }
+.team-capability { display: inline-flex; align-items: center; height: 22px; box-sizing: border-box; border: 1px solid var(--matrix-border); border-radius: 999px; padding: 0 8px; color: var(--matrix-muted-fg); font-size: 11px; }
+.team-service-mark { flex: none; display: inline-block; width: 14px; height: 14px; background-position: center; background-size: contain; background-repeat: no-repeat; }
+/* GitHub is a one-colour mark: draw it in the text colour so it reads in Light and Dark. */
+.team-service-mark[data-service="GitHub"] { background: currentColor; -webkit-mask: url("./marks/github.svg") center / contain no-repeat; mask: url("./marks/github.svg") center / contain no-repeat; }
+:is([data-studio-theme="dark"], [data-theme="dark"]) .team-service-mark[data-service="Slack"] { filter: brightness(0) invert(1); }
+@media (prefers-color-scheme: dark) { :root:not([data-studio-theme="light"]):not([data-theme="light"]) .team-service-mark[data-service="Slack"] { filter: brightness(0) invert(1); } }
+@container (max-width: 740px) {
+  .team-roster-tools { gap: 4px; }
+  .team-ticket-sources { padding-bottom: 6px; }
+  .team-roster-columns[data-split="true"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+.team-service-mark[data-service="Linear"] { background-image: url("./marks/linear.svg"); }
+.team-service-mark[data-service="GitLab"] { background-image: url("./marks/gitlab.svg"); }
+.team-service-mark[data-service="Jira"] { background-image: url("./marks/jira.svg"); }
+.team-service-mark[data-service="Gmail"] { background-image: url("./marks/gmail.svg"); }
+.team-service-mark[data-service="Slack"] { background-image: url("./marks/slack.svg"); }
+.team-service-mark[data-service="Stripe"] { background-image: url("./marks/stripe.svg"); }
+.team-service-mark[data-service="Google Drive"] { background-image: url("./marks/googledrive.svg"); }
+
+.team-panel-roster { height: 360px; overflow: hidden; border: 1px solid var(--matrix-border); border-radius: var(--matrix-radius-md); }
+.team-studio-panel { height: 100%; min-height: 0; overflow: auto; }
+.team-studio-panel > .team-panel-roster { height: 100%; border: 0; border-radius: 0; }
+.team-gallery-frame, .team-gallery-destination { height: min(840px, 85vh); min-height: 360px; background: var(--studio-surface-base); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); overflow: hidden; }
+.team-gallery-destination { padding: 24px; }

@@ -113,7 +113,7 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
       description="Open an invite link to join."
       actions={<Button tone="studio" size="sm" onClick={() => host.openSettings("organization")}>Choose organization</Button>} />;
     return (
-      <TeamSettingsPanel
+      <TeamSettingsPanel studio
         client={environment.client}
         organizationId={organizationId}
         organizationName={active?.organizationId === organizationId ? active.name : "your organization"}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useCallback, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import type { AppEntry, AppWindow } from "@/hooks/useWindowManager";
@@ -14,6 +14,9 @@ import { CanvasTextLabel } from "./CanvasTextLabel";
 import { SelectionRect } from "./SelectionRect";
 import { autoArrangeWindows } from "./canvas-auto-arrange";
 import { CanvasMinimap } from "./CanvasMinimap";
+import { CanvasZoomControls } from "./CanvasStudioControls";
+import { CanvasStudioBoardTools } from "./CanvasToolbar";
+import { fitAllCanvasWindows } from "./canvas-view-actions";
 
 const GROUP_COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899"];
 const APP_HYDRATION_MARGIN_PX = 320;
@@ -21,6 +24,8 @@ const APP_HYDRATION_MARGIN_PX = 320;
 interface CanvasRendererProps {
   children?: ReactNode;
   apps?: AppEntry[];
+  /** Figma 8.6 board chrome (WS-9, `studio_v2_ws9`): tools bottom-centre, zoom and minimap bottom-right. */
+  studio?: { onNewApp: () => void; onOpenApps: () => void; onAskMatrix: () => void; computerName?: string | null };
 }
 
 interface CanvasWindowMountProps {
@@ -61,11 +66,10 @@ export function shouldHydrateCanvasWindow(input: {
   );
 }
 
-export function CanvasRenderer({ children, apps = [] }: CanvasRendererProps = {}) {
+export function CanvasRenderer({ children, apps = [], studio }: CanvasRendererProps = {}) {
   const windows = useWindowManager((s) => s.windows);
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
   const clearFocus = useWindowManager((s) => s.clearFocus);
-  const fitAll = useCanvasTransform((s) => s.fitAll);
   const zoom = useCanvasTransform((s) => s.zoom);
   const panX = useCanvasTransform((s) => s.panX);
   const panY = useCanvasTransform((s) => s.panY);
@@ -102,17 +106,6 @@ export function CanvasRenderer({ children, apps = [] }: CanvasRendererProps = {}
   // We still derive a visible-windows list for empty-state and fit-all logic.
   const visibleWindows = windows.filter((w) => !w.minimized);
 
-  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity required: this handler is a dependency of the keydown-listener effect below and re-binds the global window keydown listener on identity change. Inlining would detach/reattach the listener every render.
-  const handleFitAll = useCallback(() => {
-    const wins = useWindowManager.getState().windows.filter((w) => !w.minimized);
-    const cRect = useCanvasTransform.getState().containerRect;
-    fitAll(
-      wins.map((w) => ({ x: w.x, y: w.y, width: w.width, height: w.height })),
-      cRect?.width ?? window.innerWidth,
-      cRect?.height ?? window.innerHeight,
-    );
-  }, [fitAll]);
-
   // Keyboard shortcuts for canvas mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -124,7 +117,7 @@ export function CanvasRenderer({ children, apps = [] }: CanvasRendererProps = {}
         autoArrangeWindows();
       } else if (key === "0") {
         e.preventDefault();
-        handleFitAll();
+        fitAllCanvasWindows();
       } else if (key === "1") {
         e.preventDefault();
         useCanvasTransform.getState().resetZoom();
@@ -139,7 +132,7 @@ export function CanvasRenderer({ children, apps = [] }: CanvasRendererProps = {}
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleFitAll]);
+  }, []);
 
   return (
     <div className="relative w-full h-full">
@@ -154,11 +147,11 @@ export function CanvasRenderer({ children, apps = [] }: CanvasRendererProps = {}
           <CanvasTextLabel key={label.id} label={label} />
         ))}
         {groups.map((group) => (
-          <CanvasGroupRect key={group.id} group={group} />
+          <CanvasGroupRect key={group.id} group={group} studio={studio ? { computerName: studio.computerName ?? null } : undefined} />
         ))}
         {visibleWindows.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <p className="text-sm text-white/50 drop-shadow-md">
+            <p className={studio ? "text-sm text-muted-foreground" : "text-sm text-white/50 drop-shadow-md"}>
               No apps running. Try &quot;Build me a notes app&quot; in the chat.
             </p>
           </div>
@@ -180,7 +173,15 @@ export function CanvasRenderer({ children, apps = [] }: CanvasRendererProps = {}
           );
         })}
       </CanvasTransform>
-      <CanvasMinimap />
+      {studio ? (
+        <>
+          <CanvasMinimap studio />
+          <CanvasStudioBoardTools onNewApp={studio.onNewApp} onOpenApps={studio.onOpenApps} onAskMatrix={studio.onAskMatrix} />
+          <CanvasZoomControls />
+        </>
+      ) : (
+        <CanvasMinimap />
+      )}
     </div>
   );
 }

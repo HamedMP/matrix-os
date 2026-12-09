@@ -39,6 +39,7 @@ function setup(authorized = true) {
     machineLogin: vi.fn(async (): Promise<string | null> => "t6"),
     installMachine: vi.fn(async () => ({ ok: true })),
     updateMachine: vi.fn(async (): Promise<unknown> => ({ ok: true })),
+    agents: vi.fn(async (): Promise<unknown> => ({ claude: true, codex: true, opencode: true, pi: false })),
   };
   const handlers = new Map<string, (event: unknown, payload: unknown) => unknown>();
   const authorize = vi.fn(() => authorized);
@@ -70,6 +71,7 @@ describe("local terminal IPC", () => {
       "local-terminal:tailscale-peers": {}, "local-terminal:machine-login": { name: "vps", cols: 80, rows: 24 },
       "local-terminal:machine-install": { target: "vps", name: "vps" },
       "local-terminal:machine-update": { name: "vps", target: "me@vps" },
+      "local-terminal:agents": {},
     };
     for (const channel of LOCAL_TERMINAL_INVOKE_CHANNELS) {
       await expect(invoke(channel, valid[channel]), channel).rejects.toThrow("invalid request");
@@ -78,6 +80,17 @@ describe("local terminal IPC", () => {
     for (const method of [host.list, host.create, host.kill, host.attach, host.resize, host.detach, host.watch, host.seen, host.addMachine, host.sshLogin]) {
       expect(method).not.toHaveBeenCalled();
     }
+  });
+
+  // This Mac's "+" menu (Figma 25.1): which agents the user's shell can start.
+  it("answers which coding agents This Mac's shell can start", async () => {
+    const { host, invoke } = setup();
+    await expect(invoke("local-terminal:agents", {})).resolves
+      .toEqual({ status: "ready", agents: { claude: true, codex: true, opencode: true, pi: false } });
+    host.agents.mockRejectedValueOnce(new Error("shell timed out"));
+    await expect(invoke("local-terminal:agents", {})).resolves.toEqual({ status: "unavailable" });
+    host.agents.mockResolvedValueOnce({ claude: true, rm: true });
+    await expect(invoke("local-terminal:agents", {})).rejects.toThrow("internal error");
   });
 
   // P0 (Studio v2 in the main window): the attachment's port must go to the window
