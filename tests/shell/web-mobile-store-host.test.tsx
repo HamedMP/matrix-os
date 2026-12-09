@@ -79,6 +79,20 @@ describe("Web Mobile full-screen Store (M9, D32 host for WS-17)", () => {
     expect(homeLoads()).toBe(before);
   });
 
+  // Codex r6 P1-2. Fault: switching the selected computer kept computer A's Store state (Open) while
+  // requests and callbacks went to computer B.
+  it("switching to another computer starts the Store over on that computer", async () => {
+    const other = "https://app.matrix.test/vm/other-box";
+    const { rerender } = render(<WebMobileStoreHost baseUrl={SELECTED} onBack={() => undefined} onOpenApp={() => undefined} onBuildWithMatrix={() => undefined} />);
+    await screen.findAllByRole("button", { name: "Open Folio" });
+    requested = [];
+    rerender(<WebMobileStoreHost baseUrl={other} onBack={() => undefined} onOpenApp={() => undefined} onBuildWithMatrix={() => undefined} />);
+    // The other computer doesn't answer in this fixture: nothing from the first computer may remain.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open Folio" })).toBeNull());
+    expect(requested.length).toBeGreaterThan(0);
+    expect(requested.every(url => url.startsWith(`${other}/`))).toBe(true);
+  });
+
   it("refuses a base URL that isn't http(s), without requesting anything", async () => {
     render(<WebMobileStoreHost baseUrl="javascript:alert(1)" onBack={() => undefined} onOpenApp={() => undefined} onBuildWithMatrix={() => undefined} />);
     expect(await screen.findByRole("alert")).toBeTruthy();
