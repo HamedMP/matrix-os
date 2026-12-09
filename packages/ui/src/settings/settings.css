@@ -172,6 +172,13 @@
 .mx-usage-popover__row, .mx-usage-popover__list li { display: flex; justify-content: space-between; gap: 8px; }
 .mx-usage-popover__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .mx-usage-spark { width: 100%; height: 30px; color: var(--primary, #187b55); }
+.mx-allowance-popover { min-width: 260px; }
+.mx-allowance-popover__account { display: flex; flex-direction: column; gap: 6px; }
+.mx-allowance-popover__account + .mx-allowance-popover__account { padding-top: 8px; border-top: 1px solid var(--border, #e4e4e4); }
+.mx-allowance-popover__account strong { font-size: 12px; font-weight: 600; }
+.mx-allowance-popover__window small { display: block; margin-top: 3px; font-size: 11px; color: var(--muted-foreground, #6b6b6b); }
+.mx-allowance-popover [data-level="ok"] { background: var(--studio-status-done, #12b76a); }
+.mx-allowance-popover [data-level="warn"] { background: var(--studio-status-needs-you, #f79009); }
 .mx-usage-popover__open { align-self: flex-start; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border, #e4e4e4); background: none; color: inherit; cursor: pointer; }
 /* Account (3g.15) and sign-out dialog (L13.1) */
 .mx-button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit; cursor: pointer; }
