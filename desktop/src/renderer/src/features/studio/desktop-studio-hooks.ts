@@ -33,10 +33,7 @@ export function useShowReopenedHiddenTab(activeTabId: string | null): void {
 // Text entry first (xterm's helper textarea, the Chat composer, an input), then an explicit tab stop. Never a
 // header button, which would show a focus ring nobody asked for.
 const PANE_FOCUS_TARGETS = ["textarea", "input:not([type='hidden'])", "[contenteditable='true']", "[tabindex='0']:not(button)"];
-// A terminal's input appears once it attaches (p50 ~0.5 s under load), so the pane is watched this long.
-const PANE_FOCUS_WAIT_MS = 3000;
-// Focus inside these is someone else's: the palette, a confirm or any other open dialog.
-const HELD_ELSEWHERE = "dialog[open], [role='dialog'], [role='alertdialog'], [aria-modal='true']";
+const PANE_FOCUS_FRAMES = 60;
 
 function activePanel(activeTabId: string): HTMLElement | null {
   for (const panel of document.querySelectorAll<HTMLElement>(".st-tab-panels [role='tabpanel']")) {
@@ -45,46 +42,32 @@ function activePanel(activeTabId: string): HTMLElement | null {
   return null;
 }
 
-function paneFocusTarget(panel: HTMLElement | null): HTMLElement | null {
-  for (const selector of PANE_FOCUS_TARGETS) {
-    const target = panel?.querySelector<HTMLElement>(selector);
-    if (target) return target;
-  }
-  return null;
-}
-
 /**
- * After ⌘T, ⌘N, ⌘W, ⌘1–9 or any tab change, focus moves into the active pane so typing reaches the new terminal
- * or chat. Studio chrome (rail, tab strip, sidebar) doesn't keep focus against a tab change; focus inside an
- * open dialog or already inside the pane is left alone. A terminal's input appears after it attaches, so the
- * pane is watched (bounded) until it does.
+ * After ⌘T, ⌘W, ⌘1–9 or any tab change, focus moves into the active pane when nothing else holds it (focus on
+ * <body> or inside a pane that just hid), so typing reaches the new terminal or chat. Retries for a few frames
+ * because a terminal attaches after the tab mounts. Focus held elsewhere (a dialog, the palette) is left alone.
  */
 export function useFocusActivePane(activeTabId: string | null): void {
   useEffect(() => {
     if (!activeTabId || typeof document === "undefined") return;
-    let observer: MutationObserver | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const stop = () => {
-      observer?.disconnect();
-      observer = null;
-      if (timer) clearTimeout(timer);
-      timer = null;
-    };
-    const attempt = (): boolean => {
-      const panel = activePanel(activeTabId);
+    let frames = 0;
+    let handle = 0;
+    const attempt = () => {
       const current = document.activeElement;
-      if (current?.closest(HELD_ELSEWHERE) || (panel && current && panel.contains(current) && current !== panel)) return true;
-      const target = paneFocusTarget(panel);
-      if (!target) return false;
-      target.focus({ preventScroll: true });
-      return true;
+      const idle = !current || current === document.body || current.closest("[role='tabpanel'][hidden]") !== null;
+      if (!idle) return;
+      const panel = activePanel(activeTabId);
+      for (const selector of PANE_FOCUS_TARGETS) {
+        const target = panel?.querySelector<HTMLElement>(selector);
+        if (target) {
+          target.focus({ preventScroll: true });
+          return;
+        }
+      }
+      if (++frames < PANE_FOCUS_FRAMES) handle = requestAnimationFrame(attempt);
     };
-    if (attempt()) return;
-    const root = document.querySelector(".st-tab-panels") ?? document.body;
-    observer = new MutationObserver(() => { if (attempt()) stop(); });
-    observer.observe(root, { childList: true, subtree: true });
-    timer = setTimeout(stop, PANE_FOCUS_WAIT_MS);
-    return stop;
+    attempt();
+    return () => cancelAnimationFrame(handle);
   }, [activeTabId]);
 }
 
