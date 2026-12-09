@@ -172,6 +172,13 @@
 .matrix-rabbit-section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
 .matrix-rabbit-section h2 { margin: 0; font-size: 15px; font-weight: 500; }
 .matrix-employee-mailbox { min-width: 0; align-items: flex-start; }
+.team-employee-panel .matrix-employee-mailbox {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--studio-border-default);
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-surface-raised);
+}
 .matrix-employee-mailbox fieldset, .matrix-employee-mailbox ul { display: grid; min-width: 0; gap: 8px; padding: 0; margin: 0; border: 0; list-style: none; }
 .matrix-employee-mailbox p { margin: 0; }
 .matrix-employee-mailbox li { overflow-wrap: anywhere; }
