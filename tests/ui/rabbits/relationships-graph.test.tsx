@@ -16,6 +16,26 @@ const pixel = rabbit("bot_aaaaaaaaaaaaaaaa", "Pixel");
 const scout = rabbit("bot_bbbbbbbbbbbbbbbb", "Scout");
 
 describe("RelationshipsGraph (R.8)", () => {
+  it("creates a hand-off by dragging one rabbit onto another", async () => {
+    const add = vi.fn(async () => undefined);
+    const client = { relationships: { list: vi.fn(async () => []), add } } as unknown as RabbitsClient;
+    render(<RelationshipsGraph client={client} rabbits={[pixel, scout]} onBack={() => undefined} />);
+
+    const graph = screen.getByRole("img", { name: /Relationships graph/ });
+    const source = graph.querySelector(`[data-node="rabbit:${pixel.rabbitId}"]`)!;
+    const target = graph.querySelector(`[data-node="rabbit:${scout.rabbitId}"]`)!;
+    const dataTransfer = { effectAllowed: "none", dropEffect: "none", setData: vi.fn() };
+
+    fireEvent.drop(target, { dataTransfer });
+    fireEvent.dragStart(source, { dataTransfer });
+    expect(fireEvent.dragOver(source, { dataTransfer })).toBe(true);
+    expect(fireEvent.dragOver(target, { dataTransfer })).toBe(false);
+    expect(add).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.drop(target, { dataTransfer }); });
+
+    expect(add).toHaveBeenCalledExactlyOnceWith({ fromRabbitId: pixel.rabbitId, toRabbitId: scout.rabbitId, kind: "hands_off_to" });
+  });
+
   it("lists links in words and explains a refused cycle", async () => {
     const add = vi.fn(async () => { throw new RabbitsClientError("conflict"); });
     const client = { relationships: { list: vi.fn(async () => [{ relationshipId: "rel_0123456789abcdef", from: { kind: "rabbit", ref: pixel.rabbitId },

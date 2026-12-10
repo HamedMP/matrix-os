@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { RABBIT_RELATIONSHIP_KINDS, type RabbitRelationship, type RabbitRelationshipKind, type RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
 import { LoadError } from "../LoadError.js";
@@ -67,12 +67,14 @@ function labelPoint(from: Point, to: Point, nodes: readonly Point[], placed: Poi
 
 /** R.8 Relationships: rabbits on a ring, edges by kind; hand-off and reports-to cycles are refused by the server. */
 const KIND_OPTIONS = RABBIT_RELATIONSHIP_KINDS.map((kind) => ({ value: kind, label: KIND_LABEL[kind] }));
+const RABBIT_DRAG_TYPE = "application/x-matrix-rabbit";
 
 export function RelationshipsGraph({ client, rabbits, onBack }: { client: RabbitsClient; rabbits: readonly RabbitSummary[]; onBack: () => void }) {
   const [edges, setEdges] = useState<RabbitRelationship[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
   const [form, setForm] = useState<{ from: string; to: string; kind: RabbitRelationshipKind }>({ from: "", to: "", kind: "hands_off_to" });
+  const dragSource = useRef<{ client: RabbitsClient; rabbitId: string } | null>(null);
   useEffect(() => {
     let cancelled = false;
     client.relationships.list().then(
@@ -90,17 +92,36 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
   const nodes = graphNodes(all, rabbits);
   const positions = layout(nodes);
   const nameOf = (ref: GraphRef) => ref.kind === "person" ? ref.ref : byId.get(ref.ref)?.name ?? "A rabbit";
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!form.from || !form.to || form.from === form.to) return;
+  const add = async (from: string, to: string, kind: RabbitRelationshipKind) => {
+    if (!byId.has(from) || !byId.has(to) || from === to) return;
     try {
-      await client.relationships.add({ fromRabbitId: form.from, toRabbitId: form.to, kind: form.kind });
+      await client.relationships.add({ fromRabbitId: from, toRabbitId: to, kind });
       setError(null);
       setGeneration((value) => value + 1);
     } catch (failure: unknown) {
       const code = failure instanceof RabbitsClientError ? failure.code : "unavailable";
-      setError(code === "conflict" ? `That would make a loop: ${KIND_LABEL[form.kind].toLowerCase()} can't go in a circle.` : "That link didn't save.");
+      setError(code === "conflict" ? `That would make a loop: ${KIND_LABEL[kind].toLowerCase()} can't go in a circle.` : "That link didn't save.");
     }
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void add(form.from, form.to, form.kind);
+  };
+  const startDrag = (event: DragEvent, rabbitId: string) => {
+    dragSource.current = { client, rabbitId };
+    event.dataTransfer.effectAllowed = "link";
+    event.dataTransfer.setData(RABBIT_DRAG_TYPE, rabbitId);
+  };
+  const dragFrom = (target: string) => {
+    const source = dragSource.current;
+    return source?.client === client && source.rabbitId !== target ? source.rabbitId : null;
+  };
+  const drop = (event: DragEvent, rabbitId: string) => {
+    const from = dragFrom(rabbitId);
+    dragSource.current = null;
+    if (!from) return;
+    event.preventDefault();
+    void add(from, rabbitId, "hands_off_to");
   };
   const remove = async (edge: RabbitRelationship) => {
     try {
@@ -139,7 +160,19 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
           {nodes.map((node) => {
             const point = positions.get(node.key)!;
             const rabbit = node.ref.kind === "rabbit" ? byId.get(node.ref.ref) : undefined;
-            return <span key={node.key} data-node={node.key} className="matrix-rabbit-graph-node" style={{ left: point.x, top: point.y }}>
+            return <span key={node.key} data-node={node.key} className="matrix-rabbit-graph-node" style={{ left: point.x, top: point.y }}
+              {...(rabbit ? {
+                draggable: true,
+                onDragStart: (event: DragEvent) => startDrag(event, rabbit.rabbitId),
+                onDragEnd: () => { dragSource.current = null; },
+                onDragOver: (event: DragEvent) => {
+                  if (dragFrom(rabbit.rabbitId)) {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "link";
+                  }
+                },
+                onDrop: (event: DragEvent) => drop(event, rabbit.rabbitId),
+              } : {})}>
               {rabbit ? <RabbitAvatar look={rabbit.look} size={40} /> : <span className="matrix-rabbit-graph-person" aria-hidden="true">{nameOf(node.ref).slice(0, 1).toUpperCase()}</span>}
               <span className="matrix-rabbit-graph-name">{nameOf(node.ref)}</span>
               <span className="matrix-rabbit-caption">{rabbit ? rabbit.career : "Person"}</span>
@@ -160,9 +193,12 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
           <dl>
             {LEGEND_ORDER.map((kind) => <div key={kind}><dt>{KIND_LABEL[kind].toLowerCase()}</dt><dd>{KIND_HINT[kind]}</dd></div>)}
           </dl>
+          {nodes.filter((node) => node.ref.kind === "rabbit").length > 1 ? (
+            <p className="matrix-rabbit-caption">Drag between rabbits to link hand-offs.</p>
+          ) : null}
         </aside>
       </div>
-      <form className="matrix-hatch-options" onSubmit={(event) => void submit(event)} aria-label="Add a link">
+      <form className="matrix-hatch-options" onSubmit={submit} aria-label="Add a link">
         <RabbitSelect label="From" placeholder="From…" value={form.from} options={rabbitOptions} onChange={(from) => setForm({ ...form, from })} />
         <RabbitSelect label="Kind" value={form.kind} options={KIND_OPTIONS} onChange={(kind) => setForm({ ...form, kind })} />
         <RabbitSelect label="To" placeholder="To…" value={form.to} options={rabbitOptions} onChange={(to) => setForm({ ...form, to })} />
