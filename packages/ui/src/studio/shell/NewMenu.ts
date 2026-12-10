@@ -4,6 +4,7 @@ import { AgentsSwarm } from "../icon-map.js";
 import { useRegistry } from "../registry/create-registry.js";
 import { createActions, visibleEntries, type CreateAction } from "../registry/registries.js";
 import type { MenuEntry, MenuSection } from "./Menu.js";
+import { platformShortcut } from "../model/shortcuts.js";
 
 /** A host-owned New… item. `shortcut` only when the host really binds it (Web can't use ⌘T/⌘N). */
 export interface NewMenuHostAction { run: () => void; shortcut?: string }
@@ -21,7 +22,8 @@ function hostEntry(id: string, label: string, icon: MenuEntry["icon"], action: N
 }
 
 function registeredEntry(action: CreateAction): MenuEntry {
-  return { id: action.id, label: action.label, icon: action.icon, onSelect: action.run };
+  // A registered action's key in this platform's form (L7.1: ⌘⇧N / Ctrl+Alt+Shift+N, ⌘⌥N / Ctrl+Alt+N).
+  return { id: action.id, label: action.label, icon: action.icon, shortcut: action.shortcut ? platformShortcut(action.shortcut) : undefined, onSelect: action.run };
 }
 
 /**

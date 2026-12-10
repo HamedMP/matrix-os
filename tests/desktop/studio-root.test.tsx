@@ -388,6 +388,28 @@ describe("Electron Studio root", () => {
     }
   });
 
+  // Hamed (13:0x): ⌘⇧N New agent session works on Electron too (Ctrl+Alt+Shift+N off macOS). A registered command's
+  // key runs from Studio's keys unless the catalog binds that id itself (brain.capture), so nothing runs twice.
+  // Faults: a registered key that does nothing on Electron; a catalog command run a second time.
+  it("a registered command's key runs on Electron; a command the catalog binds is left to the catalog", async () => {
+    const { registerStudioCommand, studioCommands } = await import("@matrix-os/ui/studio");
+    const newSession = vi.fn();
+    const capture = vi.fn();
+    const offSession = registerStudioCommand({ id: "agents.new-session", title: "New agent session", group: "Agents", shortcut: "Mod+Shift+N", run: newSession });
+    const offCapture = studioCommands.get("brain.capture") ? () => undefined : registerStudioCommand({ id: "brain.capture", title: "Capture", group: "Brain", shortcut: "Mod+Shift+C", run: capture });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const mac = /mac/i.test(navigator.platform);
+      fireEvent.keyDown(window, { code: "KeyN", key: "n", ...(mac ? { metaKey: true, shiftKey: true } : { ctrlKey: true, altKey: true, shiftKey: true }) });
+      expect(newSession).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(window, { code: "KeyC", key: "c", ...(mac ? { metaKey: true, shiftKey: true } : { ctrlKey: true, altKey: true, shiftKey: true }) });
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      offSession();
+      offCapture();
+    }
+  });
+
   it("⌘⌥B opens and closes the right panel without touching the tabs", () => {
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);

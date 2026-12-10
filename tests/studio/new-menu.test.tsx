@@ -31,6 +31,19 @@ describe("New… menu (L7.1)", () => {
     expect(result.current[0]!.items[1]!.shortcut).toBe("Alt+Shift+T");
   });
 
+  // Hamed (13:0x): New agent session ⌘⇧N and New folder ⌘⌥N show their keys in the New… menu, in the form this
+  // platform binds (the Herdr form off macOS: Ctrl+Alt+Shift+N, Ctrl+Alt+N). Fault: a registered action's key
+  // missing from the menu, or shown as Ctrl+Shift+N (the browser's private window on Web).
+  it("a registered create action shows its key in this platform's form", () => {
+    registerCreateAction({ id: "new-agent-session", label: "New agent session", icon: Rabbit, run: vi.fn(), shortcut: "Mod+Shift+N" });
+    registerCreateAction({ id: "files.new-folder", label: "New folder", icon: FileText, run: vi.fn(), group: "file", shortcut: "Mod+Alt+N" });
+    const { result } = renderHook(() => useNewMenuSections({ isFlagOn: () => true }));
+    const items = result.current.flatMap((section) => section.items);
+    const mac = /mac/i.test(navigator.platform);
+    expect(items.find((item) => item.id === "new-agent-session")?.shortcut).toBe(mac ? "Mod+Shift+N" : "Ctrl+Alt+Shift+N");
+    expect(items.find((item) => item.id === "files.new-folder")?.shortcut).toBe(mac ? "Mod+Alt+N" : "Ctrl+Alt+N");
+  });
+
   it("+ opens the menu and an item runs its action; without a menu + still runs onNew", async () => {
     const newTerminal = vi.fn();
     const onNew = vi.fn();

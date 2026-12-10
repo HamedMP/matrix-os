@@ -156,7 +156,11 @@ export const registerStudioCommand = (command: StudioCommand) => studioCommands.
 
 // ── Create actions: the New… menu (R39) ─────────────────────────────────────
 /** `group` places it in Figma L7.1's sections: "create" (project, rabbit, app; the default) or "file" (doc, sheet, schedule, folder). */
-export interface CreateAction extends Flagged { id: string; label: string; icon: LucideIcon; run: () => void; order?: number; group?: "create" | "file" }
+export interface CreateAction extends Flagged {
+  id: string; label: string; icon: LucideIcon; run: () => void; order?: number; group?: "create" | "file";
+  /** The key the owner binds (a StudioCommand with the same key runs it), shown in the New… menu per platform. */
+  shortcut?: string;
+}
 export const createActions = createRegistry<CreateAction>("create-actions", (a, b) => (a.order ?? 100) - (b.order ?? 100));
 export const registerCreateAction = (action: CreateAction) => createActions.register(action);
 
