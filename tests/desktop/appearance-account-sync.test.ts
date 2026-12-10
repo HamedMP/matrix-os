@@ -62,6 +62,19 @@ it('paints sign-in, active events and resync without focusing or opening Setting
   expect(owner.active).toHaveBeenCalledTimes(4);
 });
 
+// Theming audit (t14m/Hamed: one theme in every mode): with the account theme active, editors (CodeMirror, Monaco)
+// paint the account's palette, not the device's cached one. Fault: paintAccountTheme set mode but left the local
+// themeId ('paper' here), so editors kept the stale palette.
+it('gives editors the account theme, not the local cached palette', async () => {
+  const { getThemeVariant } = await import('@matrix-os/brand/themes');
+  expect(useAppearance.getState().editorVariant).toEqual(getThemeVariant('paper', 'light'));
+  const owner = account('dark');
+  select(owner);
+  useConnection.setState({ api: owner.api });
+  await vi.waitFor(() => expect(useAppearance.getState().serverTheme?.mode).toBe('dark'));
+  expect(useAppearance.getState().editorVariant).toEqual(getThemeVariant('matrix', 'dark'));
+});
+
 it('drops an old computer read and disconnects its stream when the runtime changes', async () => {
   const first = account('dark'), second = account('light');
   const late = Promise.withResolvers<ThemeActive>();

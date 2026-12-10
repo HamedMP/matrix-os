@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { applyUnifiedTheme, type ResolvedThemeMode, type ThemeMode } from '../design/themes/apply';
-import { FONT_OPTIONS, MONO_FONT_OPTIONS, isThemeId } from '../design/themes';
+import { FONT_OPTIONS, MONO_FONT_OPTIONS, getThemeVariant, isThemeId, type UnifiedThemeVariant } from '../design/themes';
 import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearancePreferences } from '@matrix-os/brand/themes/preferences';
 import { invoke, onEvent } from '../lib/operator';
 import { paintStudioFonts, studioFontVars } from '@matrix-os/brand/themes/studio-palette';
@@ -21,6 +21,8 @@ function clampZoom(factor: number): number {
 interface AppearanceState extends AppearancePreferences {
   resolvedMode: ResolvedThemeMode; zoom: number; hydrated: boolean; pending: boolean; error: string | null;
   appliedTheme: AppliedAppearanceTheme | null;
+  /** The painted theme (account or local), so editors match the window instead of the cached local themeId. */
+  editorVariant: UnifiedThemeVariant | null;
   /** The owner's theme from system/theme.json (studio_v2_api); null keeps local appearance. */
   serverTheme: ThemeActive | null;
   refreshServerTheme: () => Promise<void>;
@@ -30,7 +32,7 @@ interface AppearanceState extends AppearancePreferences {
   setThemeId: (themeId: string) => Promise<void>;
   setZoom: (factor: number) => void;
 }
-function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = null): Pick<AppearanceState, 'resolvedMode' | 'appliedTheme'> {
+function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = null): Pick<AppearanceState, 'resolvedMode' | 'appliedTheme' | 'editorVariant'> {
   const painted = serverTheme
     ? paintActiveTheme(serverTheme)
     : applyUnifiedTheme(value.themeId, value.mode, value.customTheme);
@@ -55,7 +57,11 @@ function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = n
   root.style.setProperty('--font-ui', font);
   root.style.setProperty('--font-mono', monoFont);
   paintStudioFonts(root.style, studioFontVars(value.fontId, value.monoFontId));
-  return { resolvedMode: painted.mode, appliedTheme: hostedAppTheme(painted, font, monoFont) };
+  return { resolvedMode: painted.mode, appliedTheme: hostedAppTheme(painted, font, monoFont), editorVariant: painted.variant };
+}
+/** The theme editors paint: the window's painted variant, or the local lookup before the first paint. */
+export function editorThemeVariant(painted: UnifiedThemeVariant | null, themeId: string, mode: ResolvedThemeMode, custom: AppearancePreferences['customTheme']): UnifiedThemeVariant {
+  return painted ?? getThemeVariant(themeId, mode, custom);
 }
 function payload(value: AppearancePreferences, zoom: number) {
   return { theme: value.mode, themeId: value.themeId, fontId: value.fontId, monoFontId: value.monoFontId, customTheme: value.customTheme, zoom };
@@ -130,7 +136,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     unsubscribeMode = cleanup;
   }
   return {
-    ...DEFAULT_APPEARANCE, resolvedMode: "light", appliedTheme: null, zoom: DEFAULT_ZOOM, hydrated: false, pending: false, error: null,
+    ...DEFAULT_APPEARANCE, resolvedMode: "light", appliedTheme: null, editorVariant: null, zoom: DEFAULT_ZOOM, hydrated: false, pending: false, error: null,
     serverTheme: null,
     refreshServerTheme: async () => { await accountSync?.refresh(); },
     load: async () => {
