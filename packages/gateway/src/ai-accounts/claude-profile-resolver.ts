@@ -99,7 +99,7 @@ export function createClaudePoolProfileResolver(options: ReaderOptions & {
       const proof = await proveProfile(captured);
       if (!proof.ok) return proof;
       const handle: ClaudePoolProfileHandle = Object.freeze({
-        [admittedHandle]: true, instanceId: captured.instanceId, generation: captured.generation,
+        [admittedHandle]: true as const, instanceId: captured.instanceId, generation: captured.generation,
       });
       handles.set(handle, { request: captured, profile: proof.profile, binding: proof.binding });
       return { ok: true, handle };
