@@ -9,6 +9,8 @@ import { bootstrapAcademyDatabase, type AcademyDatabase } from "../../../package
 import { AcademyError } from "../../../packages/gateway/src/academy/errors.js";
 import { createAcademyRuns } from "../../../packages/gateway/src/academy/runs.js";
 import { createAcademyCore, type AcademyWorkspace } from "../../../packages/gateway/src/academy/service.js";
+import { startAcademyStudio } from "../../../packages/gateway/src/academy/studio.js";
+import { clearOperationHandlers, createOperationHandlerLookup } from "../../../packages/gateway/src/public-api/operation-handlers.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
 const OWNER = "user_owner";
@@ -50,6 +52,23 @@ describe("academy database", () => {
   it("applies its migration once", async () => {
     expect((await bootstrapAcademyDatabase(h.db)).applied).toEqual([]);
   });
+});
+
+it.each([
+  { computerName: undefined, label: "This computer" },
+  { computerName: "QA Laptop", label: "QA Laptop" },
+])("names the history destination $label in the Academy operation", async ({ computerName, label }) => {
+  const module = await startAcademyStudio({
+    ownerIds: [OWNER], ownerKysely: h.db, homePath: h.root, env: { MATRIX_COMPUTER_NAME: computerName },
+  } as never);
+  try {
+    const lookup = createOperationHandlerLookup({ isEnabled: async () => true });
+    const reply = await lookup("academy.history.status")!({ userId: OWNER, source: "jwt" } as never, {});
+    expect(reply).toMatchObject({ ok: true, result: { computerName: label } });
+  } finally {
+    await module.close?.();
+    clearOperationHandlers();
+  }
 });
 
 describe("home and tracks", () => {

@@ -18,7 +18,10 @@ export function registerAcademyStudio(host: StudioHost, surface: ComponentType<T
   const open = () => host.openTab(academyTabRef(), { title: ACADEMY_TITLE });
   if (!railItems.get("academy")) undo.push(registerRailItem({ id: "academy", label: ACADEMY_TITLE, icon: GraduationCap, flag: ACADEMY_FLAG, onSelect: open }));
   if (!tabSurfaces.get(`builtin:${ACADEMY_BUILTIN_PATH}`)) {
-    undo.push(registerTabSurface({ id: `builtin:${ACADEMY_BUILTIN_PATH}`, kind: "builtin", path: ACADEMY_BUILTIN_PATH, title: ACADEMY_TITLE, icon: GraduationCap, flag: ACADEMY_FLAG, component: surface }));
+    undo.push(registerTabSurface({
+      id: `builtin:${ACADEMY_BUILTIN_PATH}`, kind: "builtin", path: ACADEMY_BUILTIN_PATH, title: ACADEMY_TITLE,
+      icon: GraduationCap, railId: "academy", page: true, flag: ACADEMY_FLAG, component: surface,
+    }));
   }
   if (!studioCommands.get("academy.open")) {
     undo.push(registerStudioCommand({ id: "academy.open", title: "Open Academy", group: "Academy", icon: GraduationCap, flag: ACADEMY_FLAG, keywords: ["learn", "lessons", "tracks", "skills", "education"], run: open }));
