@@ -21,9 +21,9 @@ import { RadioGroup, RadioGroupItem } from "../RadioGroup.js";
 
 type LimitPolicy = AccountPool["onLimit"];
 const LIMIT_CHOICES: ReadonlyArray<{ value: LimitPolicy; label: string; description: string }> = [
-  { value: "ask", label: "Ask me", description: "Pause and let me choose." },
-  { value: "switch", label: "Switch account, same model", description: "Continue on the next account in the order." },
-  { value: "handoff", label: "Switch agent with a handoff", description: "Hand off to another agent with a summary." },
+  { value: "ask", label: "Ask me", description: "Pause the agent and show the switch dialog." },
+  { value: "switch", label: "Switch account, same model", description: "Keeps the full context; next account in the order below." },
+  { value: "handoff", label: "Switch agent with a handoff", description: "Another harness continues from summary and diff." },
 ];
 
 /**
