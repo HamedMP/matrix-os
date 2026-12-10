@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -42,10 +42,26 @@ describe("Folder page · Files tab (99.1)", () => {
     await waitFor(() => expect(document.querySelector("[data-file-row='README.md']")).toBeTruthy());
     expect(document.querySelector("[data-file-row='src']")).toBeTruthy();
     expect(document.querySelector("[data-file-row='.env']")).toBeNull();
+    // Figma 99.1 (visual-qa/figma-live/3613-6.png): Name, Kind, Modified, Size; folders show "—"; today's files "Today 10:12".
     const headers = [...document.querySelectorAll("[data-files-list-header] [role=columnheader]")].map((cell) => cell.textContent);
-    expect(headers).toEqual(expect.arrayContaining(["Name", "Kind", "Size", "Modified"]));
+    expect(headers).toEqual(["Name", "Kind", "Modified", "Size"]);
+    const cells = (name: string) => [...document.querySelectorAll(`[data-file-row='${name}'] [data-file-meta]`)].map((cell) => cell.textContent);
+    expect(cells("src")[0]).toBe("Folder");
+    expect(cells("src")[2]).toBe("—");
+    expect(cells("README.md")[1]).toMatch(/^Today \d{2}:\d{2}$/);
+    expect(cells("README.md")[2]).not.toBe("—");
     expect(screen.queryByText(/^project$/i)).toBeNull();
     expect(document.querySelector("[data-files-explorer='window']")).toBeNull();
+  });
+
+  // Review nit: the tab stays inside its folder.
+  it("never goes above the folder", async () => {
+    render(<FolderFilesTab computer={computer} path="work/site" />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='README.md']")).toBeTruthy());
+    fireEvent.keyDown(document.querySelector("[data-files-explorer]")!, { key: "ArrowUp", metaKey: true, ctrlKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.querySelector("[data-file-row='README.md']")).toBeTruthy();
+    expect(document.querySelector("[data-file-row='empty']")).toBeNull();
   });
 
   it("counts the items Files shows, for the header and tab badge (0 = the page's empty start)", async () => {

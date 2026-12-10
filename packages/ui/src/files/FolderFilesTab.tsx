@@ -17,8 +17,11 @@ export function FolderFilesTab({ computer, path, onOpenFile }: {
   onOpenFile?: FilesExplorerProps["onOpenFile"];
 }) {
   return (
-    <FilesExplorer key={`${computer.id}\u0000${path}`} variant="panel" computers={[computer]}
-      initialLocation={{ computerId: computer.id, path }} {...(onOpenFile ? { onOpenFile } : {})} />
+    // Figma 99.1: the list sits in a rounded, bordered card; it never navigates above the folder.
+    <div data-folder-files="" className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border" style={{ borderColor: "var(--border-subtle)" }}>
+      <FilesExplorer key={`${computer.id}\u0000${path}`} variant="panel" listStyle="folder-page" rootPath={path} computers={[computer]}
+        initialLocation={{ computerId: computer.id, path }} {...(onOpenFile ? { onOpenFile } : {})} />
+    </div>
   );
 }
 
