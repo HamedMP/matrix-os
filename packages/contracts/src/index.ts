@@ -1,4 +1,4 @@
-import { TerminalThemeIdSchema } from "./terminal-themes.js";
+import { TerminalThemeIdSchema } from "@matrix-os/contracts/terminal-themes";
 export * from "#notifications";
 export * from "#messaging-origin";
 export * from "#preview-pair";
