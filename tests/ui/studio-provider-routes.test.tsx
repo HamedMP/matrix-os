@@ -346,6 +346,35 @@ it("opens Accounts from its own header button and returns focus to it", async ()
   await waitFor(() => expect(document.activeElement).toBe(accounts));
 });
 
+// Figma 93.7 'Settings / Harnesses' (t14m: 'All harnesses' beside Accounts opens a sub-view with '← Agents & providers',
+// fed by the V3 snapshot; Set path and the non-native rows stay hidden until WS-15's discovery backend exists).
+// Faults: 93.7 unreachable; its statuses drifting from 93.6; a Set path with nothing behind it.
+it("opens All harnesses with the same harnesses and statuses, and returns to Agents & providers", async () => {
+  render(<AgentsProvidersView studioRoutes snapshot={snapshot()} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()}
+    studioAccounts={<h2>Account pool</h2>} studioDefaults={<h2>Defaults</h2>} />);
+  const routes = screen.getByRole("table", { name: "Harnesses on this computer" });
+  const routeRows = within(routes).getAllByRole("row").slice(1).filter((row) => !row.classList.contains("matrix-ap-route-editor"))
+    .map((row) => [row.querySelector("th")?.textContent?.trim(), row.querySelector(".st-pill")?.textContent ?? null]);
+  const open = screen.getByRole("button", { name: "All harnesses" });
+  fireEvent.click(open);
+  const catalog = await screen.findByRole("table", { name: "Harnesses on this computer" });
+  expect(within(catalog).getByRole("columnheader", { name: "Found" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Defaults" })).toBeNull();
+  const catalogRows = within(catalog).getAllByRole("row").slice(1)
+    .map((row) => [row.querySelector("th")?.textContent?.trim(), row.querySelector(".st-pill")?.textContent ?? null]);
+  expect(catalogRows.map(([name]) => name)).toEqual(routeRows.map(([name]) => name));
+  for (const [name, status] of routeRows) if (status) expect(catalogRows).toContainEqual([name, status]);
+  expect(screen.queryByRole("button", { name: /Set path/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back to agents and providers" }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "All harnesses" })));
+  expect(within(screen.getByRole("table", { name: "Harnesses on this computer" })).queryByRole("columnheader", { name: "Found" })).toBeNull();
+  // Escape closes it too, as on Accounts.
+  fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Back to agents and providers" }), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Found" })).toBeNull());
+});
+
 // Hamed: add subscriptions from the Accounts page itself. Fault: Add account existed only on the routes header.
 it("offers Add account on the Accounts page without a Manage accounts item", async () => {
   const { AccountsOverview } = await import("../../packages/ui/src/ai-accounts/AccountsOverview.js");

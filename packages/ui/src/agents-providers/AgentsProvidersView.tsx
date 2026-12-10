@@ -101,6 +101,15 @@ function VerifiedAgentsProvidersView({
     restoreAccountFocus.current = true;
     setAccountNavigation(null);
   };
+  // Figma 93.7 'All harnesses' (t14m): a sub-view like Accounts; focus moves to its back link and returns to the opener.
+  const [harnessesPage, setHarnessesPage] = useState(false);
+  const harnessesButton = useRef<HTMLButtonElement>(null);
+  const harnessesBack = useRef<HTMLButtonElement>(null);
+  const harnessesOpened = useRef(false);
+  useEffect(() => {
+    if (harnessesPage) { harnessesOpened.current = true; harnessesBack.current?.focus(); return; }
+    if (harnessesOpened.current) { harnessesOpened.current = false; harnessesButton.current?.focus(); }
+  }, [harnessesPage]);
   useEffect(() => {
     if (!accountNavigation) {
       if (restoreAccountFocus.current) (accountReturn.current === "accounts" ? accountsButton : accountTrigger).current?.focus();
@@ -318,10 +327,24 @@ function VerifiedAgentsProvidersView({
       {historyLoader && historyLoader === onLoadUsageHistory ? <UsageHistoryDialog load={historyLoader} onClose={() => setHistoryLoader(undefined)} /> : null}
       <div className="matrix-ap-workspace">
         {!studioRoutes && gatewayPanel}
-        <div hidden={accountPage} style={accountPage ? undefined : { display: "contents" }}>
+        <div hidden={accountPage} style={accountPage ? undefined : { display: "contents" }} onKeyDown={harnessesPage ? (event) => {
+          const layer = event.target instanceof Element
+            ? event.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') : null;
+          if (event.key === "Escape" && !event.defaultPrevented && !layer) {
+            event.preventDefault();
+            event.stopPropagation();
+            setHarnessesPage(false);
+          }
+        } : undefined}>
+        {harnessesPage ? (
+          <Button ref={harnessesBack} tone="studio" size="sm" variant="ghost" className="matrix-ap-accounts-back" aria-label="Back to agents and providers"
+            onClick={() => setHarnessesPage(false)}><ArrowLeft size={14} aria-hidden />Agents &amp; providers</Button>
+        ) : null}
         <HarnessRail
           studioSnapshot={studioRoutes ? snapshot : undefined}
+          catalogView={harnessesPage}
           studioActions={studioRoutes && !readOnly ? <div className="matrix-ap-routes-actions">
+            <Button ref={harnessesButton} tone="studio" size="sm" variant="ghost" onClick={() => setHarnessesPage(true)}>All harnesses</Button>
             {studioAccounts ? <Button ref={accountsButton} tone="studio" size="sm" variant="ghost" disabled={workflowPermission === "forbidden"}
               onClick={() => { accountReturn.current = "accounts"; setAccountNavigation({}); }}><Users size={12} aria-hidden />Accounts</Button> : null}
             <StudioAddAccount
@@ -543,7 +566,7 @@ function VerifiedAgentsProvidersView({
             {supports("add_harness") && configurationHarnessKinds.length > 0 && <span>{studioRoutes ? "Open Accounts and credit to add an agent." : "Use + Add agent above to install or connect an agent."}</span>}
           </div>
         ) : null}
-        {studioRoutes && !readOnly && studioDefaults}
+        {studioRoutes && !readOnly && !harnessesPage && studioDefaults}
         </div>
         {/* Credit controls advertise their existing connection actions while the table is visible. */}
         {studioRoutes && <div onKeyDown={event => {
