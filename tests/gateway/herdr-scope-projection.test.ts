@@ -152,3 +152,20 @@ describe("withWorkspace admission and the socket producer", () => {
     }
   });
 });
+
+describe("mixed gateway/runtime versions", () => {
+  it("lists from a runtime that predates Herdr import (it refuses includeHerdr), instead of failing every ref lookup", async () => {
+    const { TerminalRuntimeSocketClient } = await import("../../packages/terminal-runtime/src/socket-client.js");
+    const { TerminalRuntimeError } = await import("../../packages/terminal-runtime/src/errors.js");
+    const client = new TerminalRuntimeSocketClient({ socketPath: "/nonexistent.sock" });
+    const calls: unknown[] = [];
+    (client as unknown as { call: (op: string, input: object) => Promise<unknown> }).call = async (_op, input) => {
+      calls.push(input);
+      // The previous runtime's strict input schema: only {}.
+      if (Object.keys(input).length > 0) throw new TerminalRuntimeError("invalid_request");
+      return [mainWs([mainTab])];
+    };
+    expect((await client.listWorkspaces({ includeHerdr: true })).map((workspace) => workspace.scope)).toEqual(["main"]);
+    expect(calls).toEqual([{ includeHerdr: true }, {}]);
+  });
+});

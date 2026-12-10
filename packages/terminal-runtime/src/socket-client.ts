@@ -17,7 +17,7 @@ import { HerdrImportListSchema, type HerdrImportSession } from "@matrix-os/contr
 import { TerminalDirectoryEntrySchema, TerminalSearchResultSchema, type TerminalDirectoryEntry, type TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
 import type { TerminalSearchRequest } from "./terminal-search.js";
 import { TERMINAL_DIRECTORY_MAX_ENTRIES } from "./terminal-directory.js";
-import { terminalRuntimeErrorFromDetails } from "./errors.js";
+import { TerminalRuntimeError, terminalRuntimeErrorFromDetails } from "./errors.js";
 import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type TerminalCommandState } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
 import { TerminalEndedTabArchiveRequestSchema, type TerminalEndedTabArchiveInput } from "./terminal-ended-tab-archive.js";
@@ -66,7 +66,20 @@ export class TerminalRuntimeSocketClient {
    * ordinary TerminalRefs.
    */
   async listWorkspaces({ timeoutMs, includeHerdr = false }: { timeoutMs?: number; includeHerdr?: boolean } = {}): Promise<TerminalWorkspace[]> {
-    const workspaces = z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", includeHerdr ? { includeHerdr: true } : {}, timeoutMs));
+    let raw: unknown;
+    if (includeHerdr) {
+      try {
+        raw = await this.call("ListWorkspaces", { includeHerdr: true }, timeoutMs);
+      } catch (error: unknown) {
+        // A runtime from before Herdr import (mixed versions during a rolling update) refuses the
+        // input as invalid. It has no adopted spaces, so the plain list is the whole answer.
+        if (!(error instanceof TerminalRuntimeError) || error.code !== "invalid_request") throw error;
+        raw = await this.call("ListWorkspaces", {}, timeoutMs);
+      }
+    } else {
+      raw = await this.call("ListWorkspaces", {}, timeoutMs);
+    }
+    const workspaces = z.array(TerminalWorkspaceSchema).max(1_000).parse(raw);
     return includeHerdr ? workspaces : workspaces.filter((workspace) => workspace.scope !== "herdr");
   }
 
