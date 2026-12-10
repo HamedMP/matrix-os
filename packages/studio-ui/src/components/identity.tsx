@@ -13,9 +13,10 @@ export type AgentKind = "claude" | "codex" | "opencode" | "pi" | "hermes" | "mat
 
 /**
  * Studio/Agent mark (3030:251): 16px identity tile for harnesses. Unknown harnesses get a
- * neutral letter tile (`letter`). Sizes: 16 (rows, tabs, composer), 20 and 24 for headers.
+ * neutral letter tile (`letter`). Sizes: 14 (sidebar tree rows, Figma 95.16 `3593:690`), 16 (rows, tabs,
+ * composer), 20 and 24 for headers.
  */
-export function AgentMark({ agent, letter, size = 16, className, label }: { agent: AgentKind | (string & {}); letter?: string; size?: 16 | 20 | 24 | 28; className?: string; label?: string }) {
+export function AgentMark({ agent, letter, size = 16, className, label }: { agent: AgentKind | (string & {}); letter?: string; size?: 14 | 16 | 20 | 24 | 28; className?: string; label?: string }) {
   const known = (["claude", "codex", "opencode", "pi", "hermes", "matrix", "shell", "antigravity"] as const).includes(agent as AgentKind);
   const kind = known ? (agent as AgentKind) : null;
   const logo = Math.round((size * 11) / 16);
