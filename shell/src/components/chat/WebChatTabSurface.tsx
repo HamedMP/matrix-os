@@ -36,6 +36,7 @@ function chatAppProps(chat: ChatState): Omit<ChatAppProps, "active" | "visible" 
     navigationTruncated: chat.navigationTruncated, chatChangeRevision: chat.chatChangeRevision,
     chatReadStateUpdates: chat.chatReadStateUpdates, chatRunStatusChange: chat.chatRunStatusChange,
     planAwaitingApproval: chat.planAwaitingApproval, onSubmitApproval: chat.submitApproval, onRetryTurn: chat.retryTurn,
+    browserRetry: chat.browserRetry,
     browserPermissions: chat.browserPermissions, onSubmitInput: chat.submitInput, providerSelection: chat.providerSelection,
     executionControls: chat.executionControls, boundProviderInstanceId: chat.boundProviderInstanceId, replyRuns: chat.replyRuns,
     composerDraftRequest: chat.composerDraftRequest, onComposerDraftConsumed: chat.consumeComposerDraft,

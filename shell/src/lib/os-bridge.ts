@@ -746,6 +746,27 @@ export function buildBridgeScript(
       }
     }
   };
+  if (app === "brain-people" || app === "chores") {
+    function personalWrite(action, input) {
+      if (window.MatrixOS.collaboration.participant) return Promise.reject(new Error("Personal writes unavailable"));
+      var body = Object.assign({}, input, { app: app, action: action });
+      return parentFetch("/api/bridge/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }).then(function(reply) { return reply.json(); });
+    }
+    window.MatrixOS.db.personalWritesAvailable = function() {
+      return personalWrite("personalWritesAvailable").then(function(result) {
+        return Boolean(result && result.available === true);
+      }, function() { return false; });
+    };
+    if (app === "brain-people") {
+      window.MatrixOS.db.mergePeople = function(input) { return personalWrite("mergePeople", input); };
+    } else {
+      window.MatrixOS.db.acceptChoreSwap = function(input) { return personalWrite("acceptChoreSwap", input); };
+    }
+  }
 })();
 `;
 }

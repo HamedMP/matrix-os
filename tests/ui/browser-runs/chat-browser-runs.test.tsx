@@ -17,7 +17,7 @@ afterEach(cleanup);
 
 function mount(chatId: string, extra: Partial<React.ComponentProps<typeof ChatBrowserRuns>> = {}) {
   const client = createBrowserRunsFixtureClient({ now });
-  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onRetry={vi.fn()} onOpenRunWindow={vi.fn()} {...extra} />);
+  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onOpenRunWindow={vi.fn()} {...extra} />);
   return client;
 }
 
@@ -282,18 +282,77 @@ describe("Chat · finished (84.6)", () => {
 });
 
 describe("Chat · failed, stopped and queued (84.7)", () => {
+  const target = { chatId: "chat-expenses", turnId: "cturn_expenses", runId: "turn-6", busy: false };
+
   it("says what did not happen, offers Retry, and shows the queued run waiting for a window", async () => {
-    const onRetry = vi.fn();
-    mount("chat-expenses", { onRetry });
+    const start = vi.fn(async () => true);
+    mount("chat-expenses", { retry: { target, start } });
     const cards = await screen.findAllByTestId("browser-run-card");
     expect(cards.map((card) => card.getAttribute("data-state"))).toEqual(["failed", "queued"]);
     expect(within(cards[0]!).getByText("Failed")).toBeTruthy();
     expect(within(cards[0]!).getByText("Timed out (3 tries) · form not submitted")).toBeTruthy();
     fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
-    expect(onRetry).toHaveBeenCalled();
+    expect(start).toHaveBeenCalledWith("cturn_expenses");
     expect(within(cards[1]!).getByText("Waiting to browse vercel.com")).toBeTruthy();
     expect(within(cards[1]!).getByText("2/2 windows busy · queued next")).toBeTruthy();
     expect(within(cards[1]!).queryByTestId("browser-live-view")).toBeNull();
+  });
+
+  // #28f 84.7 (t1jb): the Chat hosts' slot never wired Retry, so QA's failed card had only Open in Browser. The slot
+  // takes the Chat's retry-turn action and Retry re-runs the turn that started the run.
+  it("retries the run's Chat turn from the slot the Chat hosts mount", async () => {
+    const start = vi.fn(async () => true);
+    const client = createBrowserRunsFixtureClient({ now });
+    let unbind = () => {};
+    act(() => { unbind = bindBrowserRunsClient(client); });
+    try {
+      render(<ChatBrowserRunsSlot chatId="chat-expenses" retry={{ target, start }} />);
+      const cards = await screen.findAllByTestId("browser-run-card");
+      fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
+      expect(start).toHaveBeenCalledWith("cturn_expenses");
+    } finally {
+      act(() => unbind());
+    }
+  });
+
+  it("shows a pending retry, admits one click across cards, and says when Chat refuses", async () => {
+    const admission = Promise.withResolvers<boolean>();
+    const start = vi.fn(() => admission.promise);
+    const client = createBrowserRunsFixtureClient({ now });
+    const failed = (await client.list({ chatId: target.chatId })).runs.find((run) => run.state === "failed")!;
+    const duplicate = { ...failed, runId: "another-browser-run-from-the-same-attempt" };
+    vi.spyOn(client, "list").mockResolvedValue({ runs: [failed, duplicate], nextCursor: null });
+    render(<ChatBrowserRuns client={client} chatId={target.chatId} refreshMs={0}
+      onOpenInBrowser={vi.fn()} retry={{ target, start }} />);
+    const cards = await screen.findAllByTestId("browser-run-card");
+    const first = within(cards[0]!).getByRole("button", { name: "Retry" });
+    const second = within(cards[1]!).getByRole("button", { name: "Retry" });
+    act(() => { fireEvent.click(first); fireEvent.click(second); });
+    expect(start).toHaveBeenCalledExactlyOnceWith(target.turnId);
+    expect((within(cards[0]!).getByRole("button", { name: "Retrying…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(cards[0]!).getByRole("button", { name: "Open in Browser" }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => admission.resolve(false));
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't retry this browser run. Check the Chat and try again.");
+    expect((within(cards[0]!).getByRole("button", { name: "Retry" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps historical and rabbit cards free of Retry and explains when Chat is busy", async () => {
+    const start = vi.fn(async () => true);
+    const client = createBrowserRunsFixtureClient({ now });
+    const failed = (await client.list({ chatId: target.chatId })).runs.find((run) => run.state === "failed")!;
+    const historical: BrowserRun = { ...failed, runId: "historical", actor: { kind: "chat_agent", chatId: target.chatId, turnId: "run_historical", harness: "codex" } };
+    const turnOnly: BrowserRun = { ...historical, runId: "without-attempt", actor: { kind: "chat_agent", chatId: target.chatId, turnId: target.turnId, harness: "codex" } };
+    const rabbit: BrowserRun = { ...failed, runId: "rabbit", actor: { kind: "matrix_rabbit", rabbitId: "rabbit_1", chatId: target.chatId, turnId: target.turnId } };
+    vi.spyOn(client, "list").mockResolvedValue({ runs: [historical, turnOnly, rabbit, failed], nextCursor: null });
+    render(<ChatBrowserRuns client={client} chatId={target.chatId} refreshMs={0}
+      onOpenInBrowser={vi.fn()} retry={{ target: { ...target, busy: true }, start }} />);
+    const cards = await screen.findAllByTestId("browser-run-card");
+    expect(within(cards[0]!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(cards[1]!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(cards[2]!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect((within(cards[3]!).getByRole("button", { name: "Retry" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(cards[3]!).getByText("Wait for the current Chat run to finish.")).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
   });
 
   // Fault: a host with no retry path shows a Retry button that does nothing.

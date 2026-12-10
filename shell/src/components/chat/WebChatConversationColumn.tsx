@@ -77,6 +77,7 @@ export interface WebChatConversationColumnProps {
   onSubmitInput?: (runId: string, requestId: string, input: Omit<CanonicalSubmitChatInputRequest, "clientRequestId">) => Promise<boolean>;
   onSubmitApproval?: (runId: string, approvalId: string, decision: CanonicalChatApprovalDecision, browserChoice?: BrowserPermissionChoice) => Promise<boolean>;
   onRetryTurn?: (turnId: string) => Promise<boolean>;
+  browserRetry?: import("@matrix-os/ui/browser-runs").ChatBrowserRetry;
   recoveryFork: ReturnType<typeof useWebRecoveryFork>;
   onStartNewChat: () => void;
   /** Opens the composer's model picker; absent when the composer has none. */
@@ -328,7 +329,7 @@ export function WebChatConversationColumn(props: WebChatConversationColumnProps)
             </p>
           ) : null)}
           <BotTranscriptFallback placement={botTranscript}/>
-          <ChatBrowserRunsMount chatId={sessionId} />
+          <ChatBrowserRunsMount chatId={sessionId} retry={props.browserRetry} />
           {busy && <ChatBusyIndicator />}
           <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.currentChanges} notices={false} label="Pending schedule changes" />
           <RoutineOriginApprovals state={routineOrigin} items={[]} />

@@ -1,6 +1,7 @@
 "use client";
 import { chatReplyRuns, planAwaitingApproval, QUEUED_EDIT_SAVE_FAILED, queuedTurnEditParts, type CanonicalChatClientAdmission } from "@matrix-os/ui";
 import { randomUUID } from "@matrix-os/ui/random-uuid";
+import { browserRetryTarget } from "@matrix-os/ui/browser-runs";
 import { createCanonicalChatRowActions } from "@/lib/canonical-chat-client";
 import { browserPermissionRequest, canonicalChatFileScope, type BrowserPermissionChoice } from "@matrix-os/contracts";
 
@@ -1216,6 +1217,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
 
   const selectedDetail = sameAuthority && detail?.record.chat.id === activeChatId ? detail : null;
   const replyRuns = useMemo(() => chatReplyRuns(selectedDetail), [selectedDetail]);
+  const browserRetry = useMemo(() => browserRetryTarget(selectedDetail), [selectedDetail]);
   const messages = canonicalTranscriptWithPendingSend({ detail: selectedDetail, activeChatId, draftSession,
     pending: sameAuthority && pendingSend?.identity === navigationIdentity ? pendingSend : null,
     collaborationViewOpen: Boolean(selectedCollaborationView) });
@@ -1319,6 +1321,7 @@ export function useCanonicalChatState({ initialDraft, initialCollaborationView, 
     abortCurrent,
     submitApproval,
     retryTurn,
+    browserRetry: browserRetry ? { target: browserRetry, start: retryTurn } : undefined,
     submitInput,
   };
 }

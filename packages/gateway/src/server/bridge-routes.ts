@@ -4,7 +4,8 @@ import { mkdir as mkdirAsync, writeFile as writeFileAsync } from "node:fs/promis
 import { join, normalize } from "node:path";
 import type { Hono, MiddlewareHandler } from "hono";
 import { z } from "zod/v4";
-import { BridgeQueryBodySchema } from "../app-db-contracts.js";
+import { BridgeQueryBodySchema, PersonalBridgeQueryBodySchema } from "../app-db-contracts.js";
+import { createAppOsOwnerResolver } from "../app-os/owner.js";
 import type { AppRegistry } from "../app-db-registry.js";
 import type { QueryEngine } from "../app-db-query.js";
 import type { KvStore } from "../app-db-kv.js";
@@ -27,6 +28,7 @@ export interface BridgeDataRouteOptions {
   projectPathAdmission?: LegacyProjectPathAdmission | undefined;
   /** The owner's `apps.write` approvals, from the App OS API. */
   appFileApprovals?: AppFileApprovals;
+  personalWrites?: { env?: NodeJS.ProcessEnv; broadcastToOwner(ownerId: string, message: ServerMessage): void };
 }
 
 /**
@@ -55,6 +57,8 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
     broadcast, queryBodyLimit, dataBodyLimit, logUnexpectedJsonParseFailure,
   } = options;
+  const personalWrites = options.personalWrites;
+  const resolvePersonalOwner = personalWrites && createAppOsOwnerResolver(personalWrites.env);
   registerBridgeFileRoutes(app, {
     homePath, ...(options.appFileApprovals ? { appFileApprovals: options.appFileApprovals } : {}),
     ...(options.projectPathAdmission ? { projectPathAdmission: options.projectPathAdmission } : {}),
@@ -77,6 +81,38 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
       return c.json({ error: "Failed to read request body" }, 500);
     }
 
+    const personalAction = PersonalBridgeQueryBodySchema.safeParse(rawBody);
+    if (personalAction.success) {
+      const body = personalAction.data;
+      c.header("Cache-Control", "private, no-store");
+      if (!personalWrites || !resolvePersonalOwner) return c.json({ error: "Personal writes unavailable" }, 503);
+      const owner = resolvePersonalOwner(c);
+      if (!owner.ok) return c.json({ error: "Personal writes unavailable" }, owner.status);
+      try {
+        await ensureAppProvisioned(body.app);
+        const registered = await appRegistry.get(body.app);
+        const tables = body.app === "brain-people" ? ["people"] : ["chores", "swaps"];
+        const available = Boolean(registered && tables.every((table) => Object.hasOwn(registered.tables, table)));
+        if (body.action === "personalWritesAvailable") return c.json({ available });
+        if (!available) return c.json({ error: "Personal writes unavailable" }, 503);
+
+        if (body.action === "update") {
+          if (!await queryEngine.declineChoreSwap(body.id)) return c.json({ error: "Swap already changed" }, 409);
+          personalWrites.broadcastToOwner(owner.principal.userId, { type: "data:change", app: "chores", key: "swaps" });
+          return c.json({ ok: true });
+        }
+
+        const result = body.action === "mergePeople" ? await queryEngine.mergePeople(body) : await queryEngine.acceptChoreSwap(body);
+        if (result.ok && !("outcome" in result && result.outcome === "already_accepted")) {
+          for (const key of tables) personalWrites.broadcastToOwner(owner.principal.userId, { type: "data:change", app: body.app, key });
+        }
+        return c.json(result);
+      } catch (error: unknown) {
+        console.error("[app-db] personal write failed:", error instanceof Error ? error.name : "UnknownError");
+        return c.json({ error: "Personal write failed" }, 500);
+      }
+    }
+
     const parsedBody = BridgeQueryBodySchema.safeParse(rawBody);
     if (!parsedBody.success) {
       const exceedsRowLimit = parsedBody.error.issues.some((issue) =>
@@ -91,6 +127,9 @@ export function registerBridgeDataRoutes(app: Hono, options: BridgeDataRouteOpti
     const action = body.action;
     const appSlug = action === "listApps" ? "" : body.app;
     const safeTable = "table" in body ? body.table : "";
+    if (appSlug === "chores" && safeTable === "swaps" && action === "update" && "status" in body.data) {
+      return c.json({ error: "Invalid swap status update" }, 400);
+    }
 
     // Ensure the app's Postgres schema exists before querying. Apps built in-OS
     // after gateway startup aren't in the startup registration pass; provision

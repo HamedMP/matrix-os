@@ -1,3 +1,5 @@
+import type { PeopleSnapshot } from "./matrix-os";
+
 /** The app's own Postgres tables through the injected `window.MatrixOS.db` bridge (never fetch/localStorage). */
 export type Row = Record<string, unknown>;
 const PAGE = 200;
@@ -29,4 +31,14 @@ export const day = (value: unknown): string | null => (typeof value === "string"
 
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
+}
+/** Use the stored values for the write precondition, including nulls the view formats as blanks. */
+export function personSnapshot(row: Row): PeopleSnapshot | null {
+  const { id, name, relation, last_contact_on, last_contact_channel, rhythm_days, birthday, since, notes } = row;
+  if (typeof id !== "string" || typeof name !== "string") return null;
+  if (!(rhythm_days === null || (typeof rhythm_days === "number" && Number.isInteger(rhythm_days)))) return null;
+  const nullableText = (value: unknown): value is string | null => value === null || typeof value === "string";
+  if (!nullableText(relation) || !nullableText(last_contact_on) || !nullableText(last_contact_channel)
+    || !nullableText(birthday) || !nullableText(since) || !nullableText(notes)) return null;
+  return { id, name, relation, last_contact_on, last_contact_channel, rhythm_days, birthday, since, notes };
 }

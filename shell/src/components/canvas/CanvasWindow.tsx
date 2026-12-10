@@ -561,6 +561,7 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
               agentClient={chatState.agentClient} agentSummaryClient={chatState.agentSummaryClient} authorityKey={chatState.authorityKey} gatewayUrl={chatState.gatewayUrl} composerIdentity={chatState.composerIdentity} isCurrentAuthority={chatState.isCurrentAuthority} navigationFresh={chatState.navigationFresh} navigationClassifications={chatState.navigationClassifications} botEventRevision={chatState.botEventRevision} routineOriginChat={chatState.routineOriginChat} routineOriginEvents={chatState.routineOriginEvents} queuedTurns={chatState.queuedTurns} onCancelQueuedTurn={chatState.cancelQueuedTurn} onSteerQueuedTurn={chatState.steerQueuedTurn} canSteerQueuedTurns={chatState.canSteerQueuedTurns} chatProjectId={chatState.chatProjectId} chatFileScope={chatState.chatFileScope} projectSkillRootAvailable={chatState.projectSkillRootAvailable} onSetChatProject={chatState.setChatProject} navigationTruncated={chatState.navigationTruncated} chatChangeRevision={chatState.chatChangeRevision} chatRunStatusChange={chatState.chatRunStatusChange} planAwaitingApproval={chatState.planAwaitingApproval}
               onSubmitApproval={chatState.submitApproval}
               onRetryTurn={chatState.retryTurn}
+              browserRetry={chatState.browserRetry}
                 browserPermissions={chatState.browserPermissions}
               onSubmitInput={chatState.submitInput}
               providerSelection={chatState.providerSelection}
