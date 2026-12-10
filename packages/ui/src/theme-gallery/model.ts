@@ -1,4 +1,4 @@
-import { ACCENT_SWATCHES, HEX_COLOR, themeContrastRatio, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
+import { ACCENT_SWATCHES, HEX_COLOR, THEME_DEFAULT_ACCENT_SWATCH, themeContrastRatio, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
 
 export interface ThemeGallerySections { primary: ThemeSummary[]; more: ThemeSummary[]; files: ThemeSummary[]; rejected: ThemeSummary[] }
 
@@ -14,7 +14,8 @@ export function themeGallerySections(list: ThemeList | null): ThemeGallerySectio
 }
 
 export const ACCENT_NAMES: Readonly<Record<(typeof ACCENT_SWATCHES)[number], string>> = Object.freeze({
-  "#2563eb": "blue", "#7c3aed": "violet", "#db2777": "pink", "#dc2626": "red", "#d97706": "amber", "#16a34a": "green", "#0d9488": "teal",
+  [THEME_DEFAULT_ACCENT_SWATCH]: "theme default",
+  "#3b6fe0": "blue", "#8a4fd8": "purple", "#d9573b": "red", "#d99a1e": "amber", "#1f9aa8": "teal", "#5b5b5b": "grey",
 });
 
 export const ACCENT_MIN_CONTRAST = 3;
