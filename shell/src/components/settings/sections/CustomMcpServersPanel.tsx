@@ -20,7 +20,7 @@ import {
 import type { ConnectedService } from "./integrations-helpers";
 
 import { CUSTOM_MCP_UNAVAILABLE, rebaseCustomMcpPolicy } from "@matrix-os/contracts";
-import { MCP_SERVERS_UNAVAILABLE_COPY } from "@matrix-os/ui/mcp-settings";
+import { MCP_SERVERS_UNAVAILABLE_COPY, useMcpEditRequest } from "@matrix-os/ui/mcp-settings";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 
@@ -144,6 +144,8 @@ export function CustomMcpServersPanel({ connectedApps = [], appNames = {}, view 
   const showCore = view !== "connectors";
   const showConnectors = view !== "core";
   const platformOrigin = useSyncExternalStore(subscribeToNothing, browserOrigin, serverOrigin);
+  // Figma 3g.19 Edit config from a failure card on the same page opens that server's row.
+  const editRequest = useMcpEditRequest()?.request ?? null;
   const [servers, setServers] = useState<McpServer[]>([]);
   const [presets, setPresets] = useState<RemoteMcpPreset[]>([]);
   const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
@@ -379,7 +381,7 @@ export function CustomMcpServersPanel({ connectedApps = [], appNames = {}, view 
       <fieldset disabled={!loaded || loading || diagnosing} className="min-w-0 space-y-8">
       {showCore && everLoaded && (inventory.length > 0 || !error) ? <div className="space-y-3">
         <McpSectionHeading title="Connected services" count={inventory.length || undefined} description="Choose which tools agents and clients may use." />
-        <McpConnectionInventory entries={inventory}
+        <McpConnectionInventory entries={inventory} openRequest={editRequest}
         renderActions={(entry) => {
           const server = serverById.get(entry.id);
           if (!server) return null;

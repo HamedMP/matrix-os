@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import { coreMcpOperations } from "@matrix-os/contracts/public-api";
 import type { McpServerSummary } from "@matrix-os/contracts/public-api/mcp";
-import { createMcpControlsClient, McpServerConflictError, McpServerStatus, useMcpControls, type McpControlsTransport } from "@matrix-os/ui/mcp-settings";
+import {
+  createMcpControlsClient, McpServerConflictError, McpServerStatus, useMcpControls, useMcpEditRequest, type McpControlsTransport,
+} from "@matrix-os/ui/mcp-settings";
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { useConnection } from "../../stores/connection";
@@ -52,6 +54,7 @@ export function McpStatusPanel() {
   const controls = useMemo(() => (api && enabled ? createMcpControlsClient(apiControlsTransport(api)) : null), [api, enabled]);
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
   const { builtins, onTurnOff } = useMcpControls(controls, refresh);
+  const edit = useMcpEditRequest();
 
   const onRetry = useCallback(async (serverId: string) => {
     if (!api) throw new Error("offline");
@@ -60,5 +63,5 @@ export function McpStatusPanel() {
 
   if (!enabled) return null;
   return <McpServerStatus coreToolCount={api ? CORE_TOOL_COUNT : null} servers={servers} error={error} onRetry={onRetry}
-    builtins={builtins} onTurnOff={onTurnOff} />;
+    builtins={builtins} onTurnOff={onTurnOff} onEditConfig={edit?.open} />;
 }

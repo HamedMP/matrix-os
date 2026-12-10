@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import { coreMcpOperations } from "@matrix-os/contracts/public-api";
 import type { McpServerSummary } from "@matrix-os/contracts/public-api/mcp";
-import { createMcpControlsClient, fetchMcpControlsTransport, McpServerStatus, useMcpControls } from "@matrix-os/ui/mcp-settings";
+import { createMcpControlsClient, fetchMcpControlsTransport, McpServerStatus, useMcpControls, useMcpEditRequest } from "@matrix-os/ui/mcp-settings";
 import { getGatewayUrl } from "@/lib/gateway";
 import { getShellMatrixClient, useStudioFlag } from "@/lib/matrix-client";
 
@@ -33,10 +33,11 @@ export function McpStatusPanel() {
 
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
   const { builtins, onTurnOff } = useMcpControls(enabled ? controls : null, refresh);
+  const edit = useMcpEditRequest();
   const onRetry = useCallback(async (serverId: string) =>
     (await getShellMatrixClient().mcp.servers.retry({ serverId, includeDiagnostics: true })).server, []);
 
   if (!enabled) return null;
   return <McpServerStatus coreToolCount={CORE_TOOL_COUNT} servers={servers} error={error} onRetry={onRetry}
-    builtins={builtins} onTurnOff={onTurnOff} />;
+    builtins={builtins} onTurnOff={onTurnOff} onEditConfig={edit?.open} />;
 }
