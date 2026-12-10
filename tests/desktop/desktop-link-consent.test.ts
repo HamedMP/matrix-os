@@ -4,6 +4,8 @@
 // terminals the link started are covered; Stop forgets everything.
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopLinkConsent, describeRun, renderVisible, type DesktopLinkConsentRequest } from "../../desktop/src/main/desktop-link/consent";
+import { desktopLinkApproval, startDesktopLink } from "../../desktop/src/main/desktop-link/register";
+import type { DesktopLinkStatus } from "../../desktop/src/main/desktop-link/service";
 
 const terminal = (instance: string) => ({ instance, action: "open" as const, terminal: instance.split("@")[0]!, title: "Claude", program: "claude", cwd: "/home/me/app" });
 
@@ -135,6 +137,25 @@ describe("desktop link consent", () => {
     // Both expired from arrival: the second never got a dialog of its own.
     expect(ask).toHaveBeenCalledTimes(1);
     expect(Date.now() - started).toBeLessThan(400);
+  });
+
+  it("words each approval for the device it runs on, inside a phrase the computer's name cannot replace", () => {
+    expect(desktopLinkApproval("matrix-demo", { kind: "run", command: "uname", cwd: "/Users/me" }, "darwin")).toMatchObject({
+      message: "Your Matrix computer “matrix-demo” wants to run a command on this Mac",
+      detail: expect.stringMatching(/^Command:\nuname\n\nFolder: \/Users\/me\n\nIt runs as you, and the computer can then see and type into that terminal\./),
+    });
+    expect(desktopLinkApproval("matrix-demo", { kind: "screenshot" }, "win32").message)
+      .toBe("Your Matrix computer “matrix-demo” wants to take a screenshot of this PC");
+    expect(desktopLinkApproval("matrix-demo", { kind: "terminal", action: "end", terminal: "t3", title: "deploy", program: "ssh prod", cwd: "/home/me/infra" }, "linux").message)
+      .toBe("Your Matrix computer “matrix-demo” wants to end terminal t3 on this desktop");
+    expect(desktopLinkApproval("matrix-demo", { kind: "terminal", action: "open", terminal: "t3", title: "deploy", program: "ssh prod", cwd: "/home/me/infra" }, "linux")).toMatchObject({
+      message: "Your Matrix computer “matrix-demo” wants to open terminal t3 on this desktop",
+      detail: expect.stringMatching(/^Program: ssh prod\nFolder: \/home\/me\/infra\nTitle \(set by the program\): deploy\n/),
+    });
+    // The computer's name is shown as written, never as a second line.
+    expect(desktopLinkApproval("box\nApple Security", { kind: "screenshot" }, "darwin").message)
+      .toBe("Your Matrix computer “box⟨U+000A⟩Apple Security” wants to take a screenshot of this Mac");
+    expect(desktopLinkApproval("x".repeat(200), { kind: "screenshot" }, "darwin").message).toBe("Your Matrix computer wants to take a screenshot of this Mac");
   });
 
   // Fault detected (review, P1): the pause applied only when another request already
@@ -275,5 +296,80 @@ describe("desktop link consent", () => {
     const c = createDesktopLinkConsent({ ask: async () => { opened.push(Date.now()); return true; }, fullAccess: async () => false, dialogGapMs: 50, log: () => {} });
     await Promise.all([c.screenshot(), c.screenshot()]);
     expect(opened[1]! - opened[0]!).toBeGreaterThanOrEqual(45);
+  });
+});
+
+describe("desktop link in Mac Activity", () => {
+  it("starts no Desktop Link or wake listeners without the local terminal backend", () => {
+    const computerToken = vi.fn();
+    const linkIdentity = vi.fn();
+    const powerMonitor = { on: vi.fn() };
+    const quitting = vi.fn();
+    expect(startDesktopLink({
+      userData: "/unused", home: "/unused", appVersion: "0.0.0",
+      localTerminals: null,
+      pairing: { linkIdentity, linkFullAccess: vi.fn(), open: vi.fn() },
+      showDialog: vi.fn(),
+      computerToken, powerMonitor, quitting,
+    })).toBeNull();
+    expect(linkIdentity).not.toHaveBeenCalled();
+    expect(computerToken).not.toHaveBeenCalled();
+    expect(powerMonitor.on).not.toHaveBeenCalled();
+    expect(quitting).not.toHaveBeenCalled();
+  });
+
+  it("keeps Stop visible while an owned computer is on, even after Main stops", async () => {
+    const { bridgeDesktopLinkActivity } = await import("../../desktop/src/main/desktop-link/register");
+    const statuses = new Map<string, DesktopLinkStatus>();
+    let listener: (status: DesktopLinkStatus) => void = () => undefined;
+    const service = {
+      statuses: () => [...statuses.values()],
+      onStatus: (next: typeof listener) => { listener = next; return () => undefined; },
+    };
+    const activity = { update: vi.fn(), finish: vi.fn() };
+    const begin = vi.fn(() => activity);
+    bridgeDesktopLinkActivity(service, begin);
+    const emit = (slot: string, state: DesktopLinkStatus["state"]) => {
+      const status = { slot, computerName: slot, state };
+      statuses.set(slot, status);
+      listener(status);
+    };
+    emit("owned-0a1b2c3d", "on");
+    expect(begin).toHaveBeenCalledOnce();
+    emit("primary", "on");
+    emit("primary", "off");
+    expect(activity.finish).not.toHaveBeenCalled();
+    emit("owned-0a1b2c3d", "offline");
+    expect(activity.finish).not.toHaveBeenCalled();
+    emit("owned-0a1b2c3d", "removed");
+    expect(activity.finish).toHaveBeenCalledExactlyOnceWith("revoked");
+  });
+
+  it("shows one entry while the link is on, through reconnects, and records how it ended", async () => {
+    const { bridgeDesktopLinkActivity } = await import("../../desktop/src/main/desktop-link/register");
+    let current: DesktopLinkStatus | undefined;
+    let emit: (status: DesktopLinkStatus) => void = () => undefined;
+    const service = {
+      statuses: () => current ? [current] : [],
+      onStatus: (listener: typeof emit) => { emit = listener; return () => undefined; },
+    };
+    const handles: Array<{ update: ReturnType<typeof vi.fn>; finish: ReturnType<typeof vi.fn> }> = [];
+    const begin = vi.fn(() => { const handle = { update: vi.fn(), finish: vi.fn() }; handles.push(handle); return handle; });
+    bridgeDesktopLinkActivity(service, begin);
+    const status = (state: DesktopLinkStatus["state"]) => {
+      current = { slot: "primary", computerName: "matrix-demo", state };
+      emit(current);
+    };
+    status("connecting");
+    status("on");
+    status("offline");
+    status("on");
+    expect(begin).toHaveBeenCalledTimes(1);
+    expect(begin).toHaveBeenCalledWith("desktop-link");
+    status("removed");
+    expect(handles[0]!.finish).toHaveBeenCalledWith("revoked");
+    status("on");
+    status("off");
+    expect(handles[1]!.finish).toHaveBeenCalledWith("stopped");
   });
 });
