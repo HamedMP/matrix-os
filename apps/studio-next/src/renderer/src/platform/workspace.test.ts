@@ -130,3 +130,32 @@ describe("rail destinations (one model for every page)", () => {
     expect(useWorkspace.getState().activeTabId).toBe(chat);
   });
 });
+
+describe("right panel tabs (3b.14)", () => {
+  beforeEach(() => useWorkspace.setState({ rightPanel: null, lastRightPanel: null }));
+
+  it("opens on the default (Files) first, then returns to the tab picked last", () => {
+    const state = () => useWorkspace.getState();
+    state().toggleRightPanel();
+    expect(state().rightPanel).toBe("default");
+    state().showRightPanel("verify.search");
+    state().toggleRightPanel();
+    expect(state().rightPanel).toBeNull();
+    state().toggleRightPanel();
+    expect(state().rightPanel).toBe("verify.search");
+  });
+
+  it("a strip click never closes the panel; a named toggle on the open tab does", () => {
+    const state = () => useWorkspace.getState();
+    state().showRightPanel("files");
+    state().showRightPanel("files");
+    expect(state().rightPanel).toBe("files");
+    state().toggleRightPanel("files");
+    expect(state().rightPanel).toBeNull();
+  });
+
+  it("restores the last tab only when it looks like a panel id", () => {
+    expect(restoreWorkspace({ lastRightPanel: "verify.tests" }).lastRightPanel).toBe("verify.tests");
+    expect(restoreWorkspace({ lastRightPanel: "../x" }).lastRightPanel).toBeNull();
+  });
+});
