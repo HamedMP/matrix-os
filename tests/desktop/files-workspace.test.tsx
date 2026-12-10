@@ -372,12 +372,8 @@ describe("Files workspace", () => {
       }
       return LIST[route] ?? { entries: [] };
     });
-    api.post.mockImplementation(async (route, body) => {
-      expect(route).toBe("/api/files/rename");
-      expect(body).toEqual({ from: "workspaces/matrix-os", to: "empty/matrix-os" });
-      moved = true;
-      return { ok: true };
-    });
+    let confirmMove!: (response: { ok: boolean }) => void;
+    api.post.mockReturnValueOnce(new Promise((resolve) => { confirmMove = resolve; }));
 
     render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
     await chooseFileAction(await screen.findByRole("button", { name: "Open workspaces" }), "Open in new tab");
@@ -391,7 +387,17 @@ describe("Files workspace", () => {
     await chooseFileAction(await screen.findByRole("button", { name: "Open empty" }), "Open in new tab");
     const emptyFolder = await screen.findByText("This folder is empty.");
     await chooseFileAction(emptyFolder, "Paste");
-    await screen.findByRole("button", { name: "Open matrix-os" });
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(
+      "/api/files/rename",
+      { from: "workspaces/matrix-os", to: "empty/matrix-os" },
+      expect.anything(),
+    );
+    // Settle the transfer and the resulting tab refreshes inside React's act.
+    await act(async () => {
+      moved = true;
+      confirmMove({ ok: true });
+    });
+    expect(screen.getByRole("button", { name: "Open matrix-os" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("tab", { name: "packages" }));
     expect(await screen.findByRole("button", { name: "Open gateway" })).toBeTruthy();
