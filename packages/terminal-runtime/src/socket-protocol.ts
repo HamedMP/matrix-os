@@ -1,6 +1,7 @@
 import {
   ProjectIdSchema,
   SafeDisplayStringSchema,
+  TerminalEndedTabRestartSchema,
   TerminalPaneActionSchema,
   TerminalNativeHostRefSchema,
   TerminalRefSchema,
@@ -66,6 +67,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("CaptureScreen"), input: TerminalScreenCaptureRequestSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal('GetCommandResult'), input: TerminalCommandResultRefSchema }).strict(),
   z.object({ ...RequestBase, operation: z.literal("ArchiveEndedTab"), input: TerminalEndedTabArchiveRequestSchema }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("RestartEndedTab"), input: TerminalRefSchema.extend(TerminalEndedTabRestartSchema.shape).strict() }).strict(),
   z.object({
     ...RequestBase,
     operation: z.literal("EnsureWorkspace"),
