@@ -27,9 +27,9 @@ function openTerminalTab(spec: Parameters<ReturnType<typeof useTabs.getState>["o
   else useTabs.getState().openTab(spec);
 }
 
-export function openExistingStudioTerminalTab(sessionName: string): void {
+export function openExistingStudioTerminalTab(sessionName: string, titleHint?: string): void {
   const session = useShellSessions.getState().sessions.find(({ name }) => name === sessionName);
-  openTerminalTab({ kind: "terminal", title: session?.subtitle ?? "Terminal", sessionName }, {});
+  openTerminalTab({ kind: "terminal", title: session?.subtitle ?? titleHint ?? "Terminal", sessionName }, {});
 }
 
 export async function openSingleTerminalTab(options: OpenTerminalOptions = {}): Promise<boolean> {

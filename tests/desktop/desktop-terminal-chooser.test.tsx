@@ -95,11 +95,11 @@ describe.each(["tab bar", "computer row"] as const)("hosted chooser from the %s"
     }] }]} label="New" trigger={trigger} />;
   }
 
-  it("opens the returned canonical terminal in a single Studio pane", async () => {
+  it.each(["Shell", "Claude"])("opens a %s in one Studio pane with its title", async (label) => {
     const workspaceId = `tws_${"1".repeat(32)}`;
     const tabId = `tt_${"2".repeat(32)}`;
     const request = vi.fn(async (path: string) => {
-      if (path === "/api/agents") return Response.json({ agents: [] });
+      if (path === "/api/agents") return Response.json({ agents: [{ id: "claude", installState: "installed" }] });
       if (path === "/api/terminal/workspaces/ensure") return Response.json({ workspace: { id: workspaceId } });
       if (path === `/api/terminal/workspaces/${workspaceId}/tabs`) return Response.json({ tab: { id: tabId } }, { status: 201 });
       throw new Error("Unplanned terminal request");
@@ -112,8 +112,10 @@ describe.each(["tab bar", "computer row"] as const)("hosted chooser from the %s"
     render(<ComputerBindingContext.Provider value={store}><Harness /></ComputerBindingContext.Provider>);
     fireEvent.keyDown(screen.getByRole("button", { name: "New…" }), { key: "ArrowDown" });
     if (source === "tab bar") fireEvent.click(await screen.findByRole("menuitem", { name: "New terminal" }));
-    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: /^Shell/ })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("menuitem", { name: new RegExp(`^${label}`) })); });
     expect(request.mock.calls.filter(([path]) => path.endsWith("/tabs"))).toHaveLength(1);
-    expect(openTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "terminal", sessionName: `${workspaceId}:${tabId}` }));
+    expect(openTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      kind: "terminal", sessionName: `${workspaceId}:${tabId}`, title: label === "Shell" ? "Terminal" : label,
+    }));
   });
 });

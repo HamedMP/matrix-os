@@ -17,8 +17,9 @@ import { openNewStudioTerminal, type NewTerminalTarget } from "./studio-actions"
 const LOCAL_AGENTS: readonly LocalTerminalAgent[] = ["claude", "codex", "opencode", "pi"];
 const isLocalAgent = (agent: string): agent is LocalTerminalAgent => (LOCAL_AGENTS as readonly string[]).includes(agent);
 
-function openHostedChooserTerminal({ workspaceId, tabId, runtimeSlot }: TerminalRef & { runtimeSlot: string }): Promise<void> {
-  return openAgentTerminal({ kind: "terminal", workspaceId, tabId }, runtimeSlot, openExistingStudioTerminalTab);
+function openHostedChooserTerminal({ workspaceId, tabId, runtimeSlot, titleHint }: TerminalRef & { runtimeSlot: string; titleHint?: string }): Promise<void> {
+  return openAgentTerminal({ kind: "terminal", workspaceId, tabId }, runtimeSlot, (sessionName) =>
+    openExistingStudioTerminalTab(sessionName, titleHint));
 }
 
 export interface LocalChooserDeps {
