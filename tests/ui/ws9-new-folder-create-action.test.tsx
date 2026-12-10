@@ -6,6 +6,8 @@ import { useFilesNewFolderRequest } from "../../packages/ui/src/files/new-folder
 import { useNewMenuSections } from "../../packages/ui/src/studio/shell/NewMenu";
 import { setActiveContext } from "../../packages/ui/src/studio/registry/top-bar-slots";
 import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
+import { studioCommands } from "../../packages/ui/src/studio/registry/registries";
+import { studioCommandForEvent } from "../../packages/ui/src/studio/model/shortcuts";
 
 /**
  * Figma L7.1 New… (3184:125248): "New folder" closes the menu's last group. It creates the folder in the active
@@ -45,6 +47,19 @@ describe("New… › New folder (L7.1)", () => {
     const newFolder = lastSection().items.find((item) => item.label === "New folder")!;
     act(() => newFolder.onSelect!());
     expect(firstSeen()).toMatchObject({ project: null, action: "new-folder" });
+  });
+
+  // WS-3 (db252f7410): L7.1 shows New folder's key per platform, and a Studio command with that key runs it.
+  it("shows Ctrl+Alt+N / ⌘⌥N in the menu, and the key runs New folder", () => {
+    const openFiles = vi.fn();
+    undo = registerFilesNewFolderAction({ openFiles });
+    expect(lastSection().items.find((item) => item.label === "New folder")!.shortcut).toBe("Ctrl+Alt+N");
+    const command = studioCommandForEvent({ key: "n", code: "KeyN", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, studioCommands.list(), (flag) => flag === "studio_v2_ws9", false);
+    expect(command?.id).toBe("files.new-folder");
+    act(() => setActiveContext({ computerId: "computer:primary", projectId: null, tabId: "t4", project: null }));
+    act(() => command!.run());
+    expect(openFiles).toHaveBeenCalledWith("computer:primary");
+    expect(studioCommandForEvent({ key: "n", code: "KeyN", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, studioCommands.list(), () => false, false)).toBeNull();
   });
 
   it("opens the Files builtin through the Studio host by default (Web)", () => {
