@@ -1,5 +1,7 @@
-import { Settings } from "lucide-react";
+import { Command, Settings } from "lucide-react";
 import { defineFeature } from "@/platform/feature";
+import { useQuickCommands } from "./data/quick-commands";
+import { QuickCommandsOverlay, useQuickPicker } from "./QuickCommands";
 import { SettingsHome } from "./SettingsHome";
 import { SettingsSidebar } from "./SettingsSidebar";
 import { ShortcutOverrides } from "./ShortcutOverrides";
@@ -17,7 +19,7 @@ export default defineFeature({
   sidebar: SettingsSidebar,
   home: SettingsHome,
   takeover: true,
-  overlays: [ShortcutOverrides],
+  overlays: [ShortcutOverrides, QuickCommandsOverlay],
   statusItems: [{ id: "settings.spend", side: "right", order: 40, useItem: useSpendItem }],
   commands: [
     { id: "settings.open", title: "Open Settings", keys: "mod+,", group: "Settings", run: () => openSettings() },
@@ -38,5 +40,11 @@ export default defineFeature({
     { id: "settings.orchestration", title: "Settings · Orchestration", group: "Settings", run: () => openSettings("orchestration") },
     { id: "settings.watches", title: "Settings · Watches and hooks", group: "Settings", run: () => openSettings("orchestration", "watches") },
     { id: "settings.import-chats", title: "Settings · Import chats", group: "Settings", run: () => openSettings("import-chats") },
+    { id: "settings.quick-commands", title: "Settings · Quick commands", group: "Settings", run: () => openSettings("quick-commands") },
+    {
+      id: "quick-commands.run", title: "Run a quick command", group: "Terminals", icon: Command,
+      enabled: () => useQuickCommands.getState().showInPalette && useQuickCommands.getState().commands.length > 0,
+      run: () => useQuickPicker.getState().set(true),
+    },
   ],
 });

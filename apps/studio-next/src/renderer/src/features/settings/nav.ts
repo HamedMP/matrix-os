@@ -45,7 +45,7 @@ export const NAV: readonly NavGroup[] = [
     { id: "computers", label: "Computers", icon: Server, figma: "3049:12637", built: true },
     { id: "schedules", label: "Schedules", icon: Clock, figma: "3049:13350", built: true },
     { id: "terminal", label: "Terminal", icon: Terminal, figma: "3113:57957", built: true },
-    { id: "quick-commands", label: "Quick commands", icon: Command, figma: "3088:37835" },
+    { id: "quick-commands", label: "Quick commands", icon: Command, figma: "3088:37835", built: true },
     { id: "browser", label: "Browser", icon: Globe, figma: "3114:64281", built: true },
     { id: "mobile-emulator", label: "Mobile emulator", icon: Smartphone, figma: "3088:38285" },
     { id: "git", label: "Git & source control", icon: FolderGit2, built: true },
