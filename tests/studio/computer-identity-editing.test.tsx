@@ -313,6 +313,23 @@ describe("store fences and capability", () => {
     expect(computerIdentityStore.getSnapshot().editing).toEqual({ computerId: "computer:primary" });
   });
 
+  it("reports stale, not conflict, when another account binds during the conflict reload", async () => {
+    const alice = fakeClient([{ computerId: "computer:primary", identity: null, name: null, revision: 4 }]);
+    computerIdentityStore.bind(() => alice.client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    alice.client.computers.identity.named!.set = vi.fn(async () => { throw Object.assign(new Error("conflict"), { code: "conflict" }); }) as never;
+    let releaseList!: () => void;
+    alice.client.computers.identity.named!.list.mockImplementationOnce(() => new Promise((resolve) => { releaseList = () => resolve({ items: [] }); }));
+    const pending = setComputerName("computer:primary", "Alice's box");
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const bob = fakeClient([{ computerId: "computer:primary", identity: null, name: "Bob's box", revision: 8 }]);
+    computerIdentityStore.bind(() => bob.client, {});
+    await act(async () => { await computerIdentityStore.refresh(); });
+    releaseList();
+    expect(await pending).toEqual({ ok: false, reason: "stale" });
+    expect(computerIdentityStore.nameOf("computer:primary", "Main computer")).toBe("Bob's box");
+  });
+
   it("keeps names and rename when the named list times out, and turns them off only for a missing operation", async () => {
     const { client } = fakeClient([{ computerId: "computer:primary", identity: null, name: "Build box", revision: 2 }]);
     computerIdentityStore.bind(() => client, {});

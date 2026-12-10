@@ -192,7 +192,11 @@ function createComputerIdentityStore() {
       return { ok: true };
     } catch (err: unknown) {
       if (at !== generation) return { ok: false, reason: "stale" };
-      if (errorCode(err) === "conflict") { await refresh(); return { ok: false, reason: "conflict" }; }
+      if (errorCode(err) === "conflict") {
+        await refresh();
+        // Another account may have bound during that reload: the conflict was the previous owner's.
+        return at !== generation ? { ok: false, reason: "stale" } : { ok: false, reason: "conflict" };
+      }
       console.warn("[studio] computer identity write failed", errorCode(err) ?? (err instanceof Error ? err.name : "unknown"));
       return { ok: false, reason: "failed" };
     }
