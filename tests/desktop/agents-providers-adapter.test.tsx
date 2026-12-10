@@ -234,6 +234,23 @@ describe("desktop shared agents and providers adapter", () => {
       expect.stringMatching(/^(lifetime|binding-aborted|identity-key|selection)$/), "vm-2");
   });
 
+  // #14d root cause (Visual QA on 76e1a14dcf: 'identity check failed: lifetime'): React runs the child view's
+  // effects before the adapter's own, so a capabilities read started in the view's mount effect met a lifetime that
+  // didn't exist yet, was refused before it left Electron, and was never retried. The lifetime exists before any
+  // child effect now. Fault: capability-gated actions hidden on every fresh mount (first seen on QA Laptop).
+  it("lets the view's mount-time capability read through on the first commit", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const get = vi.fn(async () => []);
+    useConnection.setState({ api: { forRuntime: vi.fn(() => ({ get, post: vi.fn() })) } as never });
+    mocks.view.mockImplementationOnce((props: { workflowClient?: { capabilities(signal: AbortSignal): Promise<unknown> } }) => {
+      React.useEffect(() => { void props.workflowClient?.capabilities(new AbortController().signal).catch(() => undefined); }, [props.workflowClient]);
+      return <div data-testid="shared-agents-providers-view">ready</div>;
+    });
+    render(<AgentsProvidersAdapter />);
+    await waitFor(() => expect(get).toHaveBeenCalledWith(expect.stringContaining("/workflows/"), expect.anything()));
+    expect(warn).not.toHaveBeenCalledWith("[provider-settings] identity check failed:", "lifetime", expect.anything());
+  });
+
   it("renders the shared view with an owner-, runtime-, and credential-scoped controller", () => {
     render(<AgentsProvidersAdapter />);
 

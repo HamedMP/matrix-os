@@ -10,7 +10,7 @@ import {
   useProviderSettingsController,
 } from "@matrix-os/ui";
 import "@matrix-os/ui/agents-providers.css";
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ComputerBindingContext, computerBindingKey, useComputerBinding, useComputerClient, type ComputerBinding } from "@matrix-os/ui/computers";
 import { createBoundProviderSettingsTransport, withHarnessDiscovery, type ValidatedSettingsTransport } from "@matrix-os/ui/provider-settings-transport";
 import type { ApiClient } from "../../lib/api";
@@ -132,7 +132,10 @@ function ConnectedAgentsProvidersAdapter({
   const [actionError, setActionError] = useState<string | null>(null);
   const checkoutLifetime = useRef<AbortController | null>(null);
   const synchronizedInitialSnapshot = useRef(false);
-  useEffect(() => {
+  // A layout effect (#14d): React runs the child view's effects before this component's passive effects, so a lifetime
+  // set in useEffect didn't exist yet when the view's mount-time capability read ran, which refused it for good.
+  // Layout effects all run before any passive effect.
+  useLayoutEffect(() => {
     const lifetime = new AbortController();
     checkoutLifetime.current = lifetime;
     return () => {
