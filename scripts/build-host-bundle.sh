@@ -240,6 +240,11 @@ find "$STAGE_DIR/app/packages" -name .matrix-build-cache -prune -exec rm -rf {} 
 # Portable gallery starters live under app-templates, outside home/apps.
 # Their dependency stores are build-only too; preserve source, lockfiles and dist.
 find "$STAGE_DIR/app/home" -type d -name node_modules -prune -exec rm -rf {} +
+# The QA-only fake Chat harnesses (scripts/qa/fake-harness, ENG-771) must not ship to any VPS.
+if [ -e "$STAGE_DIR/app/scripts/qa" ] || grep -rqs "matrix-qa-fake-harness" "$STAGE_DIR/app/scripts" "$STAGE_DIR/bin"; then
+  echo "QA-only fake harness files reached the host bundle stage; they must not ship" >&2
+  exit 1
+fi
 
 # Writes release.json plus the incremental app manifest before packaging, then
 # writes the bundle manifest beside the tarball.
