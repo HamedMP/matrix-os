@@ -19,7 +19,6 @@ import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useBoard } from "../../stores/board";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
-import { openStudioNewProject } from "../board/studio-new-project-target";
 import { useShellSessions } from "../../stores/shell-sessions";
 import { useStudioTerminalKeys } from "./use-studio-terminal-keys";
 import { registerTerminalRowMenu, setTerminalRowMenuComputer, setTerminalRowMenuPresence } from "./terminal-row-menu";
@@ -388,7 +387,6 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
-  const addProject = () => openStudioNewProject();
   // Slice 1d (Figma 99.2; Hamed 14:4x: projects are folders): New folder and Open folder… › From a Git URL open the
   // sidebar's inline create row at the place whose "+" was used (the tab-strip New… uses this computer's home).
   const [inlineCreate, setInlineCreate] = useState<{ place: InlineCreatePlace; initialMode: InlineCreateModeId } | null>(null);
@@ -405,7 +403,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
     "computer-connected": { label: "Manage", onClick: openComputersPage },
     "terminal-opened": { label: "Open terminal", onClick: newTerminal },
     "agent-started": { label: "Manage", onClick: () => openSettingsSection("agents-providers") },
-    "project-opened": { label: "Add project", onClick: addProject },
+    "project-opened": { label: "New folder", onClick: () => openInline(computerId, "folder") },
   } as const;
   // Figma 21.6: the Matrix mark opens the View picker. Installed views come from the signed-in gateway.
   const manageViews = () => { useUi.getState().requestSettingsSection("views-plugins"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
@@ -441,7 +439,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
         ) : null}
         {visibleTabs.length === 0 ? (
-          <StudioHome place={data.label} onNewChat={newChat} onNewTerminal={newTerminal} onAddProject={addProject}
+          <StudioHome place={data.label} onNewChat={newChat} onNewTerminal={newTerminal}
             checklist={firstRunHydrated ? { facts, actions: checklistActions } : undefined} />
         ): visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>

@@ -598,32 +598,6 @@
 .st-first-agent-sub { font: var(--studio-text-caption); color: var(--studio-text-muted); }
 .st-first-agent-foot { display: flex; align-items: center; gap: 8px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .st-first-agent-foot > span { flex: 1; }
-/* New project `3184:122504` (repo) and `3184:123223` (scratch): a 560 px Studio dialog */
-.st-dialog.st-new-project { width: min(560px, 92vw); }
-.st-new-project form { display: flex; flex-direction: column; gap: 16px; }
-.st-new-project .st-dialog-desc { margin-top: -12px; }
-.st-new-project .st-page-tabs { margin-top: 4px; }
-.st-new-project-field { display: flex; flex-direction: column; gap: 6px; }
-.st-new-project-label { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-primary); }
-.st-new-project-repo { display: flex; align-items: center; gap: 8px; }
-.st-new-project-repo > svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-primary); }
-.st-new-project-repo > .st-input { flex: 1; min-width: 0; }
-.st-new-project-hint { margin: 0; font: var(--studio-text-caption); color: var(--studio-text-muted); }
-.st-new-project-hint[data-invalid] { color: var(--studio-status-failed); }
-.st-new-project-error { margin: 0; font: var(--studio-text-small); color: var(--studio-status-failed); }
-/* L5.1 Computer chips: the target is a soft selected fill with a stronger border; unavailable ones read muted. */
-.st-new-project-computers { display: flex; flex-wrap: wrap; gap: 8px; }
-.st-new-project-computer { padding: 0; border: 0; background: none; border-radius: var(--studio-radius-full); cursor: pointer; }
-.st-new-project-computer .st-machine-chip { height: 24px; cursor: inherit; }
-.st-new-project-computer:hover .st-machine-chip { background: var(--studio-sidebar-hover); }
-.st-new-project-computer[aria-pressed="true"] .st-machine-chip { background: var(--studio-sidebar-selected); border-color: var(--studio-border-strong); }
-.st-new-project-computer[data-unavailable] .st-machine-chip { color: var(--studio-text-muted); }
-.st-new-project-computer:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 1px); }
-.st-new-project-computer:disabled { cursor: default; }
-/* L5.1 Worktree per task: an inset row, title over a muted line, switch at the end. */
-.st-new-project-toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 4px 16px; }
-.st-new-project-toggle-title { margin: 0 0 2px; font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-primary); }
-.st-new-project .st-dialog-footer { margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--studio-border-default); }
 /* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
 .st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }
 .st-page-overlay > .st-full-page { border: 0; border-radius: 0; }
