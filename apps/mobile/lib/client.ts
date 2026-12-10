@@ -603,7 +603,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
               const entry = await knownEntry(computerId);
               if (controller.signal.aborted || entry?.computer.baseUrl !== baseUrl || entry.computer.availability !== "available") return null;
               gateway = new GatewayClient(baseUrl, entry.token);
-              return gateway.getTerminalEventsUrl(controller.signal);
+              return gateway.getTerminalEventsUrl(entry.computer, controller.signal);
             },
             createSocket: (url) => {
               if (!gateway) throw new Error(COMPUTER_UNAVAILABLE);

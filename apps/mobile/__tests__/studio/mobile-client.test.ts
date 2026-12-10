@@ -175,9 +175,9 @@ describe("computers known before the first list (Greptile #4131)", () => {
     const stop = client.computer("alice:primary").terminals.watchAgentPresence("https://app.matrix-os.com/vm/alice", jest.fn());
     try {
       expect(typeof stop).toBe("function");
-      await expect(opened).resolves.toBe("wss://app.matrix-os.com/ws/terminal/events?token=owner-events-token");
+      await expect(opened).resolves.toBe("wss://app.matrix-os.com/vm/alice/~runtime/primary/ws/terminal/events?token=owner-events-token");
       expect(listInventory).toHaveBeenCalledTimes(1);
-      expect(global.fetch).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice/api/auth/ws-token", expect.anything());
+      expect(global.fetch).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice/~runtime/primary/api/auth/ws-token", expect.anything());
     } finally {
       stop?.();
       global.WebSocket = originalSocket;

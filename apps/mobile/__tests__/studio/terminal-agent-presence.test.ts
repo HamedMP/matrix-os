@@ -45,4 +45,18 @@ describe("Native terminal agent presence (ENG-757)", () => {
     expect(presence(resumed).states[computer.id]).toMatchObject({ summary: { needsYou: 0, running: 1 } });
     expect(presence(resumed).inbox).toBe(inbox);
   });
+
+  it("keeps last known terminal attention on disconnect, with no age when the report was untimed", () => {
+    const stream = snapshot({ observedAtMs: null, report: { app: "codex", state: "blocked", kind: "question", atMs: null } });
+    const result = presence({ ...stream, connected: false });
+    expect(result.states[computer.id]).toBe(inventory);
+    expect(result.inbox.needsYou).toEqual([expect.objectContaining({ sessionRef: id, createdAt: 0, preview: "Last known status" })]);
+  });
+
+  it("keeps a failed exit in Needs you and a successful exit out of it", () => {
+    const live = snapshot({ observedAtMs: null });
+    const finish = (exitCode: number) => reduceTerminalEvents(live, { type: "event", seq: 2, event: { kind: "finished", ref, exitCode } });
+    expect(presence(finish(1)).inbox.needsYou).toEqual([expect.objectContaining({ sessionRef: id, state: "failed" })]);
+    expect(presence(finish(0)).inbox.needsYou).toEqual([]);
+  });
 });

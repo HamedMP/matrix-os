@@ -27,28 +27,28 @@ export function mergeTerminalAgentPresence(
   for (const computer of computers) {
     const state = states[computer.id];
     const stream = events[computer.id];
-    if (state?.kind !== "ok" || !stream?.connected) continue;
+    if (state?.kind !== "ok" || !stream) continue;
 
     const { summary } = state;
     const sessions = summary.sessions.map((session) => {
       const tab = stream.tabs[session.id];
       if (session.kind !== "terminal" || !tab || (!tab.agentFacts && !tab.agentStatus && tab.state !== "finished")) return session;
       const presence = tabAgentStatus(tab, { nowMs: now });
-      if (presence.stale) return session;
-
       const status = SESSION_STATUS[presence.status];
       const agent = presence.agent ?? session.agent;
+      const current = stream.connected && !presence.stale;
       const ref = `${computer.id}/${session.id}`;
-      if (tab.state === "live" && (status === "needs_you" || status === "failed") && !alreadyListed.has(ref)) {
+      if ((status === "needs_you" || status === "failed") && !alreadyListed.has(ref)) {
         const kind = presence.kind ? `terminal.${BLOCK_KIND[presence.kind]}` : "terminal";
         attention.push({
           id: `terminal/${session.id}`, source: TERMINAL_PRESENCE_SOURCE, kind,
           state: status, title: session.name, actor: { name: agent ?? "Terminal" },
-          sessionRef: session.id, createdAt: presence.reportedAt ?? summary.asOf, revision: 0,
+          sessionRef: session.id, createdAt: presence.reportedAt ?? 0, revision: 0,
+          ...(current ? {} : { preview: "Last known status" }),
           computerId: computer.id, computerLabel: computer.label,
         });
       }
-      return status === session.status && agent === session.agent ? session : { ...session, status, agent };
+      return !current || (status === session.status && agent === session.agent) ? session : { ...session, status, agent };
     });
     if (sessions.every((session, index) => session === summary.sessions[index])) continue;
     nextStates[computer.id] = {
@@ -58,7 +58,11 @@ export function mergeTerminalAgentPresence(
   }
 
   const needsYou = attention.length > 0
-    ? [...inbox.needsYou, ...attention].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    ? [...inbox.needsYou, ...attention].sort((a, b) => sortableTime(a) - sortableTime(b) || a.id.localeCompare(b.id))
     : inbox.needsYou;
   return { states: nextStates, inbox: attention.length > 0 ? { ...inbox, needsYou } : inbox };
+}
+
+function sortableTime(row: MergedInboxItem): number {
+  return row.source === TERMINAL_PRESENCE_SOURCE && row.createdAt === 0 ? Number.MAX_SAFE_INTEGER : row.createdAt;
 }

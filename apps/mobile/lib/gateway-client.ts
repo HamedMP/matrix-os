@@ -1,6 +1,7 @@
 import { notificationPreferencesRequest } from "@/lib/notification-preferences-client";
 import { formatAuthorizationHeader } from "@/lib/authorization";
 import type { NotificationPreferences } from "@matrix-os/contracts/notifications";
+import { MatrixComputerHandleSchema, MatrixComputerRuntimeSlotSchema } from "@matrix-os/contracts";
 import { HOSTED_GATEWAY_URL, isMatrixHostedHostname } from "@/lib/hosted-origin";
 import {
   isSafeSessionId,
@@ -211,26 +212,38 @@ export class GatewayClient {
     return this.withBaseQuery(`${this.wsBaseUrl}/ws/terminal/tab`);
   }
 
-  /** Presence uses the same canonical upgrade origin with a token minted for this exact computer. */
-  async getTerminalEventsUrl(signal?: AbortSignal): Promise<string | null> {
-    const url = new URL(this.withBaseQuery(`${this.wsBaseUrl}/ws/terminal/events`));
-    if (this.hostedPlatformOrigin) {
-      const timeout = createRequestTimeout(10_000);
-      const combined = signal ? combineAbortSignals(signal, timeout.signal) : null;
-      try {
-        const response = await this.fetchGateway("/api/auth/ws-token", { signal: combined?.signal ?? timeout.signal });
-        if (!response.ok) return null;
-        const payload = (await response.json()) as { token?: unknown } | null;
-        if (typeof payload?.token !== "string" || payload.token.length === 0 || payload.token.length > 8_192) return null;
-        url.searchParams.set("token", payload.token);
-      } finally {
-        timeout.cancel();
-        combined?.dispose();
-      }
-    } else {
+  /** Presence pins both requests to the inventory slot, even when the primary has no routing query. */
+  async getTerminalEventsUrl(target: { handle: string; slot: string }, signal?: AbortSignal): Promise<string | null> {
+    const origin = this.hostedPlatformOrigin;
+    if (!origin) {
       await this.refreshAuthToken();
+      return this.withBaseQuery(`${this.wsBaseUrl}/ws/terminal/events`);
     }
-    return url.toString();
+    const { handle, slot } = target;
+    if (!MatrixComputerHandleSchema.safeParse(handle).success || !MatrixComputerRuntimeSlotSchema.safeParse(slot).success) return null;
+    const authorization = await this.getAuthorizationHeader();
+    if (!authorization?.startsWith("Bearer ") || signal?.aborted) return null;
+
+    const path = `/vm/${handle}/~runtime/${slot}`;
+    const timeout = createRequestTimeout(10_000);
+    const combined = signal ? combineAbortSignals(signal, timeout.signal) : null;
+    try {
+      const response = await fetch(`${origin}${path}/api/auth/ws-token`, {
+        headers: { Authorization: authorization, Accept: "application/json" },
+        credentials: "omit",
+        redirect: "error",
+        signal: combined?.signal ?? timeout.signal,
+      });
+      if (!response.ok) return null;
+      const payload = (await response.json()) as { token?: unknown } | null;
+      if (typeof payload?.token !== "string" || payload.token.length === 0 || payload.token.length > 8_192) return null;
+      const url = new URL(`${this.wsBaseUrl}${path}/ws/terminal/events`);
+      url.searchParams.set("token", payload.token);
+      return url.toString();
+    } finally {
+      timeout.cancel();
+      combined?.dispose();
+    }
   }
 
   openTerminalEventsWebSocket(url: string): WebSocket {

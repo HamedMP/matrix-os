@@ -97,12 +97,29 @@ describe("GatewayClient", () => {
       .mockResolvedValueOnce(jsonResponse({}));
     const client = new GatewayClient("https://app.matrix-os.com/vm/laptop?runtime=laptop", "clerk-token");
 
-    await expect(client.getTerminalEventsUrl()).resolves.toBe("wss://app.matrix-os.com/ws/terminal/events?runtime=laptop&token=computer-ws-token");
+    await expect(client.getTerminalEventsUrl({ handle: "laptop", slot: "laptop" })).resolves.toBe("wss://app.matrix-os.com/vm/laptop/~runtime/laptop/ws/terminal/events?token=computer-ws-token");
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://app.matrix-os.com/vm/laptop/api/auth/ws-token?runtime=laptop",
-      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer clerk-token" }) }),
+      "https://app.matrix-os.com/vm/laptop/~runtime/laptop/api/auth/ws-token",
+      expect.objectContaining({ credentials: "omit", headers: expect.objectContaining({ Authorization: "Bearer clerk-token" }) }),
     );
-    await expect(client.getTerminalEventsUrl()).resolves.toBeNull();
+    await expect(client.getTerminalEventsUrl({ handle: "laptop", slot: "laptop" })).resolves.toBeNull();
+  });
+
+  it("fails closed if the exact primary is unavailable or the Clerk session is absent", async () => {
+    const tokenRoute = "https://app.matrix-os.com/vm/alice/~runtime/primary/api/auth/ws-token";
+    const fetchMock = jest.spyOn(global, "fetch").mockImplementation(async (url) => String(url) === tokenRoute
+      ? jsonResponse({}, { ok: false, status: 404 })
+      : jsonResponse({ token: "other-computer-token" }));
+    const client = new GatewayClient("https://app.matrix-os.com/vm/alice", "clerk-token");
+    const primary = { handle: "alice", slot: "primary" };
+
+    await expect(client.getTerminalEventsUrl(primary)).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(tokenRoute, expect.anything());
+
+    const signedOut = new GatewayClient("https://app.matrix-os.com/vm/alice", async () => null);
+    await expect(signedOut.getTerminalEventsUrl(primary)).resolves.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("allows only local self-hosted token transport over HTTP and keeps Matrix OS Cloud HTTPS-only", () => {
