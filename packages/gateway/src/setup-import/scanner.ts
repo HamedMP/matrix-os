@@ -20,29 +20,29 @@ const CLAUDE_DESKTOP_STORES = ["local-agent-mode-sessions", "claude-code-session
 
 type CountKind = "sessions" | "skills" | "mcpJson" | "mcpToml";
 interface Root { rel: string; count?: CountKind; pattern?: RegExp; pathPattern?: RegExp }
-interface SourceSpec { source: ImportSource; label: string; noun: string; roots: Root[] }
+interface SourceSpec {
+  source: ImportSource;
+  label: string;
+  noun: string;
+  roots: Root[] | ((home: string, options: ScanOptions) => Root[]);
+}
 interface ScanOptions {
   deadlineMs?: number;
-  env?: Partial<Pick<NodeJS.ProcessEnv, "APPDATA" | "CLAUDE_CONFIG_DIR" | "XDG_CONFIG_HOME">>;
+  env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
 }
 
 /** Where each tool keeps its data (spec 2798 §4.1 mapping tables), relative to the home folder. */
 export const SOURCES: readonly SourceSpec[] = [
-  { source: "claude-code", label: "Claude Code", noun: "sessions", roots: [{ rel: ".claude/skills", count: "skills" }, { rel: ".claude.json", count: "mcpJson" }] },
-  { source: "codex", label: "Codex CLI", noun: "sessions", roots: [
-    { rel: ".codex/sessions", count: "sessions", pattern: CODEX_TRANSCRIPT },
-    { rel: ".codex/archived_sessions", count: "sessions", pattern: CODEX_TRANSCRIPT },
-    { rel: ".codex/skills", count: "skills" },
-    { rel: ".codex/config.toml", count: "mcpToml" },
-  ] },
+  { source: "claude-code", label: "Claude Code", noun: "sessions", roots: claudeRoots },
+  { source: "codex", label: "Codex CLI", noun: "sessions", roots: codexRoots },
   { source: "herdr", label: "Herdr", noun: "sessions", roots: [{ rel: ".config/herdr" }] },
   { source: "orca", label: "Orca", noun: "workspaces", roots: [{ rel: ".orca" }] },
   { source: "t3code", label: "t3code", noun: "threads", roots: [{ rel: ".t3/userdata" }] },
-  { source: "cursor", label: "Cursor", noun: "agent transcripts", roots: [{ rel: ".cursor/projects", count: "sessions", pattern: /\.(jsonl|txt)$/ }] },
+  { source: "cursor", label: "Cursor", noun: "agent transcripts", roots: cursorRoots },
   { source: "conductor", label: "Conductor", noun: "workspaces", roots: [{ rel: "conductor/workspaces" }] },
   { source: "opencode", label: "OpenCode", noun: "sessions", roots: [{ rel: ".local/share/opencode" }] },
-  { source: "pi", label: "Pi", noun: "sessions", roots: [{ rel: ".pi/agent/sessions", count: "sessions", pattern: /\.jsonl$/ }] },
+  { source: "pi", label: "Pi", noun: "sessions", roots: piRoots },
   { source: "openclaw", label: "OpenClaw", noun: "sessions", roots: [{ rel: ".openclaw/workspace" }] },
   { source: "antigravity", label: "Antigravity (agy)", noun: "conversations", roots: [{ rel: ".gemini/antigravity-cli/brain", count: "sessions", pattern: /\.(jsonl|json|md)$/ }] },
 ];
@@ -57,7 +57,7 @@ function configuredDir(home: string, path: string | undefined): string | undefin
   return suffix ? suffix.split(sep).join("/") : undefined;
 }
 
-function claudeTranscriptRoots(home: string, options: ScanOptions): Root[] {
+function claudeRoots(home: string, options: ScanOptions): Root[] {
   const { env = process.env, platform = process.platform } = options;
   const xdg = configuredDir(home, env.XDG_CONFIG_HOME) ?? ".config";
   const cli = configuredDir(home, env.CLAUDE_CONFIG_DIR);
@@ -69,6 +69,39 @@ function claudeTranscriptRoots(home: string, options: ScanOptions): Root[] {
     ...cliDirs.map((dir): Root => ({ rel: `${dir}/projects`, count: "sessions", pattern: /\.jsonl$/ })),
     ...CLAUDE_DESKTOP_STORES.map((dir): Root => ({
       rel: `${desktopDir}/${dir}`, count: "sessions", pattern: /\.jsonl$/, pathPattern: CLAUDE_DESKTOP_TRANSCRIPT,
+    })),
+    { rel: ".claude/skills", count: "skills" },
+    { rel: ".claude.json", count: "mcpJson" },
+  ];
+}
+
+function codexRoots(home: string, { env = process.env }: ScanOptions): Root[] {
+  const dir = configuredDir(home, env.CODEX_HOME) ?? ".codex";
+  return [
+    { rel: `${dir}/sessions`, count: "sessions", pattern: CODEX_TRANSCRIPT },
+    { rel: `${dir}/archived_sessions`, count: "sessions", pattern: CODEX_TRANSCRIPT },
+    { rel: `${dir}/skills`, count: "skills" },
+    { rel: `${dir}/config.toml`, count: "mcpToml" },
+  ];
+}
+
+function cursorRoots(home: string, { env = process.env }: ScanOptions): Root[] {
+  const dir = configuredDir(home, env.CURSOR_CONFIG_DIR) ?? ".cursor";
+  return [{ rel: `${dir}/projects`, count: "sessions", pattern: /\.(jsonl|txt)$/ }];
+}
+
+function piRoots(home: string, { env = process.env }: ScanOptions): Root[] {
+  const pi = configuredDir(home, env.PI_CODING_AGENT_DIR) ?? ".pi/agent";
+  const sessions = configuredDir(home, env.PI_CODING_AGENT_SESSION_DIR) ?? `${pi}/sessions`;
+  const xdg = configuredDir(home, env.XDG_DATA_HOME) ?? ".local/share";
+  const profileTranscript = /\/sessions\/.+\.jsonl$/;
+  const ompSessions = [".omp/agent/sessions", `${xdg}/omp/sessions`];
+  return [
+    ...[sessions, ...ompSessions.filter((rel) => rel !== sessions)].map((rel): Root => ({
+      rel, count: "sessions", pattern: /\.jsonl$/,
+    })),
+    ...[".omp/profiles", `${xdg}/omp/profiles`].map((rel): Root => ({
+      rel, count: "sessions", pattern: /\.jsonl$/, pathPattern: profileTranscript,
     })),
   ];
 }
@@ -157,7 +190,7 @@ export async function scanHome(home: string, options: ScanOptions = {}): Promise
   const budget: Budget = { entries: SCAN_MAX_ENTRIES, deadline: Date.now() + (options.deadlineMs ?? SCAN_DEADLINE_MS) };
   const tools: ScannedTool[] = [];
   for (const spec of SOURCES) {
-    const roots = spec.source === "claude-code" ? [...claudeTranscriptRoots(home, options), ...spec.roots] : spec.roots;
+    const roots = typeof spec.roots === "function" ? spec.roots(home, options) : spec.roots;
     const counts = { sessions: 0, skills: 0, mcps: 0, livePanes: 0 };
     const transcriptFiles: string[] = [];
     let found = false;
