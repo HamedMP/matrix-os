@@ -43,7 +43,7 @@ describe("Terminal agent chooser (25.1)", () => {
     expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Installed");
     expect(screen.getByRole("menuitem", { name: /^Pi/ })).toHaveTextContent("Not installed");
     expect(screen.getByRole("menuitem", { name: /Antigravity/ })).toHaveTextContent("Not installed · official installer, about 40 s");
-    expect(screen.getByRole("menuitem", { name: /^Manage agents…/ })).toHaveTextContent("Settings → Agents & providers");
+    expect(screen.getByRole("menuitem", { name: /^Manage agents…/ })).toHaveTextContent("Settings › Agents & providers");
   });
 
   it("starts, installs and manages on the computer it opened for; a missing agent with no installer can't start", async () => {
@@ -70,6 +70,15 @@ describe("Terminal agent chooser (25.1)", () => {
     expect(screen.getByRole("menuitem", { name: /^Claude/ })).toHaveTextContent("Checking…");
     await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Claude/ })); });
     expect(h.onStart).toHaveBeenCalledWith("computer:primary", "claude");
+  });
+
+  // t22n nit: an offline computer can't start a terminal, so its rows say so instead of failing after the click.
+  it("disables Shell and the agents on an offline computer, keeping Manage agents", async () => {
+    const h = await openChooser({ computer: { ...main, connection: "offline" } });
+    expect(screen.getByText("Reconnect to start a terminal")).toBeInTheDocument();
+    for (const name of [/^Shell/, /^Claude/, /Antigravity/]) expect(screen.getByRole("menuitem", { name })).toHaveAttribute("aria-disabled", "true");
+    await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Manage agents…/ })); });
+    expect(h.onManage).toHaveBeenCalledTimes(1);
   });
 
   it("keeps agents startable while checking or when the check failed", async () => {

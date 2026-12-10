@@ -727,7 +727,8 @@
 .st-pane-look-preview pre { margin: 0; padding: 10px 14px; font: 13px/22px var(--studio-font-mono, monospace); }
 
 /* Figma 25.1 Terminal + menu (3127:74396): New… › New terminal swaps to it; a computer row's + may open it directly. */
-.st-menu[data-panel="terminal-chooser"] { width: 380px; max-width: calc(100vw - 16px); padding: 6px; border-radius: var(--studio-radius-lg); }
+.st-menu:has(> .st-terminal-chooser) { width: 380px; max-width: calc(100vw - 16px); padding: 6px; border-radius: var(--studio-radius-lg); }
+.st-terminal-chooser-note { margin: 0; padding: 2px 10px 4px; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-terminal-chooser { display: flex; flex-direction: column; gap: 2px; }
 .st-terminal-chooser-head { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-terminal-chooser-row { height: auto; min-height: 32px; gap: 10px; padding: 7px 10px; border-radius: var(--studio-radius-md); }

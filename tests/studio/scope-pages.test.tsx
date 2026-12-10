@@ -220,6 +220,20 @@ describe("scope page surfaces and openers", () => {
     }
   });
 
+  // ui-review P2: on a reload or a late remote snapshot the page must not claim the space/computer is gone before the
+  // host's sources have arrived; it shows a loading state, then the page (or "gone" once loaded sources lack it).
+  it("show loading, not 'gone', until the host's sources are ready", () => {
+    const missing: StudioTabRef = { kind: "builtin", computerId: "local", path: STUDIO_COMPUTER_PAGE_PATH, params: { computer: studioScopeToken("computer:later") } };
+    const { rerender } = render(<StudioScopePageContext.Provider value={host({ ready: false })}><StudioComputerPageSurface tabRef={missing} /></StudioScopePageContext.Provider>);
+    expect(screen.getByRole("status", { name: "Loading computer" })).toBeInTheDocument();
+    expect(screen.queryByText("This computer was removed")).toBeNull();
+    rerender(<StudioScopePageContext.Provider value={host({ ready: false })}><StudioSpacePageSurface tabRef={{ ...spaceRef, params: { space: studioScopeToken("sp:later") } }} /></StudioScopePageContext.Provider>);
+    expect(screen.getByRole("status", { name: "Loading space" })).toBeInTheDocument();
+    expect(screen.queryByText("This space is gone")).toBeNull();
+    rerender(<StudioScopePageContext.Provider value={host({ ready: true })}><StudioComputerPageSurface tabRef={missing} /></StudioScopePageContext.Provider>);
+    expect(screen.getByText("This computer was removed")).toBeInTheDocument();
+  });
+
   it("offer New terminal only where the host can start one", () => {
     const newTerminal = vi.fn();
     const { rerender } = render(<StudioScopePageContext.Provider value={host({ newTerminal, canStartTerminal: (id) => id === "computer:main" })}><StudioSpacePageSurface tabRef={spaceRef} /></StudioScopePageContext.Provider>);

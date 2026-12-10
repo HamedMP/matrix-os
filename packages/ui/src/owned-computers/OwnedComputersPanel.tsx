@@ -46,20 +46,24 @@ export interface OwnedComputersPanelProps {
   onPairNode?: () => void;
   /** Each loaded owned list, e.g. for the 3g.8 Defaults computer choices. */
   onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
+  /** A host action on an owned computer's row, before its status (Electron's Use / Current switch). */
+  rowAction?: (computer: OwnedComputerSummary) => ReactNode;
+  /** Also called by the header's Refresh, so the host re-reads its own rows (e.g. the runtime list). */
+  onRefresh?: () => void;
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
   return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow}
-    trailingRows={props.trailingRows} onPairNode={props.onPairNode} onLoaded={props.onLoaded} />;
+    trailingRows={props.trailingRows} onPairNode={props.onPairNode} onLoaded={props.onLoaded} rowAction={props.rowAction} onRefresh={props.onRefresh} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode, onLoaded }: {
+function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode, onLoaded, rowAction, onRefresh }: {
   transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[]; onPairNode?: () => void;
-  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void;
+  onLoaded?: (computers: readonly OwnedComputerSummary[]) => void; rowAction?: (computer: OwnedComputerSummary) => ReactNode; onRefresh?: () => void;
 }) {
   // The host's own rows (Main computer, paired nodes) stay listed whatever the owned-computers read does.
   const hostRows = leadingRow || trailingRows.length > 0
@@ -194,7 +198,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
         <Menu label="More computer actions" align="end" trigger={<IconButton icon={Ellipsis} label="More computer actions" />}
           sections={[{ id: "more", items: [
             ...(owned ? [{ id: "host", label: "Choose host computer", onSelect: () => setShowHost(true) }] : []),
-            { id: "refresh", label: "Refresh", onSelect: () => (owned ? load("background") : retryLoad()) },
+            { id: "refresh", label: "Refresh", onSelect: () => { onRefresh?.(); if (owned) load("background"); else retryLoad(); } },
           ] }]} />
         {onPairNode ? (
           // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
@@ -308,6 +312,7 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
               now={now}
               failure={failure?.machineId === computer.machineId ? OWNED_COMPUTERS_FAILURE_COPY[failure.kind] : null}
               onOpen={() => setOpenId(computer.machineId)}
+              action={rowAction?.(computer)}
             />
           ))}
           {trailingRows}
@@ -376,11 +381,13 @@ function OwnedComputerRow({
   now,
   failure,
   onOpen,
+  action,
 }: {
   computer: OwnedComputerSummary;
   now: Date;
   failure: string | null;
   onOpen: () => void;
+  action?: ReactNode;
 }) {
   const platform = ownedComputerPlatformLabel(computer);
   // t14m (a): the identity-store name is the one display name; the machine record's name is only its default.
@@ -397,6 +404,7 @@ function OwnedComputerRow({
           </p>
         </div>
         <div className="mx-computers__row-actions">
+          {action}
           <ComputerStatusPill status={pillStatus(computer.status)} />
           <IconButton icon={ChevronRight} label={`Open ${name}`} onClick={onOpen} />
         </div>

@@ -3,10 +3,10 @@ import { Button } from "../../Button.js";
 import { ComputerIdentityMarkButton } from "../computers/ComputerIdentityMarkButton.js";
 import { STUDIO_COMPUTER_ICONS, type StudioComputerIconKind } from "../icon-map.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
-import type { ComputerPageModel } from "../model/scope-pages.js";
+import { scopePlural as plural, type ComputerPageModel } from "../model/scope-pages.js";
 import { sidebarFolderLabel } from "../model/sidebar-lens.js";
 import { EmptyState } from "./EmptyState.js";
-import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader, plural } from "./ScopePageChrome.js";
+import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader } from "./ScopePageChrome.js";
 import { ScopePageRows, type ScopeRowsActions } from "./ScopePageRows.js";
 
 /**

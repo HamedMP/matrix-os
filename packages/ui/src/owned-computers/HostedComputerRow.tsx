@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronRight, Monitor } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
-import { ComputerStatusPill } from "./ComputerStatusPill";
+import { ComputerStatusPill, type ComputerStatus } from "./ComputerStatusPill";
 import { ComputerIdentityMarkButton } from "../studio/computers/ComputerIdentityMarkButton.js";
 import { useComputerIdentityDetails } from "../studio/computers/computer-identity-store.js";
 import { ComputerNameInline } from "./ComputerNameInline.js";
@@ -12,8 +12,10 @@ interface HostedComputerRowProps {
   /** The default label ('Main computer'); the owner's identity-store name replaces it (t14m (a)). */
   name: string;
   detail: string;
-  connection: "connected" | "reconnecting" | "offline";
+  connection: ComputerStatus;
   onOpen?: () => void;
+  /** A host action before the status (Electron's Use / Current switch). */
+  action?: ReactNode;
 }
 
 /**
@@ -30,7 +32,7 @@ function IdentityHostedComputerRow(props: HostedComputerRowProps & { computerId:
   return <RowLayout {...props} label={name} title={<ComputerNameInline computerId={props.computerId} defaultLabel={props.name} />} />;
 }
 
-function RowLayout({ computerId, label, title, detail, connection, onOpen }: HostedComputerRowProps & { label: string; title?: ReactNode }) {
+function RowLayout({ computerId, label, title, detail, connection, onOpen, action }: HostedComputerRowProps & { label: string; title?: ReactNode }) {
   return (
     <li className="mx-computers__row">
       <div className="mx-computers__main">
@@ -41,6 +43,7 @@ function RowLayout({ computerId, label, title, detail, connection, onOpen }: Hos
           <p className="mt-1 truncate text-xs opacity-70">{detail}</p>
         </div>
         <div className="mx-computers__row-actions">
+          {action}
           <ComputerStatusPill status={connection} />
           {onOpen ? <IconButton icon={ChevronRight} label={`Open ${label}`} onClick={onOpen} /> : null}
         </div>

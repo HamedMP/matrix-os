@@ -13,6 +13,7 @@ import {
 import { createStudioAttentionStore, useStudioAttention, type AttentionSdkClient } from "../../packages/ui/src/studio/shell/studio-attention";
 import type { StudioAttentionEntry } from "../../packages/ui/src/studio/model/attention-items";
 import type { SidebarSources } from "../../packages/ui/src/studio/model/sidebar-model";
+import { sidebarRowMenus } from "../../packages/ui/src/studio/registry/registries";
 
 afterEach(cleanup);
 
@@ -228,5 +229,27 @@ describe("useStudioAttention", () => {
     act(() => result.current.visitRow(row("a")));
     await act(flush);
     expect(server.attention.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("This computer and SSH terminal rows offer Snooze and Archive, and Archive writes a native-terminal ref", async () => {
+    const server = fakeServer();
+    const native: SidebarSources = {
+      computers: [
+        { id: "local", label: "This Mac", kind: "local", connection: "connected", projects: [], terminals: [{ id: "t7", title: "scratch", status: "idle", updatedAt: ago(5) }] },
+        { id: "ssh:vps", label: "vps", kind: "ssh", connection: "connected", projects: [], terminals: [{ id: "vps/t3", title: "deploy", status: "idle", updatedAt: ago(5) }] },
+      ],
+      now: NOW,
+    };
+    renderHook(() => useStudioAttention("user_1", () => server.client, native, { target: target() }));
+    await act(async () => { await flush(); await flush(); });
+    const snooze = sidebarRowMenus.get("attention.snooze")!;
+    const archive = sidebarRowMenus.get("attention.archive")!;
+    const local = { rowKind: "session" as const, id: "t7", computerId: "local" };
+    const ssh = { rowKind: "session" as const, id: "vps/t3", computerId: "ssh:vps" };
+    expect(snooze.when?.(local)).toBe(true);
+    expect(snooze.when?.(ssh)).toBe(true);
+    expect(archive.when?.(ssh)).toBe(true);
+    await act(async () => { archive.run?.(ssh); await flush(); });
+    expect(server.attention.set.mock.calls.at(-1)![0]).toMatchObject({ item: { kind: "native-terminal", computerId: "ssh:vps", address: "vps/t3" }, action: { type: "archive" } });
   });
 });

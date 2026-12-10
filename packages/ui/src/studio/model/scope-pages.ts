@@ -40,7 +40,10 @@ export function studioScopeToken(id: string): string {
   return slug ? `${slug}-${hash}` : hash;
 }
 
-const matchesScope = (id: string, match: string) => id === match || studioScopeToken(id) === match;
+/** "1 item", "3 computers": the pages' counted nouns. */
+export const scopePlural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+const matchesScope =(id: string, match: string) => id === match || studioScopeToken(id) === match;
 
 /** The rows a page shows for one lens group, and the attention item behind each top row. */
 export interface ScopePageRows {

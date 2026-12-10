@@ -1,8 +1,8 @@
 import { Bookmark, GitBranch, Layers, Monitor, Plus, SquarePlus, Terminal } from "lucide-react";
 import { Button } from "../../Button.js";
-import type { SpacePageModel, SpaceIntakeRule } from "../model/scope-pages.js";
+import { scopePlural as plural, type SpacePageModel, type SpaceIntakeRule } from "../model/scope-pages.js";
 import { EmptyState } from "./EmptyState.js";
-import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader, plural } from "./ScopePageChrome.js";
+import { ScopeCard, ScopeCrumbs, ScopeFact, ScopeHeader } from "./ScopePageChrome.js";
 import { ScopePageRows, type ScopeRowsActions } from "./ScopePageRows.js";
 
 /**
@@ -33,7 +33,7 @@ export function StudioSpacePage({ model, onOpenFolder, onNewTerminal, ...actions
     return (
       <div className="st-scope-page">
         <ScopeCrumbs trail={["Home", "Spaces"]} />
-        <EmptyState icon={Layers} title="This space is gone" description="Nothing holds it any more: its project or Herdr space was removed. Close this tab." />
+        <EmptyState icon={Layers} title="This space is gone" description="Nothing holds it anymore: its project or Herdr space was removed. Close this tab." />
       </div>
     );
   }

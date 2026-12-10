@@ -59,13 +59,16 @@ function agentStatus(agent: TerminalChooserAgent, canInstall: boolean): string {
 export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell, onStart, onInstall, onManage }: TerminalAgentChooserProps) {
   const [opened] = useState(computer);
   const current = computer.id === opened.id;
+  // t22n: an unreachable computer can't start a terminal; say so rather than fail after the click.
+  const reachable = opened.connection === "connected" || opened.connection === "reconnecting";
   return (
     <div className="st-terminal-chooser" role="none">
       <div className="st-terminal-chooser-head" role="none">
         <span>New terminal on</span>
         <MachineChip name={opened.name} kind={opened.kind} connection={opened.connection} />
       </div>
-      <DropdownPrimitive.Item className="st-menu-item st-terminal-chooser-row" onSelect={() => onShell(opened.id)}>
+      {reachable ? null : <p className="st-terminal-chooser-note" role="note">Reconnect to start a terminal</p>}
+      <DropdownPrimitive.Item className="st-menu-item st-terminal-chooser-row" disabled={!reachable} onSelect={() => onShell(opened.id)}>
         <Terminal aria-hidden strokeWidth={1.75} />
         <span className="st-terminal-chooser-text"><span className="st-terminal-chooser-name">Shell</span></span>
         {shellShortcut ? <Kbd shortcut={shellShortcut} /> : null}
@@ -73,7 +76,7 @@ export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell,
       {agents.map((listed) => {
         const agent: TerminalChooserAgent = current ? listed : { ...listed, state: "checking" };
         const canInstall = agent.state === "missing" && agent.installable === true && onInstall !== undefined;
-        const blocked = agent.state === "missing" && !canInstall;
+        const blocked = !reachable || (agent.state === "missing" && !canInstall);
         return (
           <DropdownPrimitive.Item key={agent.id} className="st-menu-item st-terminal-chooser-row" data-agent-state={agent.state} disabled={blocked}
             aria-label={canInstall ? `Install ${agent.label}` : undefined}
@@ -92,7 +95,7 @@ export function TerminalAgentChooser({ computer, agents, shellShortcut, onShell,
         <Terminal aria-hidden strokeWidth={1.75} />
         <span className="st-terminal-chooser-text">
           <span className="st-terminal-chooser-name">Manage agents…</span>
-          <span className="st-terminal-chooser-sub">Settings → Agents &amp; providers</span>
+          <span className="st-terminal-chooser-sub">Settings › Agents &amp; providers</span>
         </span>
         <ChevronRight aria-hidden strokeWidth={1.75} className="st-menu-item-chevron" />
       </DropdownPrimitive.Item>
@@ -115,7 +118,7 @@ export function TerminalAgentChooserMenu({ trigger, align = "start", container, 
     <DropdownPrimitive.Root modal={false} defaultOpen={defaultOpen}>
       <DropdownPrimitive.Trigger asChild>{trigger}</DropdownPrimitive.Trigger>
       <DropdownPrimitive.Portal container={container ?? undefined}>
-        <DropdownPrimitive.Content className="st-root st-menu" data-panel="terminal-chooser" aria-label="New terminal" align={align} sideOffset={4} collisionPadding={8}>
+        <DropdownPrimitive.Content className="st-root st-menu" aria-label="New terminal" align={align} sideOffset={4} collisionPadding={8}>
           <TerminalAgentChooser {...chooser} />
         </DropdownPrimitive.Content>
       </DropdownPrimitive.Portal>
