@@ -1,5 +1,6 @@
 import { canonicalAgentFailure } from "@matrix-os/contracts";
 import { CanonicalCliError } from "./cli-process.js";
+import { CLAUDE_PROFILE_UNAVAILABLE, ClaudeProfileLaunchRefused } from "./claude-profile-launch.js";
 
 // Called only for failed native execution; ordinary assistant/tool output is not evidence.
 export function classifiedClaudeFailureEvidence(text: string) {
@@ -32,6 +33,7 @@ export function classifiedClaudeFailureEvidence(text: string) {
 
 // Typed process failures are trusted local evidence, not upstream error prose.
 export function classifiedClaudeCliFailure(error: unknown) {
+  if (error instanceof ClaudeProfileLaunchRefused) return { category: "profile_unavailable" as const, safeError: CLAUDE_PROFILE_UNAVAILABLE };
   if (!(error instanceof CanonicalCliError)) return undefined;
   if (error.kind === "startup") return { category: "startup" as const, safeError: canonicalAgentFailure("agent_unavailable")! };
   if (error.kind === "timeout") return { category: "timeout" as const, safeError: canonicalAgentFailure("execution_timeout")! };

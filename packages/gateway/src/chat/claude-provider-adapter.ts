@@ -30,6 +30,10 @@ import {
 } from "./claude-chat-launch.js";
 import type { MatrixMcpCapabilityIssuer } from "./matrix-mcp-launch.js";
 import {
+  CLAUDE_PROFILE_UNAVAILABLE, ClaudeProfileLaunchRefused, SHARED_CLAUDE_INSTANCES, applyClaudeProfileEnvironment,
+  claudeProfileHostEnvironment, confirmBeforeClaudeSpawn, type ClaudeProfileConsumer, type ClaudeProfileLaunch,
+} from "./claude-profile-launch.js";
+import {
   buildKernelCredentialLaunch,
   type KernelCredentialLaunch,
 } from "../kernel-credentials.js";
@@ -124,6 +128,8 @@ export function createClaudeChatProviderAdapter(options: {
   gmailChatRoutes?: Pick<ChatRunRouteRegistry, "register">;
   /** Saved-Gmail continuation checks; required wherever Gmail chat routes are installed. */
   gmailChatContinuation?: ClaudeGmailContinuation;
+  /** Per-account Claude profiles (ENG-771). Absent or null keeps every launch on today's path. */
+  claudeProfiles?: ClaudeProfileConsumer | null;
 }): ClaudeChatProviderAdapter {
   async function resolveCredentialLaunch(input: Pick<CanonicalProviderRunInput, "runId" | "selection">): Promise<KernelCredentialLaunch> {
     if (options.resolveCredentialLaunch) return options.resolveCredentialLaunch({ runId: input.runId, instanceId: input.selection.instanceId });
@@ -149,6 +155,15 @@ export function createClaudeChatProviderAdapter(options: {
     approvalReady = true,
   ): AsyncGenerator<CanonicalProviderRunEvent> {
     const input = parseCanonicalProviderRunInput(inputValue);
+    let profile: ClaudeProfileLaunch | null;
+    try {
+      profile = await options.claudeProfiles?.admitLaunch({ owner: input.owner, chatId: input.chatId, runId: input.runId,
+        instanceId: input.selection.instanceId }) ?? null;
+    } catch (error: unknown) {
+      if (!(error instanceof ClaudeProfileLaunchRefused)) throw error;
+      yield providerFailure(CLAUDE_PROFILE_UNAVAILABLE);
+      return;
+    }
     const processController = new AbortController();
     let browserRun: NativeSharedBrowserRun | undefined;
     let browserCleanupUnconfirmed = false;
@@ -207,7 +222,8 @@ export function createClaudeChatProviderAdapter(options: {
       });
       if (browserRun) configureClaudeSharedBrowser(launch, browserRun);
       finishClaudeChatLaunch(launch, resumeState?.canonicalHistoryRequired ? undefined : resumeState?.sessionId);
-      credentialLaunch = await resolveCredentialLaunch(input);
+      // A profile launch never reads the shared login or an ambient credential.
+      credentialLaunch = profile ? { env: claudeProfileHostEnvironment() } : await resolveCredentialLaunch(input);
       if (approvalClient) {
         try {
           const registered = await approvalClient.registerRun(input.runId);
@@ -234,6 +250,7 @@ export function createClaudeChatProviderAdapter(options: {
       // machine bearer. The wrapper requires the scoped bearer for this launch.
       runEnv.MATRIX_AGENT_INTEGRATIONS_TOKEN = capability.token;
     }
+    if (profile) applyClaudeProfileEnvironment(runEnv, profile.environment);
 
     const queue = createCanonicalCliEventQueue<CanonicalProviderRunEvent>();
     let stderrEvidence = "";
@@ -758,7 +775,7 @@ export function createClaudeChatProviderAdapter(options: {
         throw transport.signal.aborted ? new CanonicalCliError("aborted") : error;
       }
     } : runCanonicalCli;
-    void runPhase({
+    void (profile ? confirmBeforeClaudeSpawn(profile, runPhase) : runPhase)({
       command: launch.command,
       args: launch.args,
       cwd: launch.cwd,
@@ -986,7 +1003,8 @@ export function createClaudeChatProviderAdapter(options: {
     stateSchemaVersion: 1,
     bindNativeScheduledHandler: handler => { options.nativeSessions?.setScheduledHandler(handler); },
     closeNativeSessions: () => options.nativeSessions?.close() ?? Promise.resolve(),
-    prepareNativeRecovery: input => prepareClaudeNativeRecovery({
+    // Protected recovery cannot carry a per-account profile: a pool instance's recovery is refused.
+    prepareNativeRecovery: input => options.claudeProfiles && !SHARED_CLAUDE_INSTANCES.has(input.run.instanceId) ? Promise.resolve(null) : prepareClaudeNativeRecovery({
       homePath: options.homePath, resolveCredentialLaunch: options.resolveCredentialLaunch,
       resolveNativeProtocol: options.resolveNativeProtocol ?? resolveClaudeNativeProtocol,
       resolveSessionSource: options.resolveSessionSource ?? resolveClaudeSessionSource,
