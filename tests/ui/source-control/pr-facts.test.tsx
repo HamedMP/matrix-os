@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+// The Review shelf's `pr` fact from packages/ui (t14m, ENG-761): fid-shell calls useStudioPrFacts(computer, folders)
+// on both hosts. Faults detected: one gateway call per item instead of one batch, a stale answer kept forever (a
+// merge never auto-settles) or refetched on every render, a computer with no gateway or a failed / off-contract
+// answer showing a PR instead of none, and a host that never wires the gateway route.
+import React from "react";
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetStudioPrFactsForTests, setStudioPrFactsLoader, useStudioPrFacts } from "../../../packages/ui/src/source-control/pr-facts.js";
+import { rightPanelTabs, studioCommands, tabSurfaces } from "../../../packages/ui/src/studio/index.js";
+import { registerWebSourceControlStudio } from "../../../shell/src/components/source-control/register-source-control-studio.js";
+import { registerDesktopSourceControlStudio } from "../../../desktop/src/renderer/src/features/source-control/register-source-control-studio.js";
+
+const PR = { state: "open", number: 7, title: "Wait for close", url: "https://github.com/o/r/pull/7" };
+const answer = (folders: readonly string[], prFor: (folder: string) => unknown) => ({
+  facts: folders.map((folder) => ({ folder, branch: "fix-ci", pr: prFor(folder) })),
+});
+
+function Facts({ computerId, folders }: { computerId: string | null; folders: string[] }) {
+  const facts = useStudioPrFacts(computerId, folders);
+  return <ul>{folders.map((folder) => <li key={folder} data-folder={folder}>{facts.get(folder)?.state ?? "none"}</li>)}</ul>;
+}
+const stateOf = (folder: string) => document.querySelector(`[data-folder='${folder}']`)?.textContent;
+
+beforeEach(() => resetStudioPrFactsForTests());
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); rightPanelTabs.clear(); tabSurfaces.clear(); studioCommands.clear(); });
+
+describe("useStudioPrFacts", () => {
+  it("asks once for all folders and gives each its PR, none while loading and none where there is no PR", async () => {
+    let release!: () => void;
+    const loader = vi.fn((_computer: string, folders: readonly string[]) => new Promise<unknown>((done) => {
+      release = () => done(answer(folders, (folder) => (folder === "/h/a" ? PR : null)));
+    }));
+    setStudioPrFactsLoader(loader);
+    render(<Facts computerId="computer:primary" folders={["/h/a", "/h/b", "/h/a"]} />);
+    expect(stateOf("/h/a")).toBe("none");
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(1));
+    expect(loader.mock.calls[0]).toEqual(["computer:primary", ["/h/a", "/h/b"]]);
+    release();
+    await waitFor(() => expect(stateOf("/h/a")).toBe("open"));
+    expect(stateOf("/h/b")).toBe("none");
+  });
+
+  it("shares the answer across components for a minute, then asks again (so a merge shows)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let state = "open";
+    const loader = vi.fn(async (_computer: string, folders: readonly string[]) => answer(folders, () => ({ ...PR, state })));
+    setStudioPrFactsLoader(loader);
+    const first = render(<Facts computerId="computer:primary" folders={["/h/a"]} />);
+    await waitFor(() => expect(stateOf("/h/a")).toBe("open"));
+    first.unmount();
+    render(<Facts computerId="computer:primary" folders={["/h/a"]} />);
+    expect(stateOf("/h/a")).toBe("open");
+    expect(loader).toHaveBeenCalledTimes(1);
+    cleanup();
+    state = "merged";
+    vi.setSystemTime(Date.now() + 61_000);
+    render(<Facts computerId="computer:primary" folders={["/h/a"]} />);
+    await waitFor(() => expect(stateOf("/h/a")).toBe("merged"));
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads no loader, no gateway for the computer, a failed call and an off-contract answer as no PR", async () => {
+    render(<Facts computerId="computer:primary" folders={["/h/a"]} />);
+    expect(stateOf("/h/a")).toBe("none");
+    cleanup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    setStudioPrFactsLoader((computer) => (computer === "local" ? null : Promise.reject(new Error("offline"))));
+    render(<><Facts computerId="local" folders={["/l/a"]} /><Facts computerId="computer:primary" folders={["/h/x"]} /></>);
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(stateOf("/l/a")).toBe("none");
+    expect(stateOf("/h/x")).toBe("none");
+    cleanup();
+    resetStudioPrFactsForTests();
+    setStudioPrFactsLoader(async (_computer, folders) => answer(folders, () => ({ ...PR, url: "https://evil.example/pull/7" })));
+    render(<Facts computerId="computer:primary" folders={["/h/y"]} />);
+    await waitFor(() => expect(warn.mock.calls.length).toBeGreaterThan(1));
+    expect(stateOf("/h/y")).toBe("none");
+    warn.mockRestore();
+  });
+});
+
+describe("PR facts on both hosts", () => {
+  it("Web asks this page's gateway for a Matrix computer, never for This computer", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify(answer(JSON.parse(String(init?.body)).folders, () => PR)), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    registerWebSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() });
+    render(<><Facts computerId="computer:primary" folders={["/home/u/projects/a/repo"]} /><Facts computerId="local" folders={["/Users/u/a"]} /></>);
+    await waitFor(() => expect(stateOf("/home/u/projects/a/repo")).toBe("open"));
+    expect(stateOf("/Users/u/a")).toBe("none");
+    const prCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/studio/source-control/pr-facts"));
+    expect(prCalls).toHaveLength(1);
+    expect(prCalls[0]![1]).toMatchObject({ method: "POST", credentials: "include" });
+    expect(JSON.parse(String(prCalls[0]![1]!.body))).toEqual({ folders: ["/home/u/projects/a/repo"] });
+  });
+
+  it("Electron asks the selected computer's gateway only", async () => {
+    const { useConnection } = await import("../../../desktop/src/renderer/src/stores/connection.js");
+    const post = vi.fn(async (_path: string, body: { folders: string[] }) => answer(body.folders, () => ({ ...PR, state: "merged" })));
+    useConnection.setState({ runtimeSlot: "primary", api: { get: vi.fn(), post } as never });
+    registerDesktopSourceControlStudio({ openTab: vi.fn(), openSettings: vi.fn() });
+    render(<><Facts computerId="computer:primary" folders={["/home/u/a"]} /><Facts computerId="computer:other" folders={["/home/u/b"]} /></>);
+    await waitFor(() => expect(stateOf("/home/u/a")).toBe("merged"));
+    expect(stateOf("/home/u/b")).toBe("none");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0]![0]).toBe("/api/studio/source-control/pr-facts");
+  });
+});

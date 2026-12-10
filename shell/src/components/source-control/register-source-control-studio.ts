@@ -34,7 +34,11 @@ export function registerWebSourceControlStudio(host: StudioHost): void {
     ({ computerId, projectPath }) => (projectPath && computerId.startsWith("computer:") ? createGatewaySourceControlPort({ gateway, project: projectPath }) : null),
     // 3h.4: diff-line comments are batched to this computer's live agents through the Agents inbox.
     { store: () => webAgentsInbox.store() },
-    { listProjects: (computerId) => (computerId.startsWith("computer:") ? listProjects() : Promise.resolve([])) },
+    {
+      listProjects: (computerId) => (computerId.startsWith("computer:") ? listProjects() : Promise.resolve([])),
+      // The Review shelf's PR fact: only this page's computer has a gateway here.
+      loadPrFacts: (computerId, folders) => (computerId.startsWith("computer:") ? gateway.prFacts(folders) : null),
+    },
   );
   // Figma 17.3 Ports for the page's computer. Web has no "open in a Browser tab at this URL" hand-off yet, and
   // localhost on that computer is not the viewer's machine, so the popover offers Copy link only.
