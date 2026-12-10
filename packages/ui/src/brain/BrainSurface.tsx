@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { useRegistry } from "../studio/registry/create-registry.js";
@@ -29,6 +29,9 @@ import { HerOnboarding } from "../brain-onboarding/HerOnboarding.js";
 import { useHerAvailable } from "./use-her-available.js";
 import { newNoteName, useWikiLinks } from "./use-wiki-links.js";
 import "./brain.css";
+import { isCompanyPage } from "./company/sample-workspace.js";
+
+const CompanyBrainSample = lazy(async () => ({ default: (await import("./company/CompanyBrainSample.js")).CompanyBrainSample }));
 
 export interface BrainSurfaceProps {
   /** A new client (new account or computer) starts a fresh store. */
@@ -45,6 +48,7 @@ export interface BrainSurfaceProps {
   studioActive?: boolean;
   /** The host has enabled the Chat Memory surface. */
   memoryAvailable?: boolean;
+  companySampleAvailable?: boolean;
 }
 
 const NEW_NOTE_FOLDER: string = BRAIN_VAULT_FOLDERS.includes("Inbox") ? "Inbox" : "";
@@ -243,8 +247,10 @@ function BrainToasts({ store, state, children }: { store: BrainStore; state: Bra
   );
 }
 
-export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, onOpenApp, studioActive, memoryAvailable }: Omit<BrainSurfaceProps, "client"> & { store: BrainStore }) {
+export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, onOpenApp, studioActive, memoryAvailable, companySampleAvailable }: Omit<BrainSurfaceProps, "client"> & { store: BrainStore }) {
   const state = useBrainState(store, (current) => current);
+  const companyPage = companySampleAvailable && isCompanyPage(state.view) ? state.view : null;
+  useEffect(() => { if (!companySampleAvailable && isCompanyPage(state.view)) store.showNotes(); }, [companySampleAvailable, store, state.view]);
   const pause = useBrainPause(store.pause);
   const nowMs = useClock();
   const capture = useBrainCapture(store.client, state.connection, () => store.markChanged(), captureStorage);
@@ -286,6 +292,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
   };
   const sidebar = (
     <BrainSidebar
+      onCompany={companySampleAvailable ? page => store.showView(page) : undefined}
       folders={state.folders} expanded={state.expanded} selectedPath={state.openPath}
       computerName={name} noteCount={state.status?.noteCount ?? null}
       connection={state.connection} lastSyncAt={state.lastSyncAt} nowMs={nowMs} creating={creating}
@@ -302,7 +309,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
   );
   return (
     <div className={className} onKeyDown={onKeyDown}>
-      <header className="mxb-header">
+      {!companyPage && <header className="mxb-header">
         {!sidebarTarget && <>
           <span className="mxb-header__title">Brain</span>
           <span className="mxb-header__where">~/brain on {name}</span>
@@ -313,12 +320,13 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
         <button type="button" className="mxb-button mxb-header__action" onClick={() => capture.setOpen(true)} title={`Capture to Brain (${captureShortcut})`}>
           <NotebookPen size={14} aria-hidden="true" /> Capture <kbd className="mxb-nav__kbd">{captureShortcut}</kbd>
         </button>
-      </header>
-      <PausedBanner state={pause} onResume={() => void store.pause.toggle()} onDismissError={() => store.pause.dismissError()} />
+      </header>}
+      {!companyPage && <PausedBanner state={pause} onResume={() => void store.pause.toggle()} onDismissError={() => store.pause.dismissError()} />}
       <div className="mxb-body">
         {sidebarTarget ? createPortal(sidebar, sidebarTarget) : sidebar}
         <main className="mxb-main">
-          <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp} />
+          {companyPage ? <Suspense fallback={<div aria-busy="true" />}><CompanyBrainSample page={companyPage} onOpen={page => store.showView(page)} /></Suspense> :
+            <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp} />}
         </main>
       </div>
       {capture.open && (

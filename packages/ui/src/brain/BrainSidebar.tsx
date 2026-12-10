@@ -5,6 +5,8 @@ import type { BrainConnection, BrainFolderState, BrainView } from "./brain-store
 import { VaultTree } from "./VaultTree.js";
 import { formatAgo } from "./brain-format.js";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
+import { Activity, Home, Link2, Plug } from "lucide-react";
+import { companyPages, pageNames, type CompanyPage } from "./company/sample-workspace.js";
 
 export interface BrainSidebarProps {
   folders: Readonly<Record<string, BrainFolderState>>;
@@ -24,6 +26,7 @@ export interface BrainSidebarProps {
   onGraph(): void;
   onPrivacy(): void;
   onMemory?(): void;
+  onCompany?(page: CompanyPage): void;
   /** "Meet your brain" (or "Continue") when Her onboarding is available. */
   meet?: { label: string; onOpen(): void };
   onNewNote(): void;
@@ -84,6 +87,11 @@ export function BrainSidebar(props: BrainSidebarProps) {
       </div>
       <VaultTree folders={props.folders} expanded={props.expanded} selectedPath={props.selectedPath}
         onToggleFolder={props.onToggleFolder} onOpenNote={props.onOpenNote} onLoadMore={props.onLoadMore} onRetry={props.onRetry} />
+      {props.onCompany && <div className="mxc-nav-group"><div className="mxb-sidebar__section">Company brain · Northwind sample</div>
+        {companyPages.map((page, index) => {
+          const Icon = [Home, Sparkles, Plug, Link2, Activity][index]!;
+          return <NavItem key={page} active={props.view === page} onClick={() => props.onCompany?.(page)} title={pageNames[page]} icon={<Icon size={15} />} label={pageNames[page]} />;
+        })}</div>}
       <footer className={`mxb-sidebar__footer mxb-sidebar__footer--${connection}`} role="status">
         <span className="mxb-sidebar__footer-line">
           <Monitor size={13} aria-hidden="true" />

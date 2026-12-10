@@ -22,10 +22,12 @@ export default function ShellBrain({ active }: { active?: boolean }) {
   const captureKey = useBrainCaptureRequest();
   const [flags] = useState(getShellFeatureFlagSource);
   const chatEnabled = useFeatureFlag(flags, CHAT_FLAG);
+  const companyEnabled = useFeatureFlag(flags, "brain_company");
   // swarm-stub: use the WS-3 registry flag lookup when the Web Studio host reaches this branch.
   const memoryAvailable = lookupMatrixFlag(LOCAL_FLAGS, CHAT_FLAG, Boolean(flags && chatEnabled));
   return (
     <BrainSurface client={client} computerName="this computer" onOpenApp={openApp} openCaptureKey={captureKey}
+      companySampleAvailable={active !== undefined && lookupMatrixFlag(LOCAL_FLAGS, "brain_company", Boolean(flags && companyEnabled))}
       studioActive={active} memoryAvailable={active !== undefined && memoryAvailable} />
   );
 }
