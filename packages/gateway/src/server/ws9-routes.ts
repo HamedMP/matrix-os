@@ -22,6 +22,7 @@ import type { StudioV2ModuleContext, StudioV2ModuleHandle, StudioV2Port } from "
 /** Same id and shape as the composer's built-in `gateway.productAnalytics` port. */
 const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }> = { id: "gateway.productAnalytics" };
 import type { NewAppPlacementResult } from "../apps-created/placement.js";
+import { gatewayFilesRoot } from "../files-root.js";
 
 /**
  * `desktop.icons.placeNew` for other gateway modules (D20 port): WS-7 personal
@@ -178,7 +179,8 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   const stopFollowingMoves = tagsRecents ? setFilesMovedListener((ownerId, moves) => tagsRecents.movePaths(ownerId, moves)) : () => {};
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
-      homePath: ctx.homePath,
+      // D9: tags and recents name paths in the Files root (This computer's home when it is set).
+      homePath: gatewayFilesRoot(ctx.homePath).root,
       repository: tagsRecents,
       ownerOf: (c) => ctx.requirePrincipal(c).userId,
       enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),

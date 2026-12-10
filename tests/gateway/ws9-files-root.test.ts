@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 import { createFilesRootPolicy, registerFilesRootPolicy } from "../../packages/gateway/src/files-root.js";
+import { Kysely } from "kysely";
+import { KyselyPGlite } from "kysely-pglite";
+import { createFileTagsRecentsRepository } from "../../packages/gateway/src/files/tags-recents-repository.js";
+import { registerFileTagsRecentsRoutes } from "../../packages/gateway/src/files/tags-recents-routes.js";
 
 /**
  * D9 (spec 2800 §11, Hamed 15:1x): on This computer the Files root is the OS account's home (MATRIX_FILES_ROOT, set
@@ -155,18 +159,15 @@ describe("Files state features on a separate root", () => {
     release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "linux" }));
   });
 
-  it("refuses Trash, versions, tags, recents, jobs and search, and writes nothing into the home", async () => {
+  it("refuses Trash, versions, jobs and text search, and writes nothing into the home", async () => {
     const app = new Hono();
     registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
     const refused = [
       await post(app, "/api/files/delete", { path: "notes.md" }),
       await get(app, "/api/files/trash", {}),
       await get(app, "/api/files/versions", { path: "notes.md" }),
-      await get(app, "/api/files/tags", { dir: "" }),
-      await get(app, "/api/files/recents", {}),
       await post(app, "/api/files/jobs/compress", { paths: ["notes.md"] }),
       await get(app, "/api/files/text-search", { q: "Notes" }),
-      await get(app, "/api/files/search", { q: "notes" }),
     ];
     for (const response of refused) expect(response.status).toBe(503);
     expect(existsSync(join(home, "notes.md"))).toBe(true);
@@ -179,5 +180,42 @@ describe("Files state features on a separate root", () => {
     const app = new Hono();
     registerFileRoutes(app, { homePath: matrixHome, stateHome: matrixHome });
     expect((await get(app, "/api/files/trash", {})).status).not.toBe(503);
+  });
+});
+
+// Part B1: features that keep no state in the root come back on This computer's home.
+describe("Files features with no state in the root (B1)", () => {
+  beforeEach(() => {
+    release = registerFilesRootPolicy(createFilesRootPolicy({ matrixHome, env: { MATRIX_FILES_ROOT: home }, platform: "darwin" }));
+  });
+
+  it("searches names in the home, never inside excluded folders", async () => {
+    writeFileSync(join(home, "projects/site/notes-site.md"), "x");
+    writeFileSync(join(home, ".aws/notes-aws.md"), "x");
+    writeFileSync(join(matrixHome, "notes-matrix.md"), "x");
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+    const response = await get(app, "/api/files/search", { q: "notes" });
+    expect(response.status).toBe(200);
+    const found = ((await response.json()) as { results: Array<{ path: string }> }).results.map((result) => result.path);
+    expect(found).toEqual(expect.arrayContaining(["notes.md", "projects/site/notes-site.md"]));
+    expect(found.some((path) => path.includes("notes-aws") || path.includes("notes-matrix"))).toBe(false);
+  });
+
+  it("tags files in the home (state in Postgres) and refuses excluded ones", async () => {
+    const pglite = await KyselyPGlite.create();
+    const db = new Kysely<any>({ dialect: pglite.dialect });
+    try {
+      const repository = createFileTagsRecentsRepository(db);
+      await repository.bootstrap();
+      const app = new Hono();
+      registerFileRoutes(app, { homePath: home, stateHome: matrixHome });
+      registerFileTagsRecentsRoutes(app, { homePath: home, repository, ownerOf: () => "owner-1", enabled: () => true });
+      expect((await post(app, "/api/files/tags", { path: "notes.md", tag: "red", on: true })).status).toBeLessThan(300);
+      expect((await post(app, "/api/files/tags", { path: ".aws/credentials", tag: "red", on: true })).status).toBeGreaterThanOrEqual(400);
+      expect((await get(app, "/api/files/recents", {})).status).toBe(200);
+    } finally {
+      await db.destroy();
+    }
   });
 });
