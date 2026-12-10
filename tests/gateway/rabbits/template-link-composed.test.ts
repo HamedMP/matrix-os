@@ -2,12 +2,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Hono } from 'hono';
 import type { Kysely } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createRabbitTemplateTransferClient } from '@matrix-os/client';
+import { createApiClient } from '@desktop/renderer/src/lib/api';
+import { createDesktopRabbitTemplateTransferClient } from '@desktop/renderer/src/lib/rabbit-template-transfer';
+import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from '@desktop/shared/request-session';
 import {
   canonicalRabbitTemplateJson, HatchDraftListResponseSchema, HatchDraftResponseSchema, RABBIT_TEMPLATE_LINK_PREFIX,
   RABBIT_TEMPLATE_SESSION_HEADER, RabbitProfileResponseSchema, RabbitTemplatePublishResponseSchema,
   RabbitTemplateVersionSchema, type RabbitTemplateLink,
 } from '@matrix-os/contracts/rabbits';
-import { createRabbitTemplateTransferClient } from '../../../packages/client/src/rabbits/template-transfer.js';
 import { authMiddleware } from '../../../packages/gateway/src/auth.js';
 import { requireRequestPrincipal } from '../../../packages/gateway/src/request-principal.js';
 import { createClerkAuth } from '../../../packages/platform/src/clerk-auth.js';
@@ -224,8 +227,12 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
     await rejectLink(await importLink(outside, link.slug, 'req_import_wrong_team'));
     const beforeUnsigned = relay.length;
     const unverified = await importLink(recipient, link.slug, 'req_import_no_session', '');
-    expect(unverified.headers.get('content-type')).toContain('text/html');
-    expect(await unverified.text()).toContain('Sign in to continue to your Matrix computer');
+    expect(unverified.status).toBe(401);
+    expect(await unverified.json()).toEqual({ error: 'Unauthorized' });
+    const unsignedClient = createRabbitTemplateTransferClient((path, init) => routed(recipient, path, init, ''));
+    await expect(unsignedClient.importLink({
+      clientRequestId: 'req_adapter_no_session', url: `${RABBIT_TEMPLATE_LINK_PREFIX}${link.slug}`,
+    })).rejects.toMatchObject({ code: 'unauthorized' });
     expect(relay).toHaveLength(beforeUnsigned);
 
     const service = await issueSyncJwt({ secret: jwtSecret, clerkUserId: recipient.clerkUserId, handle: recipient.handle,
@@ -285,7 +292,19 @@ describe('mounted platform session proof, Store and Rabbit draft writer', () => 
     const device = await issueSyncJwt({ secret: jwtSecret, clerkUserId: recipient.clerkUserId, handle: recipient.handle,
       gatewayUrl: 'https://app.matrix-os.com', runtimeSlot: recipient.runtimeSlot, expiresInSec: 300,
       sessionProvenance: 'clerk-device', client: 'matrix-os-desktop', verified_human_device: true });
-    const nativeDestination = createRabbitTemplateTransferClient((path, init) => routed(recipient, path, init, `Bearer ${device.token}`));
+    const requestSession = { authGeneration: 7, runtimeSlot: recipient.runtimeSlot };
+    const nativeApi = createApiClient({
+      baseUrl: 'https://app.matrix-os.com',
+      getRuntimeSlot: () => publisher.runtimeSlot,
+      fetchFn: async (target, init) => {
+        const headers = new Headers(init?.headers);
+        expect(headers.get(DESKTOP_REQUEST_SESSION_HEADER)).toBe(desktopRequestSessionKey(requestSession));
+        headers.delete(DESKTOP_REQUEST_SESSION_HEADER);
+        headers.set('authorization', `Bearer ${device.token}`);
+        return app.request(target, { ...init, headers });
+      },
+    });
+    const nativeDestination = createDesktopRabbitTemplateTransferClient(nativeApi, requestSession);
     expect(await nativeDestination.importFile(fileInput)).toEqual(fileDraft);
 
     const linkInput = { clientRequestId: 'req_adapter_link_import', url: `${RABBIT_TEMPLATE_LINK_PREFIX}${link.slug}` };
