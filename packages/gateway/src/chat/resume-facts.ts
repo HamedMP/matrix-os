@@ -11,6 +11,9 @@ import { ClaudeChatStateSchema } from "./claude-chat-launch.js";
 import { CodingChatStateSchema } from "./coding-run-recovery.js";
 import { ChatExecutionRootError, type ChatExecutionRootResolver } from "./execution-root.js";
 import type { ChatResumeFactsRepository } from "./resume-facts-repository.js";
+import type { TerminalNativeSessionFactsReader } from "../terminal/native-session-facts.js";
+
+export type { TerminalNativeSessionFactsReader } from "../terminal/native-session-facts.js";
 
 /**
  * Copy resume command (Figma L10.2): the native session behind one owned agent session, the
@@ -21,18 +24,6 @@ import type { ChatResumeFactsRepository } from "./resume-facts-repository.js";
  * answer `no_native_session` while no reader is mounted (until WS-1's producer lands).
  */
 
-/**
- * WS-1's private read (spec ws1-ws5-terminal-resume-command): the conversation its per-launch hook
- * observed for exactly this pane incarnation. `cwd` is owner-home relative ("" is home). The producer
- * lives in the terminal launch runtime; WS-5 re-validates every field before building a command.
- */
-export type TerminalNativeSessionFactsReader = (key: {
-  ownerId: string;
-  computerId: string;
-  workspaceId: string;
-  tabId: string;
-  incarnation: string;
-}) => Promise<{ harness: "claude" | "codex" | "opencode"; nativeSessionId: string; cwd: string } | null>;
 const OPERATION = "agents.sessions.resumeCommand";
 type Input = AppOsInput<typeof OPERATION>;
 type Result = AppOsOutput<typeof OPERATION>;
