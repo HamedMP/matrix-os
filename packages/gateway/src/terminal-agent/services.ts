@@ -69,7 +69,7 @@ export interface AdmittedTerminalCalls {
   forPath<T>(path: string, kind: "write" | "run", operation: () => Promise<T>): Promise<T>;
   send(ref: TerminalRef, text: string): Promise<void>;
   interrupt(ref: TerminalRef): Promise<void>;
-  stop(ref: TerminalRef): Promise<void>;
+  stop(ref: TerminalRef, expectedIncarnation?: string): Promise<void>;
   /** Ends exactly the tab a launch made when that launch could not be recorded. Cleanup, so no admission. */
   discard(ref: TerminalRef, incarnation?: string): Promise<void>;
   /** The running tab an earlier launch for this request id made, if any. */
@@ -253,7 +253,7 @@ export function createTerminalAgentServices(options: {
     send: async (ref, text) => { await admitWorkspace(ref.workspaceId, () => verbs.send(ref, { text })); },
     interrupt: async (ref) => { await admitWorkspace(ref.workspaceId, () => verbs.interrupt(ref)); },
     // `agents.stop` admits the workspace itself.
-    stop: (ref) => agents.stop(ref),
+    stop: (ref, expectedIncarnation) => agents.stop(ref, expectedIncarnation),
     discard: (ref, incarnation) => runtime.terminateTab(ref, incarnation),
     findLaunch: async (requestId) => {
       const running = (await launchTabs(requestId)).tabs
