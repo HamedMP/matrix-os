@@ -707,8 +707,8 @@ describe("Electron Studio root", () => {
     });
 
     // Slice 1d (Hamed 14:4x: projects are folders; Figma 99.2): a computer row's "+" › New folder adds the inline create
-    // row under that row's computer (Folder only on Electron: its new-terminal path takes no folder yet), never the New
-    // project dialog; Esc closes it.
+    // row under that row's computer (Folder, and Terminal since createStudioTerminalInFolder), never the New project
+    // dialog; Esc closes it.
     it("a computer row's New folder opens the inline row under that row's computer", async () => {
       const { restore } = await setup({ status: "ready", id: "t9" });
       const { useUi } = await import("@desktop/renderer/src/stores/ui");
@@ -723,7 +723,7 @@ describe("Electron Studio root", () => {
         await act(async () => { fireEvent.click(menu.getByRole("menuitem", { name: "New folder" })); });
         expect(useUi.getState().createProjectOpen).toBe(false);
         const row = screen.getByRole("group", { name: `New in ${name}` });
-        expect(within(row).queryByRole("radiogroup")).toBeNull();
+        expect(within(within(row).getByRole("radiogroup")).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Folder", "Terminal"]);
         expect(within(row).getByText("~/projects/")).toBeInTheDocument();
         expect(within(row).getByText(`↵ create on ${name} · esc cancel`)).toBeInTheDocument();
         await act(async () => { fireEvent.keyDown(within(row).getByRole("textbox", { name: "Folder name" }), { key: "Escape" }); });
